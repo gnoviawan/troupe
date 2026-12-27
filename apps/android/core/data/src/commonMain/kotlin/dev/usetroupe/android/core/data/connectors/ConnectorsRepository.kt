@@ -89,6 +89,9 @@ class ConnectorsRepository(
     private var host: StoredConnectors? = null
     private var pending: ConnectorChange? = null
 
+    /** The list the watch told while a change was on its way. */
+    private var told: StoredConnectors? = null
+
     /**
      * What the last add was about and the id it got, until the list has it for sure. When the answer
      * got lost the entry may be there, so the same add made again goes by the same id.
@@ -102,7 +105,10 @@ class ConnectorsRepository(
             link.watch(WsWatchName.Store, CONNECTORS_STORE_KEY)
                 .catch { failure -> DataLog.warn("connectors watch ended: ${simpleNameOf(failure)}") }
                 .collect { update ->
-                    if (update is WatchUpdate.Store) show(StoredConnectors.parse(update.state.value.takeIf { update.state.exists }))
+                    if (update is WatchUpdate.Store) {
+                        told = StoredConnectors.parse(update.state.value.takeIf { update.state.exists })
+                        show(told)
+                    }
                 }
         }
     }
@@ -191,15 +197,22 @@ class ConnectorsRepository(
     private suspend fun write(change: ConnectorChange): Write = scope.async {
         writes.withLock {
             pending = change
+            told = null
             publish()
             try {
-                writeOver(change).also { if (it is Write.Landed) host = it.list }
+                writeOver(change).also { if (it is Write.Landed) host = newest(it.list) }
             } finally {
                 pending = null
                 publish()
             }
         }
     }.await()
+
+    /** What the list is after an answer with [landed]. The watch may have told a newer one first, and only a read can say. */
+    private suspend fun newest(landed: StoredConnectors): StoredConnectors {
+        if (told == null || told?.data == landed.data) return landed
+        return read().okOrNull()?.let { StoredConnectors.parse(it.value) } ?: landed
+    }
 
     private suspend fun writeOver(change: ConnectorChange): Write {
         val read = read()

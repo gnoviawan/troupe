@@ -236,7 +236,7 @@ object TranscriptFold {
 
             is SessionEvent.InstallResolved -> next = next.copy(
                 pendingInstalls = next.pendingInstalls.filter { it.requestId != event.requestId },
-                installEnded = installEnded(event) ?: next.installEnded,
+                installEnded = installEnded(event),
             )
 
             is SessionEvent.SessionCreated -> next = next.copy(agentId = next.agentId ?: event.agentId)

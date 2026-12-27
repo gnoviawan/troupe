@@ -604,6 +604,7 @@ class ChatActions(
         }
         val outcome = reply.valueOrNull()
             ?: return ReopenResult.Failed(reply.failureCode(), reply.failureMessage())
+        agents.opened(payload.sessionId, agentId)
         picker.seed(payload.sessionId, agentId, outcome.models, outcome.modes, outcome.configOptions)
         return ReopenResult.Reopened(agentId, method, launch)
     }

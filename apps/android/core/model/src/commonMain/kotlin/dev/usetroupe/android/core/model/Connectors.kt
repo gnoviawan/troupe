@@ -86,12 +86,13 @@ class Connector private constructor(
 
     /**
      * This entry with another [name] and [launch]. Fields of the other transport go; unknown fields
-     * stay. The catalog mark says that somebody reviewed what it starts, so it goes with any change
-     * of that; another name or another key keeps it (`McpServerDialog.tsx` `commitEdit`).
+     * stay, also those of a variable or header that is still there. The catalog mark says that
+     * somebody reviewed what it starts, so it goes with any change of that; another name or another
+     * key keeps it (`McpServerDialog.tsx` `commitEdit`).
      */
     fun edited(name: String, launch: ConnectorLaunch): Connector {
         val dropped = if (launch.startsLike(this.launch)) LAUNCH_FIELDS else LAUNCH_FIELDS + "catalog"
-        return checkNotNull(parse(JsonObject((raw - dropped) + ("name" to JsonPrimitive(name)) + launch.fields())))
+        return checkNotNull(parse(JsonObject((raw - dropped) + ("name" to JsonPrimitive(name)) + launch.fields(raw))))
     }
 
     /**
@@ -167,23 +168,25 @@ private fun ConnectorLaunch.withoutValues(): ConnectorLaunch {
     }
 }
 
-private fun ConnectorLaunch.fields(): Map<String, JsonElement> = when (this) {
+/** The fields of an entry that say what it starts; [stored] is the entry they change, for what this app does not know in it. */
+private fun ConnectorLaunch.fields(stored: JsonObject? = null): Map<String, JsonElement> = when (this) {
     is ConnectorLaunch.Command -> mapOf(
         "type" to JsonPrimitive(transport.wire),
         "command" to JsonPrimitive(command),
         "args" to JsonArray(args.map { JsonPrimitive(it) }),
-        "env" to env.json(),
+        "env" to env.json(stored?.get("env")),
     )
     is ConnectorLaunch.Remote -> mapOf(
         "type" to JsonPrimitive(transport.wire),
         "url" to JsonPrimitive(url),
-        "headers" to headers.json(),
+        "headers" to headers.json(stored?.get("headers")),
     )
 }
 
-private fun List<ConnectorValue>.json(): JsonArray = JsonArray(
-    map { JsonObject(mapOf("name" to JsonPrimitive(it.name), "value" to JsonPrimitive(it.value))) },
-)
+private fun List<ConnectorValue>.json(stored: JsonElement?): JsonArray {
+    val known = (stored as? JsonArray).orEmpty().filterIsInstance<JsonObject>().associateBy { it.text("name") }
+    return JsonArray(map { JsonObject(known[it.name].orEmpty() + mapOf("name" to JsonPrimitive(it.name), "value" to JsonPrimitive(it.value))) })
+}
 
 private fun JsonObject.text(key: String): String? = (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 

@@ -351,8 +351,11 @@ internal class SessionRegistry(private val host: LinkHost) {
         )
         entry.liveOnly = false
         entry.pending.value = body.pendingPermissions.orEmpty()
-        body.pendingMcpInstalls?.let { entry.out.trySend(SessionUpdate.PendingInstalls(it.installRequests())) }
-        val outcome = goLive(link, entry, syncing)
+        // The list is of the moment at `headSeq`: a turn that ended before it must not take a request
+        // along, and what came after it must not be undone.
+        val outcome = goLive(link, entry, syncing, body.headSeq) {
+            body.pendingMcpInstalls?.let { entry.out.trySend(SessionUpdate.PendingInstalls(it.installRequests())) }
+        }
         body.pendingQuestions?.let { entry.out.trySend(SessionUpdate.PendingQuestions(it, body.headSeq)) }
         body.pendingElicitations?.let { entry.out.trySend(SessionUpdate.PendingElicitations(it, body.headSeq)) }
         // A held gap started a recovery instead: its Reset is what catches up.
@@ -395,8 +398,11 @@ internal class SessionRegistry(private val host: LinkHost) {
         }
     }
 
-    /** Judges what overtook the reply, then streams live. A held gap or overflow recovers. */
-    private fun goLive(link: Link, entry: Entry, syncing: Sync.Syncing): Outcome {
+    /**
+     * Judges what overtook the reply, then streams live. A held gap or overflow recovers. [atHead]
+     * runs after the held events up to [headSeq] and before the later ones; a recovery brings its own list.
+     */
+    private fun goLive(link: Link, entry: Entry, syncing: Sync.Syncing, headSeq: Long = 0, atHead: () -> Unit = {}): Outcome {
         entry.sync = Sync.Live(link.id)
         entry.failures = 0
         if (syncing.lost) {
@@ -404,7 +410,9 @@ internal class SessionRegistry(private val host: LinkHost) {
             return Outcome.Live
         }
         val held = syncing.held.toList()
+        val later = held.indexOfFirst { it is Held.Event && it.event.seq > headSeq }
         for ((index, item) in held.withIndex()) {
+            if (index == later) atHead()
             val applied = item is Held.Event && apply(entry, item.event)
             if (!applied) {
                 // Recover, carrying the rest so nothing that already arrived is lost.
@@ -413,6 +421,7 @@ internal class SessionRegistry(private val host: LinkHost) {
                 break
             }
         }
+        if (later < 0) atHead()
         return Outcome.Live
     }
 

@@ -105,9 +105,9 @@ class ChatConnectors(
         return if (held.toSet() == now.ids.toSet()) ChatConnectorList.Current else ChatConnectorList.Previous
     }
 
-    /** [listOf], asked again whenever the list changes or a chat restarted. */
+    /** [listOf], asked again whenever the list or the running agents change or a chat restarted. */
     fun follow(chatId: SessionId): Flow<ChatConnectorList> =
-        combine(connectors.state, restarting) { _, _ -> }.map { listOf(chatId) }.distinctUntilChanged()
+        combine(connectors.state, agents.agents, restarting) { _, _, _ -> }.map { listOf(chatId) }.distinctUntilChanged()
 
     /** Whether [chat] can restart, from what it is doing ([gate], the same inputs an agent switch reads). */
     fun check(chat: ChatSummary, gate: SwitchGateInputs): RestartCheck {
@@ -159,6 +159,11 @@ class ChatConnectors(
         val killed = link.command(WsMethods.KillAgent, KillAgentPayload(agent.id), CommandId(idFactory()))
         if (killed.okOrNull() != null) return null
         DataLog.warn("kill_agent before a restart failed: ${killed.failureLabel()}")
+        if (killed.errOrNull() == null) {
+            // Only the answer may be missing: the agent list says whether the agent ended.
+            agents.refresh()
+            if (agents.agentFor(chatId) == null) return null
+        }
         return RestartResult.Failed(killed.errOrNull()?.code?.value, killed.failureText(), closed = false)
     }
 }

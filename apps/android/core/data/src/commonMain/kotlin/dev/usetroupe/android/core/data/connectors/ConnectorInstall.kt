@@ -67,7 +67,10 @@ object InstallCodes {
     const val INVALID = "VALIDATION_ERROR"
 }
 
-/** Where an install from the catalog stands. */
+/**
+ * Where an install from the catalog stands. The two states that wait for an answer are no data
+ * classes: each is one try, so a late answer to an earlier one does not touch the next.
+ */
 sealed interface InstallState {
     data object Idle : InstallState
 
@@ -77,7 +80,7 @@ sealed interface InstallState {
     }
 
     /** Asking what it needs. */
-    data class Describing(override val target: InstallTarget) : For
+    class Describing(override val target: InstallTarget) : For
 
     /** The reader fills in the fields. [missing] are the blank ones after a try, [error] the computer's words about one. */
     data class Form(
@@ -89,7 +92,7 @@ sealed interface InstallState {
     ) : For
 
     /** Asking for the review. */
-    data class Preparing(override val target: InstallTarget, val form: InstallForm, val values: InstallValues) : For
+    class Preparing(override val target: InstallTarget, val form: InstallForm, val values: InstallValues) : For
 
     /** The reader checks what will run (`plan.consentView`) and approves it. */
     data class Review(
@@ -193,7 +196,9 @@ class ConnectorInstall(
 
     private fun plan(from: InstallState, preparing: InstallState.Preparing) {
         if (!_state.compareAndSet(from, preparing)) return
-        val (target, form, values) = preparing
+        val target = preparing.target
+        val form = preparing.form
+        val values = preparing.values
         scope.launch {
             val answer = link.request(WsMethods.PlanMcpInstall, InstallPlanPayload(target.source(), target.choice, values.inputs())).answer()
             when {
