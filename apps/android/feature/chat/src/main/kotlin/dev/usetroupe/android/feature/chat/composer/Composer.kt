@@ -152,30 +152,27 @@ internal fun Composer(
 }
 
 /**
- * Above, menu, banner and dock over the card, 8dp apart; the dock touches the card. The card is
- * measured first and leaves the first thing above it room for its buttons. The rest gets what is left,
- * most important first, and what cannot show its own buttons any more is left out until there is room.
+ * Above, menu, banner and dock over the card, 8dp apart, less when there is no room for that; the dock
+ * touches the card. The card is measured first and leaves the first thing above it room for its buttons.
+ * The rest gets what is left, most important first, and what cannot show its own buttons any more is
+ * left out until there is room.
  */
 private object ComposerStack : MultiContentMeasurePolicy {
     override fun MeasureScope.measure(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult {
         val (above, menu, banner, dock, card) = measurables
         val width = constraints.maxWidth
-        val gap = 8.dp.roundToPx()
         var left = constraints.maxHeight.coerceAtMost(MAX_ROOM)
+        val first = above.firstOrNull()
+        val leastFirst = first?.minIntrinsicHeight(width) ?: 0
+        val leastCard = if (first == null) 0 else card.single().minIntrinsicHeight(width)
+        val gap = (left - leastCard - leastFirst).coerceIn(0, 8.dp.roundToPx())
         fun Measurable.take(height: Int, space: Int = gap) =
             measure(Constraints(maxWidth = width, maxHeight = height.coerceAtLeast(0))).also { left -= it.height + space }
 
         fun Measurable.takeIfItFits() = if (minIntrinsicHeight(width) <= left - gap) take(left - gap) else null
 
-        val first = above.firstOrNull()
-        val composer = card.single().let { composer ->
-            if (first == null) {
-                composer.take(left, space = 0)
-            } else {
-                val held = first.minIntrinsicHeight(width) + gap
-                composer.take(maxOf(left - held, composer.minIntrinsicHeight(width)), space = 0)
-            }
-        }
+        val held = if (first == null) 0 else leastFirst + gap
+        val composer = card.single().take(maxOf(left - held, leastCard), space = 0)
         val cards = above.mapNotNull { if (it === first) it.take(left - gap) else it.takeIfItFits() }
         val banners = banner.mapNotNull { it.takeIfItFits() }
         val docked = dock.map { it.take(left, space = 0) }
