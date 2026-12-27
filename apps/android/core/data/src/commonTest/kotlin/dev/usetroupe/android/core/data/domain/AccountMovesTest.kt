@@ -3,27 +3,41 @@ package dev.usetroupe.android.core.data.domain
 import dev.usetroupe.android.core.data.testing.PlatformTest
 import dev.usetroupe.android.core.model.AccountChoiceReply
 import dev.usetroupe.android.core.model.AccountProvider
+import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.AgentSessionPayload
 import dev.usetroupe.android.core.model.ChatAccountPayload
+import dev.usetroupe.android.core.model.ChatActivityDelta
 import dev.usetroupe.android.core.model.Empty
 import dev.usetroupe.android.core.model.KillAgentPayload
-import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ProjectId
+import dev.usetroupe.android.core.model.SendPromptPayload
+import dev.usetroupe.android.core.model.SendPromptReply
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.SessionReopenOutcome
 import dev.usetroupe.android.core.model.SpawnAgentPayload
+import dev.usetroupe.android.core.model.StopReason
+import dev.usetroupe.android.core.model.TurnId
+import dev.usetroupe.android.core.model.WatchUpdate
+import dev.usetroupe.android.core.model.WsError
+import dev.usetroupe.android.core.model.WsErrorCode
 import dev.usetroupe.android.core.model.WsRequestType
+import dev.usetroupe.android.core.model.WsWatchName
 import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.WsResult
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
 /** Going on with another account at a limit: the frames, their order, and what a repeated call sends. */
@@ -32,11 +46,14 @@ class AccountMovesTest : PlatformTest() {
     private val claude = AccountProvider.Claude
     private val chat = SessionId(Fixtures.CHAT)
     private val setChat = claude.methods.setChatAccount.type
+    private val oldAgent = AgentId(Fixtures.AGENT)
+    private val newAgent = AgentId(NEW_AGENT)
 
     /** A host that keeps the chat's account and which agent has the chat, as the real one does. */
     private class HostState(val link: FakeHostLink, var others: String = "") {
         var own: String? = null
         var owner: String? = Fixtures.AGENT
+        var listsAgents = true
 
         init {
             val m = AccountProvider.Claude.methods
@@ -44,13 +61,17 @@ class AccountMovesTest : PlatformTest() {
                 WsResult.Ok(AccountFrames.decode(m.listAccounts, AccountFrames.accounts(chats = own?.let { """"${Fixtures.CHAT}":"$it"""" }.orEmpty())))
             }
             link.on(m.setChatAccount.type) { WsResult.Ok(setChat(it as ChatAccountPayload)) }
-            link.on(WsRequestType.ListAgents) {
-                val old = listOfNotNull(Fixtures.CHAT.takeIf { owner == Fixtures.AGENT }, others.ifEmpty { null }).joinToString(",")
-                val rows = Fixtures.agents(agentRow(Fixtures.AGENT, old, AccountProvider.Claude)).filter { old.isNotEmpty() }
-                WsResult.Ok(rows + owner.takeIf { it != null && it != Fixtures.AGENT }?.let { Fixtures.agents(agentRow(it, Fixtures.CHAT, AccountProvider.Claude)) }.orEmpty())
-            }
+            link.on(WsRequestType.ListAgents) { if (listsAgents) WsResult.Ok(agents()) else WsResult.Failed(RequestFailure.Timeout) }
             link.on(WsRequestType.CloseSession) { owner = null; WsResult.Ok(Empty) }
+            link.on(WsRequestType.KillAgent) { if ((it as KillAgentPayload).agentId.value == owner) owner = null; WsResult.Ok(Empty) }
             link.on(WsRequestType.LoadSession) { owner = NEW_AGENT; WsResult.Ok(SessionReopenOutcome()) }
+            link.respond(WsRequestType.CancelPrompt, Empty)
+        }
+
+        private fun agents() = buildList {
+            val old = listOfNotNull(Fixtures.CHAT.takeIf { owner == Fixtures.AGENT }, others.ifEmpty { null }).joinToString(",")
+            if (old.isNotEmpty()) addAll(Fixtures.agents(agentRow(Fixtures.AGENT, old, AccountProvider.Claude)))
+            if (owner == NEW_AGENT) addAll(Fixtures.agents(agentRow(NEW_AGENT, Fixtures.CHAT, AccountProvider.Claude)))
         }
 
         fun setChat(asked: ChatAccountPayload): AccountChoiceReply {
@@ -60,142 +81,316 @@ class AccountMovesTest : PlatformTest() {
         }
     }
 
-    private fun TestScope.host(others: String = "", configure: FakeHostLink.() -> Unit = {}): Pair<AccountHost, HostState> {
+    /** The open chat after its account ran out, with the limit its screen shows. */
+    private class Stopped(val h: AccountHost, val state: HostState, private val scope: TestScope, private val limits: List<ChatLimit?>) {
+        private var seq = 100L
+
+        val limit: ChatLimit get() = checkNotNull(limits.last())
+
+        val moveFrames: List<String> get() = h.frames(MOVE_FRAMES)
+
+        suspend fun event(type: String, fields: String) {
+            seq++
+            h.link.stream(Fixtures.CHAT).event(
+                Fixtures.at("""{"sid":"${Fixtures.CHAT}","seq":$seq,"type":"$type","payload":{"agentId":"${state.owner}","sessionId":"${Fixtures.CHAT}",$fields}}"""),
+            )
+            scope.runCurrent()
+        }
+
+        suspend fun userPrompt(turn: String) = event("user_prompt", """"turnId":"$turn","content":[{"type":"text","text":"record fixtures"}]""")
+
+        suspend fun busy(on: Boolean) {
+            h.link.watchFlow(WsWatchName.ChatActivity)
+                .emit(WatchUpdate.ChatActivityChanged(ChatActivityDelta(SessionId(Fixtures.CHAT), busy = on, needsYou = false, unread = false)))
+            scope.runCurrent()
+        }
+
+        /** The turn that hung at the limit ends, as the host reports it after a cancel. */
+        suspend fun turnCancelled() {
+            event("prompt_complete", """"stopReason":"cancelled","turnId":"${Fixtures.TURN}"""")
+            busy(false)
+        }
+    }
+
+    private suspend fun TestScope.open(others: String = "", configure: FakeHostLink.(HostState) -> Unit = {}): Stopped {
         lateinit var state: HostState
         val h = accountHost {
             state = HostState(this, others)
-            configure()
+            configure(state)
         }
-        return h to state
+        h.transcripts.open(chat)
+        val seen = mutableListOf<ChatLimit?>()
+        backgroundScope.launch { h.limits.of(chat).collect { seen += it } }
+        runCurrent()
+        return Stopped(h, state, this, seen)
     }
 
-    private suspend fun AccountHost.limit(): ChatLimit {
-        accounts.load(claude)
-        val personal = accounts.loaded(claude)?.default
-        return ChatLimit(claude, personal, "5-hour", AccountFrames.RESET)
+    /** The turn failed at the limit and is over. */
+    private suspend fun TestScope.stopped(others: String = "", configure: FakeHostLink.(HostState) -> Unit = {}): Stopped =
+        open(others, configure).apply {
+            userPrompt(Fixtures.TURN)
+            event("prompt_complete", """"stopReason":"error","turnId":"${Fixtures.TURN}","error":{"message":"Claude 5-hour limit reached","code":-32603,"providerCode":"provider_quota_exceeded"}""")
+        }
+
+    /** The limit holds the turn this phone started open. */
+    private suspend fun TestScope.hanging(others: String = ""): Stopped = open(others).apply {
+        val answer = h.link.promptReply
+        h.link.promptReply = { if (it.turnId?.value == Fixtures.TURN) awaitCancellation() else answer(it) }
+        h.actions.submit(chat, oldAgent, "record fixtures", turnId = TurnId(Fixtures.TURN))
+        busy(true)
+        userPrompt(Fixtures.TURN)
+        event("usage_update", """"used":20000,"size":200000,"limitReached":{"status":"rejected","resetsAt":1798396800,"kind":"five_hour","percent":100.0,"overageInUse":false}""")
     }
 
-    private fun AccountHost.moveFrames(): List<String> = frames(MOVE_FRAMES)
+    private val SendPromptPayload.start: String get() = text.orEmpty().substringBefore(" from")
 
     @Test
     fun `the chat gets the account a new agent and the notice in order`() = runTest(UnconfinedTestDispatcher()) {
-        val (h, _) = host()
+        val s = stopped()
 
-        val result = h.moves.goOn(chat, h.limit(), AccountFrames.WORK)
+        val result = s.h.moves.goOn(chat, s.limit, AccountFrames.WORK)
 
         assertEquals("Work", assertIs<MoveResult.Moved>(result).account.name)
-        assertEquals(listOf("set_chat_claude_account", "close_session", "kill_agent", "spawn_agent", "load_session", "send_prompt"), h.moveFrames())
+        assertEquals(listOf("set_chat_claude_account", "close_session", "kill_agent", "spawn_agent", "load_session", "send_prompt"), s.moveFrames)
         assertEquals(
             ChatAccountPayload(ProjectId("fixture-proj-a"), chat, AccountFrames.WORK, AccountFrames.DEFAULT),
-            h.link.callsOf(setChat).single().payload,
+            s.h.link.callsOf(setChat).single().payload,
         )
-        assertEquals(KillAgentPayload(AgentId(Fixtures.AGENT)), h.link.callsOf(WsRequestType.KillAgent).single().payload)
-        assertEquals(chat, (h.link.callsOf(WsRequestType.SpawnAgent).single().payload as SpawnAgentPayload).sessionId)
-        val notice = h.link.sentPrompts.single()
-        assertEquals(AgentId(NEW_AGENT), notice.agentId)
+        assertEquals(KillAgentPayload(oldAgent), s.h.link.callsOf(WsRequestType.KillAgent).single().payload)
+        assertEquals(chat, (s.h.link.callsOf(WsRequestType.SpawnAgent).single().payload as SpawnAgentPayload).sessionId)
+        val notice = s.h.link.sentPrompts.single()
+        assertEquals(newAgent, notice.agentId)
         assertEquals(
             "You moved this chat from Claude account Personal to Work because Personal reached its 5-hour limit. " +
                 "Continue the task you were working on. Subagents and background commands that were running before the switch " +
                 "were stopped; restart the ones that are still needed.",
             notice.text,
         )
-        assertEquals(emptyMap(), h.moves.moving.value)
-        assertNull(h.agents.agentForConfig(claude.configId), "no new chat joins the chat's own account")
+        assertEquals(emptyMap(), s.h.moves.moving.value)
+        assertNull(s.h.agents.agentForConfig(claude.configId), "no new chat joins the chat's own account")
     }
 
     @Test
     fun `an agent other chats run on stays`() = runTest(UnconfinedTestDispatcher()) {
-        val (h, _) = host(others = "sess-other")
+        val s = stopped(others = "sess-other")
 
-        assertIs<MoveResult.Moved>(h.moves.goOn(chat, h.limit(), AccountFrames.WORK))
+        assertIs<MoveResult.Moved>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
 
-        assertEquals(listOf("set_chat_claude_account", "close_session", "spawn_agent", "load_session", "send_prompt"), h.moveFrames())
+        assertEquals(listOf("set_chat_claude_account", "close_session", "spawn_agent", "load_session", "send_prompt"), s.moveFrames)
+    }
+
+    @Test
+    fun `an agent another chat joined during the move stays`() = runTest(UnconfinedTestDispatcher()) {
+        val s = hanging()
+        val move = async { s.h.moves.goOn(chat, s.limit, AccountFrames.WORK) }
+        assertEquals(listOf("send_prompt", "set_chat_claude_account", "cancel_prompt"), s.moveFrames)
+        s.state.others = "sess-started-on-the-desktop"
+        s.turnCancelled()
+
+        assertIs<MoveResult.Moved>(move.await())
+
+        assertEquals(emptyList(), s.h.link.callsOf(WsRequestType.KillAgent).map { it.payload })
+        assertEquals(listOf<Any?>(AgentSessionPayload(oldAgent, chat)), s.h.link.callsOf(WsRequestType.CloseSession).map { it.payload })
+    }
+
+    @Test
+    fun `an agent whose chats cannot be read stays until they can`() = runTest(UnconfinedTestDispatcher()) {
+        val s = hanging()
+        val move = async { s.h.moves.goOn(chat, s.limit, AccountFrames.WORK) }
+        s.state.listsAgents = false
+        s.turnCancelled()
+
+        assertIs<MoveResult.Failed>(move.await())
+        assertEquals(emptyList(), s.h.link.callsOf(WsRequestType.KillAgent).map { it.payload })
+
+        s.state.listsAgents = true
+        assertIs<MoveResult.Moved>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        assertEquals(listOf<Any?>(KillAgentPayload(oldAgent)), s.h.link.callsOf(WsRequestType.KillAgent).map { it.payload })
     }
 
     @Test
     fun `a second tap joins the first and a later one finds the chat moved`() = runTest(UnconfinedTestDispatcher()) {
-        val (h, _) = host()
-        val limit = h.limit()
-        val gate = h.link.hold(setChat)
-        val taps = List(2) { async { h.moves.goOn(chat, limit, AccountFrames.WORK) } }
-        assertEquals(mapOf(chat to AccountFrames.WORK), h.moves.moving.value)
+        val s = stopped()
+        val limit = s.limit
+        val gate = s.h.link.hold(setChat)
+        val taps = List(2) { async { s.h.moves.goOn(chat, limit, AccountFrames.WORK) } }
+        assertEquals(mapOf(chat to AccountFrames.WORK), s.h.moves.moving.value)
         gate.complete(Unit)
 
         assertTrue(taps.awaitAll().all { it is MoveResult.Moved })
-        assertEquals("Work", assertIs<MoveResult.MovedElsewhere>(h.moves.goOn(chat, limit, AccountFrames.WORK)).account?.name)
-        assertEquals(1, h.link.sentPrompts.size)
-        assertEquals(1, h.link.callsOf(setChat).size)
+        assertEquals("Work", assertIs<MoveResult.MovedElsewhere>(s.h.moves.goOn(chat, limit, AccountFrames.WORK)).account?.name)
+        assertEquals(1, s.h.link.sentPrompts.size)
+        assertEquals(1, s.h.link.callsOf(setChat).size)
     }
 
     @Test
     fun `an answer lost on the way is not mistaken for another device`() = runTest(UnconfinedTestDispatcher()) {
-        val (h, state) = host()
-        val limit = h.limit()
-        h.link.on(setChat) {
-            state.setChat(it as ChatAccountPayload)
+        val s = stopped()
+        s.h.link.on(setChat) {
+            s.state.setChat(it as ChatAccountPayload)
             WsResult.Failed(RequestFailure.Closed)
         }
-        assertIs<MoveResult.Failed>(h.moves.goOn(chat, limit, AccountFrames.WORK))
-        assertEquals(listOf("set_chat_claude_account"), h.moveFrames())
+        assertIs<MoveResult.Failed>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        assertEquals(listOf("set_chat_claude_account"), s.moveFrames)
 
-        assertIs<MoveResult.Moved>(h.moves.goOn(chat, limit, AccountFrames.WORK))
-        assertEquals(listOf("set_chat_claude_account", "close_session", "kill_agent", "spawn_agent", "load_session", "send_prompt"), h.moveFrames())
+        assertIs<MoveResult.Moved>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        assertEquals(listOf("set_chat_claude_account", "close_session", "kill_agent", "spawn_agent", "load_session", "send_prompt"), s.moveFrames)
     }
 
     @Test
-    fun `a failed reopen goes on from there`() = runTest(UnconfinedTestDispatcher()) {
-        val (h, _) = host()
-        val limit = h.limit()
-        val spawned = Fixtures.spawn(Fixtures.SPAWN_REPLY.replace(Fixtures.AGENT, NEW_AGENT))
-        h.link.refuse(WsRequestType.SpawnAgent, "acp_error", "no free slot")
-        assertEquals(MoveResult.Failed("no free slot"), h.moves.goOn(chat, limit, AccountFrames.WORK))
+    fun `after a refused reopen the limit still names the account that ran out and goes on with the same one`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped()
+        assertEquals(listOf("Spare", "Work"), s.limit.alternatives.map { it.name })
+        s.h.link.refuse(WsRequestType.SpawnAgent, "acp_error", "no free slot")
+        assertEquals(MoveResult.Failed("no free slot"), s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        runCurrent()
 
-        h.link.respond(WsRequestType.SpawnAgent, spawned)
-        assertIs<MoveResult.Moved>(h.moves.goOn(chat, limit, AccountFrames.WORK))
+        assertEquals("Personal", s.limit.account?.name)
+        assertEquals(listOf("Work", "Spare"), s.limit.alternatives.map { it.name })
+
+        s.h.link.respond(WsRequestType.SpawnAgent, Fixtures.spawn(Fixtures.SPAWN_REPLY.replace(Fixtures.AGENT, NEW_AGENT)))
+        assertIs<MoveResult.Moved>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        assertEquals(1, s.h.link.callsOf(setChat).size)
         assertEquals(
-            listOf("set_chat_claude_account", "close_session", "kill_agent", "spawn_agent", "spawn_agent", "load_session", "send_prompt"),
-            h.moveFrames(),
+            "You moved this chat from Claude account Personal to Work because Personal reached its 5-hour limit.",
+            s.h.link.sentPrompts.single().text?.substringBefore(" Continue"),
         )
     }
 
     @Test
-    fun `somebody else moved the chat first`() = runTest(UnconfinedTestDispatcher()) {
-        val (h, state) = host()
-        val limit = h.limit()
-        state.own = AccountFrames.SPARE.value
+    fun `after a refused reopen a third account can take the chat`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped()
+        s.h.link.refuse(WsRequestType.SpawnAgent, "acp_error", "no free slot")
+        s.h.moves.goOn(chat, s.limit, AccountFrames.WORK)
+        runCurrent()
+        s.h.link.respond(WsRequestType.SpawnAgent, Fixtures.spawn(Fixtures.SPAWN_REPLY.replace(Fixtures.AGENT, NEW_AGENT)))
 
-        assertEquals("Spare", assertIs<MoveResult.MovedElsewhere>(h.moves.goOn(chat, limit, AccountFrames.WORK)).account?.name)
-        assertEquals(emptyList(), h.moveFrames())
+        assertEquals("Spare", assertIs<MoveResult.Moved>(s.h.moves.goOn(chat, s.limit, AccountFrames.SPARE)).account.name)
+
+        assertEquals(
+            ChatAccountPayload(ProjectId("fixture-proj-a"), chat, AccountFrames.SPARE, expectedAccountId = AccountFrames.WORK),
+            s.h.link.callsOf(setChat).last().payload,
+        )
+        assertEquals("You moved this chat from Claude account Personal to Spare", s.h.link.sentPrompts.single().text?.substringBefore(" because"))
+    }
+
+    @Test
+    fun `a chat another phone is moving is not moved a second time`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped()
+        s.state.own = AccountFrames.WORK.value
+        s.h.accounts.load(claude, fresh = true)
+        runCurrent()
+
+        assertEquals("Personal", s.limit.account?.name)
+        assertEquals("Work", assertIs<MoveResult.MovedElsewhere>(s.h.moves.goOn(chat, s.limit, AccountFrames.SPARE)).account?.name)
+        assertEquals(emptyList(), s.moveFrames)
+    }
+
+    @Test
+    fun `somebody else moved the chat first`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped()
+        s.state.own = AccountFrames.SPARE.value
+
+        assertEquals("Spare", assertIs<MoveResult.MovedElsewhere>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK)).account?.name)
+        assertEquals(emptyList(), s.moveFrames)
     }
 
     @Test
     fun `a view-only phone and a signed out account stop before the agent does`() = runTest(UnconfinedTestDispatcher()) {
-        val (h, _) = host()
-        val limit = h.limit()
-        h.link.refuse(setChat, "forbidden", "`set_chat_claude_account` requires write capability; this connection is view-only")
-        assertEquals(MoveResult.ViewOnly, h.moves.goOn(chat, limit, AccountFrames.WORK))
-        h.link.refuse(setChat, "claude_account_signed_out", "Work is not signed in.")
-        assertEquals(MoveResult.SignedOut("Work is not signed in."), h.moves.goOn(chat, limit, AccountFrames.WORK))
+        val s = stopped()
+        s.h.link.refuse(setChat, "forbidden", "`set_chat_claude_account` requires write capability; this connection is view-only")
+        assertEquals(MoveResult.ViewOnly, s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        s.h.link.refuse(setChat, "claude_account_signed_out", "Work is not signed in.")
+        assertEquals(MoveResult.SignedOut("Work is not signed in."), s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
 
-        assertEquals(listOf("set_chat_claude_account", "set_chat_claude_account"), h.moveFrames())
+        assertEquals(listOf("set_chat_claude_account", "set_chat_claude_account"), s.moveFrames)
     }
 
     @Test
-    fun `a turn that hangs at the limit is cancelled first`() = runTest(UnconfinedTestDispatcher()) {
-        val (h, _) = host()
-        val limit = h.limit()
-        h.transcripts.open(chat)
-        val stream = h.link.stream(Fixtures.CHAT)
-        stream.event(Fixtures.at(Fixtures.USER_PROMPT))
-        val cancel = WsRequestType.CancelPrompt
-        h.link.respond(cancel, Empty)
-
-        val move = async { h.moves.goOn(chat, limit, AccountFrames.WORK) }
-        assertEquals(listOf("set_chat_claude_account", "cancel_prompt"), h.moveFrames())
-        stream.event(Fixtures.at(Fixtures.PROMPT_COMPLETE.replace("end_turn", "cancelled")))
+    fun `waiting messages follow the notice to the new agent`() = runTest(UnconfinedTestDispatcher()) {
+        val s = hanging()
+        assertIs<SubmitResult.Queued>(s.h.actions.submit(chat, oldAgent, "also run the tests"))
+        val move = async { s.h.moves.goOn(chat, s.limit, AccountFrames.WORK) }
+        assertEquals("cancel_prompt", s.moveFrames.last())
+        s.event("prompt_complete", """"stopReason":"cancelled","turnId":"${Fixtures.TURN}"""")
+        assertIs<SubmitResult.Queued>(s.h.actions.submit(chat, oldAgent, "and tell me"))
+        s.busy(false)
 
         assertIs<MoveResult.Moved>(move.await())
-        assertEquals("close_session", h.moveFrames()[2])
+        runCurrent()
+
+        assertEquals(
+            listOf(
+                oldAgent to "record fixtures",
+                newAgent to "You moved this chat",
+                newAgent to "also run the tests",
+                newAgent to "and tell me",
+            ),
+            s.h.link.sentPrompts.map { it.agentId to it.start },
+        )
+    }
+
+    @Test
+    fun `waiting messages stay while a move is half done and go out behind the notice`() = runTest(UnconfinedTestDispatcher()) {
+        val s = hanging()
+        s.h.actions.submit(chat, oldAgent, "also run the tests")
+        s.h.link.refuse(WsRequestType.SpawnAgent, "acp_error", "no free slot")
+        val move = async { s.h.moves.goOn(chat, s.limit, AccountFrames.WORK) }
+        s.turnCancelled()
+        assertEquals(MoveResult.Failed("no free slot"), move.await())
+
+        assertEquals(listOf("also run the tests"), s.h.actions.prompt(chat).value.queued.map { it.text })
+        assertEquals(listOf("record fixtures"), s.h.link.sentPrompts.map { it.text })
+
+        s.h.link.respond(WsRequestType.SpawnAgent, Fixtures.spawn(Fixtures.SPAWN_REPLY.replace(Fixtures.AGENT, NEW_AGENT)))
+        assertIs<MoveResult.Moved>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        runCurrent()
+        assertEquals(
+            listOf(newAgent to "You moved this chat", newAgent to "also run the tests"),
+            s.h.link.sentPrompts.drop(1).map { it.agentId to it.start },
+        )
+    }
+
+    @Test
+    fun `a move the account refuses leaves the queue to the agent it had`() = runTest(UnconfinedTestDispatcher()) {
+        val s = hanging()
+        s.h.actions.submit(chat, oldAgent, "also run the tests")
+        s.h.link.refuse(setChat, "claude_account_signed_out", "Work is not signed in.")
+        assertIs<MoveResult.SignedOut>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+
+        s.turnCancelled()
+
+        assertEquals(oldAgent to "also run the tests", s.h.link.sentPrompts.last().let { it.agentId to it.text })
+    }
+
+    @Test
+    fun `a notice the host refuses is not a move and goes out again with the same turn`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped()
+        s.h.link.promptReply = { WsResult.Err(WsError(WsErrorCode("rate_limited"), "a turn is already running")) }
+
+        assertEquals(MoveResult.Failed("a turn is already running"), s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        runCurrent()
+        assertEquals(emptyList(), s.h.actions.prompt(chat).value.queued)
+        assertEquals("Personal", s.limit.account?.name)
+
+        s.h.link.promptReply = { WsResult.Ok(SendPromptReply.Completed(StopReason.EndTurn)) }
+        assertIs<MoveResult.Moved>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        assertEquals(2, s.h.link.sentPrompts.size)
+        assertEquals(1, s.h.link.sentPrompts.map { it.turnId }.toSet().size)
+        assertEquals(1, s.h.link.callsOf(WsRequestType.SpawnAgent).size)
+    }
+
+    @Test
+    fun `the move is through when the host took the notice`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped()
+        s.h.link.promptReply = { awaitCancellation() }
+
+        val move = async { s.h.moves.goOn(chat, s.limit, AccountFrames.WORK) }
+        val notice = s.h.link.sentPrompts.single()
+        assertFalse(move.isCompleted, "the host has not said that it has the notice")
+        s.userPrompt(checkNotNull(notice.turnId).value)
+
+        assertEquals("Work", assertIs<MoveResult.Moved>(move.await()).account.name)
     }
 
     private companion object {

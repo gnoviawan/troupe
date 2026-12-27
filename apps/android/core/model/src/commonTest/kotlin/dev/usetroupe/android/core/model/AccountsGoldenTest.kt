@@ -78,6 +78,12 @@ class AccountsGoldenTest {
         assertEquals("AccountEntry(id=a1, builtin=false, signedIn=true)", AccountEntry(AccountId("a1"), "me@example.com", signedIn = true).toString())
         assertEquals("ClaudeLoginCode(accountId=a1)", ClaudeLoginCode(AccountId("a1"), "secret").toString())
         assertEquals("ClaudeLoginLink", ClaudeLoginLink("https://example.com/?state=secret").toString())
+        val action = LimitAction(SessionId("s1"), "failed", reason = "The Claude account \"me@example.com\" is not signed in.")
+        assertEquals("LimitAction(sessionId=s1, action=failed, at=null, to=null)", action.toString())
+        val usage = AccountUsageEntry(AccountId("a1"), AccountUsageStatus.Error, message = "me@example.com has no plan")
+        assertEquals("AccountUsageEntry(accountId=a1, status=Error, checkedAt=0)", usage.toString())
+        val event = SessionEvents.decode(WsEventType("claude_limit_action"), TroupeJson.parseToJsonElement("""{"to":{"id":"a1","name":"me@example.com"}}"""))
+        assertEquals("Unknown(type=claude_limit_action)", event.toString())
     }
 
     private fun <P, R> roundTrip(method: WsMethod<P, R>) {

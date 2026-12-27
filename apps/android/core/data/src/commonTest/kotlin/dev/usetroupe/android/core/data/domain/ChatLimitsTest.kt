@@ -125,6 +125,29 @@ class ChatLimitsTest : PlatformTest() {
     }
 
     @Test
+    fun `a chat another phone put on an account with room offers no second move`() = runTest(UnconfinedTestDispatcher()) {
+        val m = AccountProvider.Claude.methods
+        val w = watch { answer(m.listAccounts, AccountFrames.accounts(chats = """"${Fixtures.CHAT}":"${AccountFrames.WORK}"""")) }
+        w.event("agent_error", """"message":"Claude 5-hour limit reached","code":-32603,"providerCode":"provider_quota_exceeded"""")
+
+        assertEquals(emptyList(), w.limit?.alternatives?.map { it.name })
+        assertTrue(w.limit?.over(AccountFrames.NOW) == true, "Work has used 71%")
+    }
+
+    @Test
+    fun `a chat whose own account is out goes on with the others`() = runTest(UnconfinedTestDispatcher()) {
+        val m = AccountProvider.Claude.methods
+        val w = watch {
+            answer(m.listAccounts, AccountFrames.accounts(chats = """"${Fixtures.CHAT}":"${AccountFrames.WORK}""""))
+            answer(m.listUsage, AccountFrames.CLAUDE_USAGE.replace(""""percent":71.0""", """"percent":100.0"""))
+        }
+        w.event("agent_error", """"message":"Claude 5-hour limit reached","code":-32603,"providerCode":"provider_quota_exceeded"""")
+
+        assertEquals("Work", w.limit?.account?.name)
+        assertEquals(listOf("Spare"), w.limit?.alternatives?.map { it.name })
+    }
+
+    @Test
     fun `an older host still has the limit without its accounts`() = runTest(UnconfinedTestDispatcher()) {
         val w = watch { refuse(AccountProvider.Claude.methods.listAccounts.type, "not_implemented", "unknown request type") }
         w.event("agent_error", """"message":"Claude 5-hour limit reached","code":-32603,"providerCode":"provider_quota_exceeded"""")

@@ -221,6 +221,26 @@ class AccountsRepositoryTest : PlatformTest() {
     }
 
     @Test
+    fun `a name in a refusal and a sign-in link stay out of toString`() = runTest(UnconfinedTestDispatcher()) {
+        val refusal = "The Claude account \"me@example.com\" is not signed in."
+        val h = accountHost {
+            answer(AccountSignInMethods.StartClaudeLink, """{"url":"https://claude.example/authorize?state=secret"}""")
+            refuse(claude.methods.setDefault.type, "claude_account_signed_out", refusal)
+            refuse(claude.methods.remove.type, "not_found", refusal)
+        }
+        val texts = listOf(
+            h.accounts.setDefault(claude, AccountFrames.WORK),
+            h.accounts.remove(claude, AccountFrames.WORK),
+            h.accounts.startLinkSignIn(AccountFrames.WORK),
+            AccountsState.Failed(refusal),
+            MoveResult.SignedOut(refusal),
+            MoveResult.Failed(refusal),
+        ).map { it.toString() }
+
+        assertEquals(listOf("SignedOut", "Failed(code=not_found)", "Done(value=ClaudeLoginLink)", "Failed", "SignedOut", "Failed"), texts)
+    }
+
+    @Test
     fun `claude signs in with a link and a code`() = runTest(UnconfinedTestDispatcher()) {
         val h = accountHost {
             answer(AccountSignInMethods.StartClaudeLink, """{"url":"https://claude.example/authorize"}""")

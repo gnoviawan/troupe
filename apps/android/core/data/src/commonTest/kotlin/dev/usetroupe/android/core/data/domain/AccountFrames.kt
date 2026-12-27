@@ -135,7 +135,11 @@ fun TestScope.accountHost(provider: AccountProvider = AccountProvider.Claude, co
     val picker = PickerRepository(link, scope)
     val chats = ChatsRepository(link, scope)
     val transcripts = TranscriptRepository(link, "host", scope, compute = UnconfinedTestDispatcher(testScheduler))
-    val actions = ChatActions(link, agents, picker, scope, idFactory = idFactory, chats = chats)
+    val actions = ChatActions(
+        link, agents, picker, scope, idFactory = idFactory, chats = chats,
+        turnEnds = transcripts.turnEnds,
+        hostBusy = { id -> chats.chats.value.any { it.id == id && it.busy } },
+    )
     val accounts = AccountsRepository(link, agents, picker, clock, idFactory)
     val limits = ChatLimits(transcripts, chats, accounts, scope, clock)
     val moves = AccountMoves(link, accounts, agents, chats, transcripts, actions, limits, scope, idFactory)
