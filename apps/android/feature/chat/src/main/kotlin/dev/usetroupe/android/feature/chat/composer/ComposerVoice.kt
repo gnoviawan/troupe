@@ -16,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -231,7 +232,7 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
  * what went wrong), then the toolbar. [onWords] gets what Use hands back, when there is any.
  */
 @Composable
-internal fun DictationPanel(voice: VoiceInput, listening: VoicePhase.Listening, onWords: (String) -> Unit) {
+internal fun ColumnScope.DictationPanel(voice: VoiceInput, listening: VoicePhase.Listening, onWords: (String) -> Unit) {
     var choosing by rememberSaveable { mutableStateOf(false) }
     if (listening.words.isNotEmpty()) DictatedWords(listening)
     val problem = listening.problem
@@ -259,18 +260,21 @@ internal fun DictationPanel(voice: VoiceInput, listening: VoicePhase.Listening, 
 
 /** The dictated words in the field's place and type, the newest line in view; the ones that may still change are muted. */
 @Composable
-private fun DictatedWords(listening: VoicePhase.Listening) {
+private fun ColumnScope.DictatedWords(listening: VoicePhase.Listening) {
     val colors = TroupeTheme.colors
     val scroll = rememberScrollState()
     LaunchedEffect(scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+    val style = TroupeTheme.typography.field.copy(lineHeight = 26.sp)
     Text(
         buildAnnotatedString {
             append(listening.words)
             addStyle(SpanStyle(color = colors.mutedForeground), listening.text.length.coerceAtMost(length), length)
         },
-        style = TroupeTheme.typography.field.copy(lineHeight = 26.sp),
+        style = style,
         color = colors.foreground,
         modifier = Modifier
+            .weight(1f, fill = false)
+            .leastHeight(13.dp, style)
             .fillMaxWidth()
             .padding(start = 16.dp, end = 14.dp, top = 13.dp)
             .heightIn(max = 120.dp)
