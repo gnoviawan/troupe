@@ -156,7 +156,7 @@ internal fun Composer(
             dock,
             { CompositionLocalProvider(LocalOnRaised provides (tray != null), content = card) },
             { if (tray != null) Box(Modifier.raised(TroupeRadii.DockShape)) },
-            { tray?.invoke() },
+            { if (tray != null) tray() },
         ),
         modifier = modifier.fillMaxWidth(),
         measurePolicy = ComposerStack,
