@@ -123,6 +123,7 @@ private const val SUBVIEW_BENEATH_SHIFT = 0.3f
  * - Reduced motion: every move is instant and views swap with a 150ms fade.
  *
  * @param title the title of the view on top; it cross-fades when it changes
+ * @param footer stays under the body, which scrolls above it: the buttons that decide something
  * @param content the body of the view [route] (`null` is the root)
  */
 @Composable
@@ -135,6 +136,7 @@ fun TroupeMobileSheet(
     onBack: () -> Unit = {},
     bodyPadding: PaddingValues = SheetBodyPadding,
     bodySpacing: Dp = 8.dp,
+    footer: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.(route: String?) -> Unit,
 ) {
     val colors = TroupeTheme.colors
@@ -299,7 +301,11 @@ fun TroupeMobileSheet(
                     bodySpacing = bodySpacing,
                     content = content,
                     modifier = Modifier.weight(1f, fill = false),
+                    footed = footer != null,
                 )
+                if (footer != null) {
+                    Box(Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)) { footer() }
+                }
             }
         }
     }
@@ -401,12 +407,14 @@ private fun SheetViews(
     bodySpacing: Dp,
     content: @Composable ColumnScope.(route: String?) -> Unit,
     modifier: Modifier = Modifier,
+    footed: Boolean = false,
 ) {
     val colors = TroupeTheme.colors
     val density = LocalDensity.current
-    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // A footer keeps clear of the navigation bar itself.
+    val navBottom = if (footed) 0.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // Zero with gesture navigation, the bar's height with buttons.
-    val buttons = WindowInsets.tappableElement.asPaddingValues().calculateBottomPadding()
+    val buttons = if (footed) 0.dp else WindowInsets.tappableElement.asPaddingValues().calculateBottomPadding()
     val bottomPadding = max(12.dp, navBottom - buttons)
     var rootHeightPx by remember { mutableIntStateOf(0) }
     val pathTransition = updateTransition(targetState = path, label = "sheet-views")

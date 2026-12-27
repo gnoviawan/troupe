@@ -24,13 +24,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.MultiContentMeasurePolicy
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.data.composer.sent
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeSpinner
@@ -73,12 +80,11 @@ internal sealed interface ComposerCardEvent {
  * (`+`, the agent pill, mic, Send). Chat, New chat and Home all render this, so they cannot drift;
  * what differs comes in through [state] and three slots.
  *
- * The menu takes only the height left once the card is placed, so on a short screen with the
- * keyboard up it shrinks and scrolls instead of sliding under the keyboard. While dictating, the
- * card is the [DictationPanel] (chat spec v2 H1); a refused microphone puts a banner
- * above it (H3).
+ * On a short screen the card keeps its place and the rest gives way ([ComposerStack]). While
+ * dictating, the card is the [DictationPanel] (chat spec v2 H1); a refused microphone puts a
+ * banner above it (H3).
  *
- * @param above over the menu: a chat's decision cards and queue
+ * @param above over the menu: a chat's decision cards and queue, the most important first
  * @param dock attached to the card's top edge: a chat's work strip, New chat's context strip
  * @param band the card's first rows: a notice, the edit label, a launch banner
  */
@@ -90,48 +96,102 @@ internal fun Composer(
     modifier: Modifier = Modifier,
     editor: ComposerEditor = PlainTextComposerEditor,
     focusRequester: FocusRequester = remember { FocusRequester() },
-    above: @Composable ColumnScope.() -> Unit = {},
+    above: @Composable () -> Unit = {},
     dock: @Composable () -> Unit = {},
     band: @Composable ColumnScope.() -> Unit = {},
 ) {
     val onAssist: (AssistEvent) -> Unit = { onEvent(ComposerCardEvent.Assist(it)) }
     val onPicker: (ModelPickerEvent) -> Unit = { onEvent(ComposerCardEvent.Picker(it)) }
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        above()
-        state.menu?.let { InlineMenuPanel(it, state.assist, onAssist, onPicker, Modifier.weight(1f, fill = false)) }
-        if (voice.phase == VoicePhase.Blocked) MicBlockedBanner(onAllow = voice::allow)
-        Column(Modifier.fillMaxWidth()) {
-            dock()
-            ComposerCard {
-                val listening = voice.phase as? VoicePhase.Listening
-                if (listening != null) {
-                    DictationPanel(voice, listening) { words -> onEvent(ComposerCardEvent.DraftChanged(state.draft.insertDictation(words))) }
-                    return@ComposerCard
-                }
-                band()
-                AttachmentStrip(state.draft.attachments, state.assist.local.notice, enabled = state.enabled, onAssist = onAssist)
-                ComposerInput(
-                    draft = state.draft,
-                    placeholder = state.placeholder,
-                    enabled = state.enabled,
-                    contentDescription = state.inputLabel,
-                    editor = editor,
-                    onDraftChange = { onEvent(ComposerCardEvent.DraftChanged(it)) },
-                    onSubmitShortcut = { if (state.sendMode == SendMode.Send || state.sendMode == SendMode.Queue) onEvent(ComposerCardEvent.Submit) },
-                    focusRequester = focusRequester,
-                )
-                ComposerToolbar(onAdd = { onEvent(ComposerCardEvent.OpenAdd) }, picker = state.picker, onPicker = onPicker) {
-                    if (voice.phase != VoicePhase.Unavailable) MicButton(enabled = state.enabled, onClick = voice::start)
-                    when (state.sendMode) {
-                        SendMode.Queue -> {
-                            StopButton(prominent = false, onClick = { onEvent(ComposerCardEvent.Stop) })
-                            QueueButton(onClick = { onEvent(ComposerCardEvent.Submit) })
-                        }
-                        SendMode.Stop -> StopButton(prominent = true, onClick = { onEvent(ComposerCardEvent.Stop) })
-                        SendMode.Send, SendMode.SendDisabled, SendMode.Sending ->
-                            SendButton(state.sendMode, onClick = { onEvent(ComposerCardEvent.Submit) }, label = state.sendLabel)
+    val card: @Composable () -> Unit = {
+        ComposerCard {
+            val listening = voice.phase as? VoicePhase.Listening
+            if (listening != null) {
+                DictationPanel(voice, listening) { words -> onEvent(ComposerCardEvent.DraftChanged(state.draft.insertDictation(words))) }
+                return@ComposerCard
+            }
+            band()
+            AttachmentStrip(state.draft.attachments, state.assist.local.notice, enabled = state.enabled, onAssist = onAssist)
+            ComposerInput(
+                draft = state.draft,
+                placeholder = state.placeholder,
+                enabled = state.enabled,
+                contentDescription = state.inputLabel,
+                editor = editor,
+                onDraftChange = { onEvent(ComposerCardEvent.DraftChanged(it)) },
+                onSubmitShortcut = { if (state.sendMode == SendMode.Send || state.sendMode == SendMode.Queue) onEvent(ComposerCardEvent.Submit) },
+                focusRequester = focusRequester,
+                // The toolbar is placed first; a long draft scrolls in what is left, down to one line.
+                modifier = Modifier.weight(1f, fill = false).leastHeight(15.dp, 26.sp),
+            )
+            ComposerToolbar(onAdd = { onEvent(ComposerCardEvent.OpenAdd) }, picker = state.picker, onPicker = onPicker) {
+                if (voice.phase != VoicePhase.Unavailable) MicButton(enabled = state.enabled, onClick = voice::start)
+                when (state.sendMode) {
+                    SendMode.Queue -> {
+                        StopButton(prominent = false, onClick = { onEvent(ComposerCardEvent.Stop) })
+                        QueueButton(onClick = { onEvent(ComposerCardEvent.Submit) })
                     }
+                    SendMode.Stop -> StopButton(prominent = true, onClick = { onEvent(ComposerCardEvent.Stop) })
+                    SendMode.Send, SendMode.SendDisabled, SendMode.Sending ->
+                        SendButton(state.sendMode, onClick = { onEvent(ComposerCardEvent.Submit) }, label = state.sendLabel)
                 }
+            }
+        }
+    }
+    Layout(
+        contents = listOf(
+            above,
+            { state.menu?.let { InlineMenuPanel(it, state.assist, onAssist, onPicker) } },
+            { if (voice.phase == VoicePhase.Blocked) MicBlockedBanner(onAllow = voice::allow) },
+            dock,
+            card,
+        ),
+        modifier = modifier.fillMaxWidth(),
+        measurePolicy = ComposerStack,
+    )
+}
+
+/**
+ * Above, menu, banner and dock over the card, 8dp apart; the dock touches the card. The card is
+ * measured first and leaves the first thing above it room for its buttons. The rest gets what is left,
+ * most important first, and what cannot show its own buttons any more is left out until there is room.
+ */
+private object ComposerStack : MultiContentMeasurePolicy {
+    override fun MeasureScope.measure(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult {
+        val (above, menu, banner, dock, card) = measurables
+        val width = constraints.maxWidth
+        val gap = 8.dp.roundToPx()
+        var left = constraints.maxHeight.coerceAtMost(MAX_ROOM)
+        fun Measurable.take(height: Int, space: Int = gap) =
+            measure(Constraints(maxWidth = width, maxHeight = height.coerceAtLeast(0))).also { left -= it.height + space }
+
+        fun Measurable.takeIfItFits() = if (minIntrinsicHeight(width) <= left - gap) take(left - gap) else null
+
+        val first = above.firstOrNull()
+        val composer = card.single().let { composer ->
+            if (first == null) {
+                composer.take(left, space = 0)
+            } else {
+                val held = first.minIntrinsicHeight(width) + gap
+                composer.take(maxOf(left - held, composer.minIntrinsicHeight(width)), space = 0)
+            }
+        }
+        val cards = above.mapNotNull { if (it === first) it.take(left - gap) else it.takeIfItFits() }
+        val banners = banner.mapNotNull { it.takeIfItFits() }
+        val docked = dock.map { it.take(left, space = 0) }
+        // The menu is a lazy list, which has no least height to ask for: it scrolls in whatever is left.
+        val menus = if (left > gap) menu.map { it.take(left - gap) } else emptyList()
+
+        val spaced = cards + menus + banners
+        val rest = docked + composer
+        return layout(width, spaced.sumOf { it.height + gap } + rest.sumOf { it.height }) {
+            var y = 0
+            spaced.forEach {
+                it.placeRelative(0, y)
+                y += it.height + gap
+            }
+            rest.forEach {
+                it.placeRelative(0, y)
+                y += it.height
             }
         }
     }
@@ -196,10 +256,11 @@ private fun ComposerInput(
     editor: ComposerEditor,
     onDraftChange: (ComposerDraft) -> Unit,
     onSubmitShortcut: () -> Unit,
+    modifier: Modifier = Modifier,
     focusRequester: FocusRequester = remember { FocusRequester() },
 ) {
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .clickable(interactionSource = null, indication = null, enabled = enabled) { focusRequester.requestFocus() }
             .padding(start = 16.dp, end = 14.dp, top = 13.dp, bottom = 2.dp),
@@ -232,7 +293,7 @@ private fun ComposerToolbar(
     trailing: @Composable () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 8.dp),
+        Modifier.leastHeight(48.dp).fillMaxWidth().padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

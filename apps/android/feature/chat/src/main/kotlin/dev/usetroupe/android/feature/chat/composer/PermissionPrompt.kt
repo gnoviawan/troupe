@@ -3,31 +3,42 @@ package dev.usetroupe.android.feature.chat.composer
 import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.core.design.troupeShadow
 
 /** The reject button: an option's id, or null to cancel the request when the agent offered no reject. */
@@ -89,9 +100,12 @@ fun permissionTapAllowed(shownAtMs: Long, nowMs: Long, guardMs: Long = PERMISSIO
 
 internal val DecisionCardShape = RoundedCornerShape(18.dp)
 
+/** A command shows six lines of 13/19 type; the rest scrolls. */
+private const val COMMAND_LINES = 6
+
 /**
- * The permission card (v2 `D1`): the question, the full tool title in Paper Mono on a `muted`
- * well, then Allow once (primary), Always (secondary) and Deny (ghost) on one row. The warning
+ * The permission card (v2 `D1`): the question, the tool title in Paper Mono on a `muted` well that
+ * scrolls past six lines, "Show all" when there is more, then [PermissionButtons]. The warning
  * ring says it needs you. There is no dismiss: the agent waits, and the composer under the card
  * answers in your own words.
  */
@@ -99,10 +113,86 @@ internal val DecisionCardShape = RoundedCornerShape(18.dp)
 internal fun PermissionPrompt(request: PermissionRequest, onEvent: (ComposerEvent) -> Unit) {
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
+    val quiet = type.row.copy(fontSize = 14.sp, lineHeight = 20.sp)
+    val browser = request.tool == DecisionTool.Browser
+    val commandMax = with(LocalDensity.current) { (19.sp * COMMAND_LINES).toDp() } + 20.dp
+    DecisionCard(
+        tag = "decision-card",
+        bodyMax = if (browser) CardBodyMax else commandMax,
+        title = {
+            Text(
+                request.tool.question,
+                style = type.row.copy(fontSize = 15.sp, lineHeight = 22.sp),
+                fontWeight = FontWeight.Medium,
+                color = colors.foreground,
+                modifier = Modifier.semantics { heading() },
+            )
+        },
+        note = {
+            Column {
+                askingLine(request)?.let { Text(it, style = quiet, color = colors.mutedForeground, modifier = Modifier.padding(top = 4.dp)) }
+                if (request.options.isEmpty()) {
+                    Text(
+                        "The agent gave no choices. Deny keeps this action blocked.",
+                        style = quiet,
+                        color = colors.mutedForeground,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            }
+        },
+        more = {
+            if (!browser) {
+                ComposerButton(
+                    onClick = { onEvent(ComposerEvent.ShowCommand(request.requestId)) },
+                    style = ComposerButtonStyle.Quiet,
+                    horizontalPadding = 8.dp,
+                    contentColor = colors.secondaryForeground,
+                    modifier = Modifier.testTag("decision-show-all"),
+                ) {
+                    Icon(TroupeIcons.Maximize2, contentDescription = null, modifier = Modifier.size(16.dp))
+                    ButtonLabel(showAllLabel(request.toolTitle))
+                }
+            }
+        },
+        buttons = { PermissionButtons(request, onEvent) },
+    ) {
+        if (browser) {
+            Text(BROWSER_WHY, style = quiet, color = colors.mutedForeground, modifier = Modifier.cardScroll())
+        } else {
+            Text(
+                request.toolTitle,
+                style = type.code.copy(fontSize = 13.sp, lineHeight = 19.sp),
+                color = colors.secondaryForeground,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("decision-command")
+                    .background(colors.muted, RoundedCornerShape(10.dp))
+                    .cardScroll()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            )
+        }
+    }
+}
+
+/** "Show all 37 lines", or "Show it all" for one long line. */
+internal fun showAllLabel(command: String): String {
+    val lines = command.count { it == '\n' } + 1
+    return if (lines > 1) "Show all $lines lines" else "Show it all"
+}
+
+/**
+ * Allow once (primary), Always (secondary) and Deny (ghost), then any other option on a quieter
+ * line. A tap right after they appear is ignored, so a double tap never answers. More options than
+ * the screen has room for scroll.
+ */
+@Composable
+internal fun PermissionButtons(request: PermissionRequest, onEvent: (ComposerEvent) -> Unit) {
     val layout = remember(request.options) { decisionLayout(request.options) }
     val shownAt = remember(request.requestId) { SystemClock.uptimeMillis() }
+    val browser = request.tool == DecisionTool.Browser
     fun guarded(event: ComposerEvent) {
-        val guardMs = if (request.tool == DecisionTool.Browser) BROWSER_TICKET_GUARD_MS else PERMISSION_ACTIVATION_GUARD_MS
+        val guardMs = if (browser) BROWSER_TICKET_GUARD_MS else PERMISSION_ACTIVATION_GUARD_MS
         if (permissionTapAllowed(shownAt, SystemClock.uptimeMillis(), guardMs)) onEvent(event)
     }
     fun answer(option: PermissionChoice) = guarded(
@@ -112,85 +202,66 @@ internal fun PermissionPrompt(request: PermissionRequest, onEvent: (ComposerEven
             ComposerEvent.RespondPermission(request.requestId, option.optionId)
         },
     )
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .testTag("decision-card")
-            .decisionChrome()
-            .semantics { liveRegion = LiveRegionMode.Polite }
-            .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
-    ) {
-        Text(
-            request.tool.question,
-            style = type.row.copy(fontSize = 15.sp, lineHeight = 22.sp),
-            fontWeight = FontWeight.Medium,
-            color = colors.foreground,
-            modifier = Modifier.semantics { heading() },
-        )
-        askingLine(request)?.let {
-            Text(it, style = type.row.copy(fontSize = 14.sp, lineHeight = 20.sp), color = colors.mutedForeground, modifier = Modifier.padding(top = 4.dp))
+    // v2 `D4`: consent asks first, so Allow is the primary, Not now the secondary, and the standing grant is quiet.
+    val quiet = if (browser) listOfNotNull(layout.always) + layout.quiet else layout.quiet
+    Column(if (quiet.isEmpty()) Modifier else Modifier.verticalScroll(rememberScrollState())) {
+        DecisionButtons(Modifier.semantics { contentDescription = "Permission options" }) {
+            layout.primary?.let { DecisionButton(if (browser) BROWSER_ALLOW else it.name, ComposerButtonStyle.Primary) { answer(it) } }
+            // v2 `D1` reads "Always": an agent's own name ("Always allow") does not fit the
+            // secondary at 412dp, and the confirm that follows names the full scope.
+            layout.always?.takeIf { !browser }?.let { DecisionButton(ALWAYS_LABEL, ComposerButtonStyle.Secondary) { answer(it) } }
+            DecisionButton(
+                if (browser) BROWSER_DENY else layout.reject.label,
+                if (browser) ComposerButtonStyle.Secondary else ComposerButtonStyle.Ghost,
+            ) { guarded(ComposerEvent.RespondPermission(request.requestId, layout.reject.optionId)) }
         }
-        if (request.tool == DecisionTool.Browser) {
-            Text(
-                BROWSER_WHY,
-                style = type.row.copy(fontSize = 14.sp, lineHeight = 20.sp),
-                color = colors.mutedForeground,
-                modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
-            )
-        } else {
-            Text(
-                request.toolTitle,
-                style = type.code.copy(fontSize = 13.sp, lineHeight = 19.sp),
-                color = colors.secondaryForeground,
-                modifier = Modifier
-                    .padding(top = 10.dp, bottom = 12.dp)
-                    .fillMaxWidth()
-                    .testTag("decision-command")
-                    .background(colors.muted, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-            )
-        }
-        if (request.options.isEmpty()) {
-            Text(
-                "The agent gave no choices. Deny keeps this action blocked.",
-                style = type.row.copy(lineHeight = 20.sp),
-                color = colors.mutedForeground,
-                modifier = Modifier.padding(bottom = 10.dp),
-            )
-        }
-        if (request.tool == DecisionTool.Browser) {
-            // v2 `D4`: consent asks first, so Allow is the primary and Not now the secondary.
-            Row(Modifier.fillMaxWidth().semantics { contentDescription = "Permission options" }, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                layout.primary?.let { option ->
-                    DecisionButton(BROWSER_ALLOW, ComposerButtonStyle.Primary, Modifier.weight(1f)) { answer(option) }
-                }
-                DecisionButton(BROWSER_DENY, ComposerButtonStyle.Secondary, Modifier.weight(1f)) {
-                    guarded(ComposerEvent.RespondPermission(request.requestId, layout.reject.optionId))
-                }
-            }
-            layout.always?.let { option -> QuietOption(option.name) { answer(option) } }
-        } else {
-            Row(
-                Modifier.fillMaxWidth().semantics { contentDescription = "Permission options" },
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                layout.primary?.let { option ->
-                    DecisionButton(option.name, ComposerButtonStyle.Primary, Modifier.weight(1.3f)) { answer(option) }
-                }
-                // v2 `D1` reads "Always": an agent's own name ("Always allow") does not fit the
-                // secondary at 412dp, and the confirm that follows names the full scope.
-                layout.always?.let { option ->
-                    DecisionButton(ALWAYS_LABEL, ComposerButtonStyle.Secondary, Modifier.weight(1f)) { answer(option) }
-                }
-                // `1.3fr 1fr auto`: Deny takes its label's width, or the row when it stands alone.
-                val rejectWidth = if (layout.primary == null && layout.always == null) Modifier.weight(1f) else Modifier
-                DecisionButton(layout.reject.label, ComposerButtonStyle.Ghost, rejectWidth.widthIn(min = 72.dp)) {
-                    guarded(ComposerEvent.RespondPermission(request.requestId, layout.reject.optionId))
-                }
-            }
-        }
-        layout.quiet.forEach { option -> QuietOption(option.name) { answer(option) } }
+        quiet.forEach { option -> QuietOption(option.name) { answer(option) } }
     }
+}
+
+/** The whole command with line numbers, over the same buttons. */
+@Composable
+internal fun CommandSheet(request: PermissionRequest, onEvent: (ComposerEvent) -> Unit) {
+    TroupeMobileSheet(
+        visible = true,
+        onDismissRequest = { onEvent(ComposerEvent.CloseSheet) },
+        title = request.tool.question,
+        bodyPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+        footer = { PermissionButtons(request, onEvent) },
+    ) {
+        NumberedLines(request.toolTitle)
+    }
+}
+
+/** One text, so it reads and wraps as the command does; each number is drawn beside its line's first row. */
+@Composable
+private fun NumberedLines(text: String) {
+    val colors = TroupeTheme.colors
+    val style = TroupeTheme.typography.code.copy(fontSize = 13.sp, lineHeight = 20.sp)
+    val starts = remember(text) { listOf(0) + text.indices.filter { text[it] == '\n' }.map { it + 1 } }
+    val measurer = rememberTextMeasurer()
+    val gutter = remember(starts, style, measurer) { measurer.measure("${starts.size}", style).size.width }
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    Text(
+        text,
+        style = style,
+        color = colors.foreground,
+        onTextLayout = { layout = it },
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("command-lines")
+            .drawWithCache {
+                val numbers = starts.indices.map { measurer.measure("${it + 1}", style.copy(color = colors.mutedForeground)) }
+                onDrawBehind {
+                    // A new text is laid out before it is drawn, but this block can still hold the old one's starts.
+                    val lines = layout?.takeIf { it.layoutInput.text.text == text } ?: return@onDrawBehind
+                    numbers.forEachIndexed { i, number ->
+                        drawText(number, topLeft = Offset((gutter - number.size.width).toFloat(), lines.getLineTop(lines.getLineForOffset(starts[i]))))
+                    }
+                }
+            }
+            .padding(start = with(LocalDensity.current) { gutter.toDp() } + 14.dp),
+    )
 }
 
 /** The card chrome shared by decisions: `card`, radius 18, the large shadow and a `warning`/35% ring. */
@@ -202,7 +273,7 @@ internal fun Modifier.decisionChrome(): Modifier {
         .border(1.dp, colors.warning.copy(alpha = 0.35f), DecisionCardShape)
 }
 
-/** A 44dp, radius-12 decision button in [style]. */
+/** A 44dp, radius-12 decision button in [style]; its 14dp sides may shrink to 8dp before the row wraps. */
 @Composable
 internal fun DecisionButton(
     label: String,
@@ -215,7 +286,7 @@ internal fun DecisionButton(
         onClick = onClick,
         style = style,
         height = 44.dp,
-        horizontalPadding = 14.dp,
+        horizontalPadding = 8.dp,
         shape = RoundedCornerShape(12.dp),
         enabled = enabled,
         contentColor = if (style == ComposerButtonStyle.Ghost) TroupeTheme.colors.foreground else null,
