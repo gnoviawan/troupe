@@ -1,4 +1,5 @@
 import { remove } from '@tauri-apps/plugin-fs'
+import { pathToFileUrl } from '@/components/chat/chat-attachments'
 
 /**
  * Best-effort deletion of a temp file created by the composer (e.g. a pasted
@@ -35,12 +36,21 @@ export function registerSessionTempFiles(sessionId: string, paths: readonly stri
  * Delete every app-owned temp file registered for a session and clear the
  * registry entry. Called when a session is closed/deleted so sent temp files
  * do not linger in the OS temp dir forever.
+ *
+ * A file in `queuedUris` stays, and stays registered: a prompt that still waits
+ * links it, and the next close that finds nothing waiting deletes it.
  */
-export async function deleteSessionTempFiles(sessionId: string): Promise<void> {
+export async function deleteSessionTempFiles(
+  sessionId: string,
+  queuedUris: readonly string[] = []
+): Promise<void> {
   const set = sessionTempFiles.get(sessionId)
   if (!set) return
-  sessionTempFiles.delete(sessionId)
-  await Promise.all(Array.from(set).map((p) => deleteTempFile(p)))
+  const paths = Array.from(set)
+  const kept = paths.filter((p) => queuedUris.includes(pathToFileUrl(p)))
+  if (kept.length > 0) sessionTempFiles.set(sessionId, new Set(kept))
+  else sessionTempFiles.delete(sessionId)
+  await Promise.all(paths.filter((p) => !kept.includes(p)).map((p) => deleteTempFile(p)))
 }
 
 /**

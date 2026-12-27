@@ -459,9 +459,12 @@ impl State {
             return;
         }
         self.invalidate_session_reopen(&id);
-        // The app's staged files for the chat (pasted images) go with it.
+        // The app's staged files for the chat (pasted images) go with it. The queue
+        // outlives this close, so the files its prompts link stay for the next
+        // agent (#3652).
         fx.push(Effect::DeleteSessionTempFiles {
             session_id: id.clone(),
+            queued: self.queued_file_uris(&id),
         });
         if self.book.ephemeral_sessions.remove(&id)
             && self.messages.get(&id).is_none_or(Vec::is_empty)
