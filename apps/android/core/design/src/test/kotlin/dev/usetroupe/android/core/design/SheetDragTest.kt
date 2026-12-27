@@ -32,6 +32,13 @@ class SheetDragTest {
     }
 
     @Test
+    fun aFlickOnTheBodyCountsFrom24dp() {
+        fun flick(offsetDp: Float) = SheetDrag.shouldDismiss(offsetDp, 600f, 2000f, flickFromDp = SheetDrag.BODY_FLICK_FROM_DP)
+        assertFalse(flick(24f))
+        assertTrue(flick(25f))
+    }
+
+    @Test
     fun aFingerOnItsWayBackUpKeepsTheSheet() {
         assertFalse(SheetDrag.shouldDismiss(offsetDp = 200f, sheetHeightDp = 600f, velocityDpPerS = -151f))
         assertTrue(SheetDrag.shouldDismiss(offsetDp = 200f, sheetHeightDp = 600f, velocityDpPerS = -149f))

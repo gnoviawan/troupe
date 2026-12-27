@@ -5,9 +5,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -18,12 +16,12 @@ import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.unit.Velocity
+import dev.usetroupe.android.core.design.TouchWatch
 import dev.usetroupe.android.core.design.TroupeMotion
 import dev.usetroupe.android.core.design.letGo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** An owner that was asked to close the sheet and still shows it after this keeps it: it comes back. */
@@ -44,20 +42,20 @@ internal class SheetPull(private val scope: CoroutineScope) : NestedScrollConnec
         private set
     var heightPx by mutableFloatStateOf(0f)
 
+    /** The touch on the body. */
+    val touch = TouchWatch()
+
     private var move: Job? = null
 
-    /** On its way out at the finger's speed. */
-    var leaving = false
+    /** Pulled off the screen. Its owner hears of it then, not before, so a sheet caught on the way is still open. */
+    var out = false
         private set
-
-    private var out by mutableStateOf(false)
 
     /** Catches the sheet where it is. True when it was still moving. */
     fun grab(): Boolean {
         val moving = move?.isActive == true
         move?.cancel()
         move = null
-        leaving = false
         out = false
         return moving
     }
@@ -73,27 +71,25 @@ internal class SheetPull(private val scope: CoroutineScope) : NestedScrollConnec
         offsetPx = SheetDrag.offsetFor(rawPx / density) * density
     }
 
-    fun release(velocityPx: Float, cancelled: Boolean = false) {
+    fun release(velocityPx: Float, cancelled: Boolean, flickFromDp: Float = 0f) {
         grab()
-        val leaves = SheetDrag.shouldDismiss(offsetPx / density, heightPx / density, velocityPx / density, cancelled)
-        leaving = leaves
+        // Closed by its owner under the finger: that close carries it out from here.
+        if (!shown) return
+        val leaves = SheetDrag.shouldDismiss(offsetPx / density, heightPx / density, velocityPx / density, cancelled, flickFromDp)
+        // A sheet that comes back up does not first go on down.
+        val back = if (leaves || (offsetPx > 0f && velocityPx > 0f)) 0f else velocityPx
         move = scope.launch {
             if (leaves) {
                 letGo(offsetPx, heightPx, velocityPx, motion) { offsetPx = it }
+                if (!shown) return@launch
                 out = true
+                onDismiss()
                 delay(KEPT_AFTER_MS)
                 if (!shown) return@launch
-                leaving = false
                 out = false
             }
-            letGo(offsetPx, 0f, if (leaves) 0f else velocityPx, motion) { offsetPx = it }
+            letGo(offsetPx, 0f, back, motion) { offsetPx = it }
         }
-        if (leaves) onDismiss()
-    }
-
-    /** Waits until the sheet is off the screen. */
-    suspend fun awaitOut() {
-        snapshotFlow { out }.first { it }
     }
 
     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -113,7 +109,7 @@ internal class SheetPull(private val scope: CoroutineScope) : NestedScrollConnec
 
     override suspend fun onPreFling(available: Velocity): Velocity {
         if (offsetPx <= 0f) return Velocity.Zero
-        release(available.y)
+        release(available.y, cancelled = touch.taken, flickFromDp = SheetDrag.BODY_FLICK_FROM_DP)
         return available
     }
 }
@@ -133,7 +129,8 @@ internal fun Modifier.pullToClose(pull: SheetPull): Modifier = pointerInput(pull
             val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
             speed.addPointerInputChange(change)
             if (change.changedToUpIgnoreConsumed()) {
-                released = true
+                // A touch the system takes away ends as one that is up and already consumed.
+                released = !change.isConsumed
                 if (dragging) change.consume()
                 break
             }
