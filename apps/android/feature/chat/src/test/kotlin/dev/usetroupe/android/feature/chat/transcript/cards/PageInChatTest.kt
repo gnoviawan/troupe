@@ -65,7 +65,11 @@ class PageInChatTest : CardsTestBase() {
         composer = { BasicTextField("", onValueChange = {}) }
         show(card)
         val page = checkNotNull(webView())
-        rule.runOnUiThread { assertTrue(page.requestFocus()) }
+        rule.runOnUiThread {
+            // As a real one is.
+            page.isFocusableInTouchMode = true
+            assertTrue(page.requestFocus())
+        }
         page.stops()
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("build/outputs/roborazzi/cards/page-stopped-in-focus.png")
