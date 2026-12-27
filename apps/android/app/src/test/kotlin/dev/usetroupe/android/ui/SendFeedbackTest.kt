@@ -7,6 +7,7 @@ import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SwitchOutcome
 import dev.usetroupe.android.core.data.domain.SwitchStep
+import dev.usetroupe.android.core.data.domain.TranscriptFold
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TurnId
@@ -25,6 +26,7 @@ import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
 import dev.usetroupe.android.feature.chat.transcript.ThinkingStep
 import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
+import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.session.LinkState
 import kotlinx.coroutines.CompletableDeferred
@@ -173,6 +175,46 @@ class SendFeedbackTest {
         assertEquals(1, phone.bubbles("Keep going").size)
         assertEquals(1, phone.ws.submitted.size)
         assertEquals("and then this", phone.composer.draft.text)
+    }
+
+    /** Until the echo opens the turn, the host's activity watch still calls this chat idle. */
+    @Test
+    fun aHostThatStillCallsTheChatIdleDoesNotEndTheWait() = runTest(main.dispatcher) {
+        val up = CompletableDeferred<Unit>()
+        val phone = Phone(this, FakeWorkspace().apply { agentStart = up::await })
+        val status = mutableListOf<ChatHeaderStatus?>()
+        backgroundScope.launch { phone.chat.status.collect { status += it } }
+        fun hostSays(idle: Boolean) {
+            phone.ws.transcriptOf("c2").update { TranscriptFold.hostActivity(it, idle) }
+            runCurrent()
+        }
+        hostSays(idle = true)
+        phone.open("c2")
+        phone.send("Keep going")
+        assertEquals(ChatHeaderStatus.Working, phone.chat.status.value)
+        status.clear()
+
+        for (idle in listOf(true, false, true)) {
+            hostSays(idle)
+            assertEquals(1, phone.bubbles("Keep going").size)
+            assertEquals(ThinkingStep.StartingAgent(claude), phone.step)
+            assertEquals(SendMode.Sending, phone.composer.sendMode)
+        }
+
+        up.complete(Unit)
+        runCurrent()
+        for (idle in listOf(false, true)) {
+            hostSays(idle)
+            assertEquals(1, phone.bubbles("Keep going").size)
+            assertEquals(ThinkingStep.Replying, phone.step)
+            assertEquals(SendMode.Stop, phone.composer.sendMode)
+        }
+
+        phone.ws.echo("c2", "Keep going")
+        runCurrent()
+        assertEquals(1, phone.bubbles("Keep going").size)
+        assertEquals("an open turn outlasts an idle word that is late", ThinkingStep.Replying, phone.step)
+        assertTrue("the top bar read $status", status.all { it == ChatHeaderStatus.Working })
     }
 
     @Test
