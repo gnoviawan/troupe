@@ -1,3 +1,4 @@
+```openui
 days = ["1 Dec", "2 Dec", "3 Dec", "4 Dec", "5 Dec", "6 Dec", "7 Dec", "8 Dec", "9 Dec", "10 Dec", "11 Dec", "12 Dec", "13 Dec", "14 Dec"]
 root = Stack([grouped, line, gain, wide, rings, half, pie, radar, sizes])
 grouped = Card([CardHeader("Grouped"), BarChart(["Quarter one", "Quarter two"], [Series("Planned", [120, 90]), Series("Spent", [80, 140])], "grouped", "Quarter", "Thousand euros")])
@@ -9,3 +10,4 @@ half = Card([CardHeader("Half a donut"), PieChart(["Yes", "No", "Undecided"], [4
 pie = Card([CardHeader("Eight parts"), PieChart(["Rent", "Food", "Travel", "Phone", "Books", "Music", "Gifts", "Coffee"], [900, 420, 180, 60, 45, 30, 25, 22])])
 radar = Card([CardHeader("Eight spokes"), RadarChart(["Communication", "Speed", "Accuracy", "Teamwork", "Planning", "Creativity", "Endurance", "Listening"], [Series("Now", [6, 8, 7, 5, 4, 9, 6, 7]), Series("Goal", [8, 8, 9, 8, 7, 9, 8, 9])])])
 sizes = Card([CardHeader("Bubbles"), ScatterChart([ScatterSeries("Cities", [Point(3, 40, 9), Point(8, 62, 21), Point(14, 71, 4), Point(22, 80, 1)])], "Millions of people", "Percent online")])
+```

@@ -1,3 +1,4 @@
+```openui
 root = Card([form])
 form = Form("visit", Buttons([Button("Book", null, "primary"), Button("Skip", Action([@ToAssistant("Skip it")]), "secondary")]), [who, size, days, extras, news, colour, plan])
 who = FormControl("Your name", Input("who", "Name", "text", {required: true}), "As on the ticket")
@@ -7,3 +8,4 @@ extras = FormControl("Extras", CheckBoxGroup("extras", [CheckBoxItem("Breakfast"
 news = SwitchGroup("news", [SwitchItem("Send me news", "", "mail")])
 colour = FormControl("Colours", Chips("colour", "multiple", [ChipItem("r", "Red"), ChipItem("b", "Blue")], null, ["b"]))
 plan = FormControl("Plan", OptionCards("plan", "single", [OptionCard("s", "Simple", "Room only", Icon("bed")), OptionCard("f", "Full", "All meals")]))
+```

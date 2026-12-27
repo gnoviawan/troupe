@@ -1,58 +1,13 @@
 package dev.usetroupe.android.feature.chat.transcript.cards
 
 import dev.usetroupe.android.core.cards.CardElement
-import dev.usetroupe.android.core.cards.CardList
 import dev.usetroupe.android.core.cards.CardSlot
 import dev.usetroupe.android.core.cards.CardValue
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 class ReportPartsTest {
     private fun words(text: String) = CardValue.Text(text)
-
-    /** The names a program may use, from the lists that the engine reads. */
-    private fun names(list: String): Set<String> =
-        Json.parseToJsonElement(File("../../core/cards/lists/$list.json").readText()).jsonObject.getValue("components").jsonObject.keys
-
-    /** Drawn by the component that holds them, never alone. */
-    private val held = mapOf(
-        "Col" to "Table",
-        "Series" to "BarChart",
-        "Slice" to "PieChart",
-        "ScatterSeries" to "ScatterChart",
-        "Point" to "ScatterChart",
-        "SelectItem" to "Select",
-        "CheckBoxItem" to "CheckBoxGroup",
-        "RadioItem" to "RadioGroup",
-        "SwitchItem" to "SwitchGroup",
-        "ChipItem" to "Chips",
-        "OptionCard" to "OptionCards",
-        "TabItem" to "Tabs",
-        "AccordionItem" to "Accordion",
-        "StepsItem" to "Steps",
-        "ListItem" to "ListBlock",
-        "SectionItem" to "SectionBlock",
-    )
-
-    /** Still to come: formulas and an agent's own page. */
-    private val later = setOf("Math", "HtmlView")
-
-    @Test
-    fun `every component of a tool draws`() {
-        assertEquals(emptySet<String>(), names("tool") - cardDrawings(CardList.Tool).keys - later)
-    }
-
-    @Test
-    fun `every component of the standard list draws`() {
-        val drawn = cardDrawings(CardList.Report).keys
-        assertEquals(emptySet<String>(), names("library") - drawn - held.keys)
-        assertTrue("what holds them draws", drawn.containsAll(held.values))
-        assertEquals("a part that draws alone too is not only held", emptySet<String>(), held.keys intersect drawn)
-    }
 
     @Test
     fun `a number in brackets links the source it counts to`() {

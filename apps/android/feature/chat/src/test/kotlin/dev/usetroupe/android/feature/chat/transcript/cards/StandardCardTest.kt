@@ -7,9 +7,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
@@ -17,7 +15,6 @@ import androidx.compose.ui.test.performTouchInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -28,15 +25,21 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w360dp-h800dp-xhdpi")
-class StandardCardTest {
-    @get:Rule
-    val rule = createComposeRule()
-
-    private val stage by lazy { CardStage(rule) }
-
+class StandardCardTest : CardsTestBase() {
+    /** Shows [program] and makes sure that all of it draws. */
     private fun shows(program: String) {
-        stage.show(program)
-        assertFalse("part of the card is missing", stage.says("could not be drawn") || stage.says("cannot be drawn") || stage.says("NOT A CARD"))
+        show(if (program.startsWith("```")) program else "```openui\n$program\n```")
+        assertFalse("part of the card is missing", says("could not be drawn") || says("cannot be drawn") || says("root = "))
+    }
+
+    private fun says(words: String): Boolean = rule.onAllNodesWithText(words, substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    /** The words themselves, wherever they are: their line or their card takes the tap. */
+    private fun press(words: String) {
+        rule.onAllNodesWithText(words, useUnmergedTree = true)[0].performScrollTo().performTouchInput { click() }
+        rule.waitForIdle()
+        // The next press is no double tap.
+        rule.mainClock.advanceTimeBy(1_000)
     }
 
     private fun type(label: String, words: String) {
@@ -46,28 +49,28 @@ class StandardCardTest {
 
     @Test
     fun `a form sends every field once the required one is filled`() {
-        shows(CardStage.sample("form"))
-        assertTrue(stage.says("As on the ticket"))
-        stage.press("Book")
-        assertTrue(stage.sent.isEmpty() && stage.says("This field is required"))
+        shows(sample("form"))
+        assertTrue(says("As on the ticket"))
+        press("Book")
+        assertTrue(sent.isEmpty() && says("This field is required"))
         type("Your name", "Ana")
-        for (pick in listOf("A week", "Parking", "Send me news", "Red", "Full", "Book")) stage.press(pick)
-        assertEquals(listOf("Book\n- Your name: Ana\n- Party: 2\n- Stay: 7\n- Extras: food, car\n- news: mail\n- Colours: b, r\n- Plan: f"), stage.sent)
+        for (pick in listOf("A week", "Parking", "Send me news", "Red", "Full", "Book")) press(pick)
+        assertEquals(listOf("Book\n- Your name: Ana\n- Party: 2\n- Stay: 7\n- Extras: food, car\n- news: mail\n- Colours: b, r\n- Plan: f"), sent)
     }
 
     @Test
     fun `only a primary button waits for the form`() {
-        shows(CardStage.sample("form"))
-        stage.press("Skip")
-        assertTrue("${stage.sent}", stage.sent.single().startsWith("Skip it\n- Party: 2"))
+        shows(sample("form"))
+        press("Skip")
+        assertTrue("${sent}", sent.single().startsWith("Skip it\n- Party: 2"))
     }
 
     @Test
     fun `a bound field changes what the card shows`() {
         shows("root = Stack([SwitchGroup(\"s\", [SwitchItem(\"Details\", \"\", \"on\")], \"clear\", \$show), \$show.on ? TextContent(\"Shown now\") : null])\n\$show = {on: false}")
-        assertFalse(stage.says("Shown now"))
-        stage.press("Details")
-        assertTrue(stage.says("Shown now"))
+        assertFalse(says("Shown now"))
+        press("Details")
+        assertTrue(says("Shown now"))
     }
 
     @Test
@@ -76,40 +79,40 @@ class StandardCardTest {
             "root = Stack([Button(\"Edit\", Action([@Set(\$open, true)])), Modal(\"Edit it\", \$open, [TextContent(\"Inside\"), " +
                 "Select(\"room\", [SelectItem(\"a\", \"Attic\"), SelectItem(\"b\", \"Barn\")], \"Pick a room\"), Button(\"Done\", Action([@Set(\$open, false)]))])])\n\$open = false",
         )
-        assertFalse(stage.says("Inside"))
-        stage.press("Edit")
-        assertTrue(stage.says("Edit it") && stage.says("Inside"))
-        stage.node("Pick a room").performClick()
-        stage.node("Barn").performClick()
+        assertFalse(says("Inside"))
+        press("Edit")
+        assertTrue(says("Edit it") && says("Inside"))
+        press("Pick a room")
+        press("Barn")
         rule.waitForIdle()
-        assertTrue("the pick is in the field", stage.says("Barn"))
-        assertFalse("the list closed", stage.says("Attic"))
-        assertTrue("the dialog did not", stage.says("Inside"))
-        stage.node("Done").performClick()
+        assertTrue("the pick is in the field", says("Barn"))
+        assertFalse("the list closed", says("Attic"))
+        assertTrue("the dialog did not", says("Inside"))
+        press("Done")
         rule.waitForIdle()
-        assertFalse(stage.says("Inside"))
+        assertFalse(says("Inside"))
     }
 
     @Test
     fun `sections open side by side and the first one starts open`() {
         shows("""root = SectionBlock([SectionItem("a", "First", [TextContent("In first")]), SectionItem("b", "Second", [TextContent("In second")])])""")
-        assertTrue(stage.says("In first") && !stage.says("In second"))
-        stage.press("Second")
-        assertTrue(stage.says("In first") && stage.says("In second"))
-        stage.press("First")
-        assertTrue(!stage.says("In first") && stage.says("In second"))
+        assertTrue(says("In first") && !says("In second"))
+        press("Second")
+        assertTrue(says("In first") && says("In second"))
+        press("First")
+        assertTrue(!says("In first") && says("In second"))
     }
 
     @Test
     fun `a tab and a fold show what they hold`() {
-        shows(CardStage.sample("standard"))
-        assertTrue(stage.says("Land at noon") && !stage.says("Later") && !stage.says("A coat"))
-        stage.press("Costs")
-        assertTrue(stage.says("Later") && !stage.says("Land at noon"))
-        stage.press("What to pack")
-        assertTrue(stage.says("A coat"))
-        stage.press("Visas")
-        assertTrue("one fold is open at the most", stage.says("None") && !stage.says("A coat"))
+        shows(sample("standard"))
+        assertTrue(says("Land at noon") && !says("Later") && !says("A coat"))
+        press("Costs")
+        assertTrue(says("Later") && !says("Land at noon"))
+        press("What to pack")
+        assertTrue(says("A coat"))
+        press("Visas")
+        assertTrue("one fold is open at the most", says("None") && !says("A coat"))
     }
 
     @Test
@@ -118,59 +121,60 @@ class StandardCardTest {
             """root = Stack([FollowUpBlock([FollowUpItem("Tell me more")]), ListBlock([ListItem("Plain"), ListItem("Paris", "France", null, "Go", Action([@ToAssistant("Plan a trip")]))]), tiles])
 tiles = SnippetCardBlock([SnippetCardItem("x", IconText(Icon("sun"), "info", "m", "Sunny"), Text("number", "31")), SnippetCardItem("y", IconText(Icon("cloud"), "info", "m", "Cloudy"))], "grid", true, Action([@ToAssistant("Weather")]))""",
         )
-        stage.press("Tell me more")
-        stage.node("Plain").performScrollTo().performTouchInput { click() }
-        stage.node("Paris").performScrollTo().performTouchInput { click() }
-        stage.node("Sunny").performScrollTo().performTouchInput { click() }
+        press("Tell me more")
+        press("Plain")
+        press("Paris")
+        press("Sunny")
         rule.waitForIdle()
         val card = """{"itemIndex":0,"itemId":"x","itemTitle":"Sunny","itemValue":"31"}"""
-        assertEquals(listOf("Tell me more", "Plan a trip", "Weather\n\nSelected item: $card"), stage.sent)
+        assertEquals(listOf("Tell me more", "Plan a trip", "Weather\n\nSelected item: $card"), sent)
     }
 
     @Test
     fun `a table draws the buttons in its cells`() {
         shows("""root = Table([Col("Task", ["Write", "Test"]), Col("Do", @Each(["Write", "Test"], "t", Button("Open " + t, Action([@ToAssistant("Open " + t)]))), "action")])""")
-        assertTrue(stage.says("Task") && stage.says("Write"))
-        stage.press("Open Test")
-        assertEquals(listOf("Open Test"), stage.sent)
+        assertTrue(says("Task") && says("Write"))
+        press("Open Test")
+        assertEquals(listOf("Open Test"), sent)
     }
 
     @Test
     fun `an edited table sends only what changed`() {
         shows("""root = EditableTable("stock", [{type: "text", key: "name", header: "Name"}, {type: "number", key: "left", header: "Left"}], [{id: "r1", values: ["Nails", 5]}])""")
-        assertFalse(stage.says("Save changes"))
+        assertFalse(says("Save changes"))
         type("Left", "50")
-        assertTrue(stage.says("1 cell changed"))
-        stage.press("Save changes")
-        assertEquals(listOf("Save changes to stock\n- r1, Left: 50 (was 5)"), stage.sent)
-        assertFalse("what was sent is the new start", stage.says("Save changes"))
+        assertTrue(says("1 cell changed"))
+        press("Save changes")
+        assertEquals(listOf("Save changes to stock\n- r1, Left: 50 (was 5)"), sent)
+        assertFalse("what was sent is the new start", says("Save changes"))
         type("Left", "7")
-        stage.press("Reset")
-        assertFalse(stage.says("1 cell changed"))
+        press("Reset")
+        assertFalse(says("1 cell changed"))
         assertTrue(rule.onNode(hasContentDescription("Left") and hasSetTextAction()).fetchSemanticsNode().config[SemanticsProperties.EditableText].text == "50")
     }
 
     @Test
     fun `a card's sources are listed and cited`() {
         shows("""root = Card([TextContent("Water boils at 100 C [1].")], [{title: "Boiling", sourceName: "Physics", url: "https://physics.test/b"}])""")
-        assertTrue(stage.says("Sources"))
-        stage.node("Boiling (Physics)").performScrollTo().performTouchInput { click() }
-        assertEquals(listOf("https://physics.test/b"), stage.links)
+        assertTrue(says("Sources"))
+        press("Boiling (Physics)")
+        assertTrue("the app asks before it opens it", says("https://physics.test/b"))
     }
 
     @Test
     fun `a notice appears with its flag`() {
         shows("root = Stack([Button(\"Save\", Action([@Set(\$saved, true)])), Callout(\"success\", \"Saved\", \"All **done**.\", \$saved)])\n\$saved = false")
-        assertFalse(stage.says("Saved"))
-        stage.press("Save")
-        assertTrue(stage.says("Saved"))
+        assertFalse(says("Saved"))
+        press("Save")
+        assertTrue(says("Saved"))
     }
 
     @Test
     fun `while the reply arrives nothing is sent`() {
-        stage.show("""root = Stack([FollowUpBlock([FollowUpItem("Tell me more")]), TextContent("Here")])""", streaming = true)
-        stage.node("Tell me more").performTouchInput { click() }
-        assertTrue(stage.sent.isEmpty())
+        streaming = true
+        shows("""root = Stack([FollowUpBlock([FollowUpItem("Tell me more")]), TextContent("Here")])""")
+        press("Tell me more")
+        assertTrue(sent.isEmpty())
     }
 
     private fun value(part: String) = SemanticsMatcher("says $part") { node ->
@@ -195,7 +199,7 @@ tiles = SnippetCardBlock([SnippetCardItem("x", IconText(Icon("sun"), "info", "m"
         )
         shows("root = Stack([${charts.joinToString { "Card([${it.first}])" }}])")
         for ((chart, words) in charts) {
-            assertTrue("$chart says $words", rule.onAllNodes(value(words), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() || stage.says(words))
+            assertTrue("$chart says $words", rule.onAllNodes(value(words), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() || says(words))
         }
     }
 
@@ -239,6 +243,6 @@ tiles = SnippetCardBlock([SnippetCardItem("x", IconText(Icon("sun"), "info", "m"
             """SnippetCardBlock([SnippetCardItem("a", ImageText("https://a.test/x.png", "", "Bus"), BoldText("number", "7", "-2%", "metric")), SnippetCardItem("b", IconText(Icon("nope", "travel"), "soft", "l", "Trip", "Soon", true, "vertical"))])""" to "-2%",
         )
         shows("root = Stack([${shown.joinToString { it.first }}])")
-        for ((part, words) in shown) assertTrue(part, stage.says(words))
+        for ((part, words) in shown) assertTrue(part, says(words))
     }
 }

@@ -1,3 +1,4 @@
+```openui
 root = Card([head, when, stay, budget, note, room, colour, table, slides, gallery, code, words, buttons], [{title: "Boiling", sourceName: "Physics", url: "https://physics.test/b"}, {title: "A book on tea"}])
 head = CardHeader("Everything else", "One of each")
 when = FormControl("Day", DatePicker("when"), "Any day this year")
@@ -12,3 +13,4 @@ gallery = ImageGallery([{src: "https://a.test/x.png", alt: "A cat", details: "As
 code = MarkDownRenderer("**Bold**, `code` and a list:\n\n- one\n- two", "sunk")
 words = Stack([TextContent("Water boils at 100 C [1].", "small"), Callout("error", "Failed", "The oven is **cold** [2]."), TextCallout("neutral", "", "Only a description."), Separator(), Label("A label")], "column", "s")
 buttons = Buttons([Button("Save", null, "primary"), Button("Delete", null, "secondary", "destructive"), Button("Later", null, "tertiary"), IconButton("Copy it", Icon("copy"), Action([@ToAssistant("Copy")]))])
+```
