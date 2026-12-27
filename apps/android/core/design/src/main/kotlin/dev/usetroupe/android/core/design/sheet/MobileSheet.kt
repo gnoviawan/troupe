@@ -87,6 +87,7 @@ import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.hairlineTop
 import dev.usetroupe.android.core.design.inertWhile
 import dev.usetroupe.android.core.design.troupeShadow
 import kotlinx.coroutines.Job
@@ -304,7 +305,12 @@ fun TroupeMobileSheet(
                     footed = footer != null,
                 )
                 if (footer != null) {
-                    Box(Modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp)) { footer() }
+                    Box(
+                        Modifier
+                            .hairlineTop(colors.border)
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 12.dp),
+                    ) { footer() }
                 }
             }
         }
