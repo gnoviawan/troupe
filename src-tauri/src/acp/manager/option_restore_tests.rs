@@ -202,7 +202,7 @@ async fn a_turn_that_gets_ready_while_its_chat_moves_learns_that() {
         agent_id: old,
         session_id: chat,
     } = host.open_chat().await;
-    let new = host.spawn_agent(&[]).await;
+    let new = host.spawn_agent(&[("MOCK_RESUME_DELAY", "1")]).await;
     let restoring = host.acp.begin_restoring(&old, &chat);
     restoring.opened();
 
@@ -215,8 +215,16 @@ async fn a_turn_that_gets_ready_while_its_chat_moves_learns_that() {
         turn_id: Some("turn-1".to_string()),
         origin: TurnOrigin::User,
     };
-    // Polled first, so the old agent still says that it has the chat.
-    let turn = run_prompt_turn(&host.acp, &host.relay, request);
+    // The reopen would be refused after the turn began. The old agent still
+    // says that it has the chat.
+    let turn = async {
+        eventually("the reopen in flight", || async {
+            let activity = host.acp.agent_activity(&new).await.ok()?;
+            (activity.reopens_in_flight > 0).then_some(())
+        })
+        .await;
+        run_prompt_turn(&host.acp, &host.relay, request).await
+    };
     let moves = async {
         let (acp, chat) = (&host.acp, chat.clone());
         let opens = acp.resume_session(&new, chat, host.cwd(), Vec::new(), None);
@@ -284,6 +292,7 @@ async fn restore_with(
             let _ = reply.send(Ok(OptionSet {
                 options: None,
                 reported: Vec::new(),
+                during_reopen: false,
             }));
             if config_id == late {
                 tokio::time::advance(super::RESTORE_WAIT).await;
@@ -404,8 +413,9 @@ async fn a_stop_does_not_wait_for_an_agent_that_does_not_say_whether_it_has_the_
     assert!(matches!(refused, PromptTurnError::Stopped), "{refused:?}");
 }
 
+/// It goes by what the disk has, not by the agent's own options.
 #[tokio::test]
-async fn a_reopen_goes_on_without_the_record_when_the_disk_hangs() {
+async fn a_reopen_goes_on_with_the_last_record_when_the_disk_hangs() {
     let root = tempfile::tempdir().unwrap();
     let cwd = root.path().join("cwd");
     std::fs::create_dir_all(&cwd).unwrap();
@@ -427,7 +437,8 @@ async fn a_reopen_goes_on_without_the_record_when_the_disk_hangs() {
         payload: json!({"agentId": "a", "sessionId": "chat", "configOptions": options}),
     };
     store.enqueue_event(record).unwrap();
-    assert_eq!(recorded_options(Some(&store), "chat").await, Some(options));
+    let recorded = recorded_options(Some(&store), "chat").await;
+    assert_eq!(recorded, Some(options.clone()));
 
     let (entered, _) = oneshot::channel();
     let gate = WriterGate::new(entered);
@@ -441,7 +452,7 @@ async fn a_reopen_goes_on_without_the_record_when_the_disk_hangs() {
     .await;
     let took = start.elapsed();
     gate.release();
-    assert_eq!(read.expect("the reopen goes on"), None);
+    assert_eq!(read.expect("the reopen goes on"), Some(options));
     assert_eq!(took.as_secs(), 5);
 }
 
@@ -494,6 +505,7 @@ fn a_reopened_agent_is_recorded_with_its_own_approval_options() {
         json!(options)
     };
     let recorded = |approve| Some(options("plan", "high", approve));
+    let with_approval_of = |reported: &Value, recorded| with_approval_of(reported, recorded, &[]);
     let reported = |approve| options("act", "low", approve);
     let kept = |approve| Some(options("plan", "high", Some(approve)));
     assert_eq!(with_approval_of(&reported(None), recorded(None)), None);
@@ -514,4 +526,30 @@ fn a_reopened_agent_is_recorded_with_its_own_approval_options() {
     let all = reported(Some(true));
     assert_eq!(with_approval_of(&all, None), Some(all.clone()));
     assert_eq!(with_approval_of(&reported(None), None), None);
+}
+
+/// What the user set while the agent reopened the chat is newer than the
+/// record. Whether the agent asks is what the agent says.
+#[test]
+fn a_reopened_agent_is_recorded_with_what_was_set_meanwhile() {
+    let options = |effort: &str, approve: bool| {
+        json!([
+            {"id": "effort", "currentValue": effort},
+            {"id": "auto_approve", "currentValue": approve},
+        ])
+    };
+    let effort = ("effort".to_string(), json!("high"));
+    let approve = ("auto_approve".to_string(), json!(true));
+    let merged = |reported: bool, picks: &[(String, Value)]| {
+        let recorded = Some(options("low", false));
+        with_approval_of(&options("medium", reported), recorded, picks)
+    };
+    let picks = [effort, approve];
+    assert_eq!(merged(true, &picks[..1]), Some(options("high", true)));
+    assert_eq!(merged(false, &picks), Some(options("high", false)));
+    assert_eq!(
+        merged(true, &picks),
+        None,
+        "each was recorded when it was set"
+    );
 }
