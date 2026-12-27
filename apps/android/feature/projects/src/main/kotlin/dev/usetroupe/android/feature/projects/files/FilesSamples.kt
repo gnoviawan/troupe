@@ -1,6 +1,5 @@
 package dev.usetroupe.android.feature.projects.files
 
-
 /** Files tab states matching the approved mockup frames, for screenshots and previews. */
 object FilesSamples {
     private const val DIR = "src/settings"

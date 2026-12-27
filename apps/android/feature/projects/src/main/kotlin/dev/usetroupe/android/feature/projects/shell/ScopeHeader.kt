@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -62,6 +63,8 @@ data class ScopeUi(
             link == ScopeLink.NotAllowed -> ", remote access is off"
             else -> ""
         }
+
+    internal val branchWords: String get() = branch?.let { " \u00B7 $it" }.orEmpty()
 
     internal val label: String
         get() = buildString {
@@ -137,9 +140,12 @@ fun ScopeHeader(scope: ScopeUi, onOpen: () -> Unit, modifier: Modifier = Modifie
                 )
                 Icon(TroupeIcons.ChevronDown, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(18.dp))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (scope.computer != null) ScopeLamp(scope.link)
-                ScopeLine(scope)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (scope.computer != null) {
+                    val line = with(LocalDensity.current) { type.meta.lineHeight.toDp() }
+                    Box(Modifier.height(line), contentAlignment = Alignment.Center) { ScopeLamp(scope.link) }
+                }
+                if (largeText) ScopeLines(scope) else ScopeLine(scope)
             }
         }
         actions()
@@ -181,7 +187,7 @@ private fun ScopeLine(scope: ScopeUi) {
         content = {
             Part(scope.computer ?: ScopeUi.NO_COMPUTER)
             Part(scope.linkWords)
-            Part(scope.branch?.let { " \u00B7 $it" }.orEmpty())
+            Part(scope.branchWords)
         },
     ) { (name, words, branch), constraints ->
         fun room(width: Int) = Constraints(maxWidth = width.coerceAtLeast(0), maxHeight = constraints.maxHeight)
@@ -199,6 +205,16 @@ private fun ScopeLine(scope: ScopeUi) {
         }
     }
 }
+
+/** The same words over two lines: one line of large text has no room for the computer's name. */
+@Composable
+private fun ScopeLines(scope: ScopeUi) = Text(
+    text = (scope.computer ?: ScopeUi.NO_COMPUTER) + scope.linkWords + scope.branchWords,
+    style = TroupeTheme.typography.meta,
+    color = TroupeTheme.colors.mutedForeground,
+    maxLines = 2,
+    overflow = TextOverflow.Ellipsis,
+)
 
 /** The press fill starts this much before the text, which stays on the text edge. */
 private val PRESS_INSET = 8.dp

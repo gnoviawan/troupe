@@ -93,7 +93,7 @@ sealed interface HostCover {
 
     data class PolicyOff(val state: RemotePolicyOffUiState) : HostCover
 
-    /** Out of reach for 30 s, offline, needs pairing again, or refused: the strip and the saved chats. */
+    /** Out of reach for 30 s, offline, needs pairing again, or refused: why, and the saved chats. */
     data class Offline(val state: OfflineHostUiState) : HostCover
 }
 
