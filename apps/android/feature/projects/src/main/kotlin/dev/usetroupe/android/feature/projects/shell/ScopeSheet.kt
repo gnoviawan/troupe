@@ -82,7 +82,7 @@ fun ScopeSheet(
         },
         path = listOfNotNull(ACTIONS_VIEW.takeIf { sheet.actionsFor != null }, RENAME_VIEW.takeIf { sheet.renameDraft != null }),
         onBack = { onEvent(ShellEvent.ScopeBack) },
-        bodyPadding = PaddingValues(),
+        bodyPadding = PaddingValues(0.dp),
         bodySpacing = 0.dp,
         actions = {
             if (sheet.actionsFor == null) {

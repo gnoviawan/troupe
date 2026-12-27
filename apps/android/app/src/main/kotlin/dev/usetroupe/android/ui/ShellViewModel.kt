@@ -205,18 +205,18 @@ class ShellViewModel(
     private val asked = MutableStateFlow(SearchUi())
 
     /** The search page. Apart from [state], so a letter typed here does not lay out Home again. */
-    val search: StateFlow<SearchUi> = combine(state, asked) { ui, asked ->
-        asked.copy(rows = SearchModel.build(ui.chats, asked.query, asked.filter, ui.nowMs), loaded = ui.loaded)
+    val search: StateFlow<SearchUi> = combine(state, asked) { ui, page ->
+        page.copy(rows = SearchModel.build(ui.chats, page.query, page.filter, ui.nowMs), loaded = ui.loaded)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchUi())
 
     /** The uncommitted lines of each project that has some, by its id. The computer reads them while this is collected. */
     val projectChanges: StateFlow<Map<String, DiffStat>> = sessions.workspace.flatMapLatest { ws ->
-        if (ws == null) return@flatMapLatest flowOf(emptyMap())
+        if (ws == null) return@flatMapLatest flowOf(emptyMap<String, DiffStat>())
         ws.projects
             .map { all -> all.projects.filterNot { it.archived }.mapNotNull { p -> p.path?.let { p.id.value to it } } }
             .distinctUntilChanged()
             .flatMapLatest { folders ->
-                if (folders.isEmpty()) return@flatMapLatest flowOf(emptyMap())
+                if (folders.isEmpty()) return@flatMapLatest flowOf(emptyMap<String, DiffStat>())
                 combine(folders.map { (id, path) -> ws.changesIn(path).map { id to it } }) { all ->
                     all.mapNotNull { (id, stat) -> stat?.takeIf { it.added + it.removed > 0 }?.let { id to DiffStat(it.added, it.removed) } }.toMap()
                 }
