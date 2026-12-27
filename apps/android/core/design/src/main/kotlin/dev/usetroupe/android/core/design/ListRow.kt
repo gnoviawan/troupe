@@ -134,7 +134,8 @@ fun ListRow(
             verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
             FirstLine(
-                title = { NameLine(title, type.listTitle.copy(fontWeight = weight.font), colors.foreground) },
+                title = title,
+                style = type.listTitle.copy(fontWeight = weight.font),
                 end = {
                     if (meta != null) {
                         Text(meta.annotated(), style = type.meta, color = colors.mutedForeground, maxLines = 1, modifier = Modifier.alignByBaseline())
@@ -154,18 +155,18 @@ private val LEADING_OVERHANG = 14.dp
  * break in the middle: a file is known by its whole name.
  */
 @Composable
-private fun FirstLine(title: @Composable () -> Unit, end: @Composable RowScope.() -> Unit) {
-    val large = largeText()
+private fun FirstLine(title: String, style: TextStyle, end: @Composable RowScope.() -> Unit) {
+    val longestWord = if (largeText()) title.split(' ').maxOf { sizeOf(it, style).width } else 0.dp
     Layout(
         content = {
-            title()
+            NameLine(title, style, TroupeTheme.colors.foreground)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), content = end)
         },
     ) { (words, side), constraints ->
         val width = constraints.maxWidth
         val sidePart = side.measure(Constraints(maxWidth = width))
         val room = if (sidePart.width == 0) width else (width - sidePart.width - 12.dp.roundToPx()).coerceAtLeast(0)
-        val under = large && words.minIntrinsicWidth(Constraints.Infinity) > room
+        val under = longestWord.roundToPx() > room
         val wordsPart = words.measure(Constraints.fixedWidth(if (under) width else room))
         val wordsLine = wordsPart[FirstBaseline]
         val sideLine = sidePart[FirstBaseline]

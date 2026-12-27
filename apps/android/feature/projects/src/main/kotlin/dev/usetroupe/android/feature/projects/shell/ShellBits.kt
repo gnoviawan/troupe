@@ -9,7 +9,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -25,19 +24,14 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.takeOrElse
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.TroupeDurations
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeRadii
-import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.TroupeTypography
 import dev.usetroupe.android.core.design.troupeShadow
@@ -45,37 +39,6 @@ import dev.usetroupe.android.core.design.troupeShadow
 /**
  * Small shell-only pieces, built here because :core:design has no equivalent yet.
  */
-
-/**
- * The picker's status line (`shared/remote-access/status.ts:55-69`): a 6dp lamp and one word.
- * Connecting swaps the lamp for a 12dp spinner.
- */
-@Composable
-fun HostStatusLine(status: HostStatus, modifier: Modifier = Modifier) {
-    val colors = TroupeTheme.colors
-    Row(
-        modifier,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (status == HostStatus.Connecting) {
-            TroupeSpinner(size = 12.dp, tint = colors.mutedForeground)
-        } else {
-            val dot = when (status) {
-                HostStatus.Online -> colors.connection
-                HostStatus.NeedsYou -> colors.warning
-                else -> colors.mutedForeground.copy(alpha = 0.5f)
-            }
-            Box(Modifier.size(6.dp).background(dot, TroupeRadii.Full))
-        }
-        Text(
-            text = status.word,
-            style = TroupeTheme.typography.caption,
-            color = if (status == HostStatus.NeedsYou) colors.warning else colors.mutedForeground,
-            maxLines = 1,
-        )
-    }
-}
 
 /** The pressed fill of a plain row. */
 @Composable
@@ -88,7 +51,7 @@ fun pressedRowFill(interactionSource: InteractionSource): Color {
     ).value
 }
 
-/** The one word a computer's state says, in the chip, the sheet and their TalkBack labels. */
+/** The one word a computer's state says to a screen reader. */
 val HostStatus.word: String
     get() = when (this) {
         HostStatus.Online -> "Online"
@@ -99,13 +62,12 @@ val HostStatus.word: String
 
 /**
  * The shell's text roles beyond the design system's 15sp floor, from the approved phone mockup:
- * 15/21 row titles, 13/18 meta, 12/16 times and pills. Built once, not per recomposition.
+ * 15/21 row titles, 13/18 meta, 12/16 pills. Built once, not per recomposition.
  */
 internal object ShellText {
     private val base = TroupeTypography.Default
     val rowTitle: TextStyle = base.row.copy(fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium)
     val meta: TextStyle = base.row.copy(fontSize = 13.sp, lineHeight = 18.sp)
-    val time: TextStyle = base.numeric.copy(fontSize = 12.sp, lineHeight = 16.sp)
     val pill: TextStyle = base.row.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
     val sectionLabel: TextStyle = base.row.copy(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
     val chip: TextStyle = base.row.copy(fontSize = 14.sp, lineHeight = 20.sp)
@@ -180,39 +142,13 @@ fun selectableRowFill(selected: Boolean, interactionSource: InteractionSource): 
     ).value
 }
 
-/** `.sh`: a section label over a card. */
+/** A muted line of sheet copy. */
 @Composable
-fun ShellSectionLabel(text: String, modifier: Modifier = Modifier, trailing: String? = null) {
-    val colors = TroupeTheme.colors
-    Row(
-        modifier
-            .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = text,
-            style = ShellText.sectionLabel,
-            color = colors.mutedForeground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).semantics { heading() },
-        )
-        if (trailing != null) {
-            Text(text = trailing, style = ShellText.chipCount, color = colors.mutedForeground)
-        }
-    }
-}
-
-/** A muted line in the middle of the free space: an empty filter, an empty search. */
-@Composable
-internal fun CenteredNote(text: String, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize().padding(horizontal = 32.dp), contentAlignment = Alignment.Center) {
-        Text(
-            text = text,
-            style = TroupeTheme.typography.body,
-            color = TroupeTheme.colors.mutedForeground,
-            textAlign = TextAlign.Center,
-        )
-    }
+internal fun SheetNote(text: String) {
+    Text(
+        text = text,
+        style = TroupeTheme.typography.body,
+        color = TroupeTheme.colors.mutedForeground,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+    )
 }

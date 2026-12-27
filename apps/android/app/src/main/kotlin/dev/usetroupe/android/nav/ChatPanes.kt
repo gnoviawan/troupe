@@ -114,7 +114,7 @@ private val MarkdownNarration: NarrationContent = { message, isLast ->
 
 /** A subagent in the Work sheet is Home's chat row (U02 `ChatRow`). */
 private val SubagentChatRow: SubagentRowContent = { row, onOpen, onLongPress ->
-    ChatRow(SubagentRows.row(row), onClick = onOpen, onLongClick = onLongPress)
+    ChatRow(SubagentRows.row(row), onClick = onOpen, onLongClick = onLongPress, showAgent = true)
 }
 
 @OptIn(ExperimentalLayoutApi::class)

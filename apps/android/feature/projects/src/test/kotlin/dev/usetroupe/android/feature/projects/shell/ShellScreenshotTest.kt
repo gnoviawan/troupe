@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The shell's sheets over Home and its search at 412x915 dp. [HomeScreenshotTest] has Home itself. Reduced
+ * The chat actions over Home at 412x915 dp. [HomeScreenshotTest] has Home itself. Reduced
  * motion is on so the spinners hold still.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -51,22 +51,5 @@ class ShellScreenshotTest {
     }
 
     @Test
-    fun projectsSheetDark() = home("projects_sheet_dark", ShellSamples.projectsSheet())
-
-    @Test
-    fun computersSheetDark() = home("computers_sheet_dark", ShellSamples.computersSheet())
-
-    @Test
     fun chatActionsDark() = home("chat_actions_dark", ShellSamples.chatActions())
-
-    @Test
-    fun searchDark() {
-        val state = ShellSamples.search("login")
-        capture("search_dark") {
-            Box(Modifier.fillMaxSize()) {
-                SearchScreen(state = state, onEvent = {}, onBack = {})
-                ShellOverlays(state = state, onEvent = {})
-            }
-        }
-    }
 }

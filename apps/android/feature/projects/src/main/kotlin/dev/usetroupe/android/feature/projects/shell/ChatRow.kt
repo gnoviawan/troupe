@@ -35,6 +35,7 @@ const val MORE_ACTIONS_LABEL: String = "More actions"
  *
  * @param modifier a list adds its own touches here, such as a swipe
  * @param raised it is the chat on the card
+ * @param showAgent puts the agent's mark in front of the second line, for a list that mixes them
  */
 @Composable
 fun ChatRow(
@@ -43,9 +44,9 @@ fun ChatRow(
     onLongClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
     raised: Boolean = false,
+    showAgent: Boolean = false,
 ) {
     val colors = TroupeTheme.colors
-    val logo = row.agentLogo
     ListRow(
         title = row.title,
         onClick = onClick,
@@ -70,7 +71,7 @@ fun ChatRow(
         strong = row.place,
         quiet = row.note ?: stateWords(row),
         quietColor = if (row.note != null && row.status == RowStatus.Failed) colors.destructive else Color.Unspecified,
-        glyph = logo?.let { { AgentGlyph(it, name = null, size = 13.dp) } },
+        glyph = if (showAgent) ({ AgentGlyph(row.agentLogo, row.agentName, size = 13.dp) }) else null,
         onLongClick = onLongClick,
         onLongClickLabel = if (onLongClick != null) MORE_ACTIONS_LABEL else null,
     )

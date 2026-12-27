@@ -177,16 +177,15 @@ Selector notes:
   or content description, so use `(?s).*word.*` for "contains".
 - Use the accessibility labels from the Compose screens. Home: "Search chats"
   (the ready marker), the header "<title>. <computer>, branch <branch>. Change" (it opens the
-  Projects sheet), "Settings" (the avatar), the chips "All" and
+  sheet "Show": computers and projects), "Settings" (the avatar), the chips "All" and
   "<project>, <n> chats", the tabs "Chats", "Terminal", "Files" and "GitHub", and the
   composer's "Start a task", its agent pill ("<model>. <effort>. <agent>", or "Default model.
   <agent>" while the model is not known) and "Start chat". A chat row
   reads "<title>, <status>, <project>, <time>": a tap opens it, a long press
-  (`longPressOn`) opens its actions. A long press on a project chip opens the Projects
-  sheet. In a chat: "Back", "More options" (the chat's actions), "Message",
+  (`longPressOn`) opens its actions. In a chat: "Back", "More options" (the chat's actions), "Message",
   "Send message" and "Cancel turn".
 - Sheets draw in the app's window, so the screen under a sheet stays in the hierarchy.
   Pick a sheet row with `below: "<sheet title>"` when the screen behind shows the same
-  label (a project chip and its Projects row both read "<project>, <n> chats").
+  label (a project is on Home's rows and in the sheet "Show").
 - A `runScript` path is relative to the flow file. That is `scripts/…` in a lane flow
   and `../scripts/…` in a file under `common/`.

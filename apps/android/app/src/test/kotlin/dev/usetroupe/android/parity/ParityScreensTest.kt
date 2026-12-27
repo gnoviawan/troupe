@@ -168,7 +168,7 @@ class ParityScreensTest {
     @Test
     fun hosts() {
         val app = App()
-        capture("hosts", app) { app.vms.shell.onEvent(ShellEvent.OpenComputers) }
+        capture("hosts", app) { app.vms.shell.onEvent(ShellEvent.OpenScope()) }
     }
 
     @Test

@@ -3,31 +3,35 @@ package dev.usetroupe.android.feature.projects.shell
 /**
  * What the shell's controls report. The screens are stateless: every tap becomes one of these and
  * a caller decides what happens to the data (open the chat, pick the project, store a rename).
- * Presentation state (which sheet is open, the search text, the rename draft) is applied by
+ * Presentation state (which sheet is open, the filter, the rename draft) is applied by
  * [ShellReducer] so the module is testable on its own. Tab switching and back belong to the app's
  * navigation, not to these events.
  */
 sealed interface ShellEvent {
-    /** A row of the projects sheet. A project also becomes the active project. */
+    /** A pick in the sheet behind the header. A project also becomes the one every other tab shows. */
     data class SetFilter(val filter: ChatFilter) : ShellEvent
+
+    /** The app goes on in this project (the composer's pick, the files of a chat); "All chats" stays all chats. */
+    data class UseProject(val projectId: String) : ShellEvent
 
     /** The header of [tab]: what the app shows, which project and which computer. */
     data class OpenScope(val tab: Tab = Tab.Chats) : ShellEvent
 
-    /** A long press on a row of the projects sheet: its actions view. */
+    /** A long press on a project in the sheet: its actions view. */
     data class OpenProjectActions(val projectId: String) : ShellEvent
 
-    /** The Add project row: a note, since the phone cannot browse the computer's folders. */
-    data object OpenAddProjectNote : ShellEvent
-
-    /** The actions view's back, or the note's. */
-    data object ProjectsBack : ShellEvent
+    /** One view back in the sheet. */
+    data object ScopeBack : ShellEvent
 
     data class SetProjectDefault(val projectId: String) : ShellEvent
 
-    /** The sheet's computer row. */
-    data object OpenComputers : ShellEvent
+    data object StartRenameProject : ShellEvent
 
+    data object CommitRenameProject : ShellEvent
+
+    data class SetHomeView(val view: HomeView) : ShellEvent
+
+    /** The sheet's gear: the computers in Settings. */
     data object OpenManageComputers : ShellEvent
 
     data class SelectHost(val hostId: String) : ShellEvent
@@ -41,6 +45,9 @@ sealed interface ShellEvent {
     data object OpenSearch : ShellEvent
 
     data class SetSearch(val query: String) : ShellEvent
+
+    /** Null shows every chat but the archived ones. */
+    data class SetSearchFilter(val filter: SearchFilter?) : ShellEvent
 
     /** Scrim, drag, handle or system back on a sheet. */
     data object CloseSheet : ShellEvent
@@ -98,20 +105,32 @@ object ShellReducer {
     fun reduce(state: ShellUiState, event: ShellEvent): ShellUiState {
         val actions = state.sheet as? ShellSheet.ChatActions
         val menu = state.sheet as? ShellSheet.ChatMenu
-        val projects = state.sheet as? ShellSheet.Projects
+        val scope = state.sheet as? ShellSheet.Scope
         return when (event) {
             is ShellEvent.SetFilter -> state.copy(filter = event.filter, sheet = null)
-            is ShellEvent.OpenScope -> state.copy(sheet = ShellSheet.Projects())
-            is ShellEvent.OpenProjectActions -> state.copy(sheet = ShellSheet.Projects(actionsFor = event.projectId))
-            ShellEvent.OpenAddProjectNote -> state.copy(sheet = ShellSheet.Projects(addNote = true))
-            ShellEvent.ProjectsBack -> if (projects == null) state else state.copy(sheet = ShellSheet.Projects())
+            is ShellEvent.UseProject -> if (state.filter == ChatFilter.All) state else state.copy(filter = ChatFilter.Project(event.projectId))
+            is ShellEvent.OpenScope -> state.copy(sheet = ShellSheet.Scope(event.tab))
+            is ShellEvent.OpenProjectActions -> if (scope == null) state else state.copy(sheet = scope.copy(actionsFor = event.projectId))
+            ShellEvent.ScopeBack -> when {
+                scope == null -> state
+                scope.renameDraft != null -> state.copy(sheet = scope.copy(renameDraft = null))
+                else -> state.copy(sheet = scope.copy(actionsFor = null))
+            }
+            ShellEvent.StartRenameProject -> {
+                val project = state.projects.firstOrNull { it.id == scope?.actionsFor } ?: return state
+                state.copy(sheet = scope?.copy(renameDraft = project.name))
+            }
             is ShellEvent.SetProjectDefault -> state
-            ShellEvent.OpenComputers -> state.copy(sheet = ShellSheet.Computers)
-            // The app opens Settings › Computers; the switch sheet closes under it.
-            ShellEvent.OpenManageComputers -> state.copy(sheet = null)
-            is ShellEvent.SelectHost, ShellEvent.AddHost, ShellEvent.OpenSettings -> state.copy(sheet = null)
-            ShellEvent.OpenSearch -> state.copy(sheet = null, search = "")
-            is ShellEvent.SetSearch -> state.copy(search = event.query)
+            is ShellEvent.SetHomeView -> state.copy(homeView = event.view)
+            ShellEvent.CommitRenameProject,
+            ShellEvent.OpenManageComputers,
+            is ShellEvent.SelectHost,
+            ShellEvent.AddHost,
+            ShellEvent.OpenSettings,
+            ShellEvent.OpenSearch,
+            -> state.copy(sheet = null)
+            // The search page keeps its own state, so typing in it leaves the shell alone.
+            is ShellEvent.SetSearch, is ShellEvent.SetSearchFilter -> state
             ShellEvent.CloseSheet -> state.copy(sheet = null)
             is ShellEvent.SelectChat -> state.copy(
                 sheet = null,
@@ -127,10 +146,10 @@ object ShellReducer {
                 )
                 else -> state
             }
-            is ShellEvent.ChangeRenameDraft -> if (actions == null) {
-                state
-            } else {
-                state.copy(sheet = actions.copy(renameDraft = event.text))
+            is ShellEvent.ChangeRenameDraft -> when {
+                actions != null -> state.copy(sheet = actions.copy(renameDraft = event.text))
+                scope?.renameDraft != null -> state.copy(sheet = scope.copy(renameDraft = event.text))
+                else -> state
             }
             ShellEvent.CommitRenameChat, ShellEvent.CancelRenameChat -> if (actions == null) {
                 state

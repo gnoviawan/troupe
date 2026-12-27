@@ -184,55 +184,35 @@ object HomeModel {
     private val MARKS = Regex("""\*\*|__|`+|(?<!\w)[*_](?=\S)|(?<=\S)[*_](?!\w)""")
 }
 
-/** Title search across every project and quick chat on the computer, grouped by where each lives, the archived ones last. */
+/** Finds chats by title, agent, branch, model or project: every word of the query has to be in there somewhere. */
 object SearchModel {
     fun build(
         chats: List<HomeChat>,
-        projects: List<ProjectEntry>,
         query: String,
-        hostName: String?,
+        filter: SearchFilter?,
         nowMs: Long,
         zone: ZoneId = ZoneId.systemDefault(),
         locale: Locale = Locale.getDefault(),
-    ): SearchResults {
-        val needle = query.trim()
-        if (needle.isEmpty()) return SearchResults()
-        val hits = chats.filter { it.titleOrFallback.contains(needle, ignoreCase = true) }.sortedByDescending { it.updatedAt }
-        if (hits.isEmpty()) {
-            val where = hostName?.let { " on $it" }.orEmpty()
-            return SearchResults(emptyMessage = "No chats$where match “$needle”")
-        }
-        val order = projects.map { it.id }
-        val byPlace = hits.groupBy { chat ->
-            when {
-                chat.archived -> PlaceKey.Archived
-                chat.quick -> PlaceKey.Quick
-                chat.legacy || chat.projectId == null -> PlaceKey.Older
-                else -> PlaceKey.Project(chat.projectId)
-            }
-        }
-        fun rows(of: List<HomeChat>) = of.map { chatRow(it, showPlace = false, nowMs, zone, locale).copy(agentLogo = it.agentLogo) }
-        val projectGroups = byPlace.keys.filterIsInstance<PlaceKey.Project>()
-            .sortedBy { key -> order.indexOf(key.id).let { if (it < 0) Int.MAX_VALUE else it } }
-            .map { key -> byPlace.getValue(key).let { SearchGroup(it.first().placeLabel, rows(it)) } }
-        val tail = listOf(PlaceKey.Quick to QUICK_CHATS, PlaceKey.Older to OLDER_CHATS, PlaceKey.Archived to ARCHIVED)
-            .mapNotNull { (key, label) -> byPlace[key]?.let { SearchGroup(label, rows(it)) } }
-        return SearchResults(groups = projectGroups + tail)
+    ): List<ChatRowUi> {
+        val words = query.split(' ').filter { it.isNotBlank() }
+        return chats
+            .filter { it.passes(filter) && it.has(words) }
+            .sortedByDescending { it.updatedAt }
+            .map { chatRow(it, showPlace = true, nowMs, zone, locale).copy(agentName = it.agentName, agentLogo = it.agentLogo) }
     }
 
-    private sealed interface PlaceKey {
-        data class Project(val id: String) : PlaceKey
-
-        data object Quick : PlaceKey
-
-        data object Older : PlaceKey
-
-        data object Archived : PlaceKey
+    private fun HomeChat.passes(filter: SearchFilter?): Boolean = archived == (filter == SearchFilter.Archived) && when (filter) {
+        SearchFilter.NeedsYou -> status == RowStatus.NeedsYou
+        SearchFilter.Working -> status == RowStatus.Working
+        SearchFilter.Unread -> unread
+        SearchFilter.Archived, null -> true
     }
 
-    const val QUICK_CHATS: String = "Quick chats"
-    const val OLDER_CHATS: String = "Older chats"
-    const val ARCHIVED: String = "Archived"
+    private fun HomeChat.has(words: List<String>): Boolean {
+        if (words.isEmpty()) return true
+        val said = listOfNotNull(titleOrFallback, agentName, branch, model, projectName).joinToString("\n")
+        return words.all { said.contains(it, ignoreCase = true) }
+    }
 }
 
 private fun chatRow(chat: HomeChat, showPlace: Boolean, nowMs: Long, zone: ZoneId, locale: Locale): ChatRowUi = ChatRowUi(
