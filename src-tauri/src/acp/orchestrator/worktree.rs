@@ -328,14 +328,10 @@ fn snapshot_ref(root: &str) -> Result<Option<Snapshot>, String> {
 /// stat cache instead of hashing every file; with no real index it starts
 /// from `seed`.
 fn working_tree(dir: &str, seed: &str) -> Result<String, String> {
-    let index = format!(
-        "{}/troupe-subagent-index-{}",
-        std::env::temp_dir().to_string_lossy(),
-        uuid::Uuid::new_v4().simple()
-    );
-    let _cleanup = RemoveOnDrop(&index);
-    let env: [(&str, &str); 1] = [("GIT_INDEX_FILE", index.as_str())];
     let failure = |step: &str, error: String| format!("snapshot_failed at {step}: {error}");
+    let folder = PrivateFolder::new().map_err(|error| failure("temporary folder", error.to_string()))?;
+    let index = folder.0.join("index").to_string_lossy().into_owned();
+    let env: [(&str, &str); 1] = [("GIT_INDEX_FILE", index.as_str())];
     let copied = run_git_env_success(&["rev-parse", "--absolute-git-dir"], Some(dir), &[])
         .is_ok_and(|git_dir| copy_index(&Path::new(&git_dir).join("index"), Path::new(&index)).is_ok());
     if !copied {
@@ -352,25 +348,35 @@ fn working_tree(dir: &str, seed: &str) -> Result<String, String> {
 /// time and size as they were. A copy with a time of its own is newer than all
 /// files, and such an edit would be missing from the tree (#3661).
 /// It is a new file, not `fs::copy`: a read-only index would give a read-only copy.
-/// Only the user may read it, as it lies in the shared folder for temporary files.
 fn copy_index(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut from = std::fs::File::open(from)?;
     let modified = from.metadata()?.modified()?;
-    let mut new = std::fs::OpenOptions::new();
-    new.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut new, 0o600);
-    let mut to = new.open(to)?;
+    let mut to = std::fs::File::create(to)?;
     std::io::copy(&mut from, &mut to)?;
     to.set_modified(modified)
 }
 
-/// Deletes the temporary index file however the snapshot exits.
-struct RemoveOnDrop<'a>(&'a str);
+/// A new folder among the temporary files that only the user may open, deleted
+/// however the snapshot exits. An index names every file of the repository, and
+/// git writes it anew with permissions of its own, so a private file is not enough.
+struct PrivateFolder(PathBuf);
 
-impl Drop for RemoveOnDrop<'_> {
+impl PrivateFolder {
+    fn new() -> std::io::Result<Self> {
+        let name = format!("troupe-subagent-index-{}", uuid::Uuid::new_v4().simple());
+        let path = std::env::temp_dir().join(name);
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut folder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+        folder.create(&path)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for PrivateFolder {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(self.0);
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

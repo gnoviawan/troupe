@@ -8,7 +8,7 @@ use proptest::prelude::*;
 use proptest::sample::select;
 
 use super::worktree_tests::git;
-use super::{copy_index, working_tree};
+use super::{working_tree, PrivateFolder};
 
 /// A file's text in the commit and on disk now: none where it is not there.
 type File = (Option<String>, Option<String>);
@@ -107,14 +107,16 @@ fn a_read_only_index_is_copied_too() {
     assert_eq!(git(root, &["show", &format!("{}:kept.log", tree.unwrap())]), "kept");
 }
 
-#[cfg(unix)]
 #[test]
-fn only_the_user_may_read_the_copy() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let (from, to) = (dir.path().join("index"), dir.path().join("copy"));
-    std::fs::write(&from, "").unwrap();
-    std::fs::set_permissions(&from, std::fs::Permissions::from_mode(0o644)).unwrap();
-    copy_index(&from, &to).unwrap();
-    assert_eq!(std::fs::metadata(&to).unwrap().permissions().mode() & 0o777, 0o600);
+fn the_folder_of_the_index_is_the_users_alone_and_goes_away() {
+    let folder = PrivateFolder::new().unwrap();
+    let path = folder.0.clone();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+    std::fs::write(path.join("index"), "").unwrap();
+    drop(folder);
+    assert!(!path.exists());
 }
