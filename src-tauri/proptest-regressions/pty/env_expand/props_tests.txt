@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 042cac128f56288f241ceb6623c11d251d7e7f55d246acff01c2d57e82c920fc # shrinks to value = "%x%PATH%", name = "PATH", case_insensitive = false
