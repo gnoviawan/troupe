@@ -16,7 +16,7 @@ class RoutesTest {
     private val all = listOf(
         Route.Loading, Route.SignIn, Route.NoHosts, Home, Route.TabRoot(Tab.GitHub), Route.Search, Route.Chat("c1"), Route.Launcher("p1"), Route.Launcher(null),
         Route.Chat("c1", screen = "new:t|1"), Route.Starting("new:t1", from = null), Route.Starting("new:t1", Route.Launcher("p|1")), Route.Starting("new:t1", Route.Launcher(null)),
-        Route.AddHost, Route.ScanQr, Route.PairingCode, Route.Paired,
+        Route.AddHost, Route.ScanQr, Route.PairingCode, Route.Paired, Route.Settings, Route.Computers, Route.Notifications,
         Route.Subagent("c1", "termul-subagent:a|b"), Route.Diff("c1", "/src/a b|c.ts"), Route.Diff("c1", "/src/x.ts", "toolu_1"),
         Route.FileView("/w/a|b c.md"), Route.FileView("/w/x.kt", 12), Route.FileSearch, Route.GitDiff("src/a b.ts", staged = true),
         Route.GitDiff("x|y.ts", staged = false), Route.GitHistory, Route.Commit("c0ffee"), Route.CommitDiff("c0ffee", "docs/a|b.md"),

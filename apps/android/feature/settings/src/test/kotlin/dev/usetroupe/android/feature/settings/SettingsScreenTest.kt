@@ -3,7 +3,6 @@ package dev.usetroupe.android.feature.settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
@@ -80,8 +79,7 @@ class SettingsScreenTest {
             SettingsCopy.CARDS,
             SettingsCopy.CARDS_NOTE,
             "Notifications",
-            SettingsCopy.NOTIFY_NEEDS_YOU,
-            SettingsCopy.NOTIFICATIONS_OFF,
+            SettingsCopy.ON_THIS_PHONE,
             "Advanced",
             SettingsCopy.ALLOW_CLEARTEXT,
             "About",
@@ -142,11 +140,10 @@ class SettingsScreenTest {
     }
 
     @Test
-    fun notificationsStayOffAndDisabledUntilPushExists() {
-        show()
-        composeRule.onNodeWithText(SettingsCopy.NOTIFY_NEEDS_YOU).performScrollTo().assertIsOff().assertIsNotEnabled()
-        composeRule.onNodeWithText(SettingsCopy.NOTIFY_NEEDS_YOU).performClick()
-        assertEquals(emptyList<SettingsEvent>(), events)
+    fun theNotificationsRowSaysWhatIsOnAndOpensItsPage() {
+        show(signedIn.copy(notifications = "Needs you, failed"))
+        composeRule.onNodeWithText("Needs you, failed", substring = true).performScrollTo().performClick()
+        assertEquals(listOf<SettingsEvent>(SettingsEvent.OpenNotifications), events)
     }
 
     @Test

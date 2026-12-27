@@ -47,6 +47,8 @@ sealed interface SettingsNav {
 
     data object Computers : SettingsNav
 
+    data object Notifications : SettingsNav
+
     data class OpenUrl(val url: String) : SettingsNav
 }
 
@@ -69,6 +71,7 @@ class SettingsViewModel(
     private val workspace: StateFlow<HostWorkspace?> = MutableStateFlow(null),
     /** The dictation language by name; null when the phone has no recognizer. */
     dictationLanguage: Flow<String?> = flowOf(null),
+    notifications: Flow<String> = flowOf(SettingsCopy.NOTIFICATIONS_NONE),
     private val connectionReport: () -> String,
 ) : ViewModel() {
     private val local = MutableStateFlow(Local())
@@ -92,8 +95,9 @@ class SettingsViewModel(
         )
     }
 
-    val state: StateFlow<SettingsUiState> = combine(base, local, dictationLanguage, cards) { s, l, language, cards ->
+    val state: StateFlow<SettingsUiState> = combine(base, local, dictationLanguage, cards, notifications) { s, l, language, cards, notifications ->
         s.copy(
+            notifications = notifications,
             cards = cards,
             cardsNotSaved = l.cardsNotSaved,
             dictationLanguage = language,
@@ -129,6 +133,7 @@ class SettingsViewModel(
                 _nav.tryEmit(SettingsNav.Back)
             }
             SettingsEvent.OpenComputers -> _nav.tryEmit(SettingsNav.Computers)
+            SettingsEvent.OpenNotifications -> _nav.tryEmit(SettingsNav.Notifications)
             is SettingsEvent.AllowCleartextDirect -> viewModelScope.launch { settings.setAllowCleartextDirect(event.allowed) }
             is SettingsEvent.SetCards -> setCards(event.on)
             is SettingsEvent.SetTheme -> viewModelScope.launch { appearance.setMode(event.theme.mode) }

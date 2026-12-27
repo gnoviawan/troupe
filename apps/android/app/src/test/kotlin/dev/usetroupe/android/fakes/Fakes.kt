@@ -476,6 +476,7 @@ class FakeWorkspace(
     override val projects = MutableStateFlow(projects)
     override val chats = MutableStateFlow(chats)
     override val chatsLoaded = MutableStateFlow(true)
+    override val activityKnown = MutableStateFlow(true)
     override val agentEntries = MutableStateFlow(entries)
     override val cards = MutableStateFlow(false)
 

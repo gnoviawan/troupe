@@ -42,6 +42,12 @@ interface HostLink {
 
     /** Live-only or cursor resume of one chat's log (protocol.md §4.2). One collector per stream. */
     suspend fun subscribe(sessionId: SessionId, cursor: SessionCursor? = null): SessionStream
+
+    /**
+     * The requests waiting in a chat that is subscribed already, or null when it is not. A second
+     * [subscribe] would end that stream.
+     */
+    suspend fun waitingPermissions(sessionId: SessionId): List<SessionEvent.PermissionRequested>? = null
 }
 
 /**

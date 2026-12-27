@@ -126,6 +126,9 @@ import dev.usetroupe.android.ui.HostsNav
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherNav
 import dev.usetroupe.android.ui.LauncherViewModel
+import dev.usetroupe.android.notifications.NoticeTaps
+import dev.usetroupe.android.ui.NotificationsRoute
+import dev.usetroupe.android.ui.NotificationsViewModel
 import dev.usetroupe.android.ui.SettingsNav
 import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellNav
@@ -134,6 +137,7 @@ import dev.usetroupe.android.ui.SubagentRows
 import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import android.widget.Toast
@@ -151,6 +155,7 @@ class AppViewModels(
     val terminal: TerminalViewModel,
     val files: FilesViewModel,
     val github: GithubViewModel,
+    val notifications: NotificationsViewModel,
 )
 
 /**
@@ -169,6 +174,10 @@ fun TroupeApp(
     lastChat: suspend () -> String?,
     onOpenUrl: (String) -> Unit,
     onExit: () -> Unit,
+    /** Chats asked for by a tapped notification, also the one that started the app. */
+    noticeTaps: NoticeTaps = remember { NoticeTaps() },
+    /** The chat on screen, or null. */
+    onShowing: (chatId: String?) -> Unit = {},
     scanPreview: (@Composable (Modifier, Boolean, (String) -> Unit) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -206,7 +215,20 @@ fun TroupeApp(
         // Cold start only: a saved stack (rotation, process death) already holds the chat.
         if (!restored && gate == Gate.Shell) {
             restored = true
-            if (tabs == TabStacks.Initial) lastChat()?.let(::openChat)
+            if (tabs == TabStacks.Initial && noticeTaps.pending.value == null) lastChat()?.let(::openChat)
+        }
+    }
+
+    LaunchedEffect(gate) {
+        if (gate != Gate.Shell) return@LaunchedEffect
+        noticeTaps.pending.filterNotNull().collect { place ->
+            restored = true
+            val switches = !vms.hosts.isShown(place.hostId)
+            if (vms.hosts.show(place.hostId)) {
+                if (switches || place.chatId == null) tabs = TabStacks.Initial
+                place.chatId?.let(::openChat)
+            }
+            noticeTaps.done(place)
         }
     }
 
@@ -294,6 +316,7 @@ fun TroupeApp(
                     // The gate moves to sign in; from the sign-in screen it already is there.
                     SettingsNav.SignedOut -> edit(BackStack::toRoot)
                     SettingsNav.Computers -> edit { BackStack.push(it, Route.Computers) }
+                    SettingsNav.Notifications -> edit { BackStack.push(it, Route.Notifications) }
                     is SettingsNav.OpenUrl -> onOpenUrl(nav.url)
                 }
             }
@@ -391,6 +414,7 @@ fun TroupeApp(
     val top = visible.lastOrNull()
     LaunchedEffect(top) {
         val chatId = top?.chatOnScreen
+        onShowing(chatId)
         if (top?.inWorkspace == true || chatId != null) {
             vms.chat.show(chatId)
             vms.shell.setChatOnScreen(chatId)
@@ -475,6 +499,7 @@ fun TroupeApp(
                             val state by vms.hosts.picker.collectAsStateWithLifecycle()
                             ComputersScreen(state, onBack = pop) { vms.hosts.onPicker(it) }
                         }
+                        Route.Notifications -> NotificationsRoute(vms.notifications, onBack = pop)
                         is Route.Subagent -> SubagentPane(vms.chat, route, onBack = pop)
                         is Route.TerminalSession -> TerminalSessionPane(vms.terminal, route.terminalId)
                         Route.TerminalSnapshots -> {

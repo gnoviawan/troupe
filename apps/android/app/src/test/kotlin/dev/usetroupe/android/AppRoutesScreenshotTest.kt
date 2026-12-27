@@ -60,6 +60,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import dev.usetroupe.android.terminal.InMemoryTerminalNotes
 import dev.usetroupe.android.terminal.TerminalPort
+import dev.usetroupe.android.notifications.Notifications
+import dev.usetroupe.android.ui.NotificationsViewModel
 import dev.usetroupe.android.ui.TerminalViewModel
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -111,6 +113,7 @@ class AppRoutesScreenshotTest {
             files = FilesViewModel(sessions, clock = { Fixtures.NOW }),
             github = GithubViewModel(sessions, clock = { Fixtures.NOW }),
             terminal = TerminalViewModel(sessions, TerminalPort.None, InMemoryTerminalNotes(), shell.state, clock = { Fixtures.NOW }),
+            notifications = NotificationsViewModel(Notifications.None, hosts, canAskToUnlock = true),
         )
     }
 

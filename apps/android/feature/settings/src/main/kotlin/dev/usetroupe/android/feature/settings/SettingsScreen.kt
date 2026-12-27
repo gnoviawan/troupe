@@ -41,14 +41,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -141,11 +139,8 @@ fun SettingsScreen(state: SettingsUiState, onEvent: (SettingsEvent) -> Unit) {
 
                 Section(SettingsCopy.NOTIFICATIONS)
                 Group {
-                    SwitchRow(SettingsCopy.NOTIFY_NEEDS_YOU, checked = false, enabled = false) {}
-                    Hair(inset = 16.dp)
-                    SwitchRow(SettingsCopy.NOTIFY_FINISHED, checked = false, enabled = false) {}
+                    ActionRow(SettingsCopy.ON_THIS_PHONE, value = state.notifications, chevron = true) { onEvent(SettingsEvent.OpenNotifications) }
                 }
-                Note(SettingsCopy.NOTIFICATIONS_OFF)
 
                 Section(SettingsCopy.ADVANCED)
                 Group {
@@ -462,18 +457,15 @@ private fun SwitchRow(
     title: String,
     detail: String? = null,
     checked: Boolean,
-    enabled: Boolean = true,
     onChange: (Boolean) -> Unit,
 ) {
     Box(
         Modifier
-            .alpha(if (enabled) 1f else 0.5f)
-            .clickable(enabled = enabled, role = Role.Switch) { onChange(!checked) }
+            .clickable(role = Role.Switch) { onChange(!checked) }
             .semantics(mergeDescendants = true) {
                 role = Role.Switch
                 toggleableState = ToggleableState(checked)
                 stateDescription = if (checked) "On" else "Off"
-                if (!enabled) disabled()
             },
     ) {
         ActionRow(title = title, detail = detail, trailing = { SettingsSwitch(checked, Modifier.clearAndSetSemantics {}) })
@@ -482,7 +474,7 @@ private fun SwitchRow(
 
 /** `.sw`: a 44x26 track and a 20dp thumb. */
 @Composable
-private fun SettingsSwitch(checked: Boolean, modifier: Modifier = Modifier) {
+internal fun SettingsSwitch(checked: Boolean, modifier: Modifier = Modifier) {
     val colors = TroupeTheme.colors
     val x by animateDpAsState(
         if (checked) 21.dp else 3.dp,

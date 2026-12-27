@@ -6,6 +6,7 @@ import dev.usetroupe.android.core.model.DeviceApproval
 import dev.usetroupe.android.core.model.Empty
 import dev.usetroupe.android.core.model.SendPromptPayload
 import dev.usetroupe.android.core.model.SendPromptReply
+import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TroupeJson
 import dev.usetroupe.android.core.model.WatchPayload
@@ -310,6 +311,13 @@ class HostConnection(
         withContext(confined) {
             sessions.subscribe(sessionId, cursor) { id, token -> scope.launch { sessions.close(id, token) } }
         }
+
+    /**
+     * The waiting permissions of the subscription [sessionId] already has, or null without one. A
+     * second [subscribe] would end the first, so a caller that only needs these asks here first.
+     */
+    suspend fun pendingPermissions(sessionId: SessionId): StateFlow<List<SessionEvent.PermissionRequested>>? =
+        withContext(confined) { sessions.pendingPermissions(sessionId) }
 
     // ---- run loop -------------------------------------------------------------------------
 

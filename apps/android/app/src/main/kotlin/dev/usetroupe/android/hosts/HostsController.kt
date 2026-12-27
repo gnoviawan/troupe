@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -61,6 +62,8 @@ class HostsController(
     private val scope: CoroutineScope,
     private val clock: () -> Long = System::currentTimeMillis,
     private val keyProbe: HostKeyProbe = HostKeyProbe(http),
+    /** Ends what this phone keeps on a computer (push messages) while the connection still stands. */
+    private val beforeRemove: suspend (hostId: String) -> Unit = {},
 ) : HostsPort, SignInSink {
     override val hosts: StateFlow<List<SavedHost>?> =
         repository.observeHosts().stateIn(scope, SharingStarted.Eagerly, null)
@@ -209,6 +212,7 @@ class HostsController(
     }
 
     override suspend fun remove(hostId: String): Boolean = guard {
+        withTimeoutOrNull(BEFORE_REMOVE_MS) { beforeRemove(hostId) }
         manager.forget(hostId)
         enrollments.clear(hostId)
         repository.removeHost(hostId)
@@ -294,6 +298,7 @@ class HostsController(
     companion object {
         /** Until the host names itself in its `authenticate` reply. */
         const val PLACEHOLDER_NAME = "Troupe host"
+        private const val BEFORE_REMOVE_MS = 3_000L
         const val FLEET_ERROR = "Could not reach Troupe Connect. Try again."
         const val ERROR_NEEDS_PAIRING = "Pair this phone with a QR code from the host, or sign in with GitHub."
         const val ERROR_ADDRESS_UNREACHABLE = "Could not reach the server. Try again."

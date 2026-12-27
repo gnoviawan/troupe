@@ -1,6 +1,7 @@
 package dev.usetroupe.android
 
 import android.content.Context
+import android.os.Build
 import dev.usetroupe.android.connect.ClientConnectGateway
 import dev.usetroupe.android.connect.SignInCoordinator
 import dev.usetroupe.android.core.data.cache.ChatCache
@@ -14,6 +15,7 @@ import dev.usetroupe.android.core.data.domain.ChatCacheTranscriptCache
 import dev.usetroupe.android.core.data.host.HostRepository
 import dev.usetroupe.android.core.data.identity.InstallIdStore
 import dev.usetroupe.android.core.data.identity.create
+import dev.usetroupe.android.core.data.push.DataStorePushSettings
 import dev.usetroupe.android.core.data.session.ConnectSessionStore
 import dev.usetroupe.android.core.data.session.ConnectivityNetworkMonitor
 import dev.usetroupe.android.core.data.session.DataStoreAppearanceSettings
@@ -36,6 +38,11 @@ import dev.usetroupe.android.core.net.ws.HostConnection
 import dev.usetroupe.android.core.net.ws.OkHttpSocketFactory
 import dev.usetroupe.android.hosts.HostsController
 import dev.usetroupe.android.nav.AppStateStore
+import dev.usetroupe.android.notifications.AndroidNoticeBoard
+import dev.usetroupe.android.notifications.ManagerHostReach
+import dev.usetroupe.android.notifications.Notifications
+import dev.usetroupe.android.notifications.PushNotifications
+import dev.usetroupe.android.notifications.UnifiedPushTransport
 import dev.usetroupe.android.session.AppSessions
 import dev.usetroupe.android.session.PendingEnrollments
 import dev.usetroupe.android.terminal.DataStoreTerminalNotes
@@ -145,6 +152,19 @@ class AppContainer(context: Context) : AppGraph {
         hostKeys = hostKeys,
         http = http,
         scope = appScope,
+        beforeRemove = { notifications.forget(it) },
+    )
+
+    override val notifications: Notifications = PushNotifications(
+        settings = runBlocking(Dispatchers.IO) { DataStorePushSettings.create(app) },
+        board = AndroidNoticeBoard(app),
+        transport = UnifiedPushTransport(app),
+        reach = ManagerHostReach(manager, paired = credentials::isEnrolled, scope = appScope),
+        hosts = hosts,
+        sessions = sessions,
+        foreground = foreground.foreground,
+        scope = appScope,
+        canAskToUnlock = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
     )
 
     override val signIn = SignInCoordinator(gateway = gateway, sink = hosts, scope = appScope)

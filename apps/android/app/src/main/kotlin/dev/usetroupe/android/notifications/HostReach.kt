@@ -1,0 +1,63 @@
+package dev.usetroupe.android.notifications
+
+import dev.usetroupe.android.core.data.domain.HostLink
+import dev.usetroupe.android.core.data.session.HostSessionManager
+import dev.usetroupe.android.core.data.session.HostStatus
+import dev.usetroupe.android.session.ManagerHostLink
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** A computer's connection for a short errand, also when it is not the one on screen. */
+interface HostReach {
+    /** The computers with a live connection now. */
+    val connected: StateFlow<Set<String>>
+
+    /**
+     * Runs [errand] on [hostId]'s connection, opening one if there is none and closing it again
+     * after. Null when the computer did not connect within [waitMs].
+     */
+    suspend fun <T> with(hostId: String, waitMs: Long = CONNECT_MS, errand: suspend (HostLink) -> T): T?
+
+    companion object {
+        const val CONNECT_MS: Long = 8_000
+    }
+}
+
+/** [HostReach] over the app's [HostSessionManager]. Call it from the main thread only. */
+class ManagerHostReach(
+    private val manager: HostSessionManager,
+    private val paired: suspend (hostId: String) -> Boolean,
+    scope: CoroutineScope,
+) : HostReach {
+    /** Errands running on a connection this class opened, by computer. */
+    private val opened = mutableMapOf<String, Int>()
+
+    override val connected: StateFlow<Set<String>> = manager.states
+        .map { states -> states.filterValues { it.status is HostStatus.Connected }.keys }
+        .stateIn(scope, SharingStarted.Eagerly, emptySet())
+
+    override suspend fun <T> with(hostId: String, waitMs: Long, errand: suspend (HostLink) -> T): T? {
+        if (!paired(hostId)) return null
+        val mine = hostId in opened || isStopped(hostId)
+        if (mine) opened[hostId] = (opened[hostId] ?: 0) + 1
+        try {
+            if (mine) manager.start(hostId)
+            withTimeoutOrNull(waitMs) { manager.states.first { it[hostId]?.status is HostStatus.Connected } } ?: return null
+            return errand(ManagerHostLink(manager, hostId))
+        } finally {
+            if (mine) {
+                val left = opened.getValue(hostId) - 1
+                if (left > 0) opened[hostId] = left else opened.remove(hostId)
+                if (left == 0) manager.release(hostId)
+            }
+        }
+    }
+
+    private fun isStopped(hostId: String): Boolean =
+        manager.states.value[hostId]?.status.let { it == null || it == HostStatus.Offline }
+}

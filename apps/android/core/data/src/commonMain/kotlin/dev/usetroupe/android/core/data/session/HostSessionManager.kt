@@ -188,14 +188,27 @@ class HostSessionManager(
     /** Stops [hostId] and forgets it, for a removed host. Its journal and cursors are dropped by the row cascade. */
     fun forget(hostId: String) {
         scope.launch {
-            val host = hosts.remove(hostId) ?: return@launch
-            stopHost(host)
-            host.stateJob?.cancel()
-            host.connection.close()
-            liveConnections.remove(hostId)
-            _states.update { it - hostId }
+            if (!dropHost(hostId)) return@launch
             if (_activeHostId.value == hostId) _activeHostId.value = null
         }
+    }
+
+    /**
+     * Ends a connection that was started for one short errand, as if [start] was never called.
+     * Does nothing to the host on screen, which the user may have opened in the meantime.
+     */
+    fun release(hostId: String) {
+        scope.launch { if (_activeHostId.value != hostId) dropHost(hostId) }
+    }
+
+    private fun dropHost(hostId: String): Boolean {
+        val host = hosts.remove(hostId) ?: return false
+        stopHost(host)
+        host.stateJob?.cancel()
+        host.connection.close()
+        liveConnections.remove(hostId)
+        _states.update { it - hostId }
+        return true
     }
 
     /**

@@ -26,7 +26,7 @@ appId: ${APP_ID}
     notVisible: "Dictation language"
     timeout: 5000
 - scrollUntilVisible:
-    element: "A chat needs you"
+    element: "(?s)On this phone.*"
     direction: DOWN
 - assertVisible: "Notifications"
 - scrollUntilVisible:

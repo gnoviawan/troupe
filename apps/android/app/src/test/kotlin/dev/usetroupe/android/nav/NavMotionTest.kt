@@ -19,7 +19,7 @@ class NavMotionTest {
     fun aDetailPushesAndBackReversesIt() {
         val details = listOf(
             chat, Route.Subagent("c1", "t"), diff, Route.FileView("a.md"), Route.TerminalSession("t1"), Route.TerminalSnapshots,
-            Route.Settings, Route.Computers, Route.GithubItem("pr", 1), Route.GithubChecks(1), Route.GitHistory, Route.Commit("c0ffee"),
+            Route.Settings, Route.Computers, Route.Notifications, Route.GithubItem("pr", 1), Route.GithubChecks(1), Route.GitHistory, Route.Commit("c0ffee"),
             Route.CommitDiff("c0ffee", "a.ts"), Route.AddHost, Route.ScanQr, Route.PairingCode, Route.Paired,
         )
         details.forEach {

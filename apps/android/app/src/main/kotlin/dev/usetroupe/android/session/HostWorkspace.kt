@@ -48,8 +48,11 @@ import dev.usetroupe.android.core.model.StopSubagentPayload
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
 import dev.usetroupe.android.core.net.ws.WsResult
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
@@ -65,6 +68,9 @@ interface HostWorkspace {
 
     /** The chat index arrived once; until then an empty [chats] is not a first day. */
     val chatsLoaded: StateFlow<Boolean>
+
+    /** The computer said which chats need the user; until then a [ChatSummary.needsYou] of false is a guess. */
+    val activityKnown: Flow<Boolean> get() = flowOf(false)
     val agentEntries: StateFlow<List<ComposerAgentEntry>>
 
     /** The host's files, search and git routes, over `http.invoke` on this host's `/ws`. */
@@ -217,6 +223,7 @@ class DomainWorkspace(
     override val projects: StateFlow<ProjectsState> get() = domain.projects.state
     override val chats: StateFlow<List<ChatSummary>> get() = domain.chats.chats
     override val chatsLoaded: StateFlow<Boolean> get() = domain.chats.loaded
+    override val activityKnown: Flow<Boolean> get() = domain.chats.busyChats.map { it != null }
     override val agentEntries: StateFlow<List<ComposerAgentEntry>> get() = domain.picker.entries
     private val http = WorkspaceHttp { link.request(WsMethods.HttpInvoke, it) }
     override val files: WorkspaceApi = HttpWorkspaceApi(http)

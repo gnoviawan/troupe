@@ -73,6 +73,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -142,6 +143,8 @@ class HostsViewModel(
     private val deviceName: String = "",
     private val timeLabel: (Long) -> String = ::clockTime,
     private val fleetPollMs: Long = FLEET_POLL_MS,
+    /** The computer a tapped notification asks for; it goes before the last one shown. */
+    private val askedFor: () -> String? = { null },
 ) : ViewModel() {
     private val _nav = MutableSharedFlow<HostsNav>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val nav: SharedFlow<HostsNav> = _nav.asSharedFlow()
@@ -494,6 +497,16 @@ class HostsViewModel(
         }
     }
 
+    fun isShown(hostId: String): Boolean = sessions.activeHostId.value == hostId
+
+    /** Shows [hostId] for a chat on it, and waits until chats can be opened there. False when it is not saved. */
+    suspend fun show(hostId: String): Boolean {
+        val saved = hosts.hosts.filterNotNull().first()
+        if (saved.none { it.hostId == hostId && !it.archived }) return false
+        if (!isShown(hostId)) openHost(hostId)
+        return withTimeoutOrNull(SHOW_MS) { sessions.workspace.first { it?.hostId == hostId } } != null
+    }
+
     // ---- gates ---------------------------------------------------------------------------
 
     fun onPending(event: DevicePendingEvent) {
@@ -723,7 +736,7 @@ class HostsViewModel(
             hosts.hosts.filterNotNull().first { list -> list.any { !it.archived } }
             return openInitialHost()
         }
-        val last = lastPlace.load().hostId
+        val last = lastPlace.load().hostId.let { askedFor() ?: it }
         val pick = visible.firstOrNull { it.hostId == last }
             ?: visible.firstOrNull { hosts.fleet.value.online[it.hostId] == true }
             ?: visible.first()
@@ -743,6 +756,7 @@ class HostsViewModel(
         const val TICK_MS = 1_000L
         const val FLEET_POLL_MS = 5_000L
         const val CHECK_SETTLE_MS = 1_500L
+        const val SHOW_MS = 5_000L
     }
 }
 

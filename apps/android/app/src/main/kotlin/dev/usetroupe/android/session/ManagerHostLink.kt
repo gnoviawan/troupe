@@ -53,6 +53,9 @@ class ManagerHostLink(
         val connection = checkNotNull(connection()) { "host $hostId is not started" }
         return SubscriptionStream(connection.subscribe(sessionId, cursor))
     }
+
+    override suspend fun waitingPermissions(sessionId: SessionId): List<SessionEvent.PermissionRequested>? =
+        connection()?.pendingPermissions(sessionId)?.value
 }
 
 private class SubscriptionStream(private val subscription: SessionSubscription) : SessionStream {

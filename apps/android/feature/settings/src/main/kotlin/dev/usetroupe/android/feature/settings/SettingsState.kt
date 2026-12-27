@@ -69,6 +69,8 @@ data class SettingsUiState(
     /** Whether replies draw cards, a setting of the shown computer; null hides the row, with no computer to ask. */
     val cards: Boolean? = null,
     val cardsNotSaved: Boolean = false,
+    /** What this phone notifies about, in a few words. */
+    val notifications: String = SettingsCopy.NOTIFICATIONS_NONE,
     /** "Allow plain LAN connections", stored in core:data's `ConnectionSettings`. */
     val allowCleartextDirect: Boolean = false,
     val version: String = "",
@@ -95,6 +97,8 @@ sealed interface SettingsEvent {
     data object CloseDictationLanguage : SettingsEvent
 
     data class SetCards(val on: Boolean) : SettingsEvent
+
+    data object OpenNotifications : SettingsEvent
 
     data class AllowCleartextDirect(val allowed: Boolean) : SettingsEvent
 
@@ -166,9 +170,8 @@ object SettingsCopy {
     const val CARDS_NOT_SAVED = "The computer did not save this. Try again."
 
     const val NOTIFICATIONS = "Notifications"
-    const val NOTIFY_NEEDS_YOU = "A chat needs you"
-    const val NOTIFY_FINISHED = "A chat finished"
-    const val NOTIFICATIONS_OFF = "Notifications come in a later update of this app."
+    const val ON_THIS_PHONE = "On this phone"
+    const val NOTIFICATIONS_NONE = "Off"
 
     const val ADVANCED = "Advanced"
     const val ALLOW_CLEARTEXT = "Allow plain LAN connections"

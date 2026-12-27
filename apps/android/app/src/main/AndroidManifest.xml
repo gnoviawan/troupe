@@ -3,6 +3,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Asked for when the person turns a notification on, never at start. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Custom Tabs: find the browsers that can open Connect sign-in (package visibility). -->
     <queries>
@@ -47,6 +49,19 @@
                 <data android:host="pair" />
             </intent-filter>
         </activity>
+
+        <!-- Push messages from the person's computers, handed over by the push library. -->
+        <service
+            android:name=".notifications.TroupePushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+            </intent-filter>
+        </service>
+        <!-- Allow once and Reject on a notification. -->
+        <receiver
+            android:name=".notifications.NoticeAnswerReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>

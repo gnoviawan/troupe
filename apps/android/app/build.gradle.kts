@@ -99,6 +99,9 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
+    // Push messages while the app is closed, and the receiver over Google Play services.
+    implementation(libs.unifiedpush.connector)
+    implementation(libs.unifiedpush.embedded.fcm.distributor)
     testImplementation(libs.kotlinx.coroutines.test)
     "baselineProfile"(project(":baselineprofile"))
 }

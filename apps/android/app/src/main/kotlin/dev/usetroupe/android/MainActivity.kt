@@ -25,6 +25,9 @@ import dev.usetroupe.android.feature.chat.composer.dictationLanguageName
 import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaLoader
 import dev.usetroupe.android.nav.AppViewModels
 import dev.usetroupe.android.nav.TroupeApp
+import dev.usetroupe.android.notifications.ChatPlace
+import dev.usetroupe.android.notifications.NoticeTap
+import dev.usetroupe.android.notifications.NoticeTaps
 import dev.usetroupe.android.ui.AboutThisPhone
 import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.ConnectionReport
@@ -32,6 +35,8 @@ import dev.usetroupe.android.ui.FilesViewModel
 import dev.usetroupe.android.ui.GithubViewModel
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
+import dev.usetroupe.android.ui.NotificationsMapping
+import dev.usetroupe.android.ui.NotificationsViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellMapping
 import dev.usetroupe.android.ui.ShellViewModel
@@ -48,11 +53,14 @@ import kotlinx.coroutines.flow.combine
 class MainActivity : ComponentActivity() {
     private val container: AppGraph get() = (application as TroupeApplication).container
     private var hosts: HostsViewModel? = null
+    private val noticeTaps = NoticeTaps()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val c = container
+        // Before the first screen, so a cold start opens this chat's computer and not the last one.
+        if (savedInstanceState == null && !intent.isFromRecents) NoticeTap.placeOf(intent)?.let(noticeTaps::tap)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 c.signInUrls.collect(::openCustomTab)
@@ -62,7 +70,17 @@ class MainActivity : ComponentActivity() {
             val dark = c.appearance.mode.collectAsStateWithLifecycle().value.isDark(isSystemInDarkTheme())
             LaunchedEffect(dark) { followTheme(dark) }
             TroupeTheme(dark = dark) {
-                val hostsVm = viewModel { HostsViewModel(c.hosts, c.sessions, c.signIn, c.appState, offlineChats = c.offlineChats, deviceName = c.deviceName) }
+                val hostsVm = viewModel {
+                    HostsViewModel(
+                        c.hosts,
+                        c.sessions,
+                        c.signIn,
+                        c.appState,
+                        offlineChats = c.offlineChats,
+                        deviceName = c.deviceName,
+                        askedFor = { noticeTaps.pending.value?.hostId },
+                    )
+                }
                 val launcherVm = viewModel {
                     LauncherViewModel(
                         c.sessions,
@@ -90,11 +108,15 @@ class MainActivity : ComponentActivity() {
                             workspace = c.sessions.workspace,
                             connectionReport = { ConnectionReport.build(c.hosts, c.sessions) },
                             dictationLanguage = c.dictation.language.map { dictationLanguageName(applicationContext, it) },
+                            notifications = c.notifications.state.map(NotificationsMapping::summary),
                         )
                     },
                     files = viewModel { FilesViewModel(c.sessions, computerName = { shellVm.state.value.host?.name }) },
                     github = viewModel { GithubViewModel(c.sessions, computerName = { shellVm.state.value.host?.name }) },
                     terminal = viewModel { TerminalViewModel(c.sessions, c.terminals, c.terminalNotes, shellVm.state) },
+                    notifications = viewModel {
+                        NotificationsViewModel(c.notifications, c.hosts, canAskToUnlock = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+                    },
                 )
                 LaunchedEffect(hostsVm) {
                     hosts = hostsVm
@@ -107,6 +129,11 @@ class MainActivity : ComponentActivity() {
                         lastChat = { c.appState.load().chatId },
                         onOpenUrl = ::openExternal,
                         onExit = { moveTaskToBack(true) },
+                        noticeTaps = noticeTaps,
+                        onShowing = { chatId ->
+                            val hostId = c.sessions.activeHostId.value
+                            c.notifications.showing(if (chatId == null || hostId == null) null else ChatPlace(hostId, chatId))
+                        },
                     )
                 }
             }
@@ -125,6 +152,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        NoticeTap.placeOf(intent)?.let(noticeTaps::tap)
         handleLink(intent)
     }
 
@@ -138,6 +166,9 @@ class MainActivity : ComponentActivity() {
         val uri = intent.dataString ?: return
         hosts?.onDeepLink(uri)
     }
+
+    /** Reopened from Recents, where Android repeats the intent the app was first started with. */
+    private val Intent.isFromRecents: Boolean get() = flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
 
     private fun openCustomTab(url: String) {
         try {

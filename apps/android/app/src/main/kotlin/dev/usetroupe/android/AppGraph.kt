@@ -10,6 +10,7 @@ import dev.usetroupe.android.core.data.session.InMemoryAppearanceSettings
 import dev.usetroupe.android.core.data.session.InMemoryDictationSettings
 import dev.usetroupe.android.hosts.HostsPort
 import dev.usetroupe.android.nav.LastPlaceStore
+import dev.usetroupe.android.notifications.Notifications
 import dev.usetroupe.android.session.SessionPort
 import dev.usetroupe.android.terminal.InMemoryTerminalNotes
 import dev.usetroupe.android.terminal.TerminalNotes
@@ -45,6 +46,9 @@ interface AppGraph {
 
     /** The language the user dictates in. */
     val dictation: DictationSettings get() = DefaultDictation
+
+    /** Messages from the computers while the app is closed; the benchmark graphs have none. */
+    val notifications: Notifications get() = Notifications.None
 
     /** The name this phone gives a computer when it pairs (connect-relay §1.3), at most 80 characters. */
     val deviceName: String get() = (Build.MODEL ?: "Android").take(80)

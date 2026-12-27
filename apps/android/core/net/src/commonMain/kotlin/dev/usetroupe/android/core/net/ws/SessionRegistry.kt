@@ -150,6 +150,10 @@ internal class SessionRegistry(private val host: LinkHost) {
         ) { onClose(sessionId, entry) }
     }
 
+    /** The waiting permissions of an open subscription; null when nothing is subscribed to [sessionId]. */
+    fun pendingPermissions(sessionId: SessionId): StateFlow<List<SessionEvent.PermissionRequested>>? =
+        entries[sessionId]?.pending?.asStateFlow()
+
     /** Ends the subscription [token] created, unless a newer one replaced it. */
     fun close(sessionId: SessionId, token: Any) {
         if (entries[sessionId] === token) {

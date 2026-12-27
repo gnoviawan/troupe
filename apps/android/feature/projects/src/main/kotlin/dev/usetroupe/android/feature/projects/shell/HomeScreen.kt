@@ -399,7 +399,7 @@ private fun FirstDay(state: ShellUiState, onEvent: (ShellEvent) -> Unit) {
                 )
                 Text(
                     text = "$computer is connected. Describe a task and an agent works on it there. " +
-                        "You can lock your phone; we tell you when it needs you.",
+                        "You can lock the phone, it keeps going. Open Troupe to see who needs you.",
                     style = ShellText.body,
                     color = colors.secondaryForeground,
                 )

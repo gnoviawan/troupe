@@ -35,6 +35,8 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import dev.usetroupe.android.terminal.InMemoryTerminalNotes
 import dev.usetroupe.android.terminal.TerminalPort
+import dev.usetroupe.android.notifications.Notifications
+import dev.usetroupe.android.ui.NotificationsViewModel
 import dev.usetroupe.android.ui.TerminalViewModel
 import org.junit.Rule
 import org.junit.Test
@@ -77,6 +79,7 @@ class ParityScreensTest {
             files = FilesViewModel(sessions, clock = { fixture.now }),
             github = GithubViewModel(sessions, clock = { fixture.now }),
             terminal = TerminalViewModel(sessions, TerminalPort.None, InMemoryTerminalNotes(), shell.state, clock = { fixture.now }),
+            notifications = NotificationsViewModel(Notifications.None, hosts, canAskToUnlock = true),
         )
     }
 
