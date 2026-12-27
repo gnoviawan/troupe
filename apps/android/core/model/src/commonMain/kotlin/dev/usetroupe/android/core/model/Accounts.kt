@@ -131,7 +131,9 @@ data class AccountUsageEntry(
     /** Epoch ms of the read, `0` before the first one. */
     val checkedAt: Long = 0,
     val message: String? = null,
-)
+) {
+    override fun toString(): String = "AccountUsageEntry(accountId=$accountId, status=$status, checkedAt=$checkedAt)"
+}
 
 /**
  * One usage window. [kind] is `session`, `weekly_all` or `weekly_scoped` (with [scope]) for Claude,
@@ -246,7 +248,9 @@ data class LimitAction(
     val at: Long? = null,
     val to: AccountRef? = null,
     val reason: String? = null,
-)
+) {
+    override fun toString(): String = "LimitAction(sessionId=$sessionId, action=$action, at=$at, to=$to)"
+}
 
 @Serializable
 data class AccountRef(val id: AccountId, val name: String) {

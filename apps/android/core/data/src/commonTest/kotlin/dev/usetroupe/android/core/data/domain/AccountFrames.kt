@@ -134,7 +134,7 @@ fun TestScope.accountHost(provider: AccountProvider = AccountProvider.Claude, co
     val agents = AgentsRepository(link, scope)
     val picker = PickerRepository(link, scope)
     val chats = ChatsRepository(link, scope)
-    val transcripts = TranscriptRepository(link, "host", scope, compute = UnconfinedTestDispatcher(testScheduler))
+    val transcripts = TranscriptRepository(link, "host", scope, clock = clock, compute = UnconfinedTestDispatcher(testScheduler))
     val actions = ChatActions(
         link, agents, picker, scope, idFactory = idFactory, chats = chats,
         turnEnds = transcripts.turnEnds,

@@ -12,6 +12,7 @@ import dev.usetroupe.android.core.model.AddAccountPayload
 import dev.usetroupe.android.core.model.AutoSwitchPayload
 import dev.usetroupe.android.core.model.CheckAntigravityUsage
 import dev.usetroupe.android.core.model.ClaudeLoginCode
+import dev.usetroupe.android.core.model.ClaudeLoginLink
 import dev.usetroupe.android.core.model.CommandId
 import dev.usetroupe.android.core.model.Empty
 import dev.usetroupe.android.core.model.ListUsagePayload
@@ -39,10 +40,12 @@ sealed interface AccountsState {
 
     data class Loaded(val value: ProviderAccounts) : AccountsState
 
-    data class Failed(val message: String?) : AccountsState
+    data class Failed(val message: String?) : AccountsState {
+        override fun toString(): String = "Failed"
+    }
 }
 
-/** What a change to the accounts came to. */
+/** What a change to the accounts came to. The host's messages name the account, so no `toString` has them. */
 sealed interface AccountResult<out T> {
     data class Done<T>(val value: T) : AccountResult<T>
 
@@ -50,11 +53,15 @@ sealed interface AccountResult<out T> {
     data object ViewOnly : AccountResult<Nothing>
 
     /** The account has no working login: sign it in first. The choice did not change. */
-    data class SignedOut(val message: String) : AccountResult<Nothing>
+    data class SignedOut(val message: String) : AccountResult<Nothing> {
+        override fun toString(): String = "SignedOut"
+    }
 
     data class Failed(val code: String?, val message: String?) : AccountResult<Nothing> {
         /** The sign-in still waits: the code was cut short, or another one is being checked. */
         val signInStillOpen: Boolean get() = code == "claude_login_code_incomplete" || code == "claude_login_busy"
+
+        override fun toString(): String = "Failed(code=$code)"
     }
 }
 
@@ -65,7 +72,7 @@ sealed interface AccountResult<out T> {
  * [AccountResult.ViewOnly].
  *
  * Changing which account runs what does not touch a running chat. It does stop [ChatActions.newChat]
- * from reusing an agent that started on the previous account ([AgentsRepository.retire]).
+ * from reusing an agent that may have started on another account ([AgentsRepository.retire]).
  */
 class AccountsRepository(
     private val link: HostLink,
@@ -99,10 +106,6 @@ class AccountsRepository(
         return slot(provider).state.value
     }
 
-    /** [load] with a new usage read; false when the usage did not arrive. */
-    internal suspend fun loadUsage(provider: AccountProvider): Boolean =
-        list(provider, fresh = true) is AccountsState.Loaded && readUsage(provider, fresh = true)
-
     /** The accounts without their usage. */
     internal suspend fun list(provider: AccountProvider, fresh: Boolean): AccountsState {
         val slot = slot(provider)
@@ -120,6 +123,7 @@ class AccountsRepository(
             } else {
                 DataLog.warn("${provider.methods.listAccounts.type} failed: ${reply.failureLabel()}")
                 // A list already on the screen stays there; the next load tries again.
+                slot.listedAt = null
                 if (current !is AccountsState.Loaded) {
                     slot.state.value = when (reply.errOrNull()?.code?.value) {
                         "not_implemented" -> AccountsState.Unsupported
@@ -131,7 +135,8 @@ class AccountsRepository(
         }
     }
 
-    private suspend fun readUsage(provider: AccountProvider, fresh: Boolean): Boolean {
+    /** False when the usage did not arrive. */
+    internal suspend fun readUsage(provider: AccountProvider, fresh: Boolean): Boolean {
         val slot = slot(provider)
         return slot.usageLock.withLock {
             if (!fresh && slot.usageAt.isRecent()) return@withLock true
@@ -149,11 +154,11 @@ class AccountsRepository(
 
     /** New chats use [account] unless their project chose another. */
     suspend fun setDefault(provider: AccountProvider, account: AccountId): AccountResult<Unit> =
-        change(provider, provider.methods.setDefault, AccountPayload(account)) {}
+        change(provider, provider.methods.setDefault, AccountPayload(account)) { choicesChanged(provider) }
 
     /** [project]'s chats use [account]; null puts the project back on the default one. */
     suspend fun setProjectAccount(provider: AccountProvider, project: ProjectId, account: AccountId?): AccountResult<Unit> =
-        change(provider, provider.methods.setProjectAccount, ProjectAccountPayload(project, account)) {}
+        change(provider, provider.methods.setProjectAccount, ProjectAccountPayload(project, account)) { choicesChanged(provider) }
 
     /** Whether the computer moves a chat to the next account by itself at a limit. */
     suspend fun setAutoSwitch(provider: AccountProvider, on: Boolean): AccountResult<Unit> =
@@ -174,15 +179,21 @@ class AccountsRepository(
 
     /** Removes [account] and its login. Done says how many projects moved back to the default account. */
     suspend fun remove(provider: AccountProvider, account: AccountId): AccountResult<Int> =
-        change(provider, provider.methods.remove, AccountPayload(account)) { it.movedProjectIds.size }
+        change(provider, provider.methods.remove, AccountPayload(account)) {
+            choicesChanged(provider)
+            it.movedProjectIds.size
+        }
 
     /** Claude: the page to open on this phone. It then shows a code for [finishLinkSignIn]. */
-    suspend fun startLinkSignIn(account: AccountId): AccountResult<String> =
-        link.request(AccountSignInMethods.StartClaudeLink, AccountPayload(account)).toResult(AccountProvider.Claude) { it.url }
+    suspend fun startLinkSignIn(account: AccountId): AccountResult<ClaudeLoginLink> =
+        link.request(AccountSignInMethods.StartClaudeLink, AccountPayload(account)).toResult(AccountProvider.Claude) { it }
 
     suspend fun finishLinkSignIn(account: AccountId, code: String): AccountResult<Unit> {
-        val reply = link.command(AccountSignInMethods.FinishClaudeLink, ClaudeLoginCode(account, code.trim()), CommandId(idFactory()))
-        return reply.toResult(AccountProvider.Claude) {}.also { if (it is AccountResult.Done) load(AccountProvider.Claude, fresh = true) }
+        // Not a journaled command: the journal would keep the code in the phone's database.
+        val result = link.request(AccountSignInMethods.FinishClaudeLink, ClaudeLoginCode(account, code.trim())).toResult(AccountProvider.Claude) {}
+        val answerLost = result is AccountResult.Failed && result.code == null
+        if (result is AccountResult.Done || answerLost) load(AccountProvider.Claude, fresh = true)
+        return result
     }
 
     suspend fun cancelLinkSignIn(account: AccountId): AccountResult<Unit> =
@@ -238,9 +249,11 @@ class AccountsRepository(
      * theirs, or when the agent runs a chat that has its own.
      */
     private fun retireAgents(provider: AccountProvider, before: ProviderAccounts?, next: ProviderAccounts) {
-        val unsure = next.projectsDiffer || (before != null && !before.choosesLike(next))
-        agents.retire(provider.configId) { agent -> unsure || agent.ownsSession.any { it.value in next.chatsWithOwnAccount } }
+        if (before != null && !before.choosesLike(next)) choicesChanged(provider)
+        agents.keepApart(provider.configId) { agent -> next.projectsDiffer || agent.ownsSession.any { it.value in next.chatsWithOwnAccount } }
     }
+
+    private fun choicesChanged(provider: AccountProvider) = agents.retire(provider.configId) { true }
 
     private fun Long?.isRecent(): Boolean = this != null && clock() - this in 0 until KEEP_MS
 

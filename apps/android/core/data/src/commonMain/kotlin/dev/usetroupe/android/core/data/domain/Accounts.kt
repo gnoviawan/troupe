@@ -45,6 +45,13 @@ data class UsageWindow(
             else -> UsageLevel.Normal
         }
 
+    /** Epoch ms; null when its length or its reset is not known. */
+    val startedAt: Long?
+        get() {
+            val hours = if (name == "5-hour") 5 else if (name?.endsWith("weekly") == true) 7 * 24 else return null
+            return resetsAt?.minus(hours * 3_600_000L)
+        }
+
     /** False once the reset passed: [percentUsed] then counts a window that is over. */
     fun openAt(nowMs: Long): Boolean = resetsAt == null || resetsAt > nowMs
 

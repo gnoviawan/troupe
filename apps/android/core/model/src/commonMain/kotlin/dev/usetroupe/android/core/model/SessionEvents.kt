@@ -321,8 +321,10 @@ sealed interface SessionEvent {
         override val type: WsEventType get() = WsEventType.AgentSwitch
     }
 
-    /** An event type this model does not cover; the payload is kept verbatim. */
-    data class Unknown(override val type: WsEventType, val payload: JsonElement) : SessionEvent
+    /** An event type this model does not cover; the payload is kept verbatim. It can name an account, so [toString] leaves it out. */
+    data class Unknown(override val type: WsEventType, val payload: JsonElement) : SessionEvent {
+        override fun toString(): String = "Unknown(type=$type)"
+    }
 
     /** A covered event type whose payload does not decode; kept so the stream never fails on it. */
     data class Malformed(override val type: WsEventType, val payload: JsonElement, val reason: String) : SessionEvent

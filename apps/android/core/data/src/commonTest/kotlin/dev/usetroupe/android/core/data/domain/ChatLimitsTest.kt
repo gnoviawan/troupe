@@ -152,6 +152,7 @@ class ChatLimitsTest : PlatformTest() {
     fun `an agent that started before the default changed ran out of the old one`() = runTest(UnconfinedTestDispatcher()) {
         val m = AccountProvider.Claude.methods
         val w = watch { answer(m.listAccounts, AccountFrames.accounts(default = AccountFrames.WORK.value)) }
+        w.event("user_prompt", """"turnId":"t1","content":[{"type":"text","text":"go"}]""")
         w.event("agent_error", """"message":"Claude 5-hour limit reached","code":-32603,"providerCode":"provider_quota_exceeded"""")
 
         assertEquals("Personal", w.limit?.account?.name)

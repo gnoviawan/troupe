@@ -1,5 +1,6 @@
 package dev.usetroupe.android.core.data.domain
 
+import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.core.model.LimitAction
 import dev.usetroupe.android.core.model.PlanLimitUpdate
@@ -14,12 +15,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.KSerializer
@@ -33,22 +36,30 @@ import kotlinx.serialization.json.longOrNull
 data class ChatLimit(
     /** Null for an agent whose logins are no accounts here: then there is no other account to go on with. */
     val provider: AccountProvider?,
-    /** The account that ran out; null until the accounts are read. */
+    /**
+     * The account that ran out. It stays the same for this stop, also when the chat was put on another
+     * account since. Null until that is known, and then there are no [alternatives].
+     */
     val account: Account?,
     /** "5-hour", "weekly", "Opus weekly"; null when nothing names the window. */
     val window: String?,
     /** Epoch ms; null when nobody said. */
     val resetsAt: Long?,
-    /** The accounts [AccountMoves.goOn] can take, best first. */
+    /** The accounts [AccountMoves.goOn] can take, best first; one it did not get the chat to yet comes before all. */
     val alternatives: List<Account> = emptyList(),
     /** Epoch ms at which the computer sends the chat on by itself, when that was asked for. */
     val resumeAt: Long? = null,
     /** A usage read since then shows room, as for a chat that stopped yesterday. */
     val roomAgain: Boolean = false,
+    /** The message that ran into it: tells this stop from the chat's next one. */
+    val prompt: String? = null,
 ) {
     /** The same account can go on. */
     fun over(nowMs: Long): Boolean = roomAgain || (resetsAt != null && resetsAt <= nowMs)
 }
+
+/** One stop of a chat: [prompt] is the key of the last message the user sent before it. */
+internal data class ChatStop(val chat: SessionId, val prompt: String?)
 
 /**
  * Tells whether a chat stopped at a usage limit, for which account, and until when, from what the
@@ -60,27 +71,31 @@ data class ChatLimit(
  * - `agent_error.data.resetsAt` of an Antigravity limit (`events.rs` `antigravity_plan_limit`).
  * - the `*_limit_action` events, for a continue the computer was asked to send later.
  *
- * The reset, where none of these names it, comes from the account's usage window. A new prompt, a turn
- * that ends well, or the computer moving the chat clears what was heard.
+ * The reset, where none of these names it, comes from the account's usage window. What was heard and
+ * which account ran out belong to one [ChatStop], so the next message leaves them behind, also one
+ * that arrives in a snapshot and not as an event.
  */
 class ChatLimits(
     private val transcripts: TranscriptRepository,
     private val chats: ChatsRepository,
     private val accounts: AccountsRepository,
-    private val scope: CoroutineScope,
+    scope: CoroutineScope,
     private val clock: () -> Long,
 ) {
-    /** What only the live stream says about one chat's limit. */
+    /** What only the live stream says about one stop. */
     private data class Heard(
         val claude: PlanRateLimit? = null,
         val resetsAt: Long? = null,
         val resumeAt: Long? = null,
     )
 
-    private val heard = MutableStateFlow<Map<String, Heard>>(emptyMap())
+    private val heard = MutableStateFlow<Map<ChatStop, Heard>>(emptyMap())
+
+    /** The account that ran out, noted once per stop: the chat's own choice changes while it moves. */
+    private val ranOut = MutableStateFlow<Map<ChatStop, AccountId>>(emptyMap())
 
     init {
-        scope.launch { transcripts.liveEvents.collect { hear(it.chatId, it.event) } }
+        scope.launch { transcripts.liveEvents.collect { hear(ChatStop(it.chatId, promptOf(it.chatId, it.seq)), it.event) } }
     }
 
     /**
@@ -90,77 +105,133 @@ class ChatLimits(
     @OptIn(ExperimentalCoroutinesApi::class)
     fun of(chat: SessionId): Flow<ChatLimit?> {
         val transcript = transcripts.observe(chat) ?: return flowOf(null)
-        return combine(transcript.map { it.lastError }, heard.map { it[chat.value] }, chats.chats) { error, live, rows ->
-            if (!isUsageLimit(error) && live?.claude == null) return@combine null
+        return combine(transcript, heard, chats.chats) { model, live, rows ->
+            if (!isUsageLimit(model.lastError) && live.keys.none { it.chat == chat }) return@combine null
+            val prompt = model.prompt()
+            val at = ChatStop(chat, prompt?.key)
+            if (!isUsageLimit(model.lastError) && (live[at]?.claude == null || model.endedWell(prompt))) return@combine null
             val row = rows.firstOrNull { it.id == chat }
-            Stop(chat, error, live ?: Heard(), AccountProvider.forConfig(row?.agentConfigId), row?.projectId)
+            Stop(at, prompt?.atMs?.takeIf { it > 0 }, model.lastError, live[at] ?: Heard(), AccountProvider.forConfig(row?.agentConfigId), row?.projectId)
         }.distinctUntilChanged().flatMapLatest { stop ->
             when {
                 stop == null -> flowOf(null)
-                stop.provider == null -> flowOf(limitOf(stop, null, usageIsNew = false))
+                stop.provider == null -> flowOf(limitOf(stop, null, null, usageIsNew = false))
                 else -> withAccounts(stop, stop.provider)
             }
         }.distinctUntilChanged()
     }
 
-    private fun withAccounts(stop: Stop, provider: AccountProvider): Flow<ChatLimit> {
+    private fun withAccounts(stop: Stop, provider: AccountProvider): Flow<ChatLimit> = channelFlow {
         val usageIsNew = MutableStateFlow(false)
-        return combine(accounts.state(provider), usageIsNew) { state, new -> limitOf(stop, (state as? AccountsState.Loaded)?.value, new) }
-            .onStart { scope.launch { usageIsNew.value = accounts.loadUsage(provider) } }
+        launch { usageIsNew.value = readAccounts(stop, provider) }
+        combine(accounts.state(provider), ranOut.map { it[stop.at] }, usageIsNew) { state, out, new ->
+            limitOf(stop, (state as? AccountsState.Loaded)?.value, out, new)
+        }.collect { send(it) }
     }
 
     private data class Stop(
-        val chat: SessionId,
+        val at: ChatStop,
+        /** When its message was sent, epoch ms. */
+        val sentAt: Long?,
         val error: TranscriptError?,
         val heard: Heard,
         val provider: AccountProvider?,
         val project: ProjectId?,
-    )
+    ) {
+        val window: String? = limitName(heard.claude?.kind) ?: windowIn(error?.message)
+    }
 
-    private fun limitOf(stop: Stop, accounts: ProviderAccounts?, usageIsNew: Boolean): ChatLimit {
+    /** Reads the accounts and their usage, and notes who ran out. False when the usage did not arrive. */
+    private suspend fun readAccounts(stop: Stop, provider: AccountProvider): Boolean {
+        val first = accounts.list(provider, fresh = true)
+        val listed = first as? AccountsState.Loaded ?: accounts.state(provider).filterIsInstance<AccountsState.Loaded>().first()
+        val isNew = accounts.readUsage(provider, fresh = true)
+        // The choices as of the first read, with the usage of the second.
+        val account = whoRanOut(stop, listed.value, accounts.loaded(provider).takeIf { isNew })
+        if (account != null) ranOut.update { if (stop.at in it) it else it + (stop.at to account) }
+        return isNew
+    }
+
+    /**
+     * The host does not say which account an agent runs on, only which one the chat would start on now.
+     * That is another one when the choice changed after the agent started, or while another phone moves
+     * the chat. The usage gives that away: an account with room did not run out, and one whose full
+     * window was already open when the message was sent did.
+     */
+    private fun whoRanOut(stop: Stop, choices: ProviderAccounts, usage: ProviderAccounts?): AccountId? {
+        val chosen = choices.accountFor(stop.project, stop.at.chat)?.id ?: return null
+        if (usage?.find(chosen)?.hasRoom(stop) != true) return chosen
+        val out = usage.accounts.filter { it.wasFullAt(stop) }
+        return when {
+            out.size == 1 -> out.single().id
+            // Maybe put there by a move that still runs: no second one from here.
+            choices.ownAccountOf(stop.at.chat) != null -> null
+            else -> chosen
+        }
+    }
+
+    private fun limitOf(stop: Stop, accounts: ProviderAccounts?, out: AccountId?, usageIsNew: Boolean): ChatLimit {
         val now = clock()
-        val account = accounts?.accountFor(stop.project, stop.chat)
-        val named = limitName(stop.heard.claude?.kind) ?: windowIn(stop.error?.message)
-        // A reset only from the window the limit names; naming none, from the fullest one.
-        val window = if (named != null) account?.windows?.firstOrNull { it.name == named } else account?.fullest(now)
-        val full = window?.takeIf { it.openAt(now) && it.level != UsageLevel.Normal }
+        val account = accounts?.find(out)
+        val chosen = accounts?.accountFor(stop.project, stop.at.chat)
+        val full = account?.full(stop)
         val told = stop.heard.claude?.resetsAt?.let { it * 1000 } ?: stop.heard.resetsAt
         return ChatLimit(
             provider = stop.provider,
             account = account,
-            window = named ?: full?.name,
+            window = stop.window ?: full?.name,
             resetsAt = told ?: full?.resetsAt,
-            roomAgain = usageIsNew && told == null && window != null && full == null,
             // `set_chat_*_account` names the chat's project, so a chat without one stays where it is.
-            alternatives = if (stop.project == null) emptyList() else accounts?.alternatives(account?.id, now).orEmpty(),
+            alternatives = if (stop.project == null || accounts == null || account == null) {
+                emptyList()
+            } else {
+                accounts.alternatives(account.id, now).sortedByDescending { it.id == chosen?.id }
+            },
             resumeAt = stop.heard.resumeAt,
+            roomAgain = usageIsNew && told == null && (account ?: chosen)?.hasRoom(stop) == true,
+            prompt = stop.at.prompt,
         )
     }
 
-    /** When the computer sends [chat] on by itself, if this phone heard it promise that. */
-    internal fun resumeAt(chat: SessionId): Long? = heard.value[chat.value]?.resumeAt
+    /** The windows that can have caused [stop]: the one it names, else all. */
+    private fun Account.windowsOf(stop: Stop): List<UsageWindow> = if (stop.window == null) windows else windows.filter { it.name == stop.window }
 
-    private fun hear(chat: SessionId, event: SessionEvent) {
+    private fun Account.full(stop: Stop): UsageWindow? =
+        windowsOf(stop).filter { it.openAt(clock()) && it.level != UsageLevel.Normal }.maxByOrNull { it.percentUsed }
+
+    private fun Account.wasFullAt(stop: Stop): Boolean {
+        val started = full(stop)?.startedAt ?: return false
+        return stop.sentAt != null && stop.sentAt >= started
+    }
+
+    /** Its usage was read and none of the windows is full, or all of them started again. */
+    private fun Account.hasRoom(stop: Stop): Boolean = windowsOf(stop).isNotEmpty() && full(stop) == null
+
+    /** When the computer sends the chat of [stop] on by itself, if this phone heard it promise that. */
+    internal fun resumeAt(stop: ChatStop): Long? = heard.value[stop]?.resumeAt
+
+    private fun promptOf(chat: SessionId, seq: Long): String? = transcripts.observe(chat)?.value?.prompt(seq)?.key
+
+    private fun hear(stop: ChatStop, event: SessionEvent) {
         when (event) {
-            is SessionEvent.UserPrompt -> forget(chat)
-            is SessionEvent.PromptCompleted -> if (event.error == null && event.stopReason == StopReason.EndTurn) forget(chat)
-            is SessionEvent.AgentError -> antigravityReset(event.data)?.let { at -> change(chat) { it.copy(resetsAt = at) } }
-            else -> hearByName(chat, event)
+            is SessionEvent.PromptCompleted -> if (event.error == null && event.stopReason == StopReason.EndTurn) forget(stop)
+            is SessionEvent.AgentError -> antigravityReset(event.data)?.let { at -> change(stop) { it.copy(resetsAt = at) } }
+            else -> hearByName(stop, event)
         }
     }
 
     /** Read by wire name, whether or not the event has a type of its own in [SessionEvent]. */
-    private fun hearByName(chat: SessionId, event: SessionEvent) {
+    private fun hearByName(stop: ChatStop, event: SessionEvent) {
         val name = event.type.value
         if (name == "usage_update") {
             val update = event.read(PlanLimitUpdate.serializer()) ?: return
-            if (update.limitReached != null || update.rateLimit != null) change(chat) { it.copy(claude = update.limitReached) }
+            if (update.limitReached != null || update.rateLimit != null) change(stop) { it.copy(claude = update.limitReached) }
         } else if (name.endsWith("_limit_action")) {
             val action = event.read(LimitAction.serializer()) ?: return
             when (action.action) {
-                "resume_scheduled" -> change(chat) { it.copy(resumeAt = action.at) }
-                "resume_cancelled" -> change(chat) { it.copy(resumeAt = null) }
-                "switched", "resumed" -> forget(chat)
+                "resume_scheduled" -> change(stop) { it.copy(resumeAt = action.at) }
+                "resume_cancelled" -> change(stop) { it.copy(resumeAt = null) }
+                "switched", "resumed" -> forget(stop)
             }
         }
     }
@@ -168,10 +239,20 @@ class ChatLimits(
     private fun <T> SessionEvent.read(serializer: KSerializer<T>): T? =
         runCatching { TroupeJson.decodeFromJsonElement(serializer, SessionEvents.encode(this)) }.getOrNull()
 
-    private fun change(chat: SessionId, edit: (Heard) -> Heard) = heard.update { it + (chat.value to edit(it[chat.value] ?: Heard())) }
+    private fun change(stop: ChatStop, edit: (Heard) -> Heard) = heard.update { all ->
+        all.filterKeys { it.chat != stop.chat } + (stop to edit(all[stop] ?: Heard()))
+    }
 
-    private fun forget(chat: SessionId) = heard.update { it - chat.value }
+    private fun forget(stop: ChatStop) = heard.update { it - stop }
 }
+
+/** The last message the user sent, as of [seq]. */
+private fun TranscriptModel.prompt(seq: Long = Long.MAX_VALUE): TranscriptItem.UserMessage? =
+    items.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced && it.seq <= seq } as TranscriptItem.UserMessage?
+
+/** The turn of [prompt] is over without an error or a stop, as a snapshot shows it. */
+private fun TranscriptModel.endedWell(prompt: TranscriptItem.UserMessage?): Boolean =
+    prompt?.turnId?.let { it in completedTurns } == true && lastError == null && !stopped
 
 /** The failed turn ran out of usage, by the host's own code. */
 fun isUsageLimit(error: TranscriptError?): Boolean =

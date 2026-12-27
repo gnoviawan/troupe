@@ -64,8 +64,11 @@ class AgentsRepository(
     private val _agents = MutableStateFlow<List<LiveAgent>>(emptyList())
     val agents: StateFlow<List<LiveAgent>> = _agents.asStateFlow()
 
-    /** Agents that started on an account the choices have since moved away from ([retire]). */
+    /** Agents that may be on another account than a new chat should have ([retire], [keepApart]). */
     private val retired = MutableStateFlow<Set<AgentId>>(emptySet())
+
+    /** By config: which agents, also those still to come, no new chat joins. */
+    private val apart = MutableStateFlow<Map<String, (LiveAgent) -> Boolean>>(emptyMap())
 
     init {
         scope.launch {
@@ -73,7 +76,7 @@ class AgentsRepository(
                 .catch { failure -> DataLog.warn("agents watch ended: ${simpleNameOf(failure)}") }
                 .collect { update ->
                     when (update) {
-                        is WatchUpdate.AgentsState -> _agents.value = update.agents.map(::toLiveAgent)
+                        is WatchUpdate.AgentsState -> show(update.agents.map(::toLiveAgent))
                         is WatchUpdate.AgentsChanged -> refresh()
                         is WatchUpdate.Malformed -> DataLog.warn("agents frame did not decode: ${update.reason}")
                         else -> Unit
@@ -83,14 +86,22 @@ class AgentsRepository(
         scope.launch { refresh() }
     }
 
-    suspend fun refresh() {
+    /** Reads the agents again; null when the host did not answer, and [agents] then still shows the last list. */
+    suspend fun refresh(): List<LiveAgent>? {
         val reply = link.request(WsMethods.ListAgents, Empty)
-        val list = reply.okOrNull()
-        if (list != null) {
-            _agents.value = list.map(::toLiveAgent)
-        } else {
-            DataLog.warn("list_agents failed: ${reply.failureLabel()}")
-        }
+        val list = reply.okOrNull()?.map(::toLiveAgent)
+        if (list != null) show(list) else DataLog.warn("list_agents failed: ${reply.failureLabel()}")
+        return list
+    }
+
+    private fun show(list: List<LiveAgent>) {
+        setApart(list)
+        _agents.value = list
+    }
+
+    private fun setApart(list: List<LiveAgent>) {
+        val ids = apart.value.flatMap { (config, which) -> list.filter { it.runs(config) && which(it) } }.map { it.id }
+        if (ids.isNotEmpty()) retired.update { it + ids }
     }
 
     /** The live agent that owns [chat], if any. */
@@ -103,6 +114,12 @@ class AgentsRepository(
     fun retire(configId: String, which: (LiveAgent) -> Boolean) {
         val ids = _agents.value.filter { it.runs(configId) && which(it) }.map { it.id }
         if (ids.isNotEmpty()) retired.update { it + ids }
+    }
+
+    /** [retire] for every agent of [configId] that matches [which] from now on, until the next call for it. */
+    fun keepApart(configId: String, which: (LiveAgent) -> Boolean) {
+        apart.update { it + (configId to which) }
+        setApart(_agents.value)
     }
 
     private fun LiveAgent.runs(config: String): Boolean = configId == config || namespace == CONFIG_NAMESPACE_PREFIX + config

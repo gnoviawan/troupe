@@ -162,7 +162,7 @@ class AccountMovesTest : PlatformTest() {
         val result = s.h.moves.goOn(chat, s.limit, AccountFrames.WORK)
 
         assertEquals("Work", assertIs<MoveResult.Moved>(result).account.name)
-        assertEquals(listOf("set_chat_claude_account", "close_session", "kill_agent", "spawn_agent", "load_session", "send_prompt"), s.moveFrames)
+        assertEquals(listOf("set_chat_claude_account", "kill_agent", "spawn_agent", "load_session", "send_prompt"), s.moveFrames)
         assertEquals(
             ChatAccountPayload(ProjectId("fixture-proj-a"), chat, AccountFrames.WORK, AccountFrames.DEFAULT),
             s.h.link.callsOf(setChat).single().payload,
@@ -245,7 +245,7 @@ class AccountMovesTest : PlatformTest() {
         assertEquals(listOf("set_chat_claude_account"), s.moveFrames)
 
         assertIs<MoveResult.Moved>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
-        assertEquals(listOf("set_chat_claude_account", "close_session", "kill_agent", "spawn_agent", "load_session", "send_prompt"), s.moveFrames)
+        assertEquals(listOf("set_chat_claude_account", "kill_agent", "spawn_agent", "load_session", "send_prompt"), s.moveFrames)
     }
 
     @Test
