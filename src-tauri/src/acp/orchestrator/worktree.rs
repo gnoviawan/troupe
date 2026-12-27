@@ -351,10 +351,13 @@ fn working_tree(dir: &str, seed: &str) -> Result<String, String> {
 /// it is not older than the index, as an edit in the same second can leave its
 /// time and size as they were. A copy with a time of its own is newer than all
 /// files, and such an edit would be missing from the tree (#3661).
+/// It is a new file, not `fs::copy`: a read-only index would give a read-only copy.
 fn copy_index(from: &Path, to: &Path) -> std::io::Result<()> {
-    let modified = std::fs::metadata(from)?.modified()?;
-    std::fs::copy(from, to)?;
-    std::fs::File::options().write(true).open(to)?.set_modified(modified)
+    let mut from = std::fs::File::open(from)?;
+    let modified = from.metadata()?.modified()?;
+    let mut to = std::fs::File::create(to)?;
+    std::io::copy(&mut from, &mut to)?;
+    to.set_modified(modified)
 }
 
 /// Deletes the temporary index file however the snapshot exits.

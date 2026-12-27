@@ -87,3 +87,22 @@ fn an_edit_in_the_second_of_the_commit_is_in_the_tree() {
     let tree = working_tree(dir.path().to_str().unwrap(), "HEAD").unwrap();
     assert_eq!(git(dir.path(), &["show", &format!("{tree}:f0.txt")]), "two");
 }
+
+/// Some shared repositories have a read-only index. Its copy still has the files that are only in
+/// the index, such as an ignored one that was added on purpose.
+#[test]
+fn a_read_only_index_is_copied_too() {
+    let dir = folder(&[(Some("one\n".into()), Some("two\n".into()))], 0, 0);
+    let root = dir.path();
+    std::fs::write(root.join(".gitignore"), "*.log\n").unwrap();
+    std::fs::write(root.join("kept.log"), "kept\n").unwrap();
+    git(root, &["add", "-f", "kept.log"]);
+    let index = root.join(".git/index");
+    let writable = std::fs::metadata(&index).unwrap().permissions();
+    let mut read_only = writable.clone();
+    read_only.set_readonly(true);
+    std::fs::set_permissions(&index, read_only).unwrap();
+    let tree = working_tree(root.to_str().unwrap(), "HEAD");
+    std::fs::set_permissions(&index, writable).unwrap();
+    assert_eq!(git(root, &["show", &format!("{}:kept.log", tree.unwrap())]), "kept");
+}
