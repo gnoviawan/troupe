@@ -256,7 +256,7 @@ private fun OptionCard(item: CardElement, picked: Boolean, press: Modifier) {
             if (top.name == "Icon") {
                 Icon(iconOf(top), contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(20.dp))
             } else {
-                Picture(top.text("src"), top.text("alt"), ratio = 16f / 9f, radius = 8.dp, whole = false)
+                Picture(top.text("src"), top.text("alt"), ratio = 16.0 / 9, radius = 8.dp, whole = false)
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

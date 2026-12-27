@@ -21,7 +21,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.cards.CardElement
 import dev.usetroupe.android.core.cards.words
@@ -47,7 +46,7 @@ internal val ReportText: Map<String, CardDrawing> = drawings {
     draw("Tag") { Box { Tag(it) } }
     draw("TagBlock") { Tags(it) }
     draw("Icon") { Icon(iconOf(it), contentDescription = null, tint = cardInk().fore, modifier = Modifier.size(20.dp)) }
-    draw("Image", "ImageBlock") { Picture(it.text("src"), it.text("alt")) }
+    draw("Image", "ImageBlock") { Picture(it.text("src"), it.text("alt"), ratio = null, radius = 12.dp, whole = true) }
     draw("ImageGallery") { Gallery(it) }
 }
 
@@ -191,16 +190,8 @@ private fun Gallery(element: CardElement) {
     CardCells(images.size, columns = 3, least = 140.dp, gap = 8.dp, knowSizes = true, modifier = Modifier.fillMaxWidth()) { n ->
         val image = images[n]
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Picture(image.text("src"), image.text("alt"), ratio = 4f / 3f, radius = 10.dp, whole = false)
+            Picture(image.text("src"), image.text("alt"), ratio = 4.0 / 3, radius = 10.dp, whole = false)
             if (image.text("details").isNotEmpty()) CardWords(image.text("details"), TroupeTheme.typography.caption, cardInk().quiet)
         }
     }
-}
-
-/**
- * The picture at [src], cropped to [ratio] or in its own shape. [whole] shows all of it.
- */
-@Composable
-internal fun Picture(src: String, alt: String, ratio: Float? = null, radius: Dp = 12.dp, whole: Boolean = true) {
-    TODO()
 }

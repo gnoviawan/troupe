@@ -135,7 +135,7 @@ private fun ChoiceRow(option: Choice, picked: Boolean, onPick: () -> Unit) {
 
 /** A tick box as the app's questions have it: neutral, filled with the text colour. */
 @Composable
-private fun TickBox(ticked: Boolean) {
+internal fun TickBox(ticked: Boolean) {
     val colors = TroupeTheme.colors
     val shape = RoundedCornerShape(5.dp)
     Box(
@@ -159,7 +159,7 @@ private fun RadioDot(picked: Boolean) {
 
 /** A mark with its words, all one press: the row is the control, so [press] says which it is. */
 @Composable
-private fun MarkedRow(press: Modifier, label: String, description: String, struck: Boolean, mark: @Composable () -> Unit) {
+internal fun MarkedRow(press: Modifier, label: String, description: String, struck: Boolean, mark: @Composable () -> Unit) {
     val ink = cardInk()
     val body = TroupeTheme.typography.body
     Row(

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,7 +50,7 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 
-private val Items = listOf("SnippetCard", "OverviewCard", "ContextCard", "CompositeCard", "VisualCard")
+private val TileNames = listOf("SnippetCard", "OverviewCard", "ContextCard", "CompositeCard", "VisualCard")
 
 /** Follow-ups, lines to press, and the blocks of small cards with what is on them. */
 internal val ReportTiles: Map<String, CardDrawing> = drawings {
@@ -63,17 +62,17 @@ internal val ReportTiles: Map<String, CardDrawing> = drawings {
     draw("IconText") { IconBeside(it) }
     draw("ImageText") {
         val side = (it.number("imageSize") ?: 40.0).coerceIn(16.0, 120.0).dp
-        Titled(it) { Box(Modifier.width(side)) { Picture(it.text("src"), it.text("alt"), ratio = 1f, radius = 8.dp, whole = false) } }
+        Titled(it) { Box(Modifier.width(side)) { Picture(it.text("src"), it.text("alt"), ratio = 1.0, radius = 8.dp, whole = false) } }
     }
     draw("ImageTextLarge") {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Picture(it.text("src"), it.text("alt"), ratio = 16f / 9f, radius = 8.dp, whole = false)
+            Picture(it.text("src"), it.text("alt"), ratio = 16.0 / 9, radius = 8.dp, whole = false)
             Titles(it)
         }
     }
     draw("MetricIndicatorInline", "MetricIndicatorWithStrikethrough") { Metric(it) }
-    draw(*Items.map { "${it}Block" }.toTypedArray()) { Tiles(it) }
-    draw(*Items.map { "${it}Item" }.toTypedArray()) { item -> Framed("card", 12.dp, Modifier.fillMaxWidth()) { Face(item) } }
+    draw(*TileNames.map { "${it}Block" }.toTypedArray()) { Tiles(it) }
+    draw(*TileNames.map { "${it}Item" }.toTypedArray()) { item -> Framed("card", 12.dp, Modifier.fillMaxWidth()) { Face(item) } }
 }
 
 /** A whole line or card that a press runs, or nothing where it can do nothing. */
@@ -136,7 +135,7 @@ private fun CardScope.PressList(element: CardElement) {
                 if (image == null) {
                     NumberDisc(n + 1)
                 } else {
-                    Box(Modifier.width(if (small) 32.dp else 44.dp)) { Picture(image.text("src"), image.text("alt"), ratio = 1f, radius = 6.dp, whole = false) }
+                    Box(Modifier.width(if (small) 32.dp else 44.dp)) { Picture(image.text("src"), image.text("alt"), ratio = 1.0, radius = 6.dp, whole = false) }
                 }
                 Column(Modifier.weight(1f)) {
                     CardWords(item.text("title"), if (small) type.body else type.button)
@@ -312,9 +311,9 @@ private fun CardScope.Face(item: CardElement) {
             Box(Modifier.weight(1f)) { Draw(item["lhs"], "lhs") }
             Box(Modifier.widthIn(max = 160.dp)) { Draw(item["rhs"], "rhs") }
         }
-        "OverviewCardItem" -> Column(stacked, Arrangement.spacedBy(12.dp)) {
+        "OverviewCardItem" -> Column(stacked, Arrangement.SpaceBetween) {
             Draw(item["top"], "top")
-            Draw(item["bottom"], "bottom")
+            if (item.inner("bottom") != null) Box(Modifier.padding(top = 12.dp)) { Draw(item["bottom"], "bottom") }
         }
         "ContextCardItem" -> Column(stacked, Arrangement.spacedBy(8.dp)) {
             Backdrop(item)
@@ -326,14 +325,18 @@ private fun CardScope.Face(item: CardElement) {
             Draw(item["tag"], "tag")
             Draw(item["body"], "body")
         }
-        else -> Column(stacked, Arrangement.spacedBy(12.dp)) {
-            Draw(item["header"], "header")
-            opened(item.items("body")).forEachIndexed { n, part -> key(n) { Draw(part, n) } }
-            val footer = item["footer"] as? CardValue.Fields ?: return@Column
-            Spacer(Modifier.weight(1f, fill = false))
-            FlowRow(stacked, Arrangement.SpaceBetween, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                Draw(footer["price"], "price")
-                Draw(footer["button"], "button")
+        // A taller card beside it leaves the prices of the two on one line.
+        else -> Column(stacked, Arrangement.SpaceBetween) {
+            Column(stacked, Arrangement.spacedBy(12.dp)) {
+                Draw(item["header"], "header")
+                opened(item.items("body")).forEachIndexed { n, part -> key(n) { Draw(part, n) } }
+            }
+            val footer = item["footer"] as? CardValue.Fields
+            if (footer != null) {
+                FlowRow(stacked.padding(top = 12.dp), Arrangement.SpaceBetween, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    Draw(footer["price"], "price")
+                    Draw(footer["button"], "button")
+                }
             }
         }
     }
@@ -341,5 +344,5 @@ private fun CardScope.Face(item: CardElement) {
 
 @Composable
 private fun Backdrop(item: CardElement) {
-    if (item.text("bgImageSrc").isNotEmpty()) Picture(item.text("bgImageSrc"), item.text("bgImageAlt"), ratio = 16f / 10f, radius = 8.dp, whole = false)
+    if (item.text("bgImageSrc").isNotEmpty()) Picture(item.text("bgImageSrc"), item.text("bgImageAlt"), ratio = 16.0 / 10, radius = 8.dp, whole = false)
 }
