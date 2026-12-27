@@ -3,6 +3,7 @@ package dev.usetroupe.android.drafts
 import android.util.Log
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.session.HostWorkspace
+import dev.usetroupe.android.ui.backBefore
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -10,6 +11,9 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -29,8 +33,11 @@ class DraftKeeper(
     private val scope: CoroutineScope,
     private val saveAfterMs: Long = SAVE_AFTER_MS,
 ) {
+    /** A draft and the computer it was typed for. */
+    private data class Kept(val draft: ComposerDraft, val host: String?)
+
     /** What the store does not have yet. */
-    private val waiting = LinkedHashMap<DraftKey, ComposerDraft>()
+    private val waiting = LinkedHashMap<DraftKey, Kept>()
     private val saves = HashMap<DraftKey, Job>()
     private val lock = Mutex()
 
@@ -38,15 +45,29 @@ class DraftKeeper(
     private val listed = HashMap<String, Set<String>>()
     private val deleted = HashSet<DraftKey>()
 
-    fun changed(key: DraftKey, draft: ComposerDraft) {
+    private val _rewritten = MutableSharedFlow<DraftKey>()
+
+    /** A draft that was changed by something else than its composer. A composer that shows it reads it again. */
+    val rewritten: SharedFlow<DraftKey> = _rewritten.asSharedFlow()
+
+    /** [host] is the computer [key] does not name itself. */
+    fun changed(key: DraftKey, draft: ComposerDraft, host: String? = null) {
         if (key in deleted) return
-        waiting[key] = draft
+        waiting[key] = Kept(draft, key.hostId ?: host)
         save(key, if (draft.isBlank) 0 else saveAfterMs)
+    }
+
+    /** Puts [message], which did not reach its chat, back before what is typed there now. */
+    suspend fun giveBack(key: DraftKey.Chat, message: ComposerDraft) {
+        val stored = load(key)
+        val typed = waiting[key]?.draft ?: stored ?: ComposerDraft()
+        changed(key, message.backBefore(typed))
+        _rewritten.emit(key)
     }
 
     /** The unsent message of [key], as it was last typed. */
     suspend fun load(key: DraftKey): ComposerDraft? {
-        waiting[key]?.let { return it.takeUnless(ComposerDraft::isBlank) }
+        waiting[key]?.let { return it.draft.takeUnless(ComposerDraft::isBlank) }
         return lock.withLock { orNull { store.read(key) } }
     }
 
@@ -58,13 +79,33 @@ class DraftKeeper(
         saves[key] = scope.launch {
             if (afterMs > 0) delay(afterMs)
             lock.withLock {
-                val draft = waiting[key] ?: return@withLock
+                val kept = waiting[key] ?: return@withLock
                 // A draft that cannot be written stays here for the next try.
-                orNull { if (draft.isBlank) store.delete(key) else store.write(key, draft) } ?: return@withLock
-                if (waiting[key] === draft) waiting.remove(key)
+                orNull { if (kept.draft.isBlank) store.delete(key) else store.write(key, kept.draft, kept.host) } ?: return@withLock
+                if (waiting[key] === kept) waiting.remove(key)
             }
         }
     }
+
+    /**
+     * Drops the drafts typed for computers that are not in [saved] any more, and every draft when none
+     * is left. The first list comes at the start of the app, and the old drafts go then too.
+     */
+    fun followComputers(saved: Flow<Set<String>>) {
+        scope.launch {
+            saved.distinctUntilChanged().collect { hosts ->
+                val typedFor = stored() + waiting.mapValues { it.value.host }
+                for ((key, host) in typedFor) {
+                    val stays = if (host == null) hosts.isNotEmpty() else host in hosts
+                    if (stays) continue
+                    changed(key, ComposerDraft())
+                    _rewritten.emit(key)
+                }
+            }
+        }
+    }
+
+    private suspend fun stored(): Map<DraftKey, String?> = lock.withLock { orNull { store.hosts() } }.orEmpty()
 
     /** Drops the drafts of the chats that [workspaces]' hosts no longer have. */
     @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
@@ -86,7 +127,7 @@ class DraftKeeper(
     private suspend fun keepOnly(hostId: String, chatIds: Set<String>) {
         val before = listed.put(hostId, chatIds)
         // A chat with a draft typed just now can be newer than the list.
-        val known = before ?: lock.withLock { orNull { store.keys() } }.orEmpty()
+        val known = before ?: stored().keys
             .mapNotNull { key -> (key as? DraftKey.Chat)?.takeIf { it.hostId == hostId && it !in waiting }?.chatId }
         chatIds.forEach { deleted -= DraftKey.Chat(hostId, it) }
         for (chatId in known - chatIds) {

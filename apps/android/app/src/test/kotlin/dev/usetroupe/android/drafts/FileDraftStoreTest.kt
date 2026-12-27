@@ -45,7 +45,7 @@ class FileDraftStoreTest {
         )
         assertEquals(full, back)
         assertNull("another chat has its own", store().read(DraftKey.Chat("host-a", "c2")))
-        assertEquals(setOf<DraftKey>(chat), store().keys())
+        assertEquals(setOf<DraftKey>(chat), store().hosts().keys)
     }
 
     @Test
@@ -68,14 +68,15 @@ class FileDraftStoreTest {
     @Test
     fun anOldDraftIsDropped() = runTest {
         store().write(chat, full)
-        store().write(DraftKey.Project("p-web"), full)
+        store().write(DraftKey.Project("p-web"), full, host = "host-b")
+        assertEquals(mapOf(chat to "host-a", DraftKey.Project("p-web") to "host-b"), store().hosts())
         now += 29L * 24 * 60 * 60 * 1000
         store().write(DraftKey.Home, full)
-        assertEquals(setOf(chat, DraftKey.Home, DraftKey.Project("p-web")), store().keys())
+        assertEquals(setOf(chat, DraftKey.Home, DraftKey.Project("p-web")), store().hosts().keys)
 
         now += 1L * 24 * 60 * 60 * 1000
         assertNull(store().read(chat))
-        assertEquals(setOf<DraftKey>(DraftKey.Home), store().keys())
+        assertEquals(setOf<DraftKey>(DraftKey.Home), store().hosts().keys)
         assertEquals("nothing of the old ones is left", 1, dir.listFiles()?.size)
     }
 

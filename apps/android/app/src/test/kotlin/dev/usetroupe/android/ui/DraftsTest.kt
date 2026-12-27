@@ -4,7 +4,10 @@ import dev.usetroupe.android.core.data.composer.PendingAttachment
 import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.domain.SubmitResult
+import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.SteerPromptPayload
 import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.drafts.DraftKey
 import dev.usetroupe.android.drafts.FileDraftStore
@@ -21,6 +24,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -48,12 +53,14 @@ class DraftsTest {
     private inner class App(private val test: TestScope, val ws: FakeWorkspace = FakeWorkspace().apply { live("c1"); live("c2") }) {
         private val process = CoroutineScope(test.backgroundScope.coroutineContext + Job(test.backgroundScope.coroutineContext[Job]))
         val sessions = FakeSessions(ws)
+        val computers = MutableStateFlow(setOf(Fixtures.HOST_A, Fixtures.HOST_B))
         val keeper = DraftKeeper(FileDraftStore(temp.root, clock = { Fixtures.NOW }, io = main.dispatcher), process)
         val launcher = LauncherViewModel(sessions, clock = { Fixtures.NOW }, drafts = keeper)
         val chat = ChatViewModel(sessions, InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, starts = launcher.starts, drafts = keeper)
 
         init {
             keeper.follow(sessions.workspace)
+            keeper.followComputers(computers)
             process.launch { launcher.state.collect {} }
             process.launch { chat.composer.collect {} }
             process.launch { chat.transcript.collect {} }
@@ -320,6 +327,110 @@ class DraftsTest {
         assertEquals("Explain what a shell command does", app.homeField)
         app.home("p-web")
         assertEquals("look at", app.homeField)
+    }
+
+    @Test
+    fun wordsTypedOnHomeBeforeItHadAProjectGoAlong() = runTest(main.dispatcher) {
+        val app = App(this)
+        app.home(null)
+        app.typeHome("fix the build")
+        app.then { app.launcher.turnHome("p-web") }
+        assertEquals("fix the build", app.homeField)
+        app.then { app.launcher.turnHome("p-api") }
+        assertEquals("they are the web app's now", "", app.homeField)
+        app.then { app.launcher.turnHome(null) }
+        app.typeHome("for no project")
+        app.passes()
+        app.kill()
+
+        val after = App(this)
+        after.home(null)
+        assertEquals("for no project", after.homeField)
+        after.then { after.launcher.turnHome("p-api") }
+        assertEquals("a draft that came back stays", "", after.homeField)
+        after.home("p-web")
+        assertEquals("fix the build", after.homeField)
+    }
+
+    @Test
+    fun aRemovedComputerTakesItsDraftsAndFilesWithIt() = runTest(main.dispatcher) {
+        val app = App(this)
+        app.open("c1")
+        app.type(ComposerDraft("in a chat", attachments = listOf(picture)))
+        app.home(null)
+        app.typeHome("for no project")
+        app.home("p-web")
+        app.typeHome("for the web app")
+        app.passes()
+        val other = DraftKey.Chat(Fixtures.HOST_B, "c9")
+        app.keeper.changed(other, ComposerDraft("on the other computer"))
+        app.passes()
+        assertEquals("4 drafts and a picture", 5, temp.root.walk().count { it.isFile })
+
+        app.then { app.computers.value = setOf(Fixtures.HOST_B) }
+        app.passes()
+        assertEquals("the chat still on screen", "", app.field.text)
+        assertEquals("the project still on screen", "", app.homeField)
+        assertEquals("only the other computer's is left", 1, temp.root.walk().count { it.isFile })
+        assertEquals("on the other computer", app.keeper.load(other)?.text)
+
+        // Signing out removes every computer.
+        app.then { app.computers.value = emptySet() }
+        app.passes()
+        assertEquals(0, temp.root.walk().count { it.isFile })
+    }
+
+    @Test
+    fun aComputerRemovedJustBeforeTheAppDiedTakesItsDraftsAtTheNextStart() = runTest(main.dispatcher) {
+        val before = App(this)
+        before.home("p-web")
+        before.typeHome("for the web app")
+        before.passes()
+        before.kill()
+
+        val keeper = DraftKeeper(FileDraftStore(temp.root, clock = { Fixtures.NOW }, io = main.dispatcher), backgroundScope)
+        keeper.followComputers(flowOf(setOf(Fixtures.HOST_B)))
+        runCurrent()
+        assertEquals(0, temp.root.walk().count { it.isFile })
+    }
+
+    @Test
+    fun oldDraftsGoAtTheStartThoughNoComputerAnswers() = runTest(main.dispatcher) {
+        val before = App(this)
+        before.open("c1")
+        before.type(ComposerDraft("half a thought", attachments = listOf(picture)))
+        before.passes()
+        before.kill()
+
+        val day = 24L * 60 * 60 * 1000
+        for ((days, files) in listOf(29 to 2, 30 to 0)) {
+            val keeper = DraftKeeper(FileDraftStore(temp.root, clock = { Fixtures.NOW + days * day }, io = main.dispatcher), backgroundScope)
+            keeper.followComputers(flowOf(setOf(Fixtures.HOST_A)))
+            runCurrent()
+            assertEquals("after $days days", files, temp.root.walk().count { it.isFile })
+        }
+    }
+
+    @Test
+    fun aMessageThatDidNotReachItsTurnComesBackBeforeWhatIsTyped() = runTest(main.dispatcher) {
+        val app = App(this)
+        app.open("c1")
+        app.type("typed since")
+        val steer = SteerPromptPayload(
+            AgentId("a1"),
+            SessionId("c1"),
+            content = listOf(ContentBlock.Text("use the old @API"), ContentBlock.Image("aGVsbG8=", "image/png")),
+            steerId = "s1",
+        )
+        app.then { backgroundScope.launch { app.keeper.giveBack(DraftKey.Chat(Fixtures.HOST_A, "c1"), steer.draft()) } }
+        assertEquals("use the old @API\ntyped since", app.field.text)
+        assertEquals(1, app.field.attachments.size)
+        app.passes()
+        app.kill()
+
+        val after = App(this)
+        after.open("c1")
+        assertEquals("use the old @API\ntyped since", after.field.text)
     }
 
     @Test
