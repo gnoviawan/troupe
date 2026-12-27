@@ -602,6 +602,7 @@ fn a_launched_chat_keeps_naming_its_own_agent() {
         cwd: "/w".into(),
         config_id: "cfg-b".into(),
         send: ui::composer::Send::Text { text: "go".into() },
+        saved: None,
     });
     s.launch_created("agent-9".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
     let launcher = Host::Launcher("p-a".into());
@@ -704,6 +705,7 @@ fn launching_in_alpha(s: &mut crate::State) {
         cwd: "/w/alpha".into(),
         config_id: "cfg".into(),
         send: ui::composer::Send::Text { text: "go".into() },
+        saved: None,
     });
 }
 
@@ -863,6 +865,7 @@ fn a_launched_worktree_chat_foot_names_its_worktree_before_the_chat_list() {
         config_id: "claude".into(),
         cwd: WT.into(),
         send: ui::composer::Send::Text { text: String::new() },
+        saved: None,
     };
     s.install_launched_chat("chat-w", "agent-1", &launch);
     assert_eq!(s.foot(&Host::Chat("chat-w".into())), Foot::Chat { worktree: Some("3c913d1e".into()), branch: Some("chat/3c913d1e".into()) });

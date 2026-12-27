@@ -21,6 +21,7 @@ fn waiting_launch_into(s: &mut crate::State, project: &str, path: &str, deadline
         worktree: None,
         handoff: None,
         replaces: None,
+        saved: None,
     });
     s.troupe_connect.waiting_workspace_launch = Some(WaitingWorkspaceLaunch {
         seq,

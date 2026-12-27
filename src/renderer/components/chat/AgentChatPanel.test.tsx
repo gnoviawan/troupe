@@ -494,7 +494,8 @@ import { AgentChatPanel } from './AgentChatPanel'
 import { ComposerWorktreeLabel } from './composer/ComposerFoot'
 import {
   AUTO_RESUME_FAILED_QUEUED_TOAST,
-  AUTO_RESUME_FAILED_REASON
+  AUTO_RESUME_FAILED_REASON,
+  CRASH_RESUME_FAILED_QUEUED_TOAST
 } from './use-idle-stop-auto-resume'
 
 /** The chat pane root: the `@container` the subagent surface wraps. */
@@ -860,6 +861,88 @@ describe('AgentChatPanel idle-stopped chat seamless resume', () => {
     expect(mockOpen.mock.invocationCallOrder[0]).toBeLessThan(
       mockSendPromptBlocks.mock.invocationCallOrder[0]
     )
+  })
+
+  // #3570: the send used to go to the dead agent and failed with `unknown agent`.
+  describe('a crashed chat', () => {
+    beforeEach(() => {
+      agentStatusRef.current = { 'agent-1': 'error' }
+      sessionRef.current = mockAcpSession({
+        id: 's1',
+        cwd: '/w',
+        status: 'error',
+        lastError: 'The agent crashed'
+      })
+      // The open that a crash itself starts is over; only the send counts.
+      openingRef.current = {}
+    })
+
+    afterEach(() => {
+      agentStatusRef.current = {}
+    })
+
+    it('gets a new agent before the send, so the prompt queues behind the open', () => {
+      render(<AgentChatPanel sessionId="s1" isVisible />)
+      mockOpen.mockClear()
+      act(() => {
+        lastComposerProps()?.onSend?.('continue')
+      })
+      expect(mockOpen).toHaveBeenCalledTimes(1)
+      expect(mockSendPrompt).toHaveBeenCalledWith('s1', 'continue')
+      expect(mockOpen.mock.invocationCallOrder[0]).toBeLessThan(
+        mockSendPrompt.mock.invocationCallOrder[0]
+      )
+    })
+
+    it('says the message is still queued when the open fails, and the next send tries again', async () => {
+      let rejectOpen!: (error: Error) => void
+      const { rerender } = render(<AgentChatPanel sessionId="s1" isVisible />)
+      mockOpen.mockClear()
+      mockOpen.mockReturnValueOnce(
+        new Promise<void>((_, reject) => {
+          rejectOpen = reject
+        })
+      )
+      act(() => {
+        lastComposerProps()?.onSend?.('continue')
+      })
+      publishOpening(rerender)
+      promptQueueRef.current = [{ id: 'q1' }]
+      openingRef.current = {}
+      restoringRef.current = {}
+      await act(async () => {
+        rejectOpen(new Error('history unreadable'))
+      })
+      rerender(<AgentChatPanel sessionId="s1" isVisible />)
+      expect(toastErrorSpy).toHaveBeenCalledTimes(1)
+      expect(toastErrorSpy).toHaveBeenCalledWith(CRASH_RESUME_FAILED_QUEUED_TOAST)
+      act(() => {
+        lastComposerProps()?.onSend?.('again')
+      })
+      expect(mockOpen).toHaveBeenCalledTimes(2)
+    })
+
+    it('keeps its error notice and does not resume on a keystroke', () => {
+      render(<AgentChatPanel sessionId="s1" isVisible />)
+      expect(errorNoticePropsRef.current?.message).toBe('The agent crashed')
+      expect(lastComposerProps()?.onDraftStart).toBeUndefined()
+    })
+
+    it('leaves a failed launch to its own Retry', () => {
+      sessionRef.current = mockAcpSession({
+        id: 's1',
+        cwd: '/w',
+        status: 'error',
+        lastError: 'spawn failed',
+        launchConfigId: 'claude'
+      })
+      render(<AgentChatPanel sessionId="s1" isVisible />)
+      mockOpen.mockClear()
+      act(() => {
+        lastComposerProps()?.onSend?.('continue')
+      })
+      expect(mockOpen).not.toHaveBeenCalled()
+    })
   })
 
   it('resumes once on the first keystroke (one automatic attempt per stop)', () => {

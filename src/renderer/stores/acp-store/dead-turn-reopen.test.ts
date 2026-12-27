@@ -810,6 +810,46 @@ describe('acp-store: dead-turn reopen detach (reopen-liveness)', () => {
     // The whole log cannot be read: the refusal named a turn.
     await openOwnedByOther('s-unread', turnLog('s-unread', false, ...agentOnly))
     expect(useAcpStore.getState().sessions['s-unread']?.activeTurn).toBe(true)
+
+    // What came is older than the tail, so it is an offline copy.
+    const old = trailingUserPayload('s-offline', { turnActive: false, lastSeq: 9 })
+    await openOwnedByOther('s-offline', turnLog('s-offline', false, ...agentOnly), { whole: old })
+    expect(useAcpStore.getState().sessions['s-offline']?.activeTurn).toBe(true)
+  })
+
+  it('a whole log that does not come counts as not read', async () => {
+    const id = 's-slow'
+    vi.useFakeTimers()
+    try {
+      let opened = false
+      const never = new Promise(() => {}) as unknown as Record<string, unknown>
+      void openOwnedByOther(id, turnLog(id, false, row(80, 'agent')), { whole: never }).then(() => {
+        opened = true
+      })
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(opened).toBe(false)
+      for (let i = 0; i < 40 && !opened; i++) await vi.advanceTimersByTimeAsync(1_000)
+      expect(opened).toBe(true)
+      expect(useAcpStore.getState().sessions[id]?.activeTurn).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('the replayed end of an earlier turn leaves the running one open', async () => {
+    const prompt = row(14, 'user', { id: 'turn:next' })
+    await openOwnedByOther('s-next', turnLog('s-next', true, prompt), {
+      onSubscribe: () => endTurn('s-next', 'earlier', 12)
+    })
+    await flushTurnEnd()
+    expect(useAcpStore.getState().sessions['s-next']).toMatchObject({
+      activeTurn: true,
+      openTurnId: 'turn:next'
+    })
+
+    endTurn('s-next', 'next', 15)
+    await flushTurnEnd()
+    expect(useAcpStore.getState().sessions['s-next']?.activeTurn).toBe(false)
   })
 
   it('a long turn that ended does not show as running', async () => {

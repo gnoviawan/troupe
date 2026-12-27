@@ -73,6 +73,11 @@ export const WORD_DRAFTS = [
   "cat $'a\\x",
   "cat $'caf\\xc3",
   'cat $"a b"',
+  'cat a=',
+  "cat a'=~",
+  'cat a=\\',
+  'dd if=~/Do',
+  'dd IF=~/Do',
   'cat $"x',
   'echo café ~/Doc',
   'ls 😀 dir',
@@ -117,7 +122,10 @@ export const CANDIDATES = [
   'a\\xb',
   'café',
   'y z',
-  '😀 dir'
+  '😀 dir',
+  'a=~',
+  'a=b:~/c',
+  'if=~/Docs/'
 ]
 
 const OUTPUT = [
