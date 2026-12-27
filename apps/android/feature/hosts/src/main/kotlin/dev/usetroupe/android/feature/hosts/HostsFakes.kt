@@ -23,8 +23,6 @@ object HostsFakes {
 
     val noComputers: NoComputersUiState = NoComputersUiState(login = LOGIN)
 
-    val noComputersArchived: NoComputersUiState = noComputers.copy(archived = archived)
-
     val addComputer: AddHostUiState = AddHostUiState(login = LOGIN)
 
     val addComputerServer: AddHostUiState = addComputer.copy(tab = AddComputerTab.Server)

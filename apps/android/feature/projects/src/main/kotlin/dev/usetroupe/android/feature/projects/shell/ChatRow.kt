@@ -90,7 +90,7 @@ private fun stateWords(row: ChatRowUi): CharSequence? {
     if (word == null) return row.branch
     return buildAnnotatedString {
         withStyle(SpanStyle(color = tint)) { append(word) }
-        row.branch?.let { append("  ").append(it) }
+        row.branch?.let { append("  $it") }
     }
 }
 

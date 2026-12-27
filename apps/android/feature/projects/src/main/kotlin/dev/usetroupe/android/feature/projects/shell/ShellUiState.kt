@@ -59,6 +59,10 @@ data class HostEntry(
  */
 enum class RowStatus { NeedsYou, Working, Failed, Idle }
 
+/** Lines added and removed. */
+@Immutable
+data class DiffStat(val added: Int, val removed: Int)
+
 /** One chat as the shell knows it, before Home or search lays it out. */
 @Immutable
 data class HomeChat(

@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.projects.shell
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
@@ -92,20 +93,23 @@ class ScopeSheetTest {
         chats = chats.map { it.copy(projectId = "p1") },
     )
 
-    private fun show(state: ShellUiState, dark: Boolean = true, fontScale: Float = 1f, stats: Map<String, DiffStat> = changes) {
+    /** [overHome] is for a picture; without it a name is on the screen once. */
+    private fun show(state: ShellUiState, dark: Boolean = true, fontScale: Float = 1f, stats: Map<String, DiffStat> = changes, overHome: Boolean = false) {
         composeRule.setContent {
             TroupeTheme(dark = dark, reducedMotion = true) {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                    Box(Modifier.fillMaxSize()) {
-                        HomeScreen(
-                            scope = state.scope(Tab.Chats),
-                            home = HomeSamples.home(),
-                            onEvent = {},
-                            onAnswer = { _, _, _ -> },
-                            composer = { ComposerPlace("New task in troupe-web") },
-                            accountInitials = "OC",
-                            tabBar = {},
-                        )
+                    Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) {
+                        if (overHome) {
+                            HomeScreen(
+                                scope = state.scope(Tab.Chats),
+                                home = HomeSamples.home(),
+                                onEvent = {},
+                                onAnswer = { _, _, _ -> },
+                                composer = { ComposerPlace("New task in troupe-web") },
+                                accountInitials = "OC",
+                                tabBar = {},
+                            )
+                        }
                         ShellOverlays(state, events::add, changes = { stats })
                     }
                 }
@@ -121,13 +125,13 @@ class ScopeSheetTest {
 
     @Test
     fun dark() {
-        show(home.open())
+        show(home.open(), overHome = true)
         picture("scope_sheet_dark")
     }
 
     @Test
     fun light() {
-        show(home.open(), dark = false)
+        show(home.open(), dark = false, overHome = true)
         picture("scope_sheet_light")
     }
 
