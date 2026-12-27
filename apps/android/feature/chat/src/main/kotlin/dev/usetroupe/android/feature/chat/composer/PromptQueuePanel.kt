@@ -76,7 +76,9 @@ internal fun PromptQueuePanel(queue: List<QueuedPrompt>, onEvent: (ComposerEvent
                 ) { ButtonLabel("Send now") }
             }
         }
-        queue.forEachIndexed { index, prompt -> QueueRow(prompt, index, queue.size, onEvent) }
+        Column(Modifier.weight(1f, fill = false).leastHeight(44.dp).heightIn(max = CardBodyMax).cardScroll()) {
+            queue.forEachIndexed { index, prompt -> QueueRow(prompt, index, queue.size, onEvent) }
+        }
     }
 }
 
