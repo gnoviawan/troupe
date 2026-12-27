@@ -556,6 +556,7 @@ class LauncherViewModel(
         fun recentChats(chats: List<ChatSummary>, entries: List<ComposerAgentEntry>, projectId: String?, now: Long): List<LauncherRecentChat> {
             val agents = entries.associateBy { it.configId }
             return chats
+                .filterNot { it.archived }
                 .filter { chat -> if (projectId == null) chat.quick else !chat.quick && !chat.legacy && chat.projectId?.value == projectId }
                 .sortedByDescending { it.lastAt }
                 .take(RECENT_LIMIT)

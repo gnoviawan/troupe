@@ -1,7 +1,8 @@
 // Reads or changes the host's chat list through the fixture (server-fixture.ts `GET /chats`,
-// `POST /chats/rename`). runScript env:
+// `POST /chats/rename`, `POST /chats/archive`). runScript env:
 //   ACTION   find: store the chat whose title contains MATCH in output.chat
 //            rename: rename output.chat on the host to TITLE
+//            archive, unarchive: archive output.chat on the host, or bring it back
 //            expect-title: fail unless the host lists output.chat as TITLE
 //            expect-gone: fail while the host still lists output.chat
 //   MATCH, TITLE as above.
@@ -26,6 +27,15 @@ if (ACTION === 'find') {
     encodeURIComponent(output.chat.sessionId) +
     '&title=' +
     encodeURIComponent(TITLE)
+  const response = http.post(CONTROL + path, { body: '' })
+  if (!response.ok)
+    throw new Error('fixture ' + path + ' answered ' + response.status + ': ' + response.body)
+} else if (ACTION === 'archive' || ACTION === 'unarchive') {
+  const path =
+    '/chats/archive?sessionId=' +
+    encodeURIComponent(output.chat.sessionId) +
+    '&archived=' +
+    (ACTION === 'archive' ? '1' : '0')
   const response = http.post(CONTROL + path, { body: '' })
   if (!response.ok)
     throw new Error('fixture ' + path + ' answered ' + response.status + ': ' + response.body)

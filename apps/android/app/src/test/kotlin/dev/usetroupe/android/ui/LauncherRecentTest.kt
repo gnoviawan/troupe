@@ -52,6 +52,12 @@ class LauncherRecentTest {
     }
 
     @Test
+    fun anArchivedChatIsNotARecentOne() {
+        val chats = Fixtures.chats.map { if (it.id.value == "c1") it.copy(archivedAt = Fixtures.NOW) else it }
+        assertEquals(listOf("c2"), LauncherViewModel.recentChats(chats, emptyList(), "p-web", Fixtures.NOW).map { it.id })
+    }
+
+    @Test
     fun tappingARecentChatOpensItAndCreatesNothing() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
         val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW })
