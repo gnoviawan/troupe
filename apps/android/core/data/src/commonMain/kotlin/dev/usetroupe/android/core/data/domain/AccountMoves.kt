@@ -144,6 +144,7 @@ class AccountMoves(
     /** Null when the chat is on its new account. */
     private suspend fun chooseAccount(provider: AccountProvider, project: ProjectId, chat: SessionId, attempt: Attempt): MoveResult? {
         if (limits.resumeAt(chat) != null) accounts.setResume(provider, chat, null)
+        val askedBefore = attempt.asked
         attempt.asked = true
         // Not a journaled command: the host does not remember this one, so a resend by itself would
         // find the chat already moved and read as somebody else's change.
@@ -151,7 +152,9 @@ class AccountMoves(
         return when (val result = reply.toResult(provider) { it.applied }) {
             is AccountResult.Done -> {
                 accounts.list(provider, fresh = true)
-                if (result.value) null else giveUp(chat, MoveResult.MovedElsewhere(accounts.loaded(provider)?.accountFor(project, chat)))
+                val now = accounts.loaded(provider)?.accountFor(project, chat)
+                // Not applied, but on the right account: the request whose answer got lost landed late.
+                if (result.value || (askedBefore && now?.id == attempt.to)) null else giveUp(chat, MoveResult.MovedElsewhere(now))
             }
             AccountResult.ViewOnly -> giveUp(chat, MoveResult.ViewOnly)
             is AccountResult.SignedOut -> giveUp(chat, MoveResult.SignedOut(result.message))

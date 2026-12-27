@@ -139,6 +139,8 @@ data class ProviderAccounts(
     internal fun choosesLike(other: ProviderAccounts): Boolean =
         snapshot.defaultAccountId == other.snapshot.defaultAccountId && snapshot.projectAccounts == other.snapshot.projectAccounts
 
+    internal val projectsDiffer: Boolean get() = snapshot.projectAccounts.isNotEmpty()
+
     internal val chatsWithOwnAccount: Set<String> get() = snapshot.chatAccounts.keys
 
     private fun account(entry: AccountEntry): Account {

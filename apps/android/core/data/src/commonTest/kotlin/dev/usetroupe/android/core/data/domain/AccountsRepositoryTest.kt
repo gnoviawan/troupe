@@ -177,6 +177,16 @@ class AccountsRepositoryTest : PlatformTest() {
     }
 
     @Test
+    fun `new chats share no agent while a project has its own account`() = runTest(UnconfinedTestDispatcher()) {
+        val h = accountHost {
+            answer(claude.methods.listAccounts, AccountFrames.accounts(projects = """"fixture-proj-c":"${AccountFrames.WORK}""""))
+        }
+        h.accounts.load(claude)
+
+        assertNull(h.agents.agentForConfig(claude.configId))
+    }
+
+    @Test
     fun `a chat's account is its own then its project's then the default`() {
         val snapshot = AccountFrames.decode(
             claude.methods.listAccounts,

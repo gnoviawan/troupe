@@ -233,12 +233,13 @@ class AccountsRepository(
     }
 
     /**
-     * An agent keeps the account it started on, and the host does not say which that is. So once the
-     * choices change, or an agent runs a chat that has its own account, no new chat joins it.
+     * An agent keeps the account it started on, and the host does not say which that is. So no new chat
+     * joins one that may be on another account: after the choices changed, while projects differ in
+     * theirs, or when the agent runs a chat that has its own.
      */
     private fun retireAgents(provider: AccountProvider, before: ProviderAccounts?, next: ProviderAccounts) {
-        val changed = before != null && !before.choosesLike(next)
-        agents.retire(provider.configId) { agent -> changed || agent.ownsSession.any { it.value in next.chatsWithOwnAccount } }
+        val unsure = next.projectsDiffer || (before != null && !before.choosesLike(next))
+        agents.retire(provider.configId) { agent -> unsure || agent.ownsSession.any { it.value in next.chatsWithOwnAccount } }
     }
 
     private fun Long?.isRecent(): Boolean = this != null && clock() - this in 0 until KEEP_MS
