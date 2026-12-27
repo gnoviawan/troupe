@@ -76,9 +76,6 @@ object TroupeDurations {
     const val SHEET_OPEN = 300
     const val SHEET_CLOSE = 200
 
-    /** Drag release: snap back or leave (`ui/use-sheet-gesture.ts:6`). */
-    const val SHEET_SETTLE = 200
-
     /** A screen pushed over another, and the way back. */
     const val PAGE_IN = 250
     const val PAGE_OUT = 200

@@ -43,8 +43,8 @@ object TroupeRadii {
     /** `rounded-xl`: grouped sheet cards, the sheet search field. */
     val Xl: Dp = 12.dp
 
-    /** `rounded-t-[14px]`: the top of a `MobileSheet`. */
-    val Sheet: Dp = 14.dp
+    /** The top of a `MobileSheet`. */
+    val Sheet: Dp = 26.dp
 
     /** `rounded-2xl`: centred dialogs. */
     val Xxl: Dp = 16.dp
