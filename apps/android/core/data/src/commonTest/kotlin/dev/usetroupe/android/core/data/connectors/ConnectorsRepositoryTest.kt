@@ -13,6 +13,7 @@ import dev.usetroupe.android.core.model.ConnectorLaunch
 import dev.usetroupe.android.core.model.ConnectorTransport
 import dev.usetroupe.android.core.model.McpCapabilities
 import dev.usetroupe.android.core.model.StoreWritePayload
+import dev.usetroupe.android.core.model.StoreWriteReply
 import dev.usetroupe.android.core.model.WsError
 import dev.usetroupe.android.core.model.WsErrorCode
 import dev.usetroupe.android.core.model.WsRequestType
@@ -195,6 +196,24 @@ class ConnectorsRepositoryTest : PlatformTest() {
 
         assertEquals(Fixtures.json(list(FILES.replace("\"enabled\":true", "\"enabled\":false"), API)), store.value)
         assertEquals(listOf("Files off", "HTTP API on"), repository.shown())
+    }
+
+    @Test
+    fun `an answer that comes after a newer list does not bring the older one back`() = runTest(UnconfinedTestDispatcher()) {
+        val store = StoreScript(link, list(FILES, API))
+        val repository = repository()
+        store.watch()
+        val answer = link.hold(WsRequestType.StoreWrite)
+        val mine = Fixtures.json(list(FILES.replace("\"enabled\":true", "\"enabled\":false"), API))
+        link.on(WsRequestType.StoreWrite) { WsResult.Ok(StoreWriteReply(8, mine, merged = false)) }
+
+        val saved = async { repository.setEnabled("stdio", false) }
+        store.value = Fixtures.json(list(FILES.replace("\"enabled\":true", "\"enabled\":false"), API.replace("true", "false")))
+        store.watch()
+        answer.complete(Unit)
+
+        assertIs<ConnectorSave.Saved>(saved.await())
+        assertEquals(listOf("Files off", "HTTP API off"), repository.shown())
     }
 
     @Test

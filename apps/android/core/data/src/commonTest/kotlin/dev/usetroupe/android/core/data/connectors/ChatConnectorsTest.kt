@@ -14,6 +14,7 @@ import dev.usetroupe.android.core.data.domain.PickerRepository
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SwitchGateInputs
 import dev.usetroupe.android.core.data.testing.PlatformTest
+import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ChatConnectorsReply
 import dev.usetroupe.android.core.model.ConnectorTransport
 import dev.usetroupe.android.core.model.CreateSessionPayload
@@ -34,6 +35,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -57,7 +59,7 @@ class ChatConnectorsTest : PlatformTest() {
         stableAgentNamespace = "config:fake-longrun",
     )
 
-    private inner class Host(val chats: ChatConnectors, val actions: ChatActions, val entry: ComposerAgentEntry)
+    private inner class Host(val chats: ChatConnectors, val actions: ChatActions, val agents: AgentsRepository, val entry: ComposerAgentEntry)
 
     private fun owning(vararg chats: String): List<WsAgentSummary> =
         Fixtures.agents(Fixtures.LIST_AGENTS).map { it.copy(ownsSession = chats.map(::SessionId)) }
@@ -79,7 +81,7 @@ class ChatConnectorsTest : PlatformTest() {
         val actions = ChatActions(link, agents, picker, backgroundScope, connectors = list)
         runCurrent()
         val entry = checkNotNull(picker.entryForConfig("fake-longrun"))
-        return Host(ChatConnectors(link, list, agents, picker, actions, backgroundScope), actions, entry)
+        return Host(ChatConnectors(link, list, agents, picker, actions, backgroundScope), actions, agents, entry)
     }
 
     private fun resumed() = link.callsOf(WsRequestType.ResumeSession).map { it.payload as SessionReopenPayload }
@@ -167,6 +169,48 @@ class ChatConnectorsTest : PlatformTest() {
 
         assertEquals(false, assertIs<RestartResult.Failed>(host.chats.restart(chat, idle)).closed)
         assertTrue(link.callsOf(WsRequestType.SpawnAgent).isEmpty())
+    }
+
+    @Test
+    fun `a restart without an answer goes on when the agent did end`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host(live = owning(Fixtures.CHAT))
+        link.on(WsRequestType.KillAgent) {
+            link.respond(WsRequestType.ListAgents, emptyList<WsAgentSummary>())
+            WsResult.Failed(RequestFailure.Timeout)
+        }
+
+        assertIs<RestartResult.Restarted>(host.chats.restart(chat, idle))
+        assertEquals(chatId, resumed().single().sessionId)
+    }
+
+    /** The host lists both owners when the old agent has no `session/close` (`acp/manager/handover.rs` `start_idle_close`). */
+    @Test
+    fun `a restarted chat belongs to its new agent although the old one keeps a copy`() = runTest(UnconfinedTestDispatcher()) {
+        val old = owning(Fixtures.CHAT, "another").single()
+        val host = host(live = listOf(old), spawn = Fixtures.SPAWN_REPLY_RESUME.replace(Fixtures.AGENT, "agent-fresh"))
+        link.refuse(WsRequestType.CloseSession, "unsupported")
+
+        assertIs<RestartResult.Restarted>(host.chats.restart(chat, idle))
+        link.respond(WsRequestType.ListAgents, listOf(old, old.copy(id = AgentId("agent-fresh"), ownsSession = listOf(chatId))))
+        host.agents.refresh()
+
+        assertEquals(AgentId("agent-fresh"), host.agents.agentFor(chatId)?.id)
+        assertEquals(old.id, host.agents.agentFor(SessionId("another"))?.id)
+    }
+
+    @Test
+    fun `the list of a chat shows as soon as its agent is known`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host(live = emptyList())
+        link.respond(WsRequestType.GetChatMcpServers, ChatConnectorsReply(chatId, emptyList(), 64))
+        val seen = mutableListOf<ChatConnectorList>()
+        backgroundScope.launch { host.chats.follow(chatId).collect { seen += it } }
+        runCurrent()
+
+        link.respond(WsRequestType.ListAgents, owning(Fixtures.CHAT))
+        host.agents.refresh()
+        runCurrent()
+
+        assertEquals(listOf(ChatConnectorList.Unknown, ChatConnectorList.Previous), seen)
     }
 
     @Test

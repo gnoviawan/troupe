@@ -19,6 +19,7 @@ import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.model.WsReply
 import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.net.ws.RequestFailure
+import dev.usetroupe.android.core.net.ws.WsResult
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -169,6 +170,25 @@ class ConnectorInstallTest : PlatformTest() {
         install.start(target)
         install.approve()
         assertIs<InstallFailure.Save>(assertIs<InstallState.Failed>(install.state.value).failure)
+    }
+
+    @Test
+    fun `an answer to an install that was left does not end the next one`() = runTest(UnconfinedTestDispatcher()) {
+        val install = install()
+        val form = WsMethods.DescribeMcpInstall.decodeReply(
+            WsReply.Ok("r", Fixtures.json("""{"outcome":"form","form":{"source":$SOURCE,"choice":null,"title":"Weather Tools","fields":[$KEY]}}""")),
+        )
+        val answers = link.hold(WsRequestType.DescribeMcpInstall)
+        var asked = 0
+        link.on(WsRequestType.DescribeMcpInstall) { if (asked++ == 0) WsResult.Failed(RequestFailure.Timeout) else WsResult.Ok(form) }
+
+        install.start(target)
+        install.dismiss()
+        install.start(target)
+        answers.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf("API key"), assertIs<InstallState.Form>(install.state.value).form.fields.map { it.label })
     }
 
     @Test

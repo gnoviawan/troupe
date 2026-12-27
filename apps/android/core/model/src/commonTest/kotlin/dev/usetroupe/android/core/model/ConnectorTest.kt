@@ -69,6 +69,8 @@ class ConnectorTest {
         fun after(edit: ConnectorLaunch) = program.edited("renamed", edit)
 
         val newKey = after(launch.copy(env = listOf(ConnectorValue("FILES_ROOT", "/other"))))
+        assertEquals(json("""[{"name":"FILES_ROOT","value":"/other","note":"mine"}]"""), newKey.stored()["env"])
+        assertEquals(json("""[{"name":"FILES_ROOT","value":"/other"}]"""), newKey.wire()["env"])
         assertEquals(origin, newKey.origin)
         assertEquals((json(files) as JsonObject)["catalog"], newKey.stored()["catalog"])
         for (other in listOf(

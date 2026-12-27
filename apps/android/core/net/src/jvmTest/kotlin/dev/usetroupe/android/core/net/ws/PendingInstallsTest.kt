@@ -40,14 +40,37 @@ class PendingInstallsTest {
         backgroundScope.launch { subscription.await().updates.collect { updates += it } }
         h.settle()
 
-        val requests = updates.mapNotNull { update ->
-            when (update) {
-                is SessionUpdate.PendingInstalls -> update.installs.map { it.requestId }
-                is SessionUpdate.Event -> (update.event as? SessionEvent.InstallRequested)?.requestId
-                else -> null
-            }
-        }
-        assertEquals(listOf(listOf("open"), "late"), requests)
+        assertEquals(listOf(listOf("open"), "late"), updates.mapNotNull(::what))
         h.finish()
+    }
+
+    /** A turn that ends takes its requests along, so an old end must not come after the list. */
+    @Test
+    fun the_open_requests_come_after_the_replay() = runTest {
+        val host = FakeHost()
+        host.handlers["subscribe"] = { c, r ->
+            c.push("""{"sid":"$sid","seq":1,"type":"prompt_complete","payload":{"agentId":"${FakeHost.AGENT}","sessionId":"$sid","turnId":"turn-1","stopReason":"end_turn"}}""")
+            c.push("""{"sid":"$sid","seq":2,"type":"mcp_install_request","payload":${install("late")}}""")
+            c.ok(r.id, """{"sessionId":"$sid","replayed":1,"logEpoch":"${host.logEpoch}","headSeq":1,"pendingMcpInstalls":[${install("open")}]}""")
+        }
+        val h = Harness(this, host).start()
+        val subscription = async { h.connection.subscribe(SessionId(sid), SessionCursor(host.logEpoch, lastSeq = 0)) }
+        h.settle()
+        val updates = mutableListOf<SessionUpdate>()
+        backgroundScope.launch { subscription.await().updates.collect { updates += it } }
+        h.settle()
+
+        assertEquals(listOf("turn end", listOf("open"), "late"), updates.mapNotNull(::what))
+        h.finish()
+    }
+
+    private fun what(update: SessionUpdate): Any? = when (update) {
+        is SessionUpdate.PendingInstalls -> update.installs.map { it.requestId }
+        is SessionUpdate.Event -> when (val event = update.event) {
+            is SessionEvent.InstallRequested -> event.requestId
+            is SessionEvent.PromptCompleted -> "turn end"
+            else -> null
+        }
+        else -> null
     }
 }

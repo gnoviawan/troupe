@@ -118,6 +118,9 @@ class AgentInstallsTest : PlatformTest() {
         val ended = assertNotNull(opened.model.value.installEnded)
         assertEquals("mcp-1" to true, ended.connectorId to ended.signInNeeded)
         assertTrue(opened.model.value.pendingInstalls.isEmpty())
+
+        resolved(opened, "declined")
+        assertNull(opened.model.value.installEnded, "the newest request was refused")
     }
 
     /** The codes of `handle_answer_mcp_install` in `src-tauri/src/web/ws/subscribe.rs`. */
