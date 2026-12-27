@@ -128,7 +128,7 @@ private fun ModelChip(picker: ModelPickerState, context: ContextMeter?, onClick:
 private fun ModeChip(mode: LauncherMode, enabled: Boolean, onClick: () -> Unit) {
     val colors = TroupeTheme.colors
     val risky = mode.risky && enabled
-    QuietChip(description = "Mode ${mode.title}", onClick = onClick, enabled = enabled, modifier = Modifier.testTag("mode-picker")) {
+    QuietChip(description = "Mode: ${mode.title}", onClick = onClick, enabled = enabled, modifier = Modifier.testTag("mode-picker")) {
         val quiet = if (enabled) colors.secondaryForeground else colors.disabledForeground
         Icon(modeIcon(mode.id), contentDescription = null, tint = if (risky) colors.warning else quiet, modifier = Modifier.size(16.dp))
         ChipWord(mode.chip, if (risky) colors.warning else quiet, most = 160.dp)
@@ -155,7 +155,7 @@ internal fun NewChatContext(state: LauncherUiState, onEvent: (LauncherEvent) -> 
                     PlaceChip(
                         icon = if (state.workspace?.mode == WorkspaceMode.New) TroupeIcons.GitMerge else TroupeIcons.GitBranch,
                         label = branch,
-                        description = listOfNotNull("Branch $branch", state.workspace?.mode?.label, "change".takeIf { state.workspace != null }).joinToString(", "),
+                        description = listOfNotNull("Branch $branch", state.workspace?.mode?.label?.takeIf { it != branch }, "change".takeIf { state.workspace != null }).joinToString(", "),
                         enabled = state.workspace != null,
                         onClick = { onEvent(LauncherEvent.OpenWorkspace) },
                         modifier = Modifier.testTag("launcher-branch"),

@@ -12,7 +12,7 @@ appId: ${APP_ID}
 - startRecording: C6-review
 - runFlow: common/open-new-chat.yaml
 - extendedWaitUntil:
-    visible: "Branch main"
+    visible: "Branch main, .*"
     timeout: 15000
 - takeScreenshot: start-strip
 - tapOn: "Project alpha-app.*"
@@ -25,7 +25,7 @@ appId: ${APP_ID}
 - tapOn: "Project beta-service.*"
 - tapOn: "alpha-app"
 - extendedWaitUntil:
-    visible: "Branch main"
+    visible: "Branch main, .*"
     timeout: 10000
 - tapOn: "Agent prompt"
 - inputText: "Fix @guide"

@@ -8,14 +8,14 @@ appId: ${APP_ID}
 - runFlow: common/workspace.yaml
 - tapOn: "alpha-app, \\d+ chats?"
 - extendedWaitUntil:
-    visible: "Start a task in alpha-app.*"
+    visible: "New task in alpha-app.*"
     timeout: 15000
 - runFlow: common/home-agent.yaml
 - runFlow: common/open-new-chat.yaml
 - extendedWaitUntil:
-    visible: "Project alpha-app, This folder, change"
+    visible: "Branch main, This folder, change"
     timeout: 15000
-- tapOn: "Project alpha-app, This folder, change"
+- tapOn: "Branch main, This folder, change"
 - extendedWaitUntil:
     visible: "main, in the project folder"
     timeout: 10000
@@ -23,9 +23,8 @@ appId: ${APP_ID}
 - takeScreenshot: launch-work-on
 - tapOn: "New worktree from main"
 - extendedWaitUntil:
-    visible: "Project alpha-app, New worktree, change"
+    visible: "Branch New worktree, change"
     timeout: 10000
-- assertVisible: "Branch New worktree"
 - takeScreenshot: launch-new-worktree
 - tapOn: "Agent prompt"
 - inputText: "[REPLY:40] V07 worktree"
@@ -40,9 +39,9 @@ appId: ${APP_ID}
 - runFlow: common/home.yaml
 - runFlow: common/open-new-chat.yaml
 - extendedWaitUntil:
-    visible: "Project alpha-app, This folder, change"
+    visible: "Branch main, This folder, change"
     timeout: 15000
-- tapOn: "Project alpha-app, This folder, change"
+- tapOn: "Branch main, This folder, change"
 - extendedWaitUntil:
     visible: "main, in the project folder"
     timeout: 10000

@@ -32,8 +32,8 @@ appId: ${APP_ID}
     env:
       PATH_AND_QUERY: /chats/create?prompt=%5BASK%3Apermission%5D%20U02%20needs%20you
 
-# Home's composer starts a chat on the agent its pill names, and the first ready agent is a
-# registry one, so the pill's sheet picks the fake agent first.
+# Home's composer starts a chat on the agent its model chip names, and the first ready agent is a
+# registry one, so the chip's sheet picks the fake agent first.
 - runFlow: common/home-agent.yaml
 - takeScreenshot: composer-agent
 

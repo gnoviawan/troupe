@@ -1,4 +1,4 @@
-# C2 (chat spec v2 flows B and H): the agent sheet from the composer pill. The user's own agents
+# C2 (chat spec v2 flows B and H): the agent sheet from the model chip. The user's own agents
 # come first and every other agent on the host waits behind More agents; the current one opens its
 # models, Effort is a segment, Mode opens its own list.
 # Then the mic, with the microphone revoked: refusing the system prompt shows the
@@ -19,11 +19,13 @@ appId: ${APP_ID}
 - tapOn: "(?s).*C2 agent sheet, .*"
 - waitForAnimationToEnd
 - extendedWaitUntil:
-    visible: "Send message"
+    visible: "Message Fake Longrun"
     timeout: 30000
-- assertVisible: "Ask anything…"
+- takeScreenshot: composer-rest
+- tapOn: "Message"
+- waitForAnimationToEnd
 - takeScreenshot: composer-idle
-# The pill's spoken label ends with the agent's name.
+# The chip's spoken label ends with the agent's name.
 - tapOn: "(?s).*\\. Fake Longrun"
 - waitForAnimationToEnd
 - extendedWaitUntil:
@@ -69,8 +71,9 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     notVisible: "Fake Second"
     timeout: 5000
-- assertVisible: "(?s).*High\\. Plan mode\\. Fake Longrun"
-- takeScreenshot: pill-plan-high
+- assertVisible: "(?s).*High\\. Fake Longrun"
+- assertVisible: "Mode: Plan mode"
+- takeScreenshot: chips-plan-high
 # Dictation (Q3). The CI emulator has Google's recognizer and a silent microphone. The row shows
 # the language it listens in, the sheet offers the phone's own, Indonesian can be picked on this
 # English phone, and the row stays through the silence (a pause used to close it) until the user
@@ -134,15 +137,15 @@ appId: ${APP_ID}
     permissions:
       android.permission.RECORD_AUDIO: deny
 - extendedWaitUntil:
-    visible: "Send message|(?s).*C2 agent sheet, .*"
+    visible: "More options|(?s).*C2 agent sheet, .*"
     timeout: 30000
 - runFlow:
     when:
-      notVisible: "Send message"
+      notVisible: "More options"
     commands:
       - tapOn: "(?s).*C2 agent sheet, .*"
       - extendedWaitUntil:
-          visible: "Send message"
+          visible: "More options"
           timeout: 30000
 # The CI emulator has Google's recognizer, so the mic is there; the system asks first.
 - tapOn: "Dictate"

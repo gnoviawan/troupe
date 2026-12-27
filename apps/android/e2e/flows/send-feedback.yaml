@@ -36,7 +36,7 @@ onFlowComplete:
 - runScript:
     file: scripts/control.js
     env:
-      PATH_AND_QUERY: /touch?x=91&y=58.2
+      PATH_AND_QUERY: /touch?x=91&y=59
 - runScript:
     file: scripts/control.js
     env:
@@ -67,7 +67,7 @@ onFlowComplete:
       START: "delayMs=5000"
 - tapOn: "alpha-app, \\d+ chats?"
 - extendedWaitUntil:
-    visible: "Start a task in alpha-app.*"
+    visible: "New task in alpha-app.*"
     timeout: 15000
 - runFlow: common/home-agent.yaml
 - tapOn: "Start a task"
@@ -82,7 +82,7 @@ onFlowComplete:
 - runScript:
     file: scripts/control.js
     env:
-      PATH_AND_QUERY: /touch?x=91&y=58.2
+      PATH_AND_QUERY: /touch?x=91&y=59
 - runScript:
     file: scripts/control.js
     env:
@@ -119,7 +119,7 @@ onFlowComplete:
 - runScript:
     file: scripts/control.js
     env:
-      PATH_AND_QUERY: /touch?x=91&y=58.2
+      PATH_AND_QUERY: /touch?x=91&y=59
 - assertVisible: "Starting Fake Longrun…"
 - extendedWaitUntil:
     visible: "The message was not sent."
@@ -137,7 +137,7 @@ onFlowComplete:
 - runFlow: common/home.yaml
 - tapOn: "alpha-app, \\d+ chats?"
 - extendedWaitUntil:
-    visible: "Start a task in alpha-app.*"
+    visible: "New task in alpha-app.*"
     timeout: 15000
 - runFlow: common/home-agent.yaml
 - tapOn: "Start a task"
@@ -145,7 +145,7 @@ onFlowComplete:
 - runScript:
     file: scripts/control.js
     env:
-      PATH_AND_QUERY: /touch?x=91&y=58.2
+      PATH_AND_QUERY: /touch?x=91&y=59
 - assertVisible: "Starting Fake Longrun…"
 - extendedWaitUntil:
     visible: "Fake Longrun: Could not start"
@@ -157,6 +157,7 @@ onFlowComplete:
     index: 1
 - tapOn: "Start a task"
 - eraseText: 30
+- hideKeyboard
 - tapOn: "All"
 - runFlow:
     file: common/delete-chat.yaml
