@@ -37,6 +37,17 @@ screenshot tests on Robolectric to a module.
 CI (`.github/workflows/android.yml`) runs the same three steps and uploads `app-debug-apk`,
 `screenshots` and `reports` artifacts on each run.
 
+To check a few modules on a branch without a pull request, run only their tasks. It takes a few
+minutes and uploads `quick-screenshots` and `quick-reports`:
+
+```sh
+gh workflow run android.yml --ref <branch> -f tasks=':feature:chat:testDebugUnitTest :app:testDebugUnitTest'
+```
+
+Every push to `feat/android` publishes the staging APK as the `android-nightly` pre-release. When
+pushes come faster than builds, the build that runs still publishes, and the newest push is next. A
+manual run on `feat/android` publishes too.
+
 ## Staging and performance
 
 `staging` is the build to try on a phone: R8-minified and resource-shrunk like a release, not
