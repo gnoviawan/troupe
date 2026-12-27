@@ -237,6 +237,17 @@ class DecisionRoomTest {
     }
 
     @Test
+    fun aUsageLimit() {
+        fun ask(name: String, state: ComposerUiState, way: String) = Ask(name, state.copy(busy = true), listOf(way, "Other agent"))
+        val files = ComposerDraft(attachments = MenuFakes.attachments.draft.attachments)
+        check(
+            ask("a limit", ComposerFakes.limitReached, "Go on with Personal"),
+            ask("a limit with an email for a name", ComposerFakes.limitLongName, "Go on with a.very"),
+            ask("a limit over files", ComposerFakes.limitReached.copy(draft = files), "Go on with Personal"),
+        )
+    }
+
+    @Test
     fun aComposerThatHoldsMore() {
         val files = ComposerDraft(attachments = MenuFakes.attachments.draft.attachments)
         val long = command("full", lines(37))

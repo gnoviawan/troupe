@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -20,6 +21,7 @@ import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.ComposerFakes
 import dev.usetroupe.android.feature.chat.composer.ComposerUiState
 import dev.usetroupe.android.feature.chat.composer.ElicitationEvent
+import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.feature.chat.composer.QuestionEvent
 import dev.usetroupe.android.feature.chat.work.LocalWorkEnvironment
 import dev.usetroupe.android.feature.chat.work.WorkEnvironment
@@ -199,11 +201,20 @@ class NeedsYouStatesScreenshotTest {
     }
 
     @Test
-    fun theLimitCardOffersANewChatInsteadOfDetails() {
+    fun theLimitCardSaysUntilWhenAndGoesOnElsewhere() {
         screen(true, ComposerFakes.limitReached)
-        composeRule.onNodeWithText("Claude Code limit reached").assertIsDisplayed()
-        composeRule.onNodeWithText("New chat").performClick()
-        assertEquals(listOf<ComposerEvent>(ComposerEvent.NewChat), events)
+        composeRule.onNodeWithText("Claude limit reached").assertIsDisplayed()
+        composeRule.onNodeWithText("The 5-hour limit on Work resets at 18:40. The task is saved.").assertIsDisplayed()
+        composeRule.onNodeWithText("Go on with Personal").performClick()
+        composeRule.onNodeWithText("Other agent").performClick()
+        assertEquals(listOf(ComposerEvent.GoOn, ComposerEvent.Picker(ModelPickerEvent.Open)), events)
+    }
+
+    @Test
+    fun aChatOnTheMoveCannotBeMovedAgain() {
+        screen(true, ComposerFakes.limitMoving)
+        composeRule.onNodeWithText("Moving to Personal…").assertIsNotEnabled()
+        composeRule.onNodeWithText("Other agent").assertIsNotEnabled()
     }
 
     @Test

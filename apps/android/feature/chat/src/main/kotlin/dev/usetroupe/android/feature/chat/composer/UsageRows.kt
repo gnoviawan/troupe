@@ -1,0 +1,81 @@
+package dev.usetroupe.android.feature.chat.composer
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.TroupeButton
+import dev.usetroupe.android.core.design.TroupeButtonSize
+import dev.usetroupe.android.core.design.TroupeButtonVariant
+import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.UsageBar
+import dev.usetroupe.android.core.design.sheet.SheetRow
+import dev.usetroupe.android.feature.chat.work.formatTokens
+
+/**
+ * The account a chat runs on and what is left of it, in words. [name] is what somebody typed and can be
+ * an email: show it, never log it.
+ */
+@Immutable
+data class AccountUse(
+    val name: String,
+    /** "5-hour limit, 71% used, resets 18:40", or why that is not known. */
+    val words: String,
+    /** 0 to 1; null when there is nothing to draw. */
+    val used: Float? = null,
+    /** The limit is close. */
+    val near: Boolean = false,
+) {
+    override fun toString(): String = "AccountUse(used=$used, near=$near)"
+}
+
+/** "62k of 200k used"; a window that is nearly full says so, in the warning colour too. */
+internal fun contextWords(meter: ContextMeter): String {
+    fun count(tokens: Long) = formatTokens(tokens.toDouble()).removeSuffix(" tok")
+    return "${count(meter.used)} of ${count(meter.size)} used" + if (meter.warning) ", $NEARLY_FULL" else ""
+}
+
+private const val NEARLY_FULL = "nearly full"
+
+@Composable
+internal fun ContextRow(meter: ContextMeter, enabled: Boolean, onCompact: () -> Unit) {
+    SheetRow(
+        title = "Context",
+        subtitle = contextWords(meter).warned(NEARLY_FULL),
+        end = if (!meter.canCompact) {
+            null
+        } else {
+            { TroupeButton("Compact", onCompact, variant = TroupeButtonVariant.Secondary, size = TroupeButtonSize.PhoneSmall, enabled = enabled) }
+        },
+        modifier = Modifier.testTag("picker-context"),
+    )
+}
+
+@Composable
+internal fun AccountUseRow(account: AccountUse) {
+    Column(Modifier.fillMaxWidth().testTag("picker-account")) {
+        SheetRow(title = account.name, subtitle = account.words)
+        account.used?.let { UsageBar(it, label = account.words, warn = account.near, modifier = Modifier.padding(start = 24.dp, top = 1.dp, end = 20.dp, bottom = 8.dp)) }
+    }
+}
+
+/** This text with [part] in the warning colour. */
+@Composable
+private fun String.warned(part: String): AnnotatedString {
+    val at = indexOf(part)
+    val ink = TroupeTheme.colors.warning
+    return buildAnnotatedString {
+        if (at < 0) return@buildAnnotatedString append(this@warned)
+        append(this@warned.take(at))
+        withStyle(SpanStyle(color = ink)) { append(part) }
+        append(this@warned.drop(at + part.length))
+    }
+}

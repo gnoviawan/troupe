@@ -28,7 +28,7 @@ object PickerFakes {
         id = "thought_level",
         label = "Effort",
         value = "high",
-        choices = listOf(OptionChoice("low", "Low"), OptionChoice("medium", "Medium"), OptionChoice("high", "High")),
+        choices = listOf(OptionChoice("low", "Low"), OptionChoice("medium", "Medium"), OptionChoice("high", "High"), OptionChoice("max", "Max")),
     )
 
     private val mode = AgentOption.Choice(
@@ -62,7 +62,12 @@ object PickerFakes {
             currentModelId = "sonnet",
         ),
         options = listOf(effort, mode, AgentOption.Toggle("fast", "Fast replies", checked = false)),
+        account = AccountUse("Work account", "5-hour limit, 71% used, resets 18:40", 0.71f),
+        computer = "Studio",
     )
+
+    /** `c-model`: how full the chat's context is. */
+    val context = ContextMeter(used = 124_000, size = 200_000, canCompact = true)
 
     /** Before Send, on the model and effort of this agent's last chat. */
     val beforeStartKnown = chat.copy(modeId = null, options = listOf(effort), emptyChat = true)
@@ -92,7 +97,30 @@ object PickerFakes {
      * `c-agent-picker`: the sheet with models and settings. Only a running chat has them, so this
      * is the chat composer's sheet, not New chat's.
      */
-    val agentPicker = ComposerUiState(picker = chat.copy(sheetOpen = true))
+    val agentPicker = ComposerUiState(picker = chat.copy(sheetOpen = true), context = context)
+
+    /** 40 models, so the list has a search field. */
+    val agentPickerMany = agentPicker.copy(
+        picker = chat.copy(
+            sheetOpen = true,
+            models = ModelListState.Loaded(
+                (1..40).map { ModelChoice("m$it", "Provider ${(it - 1) / 8 + 1} model ${it}B", "Context of ${it * 32}K tokens") },
+                currentModelId = "m3",
+            ),
+        ),
+    )
+
+    /** An agent whose computer keeps no accounts for it, and that tells no context. */
+    val agentPickerNoUsage = agentPicker.copy(picker = chat.copy(sheetOpen = true, account = null), context = null)
+
+    /** Nearly used up, on an account named by its email. */
+    val agentPickerNearLimit = agentPicker.copy(
+        picker = chat.copy(
+            sheetOpen = true,
+            account = AccountUse("a.very.long.address.for.work@example.com", "Opus weekly limit, 96% used, resets tomorrow 02:10", 0.96f, near = true),
+        ),
+        context = ContextMeter(used = 191_000, size = 200_000, canCompact = true),
+    )
 
     /** New chat's own sheet before Send: the agents, and the default model note. */
     val agentPickerBeforeStart = newChat.copy(picker = beforeStart.copy(sheetOpen = true))
@@ -109,11 +137,11 @@ object PickerFakes {
     /** A switch to Codex armed for the next message (S2 sets it). */
     val armed = ComposerUiState(picker = chat.copy(label = "\u2192 Codex", note = "next message", agentLogo = AgentLogoSpec(templateId = "codex-acp")), agentName = "Claude Code")
 
-    /** B2: the model sub-sheet. */
-    val agentPickerModels = agentPicker.copy(picker = chat.copy(sheetOpen = true, path = listOf(ModelSheetRoute.Models)))
+    /** The sheet after Codex was picked in a chat on Claude Code. */
+    val agentPickerArmed = agentPicker.copy(picker = armed.picker.copy(sheetOpen = true, armedId = "codex"))
 
-    /** B3: the mode sub-sheet. */
-    val agentPickerModes = agentPicker.copy(picker = chat.copy(sheetOpen = true, path = listOf(ModelSheetRoute.Option("mode"))))
+    /** `c-mode`: the mode sheet. */
+    val agentPickerModes = agentPicker.copy(picker = chat.copy(sheetOpen = true, path = listOf(ModelSheetRoute.Mode)))
 
     /** The pill with Bypass on: the warning shield. */
     val bypass = chat.copy(modeId = "bypassPermissions", options = chat.options.map { if (it is AgentOption.Choice && it.isMode) it.copy(value = "bypassPermissions") else it })
@@ -126,6 +154,6 @@ object PickerFakes {
 
     /** Bypass tapped: the sheet asks before it is applied. */
     val agentPickerConfirm = agentPicker.copy(
-        picker = chat.copy(sheetOpen = true, path = listOf(ModelSheetRoute.ConfirmBypass("mode", "bypassPermissions"))),
+        picker = chat.copy(sheetOpen = true, path = listOf(ModelSheetRoute.Mode, ModelSheetRoute.ConfirmBypass("mode", "bypassPermissions"))),
     )
 }

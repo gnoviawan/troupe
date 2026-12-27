@@ -84,7 +84,6 @@ class ComposerScreenshotTest {
 
     @Test fun modeChoice() = composer("model_sheet_mode_choice", ComposerFakes.composerModeChoice)
 
-    @Test fun models() = composer("model_sheet_models", ComposerFakes.composerModels)
 
     @Test fun modelsLoading() = composer("model_sheet_loading", ComposerFakes.composerModelsLoading)
 

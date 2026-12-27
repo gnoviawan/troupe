@@ -4,7 +4,9 @@ import dev.usetroupe.android.core.data.composer.OutgoingPrompt
 import dev.usetroupe.android.core.data.connectors.HostConnectors
 import dev.usetroupe.android.core.data.domain.AccountMoves
 import dev.usetroupe.android.core.data.domain.AccountsRepository
+import dev.usetroupe.android.core.data.domain.AccountsState
 import dev.usetroupe.android.core.data.domain.ChatLimit
+import dev.usetroupe.android.core.data.domain.MoveResult
 import dev.usetroupe.android.core.data.domain.SwitchBlock
 import dev.usetroupe.android.core.data.domain.SwitchGateInputs
 import dev.usetroupe.android.core.data.domain.SwitchOutcome
@@ -50,6 +52,8 @@ import dev.usetroupe.android.core.data.workspace.HttpWorkspaceApi
 import dev.usetroupe.android.core.data.workspace.LinkPreviewApi
 import dev.usetroupe.android.core.data.workspace.WorkspaceApi
 import dev.usetroupe.android.core.data.workspace.WorktreeApi
+import dev.usetroupe.android.core.model.AccountId
+import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ChatAsk
 import dev.usetroupe.android.core.model.ChatDetail
@@ -279,6 +283,23 @@ interface HostWorkspace {
 
     /** Goes on with another account after a limit. */
     val accountMoves: AccountMoves? get() = null
+
+    /** What this phone knows of [provider]'s accounts; [loadAccounts] reads them. */
+    fun accountsOf(provider: AccountProvider): Flow<AccountsState> = accounts?.state(provider) ?: flowOf(AccountsState.Unsupported)
+
+    suspend fun loadAccounts(provider: AccountProvider) {
+        accounts?.load(provider)
+    }
+
+    /** The chats on their way to another account, and which one. */
+    val movingChats: Flow<Map<SessionId, AccountId>> get() = accountMoves?.moving ?: flowOf(emptyMap())
+
+    /** The chats that restart for new connectors. One of these cannot move, and one that moves cannot restart. */
+    val restartingChats: Flow<Set<SessionId>> get() = connectors?.chats?.restarting ?: flowOf(emptySet())
+
+    /** Puts [chatId] on [to], one of the [ChatLimit.alternatives] of [limit], and has its agent go on. */
+    suspend fun goOn(chatId: SessionId, limit: ChatLimit, to: AccountId): MoveResult =
+        accountMoves?.goOn(chatId, limit, to) ?: MoveResult.Failed(null)
 }
 
 private val NO_CATALOGS: StateFlow<Map<String, SessionControls>> = MutableStateFlow(emptyMap())

@@ -1,6 +1,9 @@
 package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -63,22 +66,42 @@ class AgentSheetVoiceTest {
     }
 
     @Test
-    fun theCurrentAgentOpensItsModelsAndAnotherAgentIsPicked() {
+    fun anAgentAndAModelAreBothOneTapOnTheSheet() {
         show(PickerFakes.agentPicker)
         tap("picker-agent-claude")
         tap("picker-agent-codex")
+        tap("picker-model-opus")
         assertEquals(
-            listOf<ComposerEvent>(ComposerEvent.Picker(ModelPickerEvent.OpenModels), ComposerEvent.Picker(ModelPickerEvent.PickAgent("codex"))),
+            "the agent in use does nothing",
+            listOf<ComposerEvent>(ComposerEvent.Picker(ModelPickerEvent.PickAgent("codex")), ComposerEvent.Picker(ModelPickerEvent.SelectModel("opus"))),
             events,
         )
     }
 
     @Test
-    fun effortIsASegmentAndModeOpensItsList() {
+    fun effortAndUsageAreOnTheSheetAndCompactAsksTheAgent() {
         show(PickerFakes.agentPicker)
         composeRule.onNodeWithTag("picker-segment-thought_level", useUnmergedTree = true).assertExists()
-        tap("picker-mode")
-        assertEquals(listOf<ComposerEvent>(ComposerEvent.Picker(ModelPickerEvent.OpenOption("mode"))), events)
+        composeRule.onNodeWithText("Work account", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("5-hour limit, 71% used, resets 18:40", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("Compact").performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(listOf<ComposerEvent>(ComposerEvent.Compact), events)
+    }
+
+    @Test
+    fun whatNobodyKnowsIsNotOnTheSheet() {
+        show(PickerFakes.agentPickerNoUsage)
+        composeRule.onNodeWithTag("picker-account", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("picker-context", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun anAgentThatTakesOverNextHasNoModelsYet() {
+        show(PickerFakes.agentPickerArmed)
+        composeRule.onNodeWithTag("picker-model-opus", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Codex takes over with your next message and starts on its own model. Tap Claude Code to stay with it.").assertExists()
+        tap("picker-agent-claude")
+        assertEquals(listOf<ComposerEvent>(ComposerEvent.Picker(ModelPickerEvent.PickAgent("claude"))), events)
     }
 
     @Test
@@ -92,10 +115,15 @@ class AgentSheetVoiceTest {
     }
 
     @Test
-    fun theModelListSearchesAndPicks() {
-        show(PickerFakes.agentPickerModels)
+    fun onlyALongModelListHasASearch() {
+        var state by mutableStateOf(PickerFakes.agentPicker)
+        composeRule.setContent { TroupeTheme(dark = true, reducedMotion = true) { ComposerScreen(state, onEvent = {}) } }
+        composeRule.onNodeWithTag("picker-search", useUnmergedTree = true).assertDoesNotExist()
+        state = PickerFakes.agentPickerMany
         composeRule.onNodeWithTag("picker-search", useUnmergedTree = true).assertExists()
-        composeRule.onAllNodesWithText(MODEL_PICK_NOTE, useUnmergedTree = true).assertCountEquals(1)
+        state = state.copy(picker = state.picker.copy(query = "33"))
+        composeRule.onNodeWithTag("picker-model-m33", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag("picker-model-m1", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test

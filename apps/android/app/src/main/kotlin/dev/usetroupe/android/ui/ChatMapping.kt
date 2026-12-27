@@ -14,6 +14,7 @@ import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.data.domain.isUsageLimit
 import dev.usetroupe.android.core.data.domain.spliced
 import dev.usetroupe.android.core.design.AgentBrand
 import dev.usetroupe.android.core.design.AgentLogoOverride
@@ -344,15 +345,15 @@ object ChatMapping {
         }
     }.let(::JsonObject)
 
-    /** The failed-turn band: the turn's own error, else a refused send. */
+    /** The failed turn's card: its own error, else a refused send. A usage limit has another card ([UsageWords.limit]). */
     fun notice(model: TranscriptModel?, prompt: PromptState): ComposerNotice? {
         val turnError = model?.lastError?.takeIf { model.runState == RunState.Failed }
         if (turnError != null) {
+            if (isUsageLimit(turnError)) return null
             return ComposerNotice.TurnError(
                 message = turnError.message,
                 code = turnError.code?.toString(),
                 data = turnError.providerCode,
-                providerCode = turnError.providerCode,
             )
         }
         val sendError = prompt.lastError ?: return null
@@ -415,7 +416,9 @@ object ChatMapping {
         val models = if (choices.isEmpty()) {
             ModelListState.NoChoice
         } else {
-            ModelListState.Loaded(choices.map { (id, name) -> ModelChoice(id, name) }, current)
+            val about = controls.models?.availableModels?.associate { it.modelId to it.description }
+                ?: controls.modelOption?.flatOptions.orEmpty().associate { it.value to it.description }
+            ModelListState.Loaded(choices.map { (id, name) -> ModelChoice(id, name, about[id]?.trim()?.ifEmpty { null }) }, current)
         }
         val label = choices.firstOrNull { it.first == current }?.second ?: agentName
         val options = buildList {

@@ -51,6 +51,7 @@ class ChatHeaderTest {
         assertEquals(ChatHeaderStatus.NeedsYou, status(idle.copy(question = question)))
         assertEquals(ChatHeaderStatus.Stopped, status(idle.copy(notice = ComposerNotice.Stopped())))
         assertEquals(ChatHeaderStatus.Failed, status(idle.copy(notice = error)))
+        assertEquals(ChatHeaderStatus.Failed, status(idle.copy(notice = ComposerNotice.Limit("Claude limit reached", "Resets at 18:40."))))
         assertEquals("a chat that could not be restored failed", ChatHeaderStatus.Failed, status(phase = ChatPhase.RestoreFailed("gone")))
         assertEquals(ChatHeaderStatus.Failed, status(phase = ChatPhase.SessionGone))
         assertEquals(ChatHeaderStatus.Reconnecting, status(reconnecting = true))

@@ -1074,7 +1074,8 @@ class ViewModelsTest {
         assertEquals("→ Gemini CLI", composer.picker.label)
         assertEquals(ChatViewModel.ARMED_HINT, composer.picker.note)
         assertEquals("the armed agent answers next", "Gemini CLI", composer.agentName)
-        assertFalse("arming closes the sheet", composer.picker.sheetOpen)
+        assertTrue("the sheet stays and shows who is next", composer.picker.sheetOpen)
+        assertEquals(Fixtures.gemini.configId, composer.picker.pickedId)
 
         vm.pick(Fixtures.claude.configId)
         runCurrent()
@@ -1128,6 +1129,7 @@ class ViewModelsTest {
         vm.pick(Fixtures.gemini.configId)
         runCurrent()
 
+        assertFalse("the reason is on the page", vm.composer.value.picker.sheetOpen)
         assertEquals(SwitchState.Idle, ws.switchFlow("c2").value)
         assertEquals(
             "Could not switch agent: queued prompts are waiting — let them send before switching",

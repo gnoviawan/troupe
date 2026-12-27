@@ -3,6 +3,9 @@ package dev.usetroupe.android.fakes
 import dev.usetroupe.android.connect.SignInPort
 import dev.usetroupe.android.connect.SignInState
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
+import dev.usetroupe.android.core.data.domain.AccountsState
+import dev.usetroupe.android.core.data.domain.ChatLimit
+import dev.usetroupe.android.core.data.domain.MoveResult
 import dev.usetroupe.android.core.data.workspace.WorktreeApi
 import dev.usetroupe.android.core.data.domain.AgentStatus
 import dev.usetroupe.android.core.data.domain.AskResult
@@ -18,6 +21,8 @@ import dev.usetroupe.android.core.data.domain.ListAnswer
 import dev.usetroupe.android.core.data.domain.MarkAllReadResult
 import dev.usetroupe.android.core.data.domain.PlaceResult
 import dev.usetroupe.android.core.data.workspace.GitDiffStat
+import dev.usetroupe.android.core.model.AccountId
+import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.core.model.ChatAsk
 import dev.usetroupe.android.core.model.ChatDetail
 import dev.usetroupe.android.core.model.PermissionOption
@@ -91,6 +96,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -690,6 +696,34 @@ class FakeWorkspace(
             atMs = Fixtures.NOW,
         )
         it.copy(items = it.items + message, openTurn = turnId, runState = RunState.Running)
+    }
+
+    /** What the phone knows of each provider's accounts, and which of them were read. */
+    val accountStates = mutableMapOf<AccountProvider, MutableStateFlow<AccountsState>>()
+    val accountReads = mutableListOf<AccountProvider>()
+
+    fun accountState(provider: AccountProvider) = accountStates.getOrPut(provider) { MutableStateFlow(AccountsState.Unsupported) }
+
+    override fun accountsOf(provider: AccountProvider): Flow<AccountsState> = accountState(provider)
+
+    override suspend fun loadAccounts(provider: AccountProvider) {
+        accountReads += provider
+    }
+
+    val limits = MutableStateFlow<Map<SessionId, ChatLimit>>(emptyMap())
+    override fun limit(chatId: SessionId): Flow<ChatLimit?> = limits.map { it[chatId] }
+
+    override val movingChats = MutableStateFlow<Map<SessionId, AccountId>>(emptyMap())
+    override val restartingChats = MutableStateFlow<Set<SessionId>>(emptySet())
+
+    /** Each move to another account, and what it comes to. */
+    val moves = mutableListOf<Pair<ChatLimit, AccountId>>()
+    var moveResult: suspend (ChatLimit, AccountId) -> MoveResult = { limit, to -> MoveResult.Moved(limit.alternatives.first { it.id == to }) }
+
+    override suspend fun goOn(chatId: SessionId, limit: ChatLimit, to: AccountId): MoveResult {
+        moves += limit to to
+        movingChats.update { it + (chatId to to) }
+        return moveResult(limit, to).also { movingChats.update { it - chatId } }
     }
 
     private val switchFlows = mutableMapOf<String, MutableStateFlow<SwitchState>>()

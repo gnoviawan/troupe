@@ -44,19 +44,20 @@ import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.hairlineBottom
 import kotlinx.coroutines.delay
 
-/** The notice band at the top of the card (`ComposerDock.tsx`); a failed turn is a card above it ([NoticeCard]). */
+/** The notice band at the top of the card; a failed turn is a card above it ([NoticeCard]). */
 @Composable
 internal fun NoticeDock(notice: ComposerNotice, onEvent: (ComposerEvent) -> Unit) {
     when (notice) {
         is ComposerNotice.TurnError -> Unit
+        is ComposerNotice.Limit -> LimitTray(notice, onEvent)
         is ComposerNotice.Stopped -> StoppedDock(notice, onEvent)
     }
 }
 
-/** The card above the composer for a failed turn (v2 `I1`) or a usage limit (v2 `I3`); nothing for other notices. */
+/** The card above the composer for a failed turn (v2 `I1`); nothing for other notices. */
 @Composable
-internal fun NoticeCard(notice: ComposerNotice, agentName: String, onEvent: (ComposerEvent) -> Unit) {
-    if (notice is ComposerNotice.TurnError) TurnErrorCard(notice, agentName, onEvent)
+internal fun NoticeCard(notice: ComposerNotice, onEvent: (ComposerEvent) -> Unit) {
+    if (notice is ComposerNotice.TurnError) TurnErrorCard(notice, onEvent)
 }
 
 /**
@@ -87,20 +88,6 @@ private fun ComposerDock(
     }
 }
 
-/** What the failed-turn card says and offers (v2 `I1`, `I3`). */
-internal data class TurnErrorCopy(val title: String, val primary: String, val secondary: String?, val limit: Boolean)
-
-/**
- * A usage limit is a warning with the way on (v2 `I3`): Retry once it resets, or a new chat on
- * another agent. Account switching has no call on this client, so it is not offered. Any other
- * failure is destructive, with Retry and Details (v2 `I1`).
- */
-internal fun turnErrorCopy(notice: ComposerNotice.TurnError, agentName: String): TurnErrorCopy = if (notice.limitReached) {
-    TurnErrorCopy(title = "$agentName limit reached", primary = notice.retryLabel, secondary = "New chat", limit = true)
-} else {
-    TurnErrorCopy(title = notice.title, primary = notice.retryLabel, secondary = if (notice.hasDetails) "Details" else null, limit = false)
-}
-
 private val NoticeCardShape = RoundedCornerShape(14.dp)
 
 /**
@@ -109,15 +96,14 @@ private val NoticeCardShape = RoundedCornerShape(14.dp)
  * secondary. The X dismisses it. Details open a mono well under the buttons, with Copy.
  */
 @Composable
-private fun TurnErrorCard(notice: ComposerNotice.TurnError, agentName: String, onEvent: (ComposerEvent) -> Unit) {
+private fun TurnErrorCard(notice: ComposerNotice.TurnError, onEvent: (ComposerEvent) -> Unit) {
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
-    val copy = turnErrorCopy(notice, agentName)
-    val role = if (copy.limit) colors.warning else colors.destructive
+    val role = colors.destructive
     Column(
         Modifier
             .fillMaxWidth()
-            .testTag(if (copy.limit) "limit-card" else "turn-error-card")
+            .testTag("turn-error-card")
             .background(role.copy(alpha = 0.10f), NoticeCardShape)
             .border(0.5.dp, role.copy(alpha = 0.30f), NoticeCardShape)
             .semantics { liveRegion = LiveRegionMode.Polite }
@@ -125,13 +111,13 @@ private fun TurnErrorCard(notice: ComposerNotice.TurnError, agentName: String, o
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
-                if (copy.limit) TroupeIcons.Hourglass else TroupeIcons.AlertCircle,
+                TroupeIcons.AlertCircle,
                 contentDescription = null,
                 tint = role,
                 modifier = Modifier.size(16.dp),
             )
             Text(
-                copy.title,
+                notice.title,
                 style = type.row.copy(fontSize = 14.sp, lineHeight = 20.sp),
                 fontWeight = FontWeight.Medium,
                 color = role,
@@ -158,14 +144,12 @@ private fun TurnErrorCard(notice: ComposerNotice.TurnError, agentName: String, o
                 .cardScroll(),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CardButton(copy.primary, ComposerButtonStyle.Primary) { onEvent(ComposerEvent.RetryTurn) }
-            copy.secondary?.let { label ->
-                CardButton(if (!copy.limit && notice.detailsOpen) "Hide details" else label, ComposerButtonStyle.Secondary) {
-                    onEvent(if (copy.limit) ComposerEvent.NewChat else ComposerEvent.ToggleErrorDetails)
-                }
+            CardButton(notice.retryLabel, ComposerButtonStyle.Primary) { onEvent(ComposerEvent.RetryTurn) }
+            if (notice.hasDetails) {
+                CardButton(if (notice.detailsOpen) "Hide details" else "Details", ComposerButtonStyle.Secondary) { onEvent(ComposerEvent.ToggleErrorDetails) }
             }
         }
-        if (!copy.limit && notice.detailsOpen && notice.hasDetails) {
+        if (notice.detailsOpen && notice.hasDetails) {
             Box(Modifier.padding(top = 10.dp, end = 8.dp)) { ErrorDetails(notice) }
         }
     }

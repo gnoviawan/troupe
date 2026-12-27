@@ -148,17 +148,4 @@ class DecisionsComposerTest {
         assertEquals("files are sent, not answered", "Queue a message", ComposerFakes.question.copy(busy = true, draft = ComposerDraft(attachments = files)).placeholder)
         assertEquals("Messages send when back online", ComposerFakes.reconnecting.placeholder)
     }
-
-    @Test
-    fun aProviderLimitIsAWarningWithANewChatElseDestructiveWithDetails() {
-        val limit = turnErrorCopy(ComposerFakes.limitReached.notice as ComposerNotice.TurnError, "Claude Code")
-        assertTrue(limit.limit)
-        assertEquals("Claude Code limit reached", limit.title)
-        assertEquals("New chat", limit.secondary)
-        val failed = turnErrorCopy(ComposerFakes.turnFailed.notice as ComposerNotice.TurnError, "Claude Code")
-        assertFalse(failed.limit)
-        assertEquals("The agent stopped with an error", failed.title)
-        assertEquals("Details", failed.secondary)
-        assertNull(turnErrorCopy(ComposerNotice.TurnError("Boom"), "Claude Code").secondary)
-    }
 }

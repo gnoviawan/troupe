@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.core.data.composer.ComposeResult
 import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
+import dev.usetroupe.android.core.data.domain.AccountsState
 import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
@@ -20,9 +21,11 @@ import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.data.workspace.Worktree
 import dev.usetroupe.android.core.data.workspace.WorktreeApi
+import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.drafts.TargetDrafts
+import dev.usetroupe.android.feature.chat.composer.AgentGroup
 import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.AssistLocal
 import dev.usetroupe.android.feature.chat.composer.ComposerAssist
@@ -63,7 +66,6 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -132,6 +134,7 @@ private data class HostFacts(
     val last: LastUsed? = null,
     val catalog: Pair<HostWorkspace, SessionControls?>? = null,
     val places: Places? = null,
+    val accounts: AccountsState? = null,
 )
 
 /**
@@ -250,9 +253,14 @@ class LauncherViewModel(
         emit(Places(ws, path, (ws.worktrees?.load(path) as? WorkspaceResult.Ok)?.value, link.write))
     }
 
+    /** The accounts of the picked agent; the project's own one runs the next chat. */
+    private val accounts: Flow<AccountsState?> = combine(sessions.workspace, data, local.map { it.agentKey }.distinctUntilChanged()) { ws, d, key ->
+        ws to AccountProvider.forConfig(selectedEntry(d.entries, key)?.configId)
+    }.distinctUntilChanged().flatMapLatest { (ws, provider) -> provider?.let { ws?.accountsOf(it) } ?: flowOf(null) }
+
     private val hostFacts = combine(computerName, branch, lastUsed, catalog.onStart { emit(null) }, places.onStart { emit(null) }) { computer, branch, last, catalog, places ->
         HostFacts(computer, branch, last, catalog, places)
-    }
+    }.combine(accounts) { facts, accounts -> facts.copy(accounts = accounts) }
 
     /** The agents asked what they offer, by computer and config id. One that has answered is in the catalogs instead. */
     private val asks = MutableStateFlow<Map<Pair<String, String>, Ask>>(emptyMap())
@@ -339,13 +347,18 @@ class LauncherViewModel(
                 is ModelPickerEvent.PickAgent -> {
                     local.update { it.copy(agentKey = e.agentId, picks = null, error = null) }
                     askIfUnknown()
+                    AccountProvider.forConfig(e.agentId)?.let(::loadAccounts)
                 }
                 is ModelPickerEvent.SelectModel -> pick(current) { it.copy(modelId = e.modelId) }
                 // Before a chat starts the picker offers the mode and the effort.
                 is ModelPickerEvent.SetOption -> pick(current) {
                     if (e.optionId == ChatMapping.MODE_OPTION_ID) it.copy(modeId = e.value) else it.copy(effort = e.value)
                 }
-                ModelPickerEvent.OpenModels, ModelPickerEvent.OpenMode, is ModelPickerEvent.ListAction -> askIfUnknown()
+                ModelPickerEvent.Open -> {
+                    askIfUnknown()
+                    AccountProvider.forConfig(current.picker.agentId)?.let(::loadAccounts)
+                }
+                ModelPickerEvent.OpenMode, is ModelPickerEvent.ListAction -> askIfUnknown()
                 else -> Unit
             }
             LauncherEvent.Launch -> if (current.canLaunch) {
@@ -364,6 +377,11 @@ class LauncherViewModel(
             is LauncherEvent.OpenRecent -> _nav.tryEmit(LauncherNav.OpenChat(event.chatId))
             else -> Unit
         }
+    }
+
+    private fun loadAccounts(provider: AccountProvider) {
+        val ws = sessions.workspace.value ?: return
+        viewModelScope.launch { ws.loadAccounts(provider) }
     }
 
     private fun pick(shown: LauncherUiState, change: (LaunchPicks) -> LaunchPicks) =
@@ -529,6 +547,10 @@ class LauncherViewModel(
             known.copy(
                 // No chat on this agent yet: it starts on its default model.
                 models = if (known.models is ModelListState.Loaded) known.models else ModelListState.UntilStart,
+                // Before a chat starts, one the computer has and nobody saved yet can run it too.
+                agents = known.agents.map { if (it.group == AgentGroup.Setup) it.copy(pickable = true) else it },
+                account = UsageWords(clock()).use(facts.accounts, project?.id),
+                computer = facts.computer,
                 sheetOpen = l.pickerOpen,
                 path = l.pickerPath,
                 query = l.pickerQuery,

@@ -84,18 +84,21 @@ fun ChatComposer(
                 state.elicitation?.let { form ->
                     key(form.requestId) { ElicitationPrompt(form, onEvent = { onEvent(ComposerEvent.Elicitation(it)) }) }
                 }
-                state.notice?.let { NoticeCard(it, state.agentName, onEvent) }
+                state.notice?.let { NoticeCard(it, onEvent) }
                 if (state.reconnecting) ReconnectingBanner()
                 if (state.queue.isNotEmpty()) PromptQueuePanel(state.queue, onEvent)
             },
             dock = dock,
             band = {
-                state.notice?.let { NoticeDock(it, onEvent) }
+                // What an agent asks comes before the limit it stands at.
+                state.notice?.takeIf { it !is ComposerNotice.Limit || !state.asks }?.let { NoticeDock(it, onEvent) }
                 if (state.editing) EditMessageLabel(onCancel = { onEvent(ComposerEvent.CancelEdit) }, modifier = Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp))
             },
         )
     }
 }
+
+private val ComposerUiState.asks: Boolean get() = permission != null || question != null || elicitation != null
 
 private fun ComposerUiState.card() = ComposerCardState(
     draft = draft,
@@ -132,6 +135,8 @@ fun ComposerOverlays(state: ComposerUiState, onEvent: (ComposerEvent) -> Unit) {
         onClose = { onEvent(ComposerEvent.CloseSheet) },
         onAssist = { onEvent(ComposerEvent.Assist(it)) },
         onPicker = { onEvent(ComposerEvent.Picker(it)) },
+        context = state.context,
+        onCompact = { onEvent(ComposerEvent.Compact) },
     )
     SheetHost(state.permission?.takeIf { state.sheet == ComposerSheet.Command(it.requestId) }) { key(it.requestId) { CommandSheet(it, onEvent) } }
     SheetHost(state.sheet as? ComposerSheet.ConfirmAlways) { confirm ->

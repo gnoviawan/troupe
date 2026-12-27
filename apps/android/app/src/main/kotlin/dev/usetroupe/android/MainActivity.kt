@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity() {
                 val vms = AppViewModels(
                     hosts = hostsVm,
                     shell = shellVm,
-                    chat = viewModel { ChatViewModel(c.sessions, c.appState, starts = launcherVm.starts, drafts = c.drafts) },
+                    chat = viewModel { ChatViewModel(c.sessions, c.appState, starts = launcherVm.starts, drafts = c.drafts, computerName = { shellVm.state.value.host?.name }) },
                     launcher = launcherVm,
                     settings = viewModel {
                         SettingsViewModel(

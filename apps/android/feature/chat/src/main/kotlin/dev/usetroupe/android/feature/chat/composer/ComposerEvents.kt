@@ -10,12 +10,10 @@ sealed interface ModelPickerEvent {
     data object Close : ModelPickerEvent
     data object Back : ModelPickerEvent
 
-    /** The current agent's row: its model list (B2). */
-    data object OpenModels : ModelPickerEvent
     data object OpenMoreAgents : ModelPickerEvent
     data class OpenOption(val optionId: String) : ModelPickerEvent
 
-    /** The mode chip: the sheet, on the list of modes. */
+    /** The mode chip: the mode sheet. */
     data object OpenMode : ModelPickerEvent
     data class QueryChanged(val query: String) : ModelPickerEvent
 
@@ -88,6 +86,9 @@ sealed interface ComposerEvent {
     data object DismissError : ComposerEvent
     data object ToggleErrorDetails : ComposerEvent
     data object ResumeChat : ComposerEvent
+
+    /** The limit's button: goes on with the other account it names. */
+    data object GoOn : ComposerEvent
     data object NewChat : ComposerEvent
 
     data class Picker(val event: ModelPickerEvent) : ComposerEvent
@@ -130,19 +131,19 @@ fun ModelPickerState.reduce(event: ModelPickerEvent): ModelPickerState = when (e
     ModelPickerEvent.Open -> if (enabled) copy(sheetOpen = true, path = emptyList(), query = "") else this
     ModelPickerEvent.Close -> copy(sheetOpen = false, path = emptyList())
     ModelPickerEvent.Back -> copy(path = path.dropLast(1))
-    ModelPickerEvent.OpenModels -> copy(path = path + ModelSheetRoute.Models, query = "")
     ModelPickerEvent.OpenMoreAgents -> copy(path = path + ModelSheetRoute.MoreAgents)
     is ModelPickerEvent.OpenOption -> copy(path = path + ModelSheetRoute.Option(event.optionId))
     ModelPickerEvent.OpenMode -> {
-        val mode = options.firstOrNull { it is AgentOption.Choice && it.isMode }
-        if (enabled && mode != null) copy(sheetOpen = true, path = listOf(ModelSheetRoute.Option(mode.id)), query = "") else this
+        if (enabled && modeOption != null) copy(sheetOpen = true, path = listOf(ModelSheetRoute.Mode), query = "") else this
     }
     is ModelPickerEvent.QueryChanged -> copy(query = event.query)
     is ModelPickerEvent.PickAgent -> copy(path = emptyList(), query = "")
     is ModelPickerEvent.SelectModel -> copy(sheetOpen = false, path = emptyList())
     is ModelPickerEvent.SetOption -> copy(
         options = options.map { if (it is AgentOption.Choice && it.id == event.optionId) it.copy(value = event.value) else it },
-        path = path.dropLastWhile { it is ModelSheetRoute.Option || it is ModelSheetRoute.ConfirmBypass },
+        // A mode is one tap; the effort and the like stand beside the models, which may be next.
+        sheetOpen = sheetOpen && ModelSheetRoute.Mode !in path,
+        path = emptyList(),
     )
     is ModelPickerEvent.RequestBypass -> copy(path = path + ModelSheetRoute.ConfirmBypass(event.optionId, event.value))
     is ModelPickerEvent.ToggleOption -> copy(

@@ -384,7 +384,7 @@ private object ComposerStack : MultiContentMeasurePolicy {
     }
 }
 
-/** The sheets every [Composer] opens: "Add to chat", the agent sheet and an attachment's preview. Place over the whole screen. */
+/** The sheets every [Composer] opens: "Add to chat", the model and mode sheets and an attachment's preview. Place over the whole screen. */
 @Composable
 internal fun ComposerSheets(
     addOpen: Boolean,
@@ -395,6 +395,8 @@ internal fun ComposerSheets(
     onClose: () -> Unit,
     onAssist: (AssistEvent) -> Unit,
     onPicker: (ModelPickerEvent) -> Unit,
+    context: ContextMeter? = null,
+    onCompact: () -> Unit = {},
 ) {
     val pick = rememberAttachmentPickers(onAssist)
     AddToChatSheet(
@@ -409,7 +411,11 @@ internal fun ComposerSheets(
         },
         onAssist = onAssist,
     )
-    ModelSheet(picker, onEvent = onPicker)
+    ModelSheet(picker, context, onEvent = onPicker, onCompact = {
+        onPicker(ModelPickerEvent.Close)
+        onCompact()
+    })
+    ModeSheet(picker, onEvent = onPicker)
     val open = assist.local.openAttachment
     val preview = remember(draft.attachments, open) {
         val index = draft.attachments.indexOfFirst { it.id == open }
