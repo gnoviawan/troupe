@@ -37,6 +37,7 @@ import dev.usetroupe.android.core.net.ws.OkHttpSocketFactory
 import dev.usetroupe.android.hosts.HostsController
 import dev.usetroupe.android.nav.AppStateStore
 import dev.usetroupe.android.session.AppSessions
+import dev.usetroupe.android.session.HostSnapshotFiles
 import dev.usetroupe.android.session.PendingEnrollments
 import dev.usetroupe.android.terminal.DataStoreTerminalNotes
 import dev.usetroupe.android.terminal.HostTerminals

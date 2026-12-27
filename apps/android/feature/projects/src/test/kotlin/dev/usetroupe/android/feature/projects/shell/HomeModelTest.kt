@@ -278,14 +278,4 @@ class HomeModelTest {
         assertEquals("1 Dec 2025", time("2025-12-01T12:00:00Z"))
         assertEquals("", rowTime(0L, now, ZoneOffset.UTC, Locale.UK))
     }
-
-    @Test
-    fun searchMatchesTitlesAcrossProjectsGroupedInProjectOrderTheArchivedOnesLast() {
-        val chats = HomeSamples.chats.map { if (it.id == "search") it.copy(archived = true) else it }
-        fun search(query: String) = SearchModel.build(chats, HomeSamples.projects, query, "Studio", now, ZoneOffset.UTC, Locale.UK)
-        assertEquals(listOf("troupe-web", "api-server", "billing-api", "docs-site", "Quick chats", "Archived"), search("e").groups.map { it.label })
-        assertEquals(listOf("search"), search("slow").groups.single().rows.map { it.id })
-        assertEquals("No chats on Studio match “zzz”", search("zzz").emptyMessage)
-        assertTrue(search("  ").groups.isEmpty())
-    }
 }

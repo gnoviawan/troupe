@@ -95,7 +95,6 @@ object ShellMapping {
                 updatedAt = chat.updatedAt.takeIf { it > 0L } ?: chat.createdAt,
                 agentName = agent?.name,
                 agentLogo = agent?.let(ChatMapping::logo),
-                branch = chat.worktreeBranch,
                 pinned = chat.pinned,
                 open = chat.id.value == onScreenChatId,
                 branch = chat.worktreeBranch,
