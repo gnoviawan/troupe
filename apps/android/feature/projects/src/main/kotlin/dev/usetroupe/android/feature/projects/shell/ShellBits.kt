@@ -9,6 +9,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -28,6 +29,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -112,17 +114,10 @@ internal object ShellText {
     val tab: TextStyle = base.row.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
     val badge: TextStyle = base.numeric.copy(fontSize = 10.5.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold)
     val barTitle: TextStyle = base.row.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium)
-    val welcome: TextStyle = base.row.copy(
-        fontSize = 24.sp,
-        lineHeight = 30.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.3).sp,
-    )
     val body: TextStyle = base.body.copy(lineHeight = 22.sp)
-    val starter: TextStyle = base.row.copy(lineHeight = 21.sp)
 }
 
-/** `.list` / `.b-grp`: the 16dp card Home rows and starters sit in. */
+/** `.list` / `.b-grp`: a 16dp card of rows. */
 val ShellCardShape: Shape = RoundedCornerShape(16.dp)
 
 /**
@@ -206,5 +201,18 @@ fun ShellSectionLabel(text: String, modifier: Modifier = Modifier, trailing: Str
         if (trailing != null) {
             Text(text = trailing, style = ShellText.chipCount, color = colors.mutedForeground)
         }
+    }
+}
+
+/** A muted line in the middle of the free space: an empty filter, an empty search. */
+@Composable
+internal fun CenteredNote(text: String, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize().padding(horizontal = 32.dp), contentAlignment = Alignment.Center) {
+        Text(
+            text = text,
+            style = TroupeTheme.typography.body,
+            color = TroupeTheme.colors.mutedForeground,
+            textAlign = TextAlign.Center,
+        )
     }
 }

@@ -6,7 +6,9 @@ import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.host.SavedHost
+import dev.usetroupe.android.core.model.ChatTurnEnd
 import dev.usetroupe.android.core.model.PersistedSessionStatus
+import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.net.connect.ConnectRouteKind
 import dev.usetroupe.android.feature.hosts.HostRowUi
 import dev.usetroupe.android.feature.hosts.HostStatusWord
@@ -56,14 +58,17 @@ object ShellMapping {
 
     /**
      * A row's one status (`chat_activity`, `watch.rs` `ChatActivityRecord`): needs you beats busy,
-     * and a chat the host closed with an error is failed. Unread is a separate dot.
+     * and a chat the host closed with an error, or whose last turn is one of [failures], is failed.
+     * Unread is a separate dot.
      */
-    fun status(chat: ChatSummary): RowStatus = when (chat.activity) {
+    fun status(chat: ChatSummary, failures: Map<SessionId, ChatTurnEnd?> = emptyMap()): RowStatus = when (chat.activity) {
         ChatActivity.NeedsYou -> RowStatus.NeedsYou
         ChatActivity.Running -> RowStatus.Working
         ChatActivity.Failed -> RowStatus.Failed
-        ChatActivity.Idle, ChatActivity.Unread ->
-            if (chat.status == PersistedSessionStatus.Error) RowStatus.Failed else RowStatus.Idle
+        ChatActivity.Idle, ChatActivity.Unread -> {
+            val turnFailed = chat.id in failures && failures[chat.id] == chat.turnEnd
+            if (turnFailed || chat.status == PersistedSessionStatus.Error) RowStatus.Failed else RowStatus.Idle
+        }
     }
 
     /**
@@ -80,6 +85,7 @@ object ShellMapping {
         entries: List<ComposerAgentEntry>,
         onScreenChatId: String?,
         canWrite: Boolean,
+        failures: Map<SessionId, ChatTurnEnd?> = emptyMap(),
     ): List<HomeChat> {
         val names = projects.projects.associate { it.id to it.name }
         val agents = entries.associateBy { it.configId }
@@ -92,11 +98,13 @@ object ShellMapping {
                 projectName = chat.projectId?.let(names::get),
                 quick = chat.quick,
                 legacy = chat.legacy,
-                status = status(chat),
+                status = status(chat, failures),
                 unread = chat.unread,
                 updatedAt = chat.updatedAt.takeIf { it > 0L } ?: chat.createdAt,
                 agentName = agent?.name,
                 agentLogo = agent?.let(ChatMapping::logo),
+                branch = chat.worktreeBranch,
+                pinned = chat.pinned,
                 open = chat.id.value == onScreenChatId,
                 archived = chat.archived,
                 canRename = canWrite && !chat.legacy,
@@ -111,9 +119,8 @@ object ShellMapping {
      */
     fun canWrite(link: LinkState?): Boolean = (link as? LinkState.Connected)?.write != false
 
-    /** Chats on the host that need the user, other than the one on screen: the amber count on Chats. */
-    fun attention(all: List<ChatSummary>, onScreenChatId: String?): Int =
-        all.count { it.needsYou && !it.archived && it.id.value != onScreenChatId }
+    /** Chats that wait for the user, other than the one on screen: the amber count on Chats. */
+    fun attention(chats: List<HomeChat>): Int = chats.count { it.waits && !it.archived && !it.open }
 
     fun title(onScreen: ChatSummary?): String = when {
         onScreen == null -> ShellTitles.NO_TAB

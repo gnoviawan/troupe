@@ -122,7 +122,8 @@ interface HostWorkspace {
     /** Re-reads what has no watch: the chat index, live agents and the agent catalog. */
     suspend fun refresh()
 
-    suspend fun openTranscript(chatId: SessionId): StateFlow<TranscriptModel>
+    /** With [hostAway] a chat this phone kept shows at once, and catches up when the computer is back. */
+    suspend fun openTranscript(chatId: SessionId, hostAway: Boolean = false): StateFlow<TranscriptModel>
 
     /** [keep] leaves the messages in memory, so the next [openTranscript] shows them at once. */
     fun closeTranscript(chatId: SessionId, keep: Boolean = true)
@@ -285,8 +286,8 @@ class DomainWorkspace(
         domain.picker.refresh()
     }
 
-    override suspend fun openTranscript(chatId: SessionId): StateFlow<TranscriptModel> =
-        domain.transcript.open(chatId, domain.agents.agentFor(chatId)?.id)
+    override suspend fun openTranscript(chatId: SessionId, hostAway: Boolean): StateFlow<TranscriptModel> =
+        domain.transcript.open(chatId, domain.agents.agentFor(chatId)?.id, hostAway)
 
     override fun closeTranscript(chatId: SessionId, keep: Boolean) = domain.transcript.close(chatId, keep)
 

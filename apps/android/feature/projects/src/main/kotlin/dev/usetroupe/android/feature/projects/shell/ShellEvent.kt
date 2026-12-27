@@ -8,7 +8,7 @@ package dev.usetroupe.android.feature.projects.shell
  * navigation, not to these events.
  */
 sealed interface ShellEvent {
-    /** A chip, or a row of the projects sheet. A project also becomes the active project. */
+    /** A row of the projects sheet. A project also becomes the active project. */
     data class SetFilter(val filter: ChatFilter) : ShellEvent
 
     /** The header of [tab]: what the app shows, which project and which computer. */
@@ -82,6 +82,9 @@ sealed interface ShellEvent {
     /** A first-day starter: New chat with [text] filled in, nothing sent. */
     data class StartFromStarter(val text: String) : ShellEvent
 
+    /** Reach the computer now, not at the app's next own try. */
+    data object TryAgain : ShellEvent
+
     /** The toast's close button, or its timer. */
     data object DismissToast : ShellEvent
 }
@@ -145,6 +148,7 @@ object ShellReducer {
             ShellEvent.CopyChatReference, ShellEvent.ReloadChat, ShellEvent.OpenTerminalHere, ShellEvent.OpenFiles -> state.copy(sheet = null)
             ShellEvent.CloseChat -> state.copy(sheet = null, announcement = "Chat closed")
             is ShellEvent.StartFromStarter -> state.copy(sheet = null)
+            ShellEvent.TryAgain -> state
             ShellEvent.DismissToast -> state.copy(toast = null)
         }
     }

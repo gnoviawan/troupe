@@ -101,32 +101,21 @@ object ShellSamples {
         ),
     )
 
-    private fun shell(chats: List<HomeChat>, filter: ChatFilter = ChatFilter.All): ShellUiState {
-        val target = ComposerTarget(projectId = troupeWeb.id, projectName = troupeWeb.name)
-        return ShellUiState(
-            attentionCount = chats.count { it.status == RowStatus.NeedsYou },
-            project = troupeWeb,
-            branch = "main",
-            host = studio,
-            projects = projects,
-            hosts = hosts,
-            chats = chats,
-            loaded = true,
-            filter = filter,
-            home = HomeModel.build(chats, projects, filter, loaded = true, nowMs = now, zone = zone, locale = locale),
-            composerTarget = target,
-            nowMs = now,
-        )
-    }
+    private fun shell(chats: List<HomeChat>): ShellUiState = ShellUiState(
+        attentionCount = chats.count { it.waits },
+        project = troupeWeb,
+        branch = "main",
+        host = studio,
+        projects = projects,
+        hosts = hosts,
+        chats = chats,
+        loaded = true,
+        composerTarget = ComposerTarget(projectId = troupeWeb.id, projectName = troupeWeb.name),
+        nowMs = now,
+    )
 
-    /** `home.png`: Needs you, Working and Today across both projects and the quick chat. */
+    /** Needs you, Working and Today across both projects and the quick chat. */
     fun home(): ShellUiState = shell(chats)
-
-    /** api-server picked with no chat left in it: the empty filter line. */
-    fun emptyFilter(): ShellUiState = shell(chats.filter { it.projectId != apiServer.id }, ChatFilter.Project(apiServer.id))
-
-    /** `b-first-day.png`: no chat on Studio yet. */
-    fun firstDay(): ShellUiState = shell(emptyList())
 
     /** `b-projects.png`: the projects sheet over Home. */
     fun projectsSheet(): ShellUiState = ShellReducer.reduce(home(), ShellEvent.OpenScope())

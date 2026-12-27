@@ -38,10 +38,8 @@ import dev.usetroupe.android.feature.hosts.OfflineHostEvent
 import dev.usetroupe.android.feature.hosts.HostPickerEvent
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
-import dev.usetroupe.android.feature.projects.shell.HomeSectionKind
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.projects.shell.ShellSheet
-import dev.usetroupe.android.feature.projects.shell.ShellTitles
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.nav.LastPlace
 import dev.usetroupe.android.session.LinkState
@@ -252,61 +250,29 @@ class ViewModelsTest {
     // ---- shell -----------------------------------------------------------------------------
 
     @Test
-    fun homeListsEveryProjectsChatsWithNeedsYouFirstThenWorkingThenRecent() = runTest(main.dispatcher) {
-        val chats = listOf(
-            Fixtures.chat("c1", "Fix the flaky login test", busy = true),
-            Fixtures.chat("c2", "Add dark mode to settings", ageMs = 3_600_000).copy(needsYou = true),
-            Fixtures.chat("c3", "Billing webhook retries", project = "p-api", ageMs = 7_200_000),
-            Fixtures.chat("c4", "Quick question about regex", project = null, ageMs = 600_000),
-            Fixtures.chat("c5", "Older approval", ageMs = 9_000_000).copy(needsYou = true),
-        )
-        val vm = shell(FakeWorkspace(chats = chats))
-        val home = vm.state.value.home
-        assertEquals(
-            listOf(HomeSectionKind.NeedsYou, HomeSectionKind.Working, HomeSectionKind.Today),
-            home.sections.map { it.kind },
-        )
-        assertEquals("newest waiting first", listOf("c2", "c5"), home.sections[0].rows.map { it.id })
-        assertEquals(listOf("c1"), home.sections[1].rows.map { it.id })
-        assertEquals("recent, newest first", listOf("c4", "c3"), home.sections[2].rows.map { it.id })
-        assertEquals(listOf("Billing webhook retries", "billing-api"), home.sections[2].rows[1].let { listOf(it.title) + it.meta })
-        assertEquals(ShellTitles.QUICK_CHAT, home.sections[2].rows[0].meta.single())
-        assertEquals("the amber count covers every project", 2, vm.state.value.attentionCount)
-        assertEquals("Studio", vm.state.value.host?.name)
-        assertFalse(home.firstDay)
-    }
-
-    @Test
-    fun aProjectChipFiltersHomeAndPicksTheProjectWithoutTouchingTheConnection() = runTest(main.dispatcher) {
+    fun pickingAProjectSetsWhereANewChatGoesWithoutTouchingTheConnection() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
         val hosts = FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio")))
         val places = InMemoryLastPlaceStore()
         val vm = ShellViewModel(FakeSessions(ws), hosts, places, clock = { Fixtures.NOW })
         backgroundScope.launch { vm.state.collect {} }
         runCurrent()
-        assertEquals(
-            listOf("All", "troupe-web, 2 chats", "billing-api, 1 chat", "Quick"),
-            vm.state.value.home.chips.map { it.a11yLabel },
-        )
         send(vm, ShellEvent.SetFilter(ChatFilter.Project("p-api")))
         assertEquals(listOf(ProjectId("p-api")), ws.selected)
-        assertEquals(listOf("c3"), vm.state.value.home.sections.flatMap { it.rows }.map { it.id })
-        assertTrue("a picked project needs no place label", vm.state.value.home.sections.flatMap { it.rows }.all { it.meta.isEmpty() })
+        assertEquals(ChatFilter.Project("p-api"), vm.state.value.filter)
         assertEquals("billing-api", vm.state.value.composerTarget.projectName)
         assertTrue(hosts.opened.isEmpty())
         assertEquals("p-api", places.load().projectId)
 
         send(vm, ShellEvent.SetFilter(ChatFilter.Quick))
-        assertEquals(listOf("c4"), vm.state.value.home.sections.flatMap { it.rows }.map { it.id })
         assertNull("Quick starts a quick chat", vm.state.value.composerTarget.projectId)
 
         send(vm, ShellEvent.SetFilter(ChatFilter.All))
-        assertEquals(4, vm.state.value.home.sections.sumOf { it.rows.size })
         assertEquals("All starts in the active project", "billing-api", vm.state.value.composerTarget.projectName)
     }
 
     @Test
-    fun anArchivedChatLeavesHomeAndEveryCount() = runTest(main.dispatcher) {
+    fun anArchivedChatLeavesEveryCount() = runTest(main.dispatcher) {
         val ws = FakeWorkspace(chats = Fixtures.chats.map { if (it.id.value == "c2") it.copy(needsYou = true) else it })
         val vm = shell(ws)
         assertEquals(1, vm.state.value.attentionCount)
@@ -314,23 +280,10 @@ class ViewModelsTest {
         ws.setArchived(SessionId("c2"), true)
         runCurrent()
 
-        assertEquals(listOf("c1", "c4", "c3"), vm.state.value.home.sections.flatMap { it.rows }.map { it.id })
         assertEquals(0, vm.state.value.attentionCount)
         val project = vm.state.value.projects.first { it.id == "p-web" }
         assertEquals(1, project.chatCount)
         assertEquals(0, project.needsYouCount)
-    }
-
-    @Test
-    fun anEmptyComputerIsTheFirstDayOnlyOnceTheChatIndexArrived() = runTest(main.dispatcher) {
-        val ws = FakeWorkspace(chats = emptyList())
-        ws.chatsLoaded.value = false
-        val vm = shell(ws)
-        assertFalse(vm.state.value.home.firstDay)
-        ws.chatsLoaded.value = true
-        runCurrent()
-        assertTrue(vm.state.value.home.firstDay)
-        assertTrue(vm.state.value.home.chips.isEmpty())
     }
 
     @Test
@@ -1223,6 +1176,24 @@ class ViewModelsTest {
         val start = vm.starts.value.values.single()
         assertEquals("the screen changes at the tap", listOf<LauncherNav>(LauncherNav.Starting(start.id)), navs)
         assertEquals("c-new", start.startedAs?.value)
+    }
+
+    @Test
+    fun aMessageSentWhileTheComputerIsAwayGoesOutWhenItIsBack() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val sessions = FakeSessions(ws, LinkState.Offline)
+        val vm = LauncherViewModel(sessions)
+        backgroundScope.launch { vm.state.collect {} }
+        vm.open("p-web")
+        runCurrent()
+        vm.onEvent(LauncherEvent.DraftChanged(ComposerDraft("Write the release notes")))
+        vm.onEvent(LauncherEvent.Launch)
+        runCurrent()
+        assertTrue(ws.newChats.isEmpty())
+
+        sessions.setLink(LinkState.Connected(write = true))
+        runCurrent()
+        assertEquals("Write the release notes", ws.newChats.single().second)
     }
 
     @Test

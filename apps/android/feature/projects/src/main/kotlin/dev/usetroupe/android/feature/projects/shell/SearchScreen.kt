@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.SectionLabel
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
@@ -86,10 +87,14 @@ fun SearchScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 16.dp),
             ) {
-                items(results.groups, key = { it.rows.first().id }) { group ->
-                    Column(Modifier.fillMaxWidth()) {
-                        ShellSectionLabel(text = group.label, trailing = group.rows.size.toString())
-                        ChatRowCard(rows = group.rows, onEvent = onEvent)
+                results.groups.forEach { group ->
+                    item(key = "group " + group.label) { SectionLabel(group.label, count = group.rows.size) }
+                    items(group.rows, key = { it.id }) { row ->
+                        ChatRow(
+                            row,
+                            onClick = { onEvent(ShellEvent.SelectChat(row.id)) },
+                            onLongClick = { onEvent(ShellEvent.OpenChatActions(row.id)) },
+                        )
                     }
                 }
             }

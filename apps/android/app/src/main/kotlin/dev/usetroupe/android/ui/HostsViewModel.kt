@@ -254,9 +254,16 @@ class HostsViewModel(
     private fun pairedFallbackName(): String =
         hosts.hosts.value.orEmpty().firstOrNull { !it.archived }?.name ?: ConnectText.YOUR_COMPUTER
 
+    /** The chats of [hostId] that are out of its lists, as far as this phone knows. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun archivedOn(hostId: String): Flow<Set<String>> = sessions.workspace.flatMapLatest { ws ->
+        if (ws == null || ws.hostId != hostId) flowOf(emptySet()) else ws.chats.map { all -> all.filter { it.archived }.mapTo(HashSet()) { it.id.value } }
+    }
+
     /** Fills the offline screen with the host's cached chats; read only while it shows. */
     private fun withCachedChats(host: SavedHost, cover: HostCover.Offline): Flow<HostCover> = combine(
-        offlineChats.chats(host.hostId).map<List<OfflineChat>, List<OfflineChat>?> { it }.onStart { emit(null) },
+        combine(offlineChats.chats(host.hostId), archivedOn(host.hostId)) { cached, archived -> cached.filterNot { it.id in archived } }
+            .map<List<OfflineChat>, List<OfflineChat>?> { it }.onStart { emit(null) },
         offlineLocal,
     ) { cached, local ->
         val now = clock()

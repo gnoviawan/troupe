@@ -55,6 +55,8 @@ import dev.usetroupe.android.feature.projects.shell.ChatTopBar
 import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.HostCover
 import dev.usetroupe.android.ui.SubagentRows
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /** A chat full screen: its top bar (back, title, `logo · project · branch · status`, ⋮) over the chat. */
 @Composable
@@ -68,22 +70,25 @@ internal fun ChatScreenPane(app: NavScope) {
         Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background).statusBarsPadding()) {
             ChatTopBar(state = shell, onBack = app.nav::pop, onEvent = app.onShell, status = status, branch = branch)
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                val offline = cover.chatOffline()
-                if (offline != null) {
-                    OfflineChatPane(app.vms.chat, offline.hostName) { app.vms.hosts.onOffline(OfflineHostEvent.Retry) }
+                val chat = app.vms.chat
+                val hasMessages by remember(chat) { chat.transcript.map { it.rows.isNotEmpty() }.distinctUntilChanged() }
+                    .collectAsStateWithLifecycle(chat.transcript.value.rows.isNotEmpty())
+                val offline = cover.unreachable()
+                if (offline != null && !hasMessages) {
+                    OfflineChatPane(chat, offline.hostName) { app.vms.hosts.onOffline(OfflineHostEvent.Retry) }
                 } else {
-                    ChatPane(app.vms.chat)
+                    ChatPane(chat, offline = offline != null)
                 }
             }
         }
     }
 }
 
-/** An unreachable computer the open chat explains itself (v2 `I6`); pairing and refusals keep the cover. */
-internal fun HostCover.chatOffline(): OfflineHostUiState? =
+/** A computer that is only offline: the pages stay, with what this phone kept. Pairing and refusals keep the cover. */
+internal fun HostCover.unreachable(): OfflineHostUiState? =
     (this as? HostCover.Offline)?.state?.takeIf { it.why is OfflineWhy.Offline || it.why is OfflineWhy.CantReach }
 
-/** The chat's computer is offline (v2 `I6`): the empty state with Try again over a composer that cannot send. */
+/** A chat this phone kept nothing of, while its computer is offline (v2 `I6`): the empty state with Try again over a composer that cannot send. */
 @Composable
 private fun OfflineChatPane(chat: ChatViewModel, hostName: String, onRetry: () -> Unit) {
     val composer by chat.composer.collectAsStateWithLifecycle()
@@ -114,7 +119,7 @@ private val SubagentChatRow: SubagentRowContent = { row, onOpen, onLongPress ->
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ChatPane(chat: ChatViewModel) {
+private fun ChatPane(chat: ChatViewModel, offline: Boolean) {
     val drop by chat.drop.collectAsStateWithLifecycle()
     val transcript by chat.transcript.collectAsStateWithLifecycle()
     val composer by chat.composer.collectAsStateWithLifecycle()
@@ -138,7 +143,10 @@ private fun ChatPane(chat: ChatViewModel) {
                     onEvent = chat::onTranscript,
                     modifier = Modifier.consumeWindowInsets(WindowInsets.ime),
                     agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
-                    composer = { ChatComposer(composer, chat::onComposer, dock = strip) },
+                    composer = {
+                        val field = if (offline) composer.copy(enabled = false, disabledPlaceholder = OFFLINE_PLACEHOLDER) else composer
+                        ChatComposer(field, chat::onComposer, dock = strip)
+                    },
                 )
                 }
             }

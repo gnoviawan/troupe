@@ -33,6 +33,7 @@ import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
 import dev.usetroupe.android.feature.projects.shell.RowStatus
 import dev.usetroupe.android.feature.projects.shell.rowTime
 import dev.usetroupe.android.session.HostWorkspace
+import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.BufferOverflow
@@ -48,6 +49,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -295,6 +297,8 @@ class LauncherViewModel(
         _starts.update { it + (start.id to start) }
         _nav.tryEmit(LauncherNav.Starting(start.id))
         viewModelScope.launch {
+            // Home takes a message while the computer is away; it goes out when the computer is back.
+            sessions.links.first { it[ws.hostId] is LinkState.Connected }
             when (val result = ws.newChat(project, entry, prompt.text, modelId, prompt.blocks, effort, start.send.turnId)) {
                 is NewChatResult.Started -> {
                     // The new chat runs on the picks, so the pill can follow it from here.

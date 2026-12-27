@@ -48,6 +48,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 
@@ -72,6 +74,7 @@ class AppContainer(context: Context) : AppGraph {
     val connectSessions = ConnectSessionStore.create(app)
     private val chatCache = ChatCache(db)
     override val offlineChats = CachedOfflineChats(chatCache)
+    private val snapshots = HostSnapshotFiles.create(app)
     override val appState = AppStateStore.create(app)
 
     /** One small DataStore read at start: the socket needs the install id before any connect. */
@@ -132,6 +135,7 @@ class AppContainer(context: Context) : AppGraph {
     override val sessions = AppSessions(
         manager = manager,
         cacheFor = { hostId -> ChatCacheTranscriptCache(chatCache, hostId) },
+        snapshots = snapshots,
         scope = appScope,
     )
 
@@ -146,6 +150,10 @@ class AppContainer(context: Context) : AppGraph {
         http = http,
         scope = appScope,
     )
+
+    init {
+        appScope.launch { hosts.hosts.filterNotNull().collect { saved -> snapshots.keepOnly(saved.map { it.hostId }) } }
+    }
 
     override val signIn = SignInCoordinator(gateway = gateway, sink = hosts, scope = appScope)
 

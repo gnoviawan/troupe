@@ -30,6 +30,7 @@ import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.ConnectionReport
 import dev.usetroupe.android.ui.FilesViewModel
 import dev.usetroupe.android.ui.GithubViewModel
+import dev.usetroupe.android.ui.HomeViewModel
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
@@ -73,6 +74,7 @@ class MainActivity : ComponentActivity() {
                 val vms = AppViewModels(
                     hosts = hostsVm,
                     shell = shellVm,
+                    home = viewModel { HomeViewModel(c.sessions, shellVm.state, shellVm.failures) },
                     chat = viewModel { ChatViewModel(c.sessions, c.appState, starts = launcherVm.starts) },
                     launcher = launcherVm,
                     settings = viewModel {

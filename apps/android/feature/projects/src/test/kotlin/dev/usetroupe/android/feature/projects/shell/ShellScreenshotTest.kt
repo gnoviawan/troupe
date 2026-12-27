@@ -1,15 +1,11 @@
 package dev.usetroupe.android.feature.projects.shell
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
 import org.junit.Rule
@@ -20,8 +16,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The shell's screens at 412x915 dp, named after the mockup frames they match (`home.png`,
- * `b-projects.png` and so on). Dark by default, light where the mockup has a light frame. Reduced
+ * The shell's sheets over Home and its search at 412x915 dp. [HomeScreenshotTest] has Home itself. Reduced
  * motion is on so the spinners hold still.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -40,34 +35,20 @@ class ShellScreenshotTest {
         composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
     }
 
-    private fun home(name: String, state: ShellUiState, dark: Boolean = true) = capture(name, dark) {
+    private fun home(name: String, state: ShellUiState) = capture(name) {
         Box(Modifier.fillMaxSize()) {
             HomeScreen(
-                state = state,
+                scope = state.scope(Tab.Chats),
+                home = HomeSamples.home(),
                 onEvent = {},
-                // The app fills this slot with the shared composer; `AppRoutesScreenshotTest` captures it.
-                composer = { modifier -> Box(modifier.fillMaxWidth().height(100.dp).background(TroupeTheme.colors.card)) },
+                onAnswer = { _, _, _ -> },
+                composer = { ComposerPlace("New task in troupe-web") },
                 accountInitials = "GN",
                 tabBar = { TroupeTabBar(current = Tab.Chats, attentionCount = state.attentionCount, onSelect = {}) },
             )
             ShellOverlays(state = state, onEvent = {})
         }
     }
-
-    @Test
-    fun homeDark() = home("home_dark", ShellSamples.home())
-
-    @Test
-    fun homeLight() = home("home_light", ShellSamples.home(), dark = false)
-
-    @Test
-    fun homeEmptyFilterDark() = home("home_empty_filter_dark", ShellSamples.emptyFilter())
-
-    @Test
-    fun firstDayDark() = home("first_day_dark", ShellSamples.firstDay())
-
-    @Test
-    fun firstDayLight() = home("first_day_light", ShellSamples.firstDay(), dark = false)
 
     @Test
     fun projectsSheetDark() = home("projects_sheet_dark", ShellSamples.projectsSheet())

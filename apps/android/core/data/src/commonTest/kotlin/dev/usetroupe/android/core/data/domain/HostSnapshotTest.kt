@@ -24,7 +24,7 @@ class HostSnapshotTest : PlatformTest() {
         }
     }
 
-    private val archived = SidebarLayout(mapOf("sess-b9ac9edb" to ChatPlace(archived = true)))
+    private val archived = SidebarLayout(mapOf("sess-b9ac9edb" to ChatPlace(archivedAt = 1_795_449_270_000)))
     private val snapshot = HostSnapshot(Fixtures.sessions(Fixtures.LIST_SESSIONS), Fixtures.projects(Fixtures.PROJECTS_STATE), archived)
 
     @Test

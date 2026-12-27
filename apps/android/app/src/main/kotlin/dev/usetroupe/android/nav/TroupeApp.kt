@@ -100,8 +100,7 @@ fun TroupeApp(
             entryProvider = { route -> routeEntry(route) { Page(app, route) } },
         )
         if (gate == Gate.Shell) {
-            // An open chat shows its own offline state (v2 `I6`) under its header, so the cover skips it.
-            ShellCover(app, covering = top?.inWorkspace == true, chatOnTop = top is ChatsRoute.Chat || top is ChatsRoute.Starting)
+            ShellCover(app, covering = top?.inWorkspace == true)
             val shell by vms.shell.state.collectAsStateWithLifecycle()
             ShellOverlays(state = shell, onEvent = app.onShell)
         }
@@ -135,18 +134,19 @@ private fun TabPage(app: NavScope, tab: Tab) {
 }
 
 /**
- * A computer that cannot serve this phone (offline, pending approval, remote access off) covers
- * the shell's screens, but not the sheets and toasts above them.
+ * A computer that does not let this phone in (pending approval, remote access off, pair again) covers
+ * the shell's screens, but not the sheets and toasts above them. One that is only offline does not:
+ * the pages keep what they show and the header says it.
  */
 @Composable
-private fun ShellCover(app: NavScope, covering: Boolean, chatOnTop: Boolean) {
+private fun ShellCover(app: NavScope, covering: Boolean) {
     val cover by app.vms.hosts.cover.collectAsStateWithLifecycle()
     if (!covering) return
     when (val c = cover) {
         HostCover.None -> Unit
         is HostCover.Pending -> DevicePendingScreen(c.state, app.vms.hosts::onPending)
         is HostCover.PolicyOff -> RemotePolicyOffScreen(c.state, app.vms.hosts::onPolicyOff)
-        is HostCover.Offline -> if (!chatOnTop || c.chatOffline() == null) OfflineHostScreen(c.state, app.vms.hosts::onOffline)
+        is HostCover.Offline -> if (c.unreachable() == null) OfflineHostScreen(c.state, app.vms.hosts::onOffline)
     }
     // Switch computer on a cover: the picker over it, since the cover hides the shell's sheet.
     val coverPicker by app.vms.hosts.coverPicker.collectAsStateWithLifecycle()
