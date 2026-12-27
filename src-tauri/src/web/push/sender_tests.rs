@@ -1,4 +1,5 @@
-use super::sender::*;
+use super::{sender::*, vapid::VapidKey};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
 #[test]
 fn endpoints() {
     for value in ["http://example.com", "https://example.com:8443", "https://127.0.0.1", "https://10.0.0.5", "https://192.168.1.2", "https://[::1]", "https://[fd00::1]"] {
@@ -29,5 +30,21 @@ fn special_purpose_literals() {
     }
     for endpoint in ["https://8.8.8.8", "https://[2606:4700::1111]"] {
         assert!(validate_endpoint(endpoint).is_ok(), "{endpoint}");
+    }
+}
+
+#[test]
+fn a_push_asks_to_be_delivered_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let vapid = VapidKey::load_or_create(dir.path(), "mailto:admin@example.com").unwrap();
+    let url = validate_endpoint("https://example.com/push").unwrap();
+    // The receiver of RFC 8291, appendix A.
+    let public_key = B64.decode("BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4").unwrap();
+    let auth = B64.decode("BTBZMqHH6r4Tts7J_aSIgg").unwrap();
+
+    let request = build_request(&reqwest::Client::new(), &url, &public_key, &auth, b"{}", &vapid, 900).unwrap();
+
+    for (name, value) in [("TTL", "300"), ("Urgency", "high"), ("Content-Encoding", "aes128gcm"), ("Content-Type", "application/octet-stream")] {
+        assert_eq!(request.headers().get(name).and_then(|v| v.to_str().ok()), Some(value), "{name}");
     }
 }
