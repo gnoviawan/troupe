@@ -2446,9 +2446,12 @@ impl AcpManager {
                 engine.chat_closed(&closed_session).await;
             }
         }
+        // An agent that does not answer the close loses the session all the same.
+        let chat = SessionId(closed_session.clone());
+        if closed.is_ok() || self.owns_session(agent_id, chat.clone()).await == Ok(false) {
+            self.reopen_gates.closed_on(agent_id, &chat);
+        }
         closed?;
-        self.reopen_gates
-            .closed_on(agent_id, &SessionId(closed_session.clone()));
         self.release_session_tickets(&closed_session, moved.then_some(agent_id));
         Ok(())
     }

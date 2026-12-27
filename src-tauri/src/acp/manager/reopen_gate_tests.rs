@@ -4,6 +4,8 @@ use std::time::Duration;
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::AcpManager;
 
+use super::super::{AcpCommand, AgentEntry};
+
 fn agent(id: &str) -> AgentId {
     AgentId(id.to_string())
 }
@@ -159,14 +161,52 @@ async fn an_agent_takes_a_chat_once_a_reopen_in_place_is_over() {
 
 #[tokio::test]
 async fn a_closed_chat_is_free_although_its_reopen_still_runs() {
-    let manager = AcpManager::new(vec![]);
-    let (old, new, s1) = (agent("old"), agent("new"), chat());
-    let _late = manager.begin_in_place(&old, &s1).unwrap();
-    manager.reopen_gates.closed_on(&new, &s1);
-    assert!(manager.is_reopening(&s1), "another agent closed its copy");
-    manager.reopen_gates.closed_on(&old, &s1);
-    let takes = tokio::time::timeout(SETTLE, manager.begin_taking(&new, &s1));
-    assert!(takes.await.is_ok(), "nothing to wait for");
+    // Whether the agent confirms the close, and whether the host still has the
+    // session there afterwards. An agent that does not answer loses it.
+    for (confirms, has) in [(true, false), (false, false), (false, true)] {
+        let manager = AcpManager::new(vec![]);
+        let (old, new, s1) = (agent("old"), agent("new"), chat());
+        install_closing_agent(&manager, &old, confirms, has);
+        install_closing_agent(&manager, &new, true, false);
+        let _late = manager.begin_in_place(&old, &s1).unwrap();
+        manager.close_session(&new, s1.clone()).await.unwrap();
+        assert!(manager.is_reopening(&s1), "another agent closed its copy");
+        let closed = manager.close_session(&old, s1.clone()).await;
+        assert_eq!(closed.is_ok(), confirms);
+        let takes = tokio::time::timeout(SETTLE, manager.begin_taking(&new, &s1));
+        assert_eq!(takes.await.is_err(), has, "it waits for {confirms} {has}");
+    }
+}
+
+fn install_closing_agent(manager: &AcpManager, id: &AgentId, confirms: bool, has: bool) {
+    let (command_tx, mut commands) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Some(command) = commands.recv().await {
+            match command {
+                AcpCommand::CloseSession { reply, .. } => {
+                    let answer = if confirms { Ok(()) } else { Err("no".to_string()) };
+                    let _ = reply.send(answer);
+                }
+                AcpCommand::OwnsSession { reply, .. } => {
+                    let _ = reply.send(Ok(has));
+                }
+                _ => {}
+            }
+        }
+    });
+    let mut capabilities = agent_client_protocol::schema::v1::AgentCapabilities::default();
+    capabilities.session_capabilities.close = Some(Default::default());
+    let entry = AgentEntry {
+        command_tx,
+        capabilities,
+        stable_namespace: None,
+        name: "test-agent".to_string(),
+        config_id: None,
+        join_handle: None,
+        exit: Default::default(),
+        stamp: Default::default(),
+    };
+    manager.agents.lock().insert(id.clone(), entry);
 }
 
 #[tokio::test]

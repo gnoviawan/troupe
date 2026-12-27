@@ -5,6 +5,7 @@ use agent_client_protocol::schema::ProtocolVersion;
 use super::super::command_loop::initialize_message;
 use super::*;
 use crate::acp::client::client_capabilities;
+use crate::acp::session_persistence::{PersistedEventRecord, SESSION_SCHEMA_VERSION};
 
 /// What the CI job "Claude asks first" gives the real adapter.
 const PINNED: &str = include_str!("ask_rules_options.json");
@@ -144,4 +145,46 @@ fn a_session_that_is_closing_did_not_refuse_the_rules() {
     assert_eq!(why("ACP_CHAT_MOVING: session s"), NoAskRules::Reopening);
     let failed = "the agent did not answer";
     assert_eq!(why(failed), NoAskRules::NotReopened(failed.to_string()));
+}
+
+/// The turn may be stopped before the agent answers the reopen, and then this
+/// is all that brings the pick back.
+#[tokio::test]
+async fn what_a_reopen_brings_back_is_the_latest_pick_not_the_record() {
+    let root = tempfile::tempdir().unwrap();
+    let store = SessionPersistence::open(root.path().join("sessions"));
+    let store = store.await.unwrap();
+    let registration = SessionRegistration {
+        session_id: "chat".to_string(),
+        cwd: root.path().to_path_buf(),
+        ..Default::default()
+    };
+    store.register_session(registration).await.unwrap();
+    let option = |id: &str, value: &str| {
+        let offered = json!([{"value": value, "name": value}]);
+        json!({"id": id, "name": id, "type": "select", "currentValue": value, "options": offered})
+    };
+    let options = json!([option("effort", "low"), option("fast", "off")]);
+    let record = PersistedEventRecord {
+        schema_version: SESSION_SCHEMA_VERSION,
+        session_id: "chat".to_string(),
+        seq: 1,
+        type_: "config_options_update".to_string(),
+        recorded_at: 1,
+        payload: json!({"agentId": "a", "sessionId": "chat", "configOptions": options}),
+    };
+    store.enqueue_event(record).unwrap();
+    store.flush_session("chat").await.unwrap();
+
+    let acp = AcpManager::with_persistence(vec![], store);
+    let (agent, chat) = (AgentId("a".to_string()), SessionId("chat".to_string()));
+    let mark = acp.begin_in_place(&agent, &chat).unwrap();
+    assert!(acp
+        .reopen_gates
+        .note_pick(&agent, &chat, "effort", &json!("high")));
+    acp.note_lost(&chat, &mark.picks).await.unwrap();
+    let kept = acp.controls_of(&chat).await.unwrap().unwrap();
+    let kept = kept.config_options.unwrap();
+    let values = [&kept[0]["currentValue"], &kept[1]["currentValue"]];
+    assert_eq!(values, [&json!("high"), &json!("off")]);
 }

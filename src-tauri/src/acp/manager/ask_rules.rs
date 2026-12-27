@@ -291,9 +291,7 @@ impl AcpManager {
             let mark = self.begin_in_place(agent, chat)?;
             let picks = mark.picks.clone();
             let kept = self.lost_in_reopen.lock().get(chat).cloned();
-            self.note_lost(chat).await?;
-            // It may have read the options before the latest pick.
-            self.change_lost(chat, |lost| lost.replace_picked(&picks));
+            self.note_lost(chat, &picks).await?;
             let started = std::time::Instant::now();
             match self.reopen_with(agent, chat, wanted, mark).await {
                 Ok(outcome) => {
@@ -396,8 +394,9 @@ impl AcpManager {
         Ok(controls)
     }
 
-    /// Keep the mode and options `chat` has now.
-    async fn note_lost(&self, chat: &SessionId) -> Result<(), String> {
+    /// Keep the mode and options `chat` has now. The record may be older than the
+    /// latest of the `picks`.
+    async fn note_lost(&self, chat: &SessionId, picks: &Picks) -> Result<(), String> {
         let Some(controls) = self.controls_of(chat).await? else {
             return Ok(());
         };
@@ -419,6 +418,7 @@ impl AcpManager {
         let mut all = self.lost_in_reopen.lock();
         let lost = all.entry(chat.clone()).or_default();
         lost.options = options;
+        lost.replace_picked(picks);
         lost.mode = lost.mode.take().or(mode);
         Ok(())
     }

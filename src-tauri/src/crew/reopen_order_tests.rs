@@ -36,6 +36,8 @@ async fn a_chat_that_another_agent_takes_is_not_reopened_where_it_was() {
     let Some(crew) = Crew::start().await else {
         return;
     };
+    // Else the host takes any work for that of a group, and it all asks.
+    let _rooms = crew.install_rooms();
     let chat = crew.hire("order-taken", &[], just_does_it).await;
     let old = crew.agent(&chat).await;
     let log = crew.log.to_string_lossy().to_string();
@@ -67,6 +69,7 @@ async fn an_agent_takes_a_chat_after_the_reopen_where_it_was() {
     let Some(crew) = Crew::start().await else {
         return;
     };
+    let _rooms = crew.install_rooms();
     let env = [("MOCK_RESUME_DELAY", "1")];
     let chat = crew.hire("order-waits", &env, just_does_it).await;
     let old = crew.agent(&chat).await;
