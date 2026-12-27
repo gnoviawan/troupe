@@ -1,4 +1,7 @@
+use tracing_subscriber::EnvFilter;
+
 use super::*;
+use crate::automation::mcp::without_transport_logs;
 
 fn lookup_from(map: &HashMap<String, String>) -> impl Fn(&str) -> Option<String> + '_ {
     move |name: &str| map.get(name).cloned()

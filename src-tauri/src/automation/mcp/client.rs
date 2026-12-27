@@ -12,6 +12,7 @@ use futures::future::{BoxFuture, FutureExt};
 use rmcp::model::{CallToolRequestParams, CallToolResponse, Tool};
 use rmcp::service::{RoleClient, RunningService, Service, ServiceError};
 use serde_json::{Map, Value};
+use tracing_subscriber::EnvFilter;
 
 use super::{CallOutcome, McpClient, McpFailure, McpServerConfig, ToolResponse, ToolSchema};
 use crate::acp::mcp_probe::{connect, ConnectError, McpConnection};
@@ -174,6 +175,18 @@ impl Redactor {
             },
             other => other,
         }
+    }
+}
+
+/// `filter` without rmcp's own transport logs. When a connection fails they
+/// print the server's URL, which can carry a key, and the body it answered,
+/// which can echo a token. The probe and the callers of this client log each
+/// outcome without them.
+#[must_use]
+pub fn without_transport_logs(filter: EnvFilter) -> EnvFilter {
+    match "rmcp::transport=off".parse() {
+        Ok(directive) => filter.add_directive(directive),
+        Err(_) => filter,
     }
 }
 

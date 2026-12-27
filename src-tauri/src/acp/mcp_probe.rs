@@ -54,7 +54,6 @@ use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig
 use rmcp::transport::StreamableHttpClientTransport;
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
-use tracing_subscriber::EnvFilter;
 
 use crate::automation::mcp::Redactor;
 
@@ -285,17 +284,6 @@ fn expand_env_with(value: &str, lookup: impl Fn(&str) -> Option<String>) -> Stri
         }
     }
     out
-}
-
-/// `filter` without rmcp's own transport logs. When a connection fails they
-/// print the server's URL, which can carry a key, and the body it answered,
-/// which can echo a token. The callers here log each outcome without them.
-#[must_use]
-pub fn without_transport_logs(filter: EnvFilter) -> EnvFilter {
-    match "rmcp::transport=off".parse() {
-        Ok(directive) => filter.add_directive(directive),
-        Err(_) => filter,
-    }
 }
 
 type SharedProbe = Shared<BoxFuture<'static, ProbeResult>>;

@@ -19,7 +19,7 @@ use serde_json::{Map, Value};
 
 pub use arguments::{is_literal, literal_argument, Literal};
 pub(crate) use client::Redactor;
-pub use client::RmcpClient;
+pub use client::{without_transport_logs, RmcpClient};
 pub use registry::{
     agent_servers, attach_aliases, find_server, parse_registry, store_servers, McpServerEntry,
     ProjectMcpServers,
