@@ -26,9 +26,13 @@ import dev.usetroupe.android.core.model.WsMethod
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.async
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -223,6 +227,9 @@ class ChatActions(
 
     /** The reopen that runs for a chat; a second caller gets the first one's result. */
     private val openings = mutableMapOf<SessionId, Deferred<ReopenResult>>()
+
+    /** The agents on their way, by config: the question for an agent's models and a chat share one. */
+    private val spawns = ConcurrentMap<String, Deferred<Attempt<AgentId>>>()
 
     private data class PendingRename(val seq: Long, val confirmed: String, val confirmedSource: TitleSource?)
 
@@ -493,14 +500,33 @@ class ChatActions(
         return AskResult.Offered(controls)
     }
 
-    /** The live agent of [entry]'s stored config, else a new one. */
+    /** The live agent of [entry]'s stored config, else a new one; callers at the same time get the same one. */
     private suspend fun agentOf(entry: ComposerAgentEntry, projectId: ProjectId?): Attempt<AgentId> {
         val config = entry.config
             ?: return Attempt.Failed("agent_not_ready", "${entry.name} is not ready to start a chat.")
         if (!config.spawnable) return Attempt.Failed("invalid_agent_config", "${entry.name} has no launch command.")
         agents.agentForConfig(config.key)?.let { return Attempt.Ok(it.id) }
-        val spawned = spawn(config, projectId, sessionId = null)
-        return spawned.valueOrNull()?.let { Attempt.Ok(it.agentId) } ?: Attempt.Failed(spawned.failureCode(), spawned.failureMessage())
+        // Started outside the map: an eager start can end, and leave the map, before it is in it.
+        val spawned = spawns.computeIfAbsent(config.key) {
+            scope.async(start = CoroutineStart.LAZY) {
+                val reply = spawn(config, projectId, sessionId = null)
+                reply.valueOrNull()?.let { Attempt.Ok(it.agentId) } ?: Attempt.Failed(reply.failureCode(), reply.failureMessage())
+            }
+        }
+        if (spawned.start()) {
+            scope.launch {
+                // Until the agent is in the list, a caller finds it here.
+                if (spawned.await().valueOrNull() != null) agents.refresh()
+                spawns.remove(config.key)
+            }
+        }
+        return try {
+            spawned.await()
+        } catch (e: CancellationException) {
+            // The spawn ended with its computer; a caller that still waits gets its message back.
+            currentCoroutineContext().ensureActive()
+            Attempt.Failed(null, "The computer did not answer.")
+        }
     }
 
     /**

@@ -52,9 +52,9 @@ class PickerSectionsTest {
     @Test
     fun bypassAsksBeforeItIsApplied() {
         val mode = picker.options[1] as AgentOption.Choice
-        assertEquals(ModelPickerEvent.RequestBypass("mode", "bypassPermissions"), optionPick(mode, "bypassPermissions"))
-        assertEquals(ModelPickerEvent.SetOption("mode", "plan"), optionPick(mode, "plan"))
-        assertNull("the current value changes nothing", optionPick(mode, "default"))
+        assertEquals(ModelPickerEvent.RequestBypass("mode", "bypassPermissions"), optionPick(mode, "bypassPermissions", picker.agentId))
+        assertEquals(ModelPickerEvent.SetOption("mode", "plan"), optionPick(mode, "plan", picker.agentId))
+        assertNull("the current value changes nothing", optionPick(mode, "default", picker.agentId))
 
         var p = picker.reduce(ModelPickerEvent.Open).reduce(ModelPickerEvent.RequestBypass("mode", "bypassPermissions"))
         assertEquals(listOf<ModelSheetRoute>(ModelSheetRoute.ConfirmBypass("mode", "bypassPermissions")), p.path)
@@ -131,7 +131,31 @@ class PickerSectionsTest {
         assertFalse(pillShowsMode(null))
         assertTrue(pillShowsMode("plan"))
         assertTrue(pillShowsMode("bypassPermissions"))
-        assertTrue(isRiskyMode("bypassPermissions"))
+        assertTrue(isRiskyMode("acp-registry:claude-acp", "bypassPermissions"))
+    }
+
+    @Test
+    fun everyAgentsModeThatNeverAsksNeedsAYes() {
+        fun pick(agent: String, now: String, value: String) =
+            optionPick(AgentOption.Choice("mode", "Mode", now, listOf(now, value).map { OptionChoice(it, it) }, isMode = true), value, "acp-registry:$agent")
+        assertEquals(ModelPickerEvent.RequestBypass("mode", "bypass"), pick("devin", "accept-edits", "bypass"))
+        assertEquals(ModelPickerEvent.RequestBypass("mode", "auto"), pick("goose", "approve", "auto"))
+        assertEquals(ModelPickerEvent.RequestBypass("mode", "autopilot"), pick("github-copilot-cli", "ask", "autopilot"))
+        assertEquals("the same name in Claude reviews itself", ModelPickerEvent.SetOption("mode", "auto"), pick("claude-acp", "default", "auto"))
+        assertEquals("no yes for less than it does already", ModelPickerEvent.SetOption("mode", "plan"), pick("opencode", "build", "plan"))
+    }
+
+    @Test
+    fun aModeTheAppCannotJudgeSaysSo() {
+        assertEquals("May not ask first. Goes fast", modeDetail("acp-registry:somebody", "turbo", "Goes fast"))
+        assertEquals("May not ask first", modeDetail("acp-registry:somebody", "auto", null))
+        assertEquals("Goes fast", modeDetail("acp-registry:claude-acp", "acceptEdits", "Goes fast"))
+        val picker = picker.copy(
+            agentId = "acp-registry:somebody",
+            options = listOf(AgentOption.Choice("mode", "Mode", "turbo", listOf(OptionChoice("turbo", "Turbo")), isMode = true)),
+        )
+        assertEquals("Sonnet 4.5. High. Turbo mode. May not ask first. Claude Code", pillDescription(picker))
+        assertTrue(picker.launcherModes.single().unknown)
     }
 
     @Test
