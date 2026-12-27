@@ -108,6 +108,7 @@ class LauncherChoicesTest {
 
     @Test
     fun aProjectThatIsNoRepositoryAndAQuickChatHaveNoBranch() = runTest(main.dispatcher) {
+        ws.files.isRepo = false
         val vm = launcher(projectId = "p-api")
         assertNull(vm.state.value.workspace)
         assertNull(vm.state.value.branchLabel)
