@@ -178,6 +178,7 @@ object ChatMapping {
     /** What a message the host has not echoed waits for. */
     private fun thinking(send: PendingSend, linked: Boolean): Thinking = when (val stage = send.stage) {
         is PendingSend.Stage.Starting -> Thinking(null, if (linked) ThinkingStep.StartingAgent(stage.agent) else ThinkingStep.Connecting)
+        PendingSend.Stage.Reading -> Thinking(null, if (linked) ThinkingStep.ReadingChats else ThinkingStep.Connecting)
         is PendingSend.Stage.Sent -> if (linked) Thinking(stage.atMs) else Thinking(null, ThinkingStep.Connecting)
     }
 

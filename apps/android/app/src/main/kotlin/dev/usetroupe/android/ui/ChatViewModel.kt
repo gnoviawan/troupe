@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.core.data.composer.ComposeResult
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
+import dev.usetroupe.android.core.data.composer.chatsToRead
 import dev.usetroupe.android.core.data.composer.composePrompt
 import dev.usetroupe.android.core.data.composer.promptTitleText
 import dev.usetroupe.android.core.data.composer.resendPrompt
@@ -43,7 +44,6 @@ import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
 import dev.usetroupe.android.feature.chat.composer.ComposerSheet
 import dev.usetroupe.android.feature.chat.composer.ComposerUiState
-import dev.usetroupe.android.feature.chat.composer.FileSearch
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.feature.chat.composer.ModelPickerState
 import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
@@ -273,6 +273,8 @@ class ChatViewModel(
     /** The new chats on their way ([LauncherViewModel.starts]); each shows here under its own id. */
     private val starts: StateFlow<Map<String, ChatStart>> = MutableStateFlow(emptyMap()),
     private val cardStore: CardStore = CardStore(),
+    /** The shown computer's name, for the row of its files and chats. */
+    computerName: Flow<String?> = flowOf(null),
     project: (TranscriptModel) -> WorkProjection = WorkMapping::project,
 ) : ViewModel() {
     private val projections = ProjectionMemo(project)
@@ -403,11 +405,9 @@ class ChatViewModel(
         if (id == out.chatId) ChatMapping.sending(state, out.pending, linked, out.startKey) else null
     }.filterNotNull().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatTranscriptUiState(phase = ChatPhase.Restoring))
 
-    private val assistSource = ComposerAssistSource(viewModelScope, inputs.map(::assistTarget), local.map { it.draft })
+    private val assistSource = ComposerAssistSource(viewModelScope, inputs.map(::assistTarget), local.map { AssistLook(it.draft, it.assist) }, computerName)
 
-    val composer: StateFlow<ComposerUiState> = combine(inputs, local, linkView, assistSource.skills, assistSource.files) { i, l, view, skills, files ->
-        composerOf(i, l, view, skills, files)
-    }
+    val composer: StateFlow<ComposerUiState> = combine(inputs, local, linkView, assistSource.menus, ::composerOf)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ComposerUiState(picker = emptyPicker()))
 
     /**
@@ -1103,7 +1103,8 @@ class ChatViewModel(
     /**
      * Sends [prompt]; when it does not go out, [restore] comes back into the composer. Its bubble
      * shows from here on ([PendingSend]), except in a busy chat, where it joins the queue instead.
-     * An armed switch takes the send, and a running one or a message still on its way ignores it.
+     * An armed switch takes the send, and a running one or a message still on its way ignores it. The
+     * chats it names are read before it goes.
      */
     private fun send(ws: HostWorkspace, id: SessionId, prompt: OutgoingPrompt, restore: ComposerDraft) {
         val switch = ws.switchState(id).value
@@ -1127,15 +1128,31 @@ class ChatViewModel(
             // The new agent starts, not the chat's own: reopening that one would be for nothing
             // (`slices/prompt.ts` `sendPrompt` intercepting a send while `switching`).
             pending(PendingSend.Stage.Starting(transcriptAgent(ws, target.configId)))
-            ws.runSwitch(id, prompt, gateInputs(ws, id), turnId)
+            whenRead(ws, prompt) { ws.runSwitch(id, it, gateInputs(ws, id), turnId) }
             return
         }
         val live = ws.agentFor(id)
-        if (live != null) return submit(ws, id, live, prompt, restore, turnId)
+        if (live != null) {
+            if (!busy && prompt.chatsToRead.isNotEmpty()) pending(PendingSend.Stage.Reading)
+            return whenRead(ws, prompt) { submit(ws, id, live, it, restore, turnId) }
+        }
         if (!busy) pending(PendingSend.Stage.Starting(transcriptAgent(ws, chatOf(ws, id)?.agentConfigId)))
         viewModelScope.launch {
             val agent = ensureAgent(ws, id, turnId, restore) ?: return@launch
-            submit(ws, id, agent, prompt, restore, turnId)
+            submit(ws, id, agent, ws.withMentionedChats(prompt), restore, turnId)
+        }
+    }
+
+    /** The last message that waits for the chats it names. */
+    private var reading: Job? = null
+
+    /** Hands [prompt] to [send] with what was said in the chats it names. One without any goes at once, unless an earlier one still waits. */
+    private fun whenRead(ws: HostWorkspace, prompt: OutgoingPrompt, send: (OutgoingPrompt) -> Unit) {
+        val ahead = reading?.takeIf { it.isActive }
+        if (ahead == null && prompt.chatsToRead.isEmpty()) return send(prompt)
+        reading = viewModelScope.launch {
+            ahead?.join()
+            send(ws.withMentionedChats(prompt))
         }
     }
 
@@ -1187,7 +1204,7 @@ class ChatViewModel(
         val ws = sessions.workspace.value ?: return
         val id = chatId.value?.let(::SessionId) ?: return
         val prompt = prompts().lastOrNull { !it.spliced } ?: return
-        val skills = assistSource.skills.value.skills.associate { it.name to it.path } + prompt.skillPaths
+        val skills = assistSource.menus.value.skills.skills.associate { it.name to it.path } + prompt.skillPaths
         sendComposed(ws, id, resendPrompt(prompt.blocks, skills), restore = ComposerDraft.fromDisplay(prompt.text).with(prompt))
     }
 
@@ -1237,12 +1254,12 @@ class ChatViewModel(
     private fun assistTarget(i: ChatInputs): AssistTarget {
         val projectPath = projectOf(i)?.path
         val cwd = i.chat?.cwd?.takeIf { it.isNotBlank() }
-        return AssistTarget(i.workspace, searchRoot = cwd ?: projectPath, skillsRoot = projectPath ?: cwd)
+        return AssistTarget(i.workspace, searchRoot = cwd ?: projectPath, skillsRoot = projectPath ?: cwd, chatId = i.id)
     }
 
     private fun projectOf(i: ChatInputs) = i.chat?.projectId?.let { pid -> i.projects.projects.firstOrNull { it.id == pid } }
 
-    private fun composerOf(i: ChatInputs, l: ComposerLocal, view: LinkView, skills: SkillsLoad, files: FileSearch): ComposerUiState {
+    private fun composerOf(i: ChatInputs, l: ComposerLocal, view: LinkView, menus: AssistMenus): ComposerUiState {
         val link = view.link
         val chat = i.chat
         val entry = agentEntry(i)
@@ -1293,11 +1310,8 @@ class ChatViewModel(
                 projectName = projectOf(i)?.name ?: chat?.cwd?.trimEnd('/')?.substringAfterLast('/')?.takeIf { it.isNotBlank() },
                 canMention = assistTarget(i).searchRoot != null,
                 commands = i.model?.commands.orEmpty(),
-                skills = skills.skills,
-                skillsFailure = skills.failure,
-                files = files,
                 local = l.assist,
-            ),
+            ).with(menus),
         )
     }
 

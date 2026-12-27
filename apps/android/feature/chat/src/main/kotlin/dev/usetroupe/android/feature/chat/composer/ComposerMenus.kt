@@ -31,7 +31,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -53,6 +52,7 @@ import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.composer.PendingAttachment
 import dev.usetroupe.android.core.data.composer.SentAttachment
 import dev.usetroupe.android.core.data.composer.SlashItem
+import dev.usetroupe.android.core.data.composer.TroupeTool
 import dev.usetroupe.android.core.data.composer.matchedIndices
 import dev.usetroupe.android.core.data.composer.sent
 import dev.usetroupe.android.core.design.TroupeHairline
@@ -102,10 +102,38 @@ private val MenuMaxHeight = 264.dp
 
 @Composable
 private fun MentionMenu(menu: InlineMenu.Mention, assist: ComposerAssist, onAssist: (AssistEvent) -> Unit) {
+    val search = menu.search
+    LazyColumn(Modifier.heightIn(max = MenuMaxHeight)) {
+        item(key = "heading:files") { MenuHeader("Files") }
+        if (search is FileSearch.Done && search.files.isNotEmpty()) {
+            itemsIndexed(search.files, key = { _, file -> file.absPath }) { index, file ->
+                FileRow(file, query = search.query, highlighted = index == 0, onClick = { onAssist(AssistEvent.PickFile(file)) })
+            }
+        } else {
+            item(key = "note") { FilesNote(search, assist, onAssist) }
+        }
+        if (menu.chats.isNotEmpty()) {
+            item(key = "heading:chats") { MenuHeader("Chats") }
+            items(menu.chats, key = { "chat:${it.id}" }) { chat ->
+                MenuRow(
+                    icon = TroupeIcons.Chat,
+                    title = boldMatches(chat.title, menu.trigger.query),
+                    hint = chat.place.ifEmpty { null },
+                    highlighted = false,
+                    description = "Mention the chat ${chat.title}",
+                    onClick = { onAssist(AssistEvent.PickChat(chat)) },
+                )
+            }
+        }
+    }
+}
+
+/** What stands in place of the files of [search]: a hint, that it is still looking, or why there are none. */
+@Composable
+internal fun FilesNote(search: FileSearch, assist: ComposerAssist, onAssist: (AssistEvent) -> Unit) {
     val where = assist.projectName ?: "this project"
-    MenuHeader("Files")
     val note = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
-    when (val search = menu.search) {
+    when (search) {
         FileSearch.Idle -> MenuNote("Type a file name to search $where", note)
         is FileSearch.Loading -> MenuNote("Searching $where…", note.semantics { contentDescription = "Searching files" }) { TroupeSpinner(size = 14.dp) }
         FileSearch.NoProject -> NoProjectNote(assist.canPickProject, onPick = { onAssist(AssistEvent.PickProject) })
@@ -116,15 +144,7 @@ private fun MentionMenu(menu: InlineMenu.Mention, assist: ComposerAssist, onAssi
             onRetry = { onAssist(AssistEvent.RetrySearch) },
             modifier = Modifier.testTag("mention-error"),
         )
-        is FileSearch.Done -> if (search.files.isEmpty()) {
-            MenuNote("No files match “${search.query}”", note)
-        } else {
-            LazyColumn(Modifier.heightIn(max = MenuMaxHeight)) {
-                itemsIndexed(search.files, key = { _, file -> file.absPath }) { index, file ->
-                    FileRow(file, query = search.query, highlighted = index == 0, onClick = { onAssist(AssistEvent.PickFile(file)) })
-                }
-            }
-        }
+        is FileSearch.Done -> MenuNote("No files match “${search.query}”", note)
     }
 }
 
@@ -137,9 +157,12 @@ private fun SlashMenu(menu: InlineMenu.Slash, assist: ComposerAssist, onAssist: 
     }
     val first = menu.rows.first().key
     val lastList = menu.sections.indexOfLast { it.rows.first() is SlashRow.Item }
+    // Troupe's tools are always there, so on their own they are still an empty menu.
+    val nothing = if (menu.trigger.filter.isBlank() && menu.sections.all { it.rows.first() is SlashRow.Tool }) slashEmptyText(assist, "") else null
     val onClick: (SlashRow) -> Unit = { row ->
         when (row) {
             is SlashRow.Item -> onAssist(AssistEvent.PickSlash(row.item, menu.trigger))
+            is SlashRow.Tool -> onAssist(AssistEvent.PickTool(row.tool, menu.trigger))
             is SlashRow.Control -> {
                 onAssist(AssistEvent.PickControl(menu.trigger))
                 row.event?.let(onPicker)
@@ -150,6 +173,7 @@ private fun SlashMenu(menu: InlineMenu.Slash, assist: ComposerAssist, onAssist: 
     val scroll = rememberSaveable(menu.trigger.filter, saver = LazyListState.Saver) { LazyListState() }
     LazyColumn(Modifier.heightIn(max = MenuMaxHeight), state = scroll) {
         val note = { if (assist.skillsFailure != null) item(key = "skills-note") { SkillsNote(assist, onAssist) } }
+        if (nothing != null) item(key = "nothing") { MenuNote(nothing, Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) }
         // A filter that only finds models or efforts was not looking for a skill.
         if (lastList < 0 && menu.trigger.filter.isBlank()) note()
         menu.sections.forEachIndexed { index, section ->
@@ -240,9 +264,9 @@ private fun FileRow(file: FileMention, query: String, highlighted: Boolean, onCl
     )
 }
 
-/** A skill (name), a command (`/name`) or a Model or option value, over its one-line hint. */
+/** A skill (name), a command (`/name`), a tool or a Model or option value, over its one-line hint. */
 @Composable
-internal fun SlashMenuRow(row: SlashRow, query: String, highlighted: Boolean, onClick: () -> Unit, enabled: Boolean = true) {
+private fun SlashMenuRow(row: SlashRow, query: String, highlighted: Boolean, onClick: () -> Unit) {
     when (row) {
         is SlashRow.Item -> {
             val item = row.item
@@ -252,11 +276,18 @@ internal fun SlashMenuRow(row: SlashRow, query: String, highlighted: Boolean, on
                 title = boldMatches(title, query),
                 hint = item.detail.ifBlank { null },
                 highlighted = highlighted,
-                enabled = enabled,
                 description = "/${item.name}, ${item.detail}",
                 onClick = onClick,
             )
         }
+        is SlashRow.Tool -> MenuRow(
+            icon = row.tool.icon,
+            title = boldMatches(row.tool.label, query),
+            hint = row.tool.description,
+            highlighted = highlighted,
+            description = "${row.tool.label}, ${row.tool.description}",
+            onClick = onClick,
+        )
         is SlashRow.Control -> MenuRow(
             icon = when (val icon = row.icon) {
                 ControlIcon.Model -> TroupeIcons.Cpu
@@ -266,11 +297,18 @@ internal fun SlashMenuRow(row: SlashRow, query: String, highlighted: Boolean, on
             title = boldMatches(row.label, query),
             hint = row.hint?.ifBlank { null },
             highlighted = highlighted || row.selected,
-            enabled = enabled,
             description = listOfNotNull(row.label, row.hint, "current".takeIf { row.selected }).joinToString(", "),
             onClick = onClick,
         )
     }
+}
+
+internal val TroupeTool.icon: ImageVector get() = when (id) {
+    "browser" -> TroupeIcons.Globe
+    "canvas" -> TroupeIcons.Canvas
+    "comu" -> TroupeIcons.Monitor
+    "automations" -> TroupeIcons.CalendarClock
+    else -> TroupeIcons.Bot
 }
 
 private val RowShape = RoundedCornerShape(10.dp)
@@ -287,7 +325,6 @@ private fun MenuRow(
     highlighted: Boolean,
     description: String,
     onClick: () -> Unit,
-    enabled: Boolean = true,
 ) {
     val colors = TroupeTheme.colors
     Row(
@@ -297,8 +334,7 @@ private fun MenuRow(
             .heightIn(min = 48.dp)
             .clip(RowShape)
             .background(if (highlighted) colors.foreground.copy(alpha = 0.1f) else Color.Transparent)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .alpha(if (enabled) 1f else 0.5f)
+            .clickable(role = Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) { contentDescription = description }
             .padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -432,3 +468,31 @@ internal fun sizeLabel(bytes: Int): String = if (bytes < 1024) "$bytes B" else "
 
 /** The long edge a chip asks for: its 56dp square stays sharp on a 3x screen with a 2:1 photo. */
 private const val CHIP_IMAGE_PX = 336
+
+/** What an empty `/` menu says; null when [SkillsNote] already says all there is to say. */
+internal fun slashEmptyText(assist: ComposerAssist, filter: String): String? = when {
+    filter.isNotBlank() -> "No commands or skills match “$filter”"
+    assist.beforeSession && assist.skillsFailure != null -> null
+    assist.beforeSession -> "No skills on this computer. The agent's commands show once the chat starts."
+    else -> "This agent has not listed any commands yet."
+}
+
+internal val SlashItem.key: String get() = when (this) {
+    is SlashItem.Command -> "command:$name"
+    is SlashItem.Skill -> "skill:$name"
+}
+
+/** The row's second line: a skill says that it is one. */
+internal val SlashItem.detail: String get() = when (this) {
+    is SlashItem.Command -> description
+    is SlashItem.Skill -> if (description.isBlank()) "Skill" else "Skill · $description"
+}
+
+/** A muted one-line note in a menu: empty, loading or failed. */
+@Composable
+internal fun MenuNote(text: String, modifier: Modifier = Modifier, leading: @Composable (() -> Unit)? = null) {
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        leading?.invoke()
+        Text(text, style = TroupeTheme.typography.row.copy(fontSize = 14.sp), color = TroupeTheme.colors.mutedForeground)
+    }
+}
