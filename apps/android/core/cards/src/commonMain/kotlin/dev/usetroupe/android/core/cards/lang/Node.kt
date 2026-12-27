@@ -11,7 +11,7 @@ internal sealed interface Node {
     data class Call(
         val name: String,
         val args: List<Node>,
-        /** The args by param name, once the library knows the call. */
+        /** The args by param name, once the library knows the call. Then [args] is empty. */
         val named: List<Arg>? = null,
         /** Written with `@` and not a built-in: one of the library's functions or actions. */
         val func: Boolean = false,
@@ -80,6 +80,8 @@ internal sealed interface Node {
     /** Nesting that was cut off at the depth limit. */
     @Serializable
     data object TooDeep : Node
+
+    companion object
 }
 
 @Serializable
@@ -99,4 +101,45 @@ internal enum class Op(val precedence: Int) {
     Mul(7),
     Div(7),
     Rem(7),
+}
+
+/** Calls [visit] with this node and every node in it. A value in a [Node.Lit] is no node. */
+internal fun Node.walk(visit: (Node) -> Unit) {
+    visit(this)
+    when (this) {
+        is Node.Call -> {
+            for (arg in args) arg.walk(visit)
+            if (named != null) for (arg in named) arg.node.walk(visit)
+        }
+        is Node.Items -> for (item in items) item.walk(visit)
+        is Node.Fields -> for (entry in entries) entry.node.walk(visit)
+        is Node.Bin -> {
+            left.walk(visit)
+            right.walk(visit)
+        }
+        is Node.Not -> value.walk(visit)
+        is Node.Neg -> value.walk(visit)
+        is Node.Cond -> {
+            test.walk(visit)
+            then.walk(visit)
+            other.walk(visit)
+        }
+        is Node.Member -> target.walk(visit)
+        is Node.Index -> {
+            target.walk(visit)
+            index.walk(visit)
+        }
+        is Node.Assign -> value.walk(visit)
+        else -> {}
+    }
+}
+
+/** The node that gives [value]. */
+internal fun Node.Companion.of(value: CardValue): Node = when (value) {
+    CardValue.Null -> Node.Null
+    is CardValue.Text -> Node.Str(value.value)
+    is CardValue.Num -> Node.Num(value)
+    is CardValue.Bool -> Node.Bool(value.value)
+    is CardValue.Unresolved -> value.node
+    else -> Node.Lit(value)
 }

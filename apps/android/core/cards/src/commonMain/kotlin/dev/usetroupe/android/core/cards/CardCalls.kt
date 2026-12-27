@@ -48,4 +48,15 @@ internal data class CardCalls(
         }
         return copy(repeats = waiting, stale = stale + due)
     }
+
+    /** With the call of [held] ended for good, and what waited for it dropped. */
+    fun stopped(held: CardHeld, why: String): CardCalls {
+        val call = held.call
+        return copy(
+            held = this.held + (call.statement to held),
+            stale = stale - call.statement,
+            writes = if (call.mutation) writes + (call.statement to CardWrite.Failed(why)) else writes,
+            rest = rest - call.statement,
+        )
+    }
 }
