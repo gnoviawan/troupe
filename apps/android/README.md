@@ -44,9 +44,10 @@ minutes and uploads `quick-screenshots` and `quick-reports`:
 gh workflow run android.yml --ref <branch> -f tasks=':feature:chat:testDebugUnitTest :app:testDebugUnitTest'
 ```
 
-Every push to `feat/android` publishes the staging APK as the `android-nightly` pre-release. When
-pushes come faster than builds, the build that runs still publishes, and the newest push is next. A
-manual run on `feat/android` publishes too.
+A push to `feat/android` publishes the staging APK as the `android-nightly` pre-release. When pushes
+come faster than builds, the build that runs still publishes, and after it the newest push. The pushes
+in between are part of that one and get no nightly of their own. A manual run on `feat/android`
+without `tasks` publishes too.
 
 ## Staging and performance
 
