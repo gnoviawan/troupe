@@ -5,6 +5,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -49,12 +50,15 @@ internal class SheetPull(private val scope: CoroutineScope) : NestedScrollConnec
     var leaving = false
         private set
 
+    private var out by mutableStateOf(false)
+
     /** Catches the sheet where it is. True when it was still moving. */
     fun grab(): Boolean {
         val moving = move?.isActive == true
         move?.cancel()
         move = null
         leaving = false
+        out = false
         return moving
     }
 
@@ -71,23 +75,25 @@ internal class SheetPull(private val scope: CoroutineScope) : NestedScrollConnec
 
     fun release(velocityPx: Float, cancelled: Boolean = false) {
         grab()
-        val out = SheetDrag.shouldDismiss(offsetPx / density, heightPx / density, velocityPx / density, cancelled)
-        leaving = out
+        val leaves = SheetDrag.shouldDismiss(offsetPx / density, heightPx / density, velocityPx / density, cancelled)
+        leaving = leaves
         move = scope.launch {
-            if (out) {
+            if (leaves) {
                 letGo(offsetPx, heightPx, velocityPx, motion) { offsetPx = it }
+                out = true
                 delay(KEPT_AFTER_MS)
                 if (!shown) return@launch
                 leaving = false
+                out = false
             }
-            letGo(offsetPx, 0f, if (out) 0f else velocityPx, motion) { offsetPx = it }
+            letGo(offsetPx, 0f, if (leaves) 0f else velocityPx, motion) { offsetPx = it }
         }
-        if (out) onDismiss()
+        if (leaves) onDismiss()
     }
 
     /** Waits until the sheet is off the screen. */
     suspend fun awaitOut() {
-        snapshotFlow { offsetPx >= heightPx }.first { it }
+        snapshotFlow { out }.first { it }
     }
 
     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {

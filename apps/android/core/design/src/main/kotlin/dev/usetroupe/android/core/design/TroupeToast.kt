@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -114,7 +115,7 @@ fun TroupeToast(toast: ToastMessage?, onGone: () -> Unit, modifier: Modifier = M
 
     val visible = remember { MutableTransitionState(false) }
     visible.targetState = toast != null
-    val rise = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.roundToPx() }
+    val rise = with(LocalDensity.current) { 12.dp.roundToPx() }
     AnimatedVisibility(
         visibleState = visible,
         enter = if (motion.reduced) motion.partIn else motion.partIn + slideInVertically(tween(TroupeDurations.FAST, easing = TroupeEasing.Out)) { rise },
