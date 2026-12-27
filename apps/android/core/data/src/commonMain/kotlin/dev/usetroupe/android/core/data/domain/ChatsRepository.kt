@@ -124,6 +124,9 @@ fun configIdFromNamespace(namespace: String?): String? {
 /** The `stableAgentNamespace` prefix the host writes for a stored agent config. */
 const val CONFIG_NAMESPACE_PREFIX: String = "config:"
 
+/** How many marks [ChatsRepository.markAllRead] leaves waiting, so the rest of the app keeps its room. */
+private const val MARKS_AT_ONCE = 16
+
 /** The outcome of [ChatsRepository.markRead]. */
 sealed interface MarkReadResult {
     data object Marked : MarkReadResult
@@ -283,10 +286,15 @@ class ChatsRepository(
         return MarkReadResult.Failed(error?.code?.value, error?.message ?: reply.failureText())
     }
 
-    /** [markRead] for the unread ones of [sessionIds]: the host takes one chat at a time. */
+    /**
+     * [markRead] for the unread ones of [sessionIds]: the host takes one chat at a time, and refuses
+     * a connection's requests past 256 waiting ones (`ws/relay/executor.rs` `MAX_INFLIGHT_REQUESTS`).
+     */
     suspend fun markAllRead(sessionIds: Collection<SessionId>): MarkAllReadResult = coroutineScope {
         val unread = sessionIds.distinct().filter { activity.value[it.value]?.unread == true }
-        val results = unread.map { id -> async { id to markRead(id) } }.awaitAll()
+        val results = unread.chunked(MARKS_AT_ONCE).flatMap { group ->
+            group.map { id -> async { id to markRead(id) } }.awaitAll()
+        }
         MarkAllReadResult(
             marked = results.count { it.second == MarkReadResult.Marked },
             failed = results.filter { it.second is MarkReadResult.Failed }.map { it.first },

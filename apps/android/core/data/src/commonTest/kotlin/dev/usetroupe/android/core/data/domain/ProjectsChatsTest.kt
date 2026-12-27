@@ -18,6 +18,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -276,6 +277,27 @@ class ProjectsChatsTest : PlatformTest() {
         )
         assertEquals(false, repo.activityOf(SessionId("a"))?.unread)
         assertEquals(true, repo.activityOf(SessionId("b"))?.unread)
+    }
+
+    @Test
+    fun `mark all read keeps at most sixteen marks waiting for an answer`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val repo = ChatsRepository(link, backgroundScope)
+        runCurrent()
+        val ids = (1..40).map { "chat-$it" }
+        val records = ids.joinToString(",") { """"$it":{"busy":false,"needsYou":false,"unread":true,"turnEnd":{"seq":4,"logEpoch":"e"}}""" }
+        link.watchFlow(WsWatchName.ChatActivity).emit(WatchUpdate.ChatActivity(Fixtures.activity("""{"sessions":{$records}}""")))
+        runCurrent()
+        link.on(WsRequestType.MarkChatRead) { WsResult.Ok(it as ChatReadMark) }
+        val gate = link.hold(WsRequestType.MarkChatRead)
+
+        val result = async { repo.markAllRead(ids.map(::SessionId)) }
+        runCurrent()
+        assertEquals(16, link.callsOf(WsRequestType.MarkChatRead).size)
+        gate.complete(Unit)
+
+        assertEquals(MarkAllReadResult(marked = 40, failed = emptyList()), result.await())
+        assertEquals(ids, link.callsOf(WsRequestType.MarkChatRead).map { (it.payload as ChatReadMark).sessionId.value })
     }
 
     @Test
