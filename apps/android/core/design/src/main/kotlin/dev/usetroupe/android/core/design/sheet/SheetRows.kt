@@ -49,6 +49,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.LocalRowEnd
 import dev.usetroupe.android.core.design.LocalTextEdge
 import dev.usetroupe.android.core.design.NameLine
 import dev.usetroupe.android.core.design.SwitchTrack
@@ -177,9 +178,9 @@ private fun rowSizes(inGroup: Boolean): RowSizes {
         oneLine = TroupeLayout.SheetRow,
         twoLines = TroupeLayout.SheetRow,
         start = LocalTextEdge.current,
-        end = TroupeLayout.RowEnd,
+        end = LocalRowEnd.current,
         // The chevron's own margin puts its point on the row's end.
-        chevronEnd = 16.dp,
+        chevronEnd = LocalRowEnd.current - 4.dp,
         vertical = 6.dp,
         gap = 14.dp,
         icon = 20.dp,
@@ -196,6 +197,8 @@ private fun rowSizes(inGroup: Boolean): RowSizes {
  * In a [SheetGroup] card it has the card's sizes: 48dp, or 60dp with a subtitle, and a 10% press.
  * The [selected] row fills with `foreground` at 10%, never a tick.
  *
+ * @param selected leave it out on a row that opens or does something: a screen reader says "Not selected"
+ *   for `false`, which belongs in a list where one is picked
  * @param subtitle the second line; an `AnnotatedString` colours its parts ("3 need you, 2 working")
  * @param overline a muted line above the title (the model sheet's "Provider")
  * @param leading an avatar, a logo or a `RowTile` in place of [icon]
@@ -214,7 +217,7 @@ fun SheetRow(
     leading: (@Composable () -> Unit)? = null,
     value: CharSequence? = null,
     chevron: Boolean = false,
-    selected: Boolean = false,
+    selected: Boolean? = null,
     enabled: Boolean = true,
     danger: Boolean = false,
     reason: String? = null,
@@ -234,7 +237,7 @@ fun SheetRow(
                 role = Role.Button,
                 onClick = onClick,
             )
-            .semantics { this.selected = selected }
+            .then(if (selected == null) Modifier else Modifier.semantics { this.selected = selected })
             .then(if (inGroup) Modifier else Modifier.pressFill(enabled))
     }
     val pressed by interaction.collectIsPressedAsState()
@@ -242,7 +245,7 @@ fun SheetRow(
         title = title,
         modifier = modifier,
         touch = touch,
-        filled = selected || (inGroup && pressed && enabled),
+        filled = selected == true || (inGroup && pressed && enabled),
         subtitle = if (enabled || reason == null) subtitle else reason,
         overline = overline,
         icon = icon,

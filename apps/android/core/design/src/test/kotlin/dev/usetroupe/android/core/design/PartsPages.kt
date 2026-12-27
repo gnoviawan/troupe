@@ -190,7 +190,7 @@ private fun CommandPage() = Page {
     PageHeader("Check every link on the landing page", onBack = {}, line = "troupe-web · main · Needs you")
     RaisedCard(padding = RaisedCardPadding, shape = TroupeRadii.DockShape) {
         val colors = TroupeTheme.colors
-        Text("Run this command?", style = TroupeTheme.typography.sheetTitle, color = colors.foreground)
+        CardTitle("Run this command?", mark = RowMark.Dot(colors.warning, "Needs you"))
         Text("in troupe-web", style = TroupeTheme.typography.listSecond, color = colors.mutedForeground)
         CommandBox(LongCommand, Modifier.padding(top = 9.dp))
         ButtonRow(Modifier.padding(top = 12.dp)) {
@@ -239,6 +239,14 @@ private fun ControlsPage() = Page {
         Text("Weekly limit, 93% used, close to the limit", style = TroupeTheme.typography.listSecond, color = colors.warning)
         UsageBar(0.93f, "Weekly limit", warn = true)
     }
+    RaisedCard(Modifier.padding(top = 20.dp), padding = RaisedCardPadding, animateHeight = true) {
+        CardTitle("Run the tests of the whole workspace?", mark = RowMark.Dot(colors.warning, "Needs you"))
+        ButtonRow(Modifier.padding(top = 12.dp)) {
+            TroupeButton("Yes", {}, size = TroupeButtonSize.Phone)
+            TroupeButton("Yes, and don't ask again for bun run test commands in this project", {}, size = TroupeButtonSize.Phone, variant = TroupeButtonVariant.Secondary)
+            TroupeButton("No", {}, size = TroupeButtonSize.Phone, variant = TroupeButtonVariant.Secondary)
+        }
+    }
 }
 
 @Composable
@@ -251,15 +259,15 @@ private fun ModelPage() = Box(Modifier.fillMaxSize().background(TroupeTheme.colo
         bodySpacing = 0.dp,
     ) {
         SheetRow("Opus 5.6", subtitle = "For hard, long work", selected = true, onClick = {})
-        SheetRow("Sonnet 5.6", subtitle = "Fast, good for most work", onClick = {})
-        SheetRow("Haiku 5.5", subtitle = "Quick and light", onClick = {})
+        SheetRow("Sonnet 5.6", subtitle = "Fast, good for most work", selected = false, onClick = {})
+        SheetRow("Haiku 5.5", subtitle = "Quick and light", selected = false, onClick = {})
         SectionLabel("Effort", top = 14.dp)
         Segment(
             listOf("Low", "Medium", "High", "Max").map { SegmentOption(it, it) },
             "High",
             {},
             "Effort",
-            Modifier.padding(start = 20.dp, top = 4.dp, end = 20.dp, bottom = 6.dp),
+            Modifier.padding(start = TroupeLayout.SheetInset, top = 4.dp, end = TroupeLayout.SheetInset, bottom = 6.dp),
         )
         SheetRow(
             "Context",
