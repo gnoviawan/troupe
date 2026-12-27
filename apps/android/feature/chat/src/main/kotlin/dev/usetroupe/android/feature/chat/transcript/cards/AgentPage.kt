@@ -9,6 +9,8 @@ import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup.LayoutParams
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.ConsoleMessage
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -203,6 +205,8 @@ private fun Context.raw(id: Int): String = resources.openRawResource(id).use { i
 
 @SuppressLint("SetJavaScriptEnabled")
 private fun WebView.setUp() {
+    // One that wraps its content has a page of no height, and Compose has them wrap.
+    layoutParams = LayoutParams(MATCH_PARENT, MATCH_PARENT)
     setBackgroundColor(Color.TRANSPARENT)
     isVerticalScrollBarEnabled = false
     isHorizontalScrollBarEnabled = false

@@ -67,7 +67,8 @@ internal fun ReplyCard(block: MdCodeBlock, key: String, hooks: CardHooks, code: 
             if (shown == null || shown.program != wanted.program || shown.whole != wanted.whole || shown.view != view) {
                 card.show(hooks.store.open(wanted.program, key, view, wanted.whole), wanted.settled)
             }
-            card.drawn?.page?.needed?.takeIf { it.isNotEmpty() }?.let { currentHooks.onReads(key, it) }
+            // A page that opened while an answer came still needs what was answered. The next one follows.
+            card.drawn?.page?.takeIf { it.view == card.view && it.needed.isNotEmpty() }?.let { currentHooks.onReads(key, it.needed) }
         }
     }
     CardClock(card, hooks.store)

@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
@@ -65,6 +66,9 @@ internal object Formulas {
     }
 }
 
+/** The empty room the library leaves on each side of a formula, in parts of the font size. */
+private const val LIBRARY_SIDE = 0.15f
+
 internal fun formulaId(index: Int) = "md-formula-$index"
 
 /** A line grows with a tall formula in it, and keeps its height without one. */
@@ -94,6 +98,7 @@ internal fun formulaContent(formulas: List<Formula>, style: TextStyle, color: Co
     val measurer = rememberTextMeasurer(cacheSize = 1)
     val density = LocalDensity.current
     return remember(formulas, drawer, measurer, density, style, room) {
+        val side = with(density) { style.fontSize.toPx() } * LIBRARY_SIDE
         val line = measurer.measure("x", style.copy(lineHeight = TextUnit.Unspecified))
         // Text is centred on a placeholder; this is how far that centre is above the baseline.
         val centre = (line.firstBaseline - (line.size.height - line.firstBaseline)) / 2f
@@ -102,17 +107,18 @@ internal fun formulaContent(formulas: List<Formula>, style: TextStyle, color: Co
             val drawn = drawer.inlineContent(formula.tex) ?: return@mapNotNull null
             val height = 2 * maxOf(size.baselinePx - centre, size.heightPx - size.baselinePx + centre)
             val top = height / 2 + centre - size.baselinePx
-            val wide = size.widthPx > room
+            val width = ceil(size.widthPx - 2 * side)
+            val wide = width > room
             formulaId(index) to with(density) {
                 InlineTextContent(
-                    Placeholder(minOf(ceil(size.widthPx), room.toFloat()).toSp(), height.toSp(), PlaceholderVerticalAlign.TextCenter),
+                    Placeholder(minOf(width, room.toFloat()).toSp(), height.toSp(), PlaceholderVerticalAlign.TextCenter),
                 ) {
                     Box(
                         Modifier
                             // The paragraph's own text says it.
                             .clearAndSetSemantics {}
                             .then(if (wide) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
-                            .atOwnSize(top.roundToInt()),
+                            .atOwnSize(side.roundToInt(), top.roundToInt()),
                     ) { drawn.children(formula.tex) }
                 }
             }
@@ -120,13 +126,13 @@ internal fun formulaContent(formulas: List<Formula>, style: TextStyle, color: Co
     }
 }
 
-/** Lays its content out as large as it is, [top] pixels down. */
-private fun Modifier.atOwnSize(top: Int): Modifier = layout { measurable, constraints ->
+/** Lays its content out as large as it is but for [side] pixels left and right, [top] pixels down. */
+private fun Modifier.atOwnSize(side: Int, top: Int): Modifier = layout { measurable, constraints ->
     val placed = measurable.measure(Constraints())
-    layout(constraints.constrainWidth(placed.width), constraints.constrainHeight(placed.height + top)) { placed.place(0, top) }
+    layout(constraints.constrainWidth(placed.width - 2 * side), constraints.constrainHeight(placed.height + top)) { placed.place(-side, top) }
 }
 
-/** The formula [tex] on a line of its own: it scrolls sideways when it is wider than the text around it. */
+/** The formula [tex] in the middle of a line of its own: it scrolls sideways when it is wider than the text around it. */
 @Composable
 internal fun FormulaBlock(tex: String, color: Color, modifier: Modifier = Modifier) {
     val formula = remember(tex) { Formulas.read(tex, display = true) }
@@ -136,7 +142,7 @@ internal fun FormulaBlock(tex: String, color: Color, modifier: Modifier = Modifi
         Text(repairedTex(tex).trim(), style = TroupeTheme.typography.code, color = TroupeTheme.colors.mutedForeground, modifier = modifier.fillMaxWidth())
         return
     }
-    Box(modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-        Box(Modifier.clearAndSetSemantics { contentDescription = formula.spoken }) { drawn.children(formula.tex) }
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(Modifier.horizontalScroll(rememberScrollState()).clearAndSetSemantics { contentDescription = formula.spoken }) { drawn.children(formula.tex) }
     }
 }

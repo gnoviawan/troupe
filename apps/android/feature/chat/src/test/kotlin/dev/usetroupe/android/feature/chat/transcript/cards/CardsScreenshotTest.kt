@@ -50,11 +50,11 @@ class CardsScreenshotTest : CardsTestBase() {
 
     @Test
     fun formulas() {
-        show(sample("s-math"))
+        show(sample("t-math"))
         // The fonts of formulas load once, off the main thread.
         Thread.sleep(3_000)
         rule.waitForIdle()
-        capture("s-math_dark")
+        capture("t-math_dark")
     }
 
     @Test

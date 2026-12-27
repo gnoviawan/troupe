@@ -3,6 +3,11 @@ plugins {
     alias(libs.plugins.troupe.android.screenshots)
 }
 
+// The formula library's classes are Java 21's, and only the unit tests load them as they are.
+tasks.withType<Test>().configureEach {
+    javaLauncher.set(project.extensions.getByType<JavaToolchainService>().launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+}
+
 dependencies {
     // The engine of the cards in replies; its types are in what the app hands a chat.
     api(project(":core:cards"))

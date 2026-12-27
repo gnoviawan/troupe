@@ -61,6 +61,11 @@ class AgentPageTest {
     }
 
     @Test
+    fun `it is as high as its place in the card`() {
+        assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, page().view.layoutParams.height)
+    }
+
+    @Test
     fun `it has an origin of its own and nothing of the app to call`() {
         val shadow = shadowOf(page().view)
         assertNull("the shell has no address, so its origin is opaque", shadow.lastLoadDataWithBaseURL.baseUrl)
@@ -77,17 +82,19 @@ class AgentPageTest {
             "https://example.com/x.js", "http://cdn.jsdelivr.net/npm/d3", "https://cdn.jsdelivr.net:8443/x", "https://cdn.jsdelivr.net.example.com/x",
             "https://cdn.jsdelivr.net@example.com/x", "file:///data/data/x", "content://contacts", "http://127.0.0.1:8080/",
         )
-        val guard = shadowOf(page().view).webViewClient
+        val view = page().view
+        val guard = shadowOf(view).webViewClient
         for (url in refused) {
-            assertEquals(url, 403, guard.shouldInterceptRequest(null, request(url))?.statusCode)
+            assertEquals(url, 403, guard.shouldInterceptRequest(view, request(url))?.statusCode)
         }
     }
 
     @Test
     fun `it cannot lead the web view anywhere`() {
-        val guard = shadowOf(page().view).webViewClient
+        val view = page().view
+        val guard = shadowOf(view).webViewClient
         for (url in listOf("https://example.com", "intent://x#Intent;end", "tel:123", "about:blank")) {
-            assertTrue(url, guard.shouldOverrideUrlLoading(null, request(url)))
+            assertTrue(url, guard.shouldOverrideUrlLoading(view, request(url)))
         }
     }
 

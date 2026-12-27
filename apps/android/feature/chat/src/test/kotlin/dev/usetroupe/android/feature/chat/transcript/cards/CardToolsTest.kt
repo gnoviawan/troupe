@@ -112,6 +112,7 @@ class CardToolsTest : CardsTestBase() {
         pass(31)
         assertEquals(2, asked.size)
         inChat = false
+        rule.waitForIdle()
         pass(200)
         assertEquals(2, asked.size)
     }
@@ -179,6 +180,7 @@ class CardToolsTest : CardsTestBase() {
         shoot("tools-card-no-tools")
         failure = null
         press("Try again")
+        pass(1)
         sees("2 open")
     }
 
