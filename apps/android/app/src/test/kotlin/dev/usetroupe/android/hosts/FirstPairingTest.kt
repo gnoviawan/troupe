@@ -1,0 +1,305 @@
+package dev.usetroupe.android.hosts
+
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import dev.usetroupe.android.connect.ClientConnectGateway
+import dev.usetroupe.android.core.data.crypto.HostKeyManager
+import dev.usetroupe.android.core.data.crypto.SecretCipher
+import dev.usetroupe.android.core.data.db.TroupeDb
+import dev.usetroupe.android.core.data.db.inMemory
+import dev.usetroupe.android.core.data.host.HostRepository
+import dev.usetroupe.android.core.data.session.ConnectSessionStore
+import dev.usetroupe.android.core.data.session.ForegroundSignal
+import dev.usetroupe.android.core.data.session.HostConnectionFactory
+import dev.usetroupe.android.core.data.session.HostSessionManager
+import dev.usetroupe.android.core.data.session.NetworkMonitor
+import dev.usetroupe.android.core.data.session.RepositoryHostCredentialStore
+import dev.usetroupe.android.core.data.session.RoomSessionStore
+import dev.usetroupe.android.core.data.session.asHostDirectory
+import dev.usetroupe.android.core.model.DeviceId
+import dev.usetroupe.android.core.net.connect.ConnectClient
+import dev.usetroupe.android.core.net.connect.OkHttpTransport
+import dev.usetroupe.android.core.net.crypto.DeviceSigner
+import dev.usetroupe.android.core.net.crypto.HostFingerprint
+import dev.usetroupe.android.core.net.crypto.SoftwareDeviceSigner
+import dev.usetroupe.android.core.net.ws.DeviceIdentity
+import dev.usetroupe.android.core.net.ws.FrameSocket
+import dev.usetroupe.android.core.net.ws.HostConnection
+import dev.usetroupe.android.core.net.ws.SocketFactory
+import dev.usetroupe.android.core.net.ws.SocketListener
+import dev.usetroupe.android.fakes.FakeSignIn
+import dev.usetroupe.android.feature.hosts.HostsLogic.AddHostInput
+import dev.usetroupe.android.nav.InMemoryLastPlaceStore
+import dev.usetroupe.android.session.AppSessions
+import dev.usetroupe.android.session.LinkState
+import dev.usetroupe.android.session.PendingEnrollments
+import dev.usetroupe.android.ui.HostsViewModel
+import dev.usetroupe.android.ui.MainDispatcherRule
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+
+/**
+ * A fresh install and its first pairing link, over the app's own database, session manager and
+ * start ("open the first saved computer"). The pairing runs on a dispatcher the test steps by
+ * hand, so the app always wakes in the worst moment: the computer is saved, the pairing has not
+ * gone on.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+class FirstPairingTest {
+    @get:Rule
+    val main = MainDispatcherRule(StandardTestDispatcher())
+
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val io = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val appScope by lazy { CoroutineScope(main.dispatcher + SupervisorJob()) }
+    private val phone by lazy { Phone() }
+
+    @After
+    fun tearDown() {
+        phone.manager.close()
+        settle()
+        appScope.cancel()
+        io.cancel()
+        phone.db.close()
+    }
+
+    @Test
+    fun theComputerIsNotOpenedBeforeItsPairingCodeIsThere() {
+        val pairing = phone.pairUntilSaved()
+        assertEquals("sockets opened while the pairing still holds the code", 0, phone.host.opened)
+
+        phone.finish(pairing)
+        assertEquals(1, phone.host.opened)
+        assertEquals(listOf("ABCD-1234"), phone.host.codes)
+    }
+
+    @Test
+    fun aFreshInstallPairsAndConnects() {
+        val pairing = phone.pairUntilSaved()
+        assertEquals(OpenHostResult.Started, phone.finish(pairing))
+
+        assertEquals(LinkState.Connected(write = true), phone.sessions.links.value[HOST])
+        assertEquals(HOST, phone.sessions.activeHostId.value)
+        assertEquals(listOf("ABCD-1234"), phone.host.codes)
+    }
+
+    /** Runs what is due, and gives the database's own threads the time to answer: 300 ms, or up to 5 s for [done]. */
+    private fun settle(done: (() -> Boolean)? = null) {
+        val rounds = if (done == null) 30 else 500
+        for (round in 0 until rounds) {
+            main.dispatcher.scheduler.runCurrent()
+            if (done?.invoke() == true) return
+            Thread.sleep(10)
+        }
+    }
+
+    private inner class Phone {
+        val host = PairingHost(appScope)
+        val db = TroupeDb.inMemory(RuntimeEnvironment.getApplication())
+        private val keys = SoftwareHostKeys()
+        private val repository = HostRepository(db, PlainCipher, keys)
+        private val credentials = RepositoryHostCredentialStore(repository, db, keys, DeviceId("install-1"))
+        private val enrollments = PendingEnrollments()
+        private val http = ChallengeHttp(host.challenge)
+
+        val manager = HostSessionManager(
+            directory = repository.asHostDirectory(),
+            credentials = credentials,
+            store = RoomSessionStore(db),
+            connections = HostConnectionFactory { pin, route, store, enrollment ->
+                HostConnection(
+                    pin = pin,
+                    route = route,
+                    identity = DeviceIdentity(keys.signer(pin.hostId), DeviceId("install-1"), "client-1", name = "Pixel 9"),
+                    credentials = store,
+                    enrollment = enrollment,
+                    sockets = host,
+                    dispatcher = main.dispatcher,
+                )
+            },
+            foreground = object : ForegroundSignal {
+                override val foreground = MutableStateFlow(true)
+            },
+            networks = object : NetworkMonitor {
+                override val network = MutableStateFlow<String?>("net-1")
+            },
+            enrollment = enrollments,
+            allowCleartextDirect = MutableStateFlow(true),
+            dispatcher = main.dispatcher,
+        )
+
+        val sessions = AppSessions(manager, cacheFor = { null }, scope = appScope)
+
+        private val controller = HostsController(
+            repository = repository,
+            credentials = credentials,
+            sessions = ConnectSessionStore(PreferenceDataStoreFactory.create(scope = io) { folder.root.resolve("connect.preferences_pb") }, PlainCipher),
+            gateway = ClientConnectGateway(ConnectClient(http = OkHttpTransport(http))),
+            enrollments = enrollments,
+            manager = manager,
+            hostKeys = keys,
+            http = http,
+            scope = appScope,
+        )
+
+        private val steps = Steps()
+
+        init {
+            HostsViewModel(controller, sessions, FakeSignIn(), InMemoryLastPlaceStore())
+            settle()
+        }
+
+        /** The pairing as far as the saved computer, and then everything else the app does with it. */
+        fun pairUntilSaved(): CompletableDeferred<OpenHostResult> {
+            val result = CompletableDeferred<OpenHostResult>()
+            CoroutineScope(steps).launch {
+                val link = AddHostInput.PairingLink("http://10.0.2.2:8188/", "ABCD-1234", HOST, HostFingerprint.of(host.spki))
+                result.complete(controller.pair(link))
+            }
+            while (runBlocking { repository.findHost(HOST) } == null) {
+                steps.next()
+                settle { steps.waiting }
+            }
+            check(!result.isCompleted) { "the pairing ran past the saved computer" }
+            settle { controller.hosts.value.orEmpty().isNotEmpty() }
+            settle()
+            return result
+        }
+
+        fun finish(pairing: CompletableDeferred<OpenHostResult>): OpenHostResult {
+            while (!pairing.isCompleted) {
+                steps.next()
+                settle { steps.waiting || pairing.isCompleted }
+            }
+            settle()
+            host.answers.complete(Unit)
+            settle { sessions.links.value[HOST] is LinkState.Connected }
+            return pairing.getCompleted()
+        }
+    }
+
+    /** Runs one piece of a coroutine at a time, when asked. */
+    private class Steps : CoroutineDispatcher() {
+        private val queue = LinkedBlockingQueue<Runnable>()
+
+        val waiting: Boolean get() = queue.isNotEmpty()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            queue += block
+        }
+
+        fun next() = checkNotNull(queue.poll(5, TimeUnit.SECONDS)) { "the pairing waits for something that never comes" }.run()
+    }
+
+    /** The computer: its sockets open once [answers] completes, and a pairing code gets a credential. */
+    private class PairingHost(private val scope: CoroutineScope) : SocketFactory {
+        val spki = SoftwareDeviceSigner.generate().publicSpki
+        val challenge = """{"sid":null,"seq":0,"type":"authChallenge","payload":{"version":2,"hostId":"$HOST","publicSpki":"$spki",""" +
+            """"nonce":"bm9uY2Utbm9uY2Utbm9uY2Utbm9uY2Utbm9uY2U","expiresAt":30000,"carrier":"ws"}}"""
+        val answers = CompletableDeferred<Unit>()
+        var opened = 0
+        val codes = mutableListOf<String?>()
+
+        override fun open(url: String, headers: Map<String, String>, listener: SocketListener): FrameSocket {
+            opened++
+            var closed = false
+            fun later(block: suspend () -> Unit) = scope.launch { block() }
+            later {
+                answers.await()
+                if (closed) return@later
+                listener.onOpen()
+                listener.onText(challenge)
+            }
+            return object : FrameSocket {
+                override fun send(text: String): Boolean {
+                    val request = Json.parseToJsonElement(text).jsonObject
+                    if (request["type"]?.jsonPrimitive?.content != "authenticate") return !closed
+                    codes += request.getValue("payload").jsonObject["pairingCode"]?.jsonPrimitive?.content
+                    val reply = """{"id":${request["id"]},"ok":true,"payload":{"version":2,""" +
+                        """"host":{"id":"$HOST","displayName":"Studio","publicSpki":"$spki","generation":1},""" +
+                        """"device":{"id":"device-1","approval":"approved","access":"full-control"},"credential":"cred-1",""" +
+                        """"capabilities":{"write":true,"hostLocal":false},"protocolVersion":7}}"""
+                    later { if (!closed) listener.onText(reply) }
+                    return !closed
+                }
+
+                override fun close(code: Int, reason: String) {
+                    closed = true
+                }
+            }
+        }
+    }
+
+    /** The one socket the key probe opens: it hears the host's challenge at once. */
+    private class ChallengeHttp(private val challenge: String) : OkHttpClient() {
+        override fun newWebSocket(request: Request, listener: WebSocketListener): WebSocket {
+            val socket = object : WebSocket {
+                override fun request() = request
+
+                override fun queueSize() = 0L
+
+                override fun send(text: String) = true
+
+                override fun send(bytes: ByteString) = true
+
+                override fun close(code: Int, reason: String?) = true
+
+                override fun cancel() = Unit
+            }
+            listener.onMessage(socket, challenge)
+            return socket
+        }
+    }
+
+    private class SoftwareHostKeys : HostKeyManager {
+        private val signers = mutableMapOf<String, DeviceSigner>()
+
+        override fun signer(hostId: String): DeviceSigner = signers.getOrPut(hostId) { SoftwareDeviceSigner.generate() }
+
+        override fun delete(hostId: String) {
+            signers -= hostId
+        }
+
+        override fun contains(hostId: String): Boolean = hostId in signers
+    }
+
+    private object PlainCipher : SecretCipher {
+        override fun seal(plaintext: ByteArray): ByteArray = plaintext
+
+        override fun open(sealed: ByteArray): ByteArray = sealed
+    }
+
+    private companion object {
+        const val HOST = "host-a"
+    }
+}
