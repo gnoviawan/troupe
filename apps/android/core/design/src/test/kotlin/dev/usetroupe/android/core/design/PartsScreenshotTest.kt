@@ -1,12 +1,16 @@
 package dev.usetroupe.android.core.design
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Rule
 import org.junit.Test
@@ -30,6 +34,13 @@ class PartsScreenshotTest(private val page: PartsPage) {
                     LocalDensity provides Density(LocalDensity.current.density, fontScale),
                     LocalLayoutDirection provides direction,
                 ) { page.content() }
+            }
+        }
+        if (page == PartsPage.Toast) {
+            composeRule.onNodeWithTag("swiped").performTouchInput {
+                down(center)
+                val out = if (direction == LayoutDirection.Ltr) -1f else 1f
+                repeat(5) { moveBy(Offset(out * 30.dp.toPx(), 0f)) }
             }
         }
         composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/parts_${page.name.lowercase()}_$name.png")
