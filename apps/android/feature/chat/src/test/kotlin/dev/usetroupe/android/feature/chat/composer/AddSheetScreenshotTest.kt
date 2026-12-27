@@ -127,8 +127,8 @@ class AddSheetScreenshotTest {
         picture("p-mention-search", MenuFakes.addMentionFound)
         composeRule.onNodeWithText("login-form.tsx").performClick()
         composeRule.onNodeWithText("Fix the flaky login test").performClick()
-        assertEquals("src/auth/login-form.tsx", (events[0] as AssistEvent.PickFile).file.path)
-        assertEquals("s-login", (events[1] as AssistEvent.PickChat).chat.id)
+        assertEquals("src/auth/login-form.tsx", (events[0] as AssistEvent.PickFile).mention.path)
+        assertEquals("s-login", (events[1] as AssistEvent.PickChat).mention.id)
     }
 
     @Test fun mentionSearching() = picture("p-mention-searching", MenuFakes.page(AddPage.Mention, "login"))

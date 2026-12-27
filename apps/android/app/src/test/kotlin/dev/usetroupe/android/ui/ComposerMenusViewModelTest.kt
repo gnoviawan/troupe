@@ -460,7 +460,7 @@ class ComposerMenusViewModelTest {
     fun aChatCanNameEveryOtherChatNewestFirst() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply {
             live("c1")
-            chats.value += Fixtures.chat("c5", "Old one", ageMs = 1_000).copy(archived = true)
+            chats.value += Fixtures.chat("c5", "Old one", ageMs = 1_000).copy(archivedAt = Fixtures.NOW)
         }
         val vm = openChat(ws)
         assertEquals(
