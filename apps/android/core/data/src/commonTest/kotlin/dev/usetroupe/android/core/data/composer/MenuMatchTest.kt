@@ -19,4 +19,7 @@ class MenuMatchTest {
         assertScore("open settings preferences", "set", 0.891)
         assertScore("abc", "acb", 0.1)
     }
+
+    @Test
+    fun `a pasted text is no match`() = assertScore("poteto-mode", "poteto".repeat(20_000), 0.0)
 }

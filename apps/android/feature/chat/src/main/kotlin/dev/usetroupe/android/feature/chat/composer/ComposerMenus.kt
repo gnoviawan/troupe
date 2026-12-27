@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -142,7 +143,9 @@ private fun SlashMenu(menu: InlineMenu.Slash, assist: ComposerAssist, onAssist: 
             }
         }
     }
-    LazyColumn(Modifier.heightIn(max = MenuMaxHeight)) {
+    // A new filter can put another section on top, and the list would stay with the row it showed.
+    val scroll = remember(menu.trigger.filter) { LazyListState() }
+    LazyColumn(Modifier.heightIn(max = MenuMaxHeight), state = scroll) {
         val note = { if (assist.skillsFailure != null) item(key = "skills-note") { SkillsNote(assist, onAssist) } }
         // A filter that only finds models or efforts was not looking for a skill.
         if (lastList < 0 && menu.trigger.filter.isBlank()) note()

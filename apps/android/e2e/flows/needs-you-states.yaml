@@ -30,7 +30,7 @@ onFlowComplete:
 - runFlow:
     file: common/send.yaml
     env:
-      PROMPT: "[ASK:permission][DURATION:60] C5 permission"
+      PROMPT: "[ASK:permission][DURATION:240] C5 permission"
 - extendedWaitUntil:
     visible: "Allow once"
     timeout: 30000
@@ -51,7 +51,7 @@ onFlowComplete:
 - runFlow:
     file: common/send.yaml
     env:
-      PROMPT: "[ASK:question][DURATION:60] C5 question"
+      PROMPT: "[ASK:question][DURATION:240] C5 question"
 - extendedWaitUntil:
     visible: "Which test suite should run?"
     timeout: 30000
@@ -73,7 +73,7 @@ onFlowComplete:
 - runFlow:
     file: common/send.yaml
     env:
-      PROMPT: "[ASK:elicitation][DURATION:60] C5 form"
+      PROMPT: "[ASK:elicitation][DURATION:240] C5 form"
 - extendedWaitUntil:
     visible: "Name the branch to test"
     timeout: 30000

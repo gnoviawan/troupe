@@ -25,7 +25,9 @@ fun <T> rankByFields(entries: List<T>, filter: String, names: (T) -> List<String
  * `command_score` in `crates/troupe-fuzzy/src/lib.rs`, which ranks the desktop's menus: letters in
  * order, a jump to a word start costs little, and a space and a dash are the same letter.
  */
-fun commandScore(value: String, search: String): Double = CommandScorer(value, search).score(0, 0)
+fun commandScore(value: String, search: String): Double =
+    // One letter of the value answers at most two of the search (a swapped pair), so a pasted text is no match.
+    if (search.length > value.length * 2) 0.0 else CommandScorer(value, search).score(0, 0)
 
 /** Every space or dash as a space, the length kept. */
 internal fun foldSpaces(text: String): String = buildString(text.length) { text.forEach { append(if (it.isSpace) ' ' else it) } }
