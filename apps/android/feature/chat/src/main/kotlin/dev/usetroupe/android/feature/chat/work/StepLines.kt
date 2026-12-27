@@ -4,16 +4,14 @@ import dev.usetroupe.android.core.model.ToolCallContent
 import dev.usetroupe.android.core.model.ToolCallStatus
 
 /*
- * A turn's steps as one-line sentences (mockup `chat-working`, `d-long-turn`, `d-failed-turn`).
+ * A turn's steps: narration, and between two messages one folded row for the thoughts and tool calls
+ * (the desktop's `layoutTurnSteps`), which opens to one-line sentences.
  * Pure: the transcript draws [StepLine]s and never reasons about tool calls itself.
  */
 
 /** Steps a turn shows at first, and how many each "Show earlier" adds (`TurnSteps.tsx:22-23`). */
 const val TURN_STEP_WINDOW = 40
 const val TURN_STEP_PAGE = 50
-
-/** A run of the same kind of settled step this long or longer folds into one row. */
-const val FOLD_MIN = 2
 
 /** Output lines a failed step shows before "Show full output". */
 const val FAILED_TAIL_LINES = 4
@@ -44,19 +42,11 @@ data class CallLine(
     val failed: Boolean get() = call.status == ToolCallStatus.Failed
 }
 
-/** Settled steps of one kind in a row: "Read 44 files", its folders under it, the span they took. */
-data class FoldLine(
-    override val key: String,
-    val icon: ToolIconName,
-    val label: String,
-    val subtitle: String?,
-    val durationMs: Long?,
-    val diff: LineStat?,
-    val members: List<CallLine>,
-) : StepLine {
-    /** Edits open to file rows that each open the diff; other folds open to their steps. */
-    val files: Boolean get() = members.all { it.diffPath != null }
-}
+/**
+ * All the thoughts and tool calls between two messages as one row, "Thought 4 times, ran 16 commands"
+ * with their `+a −b`, closed until the reader opens it (`WorkRunGroup.tsx`; Rune `work_run`).
+ */
+data class RunLine(override val key: String, val summary: ToolActivitySummary, val failed: Boolean, val members: List<StepLine>) : StepLine
 
 data class ThoughtLine(override val key: String, val messages: List<WorkMessage>, val durationMs: Long?) : StepLine
 
@@ -70,46 +60,77 @@ data class FailedLine(override val key: String, val line: CallLine, val tail: Li
 /** "Show 3 earlier steps" (`TurnSteps.tsx:191`). */
 fun showEarlierLabel(count: Int): String = "Show $count earlier ${if (count == 1) "step" else "steps"}"
 
+private sealed interface Slot {
+    class Run(val members: ArrayList<StepLine> = ArrayList()) : Slot
+    class Subagents(val key: String, val calls: ArrayList<WorkToolCall> = ArrayList()) : Slot
+    class Narration(val line: NarrationLine) : Slot
+}
+
 /**
- * The turn's steps in order. A settled turn folds runs of one kind and opens each failure. In a
- * turn the user [stopped], a step still running reads "Stopped" (v2 `C6`). [asLive] keeps an ended
- * turn's steps the way they read while it ran.
+ * The turn's steps in order, the same while it runs and after (Rune `layout`, `rows.rs`): each run of
+ * thoughts and tool calls is one [RunLine], so narration between two runs keeps its seat. Thoughts
+ * with no call among them stay bare. Subagents launched between two messages share one row at the
+ * first one's place. In a turn the user [stopped], a step still running reads "Stopped" (v2 `C6`).
+ * [asLive] keeps a failed step of an ended turn the row it was while the turn ran.
  */
 fun stepLines(items: List<TimelineItem>, active: Boolean, stopped: Boolean = false, asLive: Boolean = active): List<StepLine> {
-    val lines = ArrayList<StepLine>()
-    var subagents: MutableList<WorkToolCall>? = null
-    var subagentKey = ""
-    fun flushSubagents() {
-        subagents?.let { lines += SubagentLine(subagentKey, it.toList()) }
-        subagents = null
-    }
-    items.forEachIndexed { index, item ->
-        if (item is TimelineItem.Tool && item.tool.isSubagentCall) {
-            val open = subagents ?: mutableListOf<WorkToolCall>().also {
-                subagents = it
-                subagentKey = item.key
-            }
-            open += item.tool
-            return@forEachIndexed
+    val slots = ArrayList<Slot>()
+    var run: Slot.Run? = null
+    var subagents: Slot.Subagents? = null
+    fun step(line: StepLine) {
+        val open = run ?: Slot.Run().also {
+            run = it
+            slots += it
         }
-        flushSubagents()
+        open.members += line
+    }
+    fun ended(call: WorkToolCall) = stopped && !active && call.isRunning
+    items.forEachIndexed { index, item ->
         when (item) {
-            is TimelineItem.Tool -> if (!item.tool.planTool) {
-                val line = callLine(item.key, item.tool, stopped = stopped && !active && item.tool.isRunning)
-                lines += if (!asLive && line.failed) failedLine(line) else line
+            is TimelineItem.Tool -> when {
+                item.tool.isSubagentCall -> {
+                    val group = subagents ?: Slot.Subagents(item.key).also {
+                        subagents = it
+                        slots += it
+                        run = null
+                    }
+                    group.calls += item.tool
+                }
+                !item.tool.planTool -> {
+                    val line = callLine(item.key, item.tool, stopped = ended(item.tool))
+                    step(if (!asLive && line.failed) failedLine(line) else line)
+                }
+                else -> Unit
             }
             is TimelineItem.ThoughtGroup -> {
                 val start = item.messages.map { it.timestamp }.filter { it > 0 }.minOrNull()
                 val next = items.getOrNull(index + 1)?.let(::startOf)
                 val duration = if (start != null && next != null && next > start) next - start else null
-                lines += ThoughtLine(item.key, item.messages, duration)
+                step(ThoughtLine(item.key, item.messages, duration))
             }
-            is TimelineItem.Message -> lines += NarrationLine(item.key, item.message)
+            is TimelineItem.Message -> {
+                run = null
+                subagents = null
+                slots += Slot.Narration(NarrationLine(item.key, item.message))
+            }
             else -> Unit
         }
     }
-    flushSubagents()
-    return if (asLive) lines else fold(lines)
+    return slots.flatMap { slot ->
+        when (slot) {
+            is Slot.Narration -> listOf(slot.line)
+            is Slot.Subagents -> listOf(SubagentLine(slot.key, slot.calls))
+            is Slot.Run -> {
+                val calls = slot.members.mapNotNull { (it as? CallLine ?: (it as? FailedLine)?.line)?.call }
+                val summary = summarizeToolActivity(calls, thoughts = slot.members.size - calls.size, running = { it.isRunning && !ended(it) })
+                if (summary == null || calls.isEmpty()) {
+                    slot.members
+                } else {
+                    listOf(RunLine("run:${slot.members.first().key}", summary, failed = calls.any { it.status == ToolCallStatus.Failed }, slot.members))
+                }
+            }
+        }
+    }
 }
 
 /** One tool call's line; a [stopped] one reads "Stopped <command>" on a square. */
@@ -159,76 +180,15 @@ private fun failedLine(line: CallLine): FailedLine {
     return FailedLine(line.key, line, tail, output)
 }
 
+/** The last of the steps that failed ([failedSteps]), with the end of its output. */
+fun lastFailedStep(items: List<TimelineItem>): FailedLine? =
+    items.lastOrNull(::isFailedStep)?.let { failedLine(callLine(it.key, (it as TimelineItem.Tool).tool)) }
+
 /** What a call printed: its terminal output, else its readable result, else its text content. */
 fun commandOutput(call: WorkToolCall): String =
     call.terminalOutput?.takeIf { it.isNotBlank() }
         ?: readableOutput(call.rawOutput).takeIf { it.isNotBlank() }
         ?: call.content.mapNotNull { if (it is ToolCallContent.Diff) null else extractItemText(it) }.joinToString("\n")
-
-/** Folds each run of [FOLD_MIN] or more settled, successful calls of one category. */
-private fun fold(lines: List<StepLine>): List<StepLine> {
-    val out = ArrayList<StepLine>()
-    var run = ArrayList<CallLine>()
-    fun flush() {
-        if (run.size >= FOLD_MIN) out += foldLine(run) else out += run
-        run = ArrayList()
-    }
-    for (line in lines) {
-        val foldable = line is CallLine && !line.running && !line.failed && !line.stopped
-        if (foldable && run.isNotEmpty() && activityCategory(run.first().call) != activityCategory((line as CallLine).call)) flush()
-        if (foldable) {
-            run += line as CallLine
-        } else {
-            flush()
-            out += line
-        }
-    }
-    flush()
-    return out
-}
-
-private fun foldLine(members: List<CallLine>): FoldLine {
-    val category = activityCategory(members.first().call)
-    val calls = members.map { it.call }
-    val starts = calls.map { it.timestamp }
-    val ends = calls.map { it.observedEndedAt }
-    val span = if (starts.all { it != null } && ends.all { it != null }) {
-        ends.maxOf { it!! } - starts.minOf { it!! }
-    } else {
-        null
-    }
-    val added = members.sumOf { it.diff?.added ?: 0 }
-    val removed = members.sumOf { it.diff?.removed ?: 0 }
-    return FoldLine(
-        key = members.first().key,
-        icon = members.first().icon,
-        label = category.many(members.size).replaceFirstChar { it.uppercaseChar() },
-        subtitle = foldSubtitle(category, members),
-        durationMs = span?.takeIf { it >= 0 },
-        diff = if (added > 0 || removed > 0) LineStat(added, removed) else null,
-        members = members,
-    )
-}
-
-/** Reads name their folders, commands and searches their own words; edits list files when opened. */
-private fun foldSubtitle(category: ActivityCategory, members: List<CallLine>): String? = when (category) {
-    ActivityCategory.FileRead -> {
-        val folders = members.mapNotNull { line -> toolCallPath(line.call)?.let(::parentFolder) }.distinct()
-        when {
-            folders.isEmpty() -> null
-            folders.size <= 3 -> folders.joinToString(", ")
-            else -> folders.take(2).joinToString(", ") + ", ${folders.size - 2} more folders"
-        }
-    }
-    ActivityCategory.Command, ActivityCategory.Search -> members.joinToString(", ") { it.sentence.target }.ifBlank { null }
-    else -> null
-}
-
-/** The last two folders above a file: `src/settings` for `/repo/src/settings/page.tsx`. */
-internal fun parentFolder(path: String): String? {
-    val parts = path.replace('\\', '/').trimEnd('/').split('/').filter { it.isNotEmpty() }.dropLast(1)
-    return parts.takeLast(2).joinToString("/").ifEmpty { null }
-}
 
 /** The turn header's words: "Working for 1m 12s" while it runs, else "Worked for 4m 10s". */
 fun turnHeaderLabel(active: Boolean, startedAt: Long?, durationMs: Long?, nowMs: Long, statusLine: String? = null): String {
@@ -245,9 +205,10 @@ fun turnHeaderLabel(active: Boolean, startedAt: Long?, durationMs: Long?, nowMs:
 fun formatStepDuration(ms: Long): String = formatTurnDuration(ms) ?: "0s"
 
 /** The turn's failed steps; a subagent's own end is its row's to tell. */
-fun failedSteps(items: List<TimelineItem>): Int = items.count { item ->
+fun failedSteps(items: List<TimelineItem>): Int = items.count(::isFailedStep)
+
+private fun isFailedStep(item: TimelineItem): Boolean =
     item is TimelineItem.Tool && !item.tool.isSubagentCall && !item.tool.planTool && item.tool.status == ToolCallStatus.Failed
-}
 
 /** "1 step failed" / "2 steps failed". */
 fun failedStepsLabel(count: Int): String = "$count ${if (count == 1) "step" else "steps"} failed"

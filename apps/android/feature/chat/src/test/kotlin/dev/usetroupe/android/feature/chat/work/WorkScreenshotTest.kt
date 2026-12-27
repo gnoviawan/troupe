@@ -109,13 +109,27 @@ class WorkScreenshotTest {
 
     @Test fun c1LiveTurn() = chat("v2-c1-live-turn", WorkFakes.liveTurn)
 
+    /** Opens the run of steps whose row starts with [label]. */
+    private fun openRun(label: String) {
+        composeRule.onNodeWithContentDescription(label, substring = true).performClick()
+        composeRule.waitForIdle()
+    }
+
+    @Test fun stepsFolded() = chat("steps_folded", WorkFakes.interleavedTurn)
+
+    @Test fun stepsFoldedLight() = chat("steps_folded_light", WorkFakes.interleavedTurn, dark = false)
+
+    @Test fun stepsOpen() = chat("steps_open", WorkFakes.interleavedTurn) { openRun("Thought 2 times") }
+
     @Test fun c2ThoughtAndOutput() = chat("v2-c2-thought-output", WorkFakes.thoughtAndOutput) {
+        openRun("Thought, ran 1 command")
         composeRule.onAllNodesWithText("Thought for", substring = true)[0].performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Ran bun test visual --ci", substring = true).performClick()
     }
 
     @Test fun c3EditDiff() = chat("v2-c3-edit-diff", WorkFakes.liveTurn) {
+        openRun("Read 1 file, ran 1 search")
         composeRule.onNodeWithContentDescription("Edited login.spec.ts", substring = true).performClick()
     }
 
@@ -160,7 +174,11 @@ class WorkScreenshotTest {
     )
 
     /** A failed step no longer keeps its turn open: the reader opens it. */
-    private fun openFailedTurn() = composeRule.onNodeWithText("1 step failed").performClick().let {}
+    private fun openFailedTurn() {
+        composeRule.onNodeWithText("1 step failed").performClick()
+        composeRule.waitForIdle()
+        openRun("Read 1 file, edited 1 file")
+    }
 
     @Test fun failedTurn() = chat("d-failed-turn", WorkFakes.failedTurn, busy = false, before = ::openFailedTurn)
 
@@ -175,10 +193,10 @@ class WorkScreenshotTest {
 
     @Test fun longTurnFolded() = chat("d-long-turn_folded", WorkFakes.longTurn, busy = false, title = "Add dark mode to settings")
 
-    @Test fun longTurnEdits() = chat("d-long-turn_edits", WorkFakes.longTurn, busy = false, title = "Add dark mode to settings") {
+    @Test fun longTurnSteps() = chat("d-long-turn_steps", WorkFakes.longTurn, busy = false, title = "Add dark mode to settings") {
         composeRule.onNodeWithText("Worked 4m 10s", substring = true).performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Edited 3 files", substring = true).performClick()
+        openRun("Thought, read 44 files")
     }
 
     @Test fun subagentDetail() = chat(

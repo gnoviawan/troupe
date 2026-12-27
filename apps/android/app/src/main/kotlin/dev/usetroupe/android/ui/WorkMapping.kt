@@ -24,7 +24,6 @@ import dev.usetroupe.android.feature.chat.work.ChangedFileStatus
 import dev.usetroupe.android.feature.chat.work.ChangesSource
 import dev.usetroupe.android.feature.chat.work.ChangesUiState
 import dev.usetroupe.android.feature.chat.work.ChatWorkUiState
-import dev.usetroupe.android.feature.chat.work.FailedLine
 import dev.usetroupe.android.feature.chat.work.LineStat
 import dev.usetroupe.android.feature.chat.work.MessageBlock
 import dev.usetroupe.android.feature.chat.work.MessageRole
@@ -56,8 +55,8 @@ import dev.usetroupe.android.feature.chat.work.groupTurnActivity
 import dev.usetroupe.android.feature.chat.work.isFileCreation
 import dev.usetroupe.android.feature.chat.work.isRunning
 import dev.usetroupe.android.feature.chat.work.isSubagentCall
+import dev.usetroupe.android.feature.chat.work.lastFailedStep
 import dev.usetroupe.android.feature.chat.work.readableOutput
-import dev.usetroupe.android.feature.chat.work.stepLines
 import dev.usetroupe.android.feature.chat.work.subagentRowState
 import dev.usetroupe.android.feature.chat.work.subagentStatus
 import dev.usetroupe.android.feature.chat.work.toolCallChangedPaths
@@ -750,7 +749,7 @@ object WorkMapping {
             val thinking = activity?.items?.lastOrNull() is TimelineItem.ThoughtGroup
             return StripStatus.Working(if (thinking) "Thinking" else WORKING, activity?.startedAt)
         }
-        val failed = activity?.let { stepLines(it.items, active = false) }?.lastOrNull { it is FailedLine } as? FailedLine
+        val failed = activity?.let { lastFailedStep(it.items) }
         return if (failed != null) StripStatus.Failed(failedStripText(failed.line)) else StripStatus.Idle
     }
 

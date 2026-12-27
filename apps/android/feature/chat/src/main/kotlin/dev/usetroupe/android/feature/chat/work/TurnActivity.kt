@@ -24,7 +24,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -46,6 +45,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.ShimmerText
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeHairline
@@ -106,11 +106,11 @@ fun WorkRow(
 }
 
 /**
- * A turn's work (mockup `chat-working`, `d-long-turn`). Live, it reads "Working for 1m 12s" over one
- * sentence per step, the running one with a spinner and a live timer. Once the reply is there it
- * folds to "Worked for 4m 10s" over the turn's summary, also when a step failed ([TurnFold]); opened,
- * runs of one kind fold into one row, and a failed step is a card that says what failed and offers
- * Retry and "Ask <agent> to fix". While its steps scroll by, its header stays at the list's top.
+ * A turn's work. It reads "Working for 1m 12s" over the agent's messages, with the steps between two
+ * of them folded into one row as on the desktop ([RunLine]). Once the reply is there the turn folds to
+ * "Worked for 4m 10s" over its summary, also when a step failed ([TurnFold]). A failed step of an ended
+ * turn is a card in its run that says what failed and offers Retry and "Ask <agent> to fix". While its
+ * steps scroll by, the turn's header stays at the list's top.
  */
 @Composable
 fun TurnActivity(
@@ -128,7 +128,7 @@ fun TurnActivity(
     val asLive = fold.asLive
     val lines = remember(item.items, item.active, stopped, asLive) { stepLines(item.items, item.active, stopped, asLive) }
     val failures = remember(item.items, item.active) { if (item.active) 0 else failedSteps(item.items) }
-    var stepLimit by rememberSaveable(item.items.firstOrNull()?.key ?: "") { mutableIntStateOf(TURN_STEP_WINDOW) }
+    val window = rememberSaveable(item.key, saver = StepWindow.Saver) { StepWindow() }
     val calls = remember(item.items) { item.items.mapNotNull { (it as? TimelineItem.Tool)?.tool?.takeUnless { tool -> tool.planTool } } }
     val summary = remember(calls) { summarizeToolActivity(calls) }
     val worked = remember(calls, item.durationMs) { workedSummary(item.durationMs, calls) }
@@ -166,24 +166,7 @@ fun TurnActivity(
         }
         ChatCollapse(collapse) {
             Column(Modifier.skipTop { header.skipped }.fillMaxWidth().padding(start = 2.dp, bottom = 4.dp)) {
-                val following = Snapshot.withoutReadObservation { place?.atLiveEdge ?: true }
-                val hidden = fold.hiddenSteps(lines.size, stepLimit, following)
-                if (hidden > 0) {
-                    Text(
-                        text = showEarlierLabel(hidden),
-                        style = TroupeTheme.typography.row,
-                        color = TroupeTheme.colors.mutedForeground,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = StepTapHeight)
-                            .clickable(role = Role.Button) { stepLimit += TURN_STEP_PAGE }
-                            .padding(vertical = 12.dp),
-                    )
-                }
-                lines.drop(hidden).forEachIndexed { index, line ->
-                    val last = item.active && index == lines.size - hidden - 1
-                    key(line.key) { StepRow(line, last, parentTurn, narration) }
-                }
+                StepRows(lines, window, live = item.active, parentTurn, narration)
             }
         }
         if (stopped && !item.active) StoppedNotice()
@@ -267,11 +250,34 @@ private fun TurnHeader(
     }
 }
 
+/** The steps [window] shows of [lines], under "Show earlier" for the rest. */
+@Composable
+private fun StepRows(lines: List<StepLine>, window: StepWindow, live: Boolean, parentTurn: ParentTurn, narration: NarrationContent) {
+    val place = LocalTranscriptPlace.current
+    val following = Snapshot.withoutReadObservation { place?.atLiveEdge ?: true }
+    val hidden = window.hiddenSteps(lines.size, following)
+    if (hidden > 0) {
+        Text(
+            text = showEarlierLabel(hidden),
+            style = TroupeTheme.typography.row,
+            color = TroupeTheme.colors.mutedForeground,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = StepTapHeight)
+                .clickable(role = Role.Button, onClick = window::showEarlier)
+                .padding(vertical = 12.dp),
+        )
+    }
+    lines.drop(hidden).forEachIndexed { index, line ->
+        key(line.key) { StepRow(line, isLiveTail = live && index == lines.size - hidden - 1, parentTurn, narration) }
+    }
+}
+
 @Composable
 private fun StepRow(line: StepLine, isLiveTail: Boolean, parentTurn: ParentTurn, narration: NarrationContent) {
     when (line) {
         is CallLine -> CallStepRow(line)
-        is FoldLine -> FoldStepRow(line)
+        is RunLine -> RunRow(line, isLiveTail, parentTurn, narration)
         is ThoughtLine -> ThoughtStepRow(line, isLiveTail)
         is NarrationLine -> narration(line.message, isLiveTail)
         is SubagentLine -> SubagentGroup(line.calls, parentTurn)
@@ -426,15 +432,16 @@ private fun StepOutput(output: String) {
 }
 
 /**
- * A fold of one kind: "Read 44 files" over its folders, the span it took and a chevron. Opened,
- * edits list one row per file (each opens the diff), other folds list their steps.
+ * A run of steps, folded: a chevron, "Thought 4 times, ran 16 commands" and its `+a −b`. The words
+ * shimmer while the run is the turn's live end, and are red once one of its steps failed.
  */
 @Composable
-private fun FoldStepRow(line: FoldLine) {
+private fun RunRow(line: RunLine, isLiveTail: Boolean, parentTurn: ParentTurn, narration: NarrationContent) {
     val colors = TroupeTheme.colors
-    val env = LocalWorkEnvironment.current
     var open by rememberSaveable(line.key) { mutableStateOf(false) }
-    val time = line.durationMs?.let(::formatStepDuration)
+    val window = rememberSaveable(line.key, saver = StepWindow.Saver) { StepWindow() }
+    val ink = if (line.failed) colors.destructive else colors.mutedForeground
+    val (label, added, removed) = line.summary
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier
@@ -442,66 +449,35 @@ private fun FoldStepRow(line: FoldLine) {
                 .heightIn(min = StepTapHeight)
                 .clickable(role = Role.Button) { open = !open }
                 .semantics(mergeDescendants = true) {
-                    contentDescription = listOfNotNull(line.label, line.subtitle, time).joinToString(", ")
+                    contentDescription = listOfNotNull(
+                        label,
+                        "$added added, $removed removed".takeIf { added > 0 || removed > 0 },
+                        "a step failed".takeIf { line.failed },
+                    ).joinToString(", ")
                     stateDescription = if (open) "Expanded" else "Collapsed"
-                }
-                .padding(vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                },
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
-                Icon(line.icon.vector(), contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(16.dp))
-            }
-            Column(Modifier.weight(1f)) {
+            DisclosureChevron(open, size = 16.dp, tint = ink)
+            // Swapped in place: the counts change with every step, too often to animate.
+            if (isLiveTail) {
+                ShimmerText(text = label, style = TroupeTheme.typography.row, modifier = Modifier.weight(1f, fill = false))
+            } else {
                 Text(
-                    sentenceText(StepSentence(line.label, ""), line.diff),
+                    label,
                     style = TroupeTheme.typography.row,
-                    color = colors.foreground,
+                    color = ink,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
-                line.subtitle?.let {
-                    Text(it, style = TroupeTheme.typography.row, color = colors.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
             }
-            if (time != null) Text(time, style = TroupeTheme.typography.numeric, color = colors.mutedForeground, maxLines = 1)
-            DisclosureChevron(open, size = 16.dp, tint = colors.mutedForeground)
+            DiffStat(added, removed)
         }
         ChatCollapse(open) {
-            if (line.files) {
-                val shape = RoundedCornerShape(14.dp)
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(start = 28.dp, top = 4.dp, bottom = 8.dp)
-                        .troupeShadow(TroupeTheme.shadows.control, shape, fill = colors.card)
-                        .clip(shape),
-                ) {
-                    line.members.forEachIndexed { index, member ->
-                        if (index > 0) Box(Modifier.fillMaxWidth().padding(start = 14.dp).height(TroupeHairline.Thin).background(colors.border))
-                        val path = member.diffPath ?: return@forEachIndexed
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = StepTapHeight)
-                                .clickable(role = Role.Button, onClickLabel = "Open diff") { env.onEvent(WorkEvent.OpenChangedFile(path)) }
-                                .semantics(mergeDescendants = true) {
-                                    contentDescription = listOfNotNull(path, member.diff?.let { "${it.added} added, ${it.removed} removed" }).joinToString(", ")
-                                }
-                                .padding(horizontal = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(member.sentence.target, style = TroupeTheme.typography.row, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            member.diff?.let { DiffStat(it.added, it.removed, alwaysShowAdded = true) }
-                            Icon(TroupeIcons.ChevronRight, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                }
-            } else {
-                Column(Modifier.fillMaxWidth().padding(start = 28.dp)) {
-                    line.members.forEach { member -> key(member.key) { CallStepRow(member) } }
-                }
+            Column(Modifier.fillMaxWidth().padding(start = 24.dp)) {
+                StepRows(line.members, window, isLiveTail, parentTurn, narration)
             }
         }
     }

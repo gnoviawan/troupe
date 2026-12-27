@@ -147,6 +147,17 @@ class ToolSummaryTest {
     }
 
     @Test
+    fun callsThatStillRunCountApart() {
+        val calls = listOf(call(ToolKind.Execute), call(ToolKind.Read), call(ToolKind.Execute), call(ToolKind.Execute), call(ToolKind.SwitchMode))
+        val running = setOf(calls[3], calls[4])
+        assertEquals(
+            "Thought 2 times, ran 2 commands, read 1 file, running 1 command, and 1 more",
+            summarizeToolActivity(calls, thoughts = 2, running = { call -> running.any { it === call } })!!.label,
+        )
+        assertEquals("Switched mode", summarizeToolActivity(calls.takeLast(1))!!.label)
+    }
+
+    @Test
     fun pathsAndOutputs() {
         assertEquals("App.tsx", baseName("/repo/src/App.tsx/"))
         assertEquals("x", baseName("x"))

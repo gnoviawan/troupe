@@ -214,20 +214,21 @@ fun describeToolCall(call: WorkToolCall): ToolCallSummary {
     }
 }
 
-internal enum class ActivityCategory(val one: String, val many: (Int) -> String) {
-    Command("ran 1 command", { "ran $it commands" }),
-    FileRead("read 1 file", { "read $it files" }),
-    FileCreated("created 1 file", { "created $it files" }),
-    FileEdited("edited 1 file", { "edited $it files" }),
-    FileDeleted("deleted 1 file", { "deleted $it files" }),
-    FileMoved("moved 1 file", { "moved $it files" }),
-    Search("ran 1 search", { "ran $it searches" }),
-    Fetch("fetched 1 page", { "fetched $it pages" }),
-    Agent("ran 1 agent", { "ran $it agents" }),
-    BackgroundAgent("ran 1 background agent", { "ran $it background agents" }),
-    AgentControl("sent 1 agent command", { "sent $it agent commands" }),
-    Mode("switched mode", { "switched mode $it times" }),
-    Other("used 1 tool", { "used $it tools" }),
+/** A category's settled verb, its running verb, and what one and many of its calls are (Rune `category`, `tool_call.rs`). */
+internal enum class ActivityCategory(val settled: String, val running: String, val one: String, val many: (Int) -> String) {
+    Command("ran", "running", "1 command", { "$it commands" }),
+    FileRead("read", "reading", "1 file", { "$it files" }),
+    FileCreated("created", "creating", "1 file", { "$it files" }),
+    FileEdited("edited", "editing", "1 file", { "$it files" }),
+    FileDeleted("deleted", "deleting", "1 file", { "$it files" }),
+    FileMoved("moved", "moving", "1 file", { "$it files" }),
+    Search("ran", "running", "1 search", { "$it searches" }),
+    Fetch("fetched", "fetching", "1 page", { "$it pages" }),
+    Agent("ran", "running", "1 agent", { "$it agents" }),
+    BackgroundAgent("ran", "running", "1 background agent", { "$it background agents" }),
+    AgentControl("sent", "sending", "1 agent command", { "$it agent commands" }),
+    Mode("switched", "switching", "mode", { "mode $it times" }),
+    Other("used", "using", "1 tool", { "$it tools" }),
 }
 
 /** Create-only edit: some diff, and every diff created its file (`isFileCreation`, `:432-437`). */
@@ -256,32 +257,33 @@ internal fun activityCategory(call: WorkToolCall): ActivityCategory = when {
 /** The label is `nowrap`, so the phrase count bounds its length (`MAX_ACTIVITY_PHRASES`). */
 private const val MAX_ACTIVITY_PHRASES = 4
 
-private class PhraseCount(val one: String, val many: (Int) -> String, val count: Int)
-
 /**
  * Roll calls into one categorized line, "Ran 2 commands, created 1 file", plus summed diff counts.
  * A thought count leads; phrases keep first-occurrence order; past four the label ends
- * ", and N more" where N counts the hidden calls. Null with neither calls nor thoughts
- * (`summarizeToolActivity`, `tool-call-summary.ts:502-531`).
+ * ", and N more" where N counts the hidden calls. The calls that are still [running] count apart, in
+ * the present: "ran 2 commands, running 1 command". Null with neither calls nor thoughts
+ * (`summarizeToolActivity`, `tool-call-summary.ts:502-531`; `summarize`, Rune `tool_call.rs`).
  */
-fun summarizeToolActivity(calls: List<WorkToolCall>, thoughts: Int = 0): ToolActivitySummary? {
+fun summarizeToolActivity(calls: List<WorkToolCall>, thoughts: Int = 0, running: (WorkToolCall) -> Boolean = { false }): ToolActivitySummary? {
     if (calls.isEmpty() && thoughts == 0) return null
-    val counts = LinkedHashMap<ActivityCategory, Int>()
+    val counts = LinkedHashMap<Pair<ActivityCategory, Boolean>, Int>()
     var added = 0
     var removed = 0
     for (call in calls) {
-        val category = activityCategory(call)
-        counts[category] = (counts[category] ?: 0) + 1
+        val key = activityCategory(call) to running(call)
+        counts[key] = (counts[key] ?: 0) + 1
         describeToolCall(call).diffStat?.let {
             added += it.added
             removed += it.removed
         }
     }
-    val entries = counts.map { (category, count) -> PhraseCount(category.one, category.many, count) }.toMutableList()
-    if (thoughts > 0) entries.add(0, PhraseCount("thought", { "thought $it times" }, thoughts))
-    val phrases = entries.take(MAX_ACTIVITY_PHRASES).map { if (it.count == 1) it.one else it.many(it.count) }
-    val hiddenCalls = entries.drop(MAX_ACTIVITY_PHRASES).sumOf { it.count }
-    var label = phrases.joinToString(", ")
+    val phrases = counts.map { (key, count) ->
+        val (category, runs) = key
+        "${if (runs) category.running else category.settled} ${if (count == 1) category.one else category.many(count)}" to count
+    }.toMutableList()
+    if (thoughts > 0) phrases.add(0, (if (thoughts == 1) "thought" else "thought $thoughts times") to thoughts)
+    val hiddenCalls = phrases.drop(MAX_ACTIVITY_PHRASES).sumOf { it.second }
+    var label = phrases.take(MAX_ACTIVITY_PHRASES).joinToString(", ") { it.first }
     if (hiddenCalls > 0) label += ", and $hiddenCalls more"
     return ToolActivitySummary(label.replaceFirstChar { it.uppercaseChar() }, added, removed)
 }
