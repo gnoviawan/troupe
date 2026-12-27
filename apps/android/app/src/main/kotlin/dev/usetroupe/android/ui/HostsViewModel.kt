@@ -211,7 +211,7 @@ class HostsViewModel(
         combine(sessions.links, sessions.activeHostId, hosts.hosts) { links, id, saved ->
             saved?.firstOrNull { it.hostId == id } to links[id]
         },
-        sessions.shownLink(clock).map { it.stage }.distinctUntilChanged(),
+        sessions.shownLink.map { it.stage }.distinctUntilChanged(),
         picker,
         pendingSince,
         coverLocal,

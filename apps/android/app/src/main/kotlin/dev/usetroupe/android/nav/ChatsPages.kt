@@ -204,13 +204,11 @@ private fun settleStarts(app: NavScope) {
  * Home, with the shared composer on the new-chat launcher's state: the draft, agent and project are
  * the launcher's, so New chat opens on them, and Send starts the chat (never an empty chat first).
  * The composer collects that state in its own slot, so typing does not recompose the chat list.
- * Relative times are read again each time Home shows.
  */
 @Composable
 internal fun HomeTab(app: NavScope, shell: ShellUiState, tabBar: @Composable () -> Unit) {
     val target = shell.composerTarget
     LaunchedEffect(target.projectId) { app.vms.launcher.open(target.projectId) }
-    LaunchedEffect(Unit) { app.vms.shell.tick() }
     val menuOpen by remember(app) { app.vms.launcher.state.map { it.menu != null }.distinctUntilChanged() }.collectAsStateWithLifecycle(false)
     val settings by app.vms.settings.state.collectAsStateWithLifecycle()
     val onLauncher: (LauncherEvent) -> Unit = { event ->

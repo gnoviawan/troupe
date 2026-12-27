@@ -478,7 +478,7 @@ class ChatViewModel(
     }.flowOn(compute).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatWorkUiState(canOpenFiles = false))
 
     /** How far a dropped link has come, from the moment the header says it; null while there is nothing to say. */
-    val drop: StateFlow<ReconnectEscalation.Stage?> = sessions.shownLink(clock)
+    val drop: StateFlow<ReconnectEscalation.Stage?> = sessions.shownLink
         .map { shown -> shown.stage?.takeIf { it != ReconnectEscalation.Stage.Quiet } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
