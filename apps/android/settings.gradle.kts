@@ -29,6 +29,8 @@ include(
     ":core:net",
     // The terminal emulator and `/terminal/ws` client (U07a); KMP so the iOS app shares it.
     ":core:terminal",
+    // The engine for the cards an agent writes in a reply; KMP so the iOS app shares it.
+    ":core:cards",
     ":core:data",
     ":core:design",
     ":feature:hosts",
