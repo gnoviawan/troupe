@@ -220,6 +220,27 @@ class AccountMovesTest : PlatformTest() {
     }
 
     @Test
+    fun `an agent that could not be ended keeps the chat until the next call ends it`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped()
+        var kills = 0
+        s.h.link.on(WsRequestType.KillAgent) {
+            kills++
+            if (kills == 1) {
+                WsResult.Failed(RequestFailure.Timeout)
+            } else {
+                s.state.owner = null
+                WsResult.Ok(Empty)
+            }
+        }
+
+        assertEquals(MoveResult.Failed("The agent did not let go of the chat."), s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        assertEquals(listOf("set_chat_claude_account", "kill_agent"), s.moveFrames)
+
+        assertIs<MoveResult.Moved>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        assertEquals(listOf("kill_agent", "spawn_agent", "load_session", "send_prompt"), s.moveFrames.drop(2))
+    }
+
+    @Test
     fun `a second tap joins the first and a later one finds the chat moved`() = runTest(UnconfinedTestDispatcher()) {
         val s = stopped()
         val limit = s.limit
@@ -444,6 +465,21 @@ class AccountMovesTest : PlatformTest() {
         assertEquals(2, s.h.link.sentPrompts.size)
         assertEquals(1, s.h.link.sentPrompts.map { it.turnId }.toSet().size)
         assertEquals(1, s.h.link.callsOf(WsRequestType.SpawnAgent).size)
+    }
+
+    @Test
+    fun `a notice nobody answers in a chat that stays busy is not a move and is not queued`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped()
+        s.busy(true)
+        s.h.link.promptReply = { awaitCancellation() }
+
+        assertEquals(MoveResult.Failed("The computer did not answer in time."), s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        assertEquals(emptyList(), s.h.actions.prompt(chat).value.queued)
+
+        s.h.link.promptReply = { WsResult.Ok(SendPromptReply.Completed(StopReason.EndTurn)) }
+        assertIs<MoveResult.Moved>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        assertEquals(listOf(newAgent, newAgent), s.h.link.sentPrompts.map { it.agentId })
+        assertEquals(1, s.h.link.sentPrompts.map { it.turnId }.toSet().size)
     }
 
     @Test

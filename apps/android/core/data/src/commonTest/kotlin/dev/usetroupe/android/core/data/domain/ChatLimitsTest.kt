@@ -161,6 +161,21 @@ class ChatLimitsTest : PlatformTest() {
     }
 
     @Test
+    fun `no account is named when two others are full and the chosen one has room`() = runTest(UnconfinedTestDispatcher()) {
+        val m = AccountProvider.Claude.methods
+        val w = watch {
+            answer(m.listAccounts, AccountFrames.accounts(default = AccountFrames.WORK.value))
+            answer(m.listUsage, AccountFrames.CLAUDE_USAGE.replace(""""percent":12.0,"resetsAt":null""", """"percent":100.0,"resetsAt":"2026-12-27T18:40:00Z""""))
+        }
+        w.event("user_prompt", """"turnId":"t1","content":[{"type":"text","text":"go"}]""")
+        w.event("agent_error", """"message":"Claude 5-hour limit reached","code":-32603,"providerCode":"provider_quota_exceeded"""")
+
+        assertEquals("5-hour", w.limit?.window)
+        assertNull(w.limit?.account, "Work has used 71%, and Personal and Spare are both full")
+        assertEquals(emptyList(), w.limit?.alternatives?.map { it.name })
+    }
+
+    @Test
     fun `a limit is over when every window started again`() = runTest(UnconfinedTestDispatcher()) {
         val codex = AccountProvider.Codex
         val w = watch(codex) {
