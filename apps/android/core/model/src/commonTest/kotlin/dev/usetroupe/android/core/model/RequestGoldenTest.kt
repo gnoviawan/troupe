@@ -344,6 +344,9 @@ object V1 {
         "question_cancelled" to SessionEvent.QuestionCancelled::class,
         "elicitation_request" to SessionEvent.ElicitationRequested::class,
         "agent_switch" to SessionEvent.AgentSwitched::class,
+        "mcp_install_request" to SessionEvent.InstallRequested::class,
+        "mcp_install_resolved" to SessionEvent.InstallResolved::class,
+        "mcp_registry_changed" to SessionEvent.ConnectorsChanged::class,
     )
 
     /** ws-watch labels this model types. */

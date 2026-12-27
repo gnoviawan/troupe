@@ -1,6 +1,7 @@
 package dev.usetroupe.android.session
 
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
+import dev.usetroupe.android.core.data.connectors.HostConnectors
 import dev.usetroupe.android.core.data.domain.SwitchBlock
 import dev.usetroupe.android.core.data.domain.SwitchGateInputs
 import dev.usetroupe.android.core.data.domain.SwitchOutcome
@@ -88,6 +89,9 @@ interface HostWorkspace {
 
     /** The project's tools for cards in replies (`POST /mcp-servers/call`); null where no host answers them. */
     val cardTools: CardToolsApi? get() = null
+
+    /** The computer's connectors: list, catalog, installs, sign-in and restarts; null where there is no computer to ask. */
+    val connectors: HostConnectors? get() = null
 
     /** The project's branches and worktrees (`/worktree/`); null where no host answers them. */
     val worktrees: WorktreeApi? get() = null
@@ -280,6 +284,7 @@ class DomainWorkspace(
     override val github: GithubApi = HttpGithubApi(http)
     override val linkPreviews: LinkPreviewApi = LinkPreviewApi(http)
     override val cardTools: CardToolsApi = CardToolsApi(http)
+    override val connectors: HostConnectors get() = domain.connectors
 
     override val worktrees: WorktreeApi = WorktreeApi(http)
     override val agentCatalogs: StateFlow<Map<String, SessionControls>> get() = domain.catalogs.catalogs

@@ -1,0 +1,376 @@
+package dev.usetroupe.android.core.design
+
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.SnapSpec
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.TweenSpec
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import dev.usetroupe.android.core.design.sheet.SheetRow
+import dev.usetroupe.android.core.design.sheet.SheetSwitchRow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w360dp-h800dp-mdpi")
+class PartsTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private fun show(fontScale: Float = 1f, dark: Boolean = true, content: @androidx.compose.runtime.Composable () -> Unit) = composeRule.setContent {
+        TroupeTheme(dark = dark, reducedMotion = false) {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) { content() }
+        }
+    }
+
+    @Test
+    fun aRowOpensOnATapAndAsksForItsMenuOnAHold() {
+        val seen = mutableListOf<String>()
+        show { ListRow("Add dark mode", { seen += "open" }, Modifier.testTag("row"), quiet = "Done", onLongClick = { seen += "menu" }) }
+        composeRule.onNodeWithTag("row").assertHeightIsAtLeast(58.dp).performClick()
+        composeRule.onNodeWithTag("row").performTouchInput { longClick() }
+        assertEquals(listOf("open", "menu"), seen)
+    }
+
+    @Test
+    fun aRowSaysItsMarkInWords() {
+        show { ListRow("Fix the login", {}, Modifier.testTag("row"), mark = RowMark.Spinner("Working"), meta = "2m") }
+        composeRule.onNodeWithTag("row")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Working")))
+            .assertHeightIsAtLeast(44.dp)
+    }
+
+    /** Past the words, half way down. */
+    private fun rowColour() = composeRule.onNodeWithTag("row").captureToImage().toPixelMap().let { it[350, it.height / 2] }
+
+    @Test
+    fun aPressedRowFillsAfterFiftyMillisecondsAndAScrollNeverLightsItUp() {
+        show {
+            Column(Modifier.background(TroupeTheme.colors.background).verticalScroll(rememberScrollState())) {
+                ListRow("Add dark mode", {}, Modifier.testTag("row"), quiet = "Done")
+                Box(Modifier.fillMaxWidth().height(2000.dp))
+            }
+        }
+        val rest = rowColour()
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onNodeWithTag("row").performTouchInput { down(center) }
+        composeRule.mainClock.advanceTimeBy(32)
+        assertEquals("nothing yet", rest, rowColour())
+        composeRule.mainClock.advanceTimeBy(200)
+        assertNotEquals("filled", rest, rowColour())
+        composeRule.onNodeWithTag("row").performTouchInput { moveBy(Offset(0f, -40f)) }
+        composeRule.mainClock.advanceTimeBy(300)
+        composeRule.onNodeWithTag("row").performTouchInput { up() }
+        composeRule.mainClock.advanceTimeBy(300)
+        composeRule.onNodeWithTag("row").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, 30f), delayMillis = 16)
+        }
+        composeRule.mainClock.advanceTimeBy(300)
+        assertEquals("a scroll", rest, rowColour())
+    }
+
+    @Test
+    fun aSwitchRowTurnsOverFromItsWordsAndSaysWhyItCannot() {
+        var on by mutableStateOf(false)
+        var allowed by mutableStateOf(true)
+        show { SheetSwitchRow("Use in chats", on, { on = it }, Modifier.testTag("row"), subtitle = "From the next chat on", enabled = allowed, reason = "This phone can only watch") }
+        composeRule.onNodeWithTag("row").assertIsOff()
+        composeRule.onNodeWithText("Use in chats", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("row").assertIsOn()
+        composeRule.onNodeWithText("This phone can only watch").assertDoesNotExist()
+
+        allowed = false
+        composeRule.onNodeWithText("This phone can only watch").assertExists()
+        composeRule.onNodeWithTag("row").assertIsNotEnabled().performClick()
+        assertTrue(on)
+    }
+
+    @Test
+    fun aSwitchInARowKeepsItsTapToItself() {
+        val seen = mutableListOf<String>()
+        show { SheetRow("Linear", end = { TroupeSwitch(false, { seen += "switch $it" }, "Use Linear in chats") }, onClick = { seen += "open" }) }
+        composeRule.onNodeWithContentDescription("Use Linear in chats").assertTouchHeightIsEqualTo(48.dp).performClick()
+        composeRule.onNodeWithText("Linear").performClick()
+        assertEquals(listOf("switch true", "open"), seen)
+    }
+
+    @Test
+    fun aSegmentPicksOneAndATickBoxPicksMany() {
+        var view by mutableStateOf("Inbox")
+        var ticked by mutableStateOf(false)
+        show {
+            Column {
+                Segment(listOf("Inbox", "Focus").map { SegmentOption(it, it) }, view, { view = it }, "View")
+                TickBox(ticked, { ticked = it }, "theme.css in the commit")
+            }
+        }
+        composeRule.onNodeWithText("Focus").performClick()
+        composeRule.onNodeWithText("Focus").assertIsSelected()
+        composeRule.onNodeWithContentDescription("theme.css in the commit").assertHeightIsAtLeast(48.dp).performClick()
+        composeRule.onNodeWithContentDescription("theme.css in the commit").assertIsOn()
+    }
+
+    @Test
+    fun buttonsShareALineAndWrapWhenTheTextIsLarge() {
+        var scale by mutableStateOf(1f)
+        composeRule.setContent {
+            TroupeTheme(dark = true, reducedMotion = true) {
+                CompositionLocalProvider(LocalDensity provides Density(1f, scale)) {
+                    ButtonRow(Modifier.width(320.dp)) {
+                        listOf("Allow once", "Always", "Reject").forEach { TroupeButton(it, {}, Modifier.testTag(it), size = TroupeButtonSize.Phone) }
+                    }
+                }
+            }
+        }
+        fun bounds(tag: String) = composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+        assertEquals(bounds("Allow once").top, bounds("Reject").top)
+        assertEquals(320f, bounds("Reject").right.value, 2f)
+
+        scale = 2f
+        composeRule.waitForIdle()
+        assertTrue(bounds("Reject").top >= bounds("Allow once").bottom)
+        assertTrue(bounds("Reject").right <= 320.dp)
+        composeRule.onNodeWithText("Allow once").assertExists()
+    }
+
+    private fun textOf(words: String): TextLayoutResult {
+        val found = mutableListOf<TextLayoutResult>()
+        val node = composeRule.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode()
+        composeRule.runOnIdle { node.config[SemanticsActions.GetTextLayoutResult].action!!(found) }
+        return found.single()
+    }
+
+    @Test
+    fun aLongOptionKeepsAllItsWordsAndOneWithoutEndShowsThatItIsCut() {
+        val option = "Yes, and don't ask again for bun run test commands in this project"
+        val endless = List(60) { "word$it" }.joinToString(" ")
+        show(fontScale = 2f) {
+            ButtonRow(Modifier.width(320.dp)) {
+                listOf("Yes", option, endless).forEach { TroupeButton(it, {}, Modifier.testTag(it), size = TroupeButtonSize.Phone) }
+            }
+        }
+        assertFalse(textOf(option).hasVisualOverflow)
+        assertTrue(composeRule.onNodeWithTag(option).getUnclippedBoundsInRoot().right <= 320.dp)
+        val cut = textOf(endless)
+        assertTrue(cut.isLineEllipsized(cut.lineCount - 1))
+    }
+
+    @Test
+    fun theButtonsAndRowsOfARaisedCardEndFourteenFromItsSides() {
+        show {
+            Column {
+                RaisedCard(padding = RaisedCardPadding) {
+                    CardTitle("Run this command?", Modifier.testTag("title"), mark = RowMark.Dot(Color.Yellow, "Needs you"))
+                    ButtonRow { TroupeButton("Allow once", {}, Modifier.testTag("button"), size = TroupeButtonSize.Phone) }
+                }
+                RaisedCard { ListRow("Clean up", {}, meta = "now") }
+            }
+        }
+        fun sides(node: SemanticsNodeInteraction) = node.getUnclippedBoundsInRoot().let { it.left.value to it.right.value }
+        assertEquals(28f to 338f, sides(composeRule.onNodeWithTag("title")))
+        assertEquals(22f to 338f, sides(composeRule.onNodeWithTag("button")))
+        assertEquals(338f, sides(composeRule.onNodeWithText("now", useUnmergedTree = true)).second, 0f)
+    }
+
+    /** From above the card to below it, through its middle. */
+    private fun edgeColours(tag: String) = composeRule.onNodeWithTag(tag).captureToImage().toPixelMap().let { map -> List(map.height) { map[180, it] } }
+
+    /** A shadow is dithered, so a pixel may be one step off. */
+    private fun assertSameEdge() = edgeColours("still").zip(edgeColours("moving")).forEachIndexed { y, (still, moving) ->
+        assertEquals("line $y", still.red, moving.red, 2f / 255f)
+    }
+
+    @Test
+    fun aCardThatFollowsItsContentKeepsItsShadowAndHairline() {
+        var tall by mutableStateOf(false)
+        show(dark = false) {
+            Column {
+                listOf("still" to false, "moving" to true).forEach { (tag, moves) ->
+                    Box(Modifier.testTag(tag).background(TroupeTheme.colors.background).padding(vertical = 30.dp)) {
+                        RaisedCard(animateHeight = moves) { Box(Modifier.height(if (tall) 160.dp else 60.dp)) }
+                    }
+                }
+            }
+        }
+        val still = edgeColours("still")
+        assertNotEquals("a shadow right under the card", still.first(), still[92])
+        assertSameEdge()
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.runOnUiThread {
+            tall = true
+            Snapshot.sendApplyNotifications()
+        }
+        composeRule.mainClock.advanceTimeBy(80)
+        val height = composeRule.onNodeWithTag("moving").getUnclippedBoundsInRoot().height
+        assertTrue("$height", height > 121.dp && height < 219.dp)
+        composeRule.mainClock.advanceTimeBy(400)
+        assertSameEdge()
+    }
+
+    @Test
+    fun aFileNameStaysWholeAtALargeTextSize() {
+        show(fontScale = 2f) {
+            ListRow(
+                "settings.tsx",
+                {},
+                meta = "+86 −12",
+                quiet = "src/pages",
+                leading = { TickBox(true, {}, "settings.tsx in the commit") },
+                trailing = { Box(Modifier.width(18.dp)) },
+            )
+        }
+        assertEquals(1, textOf("settings.tsx").lineCount)
+        assertFalse(textOf("+86 −12").hasVisualOverflow)
+    }
+
+    @Test
+    fun onlyARowOfAPickOneListSaysThatItIsNotSelected() {
+        show {
+            Column {
+                SheetRow("Notifications", Modifier.testTag("plain"), onClick = {})
+                SheetRow("Haiku", Modifier.testTag("pick"), selected = false, onClick = {})
+            }
+        }
+        composeRule.onNodeWithTag("plain").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+        composeRule.onNodeWithTag("pick").assertIsNotSelected()
+    }
+
+    @Test
+    fun aLongCommandScrollsAndTheButtonUnderItStays() {
+        show(fontScale = 2f) {
+            Column(Modifier.height(300.dp)) {
+                CommandBox(List(37) { "echo line $it" }.joinToString("\n"), Modifier.weight(1f, fill = false).testTag("command"))
+                TroupeButton("Allow once", {}, size = TroupeButtonSize.Phone)
+            }
+        }
+        assertTrue(composeRule.onNodeWithText("Allow once").getUnclippedBoundsInRoot().bottom <= 300.dp)
+        composeRule.onNodeWithTag("command").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+    }
+
+    @Test
+    fun theEdgeOfAScrollBoxIsSoftOnlyWhileThereIsMore() {
+        lateinit var state: androidx.compose.foundation.ScrollState
+        show {
+            state = rememberScrollState()
+            Box(Modifier.background(Color.Black)) {
+                ScrollBox(Modifier.testTag("box").width(100.dp), maxHeight = 100.dp, state = state) {
+                    Box(Modifier.fillMaxWidth().height(300.dp).background(Color.White))
+                }
+            }
+        }
+        fun lastLine() = composeRule.onNodeWithTag("box").captureToImage().toPixelMap()[50, 98].red
+        assertTrue("soft, was ${lastLine()}", lastLine() < 0.2f)
+        composeRule.runOnIdle { state.dispatchRawDelta(200f) }
+        composeRule.waitForIdle()
+        assertEquals(1f, lastLine(), 0f)
+    }
+
+    @Test
+    fun theMovesHaveTheirValuesAndAreInstantWithoutAnimations() {
+        val full = TroupeMotion.of(reduced = false)
+        val letGo = full.letGo<Float>() as SpringSpec<Float>
+        assertEquals(1f to 600f, letGo.dampingRatio to letGo.stiffness)
+        val travel = full.travel<Float>() as SpringSpec<Float>
+        assertEquals(1f to 320f, travel.dampingRatio to travel.stiffness)
+        assertEquals(listOf(250, 200, 300, 200, 250, 200, 150, 90), full.tweens())
+
+        val none = TroupeMotion.of(reduced = true)
+        listOf<FiniteAnimationSpec<Float>>(none.letGo(), none.travel(), none.page(true), none.sheet(false), none.card(true), none.part(false)).forEach {
+            assertTrue("$it", it is SnapSpec<Float>)
+        }
+        assertEquals(EnterTransition.None to ExitTransition.None, none.partIn to none.partOut)
+    }
+
+    private fun TroupeMotion.tweens() = listOf<FiniteAnimationSpec<Float>>(page(true), page(false), sheet(true), sheet(false), card(true), card(false), part(true), part(false))
+        .map { (it as TweenSpec<Float>).durationMillis }
+
+    private fun path(from: Float, to: Float, velocity: Float, past: Float = 0f, reduced: Boolean = false): List<Float> {
+        val seen = mutableListOf<Float>()
+        composeRule.setContent {
+            LaunchedEffect(Unit) { letGo(from, to, velocity, TroupeMotion.of(reduced), past) { seen += it } }
+        }
+        composeRule.waitForIdle()
+        return seen
+    }
+
+    @Test
+    fun whatTheFingerLetsGoOfLandsAndNeverGoesPast() {
+        val path = path(from = -40f, to = 0f, velocity = 9000f)
+        assertEquals(0f, path.last(), 0f)
+        assertTrue("$path", path.none { it > 0f })
+    }
+
+    @Test
+    fun aThingThrownAwayFromItsPlaceFliesOnBeforeItTurnsRound() {
+        val path = path(from = -40f, to = 0f, velocity = -2000f)
+        assertTrue("$path", path.min() < -55f)
+        assertEquals(0f, path.last(), 0f)
+    }
+
+    @Test
+    fun whatLeavesIsOutQuicklyAndStopsThere() {
+        val path = path(from = -100f, to = -400f, velocity = -1500f, past = 120f)
+        assertEquals(-400f, path.last(), 0f)
+        assertTrue("${path.size} frames", path.size * 16 < 200)
+    }
+
+    @Test
+    fun withoutAnimationsItIsThereAtOnce() = assertEquals(listOf(0f), path(from = -40f, to = 0f, velocity = 900f, reduced = true))
+}
