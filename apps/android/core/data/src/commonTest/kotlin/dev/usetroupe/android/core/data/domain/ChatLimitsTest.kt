@@ -46,7 +46,7 @@ class ChatLimitsTest : PlatformTest() {
     }
 
     private suspend fun TestScope.watch(provider: AccountProvider = AccountProvider.Claude, configure: FakeHostLink.() -> Unit = {}): Watched {
-        val h = accountHost(provider, configure)
+        val h = accountHost(provider, configure = configure)
         h.transcripts.open(chat)
         val seen = mutableListOf<ChatLimit?>()
         backgroundScope.launch { h.limits.of(chat).collect { seen += it } }

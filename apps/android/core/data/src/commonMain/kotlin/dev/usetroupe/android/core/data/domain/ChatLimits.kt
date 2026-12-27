@@ -224,8 +224,8 @@ class ChatLimits(
     /** When the computer sends the chat of [stop] on by itself, if this phone heard it promise that. */
     internal fun resumeAt(stop: ChatStop): Long? = heard.value[stop]?.resumeAt
 
-    /** The chat is still at [stop]: no message came after it. */
-    internal fun isAt(stop: ChatStop): Boolean = promptOf(stop.chat, Long.MAX_VALUE) == stop.prompt
+    /** A message came after [stop]. Not known, so false, while the chat is not open here. */
+    internal fun isPast(stop: ChatStop): Boolean = promptOf(stop.chat, Long.MAX_VALUE).let { it != null && it != stop.prompt }
 
     private fun promptOf(chat: SessionId, seq: Long): String? = transcripts.observe(chat)?.value?.prompt(seq)?.key
 

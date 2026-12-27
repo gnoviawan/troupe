@@ -531,6 +531,77 @@ class ChatActionsTest : PlatformTest() {
         assertEquals(ReopenResult.Failed(null, "The computer did not answer."), waiting.await())
     }
 
+    /** A host without an agent for the chat, that answers each start with the next of [replies]. */
+    private fun startingHost(vararg replies: WsResult<Any>) = FakeHostLink().apply {
+        val left = replies.toMutableList()
+        respond(WsRequestType.ListAgents, emptyList<dev.usetroupe.android.core.model.WsAgentSummary>())
+        on(WsRequestType.SpawnAgent) { left.removeAt(0) }
+        on(WsRequestType.LoadSession) {
+            respond(WsRequestType.ListAgents, Fixtures.agents(Fixtures.LIST_AGENTS.replace("\"ownsSession\":[]", "\"ownsSession\":[\"${Fixtures.CHAT}\"]")))
+            WsResult.Ok(SessionReopenOutcome())
+        }
+    }
+
+    private val startedAgent = WsResult.Ok(Fixtures.spawn(Fixtures.SPAWN_REPLY))
+    private val refusedStart = WsResult.Err(WsError(WsErrorCode("acp_error"), "no free slot"))
+
+    @Test
+    fun `two messages typed while the agent starts share it`() = runTest(UnconfinedTestDispatcher()) {
+        val link = startingHost(startedAgent)
+        val actions = actions(link)
+        val started = link.hold(WsRequestType.SpawnAgent)
+        val first = async { actions.openChat(chatRow(), entry) }
+        val second = async { actions.openChat(chatRow(), entry) }
+        started.complete(Unit)
+
+        assertEquals(ReopenResult.Reopened(agent, ReopenMethod.Load), first.await())
+        assertEquals(ReopenResult.AlreadyLive(agent), second.await())
+        assertEquals(1, link.callsOf(WsRequestType.SpawnAgent).size)
+    }
+
+    @Test
+    fun `the second of two messages gets its own try when the agent did not start for the first`() = runTest(UnconfinedTestDispatcher()) {
+        val link = startingHost(refusedStart, startedAgent)
+        val actions = actions(link)
+        val started = link.hold(WsRequestType.SpawnAgent)
+        val first = async { actions.openChat(chatRow(), entry) }
+        val second = async { actions.openChat(chatRow(), entry) }
+        assertEquals(1, link.callsOf(WsRequestType.SpawnAgent).size)
+        started.complete(Unit)
+
+        assertEquals(ReopenResult.Failed("acp_error", "no free slot"), first.await())
+        assertEquals(ReopenResult.Reopened(agent, ReopenMethod.Load), second.await())
+    }
+
+    @Test
+    fun `a start goes on for the next message when the first caller leaves`() = runTest(UnconfinedTestDispatcher()) {
+        val link = startingHost(startedAgent)
+        val actions = actions(link)
+        val started = link.hold(WsRequestType.SpawnAgent)
+        val first = async { actions.openChat(chatRow(), entry) }
+        first.cancel()
+        val second = async { actions.openChat(chatRow(), entry) }
+        started.complete(Unit)
+
+        assertEquals(ReopenResult.AlreadyLive(agent), second.await())
+        assertEquals(1, link.callsOf(WsRequestType.SpawnAgent).size)
+    }
+
+    @Test
+    fun `a caller that leaves while it waits starts nothing and is not in the way`() = runTest(UnconfinedTestDispatcher()) {
+        val link = startingHost(refusedStart, startedAgent)
+        val actions = actions(link)
+        val started = link.hold(WsRequestType.SpawnAgent)
+        val first = async { actions.openChat(chatRow(), entry) }
+        val second = async { actions.openChat(chatRow(), entry) }
+        second.cancel()
+        started.complete(Unit)
+
+        assertEquals(ReopenResult.Failed("acp_error", "no free slot"), first.await())
+        assertEquals(1, link.callsOf(WsRequestType.SpawnAgent).size)
+        assertEquals(ReopenResult.Reopened(agent, ReopenMethod.Load), actions.openChat(chatRow(), entry))
+    }
+
     @Test
     fun `an agent that cannot replay history leaves the chat read-only`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()

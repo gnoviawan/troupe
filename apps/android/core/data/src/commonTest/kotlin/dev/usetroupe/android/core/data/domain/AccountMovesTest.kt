@@ -1,5 +1,9 @@
 package dev.usetroupe.android.core.data.domain
 
+import dev.usetroupe.android.core.data.connectors.ChatConnectors
+import dev.usetroupe.android.core.data.connectors.ConnectorsRepository
+import dev.usetroupe.android.core.data.connectors.RestartBlock
+import dev.usetroupe.android.core.data.connectors.RestartResult
 import dev.usetroupe.android.core.data.testing.PlatformTest
 import dev.usetroupe.android.core.model.AccountChoiceReply
 import dev.usetroupe.android.core.model.AccountId
@@ -32,10 +36,13 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -101,6 +108,24 @@ class AccountMovesTest : PlatformTest() {
 
         val moveFrames: List<String> get() = h.frames(MOVE_FRAMES)
 
+        val row: ChatSummary get() = h.chats.chats.value.single { it.id.value == Fixtures.CHAT }
+
+        /** What the app does with a typed message when it sees no agent: it opens the chat, then sends. */
+        suspend fun type(text: String): ReopenResult = h.actions.openChat(row).also { opened ->
+            val agent = when (opened) {
+                is ReopenResult.AlreadyLive -> opened.agentId
+                is ReopenResult.Reopened -> opened.agentId
+                else -> return@also
+            }
+            h.actions.submit(SessionId(Fixtures.CHAT), agent, text)
+        }
+
+        /** The host ended the idle agent some time after the limit. */
+        suspend fun agentEnds() {
+            state.owner = null
+            h.agents.refresh()
+        }
+
         suspend fun event(type: String, fields: String) {
             seq++
             h.link.stream(Fixtures.CHAT).event(
@@ -131,9 +156,13 @@ class AccountMovesTest : PlatformTest() {
         }
     }
 
-    private suspend fun TestScope.open(others: String = "", configure: FakeHostLink.(HostState) -> Unit = {}): Stopped {
+    private suspend fun TestScope.open(
+        others: String = "",
+        computer: CoroutineScope = backgroundScope,
+        configure: FakeHostLink.(HostState) -> Unit = {},
+    ): Stopped {
         lateinit var state: HostState
-        val h = accountHost {
+        val h = accountHost(scope = computer) {
             state = HostState(this, others)
             configure(state)
         }
@@ -145,11 +174,14 @@ class AccountMovesTest : PlatformTest() {
     }
 
     /** The turn failed at the limit and is over. */
-    private suspend fun TestScope.stopped(others: String = "", configure: FakeHostLink.(HostState) -> Unit = {}): Stopped =
-        open(others, configure).apply {
-            userPrompt(Fixtures.TURN)
-            event("prompt_complete", limitError(Fixtures.TURN))
-        }
+    private suspend fun TestScope.stopped(
+        others: String = "",
+        computer: CoroutineScope = backgroundScope,
+        configure: FakeHostLink.(HostState) -> Unit = {},
+    ): Stopped = open(others, computer, configure).apply {
+        userPrompt(Fixtures.TURN)
+        event("prompt_complete", limitError(Fixtures.TURN))
+    }
 
     /** The limit holds the turn this phone started open. */
     private suspend fun TestScope.hanging(others: String = ""): Stopped = open(others).apply {
@@ -360,39 +392,168 @@ class AccountMovesTest : PlatformTest() {
     }
 
     @Test
-    fun `a message typed while the new agent starts goes to that agent`() = runTest(UnconfinedTestDispatcher()) {
+    fun `a message typed while the new agent starts goes to that agent behind the notice`() = runTest(UnconfinedTestDispatcher()) {
         val s = stopped()
-        val row = s.h.chats.chats.value.single { it.id == chat }
         val started = s.h.link.hold(WsRequestType.SpawnAgent)
         val move = async { s.h.moves.goOn(chat, s.limit, AccountFrames.WORK) }
         assertEquals(listOf("set_chat_claude_account", "kill_agent", "spawn_agent"), s.moveFrames)
 
-        val opened = async { s.h.actions.openChat(row) }
+        val typed = async { s.type("continue") }
         started.complete(Unit)
 
         assertIs<MoveResult.Moved>(move.await())
-        assertEquals(ReopenResult.Reopened(newAgent, ReopenMethod.Load), opened.await())
-        assertEquals(listOf("set_chat_claude_account", "kill_agent", "spawn_agent", "load_session", "send_prompt"), s.moveFrames)
+        assertEquals(ReopenResult.AlreadyLive(newAgent), typed.await())
+        runCurrent()
+        assertEquals(listOf("set_chat_claude_account", "kill_agent", "spawn_agent", "load_session", "send_prompt", "send_prompt"), s.moveFrames)
+        assertEquals(listOf(newAgent to "You moved this chat", newAgent to "continue"), s.h.link.sentPrompts.map { it.agentId to it.start })
+    }
+
+    @Test
+    fun `a message typed while the computer stores the account gets the agent of the move`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped()
+        s.agentEnds()
+        val stored = s.h.link.hold(setChat)
+        val move = async { s.h.moves.goOn(chat, s.limit, AccountFrames.WORK) }
+        val typed = async { s.type("continue") }
+        assertEquals(listOf("set_chat_claude_account"), s.moveFrames)
+        stored.complete(Unit)
+
+        assertIs<MoveResult.Moved>(move.await())
+        assertEquals(ReopenResult.AlreadyLive(newAgent), typed.await())
+        runCurrent()
+        assertEquals(listOf("set_chat_claude_account", "spawn_agent", "load_session", "send_prompt", "send_prompt"), s.moveFrames)
+        assertEquals(listOf(newAgent to "You moved this chat", newAgent to "continue"), s.h.link.sentPrompts.map { it.agentId to it.start })
+    }
+
+    @Test
+    fun `a message typed during a move that fails starts an agent and the move can go on`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped()
+        s.agentEnds()
+        val limit = s.limit
+        var starts = 0
+        s.h.link.on(WsRequestType.SpawnAgent) {
+            starts++
+            if (starts == 1) {
+                WsResult.Err(WsError(WsErrorCode("acp_error"), "no free slot"))
+            } else {
+                WsResult.Ok(Fixtures.spawn(Fixtures.SPAWN_REPLY.replace(Fixtures.AGENT, NEW_AGENT)))
+            }
+        }
+        val stored = s.h.link.hold(setChat)
+        val move = async { s.h.moves.goOn(chat, limit, AccountFrames.WORK) }
+        val typed = async { s.type("continue") }
+        stored.complete(Unit)
+
+        assertEquals(MoveResult.Failed("no free slot"), move.await())
+        assertEquals(ReopenResult.Reopened(newAgent, ReopenMethod.Load), typed.await())
+        runCurrent()
+        assertEquals(listOf("set_chat_claude_account", "spawn_agent", "spawn_agent", "load_session", "send_prompt"), s.moveFrames)
+        assertEquals(listOf(newAgent to "continue"), s.h.link.sentPrompts.map { it.agentId to it.start })
+
+        assertEquals("Work", assertIs<MoveResult.Moved>(s.h.moves.goOn(chat, limit, AccountFrames.WORK)).account.name)
+        assertEquals(listOf("send_prompt"), s.moveFrames.drop(5))
+        assertEquals(newAgent to "You moved this chat", s.h.link.sentPrompts.last().let { it.agentId to it.start })
     }
 
     @Test
     fun `an agent that starts for a typed message is not taken for one on the new account`() = runTest(UnconfinedTestDispatcher()) {
         val s = stopped()
-        val row = s.h.chats.chats.value.single { it.id == chat }
-        s.state.owner = null
-        s.h.agents.refresh()
+        s.agentEnds()
         val started = s.h.link.hold(WsRequestType.SpawnAgent)
-        val opened = async { s.h.actions.openChat(row) }
+        val typed = async { s.type("continue") }
         val move = async { s.h.moves.goOn(chat, s.limit, AccountFrames.WORK) }
         assertEquals(listOf("spawn_agent"), s.moveFrames)
         started.complete(Unit)
 
-        assertIs<ReopenResult.Reopened>(opened.await())
+        assertIs<ReopenResult.Reopened>(typed.await())
         assertIs<MoveResult.Moved>(move.await())
+        runCurrent()
         assertEquals(
-            listOf("spawn_agent", "load_session", "set_chat_claude_account", "kill_agent", "spawn_agent", "load_session", "send_prompt"),
+            listOf("spawn_agent", "load_session", "set_chat_claude_account", "kill_agent", "spawn_agent", "load_session", "send_prompt", "send_prompt"),
             s.moveFrames,
         )
+        assertEquals(listOf("You moved this chat", "continue"), s.h.link.sentPrompts.map { it.start })
+    }
+
+    /** The connectors of the chat's computer; the chat itself runs without any. */
+    private fun TestScope.connectorsOf(h: AccountHost) =
+        ChatConnectors(h.link, ConnectorsRepository(h.link, backgroundScope), h.agents, PickerRepository(h.link, backgroundScope), h.actions, backgroundScope)
+
+    @Test
+    fun `a restart for connectors during a move takes the agent of the move`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped()
+        val connectors = connectorsOf(s.h)
+        runCurrent()
+        val stored = s.h.link.hold(setChat)
+        val move = async { s.h.moves.goOn(chat, s.limit, AccountFrames.WORK) }
+        val restart = async { connectors.restart(s.row, SwitchGateInputs()) }
+        assertEquals(listOf("set_chat_claude_account"), s.moveFrames)
+        stored.complete(Unit)
+
+        assertIs<MoveResult.Moved>(move.await())
+        assertEquals(newAgent, assertIs<RestartResult.Restarted>(restart.await()).agentId)
+        assertEquals(listOf("set_chat_claude_account", "kill_agent", "spawn_agent", "load_session", "send_prompt"), s.moveFrames)
+    }
+
+    @Test
+    fun `a restart for connectors does not cut off the notice of a move`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped()
+        val connectors = connectorsOf(s.h)
+        runCurrent()
+        s.h.link.promptReply = { awaitCancellation() }
+        val move = async { s.h.moves.goOn(chat, s.limit, AccountFrames.WORK) }
+        val restart = async { connectors.restart(s.row, SwitchGateInputs()) }
+        s.userPrompt(checkNotNull(s.h.link.sentPrompts.single().turnId).value)
+
+        assertIs<MoveResult.Moved>(move.await())
+        assertEquals(RestartResult.Blocked(RestartBlock.Busy), restart.await())
+        assertEquals(listOf("set_chat_claude_account", "kill_agent", "spawn_agent", "load_session", "send_prompt"), s.moveFrames)
+    }
+
+    @Test
+    fun `a move during a restart for connectors comes after it`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped()
+        val connectors = connectorsOf(s.h)
+        runCurrent()
+        val ended = s.h.link.hold(WsRequestType.KillAgent)
+        val restart = async { connectors.restart(s.row, SwitchGateInputs()) }
+        val move = async { s.h.moves.goOn(chat, s.limit, AccountFrames.WORK) }
+        assertEquals(listOf("kill_agent"), s.moveFrames)
+        ended.complete(Unit)
+
+        assertIs<RestartResult.Restarted>(restart.await())
+        assertIs<MoveResult.Moved>(move.await())
+        assertEquals(
+            listOf("kill_agent", "spawn_agent", "load_session", "set_chat_claude_account", "kill_agent", "spawn_agent", "load_session", "send_prompt"),
+            s.moveFrames,
+        )
+    }
+
+    @Test
+    fun `a move that ends with its computer answers everybody who waits`() = runTest(UnconfinedTestDispatcher()) {
+        val computer = CoroutineScope(coroutineContext + Job())
+        val s = stopped(computer = computer)
+        s.agentEnds()
+        s.h.link.hold(setChat)
+        val move = async { s.h.moves.goOn(chat, s.limit, AccountFrames.WORK) }
+        val typed = async { s.type("continue") }
+
+        computer.cancel()
+
+        assertEquals(MoveResult.Failed("The computer did not answer in time."), move.await())
+        assertEquals(ReopenResult.Failed(null, "The computer did not answer."), typed.await())
+    }
+
+    @Test
+    fun `leaving the chat does not make a half done move somebody else's`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped { it.own = AccountFrames.WORK.value }
+        val move = async { s.h.moves.goOn(chat, s.limit, AccountFrames.WORK) }
+        assertEquals(emptyList(), s.moveFrames)
+
+        s.h.transcripts.close(chat)
+
+        assertEquals("Work", assertIs<MoveResult.Moved>(move.await()).account.name)
+        assertEquals(listOf("set_chat_claude_account", "kill_agent", "spawn_agent", "load_session", "send_prompt"), s.moveFrames)
     }
 
     @Test
