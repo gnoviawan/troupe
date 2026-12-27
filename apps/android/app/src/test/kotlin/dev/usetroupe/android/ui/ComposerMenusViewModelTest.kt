@@ -129,7 +129,7 @@ class ComposerMenusViewModelTest {
         backgroundScope.launch { vm.state.collect {} }
         vm.open("p-web")
         runCurrent()
-        assertEquals(listOf<SlashItem>(SlashItem.Skill(skill.name, skill.description, skill.path)), vm.state.value.assist.sheetItems)
+        assertEquals(listOf<SlashRow>(SlashRow.Item(SlashItem.Skill(skill.name, skill.description, skill.path))), vm.state.value.assist.sheetSections.flatMap { it.rows })
         assertEquals("main", vm.state.value.branch)
 
         val photo = PendingAttachment.Image("p1", "shot.jpg", "image/jpeg", "aGk=")

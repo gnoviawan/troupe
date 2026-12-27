@@ -50,31 +50,26 @@ sealed interface SlashItem {
     data class Skill(override val name: String, override val description: String, val path: String) : SlashItem
 }
 
+/** The skills that match [filter] by name or description, best first. */
+fun skillItems(skills: List<AgentSkill>, filter: String): List<Scored<SlashItem.Skill>> {
+    val rows = skills.filter { it.name.isNotBlank() && it.path.isNotBlank() }.map { SlashItem.Skill(it.name, it.description, it.path) }
+    return rankByFields(rows, filter, names = { listOf(it.name) }, detail = { it.description })
+}
+
 /**
- * The `/` menu rows for [filter]: the skills, then the agent's commands (`slash-menu-model.ts`
- * `buildSlashSections`). A command that repeats an installed skill, by name or as
- * `skill:<name>`, is left out so the skill is listed once. The filter matches name or
- * description, case-insensitive.
+ * The agent's commands that match [filter] by name or description, best first. A command that
+ * repeats one of the installed [skills], by name or as `skill:<name>`, is left out so the skill is
+ * listed once (`slash-menu-model.ts` `buildSlashSections`).
  */
-fun slashItems(commands: List<AvailableCommand>, skills: List<AgentSkill>, filter: String): List<SlashItem> {
+fun commandItems(commands: List<AvailableCommand>, skills: List<AgentSkill>, filter: String): List<Scored<SlashItem.Command>> {
     val skillNames = skills.map { it.name.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
-    val skillRows = skills
-        .filter { it.name.isNotBlank() && it.path.isNotBlank() }
-        .filter { matches(filter, it.name, it.description) }
-        .map { SlashItem.Skill(it.name, it.description, it.path) }
-    val commandRows = commands
+    val rows = commands
         .filter { command -> command.name.lowercase().let { it !in skillNames && it.removePrefix(SKILL_PREFIX) !in skillNames } }
-        .filter { matches(filter, it.name, it.description) }
         .map { SlashItem.Command(it.name, it.description, it.hint) }
-    return skillRows + commandRows
+    return rankByFields(rows, filter, names = { listOf(it.name) }, detail = { it.description })
 }
 
 private const val SKILL_PREFIX = "skill:"
-
-private fun matches(filter: String, vararg fields: String): Boolean {
-    val f = filter.trim().lowercase()
-    return f.isEmpty() || fields.any { it.lowercase().contains(f) }
-}
 
 /**
  * The `@` menu rows from a `/search/file-names` answer (`GET /search/file-names?root=&query=`,
@@ -95,17 +90,19 @@ fun fileMentions(root: String, hits: List<FileNameHit>): List<FileMention> {
 
 /**
  * The indices of [text] the menu draws bold for [query]: the first case-insensitive run of the
- * whole query, else its letters in order (a fuzzy hit). Empty when the query does not match.
+ * whole query, else its letters in order (a fuzzy hit). A space and a dash are the same letter, as
+ * in [commandScore]. Empty when the query does not match.
  */
 fun matchedIndices(text: String, query: String): List<Int> {
-    val q = query.trim()
+    val q = foldSpaces(query.trim())
     if (q.isEmpty()) return emptyList()
-    val at = text.indexOf(q, ignoreCase = true)
+    val name = foldSpaces(text)
+    val at = name.indexOf(q, ignoreCase = true)
     if (at >= 0) return (at until at + q.length).toList()
     val out = ArrayList<Int>(q.length)
     var from = 0
     for (c in q) {
-        val i = (from until text.length).firstOrNull { text[it].equals(c, ignoreCase = true) } ?: return emptyList()
+        val i = (from until name.length).firstOrNull { name[it].equals(c, ignoreCase = true) } ?: return emptyList()
         out += i
         from = i + 1
     }

@@ -4,6 +4,7 @@ import dev.usetroupe.android.core.data.composer.ComposeResult
 import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.composer.PendingAttachment
 import dev.usetroupe.android.core.data.composer.SlashItem
+import dev.usetroupe.android.core.data.workspace.AgentSkill
 import dev.usetroupe.android.core.model.ContentBlock
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -33,6 +34,9 @@ class ComposerAssistTest {
         assertNull(typed("/").copy(enabled = false).menu)
     }
 
+    private val ComposerAssist.sheetSkill: SlashItem.Skill
+        get() = (sheetSections.first().rows.first() as SlashRow.Item).item as SlashItem.Skill
+
     private fun slash(state: ComposerUiState) = state.menu as InlineMenu.Slash
 
     @Test
@@ -43,6 +47,19 @@ class ComposerAssistTest {
         assertEquals(listOf("review", "compact", "init"), menu.sections[1].rows.map { (it as SlashRow.Item).item.name })
         assertEquals(listOf("compact"), slash(typed("/co")).rows.map { (it as SlashRow.Item).item.name })
         assertTrue(slash(typed("/zzz")).sections.isEmpty())
+    }
+
+    @Test
+    fun `the section with the closest name comes first, so its row is the highlighted one`() {
+        val openPlus = AgentSkill("open-the-plus-side", "", "global", "/s/open-the-plus-side/SKILL.md")
+        val state = typed("/opus").let { it.copy(assist = it.assist.copy(skills = listOf(openPlus))) }
+        assertEquals(listOf("Model", "Skills"), slash(state).sections.map { it.heading })
+        assertEquals("Opus 4.5", (slash(state).rows.first() as SlashRow.Control).label)
+    }
+
+    @Test
+    fun `the slash menu finds a skill typed without its dash`() {
+        assertEquals("bmad-build", (slash(typed("/bmadbuild")).rows.first() as SlashRow.Item).item.name)
     }
 
     @Test
@@ -97,7 +114,7 @@ class ComposerAssistTest {
     @Test
     fun `a skill from the sheet goes after the command that must stay first`() {
         val command = typed("the diff").reduce(ComposerEvent.Assist(AssistEvent.PickSlash(SlashItem.Command("review", "Review"), null)))
-        val skill = MenuFakes.attachSheet.assist.sheetItems.first() as SlashItem.Skill
+        val skill = MenuFakes.attachSheet.assist.sheetSkill
         val state = command.reduce(ComposerEvent.Assist(AssistEvent.PickSlash(skill, null)))
         assertEquals("/review bmad-build the diff", state.draft.text)
         assertEquals(listOf(0 to 7, 8 to 18), state.draft.tokens.map { it.start to it.end })
@@ -122,7 +139,7 @@ class ComposerAssistTest {
 
     @Test
     fun `picking a skill from the sheet puts it first, closes the sheet and frames the send`() {
-        val skill = MenuFakes.attachSheet.assist.sheetItems.first() as SlashItem.Skill
+        val skill = MenuFakes.attachSheet.assist.sheetSkill
         val state = MenuFakes.attachSheet.copy(draft = ComposerDraft("the login story"))
             .reduce(ComposerEvent.Assist(AssistEvent.PickSlash(skill, null)))
         assertNull(state.sheet)
@@ -185,7 +202,7 @@ class ComposerAssistTest {
 
     @Test
     fun `the launcher menus run on the same reducer`() {
-        val skill = MenuFakes.launcherSlash.assist.sheetItems.single()
+        val skill = MenuFakes.launcherSlash.assist.sheetSkill
         val state = MenuFakes.launcherSlash.reduce(LauncherEvent.Assist(AssistEvent.PickSlash(skill, (MenuFakes.launcherSlash.menu as InlineMenu.Slash).trigger)))
         assertEquals("bmad-build ", state.draft.text)
         assertEquals(setOf("bmad-build"), state.draft.skillPaths.keys)
