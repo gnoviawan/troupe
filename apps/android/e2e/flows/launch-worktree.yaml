@@ -6,6 +6,11 @@
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
+- tapOn: "alpha-app, \\d+ chats?"
+- extendedWaitUntil:
+    visible: "Start a task in alpha-app.*"
+    timeout: 15000
+- runFlow: common/home-agent.yaml
 - runFlow: common/open-new-chat.yaml
 - extendedWaitUntil:
     visible: "Project alpha-app, This folder, change"

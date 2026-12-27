@@ -365,7 +365,7 @@ class LauncherViewModel(
                 is ModelPickerEvent.SetOption -> pick(current) {
                     if (e.optionId == ChatMapping.MODE_OPTION_ID) it.copy(modeId = e.value) else it.copy(effort = e.value)
                 }
-                ModelPickerEvent.Open, ModelPickerEvent.OpenModels, is ModelPickerEvent.ListAction -> askIfUnknown()
+                ModelPickerEvent.OpenModels, is ModelPickerEvent.ListAction -> askIfUnknown()
                 else -> Unit
             }
             LauncherEvent.Launch -> if (current.canLaunch) {
@@ -400,8 +400,9 @@ class LauncherViewModel(
     }
 
     /**
-     * Has the picked agent say what it offers when the phone does not know: the list is open, so the
-     * user waits for it. It needs a project's folder, and a phone that may start agents.
+     * Has the picked agent say what it offers when the phone does not know. It starts the agent, so
+     * only a pick of the agent or a look at its models does it. It needs a project's folder, and a
+     * phone that may start agents.
      */
     private fun askIfUnknown() {
         val ws = sessions.workspace.value ?: return

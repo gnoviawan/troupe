@@ -221,9 +221,10 @@ class LauncherChoicesTest {
         val vm = launcher()
         assertEquals("Default model", vm.state.value.modelLabel)
         assertNull(vm.state.value.mode)
-        assertTrue("nothing starts before the list is open", ws.asked.isEmpty())
+        on(vm, pick(ModelPickerEvent.Open))
+        assertTrue("nothing starts before its models are looked at", ws.asked.isEmpty())
 
-        assertEquals(ModelListState.Loading(), on(vm, pick(ModelPickerEvent.Open), pick(ModelPickerEvent.OpenModels)).picker.models)
+        assertEquals(ModelListState.Loading(), on(vm, pick(ModelPickerEvent.OpenModels)).picker.models)
         answer.complete(Unit)
         runCurrent()
         assertEquals("Sonnet 5.5", vm.state.value.modelLabel)
@@ -235,7 +236,7 @@ class LauncherChoicesTest {
     fun anAgentThatDoesNotAnswerSaysWhyAndCanBeAskedAgain() = runTest(main.dispatcher) {
         ws.askResult = AskResult.Failed("spawn_failed", "npx not found")
         val vm = launcher()
-        val state = on(vm, pick(ModelPickerEvent.Open))
+        val state = on(vm, pick(ModelPickerEvent.OpenModels))
         assertEquals(ModelListState.Failed("Claude Code did not list its models", "npx not found"), state.picker.models)
         assertEquals("Default model", state.modelLabel)
         assertTrue("it can still start", on(vm, type).canLaunch)
@@ -247,7 +248,7 @@ class LauncherChoicesTest {
     @Test
     fun anAgentWithAChatIsNotAsked() = runTest(main.dispatcher) {
         ws.historyControls["c1"] = Fixtures.controls
-        on(launcher(), pick(ModelPickerEvent.Open))
+        on(launcher(), pick(ModelPickerEvent.OpenModels))
         assertFalse(Fixtures.claude.configId in ws.asked)
     }
 }
