@@ -5,12 +5,21 @@ import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.core.data.composer.ComposeResult
 import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
+import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.NewChatResult
+import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.SessionControls
+import dev.usetroupe.android.core.data.session.InMemoryLaunchPicksStore
+import dev.usetroupe.android.core.data.session.LaunchPicks
+import dev.usetroupe.android.core.data.session.LaunchPicksStore
+import dev.usetroupe.android.core.data.workspace.ProjectWorktrees
+import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
+import dev.usetroupe.android.core.data.workspace.Worktree
+import dev.usetroupe.android.core.data.workspace.WorktreeApi
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.drafts.TargetDrafts
@@ -25,16 +34,19 @@ import dev.usetroupe.android.feature.chat.composer.LauncherProject
 import dev.usetroupe.android.feature.chat.composer.LauncherRecentChat
 import dev.usetroupe.android.feature.chat.composer.LauncherSheet
 import dev.usetroupe.android.feature.chat.composer.LauncherUiState
+import dev.usetroupe.android.feature.chat.composer.LauncherWorkspace
 import dev.usetroupe.android.feature.chat.composer.ModelListState
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.feature.chat.composer.ModelPickerState
 import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
 import dev.usetroupe.android.feature.chat.composer.RecentStatus
+import dev.usetroupe.android.feature.chat.composer.WorkspaceMode
 import dev.usetroupe.android.feature.chat.composer.reduce
 import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
 import dev.usetroupe.android.feature.projects.shell.RowStatus
 import dev.usetroupe.android.feature.projects.shell.rowTime
 import dev.usetroupe.android.session.HostWorkspace
+import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.BufferOverflow
@@ -51,10 +63,13 @@ import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
@@ -72,16 +87,15 @@ sealed interface LauncherNav {
     data class OpenChat(val chatId: String) : LauncherNav
 }
 
-/** The model and effort picked for the next chat on [agentId]; null keeps what its last chat ran with. */
-private data class Picks(val agentId: String, val modelId: String? = null, val effort: String? = null)
-
 private data class LauncherLocal(
     /** Null: a quick chat. */
     val projectId: String? = null,
     val draft: ComposerDraft = ComposerDraft(),
     val sheet: LauncherSheet? = null,
     val agentKey: String? = null,
-    val picks: Picks? = null,
+    /** The model, effort and mode picked for the next chat; a null in it follows the agent. */
+    val picks: LaunchPicks? = null,
+    val place: PlacePick = PlacePick(),
     val pickerOpen: Boolean = false,
     val pickerPath: List<ModelSheetRoute> = emptyList(),
     val pickerQuery: String = "",
@@ -89,7 +103,7 @@ private data class LauncherLocal(
     val assist: AssistLocal = AssistLocal(),
 ) {
     /** The picks made on [agentId]. A computer without that agent shows another one, which takes none of them. */
-    fun picksOn(agentId: String): Picks = picks?.takeIf { it.agentId == agentId } ?: Picks(agentId)
+    fun picksOn(agentId: String): LaunchPicks = picks?.takeIf { it.agentId == agentId } ?: LaunchPicks(agentId)
 
     val field: TargetDrafts.Field get() = TargetDrafts.Field(projectId, draft)
 }
@@ -103,24 +117,22 @@ private data class LauncherData(
 /** What [chatId] on [host] runs with. */
 private data class LastUsed(val host: HostWorkspace, val chatId: SessionId, val controls: SessionControls)
 
-private val SessionControls.known: Boolean get() = modelChoices.isNotEmpty() || thoughtLevelOption != null
-
 /**
- * The last chat's model and effort with this launcher's picks over them. Its mode and switches stay
- * behind: a new chat starts on the agent's own mode, so Bypass is never carried over unseen.
+ * The worktrees of the project at [path] on [host]; null [found] is not a repository, or a computer
+ * that cannot say. A phone that may only look ([canChange] false) makes no new one.
  */
-private fun SessionControls.beforeStart(picks: Picks): SessionControls {
-    val model = picks.modelId?.takeIf { id -> modelChoices.any { it.first == id } }
-    val effortId = thoughtLevelOption?.id
-    val effort = picks.effort?.takeIf { value -> thoughtLevelOption?.flatOptions.orEmpty().any { it.value == value } }
-    return SessionControls(
-        models = models?.let { it.copy(currentModelId = model ?: it.currentModelId) },
-        configOptions = listOfNotNull(modelOption, thoughtLevelOption).map { option ->
-            val pick = if (option.id == effortId) effort else model
-            if (pick == null) option else option.copy(currentValue = JsonPrimitive(pick))
-        },
-    )
-}
+private data class Places(val host: HostWorkspace, val path: String, val found: ProjectWorktrees?, val canChange: Boolean)
+
+private data class PlacesTarget(val host: HostWorkspace?, val path: String?, val link: LinkState?, val read: Int)
+
+/** What the computer knows of the picked agent and project besides the lists in [LauncherData]. */
+private data class HostFacts(
+    val computer: String? = null,
+    val branch: String? = null,
+    val last: LastUsed? = null,
+    val catalog: Pair<HostWorkspace, SessionControls?>? = null,
+    val places: Places? = null,
+)
 
 /**
  * The new-chat launcher: pick a project and an agent, type, Send. Nothing is created until
@@ -129,6 +141,9 @@ private fun SessionControls.beforeStart(picks: Picks): SessionControls {
  * is a [ChatStart], which the chat screen shows with the message in it. Above the
  * composer it lists the target's latest chats from the chat index the shell reads too. Home's
  * composer runs on the same state.
+ *
+ * A project chat can also run in one of the project's worktrees, or in a new one that is made on
+ * Send, before the agent starts ([LaunchPlace]).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class LauncherViewModel(
@@ -136,6 +151,7 @@ class LauncherViewModel(
     private val clock: () -> Long = System::currentTimeMillis,
     /** The shown computer's name, for the hero line and the strip. */
     computerName: Flow<String?> = flowOf(null),
+    private val lastPicks: LaunchPicksStore = InMemoryLaunchPicksStore(),
     /** Keeps the unsent message of each project, and of none, while the app is closed. */
     drafts: DraftKeeper? = null,
 ) : ViewModel() {
@@ -156,6 +172,15 @@ class LauncherViewModel(
      * the launcher; one that started stays until the next one does, so its screen can find its chat.
      */
     val starts: StateFlow<Map<String, ChatStart>> = _starts.asStateFlow()
+
+    init {
+        // What was picked for one computer, a yes to Bypass above all, says nothing about another.
+        viewModelScope.launch {
+            sessions.workspace.mapNotNull { it?.hostId }.distinctUntilChanged().drop(1).collect {
+                local.update { l -> l.copy(picks = null, place = PlacePick()).recalling(l.projectId) }
+            }
+        }
+    }
 
     private val data = sessions.workspace.flatMapLatest { ws ->
         if (ws == null) flowOf(LauncherData()) else combine(ws.projects, ws.agentEntries, ws.chats) { p, e, c -> LauncherData(p, e, c) }
@@ -199,20 +224,50 @@ class LauncherViewModel(
         emitAll(held.dropWhile { it == first }.filter { it.known }.map { LastUsed(ws, chatId, it) })
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    private val hostFacts = combine(computerName, branch, lastUsed) { computer, branch, last -> Triple(computer, branch, last) }
+    /** What this phone keeps of the picked agent's models, efforts and modes, for an agent with no chat to tell. */
+    private val catalog: Flow<Pair<HostWorkspace, SessionControls?>?> = combine(sessions.workspace, data, local.map { it.agentKey }.distinctUntilChanged()) { ws, d, key ->
+        ws to selectedEntry(d.entries, key)?.configId
+    }.distinctUntilChanged().flatMapLatest { (ws, configId) ->
+        if (ws == null || configId == null) return@flatMapLatest flowOf(null)
+        ws.agentCatalogs
+            .onStart { viewModelScope.launch { ws.loadCatalog(configId) } }
+            .map { ws to it[configId] }
+            .distinctUntilChanged()
+    }
+
+    /** Counts up to have the worktrees read again: another device or an agent can have made one. */
+    private val placesRead = MutableStateFlow(0)
+
+    /** Read again after a reconnect too; what was read before stays until the new answer. */
+    private val places: Flow<Places?> = combine(sessions.workspace, data, local.map { it.projectId }, sessions.links, placesRead) { ws, d, projectId, links, read ->
+        PlacesTarget(ws, projectId?.let { id -> d.projects.projects.firstOrNull { it.id.value == id } }?.path, ws?.let { links[it.hostId] }, read)
+    }.distinctUntilChanged().transformLatest { (ws, path, link) ->
+        if (ws == null || path == null) return@transformLatest emit(null)
+        if (link !is LinkState.Connected) return@transformLatest
+        emit(Places(ws, path, (ws.worktrees?.load(path) as? WorkspaceResult.Ok)?.value, link.write))
+    }
+
+    private val hostFacts = combine(computerName, branch, lastUsed, catalog.onStart { emit(null) }, places.onStart { emit(null) }) { computer, branch, last, catalog, places ->
+        HostFacts(computer, branch, last, catalog, places)
+    }
+
+    /** The agents asked what they offer, by computer and config id. One that has answered is in the catalogs instead. */
+    private val asks = MutableStateFlow<Map<Pair<String, String>, Ask>>(emptyMap())
 
     private val menus = combine(assistSource.skills, assistSource.files) { skills, files -> skills to files }
 
-    val state: StateFlow<LauncherUiState> = combine(data, local, sessions.workspace, menus, hostFacts) { d, l, ws, (skills, files), (computer, branch, last) ->
-        stateOf(d, l, connected = ws != null, skills = skills, files = files, last = last?.takeIf { it.host === ws }).copy(computerName = computer, branch = branch)
+    val state: StateFlow<LauncherUiState> = combine(data, local, sessions.workspace, menus, hostFacts) { d, l, ws, (skills, files), facts ->
+        stateOf(d, l, ws, skills = skills, files = files, facts = facts)
+    }.combine(asks) { state, asks ->
+        state.copy(picker = state.picker.asking(asks[sessions.workspace.value?.hostId to state.picker.agentId]))
     }.combine(_starts) { state, starts ->
         state.copy(starting = starts.values.any { it.startedAs == null })
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LauncherUiState(projectName = null, picker = ChatViewModel.emptyPicker()))
 
     /**
      * Opens the launcher on [projectId], or a quick chat when null. The draft follows a new target
-     * (Home can type before it picks where), and so do the agent, model and effort picks. A
-     * [draft] replaces it, as a starter does.
+     * (Home can type before it picks where), and so do the agent, model, effort and mode picks,
+     * unless the target has its own from last time. A [draft] replaces it, as a starter does.
      */
     fun open(projectId: String?, draft: String? = null) {
         if (opened && local.value.projectId == projectId && draft == null) return
@@ -237,8 +292,14 @@ class LauncherViewModel(
                 agentKey = it.agentKey,
                 picks = it.picks,
                 draft = draft(it.draft),
-            )
+            ).recalling(projectId)
         }
+    }
+
+    /** What was picked last in [projectId], else the picks so far, without a yes to Bypass that was for another folder. */
+    private fun LauncherLocal.recalling(projectId: String?): LauncherLocal {
+        val last = sessions.workspace.value?.let { lastPicks.last(it.hostId, projectId) } ?: return copy(picks = picks?.withoutRisk())
+        return copy(agentKey = last.agentId, picks = last.withoutRisk())
     }
 
     private var opened = false
@@ -266,19 +327,31 @@ class LauncherViewModel(
         when (event) {
             is LauncherEvent.Assist -> assistSource.onEvent(event.event)
             LauncherEvent.Close -> _nav.tryEmit(LauncherNav.Close)
-            is LauncherEvent.PickProject -> local.update { it.copy(projectId = event.projectId, error = null) }
+            is LauncherEvent.PickProject -> local.update {
+                if (it.projectId == event.projectId) it else it.copy(projectId = event.projectId, place = PlacePick(), error = null).recalling(event.projectId)
+            }
+            LauncherEvent.OpenProjects, LauncherEvent.OpenWorkspace -> placesRead.update { it + 1 }
+            LauncherEvent.UseProjectFolder, is LauncherEvent.UseWorktree, LauncherEvent.UseNewWorktree -> pickPlace(next.workspace)
+            is LauncherEvent.PickBase -> local.update { it.copy(place = it.place.copy(base = next.workspace?.baseBranch, createId = WorktreeApi.newCommandId())) }
+            is LauncherEvent.NameNewWorktree -> local.update { it.copy(place = it.place.copy(typedBranch = event.text, createId = WorktreeApi.newCommandId())) }
             is LauncherEvent.Picker -> when (val e = event.event) {
-                is ModelPickerEvent.PickAgent -> local.update { it.copy(agentKey = e.agentId, picks = null, error = null) }
-                is ModelPickerEvent.SelectModel -> local.update { it.copy(picks = it.picksOn(current.picker.agentId).copy(modelId = e.modelId)) }
-                // Effort is the one option the picker offers before a chat starts.
-                is ModelPickerEvent.SetOption -> local.update { it.copy(picks = it.picksOn(current.picker.agentId).copy(effort = e.value)) }
+                is ModelPickerEvent.PickAgent -> {
+                    local.update { it.copy(agentKey = e.agentId, picks = null, error = null) }
+                    askIfUnknown()
+                }
+                is ModelPickerEvent.SelectModel -> pick(current) { it.copy(modelId = e.modelId) }
+                // Before a chat starts the picker offers the mode and the effort.
+                is ModelPickerEvent.SetOption -> pick(current) {
+                    if (e.optionId == ChatMapping.MODE_OPTION_ID) it.copy(modeId = e.value) else it.copy(effort = e.value)
+                }
+                ModelPickerEvent.OpenModels, is ModelPickerEvent.ListAction -> askIfUnknown()
                 else -> Unit
             }
             LauncherEvent.Launch -> if (current.canLaunch) {
                 when (val composed = current.draft.prompt(current.assist.skills)) {
                     ComposeResult.Empty -> Unit
                     is ComposeResult.MissingSkill -> local.update { it.copy(error = composed.message) }
-                    is ComposeResult.Ready -> launch(composed.prompt, current.picker, restore = current.draft)
+                    is ComposeResult.Ready -> launch(composed.prompt, current, restore = current.draft)
                 }
             }
             // A chat that did not start left its message in the field, so that is what Retry sends.
@@ -292,43 +365,147 @@ class LauncherViewModel(
         }
     }
 
+    private fun pick(shown: LauncherUiState, change: (LaunchPicks) -> LaunchPicks) =
+        local.update { it.copy(picks = change(it.picksOn(shown.picker.agentId))) }
+
+    private fun pickPlace(shown: LauncherWorkspace?) {
+        val place = when (shown?.mode) {
+            null -> return
+            WorkspaceMode.Current -> LaunchPlace.Folder
+            WorkspaceMode.New -> LaunchPlace.New
+            WorkspaceMode.Existing -> shown.worktree?.let { LaunchPlace.Existing(Worktree(it.name, it.branch, it.path)) } ?: return
+        }
+        local.update { it.copy(place = it.place.copy(place = place), error = null) }
+    }
+
     /**
-     * Starts the chat on exactly what the pill shows ([picker]). The chat shows at once, with
+     * Has the picked agent say what it offers when the phone does not know. It starts the agent, so
+     * only a pick of the agent or a look at its models does it. It needs a project's folder, and a
+     * phone that may start agents.
+     */
+    private fun askIfUnknown() {
+        val ws = sessions.workspace.value ?: return
+        val l = local.value
+        val entry = selectedEntry(ws.agentEntries.value, l.agentKey)?.takeIf { it.ready } ?: return
+        val project = l.projectId?.let { id -> ws.projects.value.projects.firstOrNull { it.id.value == id } }?.takeIf { it.path != null } ?: return
+        val key = ws.hostId to entry.configId
+        if (!canChange(ws) || asks.value[key] == Ask.Asking) return
+        viewModelScope.launch {
+            // What the phone keeps may still be on its way.
+            ws.loadCatalog(entry.configId)
+            val chat = newestChat(ws.chats.value, entry)
+            val known = ws.agentCatalogs.value[entry.configId]
+                ?: lastUsed.value?.takeIf { it.host === ws && it.chatId == chat }?.controls
+                ?: chat?.let { ws.storedControls(it) }
+            if (known?.known == true || asks.value[key] == Ask.Asking) return@launch
+            asks.update { it + (key to Ask.Asking) }
+            val answer = ws.askAgent(project, entry)
+            asks.update { if (answer is AskResult.Failed) it + (key to Ask.Failed(answer.message)) else it - key }
+        }
+    }
+
+    private fun canChange(ws: HostWorkspace): Boolean = (sessions.links.value[ws.hostId] as? LinkState.Connected)?.write == true
+
+    /**
+     * Starts the chat on exactly what the pill shows ([shown]). The chat shows at once, with
      * [prompt] in it; [restore] comes back here when it does not start.
      */
-    private fun launch(prompt: OutgoingPrompt, picker: ModelPickerState, restore: ComposerDraft) {
+    private fun launch(prompt: OutgoingPrompt, shown: LauncherUiState, restore: ComposerDraft) {
         val ws = sessions.workspace.value ?: return
         val l = local.value
         val entry = selectedEntry(ws.agentEntries.value, l.agentKey) ?: return
         val project = l.projectId?.let { id -> ws.projects.value.projects.firstOrNull { it.id.value == id } }
+        val picker = shown.picker
         val modelId = (picker.models as? ModelListState.Loaded)?.currentModelId
-        val effort = picker.options.filterIsInstance<AgentOption.Choice>().firstOrNull()?.let { it.id to JsonPrimitive(it.value) }
-        val controls = controlsOf(lastUsed.value?.takeIf { it.host === ws }, ws.chats.value, entry, l)
+        val (modes, efforts) = picker.options.filterIsInstance<AgentOption.Choice>().partition { it.isMode }
+        val effort = efforts.firstOrNull()?.let { it.id to JsonPrimitive(it.value) }
         val stage = PendingSend.Stage.Starting(TranscriptAgent(entry.name, ChatMapping.logo(entry)))
-        val start = ChatStart.of(prompt.pending(PendingSend.newTurn(), restore, stage), project, entry, controls, clock())
-        local.update { it.copy(draft = ComposerDraft(), error = null) }
+        val start = ChatStart.of(prompt.pending(PendingSend.newTurn(), restore, stage), project, entry, controlsNow(ws, entry, l), clock())
+            .let { it.copy(chat = it.chat.copy(worktreeBranch = l.place.place.branchIn(shown.workspace))) }
+        val picks = l.picksOn(entry.configId)
+        // The choices leave with the chat: the next one needs its own yes to Bypass and its own worktree.
+        val next = PlacePick()
+        local.update { it.copy(draft = ComposerDraft(), picks = it.picks?.withoutRisk(), place = next, error = null) }
         _starts.update { it + (start.id to start) }
         _nav.tryEmit(LauncherNav.Starting(start.id))
         viewModelScope.launch {
-            when (val result = ws.newChat(project, entry, prompt.text, modelId, prompt.blocks, effort, start.send.turnId)) {
+            val worktree = when (val made = worktreeFor(ws, project, l.place, shown.workspace)) {
+                is WorkspaceResult.Ok -> made.value
+                is WorkspaceResult.Failed -> {
+                    val place = if (made.code == WorkspaceCodes.UNREACHABLE) l.place else l.place.copy(createId = WorktreeApi.newCommandId())
+                    return@launch failed(start, restore, made.worktreeError(), ws, l.copy(place = place), next)
+                }
+            }
+            val result = ws.newChat(
+                project,
+                entry,
+                prompt.text,
+                modelId,
+                prompt.blocks,
+                effort,
+                start.send.turnId,
+                cwd = worktree?.path,
+                modeId = picks.modeToSet(modes.firstOrNull()?.value),
+                modePicked = picks.modeId != null,
+            )
+            when (result) {
                 is NewChatResult.Started -> {
-                    // The new chat runs on the picks, so the pill can follow it from here.
-                    local.update { if (it.picks == l.picks) it.copy(picks = null) else it }
                     _starts.update { all -> all.filterValues { it.startedAs == null } + (start.id to start.copy(startedAs = result.chatId)) }
+                    lastPicks.save(ws.hostId, l.projectId, picks.withoutRisk())
                 }
                 is NewChatResult.Failed -> {
-                    local.update { it.copy(draft = restore.backBefore(it.draft), error = result.message ?: "The agent did not start.") }
-                    _starts.update { it - start.id }
+                    // The worktree is there now, so Retry runs in it and does not make a second one.
+                    val place = if (worktree == null) l.place else l.place.copy(place = LaunchPlace.Existing(worktree))
+                    failed(start, restore, result.message ?: "The agent did not start.", ws, l.copy(place = place), next)
                 }
             }
         }
     }
 
-    /** What a new chat on [entry] runs with. Until the newest chat's own controls arrive, [last] can be an older chat's. */
-    private fun controlsOf(last: LastUsed?, chats: List<ChatSummary>, entry: ComposerAgentEntry?, l: LauncherLocal): SessionControls =
-        last?.takeIf { it.chatId == newestChat(chats, entry) }?.controls?.beforeStart(l.picksOn(entry?.configId.orEmpty())) ?: SessionControls()
+    /** The worktree the chat runs in, made first when it is a new one; null is the project's folder. */
+    private suspend fun worktreeFor(ws: HostWorkspace, project: Project?, pick: PlacePick, shown: LauncherWorkspace?): WorkspaceResult<Worktree?> {
+        val path = project?.path
+        return when (val place = pick.place) {
+            LaunchPlace.Folder -> WorkspaceResult.Ok(null)
+            is LaunchPlace.Existing -> WorkspaceResult.Ok(place.worktree)
+            LaunchPlace.New -> {
+                val base = shown?.baseBranch
+                val api = ws.worktrees
+                // Never the project's folder instead: the user asked for a separate copy.
+                if (path == null || api == null || base == null) return WorkspaceResult.Failed(WorkspaceCodes.UNREACHABLE, "The computer did not list its branches.")
+                api.create(path, shown.newBranch, base, pick.createId)
+            }
+        }
+    }
 
-    private fun stateOf(d: LauncherData, l: LauncherLocal, connected: Boolean, skills: SkillsLoad, files: FileSearch, last: LastUsed?): LauncherUiState {
+    /**
+     * The chat did not start: its message is back in the field, under the reason, and with it what
+     * was [chosen] for it on [ws], unless the user has picked something since. [next] is the place
+     * the launcher got at Send. Bypass does not come back over a message that is being written.
+     */
+    private fun failed(start: ChatStart, restore: ComposerDraft, reason: String, ws: HostWorkspace, chosen: LauncherLocal, next: PlacePick) {
+        val here = sessions.workspace.value?.hostId == ws.hostId
+        local.update {
+            val same = here && it.projectId == chosen.projectId
+            it.copy(
+                draft = restore.backBefore(it.draft),
+                error = reason,
+                place = if (same && it.place === next) chosen.place else it.place,
+                picks = if (same && it.draft.isBlank && it.picks == chosen.picks?.withoutRisk()) chosen.picks else it.picks,
+            )
+        }
+        _starts.update { it - start.id }
+    }
+
+    /** What a new chat on [entry] runs with. Until the newest chat's own controls arrive, [last] can be an older chat's. */
+    private fun controlsOf(last: LastUsed?, catalog: SessionControls?, chats: List<ChatSummary>, entry: ComposerAgentEntry?, l: LauncherLocal): SessionControls =
+        offered(entry?.configId, last?.takeIf { it.chatId == newestChat(chats, entry) }?.controls, catalog).with(l.picksOn(entry?.configId.orEmpty()))
+
+    private fun controlsNow(ws: HostWorkspace, entry: ComposerAgentEntry, l: LauncherLocal): SessionControls =
+        controlsOf(lastUsed.value?.takeIf { it.host === ws }, ws.agentCatalogs.value[entry.configId], ws.chats.value, entry, l)
+
+    private fun stateOf(d: LauncherData, l: LauncherLocal, ws: HostWorkspace?, skills: SkillsLoad, files: FileSearch, facts: HostFacts): LauncherUiState {
+        val connected = ws != null
         val projects = d.projects
         val entries = d.entries
         val entry = selectedEntry(entries, l.agentKey)
@@ -336,7 +513,13 @@ class LauncherViewModel(
         val picker = ChatMapping.picker(
             agentKey = entry?.configId.orEmpty(),
             agentName = entry?.name ?: "Agent",
-            controls = controlsOf(last, d.chats, entry, l),
+            controls = controlsOf(
+                last = facts.last?.takeIf { it.host === ws },
+                catalog = facts.catalog?.takeIf { it.first === ws }?.second,
+                chats = d.chats,
+                entry = entry,
+                l = l,
+            ),
             entries = entries,
             enabled = connected,
             emptyChat = true,
@@ -358,7 +541,9 @@ class LauncherViewModel(
             enabled = connected,
             agentReady = entry?.ready == true,
             banner = banner,
-            workspace = null,
+            workspace = facts.places
+                ?.takeIf { it.host === ws && it.path == project?.path }
+                ?.let { places -> places.found?.let { workspaceOf(it, l.place, d.chats, places.canChange) } },
             projects = projects.selectable.filter { it.canStartChats }.map { LauncherProject(it.id.value, it.name) },
             projectId = project?.id?.value,
             sheet = l.sheet,
@@ -373,6 +558,8 @@ class LauncherViewModel(
                 files = files,
                 local = l.assist,
             ),
+            computerName = facts.computer,
+            branch = facts.branch,
         )
     }
 

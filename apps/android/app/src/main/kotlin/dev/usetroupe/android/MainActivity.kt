@@ -67,6 +67,7 @@ class MainActivity : ComponentActivity() {
                     LauncherViewModel(
                         c.sessions,
                         computerName = combine(c.hosts.hosts, c.sessions.activeHostId) { hosts, id -> hosts?.firstOrNull { it.hostId == id }?.name },
+                        lastPicks = c.launchPicks,
                         drafts = c.drafts,
                     )
                 }
