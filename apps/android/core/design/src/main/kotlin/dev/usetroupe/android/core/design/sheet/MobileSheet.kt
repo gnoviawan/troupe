@@ -89,6 +89,7 @@ import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.inertWhile
 import dev.usetroupe.android.core.design.mirrorInRtl
+import dev.usetroupe.android.core.design.softEnd
 import dev.usetroupe.android.core.design.troupeShadow
 
 /** Default body padding of a sheet view: `px-3 pt-1` (`ui/mobile-sheet.tsx:132`). */
@@ -373,6 +374,7 @@ private fun SheetViews(
             }
         }
         val route = viewPath.lastOrNull()
+        val scroll = rememberScrollState()
         Column(
             Modifier
                 .fillMaxWidth()
@@ -386,7 +388,8 @@ private fun SheetViews(
                 Modifier
                     .weight(1f, fill = tall)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .then(if (footer == null) Modifier else Modifier.softEnd(scroll))
+                    .verticalScroll(scroll)
                     .padding(bodyPadding)
                     .padding(bottom = if (footer == null) bottomPadding else 0.dp),
                 verticalArrangement = Arrangement.spacedBy(bodySpacing),
