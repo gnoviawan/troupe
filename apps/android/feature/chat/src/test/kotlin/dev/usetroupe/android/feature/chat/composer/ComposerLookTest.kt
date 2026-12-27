@@ -82,7 +82,7 @@ class ComposerLookTest {
         ChatComposer(state, onEvent = {}, voice = StaticVoiceInput(voice, PickerFakes.dictationLanguages), opening = rememberComposerOpening(open))
     }
 
-    private val text = newTask.copy(draft = ComposerDraft("Make the header stick on small screens, like in @settings.tsx", attachments = photo))
+    private val text = newTask.copy(draft = ComposerDraft("Make the header stick on small screens, like in @settings.tsx", attachments = photo, selectionStart = 0, selectionEnd = 0))
     private val listening = VoicePhase.Listening(elapsedMs = 7_000L, levels = levels)
 
     @Test fun homeRest() = home("home-a-now", newTask, open = false)
