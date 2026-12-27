@@ -24,7 +24,7 @@ sealed interface TerminalRoute : Route {
 }
 
 internal val terminalScreens = listOf(
-    screen<TerminalRoute.TerminalSession>("terminal", { it.terminalId }) { id -> id.ifEmpty { null }?.let(Route::TerminalSession) },
+    screen<TerminalRoute.TerminalSession>("terminal", { it.terminalId }) { id -> id.ifEmpty { null }?.let(TerminalRoute::TerminalSession) },
     screen("terminal-snapshots", TerminalRoute.TerminalSnapshots),
 )
 

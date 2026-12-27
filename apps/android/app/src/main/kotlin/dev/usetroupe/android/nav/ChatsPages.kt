@@ -83,7 +83,7 @@ internal val chatsScreens = listOf(
     screen<ChatsRoute.Chat>("chat-on", { chat -> chat.screen?.let { parts(chat.chatId, it) } }) { saved ->
         split(saved, 2)?.let { (chat, screen) -> ChatsRoute.Chat(chat, screen) }
     },
-    screen<ChatsRoute.Starting>("starting", { parts(it.startId, it.from?.let(Route::encode).orEmpty()) }) { saved ->
+    screen<ChatsRoute.Starting>("starting", { parts(it.startId, it.from?.let { from -> Route.encode(from) }.orEmpty()) }) { saved ->
         split(saved, 2)?.let { (start, from) -> ChatsRoute.Starting(start, Route.decode(from) as? ChatsRoute.Launcher) }
     },
     screen<ChatsRoute.Launcher>("launcher", { it.projectId.orEmpty() }) { project -> ChatsRoute.Launcher(project.ifEmpty { null }) },

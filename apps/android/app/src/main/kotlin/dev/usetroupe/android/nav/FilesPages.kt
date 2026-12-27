@@ -48,7 +48,7 @@ internal val filesScreens = listOf(
         split(saved, 2)?.let { (path, staged) -> FilesRoute.GitDiff(path, staged == "true") }
     },
     screen("git-history", FilesRoute.GitHistory),
-    screen<FilesRoute.Commit>("commit", { it.hash }) { hash -> hash.ifEmpty { null }?.let(Route::Commit) },
+    screen<FilesRoute.Commit>("commit", { it.hash }) { hash -> hash.ifEmpty { null }?.let(FilesRoute::Commit) },
     screen<FilesRoute.CommitDiff>("commit-diff", { parts(it.hash, it.path) }) { saved ->
         split(saved, 2)?.let { (hash, path) -> FilesRoute.CommitDiff(hash, path) }
     },

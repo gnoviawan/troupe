@@ -34,7 +34,7 @@ internal val githubScreens = listOf(
     screen<GithubRoute.GithubItem>("github-item", { parts(it.kind, it.number.toString()) }) { saved ->
         split(saved, 2)?.let { (kind, number) -> number.toLongOrNull()?.let { GithubRoute.GithubItem(kind, it) } }
     },
-    screen<GithubRoute.GithubChecks>("github-checks", { it.number.toString() }) { number -> number.toLongOrNull()?.let(Route::GithubChecks) },
+    screen<GithubRoute.GithubChecks>("github-checks", { it.number.toString() }) { number -> number.toLongOrNull()?.let(GithubRoute::GithubChecks) },
 )
 
 @Composable
