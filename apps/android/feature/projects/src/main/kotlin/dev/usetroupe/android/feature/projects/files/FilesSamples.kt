@@ -3,7 +3,6 @@ package dev.usetroupe.android.feature.projects.files
 
 /** Files tab states matching the approved mockup frames, for screenshots and previews. */
 object FilesSamples {
-
     private const val DIR = "src/settings"
 
     private val crumbs = listOf(
@@ -65,7 +64,7 @@ object FilesSamples {
 
     /** `f-files`. */
     fun files(): FilesUiState = FilesUiState(
-        projectName = project.name,
+        projectName = "troupe-web",
         segment = FilesSegment.Files,
         changeCount = 2,
         tree = tree,
@@ -93,7 +92,7 @@ object FilesSamples {
         ),
     )
 
-    fun loading(): FilesUiState = FilesUiState(projectName = project.name)
+    fun loading(): FilesUiState = FilesUiState(projectName = "troupe-web")
 
     fun empty(): FilesUiState = files().copy(
         tree = TreeUiState(

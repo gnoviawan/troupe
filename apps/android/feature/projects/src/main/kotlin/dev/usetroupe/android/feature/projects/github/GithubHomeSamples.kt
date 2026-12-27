@@ -5,7 +5,6 @@ import dev.usetroupe.android.core.data.github.GithubItemKind
 
 /** GitHub tab states matching the approved mockup frames (`g-home`, `g-issues`, `g-signin`), for screenshots and previews. */
 object GithubHomeSamples {
-
     private const val REPO = "gn/troupe-web"
 
     private val filters = GithubFiltersUi(
