@@ -6,6 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -148,7 +149,11 @@ class SwipeAndToastTest {
         composeRule.mainClock.advanceTimeBy(1_000)
         composeRule.onNodeWithText("Archived").assertDoesNotExist()
 
-        composeRule.runOnUiThread { toast = ToastMessage(2, "Archived", action = "Undo") }
+        composeRule.runOnUiThread {
+            toast = ToastMessage(2, "Archived", action = "Undo")
+            Snapshot.sendApplyNotifications()
+        }
+        composeRule.waitForIdle()
         composeRule.mainClock.advanceTimeBy(500)
         composeRule.onNodeWithText("Undo").performClick()
         composeRule.mainClock.advanceTimeBy(500)

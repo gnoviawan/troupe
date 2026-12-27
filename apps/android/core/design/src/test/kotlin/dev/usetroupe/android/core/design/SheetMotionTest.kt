@@ -242,7 +242,8 @@ class SheetMotionTest {
         path.value = emptyList()
         frames(2)
         assertTrue("$pushed then ${place("model")}", kotlin.math.abs(place("model")!!.x - pushed.x) < 60f)
-        frames(TroupeDurations.SHEET_CLOSE / FRAME_MS + 8)
+        // A move that is turned round goes back on a spring, so give it longer than the plain 200ms.
+        frames(60)
         assertEquals(rest, place(null))
         assertEquals(null, place("model"))
 
