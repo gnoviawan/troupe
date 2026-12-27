@@ -335,7 +335,8 @@ data class ComposerUiState(
         !enabled -> disabledPlaceholder
         reconnecting -> RECONNECTING_PLACEHOLDER
         permission != null || elicitation != null -> DECIDING_PLACEHOLDER
-        question?.steps?.getOrNull(question.index)?.allowFreeText == true -> OWN_ANSWER_PLACEHOLDER
+        // Files cannot be an answer, so a draft with files is sent as a message.
+        question?.steps?.getOrNull(question.index)?.allowFreeText == true && draft.attachments.isEmpty() -> OWN_ANSWER_PLACEHOLDER
         busy -> QUEUE_PLACEHOLDER
         else -> "Message $agentName"
     }

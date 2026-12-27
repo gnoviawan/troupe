@@ -47,6 +47,9 @@ import androidx.compose.ui.layout.MultiContentMeasurePolicy
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -206,6 +209,7 @@ private fun ComposerCard(
                 ToolButton(TroupeIcons.Plus, "Add to chat", "composer-add") { onEvent(ComposerCardEvent.OpenAdd) }
             }
         },
+        count = { if (state.draft.attachments.isNotEmpty()) FilesCount(state.draft.attachments) },
         chips = {
             when {
                 listening != null -> shown.Part { VoiceTools(listening, voice.languages, onLanguage = { choosingLanguage = true }) }
@@ -297,12 +301,11 @@ private fun ComposerField(
         if (focused) opening.close()
     }
     val resting by remember(opening) { derivedStateOf { opening.progress == 0f } }
-    val files = state.draft.attachments
     editor.Content(
         ComposerEditorParams(
             draft = state.draft,
             onDraftChange = { onEvent(ComposerCardEvent.DraftChanged(it)) },
-            placeholder = if (resting && files.isNotEmpty()) filesInWords(files) else state.placeholder,
+            placeholder = state.placeholder,
             enabled = state.enabled,
             focusRequester = focusRequester,
             contentDescription = state.inputLabel,
@@ -318,11 +321,23 @@ private fun ComposerField(
     )
 }
 
-/** A draft of files and no words, in the line: "1 photo", "2 photos, 1 file". */
+/** Beside `+` while the files themselves are not on the screen: "1 photo", "2 files". Send takes them along. */
+@Composable
+private fun FilesCount(files: List<PendingAttachment>) {
+    val words = filesInWords(files)
+    Text(
+        words,
+        style = TroupeTheme.typography.control,
+        color = TroupeTheme.colors.secondaryForeground,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(end = 6.dp).testTag("composer-files-count").semantics { contentDescription = "$words attached" },
+    )
+}
+
 internal fun filesInWords(files: List<PendingAttachment>): String {
-    val photos = files.count { it.mimeType.startsWith("image/") }
-    fun words(count: Int, one: String) = if (count == 0) null else "$count $one${if (count == 1) "" else "s"}"
-    return listOfNotNull(words(photos, "photo"), words(files.size - photos, "file")).joinToString(", ")
+    val one = if (files.all { it.mimeType.startsWith("image/") }) "photo" else "file"
+    return "${files.size} $one${if (files.size == 1) "" else "s"}"
 }
 
 /**

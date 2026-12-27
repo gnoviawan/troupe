@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -163,13 +164,14 @@ internal class Keyboard(val bottom: () -> Int, val target: () -> Int) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun rememberComposerOpening(open: Boolean = false): ComposerOpening {
-    val density = LocalDensity.current
-    val now = WindowInsets.ime
-    val goal = WindowInsets.imeAnimationTarget
-    val focus = LocalFocusManager.current
-    val controller = LocalSoftwareKeyboardController.current
-    val motion = TroupeTheme.motion
-    val opening = remember(density, now, goal, focus, controller, motion) {
+    // One holder for the life of the page: another text size or theme leaves the card as it is.
+    val density by rememberUpdatedState(LocalDensity.current)
+    val now by rememberUpdatedState(WindowInsets.ime)
+    val goal by rememberUpdatedState(WindowInsets.imeAnimationTarget)
+    val focus by rememberUpdatedState(LocalFocusManager.current)
+    val controller by rememberUpdatedState(LocalSoftwareKeyboardController.current)
+    val motion by rememberUpdatedState(TroupeTheme.motion)
+    val opening = remember {
         ComposerOpening(
             keyboard = Keyboard({ now.getBottom(density) }, { goal.getBottom(density) }),
             motion = { motion },

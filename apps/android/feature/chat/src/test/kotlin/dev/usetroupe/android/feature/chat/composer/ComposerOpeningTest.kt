@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -24,6 +25,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
@@ -62,6 +64,7 @@ class ComposerOpeningTest {
 
     private var state by mutableStateOf(PickerFakes.idle)
     private var fontScale by mutableStateOf(1f)
+    private var height by mutableIntStateOf(915)
     private lateinit var view: View
     private lateinit var back: () -> Unit
     private lateinit var focus: FocusManager
@@ -87,7 +90,7 @@ class ComposerOpeningTest {
         CompositionLocalProvider(LocalDensity provides Density(1f, fontScale)) {
             TroupeTheme(dark = true, reducedMotion = true) {
                 val opening = rememberComposerOpening()
-                Column(Modifier.fillMaxSize().closesComposer(opening, take = false)) {
+                Column(Modifier.fillMaxWidth().height(height.dp).closesComposer(opening, take = false)) {
                     Box(Modifier.weight(1f).fillMaxWidth().testTag("page")) { page() }
                     Apart { ChatComposer(state, onEvent = { state = state.reduce(it) }, voice = voice, opening = opening) }
                 }
@@ -249,10 +252,30 @@ class ComposerOpeningTest {
     fun aDraftOfFilesSaysSoInTheLine() {
         state = MenuFakes.attachments.copy(draft = MenuFakes.attachments.draft.copy(text = "", selectionStart = 0, selectionEnd = 0))
         chat()
-        composeRule.onNodeWithText("1 photo, 1 file", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("2 files", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("composer-attachments").assertDoesNotExist()
         field().performClick()
         composeRule.onNodeWithTag("composer-attachments").assertIsDisplayed()
+        composeRule.onNodeWithText("2 files", useUnmergedTree = true).assertIsNotDisplayed()
+    }
+
+    @Test
+    fun aFileWithNoRoomForItsStripIsCountedBesideAdd() {
+        val files = MenuFakes.attachments.draft.attachments.filterNot { it.mimeType.startsWith("image/") }.take(1)
+        state = state.copy(draft = ComposerDraft("Fix the footer", attachments = files))
+        height = 150
+        chat()
+        field().performClick()
+        assertTrue(isOpen())
+        composeRule.onNodeWithTag("composer-attachments").assertIsNotDisplayed()
+        composeRule.onNodeWithText("1 file", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("1 file attached").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Send message").assertIsEnabled()
+        val count = place("composer-files-count")
+        assertTrue("beside +: $count", count.left >= place("composer-add").right && count.right <= place("agent-picker").left)
+        composeRule.runOnIdle { height = 915 }
+        composeRule.onNodeWithTag("composer-attachments").assertIsDisplayed()
+        composeRule.onNodeWithText("1 file", useUnmergedTree = true).assertIsNotDisplayed()
     }
 
     @Test
