@@ -155,6 +155,7 @@ impl World {
                 let payload = json!({ "sessionId": SID, "title": text });
                 if let Ok(event) = self.relay.record_host_event(SID, "local_title_generated", payload) {
                     self.numbered(event.seq, text, true)?;
+                    prop_assert!(self.on_disk().await.contains_key(&event.seq), "the host was told that it is kept");
                 }
             }
             Step::Register if !self.registered => {

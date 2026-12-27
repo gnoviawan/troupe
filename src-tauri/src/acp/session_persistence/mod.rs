@@ -816,11 +816,9 @@ impl SessionPersistence {
     /// both the catalog and the writer map); (d) `persist_index` so the reactivated
     /// status surfaces in the listing.
     ///
-    /// On-disk `metadata.json` is deliberately NOT rewritten: the catalog is the
-    /// in-memory authority while the process lives, and `recover()` rebuilds from
-    /// disk on restart — where a reopened session correctly reads as `Closed`
-    /// because the agent subprocess cannot survive a restart. Persisting `Active`
-    /// to disk here would lie about liveness after a crash.
+    /// `metadata.json` says `Active` from here until the writer closes. A start
+    /// that finds it so knows that the host crashed: `recover()` closes the
+    /// session, as its agent is gone too, and gives the log a new epoch.
     pub async fn reopen_writer(&self, session_id: &str) -> Result<()> {
         self.reopen_writer_for(session_id, None).await.map(|_| ())
     }

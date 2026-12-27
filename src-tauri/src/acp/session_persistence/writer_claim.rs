@@ -54,8 +54,17 @@ impl SessionPersistence {
         metadata.last_activity_at = now_millis();
         // On disk before the writer takes an event: a start that finds the
         // session active knows that it was not closed (see `recover`).
+        let before = self.metadata(session_id)?;
         self.persist_metadata(&metadata)?;
-        self.install_runtime(metadata)?;
+        if let Err(error) = self.install_runtime(metadata) {
+            if let Err(error) = self.persist_metadata(&before) {
+                log::warn!(
+                    "[acp-history] session {} has no writer and stays active on disk: {error}",
+                    crate::logging::redact_session_id(session_id)
+                );
+            }
+            return Err(error);
+        }
         let runtime = self.runtime(session_id)?;
         *runtime.owner.lock() = owner.map(str::to_string);
         // The index refresh shows the reactivated status and doubles as the
