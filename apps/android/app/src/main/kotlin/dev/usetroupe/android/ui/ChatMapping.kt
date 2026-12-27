@@ -107,14 +107,15 @@ object ChatMapping {
             model.gone -> ChatPhase.SessionGone
             else -> ChatPhase.Ready
         }
-        val lastPrompt = model?.items?.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced } as? TranscriptItem.UserMessage
+        val lastPrompt = model?.items?.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced && !it.steered } as? TranscriptItem.UserMessage
         val draft = newChatDraft(chatTitle ?: model?.title, lastPrompt?.text)
         if (model == null) return ChatTranscriptUiState(phase = phase, hero = hero, agent = agent, newChatDraft = draft)
         val thinking = thinking(model)
         val writable = canWrite && !model.busy
         val retryable = writable && lastPrompt != null && (lastPrompt.text.isNotBlank() || lastPrompt.attachments.isNotEmpty())
         val all = WorkMapping.rows(model, projection ?: WorkMapping.project(model), agentNames::get)
-        val lastPromptRow = all.indexOfLast { it is TranscriptRow.User }
+        val steered = model.items.mapNotNullTo(HashSet()) { item -> item.key.takeIf { item is TranscriptItem.UserMessage && item.steered } }
+        val lastPromptRow = all.indexOfLast { it is TranscriptRow.User && it.key !in steered }
         // A summary-only handoff turn has no prompt row: it starts at the switch divider.
         val turnStart = all.indexOfLast { it is TranscriptRow.User || it is TranscriptRow.AgentSwitch }
         // Before the first output the turn's rows are an empty work header and caret: the thinking row stands in.
@@ -194,6 +195,7 @@ object ChatMapping {
             when (item) {
                 is TranscriptItem.AssistantText -> item.text.isNotBlank()
                 is TranscriptItem.Thought -> item.text.isNotBlank()
+                is TranscriptItem.UserMessage -> false
                 else -> true
             }
         }

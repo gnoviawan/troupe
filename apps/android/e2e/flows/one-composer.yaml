@@ -108,6 +108,8 @@ appId: ${APP_ID}
     timeout: 15000
 - takeScreenshot: one-new-picked-project
 - stopRecording
+# What stays here waits in alpha-app's composer as its draft.
+- eraseText: 30
 - pressKey: back
 - tapOn: "Close new chat"
 - runFlow: common/home.yaml

@@ -203,7 +203,8 @@ object WorkMapping {
         val busy = model.busy
         return model.items.mapNotNull { item ->
             when (item) {
-                is TranscriptItem.UserMessage -> WorkMessage(item.key, MessageRole.User, userBlocks(item), timestamp = item.atMs, seq = item.seq)
+                is TranscriptItem.UserMessage ->
+                    WorkMessage(item.key, MessageRole.User, userBlocks(item), timestamp = item.atMs, seq = item.seq, steered = item.steered)
                 is TranscriptItem.AssistantText -> if (item.key.startsWith(ORPHAN_SUBAGENT_TEXT)) {
                     null
                 } else {
@@ -487,7 +488,7 @@ object WorkMapping {
         logos: Map<String, AgentLogoSpec> = emptyMap(),
     ): List<SubagentRowState> {
         val active = activeTurn(model)
-        val lastUserSeq = model.items.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced }?.seq
+        val lastUserSeq = model.items.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced && !it.steered }?.seq
         return calls.mapNotNull { call ->
             if (call.subagent == null || call.parentToolCallId != null) return@mapNotNull null
             val parent = parentTurn(call, active, lastUserSeq)
@@ -500,7 +501,7 @@ object WorkMapping {
 
     /** The status [subagents] gives [call]'s subagent: the subagent screen reads the same one. */
     fun subagentStatusIn(model: TranscriptModel, call: WorkToolCall, agentLive: Boolean): SubagentStatus {
-        val lastUserSeq = model.items.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced }?.seq
+        val lastUserSeq = model.items.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced && !it.steered }?.seq
         return subagentStatus(call, parentTurn(call, activeTurn(model), lastUserSeq), agentLive)
     }
 
@@ -707,10 +708,13 @@ object WorkMapping {
         val files = listed.map { it.copy(unseen = seen[it.path] != fileStamp(it)) }
         val calls = projection.calls.associateBy { it.toolCallId }
         val logos = subagentLogos(projection.calls, entries, agentLogo)
+        val status = stripStatus(model, projection)
+        val subagents = subagents(model, projection.calls, agentLive, canControl, nowMs, stopping, logos)
         return ChatWorkUiState(
             plan = plan(model),
-            status = stripStatus(model, projection),
-            subagents = subagents(model, projection.calls, agentLive, canControl, nowMs, stopping, logos),
+            status = status,
+            working = workingLine(model, status, projection.calls, subagents, chat?.cwd.orEmpty()),
+            subagents = subagents,
             subagentLogos = logos,
             background = background?.commands.orEmpty().map { command ->
                 val call = calls[command.toolCallId]
@@ -740,16 +744,19 @@ object WorkMapping {
      */
     fun stripStatus(model: TranscriptModel, projection: WorkProjection): StripStatus {
         val timeline = projection.timeline
-        val lastUser = timeline.indexOfLast { it is TimelineItem.Message && it.message.role == MessageRole.User }
-        val activity = timeline.drop(lastUser + 1).lastOrNull { it is TurnActivityItem } as? TurnActivityItem
+        val lastPrompt = timeline.indexOfLast { it is TimelineItem.Message && it.message.role == MessageRole.User && !it.message.steered }
+        // More than one when a message was steered into the turn: a step from before it can still run.
+        val parts = timeline.drop(lastPrompt + 1).filterIsInstance<TurnActivityItem>()
+        val activity = parts.lastOrNull()
+        val startedAt = parts.firstOrNull()?.startedAt
         if (activeTurn(model)) {
-            val tools = activity?.items?.mapNotNull { (it as? TimelineItem.Tool)?.tool }.orEmpty()
+            val tools = parts.flatMap { it.items }.mapNotNull { (it as? TimelineItem.Tool)?.tool }
             val running = tools.lastOrNull { it.isRunning && !it.planTool && !it.isSubagentCall }
             if (running != null) return StripStatus.Working(stripWord(running), running.timestamp)
             val subagents = tools.count { it.isSubagentCall && it.subagent?.activity == SubagentActivity.Running }
-            if (subagents > 0) return StripStatus.Working(subagentsWorking(subagents), activity?.startedAt, short = STRIP_WORD_WAITING)
+            if (subagents > 0) return StripStatus.Working(subagentsWorking(subagents), startedAt, short = STRIP_WORD_WAITING)
             val thinking = activity?.items?.lastOrNull() is TimelineItem.ThoughtGroup
-            return StripStatus.Working(if (thinking) "Thinking" else WORKING, activity?.startedAt)
+            return StripStatus.Working(if (thinking) "Thinking" else WORKING, startedAt)
         }
         val failed = activity?.let { lastFailedStep(it.items) }
         return if (failed != null) StripStatus.Failed(failedStripText(failed.line)) else StripStatus.Idle

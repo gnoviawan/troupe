@@ -6,6 +6,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlin.jvm.JvmInline
 
 // The chat index, transcript paging and the per-session cursor model
 // (`crates/troupe-protocol/src/ws/payloads.rs`; `src-tauri/src/acp/session_payload.rs`).
@@ -193,6 +194,8 @@ data class MaterializedChatMessage(
     val timestamp: Long,
     val seq: Long,
     val handoffBoundary: Boolean = false,
+    /** A `user_steer`: the message joined the running turn and opened none; its id is `steer:<steerId>`. */
+    val steered: Boolean = false,
 )
 
 /** An agent-switch marker (`session_payload.rs` `MaterializedAgentSwitch`). */
@@ -288,6 +291,37 @@ internal object SendPromptReplySerializer :
     override fun toJson(value: SendPromptReply, json: Json): JsonElement = when (value) {
         is SendPromptReply.Completed -> JsonPrimitive(value.stopReason.value)
         is SendPromptReply.Receipt -> json.encodeToJsonElement(ReceiptBody.serializer(), ReceiptBody(value.receipt))
+    }
+}
+
+/**
+ * `steer_prompt` request (`src-tauri/src/web/ws/steer.rs` `SteerPromptPayload`, which denies unknown
+ * fields): a message into the running turn. [content] wins over [text] when non-empty; there is no
+ * `displayContent`, so the recorded message is the wire form. [steerId] comes back on `user_steer`.
+ */
+@Serializable
+data class SteerPromptPayload(
+    val agentId: AgentId,
+    val sessionId: SessionId,
+    val text: String? = null,
+    val content: List<ContentBlock>? = null,
+    val steerId: String? = null,
+)
+
+/** `steer_prompt` reply. An agent that cannot steer answers the error `unsupported` instead (`steer.rs`). */
+@Serializable
+data class SteerPromptReply(val outcome: SteerOutcome, val reason: String? = null)
+
+/** What became of a steer (`crates/troupe-protocol/src/ws` `SteerOutcome`). */
+@JvmInline
+@Serializable
+value class SteerOutcome(val value: String) {
+    companion object {
+        /** The agent took it into the running turn. */
+        val Injected = SteerOutcome("injected")
+
+        /** No turn was running: the client sends it as a prompt. */
+        val PromptRequired = SteerOutcome("promptRequired")
     }
 }
 

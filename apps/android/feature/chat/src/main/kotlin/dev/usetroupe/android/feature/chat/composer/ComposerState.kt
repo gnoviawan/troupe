@@ -326,6 +326,10 @@ data class ComposerUiState(
     val reconnecting: Boolean = false,
     /** A sent message is back in the draft for Edit and resend (v2 G2): the card says so. */
     val editing: Boolean = false,
+    /** A turn runs and the agent takes a message into it: [ComposerEvent.Steer] sends the draft there. */
+    val canSteer: Boolean = false,
+    /** The agent's context window; null until it reports one. */
+    val context: ContextMeter? = null,
 ) {
     val placeholder: String get() = when {
         !enabled -> disabledPlaceholder

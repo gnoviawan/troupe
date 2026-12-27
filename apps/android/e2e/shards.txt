@@ -91,3 +91,10 @@ cards-charts 6 150
 
 # shard 9 (R11)
 card-tools 9 120
+
+# shard 9 (V07)
+launch-worktree 9 90
+
+# shard 9 (V08)
+drafts 9 120
+steer 9 90
