@@ -1,9 +1,5 @@
 package dev.usetroupe.android.feature.chat.transcript.cards
 
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -108,16 +104,6 @@ internal fun CardElement.length(prop: String): CardLength? {
         "em", "rem" -> CardLength.Fixed((size * 16).coerceAtMost(LONGEST_SIDE).dp)
         else -> CardLength.Fixed(size.coerceAtMost(LONGEST_SIDE).dp)
     }
-}
-
-/** The size [element] asks for. A share of a height that follows its content is that content's height. */
-internal fun Modifier.sized(element: CardElement): Modifier {
-    val wide = when (val width = element.length("width")) {
-        is CardLength.Fixed -> width(width.size)
-        is CardLength.Share -> fillMaxWidth(width.part)
-        null -> this
-    }
-    return (element.length("height") as? CardLength.Fixed)?.let { wide.height(it.size) } ?: wide
 }
 
 /** A CSS colour: hex, `rgb()`, `hsl()` or a name. */

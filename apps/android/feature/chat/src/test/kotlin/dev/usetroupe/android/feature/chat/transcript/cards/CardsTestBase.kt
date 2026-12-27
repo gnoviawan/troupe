@@ -1,0 +1,69 @@
+package dev.usetroupe.android.feature.chat.transcript.cards
+
+import androidx.compose.foundation.background
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.createComposeRule
+import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
+import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
+import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
+import dev.usetroupe.android.feature.chat.transcript.TranscriptOverlayBox
+import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import org.junit.Before
+import org.junit.Rule
+
+/** One reply in a chat, with cards on. */
+abstract class CardsTestBase {
+    @get:Rule
+    val rule = createComposeRule()
+
+    internal val sent = mutableListOf<String>()
+    internal val events = mutableListOf<TranscriptEvent>()
+
+    internal var reply by mutableStateOf("")
+    internal var streaming by mutableStateOf(false)
+
+    /** The setting. */
+    internal var on by mutableStateOf(true)
+
+    /** Whether the chat is on screen, or the reader is somewhere else in the app. */
+    internal var inChat by mutableStateOf(true)
+
+    @Before
+    fun fixedLocale() = Locale.setDefault(Locale.US)
+
+    internal fun sample(name: String): String = checkNotNull(javaClass.getResource("/cards/$name.md")) { name }.readText()
+
+    internal fun show(markdown: String, dark: Boolean = true) {
+        reply = markdown
+        val hooks = CardHooks(CardStore(compute = Dispatchers.Unconfined, clock = { rule.mainClock.currentTime / 1000.0 }), chat = "host/chat", onSend = { sent += it })
+        rule.setContent {
+            TroupeTheme(dark = dark, reducedMotion = true) {
+                CompositionLocalProvider(LocalCardHooks provides hooks.takeIf { on }) {
+                    TranscriptOverlayBox(Modifier.background(TroupeTheme.colors.terminalBg)) {
+                        if (inChat) {
+                            ChatTranscriptScreen(
+                                state = ChatTranscriptUiState(
+                                    rows = listOf(
+                                        TranscriptRow.User(key = "u1", messageId = "u1", text = "Show me."),
+                                        TranscriptRow.Assistant(key = "a1", messageId = "a1", markdown = reply, streaming = streaming, lastReply = true),
+                                    ),
+                                ),
+                                onEvent = { events += it },
+                                agentWork = {},
+                                composer = {},
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+    }
+}

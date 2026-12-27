@@ -44,6 +44,7 @@ class SettingsScreenTest {
         project = SettingsProject("p", "troupe-web", "/home/gn/work/troupe-web"),
         theme = ThemeChoice.System,
         dictationLanguage = "Indonesian",
+        cards = false,
         version = "0.1.0",
         build = "1042",
     )
@@ -75,6 +76,9 @@ class SettingsScreenTest {
             "System",
             SettingsCopy.DICTATION,
             "Indonesian",
+            "Chats",
+            SettingsCopy.CARDS,
+            SettingsCopy.CARDS_NOTE,
             "Notifications",
             SettingsCopy.NOTIFY_NEEDS_YOU,
             SettingsCopy.NOTIFICATIONS_OFF,
@@ -122,6 +126,19 @@ class SettingsScreenTest {
         assertEquals(listOf<SettingsEvent>(SettingsEvent.OpenDictationLanguage), events)
         state = signedIn.copy(dictationLanguage = null)
         composeRule.onNodeWithText(SettingsCopy.DICTATION).assertDoesNotExist()
+    }
+
+    @Test
+    fun cardsInRepliesIsASwitchOfTheComputerAndSaysWhenItWasNotSaved() {
+        var state by mutableStateOf(signedIn)
+        composeRule.setContent { TroupeTheme(dark = true, reducedMotion = true) { SettingsScreen(state) { events += it } } }
+        composeRule.onNodeWithText(SettingsCopy.CARDS).performScrollTo().assertIsOff().performClick()
+        assertEquals(listOf<SettingsEvent>(SettingsEvent.SetCards(true)), events)
+        state = signedIn.copy(cardsNotSaved = true)
+        composeRule.onNodeWithText(SettingsCopy.CARDS_NOT_SAVED).assertExists()
+        shot("cards-setting-not-saved_dark")
+        state = signedIn.copy(cards = null)
+        composeRule.onNodeWithText(SettingsCopy.CARDS).assertDoesNotExist()
     }
 
     @Test

@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -257,19 +258,19 @@ internal fun CardTrack(label: String, value: Double, range: SliderRange, unit: S
             modifier = Modifier.clearAndSetSemantics {},
         )
     }
+    val state = remember(range.stops) { SliderState(range.place(value), range.stops) }
+    state.value = range.place(value)
     Slider(
-        value = range.place(value),
+        state = state,
         onValueChange = { range.value(it).let { next -> if (next != value) onValue(next) } },
-        steps = range.stops,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
             contentDescription = label.ifEmpty { "Value" }
             stateDescription = shown
         },
         thumb = { Box(Modifier.size(22.dp).troupeShadow(TroupeTheme.shadows.control, TroupeRadii.Full, fill = colors.foreground)) },
-        track = { state ->
-            val part = state.value.coerceIn(0f, 1f)
+        track = {
             Box(Modifier.fillMaxWidth().height(6.dp).clip(TroupeRadii.Full).background(colors.foreground.copy(alpha = 0.12f))) {
-                Box(Modifier.fillMaxWidth(part).height(6.dp).background(colors.foreground.copy(alpha = 0.6f)))
+                Box(Modifier.fillMaxWidth(it.coercedValueAsFraction).height(6.dp).background(colors.foreground.copy(alpha = 0.6f)))
             }
         },
     )
