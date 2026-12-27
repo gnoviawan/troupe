@@ -295,11 +295,16 @@ const restoreUserPicks = new Map<SessionId, Set<string>>()
  * model pick with its model. No reapply runs beside one: it would start from
  * the values before the pick and undo it (#3637). Rune: `picks_on_the_way.rs`.
  */
-const picksOnTheWay = new Map<SessionId, { modelId: string | null }[]>()
+const picksOnTheWay = new Map<SessionId, SentPick[]>()
+
+/** What a pick sets: a model, an option, or the option of the model. */
+export interface SentPick {
+  modelId?: string
+  optionId?: string
+}
 
 /** A user pick is sent; call the result once it has its answer. */
-export function notePickSent(sessionId: SessionId, modelId: string | null): () => void {
-  const pick = { modelId }
+export function notePickSent(sessionId: SessionId, pick: SentPick): () => void {
   picksOnTheWay.set(sessionId, [...(picksOnTheWay.get(sessionId) ?? []), pick])
   return () => {
     const rest = (picksOnTheWay.get(sessionId) ?? []).filter((other) => other !== pick)
@@ -310,6 +315,11 @@ export function notePickSent(sessionId: SessionId, modelId: string | null): () =
 
 export function pickOnTheWay(sessionId: SessionId): boolean {
   return picksOnTheWay.has(sessionId)
+}
+
+/** The chat doesn't show yet what the user set the option to. */
+export function optionOnTheWay(sessionId: SessionId, optionId: string): boolean {
+  return (picksOnTheWay.get(sessionId) ?? []).some((pick) => pick.optionId === optionId)
 }
 
 /** The models of the picks on the way, in the order the agent gets them. */

@@ -1645,6 +1645,44 @@ describe('per-model option values (spec-model-options-persist-with-model)', () =
     expect(stored[RECORD_KEY]).toMatchObject({ modelValues: { opus: { effort: 'low' } } })
   })
 
+  it('a favorite whose effort is there already stays and is saved (#3640)', async () => {
+    seedChat('s1', 'sonnet', 'medium')
+    // Its own, older effort for the model, which a later heal would go by.
+    noteOwnPick('s1', { modelId: 'sonnet', modelValues: { opus: { effort: 'low' } } })
+    await useAcpStore.getState().pickModel('s1', 'opus', { effort: 'medium' })
+    agentSendsOptions()
+    await settleWrites()
+    expect(wire).toEqual(['model=opus'])
+    expect(effortOf('s1')).toBe('medium')
+    expect(stored[RECORD_KEY]).toMatchObject({ modelValues: { opus: { effort: 'medium' } } })
+  })
+
+  it('a favorite is sent when an older effort is still on its way (#3640)', async () => {
+    seedChat('s1', 'opus', 'low')
+    const answerEffort = answerLater()
+    const effort = useAcpStore.getState().setConfigOption('s1', 'effort', 'high')
+    const favorite = useAcpStore.getState().pickModel('s1', 'opus', { effort: 'low' })
+    answerEffort()
+    await Promise.all([effort, favorite])
+    await settleWrites()
+    expect(wire).toEqual(['effort=high', 'effort=low'])
+    expect(agent.effort).toBe('low')
+  })
+
+  it('a model is sent again when another one is still on its way (#3640)', async () => {
+    seedChat('s1', 'opus', 'medium')
+    const answerModel = answerLater()
+    const other = useAcpStore.getState().pickModel('s1', 'sonnet', {})
+    await settleWrites()
+    const back = useAcpStore.getState().pickModel('s1', 'opus', {})
+    await settleWrites()
+    answerModel()
+    await Promise.all([other, back])
+    await settleWrites()
+    expect(wire).toEqual(['model=sonnet', 'model=opus'])
+    expect(agent.model).toBe('opus')
+  })
+
   it('a permission mode the agent drops with the model is set again (#3640)', async () => {
     seedChat('s1', 'opus', 'medium')
     stored[RECORD_KEY] = { modelId: 'opus', configValues: { permission: 'bypass' } }

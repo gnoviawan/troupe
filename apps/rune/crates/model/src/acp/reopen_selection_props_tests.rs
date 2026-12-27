@@ -32,6 +32,8 @@ enum Step {
     /// The user picks a model, or an effort, in the chat.
     Model(usize),
     Effort(usize),
+    /// A model with an effort, as one of the user's favorites.
+    Favorite(usize, usize),
     Mode(usize),
     /// A model is picked in another chat of the agent.
     Elsewhere(usize),
@@ -46,6 +48,7 @@ fn a_step() -> impl Strategy<Value = Step> {
     prop_oneof![
         1 => (0..MODELS.len()).prop_map(Step::Model),
         1 => (0..EFFORTS.len()).prop_map(Step::Effort),
+        1 => (0..MODELS.len(), 0..EFFORTS.len()).prop_map(|(model, effort)| Step::Favorite(model, effort)),
         1 => (0..MODES.len()).prop_map(Step::Mode),
         2 => (0..MODELS.len()).prop_map(Step::Elsewhere),
         3 => Just(Step::Update),
@@ -97,10 +100,15 @@ struct World {
     picked: Option<String>,
     /// The effort the user picked since, not one that came with a model.
     picked_effort: Option<String>,
+    /// The favorite the user picked, until something else of it is picked.
+    favorite: Option<(String, String)>,
+    /// The answer to an effort is at hand, which is saved itself.
+    effort_answered: bool,
     /// The mode the user picked last that the agent took.
     picked_mode: Option<String>,
-    /// An answer came with a mode the agent had left since: the app can't tell which is newer.
-    outdated: bool,
+    /// The options that an answer came with a value of which the agent had left since: the app
+    /// can't tell which is newer.
+    outdated: BTreeSet<&'static str>,
     /// The effort the user set last under each model, as the agent took it.
     efforts: BTreeMap<String, String>,
     /// Models that were picked in other chats, whose saved effort is not of this one.
@@ -137,8 +145,10 @@ impl World {
             refused: false,
             picked: None,
             picked_effort: None,
+            favorite: None,
+            effort_answered: false,
             picked_mode: None,
-            outdated: false,
+            outdated: BTreeSet::new(),
             efforts: BTreeMap::new(),
             elsewhere: BTreeSet::new(),
             undoing: Vec::new(),
@@ -253,6 +263,7 @@ impl World {
                         self.effort.clone_from(&value);
                         if pick.is_some() {
                             self.efforts.insert(self.model.clone(), value.clone());
+                            self.elsewhere.remove(&self.model);
                         }
                         if pick.is_some() && run.is_none() {
                             self.picked_effort = Some(value);
@@ -266,6 +277,13 @@ impl World {
             }
             Effect::ReadComposerOptions { .. } => Event::ComposerOptionsRead(effect, self.saved.clone()),
             Effect::PersistComposerOptions { patch, .. } => {
+                // A favorite whose effort is there already is saved without a command.
+                if let (Some((model, effort)), false) = (&self.favorite, self.effort_answered)
+                    && patch["modelValues"][model]["effort"] == effort.as_str()
+                {
+                    self.efforts.insert(model.clone(), effort.clone());
+                    self.elsewhere.remove(model);
+                }
                 self.saved = merge_picks(&self.saved, &patch);
                 return;
             }
@@ -292,12 +310,24 @@ impl World {
         let first = self.replies.iter().position(command).filter(|_| command(&self.replies[which]));
         let which = first.unwrap_or(which);
         if let Reply::Event(event) = &self.replies[which]
-            && let Event::ControlSet(_, Some(options)) = &**event
+            && let Event::ControlSet(command, Some(options)) = &**event
         {
-            self.outdated |= options.iter().any(|option| option["id"] == "mode" && option["currentValue"] != self.mode.as_str());
+            let sets = |id: &str| matches!(command, Effect::SetConfigOption { config_id, .. } if config_id == id);
+            for (id, value) in [("mode", &self.mode), ("effort", &self.effort)] {
+                if options.iter().any(|option| option["id"] == id && option["currentValue"] != value.as_str()) {
+                    self.outdated.insert(id);
+                } else if sets(id) {
+                    // The answer to a value of the user is of now again.
+                    self.outdated.remove(id);
+                }
+            }
         }
         match self.replies.remove(which) {
-            Reply::Event(event) => self.apply(*event),
+            Reply::Event(event) => {
+                self.effort_answered = matches!(&*event, Event::ControlSet(Effect::SetConfigOption { config_id, .. }, _) if config_id == "effort");
+                self.apply(*event);
+                self.effort_answered = false;
+            }
             Reply::Update => self.update(),
         }
     }
@@ -319,8 +349,17 @@ impl World {
                 }
             }
             _ if !self.state.sessions.contains_key("s1") || !self.is_live() => {}
+            Step::Favorite(model, effort) => {
+                self.touched = true;
+                self.picked_effort = None;
+                let (model, effort) = (MODELS[model % self.case.offered], EFFORTS[*effort]);
+                self.favorite = Some((model.into(), effort.into()));
+                let pick = json!({ "pickModel": ["s1", model, { "effort": effort }] });
+                self.apply(serde_json::from_value(pick).expect("a pick"));
+            }
             Step::Model(at) => {
                 self.touched = true;
+                self.favorite = None;
                 // The model brings back the effort saved for it.
                 self.picked_effort = None;
                 let pick = json!({ "pickModel": ["s1", MODELS[at % self.case.offered], null] });
@@ -328,6 +367,7 @@ impl World {
             }
             Step::Effort(at) => {
                 self.touched = true;
+                self.favorite = None;
                 let pick = json!({ "setConfigOption": ["s1", "effort", EFFORTS[*at]] });
                 self.apply(serde_json::from_value(pick).expect("a pick"));
             }
@@ -419,14 +459,17 @@ proptest! {
         world.settle()?;
         // All before another word from the agent, which would have the app look again.
         // A model that was picked runs on the effort set for it last, else on the agent's default.
-        if world.picked.is_some() && !world.refused && world.elsewhere.is_empty() {
+        if world.picked.is_some() && !world.refused && world.elsewhere.is_empty() && world.favorite.is_none() && !world.outdated.contains("effort") {
             prop_assert_eq!(world.effort.as_str(), world.saved_effort(&world.model).unwrap_or(EFFORTS[0]), "{}", world.saved);
         }
-        if let (Some(mode), false, false) = (&world.picked_mode, world.refused, world.outdated) {
+        if let (Some(mode), false, false) = (&world.picked_mode, world.refused, world.outdated.contains("mode")) {
             prop_assert!(world.mode == *mode || world.shown_mode() != Some(&world.mode), "it stays on {}", world.mode);
         }
         world.update();
         world.settle()?;
+        if let (Some(favorite), false) = (&world.favorite, world.refused) {
+            prop_assert_eq!((&world.model, &world.effort), (&favorite.0, &favorite.1), "the favorite");
+        }
         if let Some(picked) = &world.picked {
             prop_assert_eq!(&world.model, picked);
         }
@@ -539,4 +582,37 @@ fn an_effort_is_not_saved_for_a_model_the_agent_went_to_itself() {
     assert_eq!(world.state.current_model("s1").as_deref(), Some("m3"));
     world.apply(Event::ControlSet(effect, None));
     assert_eq!((world.saved_effort("m1"), world.saved_effort("m3")), (None, None), "{}", world.saved);
+}
+
+/// The agent goes to m2 by itself, as it offers nothing else for a while, and the user picks m2:
+/// nothing needs sending, and the chat stays there when m3 is offered again.
+#[test]
+fn a_picked_model_that_the_chat_is_on_already_counts_as_picked() {
+    let mut world = World::live(Case { native: false, running: false, own: (0, 0), offered: 3, saved: None, resets_mode: false });
+    world.step(&Step::Model(2));
+    world.settle().expect("it comes to rest");
+    world.model = "m2".into();
+    let options = json!([select("model", "model", "m2", &["m2"]), select("effort", "thought_level", "low", &EFFORTS)]);
+    let update = json!({ "_onConfigOptionsUpdate": { "agentId": "agent-1", "sessionId": "s1", "configOptions": options } });
+    world.apply(serde_json::from_value(update).expect("an update"));
+    world.step(&Step::Model(1));
+    world.settle().expect("it comes to rest");
+    world.update();
+    world.settle().expect("it comes to rest");
+    assert_eq!(world.model, "m2");
+}
+
+/// Only what the user chose is saved. An effort the app looked up, and the chat is on already,
+/// would undo what another chat saved meanwhile.
+#[test]
+fn an_effort_the_app_looked_up_is_not_saved_again() {
+    let mut world = World::live(Case { native: false, running: false, own: (0, 0), offered: 3, saved: None, resets_mode: false });
+    world.step(&Step::Favorite(2, 0));
+    world.settle().expect("it comes to rest");
+    world.step(&Step::Model(2));
+    world.step(&Step::Elsewhere(2));
+    let elsewhere = world.saved["modelValues"]["m3"].clone();
+    assert_ne!(elsewhere["effort"], "low");
+    world.settle().expect("it comes to rest");
+    assert_eq!(world.saved["modelValues"]["m3"], elsewhere);
 }

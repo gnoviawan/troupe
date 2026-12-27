@@ -16,6 +16,7 @@ use super::controls::{
     MODEL_CATEGORY, align_model_projection, category, config_options, mark_echo_logged,
     merge_config_options, model_catalog, model_snapshot,
 };
+use super::picks_on_the_way::Sent;
 use super::restore::RunId;
 use super::session::creation_values_for;
 use super::{Effect, Env, State};
@@ -55,6 +56,30 @@ fn single(key: &str, value: Value) -> Value {
     Value::Object(map)
 }
 
+/// What a pick of a model saves; `option` is the id of the chat's model option.
+pub(super) fn model_patch(option: Option<&Value>, model: &Value) -> Value {
+    let mut patch = single("modelId", model.clone());
+    if let Some(option) = option {
+        patch["configValues"] = single(&super::js::string_of(Some(option)), model.clone());
+    }
+    patch
+}
+
+/// What a pick of another option saves. A value that follows the model is saved for `model` too,
+/// when it is known.
+pub(super) fn value_patch(id: &str, stored: Value, model: Option<&str>, options: &[Value]) -> Value {
+    let values = single(id, stored);
+    let mut patch = single("configValues", values.clone());
+    let scoped = options.iter().any(|option| {
+        option.get("id").and_then(Value::as_str) == Some(id)
+            && !matches!(category(option), Some(MODEL_CATEGORY | MODE_CATEGORY))
+    });
+    if let Some(model) = model.filter(|model| scoped && !model.is_empty()) {
+        patch["modelValues"] = single(model, values);
+    }
+    patch
+}
+
 impl State {
     pub(super) fn current_model(&self, session_id: &str) -> Option<String> {
         self.sessions
@@ -75,7 +100,7 @@ impl State {
             return;
         };
         let agent_id = session.agent_id.clone();
-        let pick = run.is_none().then(|| self.book.picks_on_the_way.send(&session_id, None));
+        let pick = run.is_none().then(|| self.book.picks_on_the_way.send(&session_id, Sent::default()));
         fx.push(Effect::SetMode {
             agent_id,
             session_id,
@@ -103,7 +128,7 @@ impl State {
             .find(|option| category(option) == Some(MODEL_CATEGORY))
             .map(|option| option.get("id").cloned().unwrap_or(Value::Null));
         let agent_id = session.agent_id.clone();
-        let pick = PickOptions::saves(options.as_ref()).then(|| self.book.picks_on_the_way.send(&session_id, Some(&model_id)));
+        let pick = PickOptions::saves(options.as_ref()).then(|| self.book.picks_on_the_way.send(&session_id, Sent { model: Some(model_id.clone()), option: None }));
         fx.push(Effect::SetModel {
             agent_id,
             session_id,
@@ -134,8 +159,8 @@ impl State {
         });
         let agent_id = session.agent_id.clone();
         let models_at_request = self.models_to_be(&session_id);
-        let model = value.as_str().filter(|_| is_model);
-        let pick = PickOptions::saves(options.as_ref()).then(|| self.book.picks_on_the_way.send(&session_id, model));
+        let sent = Sent { model: value.as_str().filter(|_| is_model).map(str::to_owned), option: Some(config_id.clone()) };
+        let pick = PickOptions::saves(options.as_ref()).then(|| self.book.picks_on_the_way.send(&session_id, sent));
         if pick.is_some() {
             // Before the agent answers: a restore's next value may go out meanwhile.
             self.book.reopened.picked(&session_id, &config_id);
@@ -212,11 +237,7 @@ impl State {
                     align_model_projection(session);
                     self.set_index_model(&session_id);
                 }
-                let mut patch = single("modelId", json!(model_id));
-                if let Some(option) = model_option {
-                    patch["configValues"] =
-                        single(&super::js::string_of(Some(&option)), json!(model_id));
-                }
+                let patch = model_patch(model_option.as_ref(), &json!(model_id));
                 if pick.is_some() {
                     self.book.own_options.picked(&session_id, &patch);
                 }
@@ -311,27 +332,14 @@ impl State {
         };
         self.write_options_cache(&config_id, &updated, env, fx);
         let value = stored(&set.value);
-        let values = single(&set.config_id, value.clone());
-        let mut patch = Map::new();
-        if set.is_model {
-            patch.insert("modelId".into(), value);
-            patch.insert("configValues".into(), values);
+        let patch = if set.is_model {
+            model_patch(Some(&json!(set.config_id)), &value)
         } else {
-            patch.insert("configValues".into(), values.clone());
-            let scoped = updated.iter().any(|option| {
-                option.get("id").and_then(Value::as_str) == Some(set.config_id.as_str())
-                    && !matches!(category(option), Some(MODEL_CATEGORY | MODE_CATEGORY))
-            });
             // The picks before this one are answered, so the agent set it on the chat's model of
             // now. Another one than was picked or shown then came from the agent itself.
-            if let Some(model) = self.current_model(&set.session_id).filter(|model| !model.is_empty())
-                && scoped
-                && set.models_at_request.contains(&model)
-            {
-                patch.insert("modelValues".into(), single(&model, values));
-            }
-        }
-        let patch = Value::Object(patch);
+            let model = self.current_model(&set.session_id).filter(|model| set.models_at_request.contains(model));
+            value_patch(&set.config_id, value, model.as_deref(), &updated)
+        };
         if set.persist {
             self.book.own_options.picked(&set.session_id, &patch);
             fx.push(Effect::PersistComposerOptions { config_id, patch });

@@ -85,10 +85,12 @@ import {
   latestModelPick,
   notePickSent,
   type OptionValues,
+  optionOnTheWay,
   ownComposerOptions,
   pickOnTheWay,
   readComposerOptions,
   reopenRestores,
+  type SentPick,
   savedAgentWideValues,
   savedModelValues,
   startOwnOptions,
@@ -1723,6 +1725,8 @@ export async function applyOptionValues(
     kept?: ReadonlySet<string>
     /** True once a newer model pick brings its own values. */
     superseded?: () => boolean
+    /** Called with a value the chat is on already. */
+    onFound?: (optionId: string, stored: string) => void
   }
 ): Promise<void> {
   const { source } = opts
@@ -1753,7 +1757,10 @@ export async function applyOptionValues(
       )
       continue
     }
-    if (option.currentValue === wire) continue
+    if (option.currentValue === wire && !optionOnTheWay(sessionId, optionId)) {
+      opts.onFound?.(optionId, valueId)
+      continue
+    }
     try {
       await get().setConfigOption(sessionId, optionId, wire, setOpts)
       void logFrontendError({
@@ -1933,16 +1940,15 @@ export function reapplyAfterPick(get: AcpGet, sessionId: SessionId): void {
 }
 
 /**
- * `send` sends a pick of the user and notes its answer; `modelId` for a model
- * pick. A reapply asked for meanwhile runs after the chat's last pick.
+ * `send` sends `pick`, a pick of the user, and notes its answer. A reapply asked for meanwhile runs after the chat's last pick.
  */
 export async function sendingUserPick(
   get: AcpGet,
   sessionId: SessionId,
-  modelId: string | null,
+  pick: SentPick,
   send: () => Promise<void>
 ): Promise<void> {
-  const answered = notePickSent(sessionId, modelId)
+  const answered = notePickSent(sessionId, pick)
   try {
     await send()
   } finally {

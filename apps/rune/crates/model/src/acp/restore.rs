@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use serde_json::{Map, Value, json};
 
 use super::controls::{MODEL_CATEGORY, category, config_options, flatten, option_count};
-use super::picks::{MODE_CATEGORY, PickOptions, unknown_session};
+use super::picks::{MODE_CATEGORY, PickOptions, model_patch, unknown_session, value_patch};
 use super::types::{Session, SessionStatus};
 use super::{Effect, State};
 
@@ -45,7 +45,8 @@ enum Kind {
     /// once read, the values saved for that model, without those of `kept`: options
     /// set by hand since. `early` ones were set on the model before it; they are kept
     /// only if the chat is on `model_id` by itself when the model's turn comes.
-    Pick { model_id: String, restore: Values, kept: BTreeSet<String>, early: BTreeSet<String> },
+    /// `favorite`: the user chose the values of `restore` too.
+    Pick { model_id: String, restore: Values, kept: BTreeSet<String>, early: BTreeSet<String>, favorite: bool },
     /// The heal from the saved record, started by an options event.
     Heal {
         config_id: String,
@@ -265,6 +266,7 @@ impl State {
                 session_id,
                 kind: Kind::Pick {
                     model_id,
+                    favorite: values.is_some(),
                     restore: values.unwrap_or_default(),
                     kept: BTreeSet::new(),
                     early: BTreeSet::new(),
@@ -517,7 +519,12 @@ impl State {
         let Some(live) = self.sessions.get(&session_id) else {
             return self.finish_run(run, fx);
         };
-        if current_model(Some(live)).as_deref() == Some(model_id.as_str()) {
+        let there = |model: Option<String>| model.as_deref() == Some(model_id.as_str());
+        // Not with another model on the way: the chat would end on that.
+        if there(current_model(Some(live))) && there(self.model_to_be(&session_id)) {
+            let model = config_options(live).iter().find(|option| category(option) == Some(MODEL_CATEGORY));
+            let patch = model_patch(model.and_then(|option| option.get("id")), &json!(model_id));
+            self.found_as_picked(&session_id, patch, fx);
             if let Some(Run { kind: Kind::Pick { restore, early, .. }, .. }) = self.book.runs.get_mut(&run) {
                 restore.retain(|id, _| !early.contains(id));
             }
@@ -716,6 +723,7 @@ impl State {
             };
             let source = entry.kind.source();
             let set_options = entry.kind.set_options();
+            let chosen = matches!(entry.kind, Kind::Pick { favorite: true, .. });
             let Phase::Applying {
                 sent,
                 rest,
@@ -771,12 +779,26 @@ impl State {
                 );
                 continue;
             };
-            if option.get("currentValue") == Some(&wire) {
+            if option.get("currentValue") == Some(&wire) && !self.book.picks_on_the_way.sets(&session_id, &id) {
+                if chosen {
+                    let options = session.map(config_options).unwrap_or_default();
+                    let patch = value_patch(&id, stored, current_model(session).as_deref(), options);
+                    self.found_as_picked(&session_id, patch, fx);
+                }
                 continue;
             }
             *sent = Some(id.clone());
             self.set_config_option(session_id, id, wire, set_options, Some(run), fx);
             return;
+        }
+    }
+
+    /// The chat is already on what the user picked. Nothing is sent, but it is saved as any pick.
+    fn found_as_picked(&mut self, session_id: &str, patch: Value, fx: &mut Vec<Effect>) {
+        self.book.own_options.picked(session_id, &patch);
+        let agent = self.sessions.get(session_id).map(|session| session.agent_id.clone());
+        if let Some(config_id) = agent.and_then(|agent| self.config_id_for_agent(&agent)) {
+            fx.push(Effect::PersistComposerOptions { config_id, patch });
         }
     }
 
@@ -817,7 +839,7 @@ impl State {
     pub(super) fn keep_from_model_pick(&mut self, session_id: &str, option: &str) {
         let model = self.model_to_be(session_id);
         for run in self.book.runs.values_mut().filter(|run| run.session_id == session_id) {
-            let Kind::Pick { model_id, restore, kept, early } = &mut run.kind else { continue };
+            let Kind::Pick { model_id, restore, kept, early, .. } = &mut run.kind else { continue };
             if run.phase == Phase::Reading && model.as_ref() != Some(model_id) {
                 early.insert(option.to_owned());
                 continue;

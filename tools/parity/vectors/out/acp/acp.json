@@ -62793,6 +62793,16 @@
     "ids": [],
     "effects": [
      {
+      "kind": "persistComposerOptions",
+      "configId": "cfg-1",
+      "patch": {
+       "modelId": "m1",
+       "configValues": {
+        "model": "m1"
+       }
+      }
+     },
+     {
       "kind": "setConfigOption",
       "agentId": "agent-1",
       "sessionId": "s1",
@@ -62844,6 +62854,20 @@
       "level": "info",
       "source": "acp.pickModel",
       "message": "restored saved value for 'effort' on session s1"
+     },
+     {
+      "kind": "persistComposerOptions",
+      "configId": "cfg-1",
+      "patch": {
+       "configValues": {
+        "speed": "slow"
+       },
+       "modelValues": {
+        "m1": {
+         "speed": "slow"
+        }
+       }
+      }
      },
      {
       "kind": "log",

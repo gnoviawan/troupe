@@ -12,15 +12,28 @@ pub type PickSeq = u64;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct PicksOnTheWay {
     seq: PickSeq,
-    /// By chat; with the model, for a model pick.
-    chats: BTreeMap<String, BTreeMap<PickSeq, Option<String>>>,
+    /// By chat.
+    chats: BTreeMap<String, BTreeMap<PickSeq, Sent>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Sent {
+    /// For a model pick.
+    pub(crate) model: Option<String>,
+    /// The id of the option it sets.
+    pub(crate) option: Option<String>,
 }
 
 impl PicksOnTheWay {
-    pub(crate) fn send(&mut self, session_id: &str, model: Option<&str>) -> PickSeq {
+    pub(crate) fn send(&mut self, session_id: &str, sent: Sent) -> PickSeq {
         self.seq += 1;
-        self.chats.entry(session_id.to_owned()).or_default().insert(self.seq, model.map(str::to_owned));
+        self.chats.entry(session_id.to_owned()).or_default().insert(self.seq, sent);
         self.seq
+    }
+
+    /// The chat doesn't show yet what the user set `option` to.
+    pub(crate) fn sets(&self, session_id: &str, option: &str) -> bool {
+        self.chats.get(session_id).is_some_and(|picks| picks.values().any(|sent| sent.option.as_deref() == Some(option)))
     }
 
     pub(crate) fn any(&self, session_id: &str) -> bool {
@@ -37,7 +50,7 @@ impl State {
     /// agent gets the picks in order.
     pub(super) fn model_to_be(&self, session_id: &str) -> Option<String> {
         let picks = self.book.picks_on_the_way.chats.get(session_id);
-        let on_the_way = picks.and_then(|picks| picks.values().rev().find_map(Clone::clone));
+        let on_the_way = picks.and_then(|picks| picks.values().rev().find_map(|sent| sent.model.clone()));
         on_the_way.or_else(|| self.current_model(session_id))
     }
 
@@ -45,7 +58,7 @@ impl State {
     /// the agent refuses that.
     pub(super) fn models_to_be(&self, session_id: &str) -> Vec<String> {
         let picks = self.book.picks_on_the_way.chats.get(session_id);
-        let on_the_way = picks.into_iter().flat_map(BTreeMap::values).flatten().cloned();
+        let on_the_way = picks.into_iter().flat_map(BTreeMap::values).filter_map(|sent| sent.model.clone());
         self.current_model(session_id).into_iter().chain(on_the_way).collect()
     }
 

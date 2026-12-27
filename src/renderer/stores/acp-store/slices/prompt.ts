@@ -2,6 +2,7 @@
  * Prompt slice — extracted from ../acp-store.ts (spec-04 PR B). Pure move, no logic changes.
  */
 
+import type { PersistedComposerOptions } from '@shared/types/persistence.types'
 import { WS_ERROR_CODES } from '@shared/types/web-protocol.types'
 import { toast } from 'sonner'
 import type { StateCreator } from 'zustand'
@@ -1250,7 +1251,10 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       }
     }
     if (opts?.persist === false) await send()
-    else await sendingUserPick(get, sessionId, isModel ? String(valueId) : null, send)
+    else {
+      const pick = { optionId: configId, ...(isModel ? { modelId: String(valueId) } : {}) }
+      await sendingUserPick(get, sessionId, pick, send)
+    }
   },
 
   setMode: async (sessionId, modeId, opts) => {
@@ -1281,7 +1285,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       }
     }
     if (opts?.persist === false) await send()
-    else await sendingUserPick(get, sessionId, null, send)
+    else await sendingUserPick(get, sessionId, {}, send)
   },
 
   setModel: async (sessionId, modelId, opts) => {
@@ -1329,7 +1333,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       cacheOptionsFromSession(set, get, sessionId)
     }
     if (opts?.persist === false) await send()
-    else await sendingUserPick(get, sessionId, modelId, send)
+    else await sendingUserPick(get, sessionId, { modelId }, send)
   },
 
   // The composer's model pick: the model first (the agent re-advertises
@@ -1351,7 +1355,16 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       if (latestModelPick.get(sessionId) !== seq) return
       const live = get().sessions[sessionId]
       if (!live) return
-      if (currentSessionModel(live) === modelId) {
+      // The chat is on it already: nothing is sent, but it is saved as any pick.
+      const foundAsPicked = (patch: PersistedComposerOptions): void => {
+        noteOwnPick(sessionId, patch)
+        if (configId) persistComposerOptions(configId, patch, sessionId)
+      }
+      const last = modelsOnTheWay(sessionId).at(-1) ?? modelId
+      // Not with another model on the way: the chat would end on that.
+      if (currentSessionModel(live) === modelId && last === modelId) {
+        const option = live.configOptions.find((o) => o.category === MODEL_CATEGORY)
+        foundAsPicked({ modelId, ...(option ? { configValues: { [option.id]: modelId } } : {}) })
         for (const optionId of kept.early) kept.options.add(optionId)
       } else {
         kept.modelSent = true
@@ -1372,7 +1385,16 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
         source: 'acp.pickModel',
         modelId,
         kept: kept.options,
-        superseded: () => latestModelPick.get(sessionId) !== seq
+        superseded: () => latestModelPick.get(sessionId) !== seq,
+        onFound: (optionId, stored) => {
+          // Only a favorite's values are the user's choice.
+          if (!values) return
+          const options = get().sessions[sessionId]?.configOptions ?? []
+          foundAsPicked({
+            configValues: { [optionId]: stored },
+            ...modelValuesPatch(modelId, { [optionId]: stored }, options)
+          })
+        }
       })
     }
     try {
