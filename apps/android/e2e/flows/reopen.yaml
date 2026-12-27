@@ -1,0 +1,47 @@
+# A chat that was just closed opens again without the host: the server is frozen (it answers
+# nothing) and the reply is on screen all the same (reopen.png). Once the server goes on, the
+# chat is live again: a new prompt gets its reply (reopen-live.png).
+appId: ${APP_ID}
+onFlowComplete:
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /server/thaw
+---
+- runFlow: common/workspace.yaml
+- runFlow: common/open-seeded-chat.yaml
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "read before the freeze"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*read before the freeze.*"
+    timeout: 30000
+- extendedWaitUntil:
+    notVisible: "Cancel turn"
+    timeout: 30000
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "(?s).*Seeded chat from the fixture, .*"
+    timeout: 10000
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /server/freeze
+- tapOn: "(?s).*Seeded chat from the fixture, .*"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*read before the freeze.*"
+    timeout: 3000
+- takeScreenshot: reopen
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /server/thaw
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "sent after the freeze"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*sent after the freeze.*"
+    timeout: 60000
+- takeScreenshot: reopen-live

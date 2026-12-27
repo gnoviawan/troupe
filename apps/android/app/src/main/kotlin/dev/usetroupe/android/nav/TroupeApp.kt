@@ -231,7 +231,10 @@ fun TroupeApp(
         launch {
             vms.shell.nav.collect { nav ->
                 when (nav) {
-                    is ShellNav.OpenChat -> openChat(nav.chatId)
+                    is ShellNav.OpenChat -> {
+                        vms.chat.showBeforePage(nav.chatId)
+                        openChat(nav.chatId)
+                    }
                     is ShellNav.NewChat -> {
                         if (nav.draft != null) vms.launcher.open(nav.projectId, nav.draft)
                         tabs = tabs.copy(current = Tab.Chats).edit(Tab.Chats) { BackStack.push(it, Route.Launcher(nav.projectId)) }
