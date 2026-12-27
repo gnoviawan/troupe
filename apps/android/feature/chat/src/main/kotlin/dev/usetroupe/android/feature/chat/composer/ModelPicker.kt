@@ -70,7 +70,7 @@ fun filterModels(models: List<ModelChoice>, query: String): List<ModelChoice> {
 fun pillDescription(picker: ModelPickerState): String {
     val mode = picker.options.filterIsInstance<AgentOption.Choice>().firstOrNull { it.isMode }?.current
     return listOfNotNull(
-        if (picker.models == ModelListState.UntilStart) "Default model" else picker.label,
+        if (picker.models == ModelListState.UntilStart) DEFAULT_MODEL else picker.label,
         picker.note ?: picker.effortLabel,
         mode?.let { "${modeChipLabel(it.value, it.name)} mode" },
         picker.agentName,

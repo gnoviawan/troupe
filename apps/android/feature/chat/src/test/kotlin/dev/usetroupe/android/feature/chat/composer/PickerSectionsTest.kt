@@ -155,11 +155,10 @@ class PickerSectionsTest {
     @Test
     fun theContextRowNamesTheWorkspaceAndBranch() {
         val ws = LauncherWorkspace(branch = "main")
-        assertEquals("Current checkout", contextDetail(ws))
-        assertEquals("main", contextBranch(ws))
-        assertEquals("from dev", contextBranch(ws.copy(mode = WorkspaceMode.New, baseBranch = "dev")))
+        assertEquals("This folder", contextDetail(ws))
+        assertEquals("main", ws.label)
+        assertEquals("New worktree", ws.copy(mode = WorkspaceMode.New, baseBranch = "dev").label)
         assertNull(contextDetail(null))
-        assertNull(contextBranch(null))
         assertEquals("Recent in troupe-web", PickerFakes.newChat.recentTitle)
         assertEquals("Recent quick chats", PickerFakes.newChat.copy(projectName = null).recentTitle)
     }

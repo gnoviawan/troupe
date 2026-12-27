@@ -114,6 +114,14 @@ sealed interface NewChatResult {
     data class Failed(val code: String?, val message: String?) : NewChatResult
 }
 
+/** The result of [ChatActions.askControls]. */
+sealed interface AskResult {
+    /** What a new session of the agent starts with. */
+    data class Offered(val controls: SessionControls) : AskResult
+
+    data class Failed(val code: String?, val message: String?) : AskResult
+}
+
 /** The result of [ChatActions.openChat]. */
 sealed interface ReopenResult {
     /** A live agent already owns the chat: no spawn, no replay. */
@@ -266,6 +274,8 @@ class ChatActions(
     private val onQuestionSettled: (questionId: String) -> Unit = {},
     /** Takes an answered elicitation off the transcript that shows it ([TranscriptRepository.settleElicitation]). */
     private val onElicitationSettled: (requestId: String) -> Unit = {},
+    /** Keeps what an agent's new session started with, by config id ([AgentCatalogs.keep]). */
+    private val onAgentControls: suspend (configId: String, controls: SessionControls) -> Unit = { _, _ -> },
 ) {
     private val prompts = ConcurrentMap<String, MutableStateFlow<PromptState>>()
 
@@ -500,9 +510,13 @@ class ChatActions(
     /**
      * Starts a chat on [entry]'s agent and, when [draft] is not blank or [blocks] carry content, sends it.
      *
-     * A project chat needs the project's [Project.path] as `cwd`; a quick chat ([project] null)
-     * omits it and lets the host pick a folder. A pre-picked [modelId], [modeId] or
-     * [configOption] is applied after `create_session`, because all three are per session.
+     * A project chat runs in [cwd], a worktree of the project, or in the project's own
+     * [Project.path]; the host tells a worktree chat by its folder (`web/ws/projects.rs`). A quick
+     * chat ([project] null) omits `cwd` and lets the host pick a folder. A pre-picked [modelId],
+     * [modeId] or [configOption] is applied after `create_session`, because all three are per
+     * session, and before the prompt. Without the picked mode nothing is sent and the chat goes
+     * again: the agent could otherwise do more, or less, than the user allowed. A mode that is only
+     * the shown default ([modePicked] false) is no loss with an agent that turns out to have none.
      * [turnId] is the caller's id for the first prompt, as in [submit].
      */
     suspend fun newChat(
@@ -514,30 +528,19 @@ class ChatActions(
         modeId: String? = null,
         configOption: Pair<String, JsonPrimitive>? = null,
         turnId: TurnId? = null,
+        cwd: String? = null,
+        modePicked: Boolean = true,
     ): NewChatResult {
-        val config = entry.config
-            ?: return NewChatResult.Failed("agent_not_ready", "${entry.name} is not ready to start a chat.")
-        if (!config.spawnable) {
-            return NewChatResult.Failed("invalid_agent_config", "${entry.name} has no launch command.")
-        }
         if (project != null && project.path == null) {
             return NewChatResult.Failed("project_has_no_path", "${project.name} has no folder on the host.")
         }
-        val live = agents.agentForConfig(config.key)
-        val agentId: AgentId
-        if (live != null) {
-            agentId = live.id
-        } else {
-            val spawned = spawn(config, project?.id, sessionId = null)
-            val outcome = spawned.valueOrNull()
-                ?: return NewChatResult.Failed(spawned.failureCode(), spawned.failureMessage())
-            agentId = outcome.agentId
-        }
+        val agent = agentOf(entry, project?.id)
+        val agentId = agent.valueOrNull() ?: return NewChatResult.Failed(agent.failureCode(), agent.failureMessage())
         val createReply = attempt(
             WsMethods.CreateSession,
             CreateSessionPayload(
                 agentId = agentId,
-                cwd = project?.path,
+                cwd = project?.let { cwd ?: it.path },
                 mcpServers = emptyList(),
                 ephemeral = false,
                 projectId = project?.id,
@@ -547,11 +550,48 @@ class ChatActions(
         )
         val created = createReply.valueOrNull()
             ?: return NewChatResult.Failed(createReply.failureCode(), createReply.failureMessage())
+        val offered = SessionControls(models = created.models, modes = created.modes, configOptions = created.configOptions.orEmpty())
+        scope.launch { onAgentControls(entry.configId, offered) }
         picker.seed(created.sessionId, agentId, created.models, created.modes, created.configOptions)
-        applyPicks(created.sessionId, agentId, modelId, modeId, configOption)
+        val mode = modeId?.takeIf { modePicked || !created.modes?.availableModes.isNullOrEmpty() }
+        val refusal = applyPicks(created.sessionId, agentId, modelId, mode, configOption)
+        if (refusal != null) {
+            delete(created.sessionId)
+            return NewChatResult.Failed("mode_refused", "${entry.name} did not switch to the mode you picked, so nothing was sent. $refusal".trim())
+        }
         val hasPrompt = !draft.isNullOrBlank() || blocks?.wire?.isNotEmpty() == true
         val prompt = if (hasPrompt) submit(created.sessionId, agentId, draft.orEmpty(), blocks, turnId) else null
         return NewChatResult.Started(created.sessionId, agentId, created.cwd, prompt)
+    }
+
+    /**
+     * Asks [entry]'s agent what a new chat could run with, as the desktop does for an agent it has
+     * no catalog of (`slices/launch.ts` `prepareChat`): a session the host keeps out of history,
+     * dropped once it has answered. The agent keeps running, so the chat that follows starts sooner.
+     */
+    suspend fun askControls(project: Project, entry: ComposerAgentEntry): AskResult {
+        val agent = agentOf(entry, project.id)
+        val agentId = agent.valueOrNull() ?: return AskResult.Failed(agent.failureCode(), agent.failureMessage())
+        val reply = attempt(
+            WsMethods.CreateSession,
+            CreateSessionPayload(agentId = agentId, cwd = project.path, ephemeral = true, projectId = project.id),
+            commandId = CommandId(idFactory()),
+        )
+        val session = reply.valueOrNull() ?: return AskResult.Failed(reply.failureCode(), reply.failureMessage())
+        val controls = SessionControls(models = session.models, modes = session.modes, configOptions = session.configOptions.orEmpty())
+        onAgentControls(entry.configId, controls)
+        attempt(WsMethods.DisposeEphemeralSession, AgentSessionPayload(agentId, session.sessionId), CommandId(idFactory()))
+        return AskResult.Offered(controls)
+    }
+
+    /** The live agent of [entry]'s stored config, else a new one. */
+    private suspend fun agentOf(entry: ComposerAgentEntry, projectId: ProjectId?): Attempt<AgentId> {
+        val config = entry.config
+            ?: return Attempt.Failed("agent_not_ready", "${entry.name} is not ready to start a chat.")
+        if (!config.spawnable) return Attempt.Failed("invalid_agent_config", "${entry.name} has no launch command.")
+        agents.agentForConfig(config.key)?.let { return Attempt.Ok(it.id) }
+        val spawned = spawn(config, projectId, sessionId = null)
+        return spawned.valueOrNull()?.let { Attempt.Ok(it.agentId) } ?: Attempt.Failed(spawned.failureCode(), spawned.failureMessage())
     }
 
     /**
@@ -591,20 +631,25 @@ class ChatActions(
         return ReopenResult.Reopened(agentId, method)
     }
 
+    /** Applies the picks to a new session. Why the mode was not set, when it was not; the other two may fail without harm. */
     private suspend fun applyPicks(
         chatId: SessionId,
         agentId: AgentId,
         modelId: String?,
         modeId: String?,
         configOption: Pair<String, JsonPrimitive>?,
-    ) {
+    ): String? {
         val controls = picker.controlsFor(chatId)
         if (modelId != null && controls.value.accepts(modelId)) picker.setModel(chatId, agentId, modelId)
-        if (modeId != null) picker.setMode(chatId, agentId, modeId)
+        if (modeId != null && modeId != controls.value.currentModeId) {
+            val set = picker.setMode(chatId, agentId, modeId)
+            if (set is ControlResult.Failed) return set.message.orEmpty()
+        }
         // Read again: picking the model can change which options the session has.
         if (configOption != null && controls.value.accepts(configOption)) {
             picker.setConfigOption(chatId, agentId, configOption.first, configOption.second)
         }
+        return null
     }
 
     /**
