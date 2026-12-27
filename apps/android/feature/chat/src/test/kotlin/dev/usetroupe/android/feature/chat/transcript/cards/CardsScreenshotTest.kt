@@ -49,6 +49,15 @@ class CardsScreenshotTest : CardsTestBase() {
     @Test fun library() = shot("codex4")
 
     @Test
+    fun formulas() {
+        show(sample("s-math"))
+        // The fonts of formulas load once, off the main thread.
+        Thread.sleep(3_000)
+        rule.waitForIdle()
+        capture("s-math_dark")
+    }
+
+    @Test
     @Config(qualifiers = "w360dp-h2000dp-xhdpi")
     fun narrowPhone() = shot("t-fields", name = "t-fields_360dp")
 
