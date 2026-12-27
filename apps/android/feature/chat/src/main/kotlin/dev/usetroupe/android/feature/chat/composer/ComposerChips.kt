@@ -95,7 +95,7 @@ internal fun ModelAndMode(picker: ModelPickerState, context: ContextMeter?, onPi
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
         ModelChip(picker, context, onClick = { onPicker(ModelPickerEvent.Open) })
         val mode = picker.launcherModes.firstOrNull { it.id == picker.modeId }
-        if (mode != null) ModeChip(mode, picker.enabled, onClick = { onPicker(ModelPickerEvent.OpenMode) })
+        if (mode != null) ModeChip(mode, picker.agentId, picker.enabled, onClick = { onPicker(ModelPickerEvent.OpenMode) })
     }
 }
 
@@ -125,13 +125,14 @@ private fun ModelChip(picker: ModelPickerState, context: ContextMeter?, onClick:
 }
 
 @Composable
-private fun ModeChip(mode: LauncherMode, enabled: Boolean, onClick: () -> Unit) {
+private fun ModeChip(mode: LauncherMode, agentId: String?, enabled: Boolean, onClick: () -> Unit) {
     val colors = TroupeTheme.colors
-    val risky = mode.risky && enabled
-    QuietChip(description = "Mode: ${mode.title}", onClick = onClick, enabled = enabled, modifier = Modifier.testTag("mode-picker")) {
+    val warning = modeWarning(agentId, mode.id)
+    val loud = warning != null && enabled
+    QuietChip(description = "Mode: ${mode.title}", onClick = onClick, enabled = enabled, state = warning, modifier = Modifier.testTag("mode-picker")) {
         val quiet = if (enabled) colors.secondaryForeground else colors.disabledForeground
-        Icon(modeIcon(mode.id), contentDescription = null, tint = if (risky) colors.warning else quiet, modifier = Modifier.size(16.dp))
-        ChipWord(mode.chip, if (risky) colors.warning else quiet, most = 160.dp)
+        Icon(modeIcon(agentId, mode.id), contentDescription = null, tint = if (loud) colors.warning else quiet, modifier = Modifier.size(16.dp))
+        ChipWord(mode.chip, if (loud) colors.warning else quiet, most = 160.dp)
     }
 }
 

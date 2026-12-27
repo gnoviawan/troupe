@@ -49,23 +49,27 @@ class WorktreeApi(private val http: WorkspaceHttp, private val idFactory: () -> 
     /**
      * Makes a worktree on the new branch [branch] from [base]. A name that is taken gets one more
      * try with a suffix. The files `.worktree-include` names are copied after it, and a copy that
-     * fails still leaves a worktree to work in.
+     * fails still leaves a worktree to work in. Asked again with the same [commandId] after no
+     * answer, the computer answers with the worktree it made.
      */
-    suspend fun create(projectPath: String, branch: String, base: String): WorkspaceResult<Worktree> {
-        val first = add(projectPath, branch, base)
+    suspend fun create(projectPath: String, branch: String, base: String, commandId: String = idFactory()): WorkspaceResult<Worktree> {
+        val first = add(projectPath, branch, base, commandId)
         val made = if (first is WorkspaceResult.Failed && first.code in TAKEN) {
-            add(projectPath, "$branch-${if (PROPOSED.matches(branch)) "2" else idFactory().take(4)}", base)
+            add(projectPath, "$branch-${if (PROPOSED.matches(branch)) "2" else idFactory().take(4)}", base, idFactory())
         } else {
             first
         }
         if (made is WorkspaceResult.Ok) {
-            val copied = ipc.unit("/worktree/copy-include-files", buildJsonObject { put("projectPath", projectPath); put("worktreePath", made.value.path) })
+            val paths = buildJsonObject { put("projectPath", projectPath); put("worktreePath", made.value.path) }
+            // The computer skips the files that are there, so asking twice is safe.
+            var copied = ipc.unit(COPY, paths)
+            if ((copied as? WorkspaceResult.Failed)?.code == WorkspaceCodes.UNREACHABLE) copied = ipc.unit(COPY, paths)
             if (copied is WorkspaceResult.Failed) DataLog.warn("copy-include-files failed: ${copied.code}")
         }
         return made
     }
 
-    private suspend fun add(projectPath: String, branch: String, base: String): WorkspaceResult<Worktree> {
+    private suspend fun add(projectPath: String, branch: String, base: String, commandId: String): WorkspaceResult<Worktree> {
         val body = buildJsonObject {
             put("projectPath", projectPath)
             put("name", branch.removePrefix(CHAT_PREFIX))
@@ -73,7 +77,7 @@ class WorktreeApi(private val http: WorkspaceHttp, private val idFactory: () -> 
             put("isNewBranch", true)
             put("startRef", base)
         }
-        return ipc.ledgered("/worktree/create", body, idFactory(), WorktreeDto.serializer()) { it.toWorktree() }
+        return ipc.ledgered("/worktree/create", body, commandId, WorktreeDto.serializer()) { it.toWorktree() }
     }
 
     private fun project(path: String): JsonObject = buildJsonObject { put("projectPath", path) }
@@ -90,6 +94,7 @@ class WorktreeApi(private val http: WorkspaceHttp, private val idFactory: () -> 
     private data class BaseDto(val defaultBase: String? = null, val currentBranch: String? = null)
 
     companion object {
+        private const val COPY = "/worktree/copy-include-files"
         private const val CHAT_PREFIX = "chat/"
         private const val DETACHED = "HEAD"
         private val TAKEN = setOf("WORKTREE_EXISTS", "BRANCH_EXISTS", "BRANCH_ALREADY_HAS_WORKTREE")
@@ -98,6 +103,9 @@ class WorktreeApi(private val http: WorkspaceHttp, private val idFactory: () -> 
 
         /** The branch a new worktree gets when the user names none: `chat/` and the start of [id], a UUID. */
         fun proposedBranch(id: String = randomUuid()): String = CHAT_PREFIX + id.take(8)
+
+        /** For one worktree to be made ([create]). */
+        fun newCommandId(): String = randomUuid()
 
         /** [typed] as a branch name (`sanitizeBranchName`); empty when nothing of it can be one. */
         fun branchName(typed: String): String =

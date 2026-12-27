@@ -25,6 +25,8 @@ internal data class PlacePick(
     val base: String? = null,
     val typedBranch: String? = null,
     val proposedBranch: String = WorktreeApi.proposedBranch(),
+    /** Kept when the computer did not answer, so Retry gets the worktree it may have made and not a second one. */
+    val createId: String = WorktreeApi.newCommandId(),
 )
 
 /** What the launcher shows of [pick] in a repository with [found]. */
@@ -70,6 +72,13 @@ private fun Worktree.shown(chats: List<ChatSummary>) = LauncherWorktree(
 private fun ChatSummary.runsIn(path: String) = folderKey(worktreePath ?: cwd) == folderKey(path)
 
 private fun folderKey(path: String) = path.replace('\\', '/').trimEnd('/')
+
+/** The branch the chat's header names while the chat starts; null has it read the project's folder. */
+internal fun LaunchPlace.branchIn(shown: LauncherWorkspace?): String? = when (this) {
+    LaunchPlace.Folder -> null
+    is LaunchPlace.Existing -> worktree.branch
+    LaunchPlace.New -> shown?.newBranch
+}
 
 /** Why the worktree was not made, as the desktop says it. */
 internal fun WorkspaceResult.Failed.worktreeError(): String = "Worktree creation failed: $message"
