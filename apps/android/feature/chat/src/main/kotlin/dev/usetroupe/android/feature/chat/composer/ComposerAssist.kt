@@ -5,11 +5,14 @@ import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.composer.MentionTrigger
 import dev.usetroupe.android.core.data.composer.PendingAttachment
 import dev.usetroupe.android.core.data.composer.PromptToken
+import dev.usetroupe.android.core.data.composer.Scored
 import dev.usetroupe.android.core.data.composer.SlashItem
 import dev.usetroupe.android.core.data.composer.SlashTrigger
+import dev.usetroupe.android.core.data.composer.commandItems
 import dev.usetroupe.android.core.data.composer.findMentionTrigger
 import dev.usetroupe.android.core.data.composer.findSlashTrigger
-import dev.usetroupe.android.core.data.composer.slashItems
+import dev.usetroupe.android.core.data.composer.rankByFields
+import dev.usetroupe.android.core.data.composer.skillItems
 import dev.usetroupe.android.core.data.workspace.AgentSkill
 import dev.usetroupe.android.core.model.AvailableCommand
 
@@ -70,8 +73,8 @@ data class ComposerAssist(
     val files: FileSearch = FileSearch.Idle,
     val local: AssistLocal = AssistLocal(),
 ) {
-    /** The sheet's Commands list for its search field. */
-    val sheetItems: List<SlashItem> get() = slashItems(commands, skills, local.sheetQuery)
+    /** The sheet's skills and commands for its search field. */
+    val sheetSections: List<SlashSection> get() = bestFirst(itemSections(local.sheetQuery))
 
     /**
      * The menu the caret opens in [draft], unless Back closed it. [picker] adds its Model and
@@ -90,51 +93,45 @@ data class ComposerAssist(
 
     /**
      * The `/` menu's sections for [filter] (`slash-menu-model.ts` `buildSlashSections`): Skills,
-     * Commands, then Model and each choice option of [picker] (Effort, Mode, ...). A risky mode
-     * is left out: it asks first, which only the agent sheet does. Empty sections are dropped.
+     * Commands, then Model and each choice option of [picker] (Effort, Mode, ...). A filter ranks
+     * the rows of a section, then the sections by their best row, so a weak hit on a skill never
+     * sits above the exact name of a model. A risky mode is left out: it asks first, which only the
+     * agent sheet does. Empty sections are dropped.
      */
     fun slashSections(filter: String, picker: ModelPickerState): List<SlashSection> {
-        val items = slashItems(commands, skills, filter)
         val models = (picker.models as? ModelListState.Loaded)?.let { loaded ->
-            SlashSection(
-                "Model",
-                loaded.models.filter { matchesAny(filter, it.name, "model") }.map { model ->
-                    val current = model.id == loaded.currentModelId
-                    SlashRow.Control(
-                        key = "model:${model.id}",
-                        label = model.name,
-                        hint = model.description,
-                        selected = current,
-                        icon = ControlIcon.Model,
-                        event = if (current) null else ModelPickerEvent.SelectModel(model.id),
-                    )
-                },
-            )
+            section("Model", rankByFields(loaded.models, filter, names = { listOf(it.name, "model") })) { model ->
+                val current = model.id == loaded.currentModelId
+                SlashRow.Control(
+                    key = "model:${model.id}",
+                    label = model.name,
+                    hint = model.description,
+                    selected = current,
+                    icon = ControlIcon.Model,
+                    event = if (current) null else ModelPickerEvent.SelectModel(model.id),
+                )
+            }
         }
         val options = picker.options.filterIsInstance<AgentOption.Choice>().map { option ->
-            SlashSection(
-                option.label,
-                option.choices
-                    .filter { !it.unavailable && !(option.isMode && isRiskyMode(it.value)) }
-                    .filter { matchesAny(filter, it.name, option.label) }
-                    .map { choice ->
-                        SlashRow.Control(
-                            key = "option:${option.id}=${choice.value}",
-                            label = if (option.isMode) modeChipLabel(choice.value, choice.name) else choice.name,
-                            hint = choice.description,
-                            selected = choice.value == option.value,
-                            icon = if (option.isMode) ControlIcon.Mode(choice.value) else ControlIcon.Option,
-                            event = optionPick(option, choice.value),
-                        )
-                    },
-            )
+            val choices = option.choices.filter { !it.unavailable && !(option.isMode && isRiskyMode(it.value)) }
+            section(option.label, rankByFields(choices, filter, names = { listOf(it.name, option.label) })) { choice ->
+                SlashRow.Control(
+                    key = "option:${option.id}=${choice.value}",
+                    label = if (option.isMode) modeChipLabel(choice.value, choice.name) else choice.name,
+                    hint = choice.description,
+                    selected = choice.value == option.value,
+                    icon = if (option.isMode) ControlIcon.Mode(choice.value) else ControlIcon.Option,
+                    event = optionPick(option, choice.value),
+                )
+            }
         }
-        return listOfNotNull(
-            SlashSection("Skills", items.filterIsInstance<SlashItem.Skill>().map(SlashRow::Item)),
-            SlashSection("Commands", items.filterIsInstance<SlashItem.Command>().map(SlashRow::Item)),
-            models,
-        ).plus(options).filter { it.rows.isNotEmpty() }
+        return bestFirst(itemSections(filter) + models + options)
     }
+
+    private fun itemSections(filter: String): List<Scored<SlashSection>?> = listOf(
+        section("Skills", skillItems(skills, filter), SlashRow::Item),
+        section("Commands", commandItems(commands, skills, filter), SlashRow::Item),
+    )
 
     /** The search state for [query]: an answer for an older query still reads as loading. */
     private fun searchFor(query: String): FileSearch = when {
@@ -197,10 +194,13 @@ sealed interface ControlIcon {
     data class Mode(val modeId: String) : ControlIcon
 }
 
-private fun matchesAny(filter: String, vararg fields: String?): Boolean {
-    val f = filter.trim().lowercase()
-    return f.isEmpty() || fields.any { it?.lowercase()?.contains(f) == true }
-}
+/** A section of ranked rows, scored by its best one; null when nothing matched. */
+private fun <T> section(heading: String, ranked: List<Scored<T>>, row: (T) -> SlashRow): Scored<SlashSection>? =
+    ranked.firstOrNull()?.let { best -> Scored(SlashSection(heading, ranked.map { row(it.value) }), best.score) }
+
+/** The sections best first, ties in list order. */
+private fun bestFirst(sections: List<Scored<SlashSection>?>): List<SlashSection> =
+    sections.filterNotNull().sortedByDescending { it.score }.map { it.value }
 
 /** The system pickers behind the sheet's tiles. */
 enum class AttachSource(val label: String) {

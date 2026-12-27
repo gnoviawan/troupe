@@ -43,6 +43,12 @@ object MenuFakes {
 
     val slashFiltered = typed("/co")
 
+    /** A skill typed without its dash, over skills that do not match. */
+    val slashFuzzy = typed(
+        "/bmadbuild",
+        assist.copy(skills = listOf(AgentSkill("notes", "keep notes", "global", "/s/notes/SKILL.md")) + skills),
+    )
+
     val slashEmpty = typed("/zzz")
 
     /** A small gradient PNG, so the photo chip draws a real thumbnail. */

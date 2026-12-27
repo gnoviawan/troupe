@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -132,7 +133,7 @@ private fun SlashMenu(menu: InlineMenu.Slash, assist: ComposerAssist, onAssist: 
         return
     }
     val first = menu.rows.first().key
-    val (lists, controls) = menu.sections.partition { it.rows.first() is SlashRow.Item }
+    val lastList = menu.sections.indexOfLast { it.rows.first() is SlashRow.Item }
     val onClick: (SlashRow) -> Unit = { row ->
         when (row) {
             is SlashRow.Item -> onAssist(AssistEvent.PickSlash(row.item, menu.trigger))
@@ -142,11 +143,16 @@ private fun SlashMenu(menu: InlineMenu.Slash, assist: ComposerAssist, onAssist: 
             }
         }
     }
-    LazyColumn(Modifier.heightIn(max = MenuMaxHeight)) {
-        lists.forEach { slashSection(it, menu.trigger.filter, first, onClick) }
+    // A new filter can put another section on top, and the list would stay with the row it showed.
+    val scroll = remember(menu.trigger.filter) { LazyListState() }
+    LazyColumn(Modifier.heightIn(max = MenuMaxHeight), state = scroll) {
+        val note = { if (assist.skillsFailure != null) item(key = "skills-note") { SkillsNote(assist, onAssist) } }
         // A filter that only finds models or efforts was not looking for a skill.
-        if (assist.skillsFailure != null && (lists.isNotEmpty() || menu.trigger.filter.isBlank())) item(key = "skills-note") { SkillsNote(assist, onAssist) }
-        controls.forEach { slashSection(it, menu.trigger.filter, first, onClick) }
+        if (lastList < 0 && menu.trigger.filter.isBlank()) note()
+        menu.sections.forEachIndexed { index, section ->
+            slashSection(section, menu.trigger.filter, first, onClick)
+            if (index == lastList) note()
+        }
     }
 }
 

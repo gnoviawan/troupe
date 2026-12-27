@@ -57,6 +57,8 @@ class MenuScreenshotTest {
 
     @Test fun slashMenu() = composer("slash-menu", MenuFakes.slashMenu)
 
+    @Test fun slashFuzzy() = composer("slash-fuzzy", MenuFakes.slashFuzzy)
+
     @Test fun slashMenuLight() = composer("slash-menu-light", MenuFakes.slashMenu, dark = false)
 
     @Test fun slashFiltered() = composer("slash-filtered", MenuFakes.slashFiltered)
