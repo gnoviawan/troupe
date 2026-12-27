@@ -22,6 +22,9 @@
  * - CHUNK_CHARS (default 200): text length per chunk.
  * - WIRE_LOG: when set, every inbound line is appended to that file (via
  *   stderr-style fs append; useful for debugging protocol mismatches).
+ * - START_PLAN_FILE (Android send-feedback suite): a JSON file read at each
+ *   `initialize`, `{"delayMs": 5000, "fail": false}`. The answer waits that
+ *   long, then is an error when `fail` is set. No file: answer at once.
  *
  * Prompt markers (crash-recovery suite): `[DURATION:n]` overrides the turn
  * length for that prompt, and `[CRASH]`/`[CRASH:<seconds>]` makes the agent
@@ -154,7 +157,7 @@
 
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
@@ -184,6 +187,16 @@ const wireLog = (line: string): void => {
     appendFileSync(WIRE_LOG, `${line}\n`)
   } catch {
     /* best effort */
+  }
+}
+
+const START_PLAN_FILE = process.env.START_PLAN_FILE ?? ''
+function startPlan(): { delayMs: number; fail: boolean } {
+  try {
+    const plan = JSON.parse(readFileSync(START_PLAN_FILE, 'utf8'))
+    return { delayMs: Number(plan.delayMs) || 0, fail: plan.fail === true }
+  } catch {
+    return { delayMs: 0, fail: false }
   }
 }
 
@@ -1438,14 +1451,21 @@ function handle(msg: JsonRpcMessage): void {
     case 'initialize': {
       const caps = p.clientCapabilities
       nativeSubagents = caps !== null && typeof caps === 'object' && 'subagents' in caps
-      respond(id, {
-        protocolVersion: 1,
-        // `loadSession` is a boolean on the wire — a string like 'persistent'
-        // deserializes as false and the host reports loadSession=false,
-        // which downgrades every reopen to read-only 'local'.
-        agentCapabilities: { loadSession: true, promptCapabilities: {} },
-        authMethods: []
-      })
+      const plan = startPlan()
+      setTimeout(() => {
+        if (plan.fail) {
+          respondError(id, -32603, 'the fake agent was told not to start')
+          return
+        }
+        respond(id, {
+          protocolVersion: 1,
+          // `loadSession` is a boolean on the wire — a string like 'persistent'
+          // deserializes as false and the host reports loadSession=false,
+          // which downgrades every reopen to read-only 'local'.
+          agentCapabilities: { loadSession: true, promptCapabilities: {} },
+          authMethods: []
+        })
+      }, plan.delayMs)
       break
     }
     case 'newSession':

@@ -1,0 +1,93 @@
+# R1: what the screen says between the tap on Send and the first word of the reply, with an agent
+# that takes 5 s to start.
+# Videos R1-reopened.mp4 (a chat whose agent is not running) and R1-new-chat.mp4 (Home's composer).
+# The taps go through the emulator's touch screen with the finger drawn, so the videos hold the
+# moment of the tap; perf.jsonl holds the frames of the 1.5 s after it.
+appId: ${APP_ID}
+---
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /device?animations=1&touches=1
+- runFlow:
+    file: common/restart-agents.yaml
+    env:
+      START: "delayMs=5000"
+- runFlow: common/open-seeded-chat.yaml
+- tapOn: "Message"
+- inputText: "[REPLY:40] R1 reopened"
+- takeScreenshot: feedback-reopened-typed
+- startRecording: R1-reopened
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /gfx?action=reset
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /touch?x=91&y=58.2
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /wait?ms=1500
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /gfx?action=dump&flow=send-feedback&name=reopened
+- takeScreenshot: feedback-reopened-starting
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*R1 reopened.*"
+    timeout: 60000
+- stopRecording
+- takeScreenshot: feedback-reopened-answered
+
+- runFlow:
+    file: common/restart-agents.yaml
+    env:
+      START: "delayMs=5000"
+- tapOn: "alpha-app, \\d+ chats?"
+- extendedWaitUntil:
+    visible: "Start a task in alpha-app.*"
+    timeout: 15000
+- runFlow: common/home-agent.yaml
+- tapOn: "Start a task"
+- inputText: "[REPLY:40] R1 new chat"
+- takeScreenshot: feedback-new-typed
+- startRecording: R1-new-chat
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /gfx?action=reset
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /touch?x=91&y=58.2
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /wait?ms=1500
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /gfx?action=dump&flow=send-feedback&name=new-chat
+- takeScreenshot: feedback-new-starting
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*R1 new chat.*"
+    timeout: 60000
+- stopRecording
+- takeScreenshot: feedback-new-answered
+
+# The next flow gets agents that start at once and the emulator as it was.
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /device?animations=0&touches=0
+- runFlow:
+    file: common/restart-agents.yaml
+    env:
+      START: ""
+- tapOn: "All"
+- runFlow:
+    file: common/delete-chat.yaml
+    env:
+      MATCH: R1 new chat

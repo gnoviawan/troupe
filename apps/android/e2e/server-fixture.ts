@@ -28,13 +28,18 @@
  *   POST /gfx?action=dump&flow=F&name=N   `dumpsys gfxinfo <APP_ID>` into <F>/gfxinfo-<N>.txt and
  *                          one summary line in perf.jsonl. Perf evidence, not a gate: an adb
  *                          failure answers 200 with `error` and is recorded the same way.
- *   POST /device?animations=1&nav=gestures|buttons|default   the emulator's animation speed (0 removes
- *                          them, 5 plays them five times slower) and its navigation bar
+ *   POST /device?animations=1&nav=gestures|buttons|default&touches=1   the emulator's animation speed (0 removes
+ *                          them, 5 plays them five times slower), its navigation bar, and the dot under a finger
  *   POST /swipe?edge=left|right&to=50&end=release|cancel&shot=F/N   a back swipe that stops with the
  *                          finger down at `to` percent of the width, saves the screen there as
  *                          <F>/<N>.png, then lets go or goes back to the edge
  *   POST /tap-back?x=50&y=28   a tap at that percent of the screen and the back key 0.4 s after it,
  *                          closer together than a flow can send them
+ *   POST /agent/start?delayMs=5000&fail=1   how the fake agents answer their next `initialize`:
+ *                          after delayMs, and with an error when fail=1. No parameters: at once.
+ *                          A running agent is not touched, so restart the server first.
+ *   POST /touch?x=91&y=58.2   a finger on that percent of the screen for 60 ms, through the emulator's
+ *                          touch screen, so `/device?touches=1` draws it in a recording
  *   POST /github/mode?mode=connected|signed_out|cli_missing   what the server's `gh` reports:
  *                          signed in as gn, signed out, or not installed. Leaving `connected`
  *                          restarts the server first, since it trusts a signed-in answer for 60 s
@@ -97,6 +102,8 @@ const OUT = resolve(process.env.E2E_OUT ?? 'android-e2e-out')
 const TOKEN = 'android-e2e-token'
 const FAKE_AGENT = join(REPO_ROOT, 'tests/e2e/fake-longrun-agent.ts')
 const FAKE_GH = join(REPO_ROOT, 'apps/android/e2e/fake-gh/gh')
+/** What the fake agents read before they answer `initialize` (START_PLAN_FILE). */
+const START_PLAN = join(OUT, 'agent-start.json')
 const GITHUB_REMOTE = 'https://github.com/troupe-e2e/alpha-app.git'
 
 const run = promisify(execFile)
@@ -207,7 +214,7 @@ export const SEED = {
     name: 'Fake Longrun',
     command: 'bun',
     args: [FAKE_AGENT],
-    env: {} as Record<string, string>,
+    env: { START_PLAN_FILE: START_PLAN } as Record<string, string>,
     allowTerminal: false
   },
   // A second config on the same fake, so a chat can switch agents (`flows/switch-read.yaml`). The
@@ -217,7 +224,7 @@ export const SEED = {
     name: 'Fake Second',
     command: 'bun',
     args: [FAKE_AGENT],
-    env: {} as Record<string, string>,
+    env: { START_PLAN_FILE: START_PLAN } as Record<string, string>,
     allowTerminal: false
   }
 } as const
@@ -781,8 +788,13 @@ async function gfxDump(flow: string, name: string): Promise<Record<string, unkno
 let bootNav: string | null = null
 
 /** Animations are read at launch (`animationsRemoved`), so a flow sets them before it opens the app. */
-async function setDevice(animations: string | null, nav: string | null): Promise<void> {
+async function setDevice(
+  animations: string | null,
+  nav: string | null,
+  touches: string | null
+): Promise<void> {
   const commands: string[] = []
+  if (touches !== null) commands.push(`settings put system show_touches ${Number(touches)}`)
   if (animations !== null) {
     const scales = [
       'animator_duration_scale',
@@ -959,9 +971,12 @@ async function main(): Promise<void> {
             if (nav !== null && !['gestures', 'buttons', 'default'].includes(nav)) {
               return json({ error: 'nav is gestures, buttons or default' }, 400)
             }
-            await setDevice(animations, nav)
-            note(`device animations=${animations} nav=${nav}`)
-            return json({ animations, nav })
+            const touches = url.searchParams.get('touches')
+            if (touches !== null && !/^[01]$/.test(touches))
+              return json({ error: 'touches is 0 or 1' }, 400)
+            await setDevice(animations, nav, touches)
+            note(`device animations=${animations} nav=${nav} touches=${touches}`)
+            return json({ animations, nav, touches })
           }
           case 'POST /swipe': {
             const edge = url.searchParams.get('edge') === 'right' ? 'right' : 'left'
@@ -983,6 +998,28 @@ async function main(): Promise<void> {
             const [x, y] = [at('x', width), at('y', height)]
             await run('adb', ['shell', `input tap ${x} ${y}; sleep 0.4; input keyevent BACK`])
             return json({ x, y })
+          }
+          case 'POST /touch': {
+            const [width, height] = await screenSize()
+            const at = (name: string, size: number) =>
+              Math.round((size * Number(url.searchParams.get(name) ?? 50)) / 100)
+            const [x, y] = [at('x', width), at('y', height)]
+            const mouse = (down: 0 | 1) =>
+              run('adb', ['emu', 'event', 'mouse', `${x}`, `${y}`, '0', `${down}`])
+            const { stdout } = await mouse(1)
+            await sleep(60)
+            await mouse(0)
+            note(`touch ${x},${y}: ${stdout.trim()}`)
+            return json({ x, y })
+          }
+          case 'POST /agent/start': {
+            const plan = {
+              delayMs: Math.min(Number(url.searchParams.get('delayMs') ?? 0) || 0, 30_000),
+              fail: url.searchParams.get('fail') === '1'
+            }
+            await writeFile(START_PLAN, JSON.stringify(plan))
+            note(`agent start ${JSON.stringify(plan)}`)
+            return json(plan)
           }
           case 'POST /github/mode': {
             const mode = url.searchParams.get('mode') ?? ''
