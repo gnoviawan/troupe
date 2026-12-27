@@ -1,7 +1,6 @@
 package dev.usetroupe.android.core.data.composer
 
 import dev.usetroupe.android.core.data.domain.PromptBlocks
-import dev.usetroupe.android.core.data.domain.TranscriptFold
 import dev.usetroupe.android.core.model.ContentBlock
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -34,6 +33,9 @@ sealed interface PendingAttachment {
         override val mimeType: String,
         val text: String,
     ) : PendingAttachment
+
+    /** Part of a message that came back for an edit and that the phone has no picker for: it goes out again as it was. */
+    data class Kept(override val id: String, override val name: String, override val mimeType: String, val block: ContentBlock) : PendingAttachment
 }
 
 /** A project file or folder, as the `@` menu lists it: [path] is relative to the project root. */
@@ -53,9 +55,9 @@ data class SkillRef(val name: String, val path: String)
  * when the prompt is more than plain text, [blocks] is what goes out.
  */
 data class OutgoingPrompt(val text: String, val blocks: PromptBlocks? = null) {
-    /** What the bubble says once the host has recorded the prompt, so a screen can show it before that. */
-    val bubbleText: String
-        get() = with(TranscriptFold) { blocks?.let { it.display ?: it.wire }?.blockText() } ?: text
+    /** The bubble the host's echo will make, read the same way, so a screen can show it before that. */
+    val bubble: DisplayPrompt
+        get() = wireBlocksToDisplay(blocks?.let { it.display ?: it.wire } ?: listOf(ContentBlock.Text(text)))
 }
 
 /** What [composePrompt] and [resendPrompt] made of a draft. */
@@ -110,7 +112,7 @@ fun composePrompt(display: String, attachments: List<PendingAttachment> = emptyL
  * its pills and attachments.
  */
 fun resendPrompt(display: List<ContentBlock>, skillPaths: Map<String, String>): ComposeResult {
-    val text = display.filterIsInstance<ContentBlock.Text>().joinToString("") { it.text }
+    val text = display.promptText()
     val tokens = promptTokens(text)
     val skills = resolveSkills(tokens, skillPaths) { return ComposeResult.MissingSkill(it) }
     val wireText = composerWireText(text, skills)
@@ -149,6 +151,7 @@ fun attachmentBlock(attachment: PendingAttachment): ContentBlock = when (attachm
             put("text", attachment.text)
         },
     )
+    is PendingAttachment.Kept -> attachment.block
 }
 
 /** `dedupeAttachmentBlocks`: a second `resource_link` to the same uri is dropped. */

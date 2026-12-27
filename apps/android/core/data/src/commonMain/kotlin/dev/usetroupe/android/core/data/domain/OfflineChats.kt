@@ -3,6 +3,7 @@ package dev.usetroupe.android.core.data.domain
 import dev.usetroupe.android.core.data.DataLog
 import dev.usetroupe.android.core.data.cache.CachedEvent
 import dev.usetroupe.android.core.data.cache.ChatCache
+import dev.usetroupe.android.core.data.composer.attachmentSummary
 import dev.usetroupe.android.core.data.composer.promptCopyText
 import dev.usetroupe.android.core.data.composer.promptTitleText
 import dev.usetroupe.android.core.model.SessionEvent
@@ -79,7 +80,10 @@ class CachedOfflineChats(
         val model = TranscriptFold.applyAll(TranscriptModel(SessionId(chatId)), events.mapNotNull(::decode))
         return model.items.mapNotNull { item ->
             when (item) {
-                is TranscriptItem.UserMessage -> OfflineMessage(fromUser = true, text = promptCopyText(item.text))
+                is TranscriptItem.UserMessage -> OfflineMessage(
+                    fromUser = true,
+                    text = promptCopyText(item.text).ifBlank { attachmentSummary(item.attachments) },
+                )
                 is TranscriptItem.AssistantText -> OfflineMessage(fromUser = false, text = item.text)
                     .takeUnless { item.key.startsWith(SUBAGENT_TEXT) }
                 else -> null

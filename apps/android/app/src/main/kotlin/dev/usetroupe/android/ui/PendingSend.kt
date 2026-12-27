@@ -1,11 +1,16 @@
 package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
+import dev.usetroupe.android.core.data.composer.SentAttachment
+import dev.usetroupe.android.core.data.composer.editableAttachments
+import dev.usetroupe.android.core.data.composer.sentAttachments
 import dev.usetroupe.android.core.data.domain.CONFIG_NAMESPACE_PREFIX
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.Project
+import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.SessionControls
+import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.model.PersistedSessionStatus
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TurnId
@@ -25,6 +30,8 @@ data class PendingSend(
     /** What goes back into the composer when the message does not go out. */
     val restore: ComposerDraft,
     val stage: Stage,
+    /** What it carries, as the echo will show it. */
+    val attachments: List<SentAttachment> = emptyList(),
 ) {
     val key: String get() = "turn:${turnId.value}"
 
@@ -91,8 +98,17 @@ data class ChatStart(
 fun Map<String, ChatStart>.startOf(chatId: String): ChatStart? = this[chatId] ?: values.firstOrNull { it.startedAs?.value == chatId }
 
 /** The prompt as a message on its way in [stage]; [restore] is the draft it came from. */
-fun OutgoingPrompt.pending(turnId: TurnId, restore: ComposerDraft, stage: PendingSend.Stage) = PendingSend(turnId, bubbleText, restore, stage)
+fun OutgoingPrompt.pending(turnId: TurnId, restore: ComposerDraft, stage: PendingSend.Stage): PendingSend =
+    bubble.let { PendingSend(turnId, it.text, restore, stage, sentAttachments(it.blocks)) }
 
 /** This draft back in the composer, ahead of what was [typed] there since it was sent. */
 fun ComposerDraft.backBefore(typed: ComposerDraft): ComposerDraft =
     if (typed.isBlank) this else appendBlock(typed).copy(attachments = attachments + typed.attachments)
+
+/** This draft with what [prompt] carried besides its words, so an edit or a refused retry loses nothing. */
+fun ComposerDraft.with(prompt: TranscriptItem.UserMessage): ComposerDraft =
+    copy(attachments = editableAttachments(prompt.key, prompt.blocks), skillPaths = prompt.skillPaths)
+
+/** A queued prompt back in the composer. */
+fun QueuedPrompt.draft(): ComposerDraft =
+    ComposerDraft.fromDisplay(displayText).copy(attachments = editableAttachments(id, shown))

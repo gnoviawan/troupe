@@ -241,14 +241,19 @@ internal fun replaceCanvasTokens(value: String, label: (PromptToken.Canvas) -> S
 internal fun decodeCanvas(inner: String): PromptToken.Canvas? {
     val sep = inner.lastIndexOf(UNIT_SEP)
     if (sep <= 0) return null
-    val rawIds = inner.substring(sep + 1).split(',')
-    val ids = rawIds.map { it.jsTrim() }.filter(::isCanvasId).distinct()
-    if (ids.isEmpty() || ids.size != rawIds.size) return null
-    return PromptToken.Canvas(inner.substring(0, sep), ids)
+    return canvasIds(inner.substring(sep + 1))?.let { PromptToken.Canvas(inner.substring(0, sep), it) }
 }
 
-private fun isNoteId(id: String): Boolean =
-    id.length in 1..64 && id.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }
+/** The layer ids of a comma list, or null when any of them is not one or stands twice. */
+internal fun canvasIds(list: String): List<String>? {
+    val raw = list.split(',')
+    val ids = raw.map { it.jsTrim() }.filter(::isCanvasId).distinct()
+    return ids.takeIf { it.size == raw.size }
+}
+
+internal fun isNoteIdChar(c: Char): Boolean = c in 'A'..'Z' || c in 'a'..'z' || c in '0'..'9' || c == '_' || c == '-'
+
+internal fun isNoteId(id: String): Boolean = id.length in 1..64 && id.all(::isNoteIdChar)
 
 /** `\uE010label\u001Fid\uE011` becomes its [label] (`replaceNoteTokensInline`, `note-tokens.ts`). */
 internal fun replaceNoteTokens(value: String, label: (PromptToken.Note) -> String = { it.label }): String {
@@ -265,7 +270,7 @@ internal fun decodeNote(inner: String): PromptToken.Note? {
 
 internal const val CONTEXT_LABEL_SUFFIX = " (selected from the conversation):"
 
-private val ANY_TOKEN = Regex(
+internal val ANY_TOKEN = Regex(
     "[\uE000\uE002\uE004\uE006\uE008\uE00A\uE00C\uE00E\uE010]" +
         "[^\uE001\uE003\uE005\uE007\uE009\uE00B\uE00D\uE00F\uE011]*" +
         "[\uE001\uE003\uE005\uE007\uE009\uE00B\uE00D\uE00F\uE011]",
@@ -287,8 +292,14 @@ private fun percentByte(s: String, k: Int): Int {
     return if (hi < 0 || lo < 0) -1 else hi * 16 + lo
 }
 
-/** JavaScript `decodeURIComponent`, null where it throws `URIError` (bad escape or invalid UTF-8). */
-private fun decodeUriComponent(s: String): String? {
+/** What JavaScript's `decodeURI` leaves escaped. */
+internal const val URI_RESERVED = ";/?:@&=+$,#"
+
+/**
+ * JavaScript `decodeURIComponent`, null where it throws `URIError` (bad escape or invalid UTF-8).
+ * An escape of a character in [keep] stays as written, which with [URI_RESERVED] is `decodeURI`.
+ */
+internal fun decodeUri(s: String, keep: String = ""): String? {
     val out = StringBuilder(s.length)
     var k = 0
     while (k < s.length) {
@@ -301,7 +312,7 @@ private fun decodeUriComponent(s: String): String? {
         if (lead < 0) return null
         k += 3
         if ((lead and 0x80) == 0) {
-            out.append(lead.toChar())
+            if (lead.toChar() in keep) out.append(s, k - 3, k) else out.append(lead.toChar())
             continue
         }
         val count = when {
@@ -334,7 +345,7 @@ private fun decodeUriComponent(s: String): String? {
 
 internal fun decodeContext(inner: String): PromptToken.Context? {
     val sep = inner.indexOf(UNIT_SEP)
-    val text = decodeUriComponent(if (sep == -1) inner else inner.substring(sep + 1)) ?: return null
+    val text = decodeUri(if (sep == -1) inner else inner.substring(sep + 1)) ?: return null
     if (text.isEmpty()) return null
     return PromptToken.Context(text, if (sep == -1) null else inner.substring(0, sep))
 }

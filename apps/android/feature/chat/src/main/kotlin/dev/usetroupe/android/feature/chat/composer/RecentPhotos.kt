@@ -130,6 +130,7 @@ private fun AssistEvent.keyedBy(id: String): AssistEvent = when (this) {
         when (val a = attachment) {
             is PendingAttachment.Image -> a.copy(id = id)
             is PendingAttachment.TextFile -> a.copy(id = id)
+            is PendingAttachment.Kept -> a.copy(id = id)
         },
     )
     else -> this

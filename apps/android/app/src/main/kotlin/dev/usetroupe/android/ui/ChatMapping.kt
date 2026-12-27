@@ -112,7 +112,7 @@ object ChatMapping {
         if (model == null) return ChatTranscriptUiState(phase = phase, hero = hero, agent = agent, newChatDraft = draft)
         val thinking = thinking(model)
         val writable = canWrite && !model.busy
-        val retryable = writable && lastPrompt?.text?.isNotBlank() == true
+        val retryable = writable && lastPrompt != null && (lastPrompt.text.isNotBlank() || lastPrompt.attachments.isNotEmpty())
         val all = WorkMapping.rows(model, projection ?: WorkMapping.project(model), agentNames::get)
         val lastPromptRow = all.indexOfLast { it is TranscriptRow.User }
         // A summary-only handoff turn has no prompt row: it starts at the switch divider.
@@ -167,11 +167,13 @@ object ChatMapping {
             }
         }
         return copy(
-            rows = if (unsent) still + TranscriptRow.User(pending.key, pending.turnId.value, pending.text, pending = true) else still,
+            rows = if (unsent) still + pending.row() else still,
             thinking = if (unsent) thinking(pending, linked) else thinking,
             editEnabled = false,
         )
     }
+
+    private fun PendingSend.row() = TranscriptRow.User(key, turnId.value, text, pending = true, attachments = attachments)
 
     /** What a message the host has not echoed waits for. */
     private fun thinking(send: PendingSend, linked: Boolean): Thinking = when (val stage = send.stage) {

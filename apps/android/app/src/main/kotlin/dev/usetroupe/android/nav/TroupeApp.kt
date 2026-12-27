@@ -134,7 +134,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import android.widget.Toast
-import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaLoader
 import dev.usetroupe.android.ui.ReplyMediaLoader
 import dev.usetroupe.android.ui.saveMedia
 import dev.usetroupe.android.ui.shareMedia
@@ -715,7 +714,7 @@ private fun ChatPane(chat: ChatViewModel) {
             ) { strip ->
                 // The composer lifts itself over the keyboard (it reads the raw IME inset), so the
                 // transcript must not pad for it again. The live strip sits right above it.
-                CompositionLocalProvider(LocalLinkPreviews provides chat.linkPreviews, LocalMediaLoader provides chat.mediaLoader) {
+                CompositionLocalProvider(LocalLinkPreviews provides chat.linkPreviews) {
                 ChatTranscriptScreen(
                     state = transcript,
                     onEvent = chat::onTranscript,
@@ -759,7 +758,7 @@ private fun SubagentPane(chat: ChatViewModel, route: Route.Subagent, onBack: () 
                     onEvent = { event -> if (event == WorkEvent.OpenParent) onBack() else chat.onWork(event, route.toolCallId) },
                     subagentRow = SubagentChatRow,
                 ) { strip ->
-                    CompositionLocalProvider(LocalLinkPreviews provides chat.linkPreviews, LocalMediaLoader provides chat.mediaLoader) {
+                    CompositionLocalProvider(LocalLinkPreviews provides chat.linkPreviews) {
                     ChatTranscriptScreen(
                         state = s.transcript,
                         onEvent = chat::onTranscript,
