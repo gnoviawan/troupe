@@ -66,9 +66,10 @@ class PageInChatTest : CardsTestBase() {
         show(card)
         val page = checkNotNull(webView())
         rule.runOnUiThread {
-            // As a real one is.
-            page.isFocusableInTouchMode = true
-            assertTrue(page.requestFocus())
+            // Robolectric's web view never takes the focus itself, a view inside it does.
+            val field = View(page.context).apply { isFocusableInTouchMode = true }
+            page.addView(field)
+            assertTrue(field.requestFocus())
         }
         page.stops()
         rule.waitForIdle()
