@@ -1371,10 +1371,6 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       if (currentSessionModel(live) === modelId && last === modelId) {
         const option = live.configOptions.find((o) => o.category === MODEL_CATEGORY)
         foundAsPicked({ modelId, ...(option ? { configValues: { [option.id]: modelId } } : {}) })
-        // Those on the way are for this model, and newer.
-        for (const optionId of kept.early) {
-          if (optionOnTheWay(sessionId, optionId)) kept.options.add(optionId)
-        }
       } else {
         const modelOption = live.configOptions.find(
           (o) => o.category === MODEL_CATEGORY && isUsableConfigOption(o)
@@ -1389,6 +1385,10 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
         }
       }
       if (latestModelPick.get(sessionId) !== seq) return
+      // Those still on the way are newer than what is to be set now.
+      for (const optionId of kept.early) {
+        if (optionOnTheWay(sessionId, optionId)) kept.options.add(optionId)
+      }
       await applyOptionValues(
         get,
         sessionId,

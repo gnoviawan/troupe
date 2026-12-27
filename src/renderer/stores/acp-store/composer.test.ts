@@ -1714,6 +1714,26 @@ describe('per-model option values (spec-model-options-persist-with-model)', () =
     expect(agent.effort).toBe('high')
   })
 
+  it('an effort answered only after a later model is not replaced by the saved one (#3640)', async () => {
+    seedChat('s1', 'sonnet', 'medium')
+    stored[RECORD_KEY] = { modelId: 'sonnet', modelValues: { opus: { effort: 'low' } } }
+    const answerFirst = answerLater()
+    const first = useAcpStore.getState().pickModel('s1', 'opus', {})
+    await settleWrites()
+    const second = useAcpStore.getState().pickModel('s1', 'opus')
+    const answerEffort = answerLater()
+    const effort = useAcpStore.getState().setConfigOption('s1', 'effort', 'high')
+    // Tauri doesn't queue a chat's commands, so an agent may answer in this order.
+    await settleWrites()
+    answerFirst()
+    await settleWrites()
+    answerEffort()
+    await Promise.all([first, second, effort])
+    await settleWrites()
+    expect(wire).not.toContain('effort=low')
+    expect(stored[RECORD_KEY]).toMatchObject({ modelValues: { opus: { effort: 'high' } } })
+  })
+
   it('a favorite whose effort is there already stays and is saved (#3640)', async () => {
     seedChat('s1', 'sonnet', 'medium')
     // Its own, older effort for the model, which a later heal would go by.
