@@ -350,7 +350,7 @@ class ChatViewModel(
             canWrite = ShellMapping.canWrite(linkState),
             chatTitle = i.chat?.displayTitle,
             agentNames = agentNames(i.entries),
-        ).copy(editing = isEditing)
+        ).copy(editing = isEditing, chatId = i.id)
     }.flowOn(compute)
 
     /**
@@ -584,7 +584,7 @@ class ChatViewModel(
     private fun settled(i: ChatInputs): Settled? {
         val send = i.pending?.takeIf { it.stage is PendingSend.Stage.Sent } ?: return null
         val id = i.id ?: return null
-        val model = i.model?.takeIf { it.chatId.value == id && !it.fromCache } ?: return null
+        val model = i.model?.takeIf { it.chatId.value == id && !it.fromCache && !it.catchingUp } ?: return null
         // [ChatInputs.prompt] can be from before the send that [ChatInputs.pending] is of, so read the state itself.
         // Only a message put back in the queue leaves no turn open: one that ends opens the next queued one's.
         val prompt = i.workspace?.prompt(SessionId(id))?.value ?: return null
@@ -617,6 +617,19 @@ class ChatViewModel(
         followed.clear()
         id?.let(followed::add)
         open(id)
+    }
+
+    /**
+     * Shows [requested] before its page slides in. A chat closed lately has its messages already, so
+     * this returns once the page can draw them; any other returns at once and loads on its page.
+     */
+    suspend fun showBeforePage(requested: String) {
+        show(requested)
+        val id = chatId.value
+        if (opening.value != ChatMapping.Opening.Open) return
+        withTimeoutOrNull(REOPEN_READY_MS) {
+            combine(transcript, composer) { t, _ -> t.chatId == id && t.phase == ChatPhase.Ready }.first { it }
+        }
     }
 
     /** Shows the new chat [startId] and returns once its message is in the state the screen draws. */
@@ -652,10 +665,18 @@ class ChatViewModel(
         }
         if (!continuing || modelSource.value == null) opening.value = ChatMapping.Opening.Loading
         openJob = viewModelScope.launch {
-            val place = lastPlace.load()
             val ws = sessions.workspace.filterNotNull().first()
-            lastPlace.save(place.copy(hostId = ws.hostId, chatId = id))
             sessions.setVisibleChats(ws.hostId, listOf(SessionId(id)))
+            // Beside the open, not before it: a chat closed lately opens without waiting for the disk.
+            launch {
+                try {
+                    lastPlace.save(lastPlace.load().copy(hostId = ws.hostId, chatId = id))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Only the next cold start misses it. The chat still opens.
+                }
+            }
             try {
                 val model = ws.openTranscript(SessionId(id))
                 modelSource.value = model
@@ -684,10 +705,10 @@ class ChatViewModel(
         return draft
     }
 
-    /** Reload: close and reopen the transcript (cache, tail, live stream). */
+    /** Reload: drop the transcript and open it from the host again. */
     fun reload() {
         val id = chatId.value ?: return
-        sessions.workspace.value?.closeTranscript(SessionId(id))
+        sessions.workspace.value?.closeTranscript(SessionId(id), keep = false)
         chatId.value = null
         show(id)
     }
@@ -1306,6 +1327,7 @@ class ChatViewModel(
         const val ECHO_GRACE_MS = 300L
         const val ECHO_DRAWN_MS = 2_000L
         const val START_READY_MS = 500L
+        const val REOPEN_READY_MS = 200L
         const val STOP_CONFIRM_TIMEOUT_MS = 15_000L
 
         fun emptyPicker() = ModelPickerState(agentId = "", agentName = "Agent", label = "Agent")

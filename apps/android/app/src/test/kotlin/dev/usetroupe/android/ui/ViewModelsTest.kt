@@ -571,6 +571,15 @@ class ViewModelsTest {
     // ---- chat ------------------------------------------------------------------------------
 
     @Test
+    fun aChatThatHasItsMessagesIsReadyBeforeItsPageSlidesIn() = runTest(main.dispatcher) {
+        val vm = ChatViewModel(FakeSessions(FakeWorkspace()), InMemoryLastPlaceStore(), compute = main.dispatcher)
+        vm.showBeforePage("c1")
+        assertEquals("c1", vm.transcript.value.chatId)
+        assertEquals(ChatPhase.Ready, vm.transcript.value.phase)
+        assertTrue(vm.transcript.value.rows.isNotEmpty())
+    }
+
+    @Test
     fun aChatShowsItsTranscriptAndSendsToItsAgent() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { live("c1") }
         val sessions = FakeSessions(ws)
