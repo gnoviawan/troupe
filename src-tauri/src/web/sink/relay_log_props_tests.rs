@@ -1,5 +1,5 @@
 //! The log of one chat through everything that happens to it (#3012, from #836 and #1244): a late
-//! registration, an agent that is killed, a chat opened again, host restarts, and clients that
+//! registration, an agent that is killed, a chat opened again, host restarts and crashes, and clients that
 //! read slowly, come back with a cursor or take a snapshot. Whatever the order, each client ends
 //! up with the same log as everyone else.
 
@@ -35,6 +35,8 @@ enum Step {
     Reopen,
     /// The host stops as it should and starts again.
     Restart,
+    /// The host is killed. The last events, this many, reached the clients and not the disk.
+    Crash(usize),
     /// A client takes what waits for it.
     Read(usize),
     /// A client loses its connection and comes back with its cursor.
@@ -51,6 +53,7 @@ fn a_step() -> impl Strategy<Value = Step> {
         2 => Just(Step::Kill),
         2 => Just(Step::Reopen),
         2 => Just(Step::Restart),
+        2 => (0..3usize).prop_map(Step::Crash),
         4 => (0..CLIENTS).prop_map(Step::Read),
         3 => (0..CLIENTS).prop_map(Step::Reconnect),
     ]
@@ -75,6 +78,8 @@ struct World {
     clients: Vec<Client>,
     count: usize,
     registered: bool,
+    /// Events were published that may not be on disk yet.
+    unsaved: bool,
     /// What each seq of the log is, and whether it has to be written to it.
     truth: BTreeMap<u64, (String, bool)>,
 }
@@ -82,6 +87,18 @@ struct World {
 fn text_of(type_: &str, payload: &serde_json::Value) -> String {
     let text = ["/text", "/title", "/toolCall/title"].iter().find_map(|at| payload.pointer(at)?.as_str());
     text.map_or_else(|| format!("({type_})"), str::to_owned)
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
+        let to = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_dir(&entry.path(), &to);
+        } else {
+            std::fs::copy(entry.path(), to).unwrap();
+        }
+    }
 }
 
 async fn start(root: &std::path::Path, ring: usize, queue: usize) -> (Arc<SessionPersistence>, Arc<WsRelaySink>) {
@@ -99,13 +116,14 @@ impl World {
         std::fs::create_dir_all(root.join("cwd")).unwrap();
         let (persistence, relay) = start(&root, ring, queue).await;
         let clients = (0..CLIENTS).map(|_| Client::default()).collect();
-        World { root, ring, queue, persistence, relay, clients, count: 0, registered: false, truth: BTreeMap::new() }
+        World { root, ring, queue, persistence, relay, clients, count: 0, registered: false, unsaved: false, truth: BTreeMap::new() }
     }
 
     fn numbered(&mut self, seq: u64, text: String, durable: bool) -> Result<(), TestCaseError> {
         let head = self.truth.last_key_value().map_or(0, |(seq, _)| *seq);
         prop_assert!(seq > head, "{} got number {}, but {} is taken: {:?}", text, seq, head, self.truth);
         self.truth.insert(seq, (text, durable));
+        self.unsaved = true;
         Ok(())
     }
 
@@ -137,6 +155,7 @@ impl World {
                 let payload = json!({ "sessionId": SID, "title": text });
                 if let Ok(event) = self.relay.record_host_event(SID, "local_title_generated", payload) {
                     self.numbered(event.seq, text, true)?;
+                    prop_assert!(self.on_disk().await.contains_key(&event.seq), "the host was told that it is kept");
                 }
             }
             Step::Register if !self.registered => {
@@ -144,6 +163,10 @@ impl World {
                 self.persistence.register_session(registration).await.unwrap();
                 self.relay.note_session_registered_inherent(SID);
                 self.registered = true;
+                let disk = self.on_disk().await;
+                for (seq, (text, durable)) in &self.truth {
+                    prop_assert!(!durable || disk.contains_key(seq), "{} {} waited for the registration", seq, text);
+                }
             }
             Step::Kill if self.registered => {
                 // Fails when it has no writer, as after a restart.
@@ -152,7 +175,12 @@ impl World {
             Step::Reopen if self.registered => {
                 self.persistence.reopen_writer(SID).await.unwrap();
             }
-            Step::Restart if self.registered => self.restart().await?,
+            Step::Restart if self.registered => {
+                self.persistence.begin_process_shutdown();
+                self.persistence.shutdown().await.unwrap();
+                self.restart().await?;
+            }
+            Step::Crash(lost) if self.registered => self.crash(*lost).await?,
             Step::Read(client) => self.read(*client).await?,
             Step::Reconnect(client) => {
                 if let Some((id, ..)) = self.clients[*client].live.take() {
@@ -160,15 +188,37 @@ impl World {
                 }
                 self.connect(*client).await?;
             }
-            Step::Register | Step::Kill | Step::Reopen | Step::Restart => {}
+            Step::Register | Step::Kill | Step::Reopen | Step::Restart | Step::Crash(_) => {}
         }
         Ok(())
     }
 
+    async fn crash(&mut self, lost: usize) -> Result<(), TestCaseError> {
+        // Only for what was published: right after a reopen the disk is as that left it.
+        if std::mem::take(&mut self.unsaved) {
+            let _ = self.persistence.flush_session(SID).await;
+        }
+        // Without a writer the mark of a late event is on disk before the next one.
+        let writes = self.persistence.metadata(SID).unwrap().status == PersistedSessionStatus::Active;
+        let lost = if writes { lost } else { 0 };
+        // The disk as it is before the last events: what a killed host leaves.
+        let (from, to) = (self.root.join("sessions"), self.root.join("left"));
+        copy_dir(&from, &to);
+        for _ in 0..lost {
+            Box::pin(self.step(&Step::Emit("message_chunk"))).await?;
+        }
+        for at in 0..CLIENTS {
+            self.read(at).await?;
+        }
+        let _ = self.persistence.shutdown().await;
+        std::fs::remove_dir_all(&from).unwrap();
+        std::fs::rename(&to, &from).unwrap();
+        self.restart().await
+    }
+
+    /// The host has stopped: a new one starts on what is on disk.
     async fn restart(&mut self) -> Result<(), TestCaseError> {
         let epoch = self.persistence.log_epoch(SID);
-        self.persistence.begin_process_shutdown();
-        self.persistence.shutdown().await.unwrap();
         for client in &mut self.clients {
             client.live = None;
         }
@@ -423,8 +473,115 @@ async fn a_new_chat_with_a_deleted_ones_id_does_not_get_its_late_event() {
     world.persistence.delete_session(SID).await.unwrap();
     world.relay.forget_session(SID).await;
     world.registered = false;
+    world.truth.clear();
     world.step(&Step::Register).await.unwrap();
     let (_, _, events, head) = world.relay.subscribe_snapshot(SID, &CancellationToken::new()).await.unwrap();
     assert!(events.is_empty() && head.head_seq == 0, "{events:?}");
+    world.end().await;
+}
+
+/// While the writer has yet to come to its close, an event arrives. It is not queued behind the
+/// close, where no one would write it: it waits, and marks the log.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_event_during_the_close_of_the_writer_is_kept() {
+    let mut world = World::new(1, 4).await;
+    world.step(&Step::Register).await.unwrap();
+    world.step(&Step::Emit("message_chunk")).await.unwrap();
+    world.persistence.flush_session(SID).await.unwrap();
+    let (entered, reached) = std::sync::mpsc::channel();
+    let gate = ReplayTestHook::new(entered);
+    world.persistence.set_writer_gate_test_hook(Arc::clone(&gate));
+    let persistence = Arc::clone(&world.persistence);
+    let close = tokio::spawn(async move { persistence.finalize_session(SID, PersistedSessionStatus::Closed).await });
+    let wait = std::time::Duration::from_secs(20);
+    tokio::task::spawn_blocking(move || reached.recv_timeout(wait).expect("the writer closes")).await.unwrap();
+    world.step(&Step::Emit("message_chunk")).await.unwrap();
+    world.step(&Step::Emit("agent_working")).await.unwrap();
+    gate.release();
+    close.await.unwrap().unwrap();
+
+    world.check().await.unwrap();
+    let epoch = world.persistence.log_epoch(SID);
+    let reopened = SessionPersistence::open(world.root.join("sessions")).await.unwrap();
+    assert_ne!(reopened.log_epoch(SID), epoch, "the mark is on disk, so a restart starts a new log");
+    world.step(&Step::Reopen).await.unwrap();
+    world.step(&Step::Emit("message_chunk")).await.unwrap();
+    assert!(world.on_disk().await.contains_key(&2), "written once the chat is open again");
+    world.end().await;
+}
+
+/// The host learns of the chat later, from the agent's own list, and gets no writer for it.
+#[tokio::test]
+async fn an_event_from_before_the_chat_was_found_marks_its_log() {
+    let mut world = World::new(4, 4).await;
+    world.step(&Step::Emit("message_chunk")).await.unwrap();
+    let registration = SessionRegistration { session_id: SID.into(), cwd: world.root.join("cwd"), ..Default::default() };
+    world.persistence.register_discovered_session(registration, None, None).await.unwrap();
+    world.relay.note_session_registered_inherent(SID);
+    assert!(world.persistence.metadata(SID).unwrap().head_ahead_of_durable);
+    world.end().await;
+}
+
+fn metadata_file(world: &World) -> PathBuf {
+    let storage_key = world.persistence.metadata(SID).unwrap().storage_key;
+    world.root.join("sessions").join(storage_key).join("metadata.json")
+}
+
+fn read_json(file: &std::path::Path) -> serde_json::Value {
+    serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
+}
+
+/// A start that finds the chat active knows that the host crashed.
+#[tokio::test]
+async fn a_chat_with_a_writer_is_active_on_disk_before_its_first_event() {
+    let mut world = World::new(4, 4).await;
+    world.step(&Step::Register).await.unwrap();
+    let file = metadata_file(&world);
+    for (step, status) in [(Step::Kill, "closed"), (Step::Reopen, "active"), (Step::Kill, "closed")] {
+        world.step(&step).await.unwrap();
+        assert_eq!(read_json(&file)["status"], json!(status), "{step:?}");
+    }
+    world.end().await;
+}
+
+/// The disk fails while the writer closes, and works again after: the next event without a writer
+/// writes the mark that is missing.
+#[tokio::test]
+async fn a_mark_the_disk_refused_is_written_with_the_next_event() {
+    let mut world = World::new(4, 4).await;
+    world.step(&Step::Register).await.unwrap();
+    world.persistence.flush_session(SID).await.unwrap();
+    let file = metadata_file(&world);
+    let before = std::fs::read(&file).unwrap();
+    // A folder in the file's place: nothing can be written there.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    world.step(&Step::Emit("agent_working")).await.unwrap();
+    world.step(&Step::Kill).await.unwrap();
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::write(&file, before).unwrap();
+    assert!(read_json(&file).get("headAheadOfDurable").is_none());
+    world.step(&Step::Emit("agent_working")).await.unwrap();
+    assert_eq!(read_json(&file)["headAheadOfDurable"], json!(true));
+    world.end().await;
+}
+
+/// A reopen that can't start leaves the chat closed on disk, with its mark.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_reopen_that_fails_leaves_the_chat_as_it_was() {
+    let mut world = World::new(4, 4).await;
+    for step in [Step::Register, Step::Emit("message_chunk"), Step::Kill, Step::Emit("message_chunk")] {
+        world.step(&step).await.unwrap();
+    }
+    let file = metadata_file(&world);
+    // The metadata can be written, and then the log can't be made: a link to nothing is there.
+    let log = file.with_file_name("messages.jsonl");
+    std::fs::remove_file(&log).unwrap();
+    std::os::unix::fs::symlink(file.with_file_name("nothing"), &log).unwrap();
+    let reopened = world.persistence.reopen_writer(SID).await;
+    let left = read_json(&file);
+    assert!(reopened.is_err(), "the reopen fails");
+    assert_eq!((&left["status"], &left["headAheadOfDurable"]), (&json!("closed"), &json!(true)));
     world.end().await;
 }

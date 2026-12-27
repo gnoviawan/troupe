@@ -293,22 +293,23 @@ impl WsRelaySink {
         let result = match &self.persistence {
             Some(persistence) if is_durable_event(type_) && !is_host_record_type(type_) => {
                 // Durable events take the session send lock BEFORE `sessions`.
-                // Inside it the pre-registration buffer drains first: those
-                // records already carry lower seqs and MUST reach the writer
-                // ahead of this one. A full writer queue diverts to the
+                // Records that still wait carry lower seqs and MUST reach the
+                // writer ahead of this one: it lines up behind them, and the
+                // buffer drains after it. A full writer queue diverts to the
                 // session's overflow forwarder instead of parking this
                 // thread, so holding the lock never wedges the agent driver
                 // runtime.
                 match persistence.with_ordered_sender(sid, payload, |payload| {
-                    self.flush_pre_registration_locked(persistence, sid);
-                    self.publish_locked(
+                    let published = self.publish_locked(
                         sid,
                         type_,
                         payload,
                         tier,
                         Persist::Enqueue,
                         Self::absorb_persist_error,
-                    )
+                    );
+                    self.flush_pre_registration_locked(persistence, sid);
+                    published
                 }) {
                     Ok(result) => result,
                     // No writer yet: buffer the record directly. Never call
@@ -388,8 +389,9 @@ impl WsRelaySink {
                     // Reject up front on an unhealthy writer: nothing may be
                     // allocated or delivered for a record that cannot persist.
                     persistence.ensure_writer_healthy(sid)?;
+                    let published = self.publish_locked(sid, type_, payload, tier, Persist::Enqueue, reject);
                     self.flush_pre_registration_locked(persistence, sid);
-                    self.publish_locked(sid, type_, payload, tier, Persist::Enqueue, reject)
+                    published
                 })
                 .map_err(|_| SessionPersistenceError::SessionNotFound)??
             }
@@ -453,6 +455,7 @@ impl WsRelaySink {
                 payload: Value::Null,
             };
             let outcome = match persist {
+                Persist::Enqueue if self.lines_up_behind_waiting(&record, &event) => Ok(()),
                 Persist::Enqueue => {
                     persistence.enqueue_event_payload(record.clone(), &event.payload)
                 }
@@ -931,6 +934,22 @@ impl WsRelaySink {
         }));
     }
 
+    /// While records of the session wait, a new one goes behind them, for the
+    /// caller to hand over together. Called under `sessions`, as every record is
+    /// buffered under it: none with a lower seq can come later.
+    fn lines_up_behind_waiting(&self, record: &PersistedEventRecord, event: &SequencedEvent) -> bool {
+        let mut pending = self.pre_registration_events.lock();
+        let Some(queue) = pending.get_mut(&record.session_id) else {
+            return false;
+        };
+        let record = PersistedEventRecord {
+            payload: event.payload.clone(),
+            ..record.clone()
+        };
+        queue.push_back(Waiting { record, claimed: false });
+        true
+    }
+
     /// Take `sid`'s waiting records for a flush, oldest first. They stay in the
     /// buffer, claimed, until the flush is through with them.
     pub(super) fn claim_waiting(&self, sid: &str) -> Vec<PersistedEventRecord> {
@@ -997,6 +1016,10 @@ impl WsRelaySink {
         let _ = persistence.with_ordered_sender(sid, (), |()| {
             self.flush_pre_registration_locked(&persistence, sid);
         });
+        // Still waiting, now for a session the catalog knows: see `publish_locked`.
+        if self.pre_registration_events.lock().contains_key(sid) {
+            persistence.note_head_ahead_of_durable(sid);
+        }
         // A turn end observed before registration stands under the persisted
         // epoch now: surfaces must read it there.
         self.refresh_chat_activity(sid);
