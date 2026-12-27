@@ -4,6 +4,7 @@ import dev.usetroupe.android.core.cards.CardPage
 import dev.usetroupe.android.core.cards.CardReply
 import dev.usetroupe.android.core.cards.CardView
 import dev.usetroupe.android.core.cards.all
+import dev.usetroupe.android.core.cards.hostileLimit
 import dev.usetroupe.android.core.cards.json
 import dev.usetroupe.android.core.cards.onSmallStack
 import dev.usetroupe.android.core.cards.readFixture
@@ -15,7 +16,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTimedValue
 
 /**
@@ -30,7 +30,7 @@ class HostileProgramTest {
         lateinit var page: CardPage
         onSmallStack {
             val (opened, took) = measureTimedValue { CardPage.open(text, "card") }
-            assertTrue(took < 20.seconds, "took $took")
+            assertTrue(took < hostileLimit, "took $took")
             page = opened
         }
         return page

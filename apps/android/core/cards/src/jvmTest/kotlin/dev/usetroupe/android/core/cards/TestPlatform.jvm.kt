@@ -1,6 +1,8 @@
 package dev.usetroupe.android.core.cards
 
 import java.io.File
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 private val fixtures: File by lazy {
     val path = System.getProperty("troupe.cards.fixtures") ?: error("troupe.cards.fixtures is not set (see core/cards/build.gradle.kts)")
@@ -20,3 +22,5 @@ actual fun onSmallStack(work: () -> Unit) {
 }
 
 actual val platformName: String = "the JVM ${System.getProperty("java.version")} on ${System.getProperty("os.name")}"
+
+actual val hostileLimit: Duration = 20.seconds
