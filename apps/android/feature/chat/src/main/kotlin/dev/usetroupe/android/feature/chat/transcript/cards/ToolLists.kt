@@ -88,9 +88,15 @@ private fun CardScope.Entries(element: CardElement) {
     }
 }
 
-/** The height of a line of body text at the reader's font size: what a mark beside it is centred in. */
+/**
+ * The height of a line of body text at the reader's font size: what a mark beside it is centred in.
+ * Text keeps the ratio of its line to its size, where a large `sp` alone grows less.
+ */
 @Composable
-internal fun lineHeight(): Dp = with(LocalDensity.current) { TroupeTheme.typography.body.lineHeight.toDp() }
+internal fun lineHeight(): Dp {
+    val body = TroupeTheme.typography.body
+    return with(LocalDensity.current) { body.fontSize.toDp() } * (body.lineHeight.value / body.fontSize.value)
+}
 
 /** [mark] in a lane beside [body], and when [joined] a line from under it to the entry below. */
 @Composable

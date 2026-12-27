@@ -60,6 +60,10 @@
  * lines of prose, whose segments change its sums and whose button sends a
  * `[REPLY:40]` message, then ends the turn at once.
  *
+ * `[CARD:REPORT]` (Android cards-charts suite): one reply with a card of charts and a
+ * tilted label, and one of the standard list whose follow-up sends a `[REPLY:40]`
+ * message, then ends the turn at once.
+ *
  * `[REPLY:<chars>]` (chat-minimize-gap suite): answers with one reply of
  * `<chars>` characters of wrapping prose, then ends the turn at once. The
  * reply closes with `Replied to: <prompt text>` so a spec can tell turns apart.
@@ -411,6 +415,35 @@ function replyCardTurn(id: number | string | undefined, sessionId: string): void
     '```',
     '',
     'Prices are from last month.'
+  ].join('\n')
+  notify('session/update', {
+    sessionId,
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: md } }
+  })
+  respond(id, { stopReason: 'end_turn' })
+}
+
+/** The `[CARD:REPORT]` turn: one reply of two cards, then `end_turn`. */
+function replyReportTurn(id: number | string | undefined, sessionId: string): void {
+  const md = [
+    'The numbers of the week:',
+    '',
+    '```openui',
+    '$tilt = "45"',
+    'rows = [{day: "Mon", New: 12, Back: 8}, {day: "Tue", New: 30, Back: 12}, {day: "Wed", New: 22, Back: 18}, {day: "Thu", New: 41, Back: 20}, {day: "Fri", New: 38, Back: 31}]',
+    'root = Card([Title("Visitors", "lg"), Chart("bar", rows, "day", ["New", "Back"], "number", true, 200), Title("A block on a slope"), slope, SegmentedControl($tilt, [{value: "0", label: "Level"}, {value: "45", label: "Steep"}], true)], null, 4)',
+    'slope = Svg([Polygon("20,140 160,140 160,0", "surface", "border", 1), label], "0 0 200 160", "A slope of 45 degrees")',
+    'label = G([SvgText("Uphill pull", 0, 0, 14, "ink", "middle", "semibold")], "translate(80 70) rotate(-" + $tilt + ")")',
+    '```',
+    '',
+    'And as a report:',
+    '',
+    '```openui',
+    'root = Stack([Card([CardHeader("Failures", "This week"), Tabs([TabItem("a", "Tests", [failed]), TabItem("b", "Steps", [Steps([StepsItem("Sign in", "Then wait")])])]), Callout("warning", "One is still open", "The login test.")]), FollowUpBlock([FollowUpItem("[REPLY:40] Fix the login test")])])',
+    'failed = Table([Col("Test", ["login", "upload"]), Col("Runs", [3, 1], "number"), Col("State", [Tag("open", null, "sm", "danger"), Tag("fixed", null, "sm", "success")])])',
+    '```',
+    '',
+    'That is all of it.'
   ].join('\n')
   notify('session/update', {
     sessionId,
@@ -1582,6 +1615,10 @@ function handle(msg: JsonRpcMessage): void {
       }
       if (promptText(p.prompt).includes('[CARD]')) {
         replyCardTurn(id, sessionId)
+        return
+      }
+      if (promptText(p.prompt).includes('[CARD:REPORT]')) {
+        replyReportTurn(id, sessionId)
         return
       }
       const chars = replyChars(p.prompt)

@@ -33,7 +33,7 @@ internal class CardLimits(private val counted: Set<String>) {
     var cut = false
         private set
 
-    /** How many buttons ask to be filled. */
+    /** How many buttons ask to be filled, without those of a dialog, which is a card of its own. */
     var filled = 0
         private set
 
@@ -45,10 +45,12 @@ internal class CardLimits(private val counted: Set<String>) {
         }
         if (counts) left--
         if (element.name == "Button" && element.asksToFill()) filled++
+        val before = filled
         var changed = false
         val props = element.props.mapValues { (_, value) ->
             keep(value, if (counts) depth + 1 else depth).also { if (it !== value) changed = true }
         }
+        if (element.name == "Modal") filled = before
         return if (changed) element.copy(props = props) else element
     }
 

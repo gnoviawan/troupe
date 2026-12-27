@@ -1,0 +1,16 @@
+```openui
+root = Card([head, when, stay, budget, note, room, colour, table, slides, gallery, code, words, buttons], [{title: "Boiling", sourceName: "Physics", url: "https://physics.test/b"}, {title: "A book on tea"}])
+head = CardHeader("Everything else", "One of each")
+when = FormControl("Day", DatePicker("when"), "Any day this year")
+stay = FormControl("Stay", DatePicker("stay", "range"))
+budget = FormControl("Budget", Slider("budget", "continuous", 0, 500, 10, [120, 300]))
+note = FormControl("Note", TextArea("note", "Anything we should know", 3))
+room = FormControl("Room", Select("room", [SelectItem("a", "Attic"), SelectItem("b", "Barn")], "Pick a room"))
+colour = Chips("colour", "single", [ChipItem("r", "Red", Icon("star")), ChipItem("b", "Blue"), ChipItem("g", "Green", null, true)], null, "b")
+table = Table([Col("Plan", ["Free", "Team", "A plan with a long name"]), Col("Seats", [1, 12, 250], "number"), Col("State", [Tag("on", null, "sm", "success"), Tag("trial", null, "sm", "info"), Tag("off")]), Col("Do", @Each(["Free", "Team", "Long"], "t", Button("Open " + t, Action([@ToAssistant("Open " + t)]), "secondary")), "action")])
+slides = Carousel([[TextContent("One", "large-heavy"), TextContent("The first slide has more words than the second, so it is taller.")], [TextContent("Two", "large-heavy"), TextContent("Short.")]], "sunk")
+gallery = ImageGallery([{src: "https://a.test/x.png", alt: "A cat", details: "Asleep"}, {src: "https://a.test/y.png", alt: "A dog"}])
+code = MarkDownRenderer("**Bold**, `code` and a list:\n\n- one\n- two", "sunk")
+words = Stack([TextContent("Water boils at 100 C [1].", "small"), Callout("error", "Failed", "The oven is **cold** [2]."), TextCallout("neutral", "", "Only a description."), Separator(), Label("A label")], "column", "s")
+buttons = Buttons([Button("Save", null, "primary"), Button("Delete", null, "secondary", "destructive"), Button("Later", null, "tertiary"), IconButton("Copy it", Icon("copy"), Action([@ToAssistant("Copy")]))])
+```

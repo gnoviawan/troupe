@@ -85,3 +85,6 @@ cards 7 150
 
 # shard 9 (R7)
 sent-attachments 9 80
+
+# shard 6 (R10)
+cards-charts 6 150
