@@ -107,6 +107,15 @@ class LaunchStartTest : PlatformTest() {
     }
 
     @Test
+    fun `an agent without modes ignores a default nobody picked`() = runTest(UnconfinedTestDispatcher()) {
+        val link = host("""{"sessionId":"s1"}""").apply { refuse(WsRequestType.SetMode, "agent_error", "No modes.") }
+        val actions = domain(link, backgroundScope).actions
+        assertIs<NewChatResult.Started>(actions.newChat(project, entry, draft = "go", modeId = "default", modePicked = false))
+        assertTrue(link.callsOf(WsRequestType.SetMode).isEmpty())
+        assertIs<NewChatResult.Failed>(actions.newChat(project, entry, draft = "go", modeId = "plan"))
+    }
+
+    @Test
     fun `an agent is asked what it offers with a session that leaves no chat`() = runTest(UnconfinedTestDispatcher()) {
         val link = host()
         val domain = domain(link, backgroundScope)

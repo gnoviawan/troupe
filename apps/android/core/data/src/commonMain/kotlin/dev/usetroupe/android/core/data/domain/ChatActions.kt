@@ -515,8 +515,9 @@ class ChatActions(
      * chat ([project] null) omits `cwd` and lets the host pick a folder. A pre-picked [modelId],
      * [modeId] or [configOption] is applied after `create_session`, because all three are per
      * session, and before the prompt. Without the picked mode nothing is sent and the chat goes
-     * again: the agent could otherwise do more, or less, than the user allowed. [turnId] is the
-     * caller's id for the first prompt, as in [submit].
+     * again: the agent could otherwise do more, or less, than the user allowed. A mode that is only
+     * the shown default ([modePicked] false) is no loss with an agent that turns out to have none.
+     * [turnId] is the caller's id for the first prompt, as in [submit].
      */
     suspend fun newChat(
         project: Project?,
@@ -528,6 +529,7 @@ class ChatActions(
         configOption: Pair<String, JsonPrimitive>? = null,
         turnId: TurnId? = null,
         cwd: String? = null,
+        modePicked: Boolean = true,
     ): NewChatResult {
         if (project != null && project.path == null) {
             return NewChatResult.Failed("project_has_no_path", "${project.name} has no folder on the host.")
@@ -551,7 +553,8 @@ class ChatActions(
         val offered = SessionControls(models = created.models, modes = created.modes, configOptions = created.configOptions.orEmpty())
         scope.launch { onAgentControls(entry.configId, offered) }
         picker.seed(created.sessionId, agentId, created.models, created.modes, created.configOptions)
-        val refusal = applyPicks(created.sessionId, agentId, modelId, modeId, configOption)
+        val mode = modeId?.takeIf { modePicked || !created.modes?.availableModes.isNullOrEmpty() }
+        val refusal = applyPicks(created.sessionId, agentId, modelId, mode, configOption)
         if (refusal != null) {
             delete(created.sessionId)
             return NewChatResult.Failed("mode_refused", "${entry.name} did not switch to the mode you picked, so nothing was sent. $refusal".trim())

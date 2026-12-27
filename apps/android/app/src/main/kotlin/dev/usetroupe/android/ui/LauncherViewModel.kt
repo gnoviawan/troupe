@@ -460,6 +460,7 @@ class LauncherViewModel(
                 start.send.turnId,
                 cwd = worktree?.path,
                 modeId = modes.firstOrNull()?.value,
+                modePicked = l.picksOn(entry.configId).modeId != null,
             )
             when (result) {
                 is NewChatResult.Started -> {

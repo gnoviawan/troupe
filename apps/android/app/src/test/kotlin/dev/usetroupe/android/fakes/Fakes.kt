@@ -726,6 +726,7 @@ class FakeWorkspace(
         turnId: TurnId,
         cwd: String?,
         modeId: String?,
+        modePicked: Boolean,
     ): NewChatResult {
         newChatPlaces += cwd to modeId
         newChats += project to draft

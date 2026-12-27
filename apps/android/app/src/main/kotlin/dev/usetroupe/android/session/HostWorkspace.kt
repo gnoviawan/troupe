@@ -167,7 +167,8 @@ interface HostWorkspace {
     /**
      * [effort] is the agent's thought-level option id and the picked value. The host echoes the first
      * prompt under [turnId]. [cwd] is the worktree the chat runs in, null for the project's folder.
-     * Without [modeId], when one is given, nothing is sent and no chat stays.
+     * An agent that refuses [modeId] gets no prompt and no chat stays; [modePicked] is false for the
+     * default the launcher shows, which an agent without modes may ignore.
      */
     suspend fun newChat(
         project: Project?,
@@ -179,6 +180,7 @@ interface HostWorkspace {
         turnId: TurnId,
         cwd: String? = null,
         modeId: String? = null,
+        modePicked: Boolean = true,
     ): NewChatResult
 
     /**
@@ -322,6 +324,7 @@ class DomainWorkspace(
         turnId: TurnId,
         cwd: String?,
         modeId: String?,
+        modePicked: Boolean,
     ): NewChatResult = domain.actions.newChat(
         project,
         entry,
@@ -332,6 +335,7 @@ class DomainWorkspace(
         configOption = effort,
         turnId = turnId,
         cwd = cwd,
+        modePicked = modePicked,
     )
 
     // Not seeded into the picker: held controls win over a page, so a stale one would stick.

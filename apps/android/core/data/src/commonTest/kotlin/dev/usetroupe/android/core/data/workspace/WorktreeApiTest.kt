@@ -114,7 +114,7 @@ class WorktreeApiTest {
     fun `a lost answer is asked for again under the same id`() = runTest {
         replies["/worktree/create"] = ArrayDeque(
             listOf(
-                WsResult.Failed(RequestFailure.Disconnected),
+                WsResult.Failed(RequestFailure.Closed),
                 ok("""{"success":false,"error":"still running","code":"IN_PROGRESS","receipt":"in_progress"}"""),
                 ok(made),
             ),
