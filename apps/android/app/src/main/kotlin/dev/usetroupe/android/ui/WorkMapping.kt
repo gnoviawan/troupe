@@ -197,17 +197,21 @@ object WorkMapping {
      * Messages in log order. Subagent text that arrived before its dispatch card is dropped, as
      * Rune drops an orphan chunk: it is the subagent's, never the main reply.
      */
-    fun messages(model: TranscriptModel): List<WorkMessage> = model.items.mapNotNull { item ->
-        when (item) {
-            is TranscriptItem.UserMessage -> WorkMessage(item.key, MessageRole.User, userBlocks(item), timestamp = item.atMs, seq = item.seq)
-            is TranscriptItem.AssistantText -> if (item.key.startsWith(ORPHAN_SUBAGENT_TEXT)) {
-                null
-            } else {
-                WorkMessage.text(item.key, MessageRole.Agent, item.text, timestamp = item.atMs, seq = item.seq, streaming = item.streaming)
+    fun messages(model: TranscriptModel): List<WorkMessage> {
+        // Text that arrived last keeps its streaming mark; with nothing at work it is finished.
+        val busy = model.busy
+        return model.items.mapNotNull { item ->
+            when (item) {
+                is TranscriptItem.UserMessage -> WorkMessage(item.key, MessageRole.User, userBlocks(item), timestamp = item.atMs, seq = item.seq)
+                is TranscriptItem.AssistantText -> if (item.key.startsWith(ORPHAN_SUBAGENT_TEXT)) {
+                    null
+                } else {
+                    WorkMessage.text(item.key, MessageRole.Agent, item.text, timestamp = item.atMs, seq = item.seq, streaming = item.streaming && busy)
+                }
+                is TranscriptItem.Thought ->
+                    WorkMessage.text(item.key, MessageRole.Thought, item.text, timestamp = item.atMs, seq = item.seq, streaming = item.streaming && busy)
+                else -> null
             }
-            is TranscriptItem.Thought ->
-                WorkMessage.text(item.key, MessageRole.Thought, item.text, timestamp = item.atMs, seq = item.seq, streaming = item.streaming)
-            else -> null
         }
     }
 

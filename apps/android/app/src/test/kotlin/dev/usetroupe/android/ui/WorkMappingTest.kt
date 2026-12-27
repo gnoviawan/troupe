@@ -63,6 +63,16 @@ class WorkMappingTest {
     private fun TranscriptRow.AgentWork.payload() = work as WorkTranscriptItem
 
     @Test
+    fun textWrittenAfterATurnIsFinishedOnceTheHostIsIdle() {
+        val late = TranscriptModel(
+            chatId = SessionId(WorkFixtures.CHAT),
+            items = listOf(TranscriptItem.AssistantText("late", 9, "late", "The build is done.", streaming = true)),
+        )
+        assertTrue(WorkMapping.messages(late).single().streaming)
+        assertFalse(WorkMapping.messages(TranscriptFold.hostActivity(late, idle = true)).single().streaming)
+    }
+
+    @Test
     fun aPrependedPageKeepsEveryRowKeyButTheLeadingTurnsWorkRow() {
         fun reply(seq: Long, text: String) = TranscriptItem.AssistantText("snapshot:agent:$seq", seq, "snapshot:agent:$seq", text, streaming = false)
         val tail = TranscriptModel(

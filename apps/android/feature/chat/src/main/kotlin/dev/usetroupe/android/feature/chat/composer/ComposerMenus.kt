@@ -30,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -144,7 +145,7 @@ private fun SlashMenu(menu: InlineMenu.Slash, assist: ComposerAssist, onAssist: 
         }
     }
     // A new filter can put another section on top, and the list would stay with the row it showed.
-    val scroll = remember(menu.trigger.filter) { LazyListState() }
+    val scroll = rememberSaveable(menu.trigger.filter, saver = LazyListState.Saver) { LazyListState() }
     LazyColumn(Modifier.heightIn(max = MenuMaxHeight), state = scroll) {
         val note = { if (assist.skillsFailure != null) item(key = "skills-note") { SkillsNote(assist, onAssist) } }
         // A filter that only finds models or efforts was not looking for a skill.
