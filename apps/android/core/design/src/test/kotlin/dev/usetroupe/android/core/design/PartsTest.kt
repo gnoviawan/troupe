@@ -3,6 +3,7 @@ package dev.usetroupe.android.core.design
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.SnapSpec
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
@@ -86,7 +87,8 @@ class PartsTest {
             .assertHeightIsAtLeast(44.dp)
     }
 
-    private fun rowColour() = composeRule.onNodeWithTag("row").captureToImage().toPixelMap()[350, 50]
+    /** Past the words, half way down. */
+    private fun rowColour() = composeRule.onNodeWithTag("row").captureToImage().toPixelMap().let { it[350, it.height / 2] }
 
     @Test
     fun aPressedRowFillsAfterFiftyMillisecondsAndAScrollNeverLightsItUp() {
@@ -212,21 +214,21 @@ class PartsTest {
     @Test
     fun theMovesHaveTheirValuesAndAreInstantWithoutAnimations() {
         val full = TroupeMotion.of(reduced = false)
-        val letGo = full.letGo<Float>() as SpringSpec
+        val letGo = full.letGo<Float>() as SpringSpec<Float>
         assertEquals(1f to 600f, letGo.dampingRatio to letGo.stiffness)
-        val travel = full.travel<Float>() as SpringSpec
+        val travel = full.travel<Float>() as SpringSpec<Float>
         assertEquals(1f to 320f, travel.dampingRatio to travel.stiffness)
         assertEquals(listOf(250, 200, 300, 200, 250, 200, 150, 90), full.tweens())
 
         val none = TroupeMotion.of(reduced = true)
-        listOf(none.letGo(), none.travel(), none.page(true), none.sheet(false), none.card(true), none.part(false)).forEach {
+        listOf<FiniteAnimationSpec<Float>>(none.letGo(), none.travel(), none.page(true), none.sheet(false), none.card(true), none.part(false)).forEach {
             assertTrue("$it", it is SnapSpec<Float>)
         }
         assertEquals(EnterTransition.None to ExitTransition.None, none.partIn to none.partOut)
     }
 
-    private fun TroupeMotion.tweens() = listOf(page<Float>(true), page(false), sheet(true), sheet(false), card(true), card(false), part(true), part(false))
-        .map { (it as TweenSpec).durationMillis }
+    private fun TroupeMotion.tweens() = listOf<FiniteAnimationSpec<Float>>(page(true), page(false), sheet(true), sheet(false), card(true), card(false), part(true), part(false))
+        .map { (it as TweenSpec<Float>).durationMillis }
 
     @Test
     fun whatTheFingerLetsGoOfLandsAndNeverGoesPast() {

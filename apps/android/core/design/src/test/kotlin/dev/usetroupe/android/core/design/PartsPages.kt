@@ -4,10 +4,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -47,7 +49,7 @@ private fun HomePage() = Page {
     val needs = RowMark.Dot(colors.warning, "Needs you")
     PageHeader("All chats", line = "Studio", lineDot = colors.connection) { HeaderAction(TroupeIcons.Search, "Search chats", {}) }
     SectionLabel("Needs you", count = 3)
-    RaisedCard(Modifier.padding(top = 2.dp, bottom = 6.dp), padding = androidx.compose.foundation.layout.PaddingValues(top = 4.dp, bottom = 12.dp)) {
+    RaisedCard(Modifier.padding(top = 2.dp, bottom = 6.dp), padding = PaddingValues(top = 4.dp, bottom = 12.dp)) {
         ListRow("Clean up the build cache", {}, mark = needs, weight = RowWeight.Unread, meta = "now", strong = "troupe-web", quiet = "Wants to run a command")
         CommandBox("rm -rf dist .turbo && bun run build", Modifier.padding(horizontal = 20.dp), maxLines = 2)
         ButtonRow(Modifier.padding(start = 14.dp, top = 12.dp, end = 14.dp)) {
@@ -164,7 +166,7 @@ private fun FilesPage() = Page {
             quiet = folder,
             leading = { TickBox(change.second != "D", {}, "$name in the commit") },
             trailing = {
-                Text(change.second, style = TroupeTheme.typography.meta, color = colors.diffModified, textAlign = TextAlign.Center, modifier = Modifier.size(18.dp))
+                Text(change.second, style = TroupeTheme.typography.meta, color = colors.diffModified, textAlign = TextAlign.Center, modifier = Modifier.width(18.dp).alignByBaseline())
             },
         )
     }
@@ -242,7 +244,7 @@ private fun ModelPage() = Box(Modifier.fillMaxSize().background(TroupeTheme.colo
         visible = true,
         onDismissRequest = {},
         title = "Model",
-        bodyPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+        bodyPadding = PaddingValues(0.dp),
         bodySpacing = 0.dp,
     ) {
         SheetRow("Opus 5.6", subtitle = "For hard, long work", selected = true, onClick = {})
