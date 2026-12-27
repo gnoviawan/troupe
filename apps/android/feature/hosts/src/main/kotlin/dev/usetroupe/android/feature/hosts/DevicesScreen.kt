@@ -13,6 +13,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -172,10 +177,16 @@ private fun CodePart(ask: DeviceAskUi, onEvent: (DevicesEvent) -> Unit) {
         BigCode(ask.code, Modifier.padding(top = 8.dp, bottom = 12.dp))
         return
     }
+    // The field keeps its own text: an answer of the model that comes late would mix up fast digits.
+    var typed by rememberSaveable(ask.id) { mutableStateOf(ask.typed) }
+    LaunchedEffect(ask.wrongCode) { if (ask.wrongCode) typed = ask.typed }
     Column(Modifier.padding(top = 10.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         HostsTextField(
-            value = ask.typed,
-            onValueChange = { onEvent(DevicesEvent.TypeCode(ask.id, it)) },
+            value = typed,
+            onValueChange = {
+                typed = it.filter(Char::isDigit).take(DeviceAskUi.CODE_LENGTH)
+                onEvent(DevicesEvent.TypeCode(ask.id, typed))
+            },
             label = DevicesCopy.answerFor(ask.name),
             placeholder = DevicesCopy.CODE_FIELD,
             enabled = !ask.busy,

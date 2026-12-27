@@ -111,9 +111,14 @@ class DevicesScreenTest {
         composeRule.onNodeWithText("Wants to connect. Type the code it shows.").assertIsDisplayed()
         composeRule.onNodeWithText("Approve").assertIsNotEnabled()
         composeRule.onNodeWithText("Reject").assertIsEnabled()
-        composeRule.onNodeWithContentDescription("Code of Firefox on Linux").performTextInput("1")
-        assertTrue(events.single() is DevicesEvent.TypeCode)
         shot("s-devices_type_dark")
+    }
+
+    @Test
+    fun fastDigitsStayInOrder() {
+        show(state.asking(firefox.copy(code = null)))
+        listOf("48", "2 9", "13").forEach { composeRule.onNodeWithContentDescription("Code of Firefox on Linux").performTextInput(it) }
+        assertEquals(DevicesEvent.TypeCode("new", "482913"), events.last())
     }
 
     @Test
