@@ -146,7 +146,12 @@ data class CreateSessionPayload(
     val additionalDirectories: List<String>? = null,
     val projectId: ProjectId? = null,
     val kind: String? = null,
-)
+) : MayHoldSecrets {
+    override val holdsSecrets: Boolean get() = mcpServers.isNotEmpty()
+
+    override fun toString(): String =
+        "CreateSessionPayload(agentId=$agentId, cwd=$cwd, mcpServers=${mcpServers.size}, projectId=$projectId, kind=$kind)"
+}
 
 /** `create_session` reply (`src-tauri/src/acp/manager/mod.rs` `NewSessionOutcome`). */
 @Serializable
@@ -170,7 +175,12 @@ data class SessionReopenPayload(
     val cwd: String,
     val additionalDirectories: List<String>? = null,
     val mcpServers: List<JsonElement>? = null,
-)
+) : MayHoldSecrets {
+    override val holdsSecrets: Boolean get() = !mcpServers.isNullOrEmpty()
+
+    override fun toString(): String =
+        "SessionReopenPayload(agentId=$agentId, sessionId=$sessionId, cwd=$cwd, mcpServers=${mcpServers?.size})"
+}
 
 /**
  * `load_session` / `resume_session` reply (`src-tauri/src/acp/manager/reopen.rs`
@@ -246,7 +256,10 @@ data class StoreReadPayload(val key: String)
 
 /** `store_read` reply (`payloads.rs` `StoreReadReply`). Revision `0` means the key is absent. */
 @Serializable
-data class StoreReadReply(val value: JsonElement, val revision: Long, val clientInstanceId: String? = null)
+data class StoreReadReply(val value: JsonElement, val revision: Long, val clientInstanceId: String? = null) {
+    // A stored value can hold a connector's secrets.
+    override fun toString(): String = "StoreReadReply(revision=$revision)"
+}
 
 /**
  * `store_write` request (`payloads.rs` `StoreWritePayload`). A `shared/lww/` key needs [baseRevision],
@@ -261,11 +274,15 @@ data class StoreWritePayload(
     val baseRevision: Long? = null,
     val expected: JsonElement? = null,
     val commandId: String? = null,
-)
+) {
+    override fun toString(): String = "StoreWritePayload($key, baseRevision=$baseRevision, commandId=$commandId)"
+}
 
 /**
  * `store_write` reply (`payloads.rs` `StoreDeviceWriteReply`, `StoreSharedWriteReply`). A shared
  * key's has the [value] as it is stored now, [merged] with what others wrote.
  */
 @Serializable
-data class StoreWriteReply(val revision: Long, val value: JsonElement? = null, val merged: Boolean? = null)
+data class StoreWriteReply(val revision: Long, val value: JsonElement? = null, val merged: Boolean? = null) {
+    override fun toString(): String = "StoreWriteReply(revision=$revision, merged=$merged)"
+}

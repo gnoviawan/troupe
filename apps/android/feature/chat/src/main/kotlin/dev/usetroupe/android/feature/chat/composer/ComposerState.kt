@@ -261,6 +261,10 @@ data class QuestionOption(val value: String, val label: String, val description:
 sealed interface ComposerSheet {
     data object Add : ComposerSheet
 
+    /** The whole command of the request [requestId], while that request waits. */
+    @Immutable
+    data class Command(val requestId: String) : ComposerSheet
+
     /** "Always allow" asks first: it names the scope the agent will stop asking about. */
     @Immutable
     data class ConfirmAlways(val requestId: String, val optionId: String, val label: String, val scope: String) : ComposerSheet

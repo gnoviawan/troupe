@@ -11,11 +11,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -25,19 +23,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
@@ -138,46 +131,43 @@ private val PickShape = RoundedCornerShape(12.dp)
 internal fun ElicitationPrompt(form: ElicitationForm, onEvent: (ElicitationEvent) -> Unit) {
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .testTag("elicitation-card")
-            .decisionChrome()
-            .semantics { liveRegion = LiveRegionMode.Polite }
-            .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
-    ) {
-        Text(
-            form.message,
-            style = type.row.copy(fontSize = 15.sp, lineHeight = 22.sp),
-            fontWeight = FontWeight.Medium,
-            color = colors.foreground,
-            modifier = Modifier.semantics { heading() },
-        )
-        val url = form.url
-        if (url != null) {
-            Text(
-                url,
-                style = type.code.copy(fontSize = 13.sp, lineHeight = 19.sp),
-                color = colors.secondaryForeground,
-                modifier = Modifier
-                    .padding(top = 10.dp, bottom = 12.dp)
-                    .fillMaxWidth()
-                    .background(colors.muted, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DecisionButton("Open", ComposerButtonStyle.Secondary, Modifier.weight(1f)) { onEvent(ElicitationEvent.OpenUrl(url)) }
-                DecisionButton("Done", ComposerButtonStyle.Primary, Modifier.weight(1f), enabled = !form.submitting) { onEvent(ElicitationEvent.Save) }
+    val url = form.url
+    DecisionCard(
+        tag = "elicitation-card",
+        buttons = {
+            DecisionButtons {
+                if (url != null) {
+                    DecisionButton("Open", ComposerButtonStyle.Secondary) { onEvent(ElicitationEvent.OpenUrl(url)) }
+                    DecisionButton("Done", ComposerButtonStyle.Primary, enabled = !form.submitting) { onEvent(ElicitationEvent.Save) }
+                } else {
+                    DecisionButton("Save", ComposerButtonStyle.Primary, enabled = form.canSave) { onEvent(ElicitationEvent.Save) }
+                    DecisionButton("Skip", ComposerButtonStyle.Secondary, enabled = !form.submitting) { onEvent(ElicitationEvent.Skip) }
+                }
             }
-            return@Column
-        }
-        val screen = LocalConfiguration.current.screenHeightDp.dp
-        Column(Modifier.heightIn(max = min(screen * 0.5f, 440.dp)).verticalScroll(rememberScrollState())) {
-            form.fields.forEach { field -> FieldBlock(form, field, onEvent) }
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DecisionButton("Save", ComposerButtonStyle.Primary, Modifier.weight(1f), enabled = form.canSave) { onEvent(ElicitationEvent.Save) }
-            DecisionButton("Skip", ComposerButtonStyle.Secondary, Modifier.weight(1f), enabled = !form.submitting) { onEvent(ElicitationEvent.Skip) }
+        },
+    ) {
+        Column(Modifier.fillMaxWidth().cardScroll()) {
+            Text(
+                form.message,
+                style = type.row.copy(fontSize = 15.sp, lineHeight = 22.sp),
+                fontWeight = FontWeight.Medium,
+                color = colors.foreground,
+                modifier = Modifier.semantics { heading() },
+            )
+            if (url != null) {
+                Text(
+                    url,
+                    style = type.code.copy(fontSize = 13.sp, lineHeight = 19.sp),
+                    color = colors.secondaryForeground,
+                    modifier = Modifier
+                        .padding(top = 10.dp)
+                        .fillMaxWidth()
+                        .background(colors.muted, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                )
+            } else {
+                form.fields.forEach { field -> FieldBlock(form, field, onEvent) }
+            }
         }
     }
 }
