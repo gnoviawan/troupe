@@ -132,7 +132,7 @@ private fun SlashMenu(menu: InlineMenu.Slash, assist: ComposerAssist, onAssist: 
         return
     }
     val first = menu.rows.first().key
-    val (lists, controls) = menu.sections.partition { it.rows.first() is SlashRow.Item }
+    val lastList = menu.sections.indexOfLast { it.rows.first() is SlashRow.Item }
     val onClick: (SlashRow) -> Unit = { row ->
         when (row) {
             is SlashRow.Item -> onAssist(AssistEvent.PickSlash(row.item, menu.trigger))
@@ -143,10 +143,13 @@ private fun SlashMenu(menu: InlineMenu.Slash, assist: ComposerAssist, onAssist: 
         }
     }
     LazyColumn(Modifier.heightIn(max = MenuMaxHeight)) {
-        lists.forEach { slashSection(it, menu.trigger.filter, first, onClick) }
+        val note = { if (assist.skillsFailure != null) item(key = "skills-note") { SkillsNote(assist, onAssist) } }
         // A filter that only finds models or efforts was not looking for a skill.
-        if (assist.skillsFailure != null && (lists.isNotEmpty() || menu.trigger.filter.isBlank())) item(key = "skills-note") { SkillsNote(assist, onAssist) }
-        controls.forEach { slashSection(it, menu.trigger.filter, first, onClick) }
+        if (lastList < 0 && menu.trigger.filter.isBlank()) note()
+        menu.sections.forEachIndexed { index, section ->
+            slashSection(section, menu.trigger.filter, first, onClick)
+            if (index == lastList) note()
+        }
     }
 }
 

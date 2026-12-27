@@ -36,7 +36,8 @@ appId: ${APP_ID}
       text: "Please ?"
       focused: true
     timeout: 10000
-- inputText: "/rev"
+# Letters with gaps still find the command (fuzzy, as on the desktop).
+- inputText: "/rvw"
 - extendedWaitUntil:
     visible: "/review, Review the changes so far"
     timeout: 10000
