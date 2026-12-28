@@ -166,6 +166,11 @@ impl RoutinesUi {
         self.runs.get(of)
     }
 
+    /// The run whose chat is `chat`, among the runs read so far.
+    pub fn run_in(&self, chat: &str) -> Option<&RoutineRun> {
+        self.runs.values().flat_map(|runs| &runs.rows).find(|run| run.chat_id.as_deref() == Some(chat))
+    }
+
     /// The switch as the user left it, before the host has answered. A one-time routine whose
     /// moment is gone reads as off whatever the host says: nothing will start it.
     pub fn switch_on(&self, routine: &CrewRoutine) -> bool {

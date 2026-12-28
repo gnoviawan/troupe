@@ -24,6 +24,8 @@ pub(crate) mod about_state;
 mod about_tab;
 pub(crate) mod approval_settings;
 mod approval_settings_view;
+mod chat_wait;
+pub(crate) use chat_wait::instead_of_chat;
 mod code_chat;
 pub(crate) use code_chat::{member_card, member_face, member_speaker};
 pub(crate) mod computer;
@@ -108,6 +110,14 @@ pub(crate) mod offers;
 mod own_rules;
 mod page;
 pub(crate) mod page_swap;
+mod paused_strip;
+mod phone_lists;
+pub(crate) mod places;
+mod places_scenes;
+pub use places_scenes::{
+    chat_failed_scene, chat_opening_scene, chat_paused_scene, from_code_scene, new_hire_opening_scene, people_empty_scene,
+    people_menu_scene, people_scene, routine_chat_scene, settings_list_scene, steps_menu_scene,
+};
 mod rail;
 mod room_scenes;
 pub use room_scenes::{
@@ -273,13 +283,20 @@ impl State {
             self.close_crew_about();
         }
         self.show_done_page(false);
+        self.crew_ui.phone_list = None;
         self.close_group_about();
         self.close_drawer_raw();
         self.persist_crew();
     }
 
-    /// Open a chat inside the Crew shell, without adding a Code workspace tab.
+    /// Open a chat inside the Crew shell, without adding a Code workspace tab. A teammate's own
+    /// chat is their page. Any other, as a routine has for each run, is a page of its own.
     pub fn open_crew_chat(&mut self, session_id: &str) {
+        let owner = self.crew_home_member(session_id).map(|m| m.id.clone());
+        if let Some(owner) = owner {
+            self.open_crew_member(&owner);
+            return;
+        }
         self.chat_open_asked(session_id);
         // A stopped chat reopens from its history, as a press on its row in Code does.
         self.open_stopped_chat(session_id);
@@ -358,6 +375,8 @@ impl State {
                                 record.crew_page
                             );
                             self.crew.hydrate(record);
+                            // The user did not open this page now, so Back must not lead before it.
+                            self.crew_address.settle = true;
                         }
                         Err(e) => log::warn!("[crew] unreadable workspace place: {e}"),
                     }

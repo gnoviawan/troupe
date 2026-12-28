@@ -20,19 +20,18 @@ pub(crate) fn place(s: &State) -> String {
         let groups: Vec<String> = s.groups_on_screen().iter().map(|id| group(s, id)).collect();
         return format!("code {:?} {groups:?}", s.code_page_on().map(|page| page.kind));
     }
-    // On a phone the member list is a tab too, and it covers the page.
-    if s.overlays.is_open(crate::DRAWER) {
-        return "drawer".to_owned();
-    }
     if super::shell::hiring(s) {
         return "hire".to_owned();
     }
     let loaded = s.crew.loaded;
+    if let Some(list) = ui.phone_list {
+        return format!("list {list:?} {loaded}");
+    }
     match &s.crew.crew_page {
         CrewPage::Today => format!("today {loaded} {} {}", run.crew.in_crew, ui.done.page),
         CrewPage::Schedule => format!("routines {}", ui.feeds.all_routines),
         CrewPage::Activity => "activity".to_owned(),
-        CrewPage::Chat { session_id } => format!("chat {session_id}"),
+        CrewPage::Chat { session_id } => format!("chat {session_id} {}", s.session.chat.loaded.contains(session_id)),
         CrewPage::Settings if s.crew_apps.page == SettingsPage::Initiative => {
             format!("settings initiative {loaded} {:?}", ui.initiative.list.status)
         }

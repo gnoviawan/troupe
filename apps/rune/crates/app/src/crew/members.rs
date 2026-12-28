@@ -93,6 +93,8 @@ pub struct Ui {
     pub(crate) from_code: Option<super::code_rail::FromCode>,
     /// The Crew page over Code's panes. In memory only: no record knows it.
     pub(crate) code_page: Option<super::code_home::CodePage>,
+    /// The page of a phone that is the rail on a computer.
+    pub(crate) phone_list: Option<super::places::PhoneList>,
     /// The sub-agent profiles a hire can copy.
     pub(crate) profiles: super::code_hire::Profiles,
     /// Taps on the hire preview; each new one plays the loved reaction.

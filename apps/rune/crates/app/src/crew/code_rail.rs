@@ -72,7 +72,7 @@ impl State {
     }
 
     /// Whether the Crew page on screen was opened from Code.
-    fn page_from_code(&self) -> Option<&FromCode> {
+    pub(super) fn page_from_code(&self) -> Option<&FromCode> {
         self.crew_ui.from_code.as_ref().filter(|from| from.page == self.crew.crew_page)
     }
 
@@ -84,20 +84,13 @@ impl State {
         }
     }
 
-    /// A phone's way out of a member's or a group's page: to Code when it was opened there.
-    pub(crate) fn leave_crew_page(&mut self) {
-        let Some(home) = self.page_from_code().map(|from| from.home) else {
-            self.open_crew_page(CrewPage::Today);
-            return;
-        };
+    /// To Code, with its own Crew page when that is where the page on screen was opened.
+    pub(crate) fn leave_crew_for_code(&mut self) {
+        let home = self.page_from_code().is_some_and(|from| from.home);
         self.switch_workspace(WorkspaceMode::Code);
         if home {
             self.open_crew_home();
         }
-    }
-
-    pub(super) fn leave_crew_page_words(&self) -> &'static str {
-        if self.crew.mode == WorkspaceMode::Code || self.page_from_code().is_some() { "Back to Code" } else { "Back to Today" }
     }
 }
 

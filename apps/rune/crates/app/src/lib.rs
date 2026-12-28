@@ -745,6 +745,8 @@ impl Route {
             path if path.starts_with("/c/") && model::chat_route::session_of(&cleaned).is_some() => {
                 Route::Workspace
             }
+            // So does a page of Crew; `chat_route` opens it.
+            _ if model::crew_route::Place::of(&cleaned).is_some() => Route::Workspace,
             path if path.starts_with("token=") => Route::Workspace,
             path => Route::NotFound(path.to_owned()),
         }
@@ -809,6 +811,8 @@ pub struct State {
     pub(crate) crew_ui: crew::members::Ui,
     /// Crew Settings → Apps. Not in `crew_ui`, which a new link rebuilds.
     pub(crate) crew_apps: crew::apps::Ui,
+    /// Where the browser is on its way through Crew's pages.
+    pub(crate) crew_address: crew::places::Address,
     pub new_project: new_project::NewProjectUi,
     pub picker: theme_picker::Picker,
     pub palette: palette::PaletteUi,
@@ -993,6 +997,7 @@ impl Default for State {
             crew: model::crew::State::default(),
             crew_ui: crew::members::Ui::default(),
             crew_apps: crew::apps::Ui::default(),
+            crew_address: crew::places::Address::default(),
             new_project: new_project::NewProjectUi::default(),
             picker: theme_picker::Picker::default(),
             palette: palette::PaletteUi::default(),
