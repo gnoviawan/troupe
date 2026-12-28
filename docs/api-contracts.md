@@ -2530,12 +2530,22 @@ draws the card: the host remembers for good that somebody did, and offers from t
 - **How far:** done parts of `total`, or of all `parts` when there is no `total`. Never more than
   that (`CrewWork::progress`).
 - **Proof:** `found` is what the host saw of it: `seen`, `unchecked` (it is only the member's
-  word) or `missing` (the file is not there, and the part is not done). It is left out on a part
-  the member never called done.
+  word) or `missing` (the file is not there or empty, and the part is not done). It is left out on
+  a part the member never called done. `seen` is a file in the member's home folder that is not
+  older than the work, or links that a tool of the member took or gave in that time. The host opens
+  no link itself, and says nothing of a file outside the home folder.
 - **Time:** `workedMs` is time at work. While `workingSince` is there, add the time since then.
   Time in which the round waited for a place or for the person does not count. `why: "limit"`
   with `rounds` below `roundsMax` means that the 3 hours are used up.
-- **`words`** are the person's own words that started the work without a press.
+- **`words`** are the person's own words that started the work without a press. The host found
+  them in what the person wrote for that turn, whatever their case, spaces and quotation marks.
+- **Tool:** the member tells of a work with the host MCP tool `crew_until_done`: `{goal, total?,
+  parts: [{text, done, proof?}], next, why?, look_again_in?, user_said?}`. The answer is `{state,
+  done, total, round, rounds, notThere, notOpened, leftOut, note}`, or `{code, message}` when
+  nothing changed. Without words of the person in `user_said` it can only offer a work and report
+  on one, neither start, shrink nor stop it. Work a teammate handed on is `not_yours`, a member's
+  own idea is `not_here`, and until a client has watched `works` it is `not_shown`. The tool is off
+  (`IS_ON` in `host_mcp/crew_until_done.rs`) until the rounds run: no agent is told of it.
 - **A paused member or crew** starts no round. The work stays `working`; the Crew view says who is
   paused.
 - **Words of a newer host:** `state`, `phase`, `why`, `found` and `answers` may hold more than is
@@ -3088,14 +3098,14 @@ that asks (see [Groups that ask first](#groups-that-ask-first)). Two limits:
   The same holds in a group on `allowAll`, where every member may ask every other one and
   `canAsk` does not count.
 
-Three of the host's own MCP tools, `crew_hand_off`, `crew_routine_propose` and `crew_look_back`,
-are allowed once without the user, before the guard, and leave no entry in `crew_requests`. Each
-checks the member itself, and the work the first two start is judged again. This needs an
+Four of the host's own MCP tools, `crew_hand_off`, `crew_until_done`, `crew_routine_propose` and
+`crew_look_back`, are allowed once without the user, before the guard, and leave no entry in
+`crew_requests`. Each checks the member itself, and the work the first three start is judged again. This needs an
 allow-once option and a call the host can place at its own server, which only Claude's
 adapter lets it do: `_meta.claudeCode` of the request has the `toolName`
 `mcp__troupe__<tool>` and the `mcpServer` `{name: "troupe", source: "dynamic"}`, a server the
 client gave the session. One of that name from the user's own Claude settings has another
-source and asks. On every other agent the host answers the three tools as it answers every
+source and asks. On every other agent the host answers the four tools as it answers every
 tool. The name `troupe` is the host's: a server a client or the user's list gives under it is
 left out of the session.
 
@@ -3118,6 +3128,8 @@ they do. A test holds the marks of each one and names what it touches
   nobody watches. `subagent_answer`: it answers a sub-agent this agent started, and the user has
   the same question on a card.
 - `crew_look_back` only reads, so Codex does not ask for it either.
+- `crew_until_done` is closed: it changes a card in the member's own chat, and only the user's
+  words or a press let the member go on.
 - `crew_routine_propose` is closed, so Codex does not ask for it: the routine does not run
   until the user turns it on.
 - The canvas tools other than `export` are closed. So the host refuses what would reach past the
