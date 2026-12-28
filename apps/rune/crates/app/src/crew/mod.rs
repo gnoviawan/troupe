@@ -303,6 +303,30 @@ mod settings_rail;
 mod skills;
 mod skill_calls;
 mod skill_form;
+mod skill_scenes;
+pub use skill_scenes::{
+    code_scene as code_about_skills_scene,
+    list_scene as about_skills_scene,
+    detailed_scene as about_skills_detailed_scene,
+    empty_scene as about_skills_empty_scene,
+    failed_scene as about_skills_failed_scene,
+    light_scene as about_skills_light_scene,
+    loading_scene as about_skills_loading_scene,
+    older_scene as about_skills_older_scene,
+    view_only_scene as about_skills_view_only_scene,
+    sheet_scene as skill_sheet_scene,
+    sheet_change_scene as skill_sheet_change_scene,
+    sheet_conflict_scene as skill_sheet_conflict_scene,
+    sheet_failed_scene as skill_sheet_failed_scene,
+    sheet_file_scene as skill_sheet_file_scene,
+    sheet_light_scene as skill_sheet_light_scene,
+    sheet_new_scene as skill_sheet_new_scene,
+    sheet_offer_scene as skill_sheet_offer_scene,
+    sheet_versions_scene as skill_sheet_versions_scene,
+    sheet_view_only_scene as skill_sheet_view_only_scene,
+};
+#[cfg(test)]
+pub(crate) use skill_scenes::{detail as skill_detail, frame as skill_frame, invoices as skill_invoices, offer as skill_offer, skill as skill_row, words as skill_words};
 mod skill_sheet;
 mod shell;
 mod suggested;
