@@ -59,6 +59,17 @@ class ModeReachTest {
     }
 
     @Test
+    fun `a mode that changes nothing is stricter only where the host vouches for it`() {
+        fun past(agent: String, real: String, shown: String) = goesPast("acp-registry:$agent", real, shown)
+        assertTrue(past("claude-acp", real = "plan", shown = "default"))
+        assertTrue(past("antigravity-acp", real = "plan", shown = "default"))
+
+        assertFalse(past("claude-acp", real = "dontAsk", shown = "default"))
+        assertFalse(past("goose", real = "chat", shown = "approve"))
+        assertFalse(past("somebody", real = "plan", shown = "default"), "an agent without a list goes by the name")
+    }
+
+    @Test
     fun `only a mode that asks and still works is guessed`() {
         fun guess(agent: String, vararg modes: String) = askingMode("acp-registry:$agent", modes.map { SessionMode(it, it) })?.id
         assertEquals("approve", guess("goose", "auto", "approve", "smart_approve", "chat"))
