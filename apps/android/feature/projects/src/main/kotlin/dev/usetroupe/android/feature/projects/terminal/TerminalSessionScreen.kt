@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -46,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -62,14 +64,21 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import dev.usetroupe.android.core.design.ButtonRow
+import dev.usetroupe.android.core.design.CardTitle
+import dev.usetroupe.android.core.design.HeaderAction
+import dev.usetroupe.android.core.design.PageHeader
+import dev.usetroupe.android.core.design.RaisedCard
+import dev.usetroupe.android.core.design.RowMark
 import dev.usetroupe.android.core.design.TroupeButton
+import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
-import dev.usetroupe.android.core.design.hairlineBottom
 import dev.usetroupe.android.core.design.hairlineTop
 import dev.usetroupe.android.core.design.troupeShadow
 import dev.usetroupe.android.core.terminal.TerminalKey
@@ -267,28 +276,17 @@ internal fun readClipboard(context: Context): String? {
 private fun SessionTopBar(state: TerminalSessionUiState, onEvent: (TerminalSessionEvent) -> Unit) {
     val colors = TroupeTheme.colors
     val label = state.status.label()
-    TerminalTopBar(
+    PageHeader(
         title = state.name,
         onBack = { onEvent(TerminalSessionEvent.Back) },
-        statusWord = label?.word,
-        modifier = Modifier.hairlineBottom(colors.border),
-        trailing = {
-            TroupeIconButton(
-                icon = TroupeIcons.MoreHorizontal,
-                contentDescription = TerminalLabels.ACTIONS,
-                onClick = { onEvent(TerminalSessionEvent.OpenActions) },
-                tint = colors.secondaryForeground,
-            )
+        line = listOfNotNull(label?.word, state.detail).joinToString(" · "),
+        lineDot = when (label?.tone) {
+            StatusTone.Live -> colors.connection
+            StatusTone.Destructive -> colors.destructive
+            StatusTone.Muted, null -> Color.Unspecified
         },
     ) {
-        if (label != null && (label.spinner || label.tone != StatusTone.Muted)) StatusMark(label, spinnerSize = 11.dp)
-        Text(
-            text = state.detail,
-            style = ShellText.meta,
-            color = colors.mutedForeground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        HeaderAction(TroupeIcons.MoreHorizontal, TerminalLabels.ACTIONS, { onEvent(TerminalSessionEvent.OpenActions) })
     }
 }
 
@@ -565,78 +563,45 @@ private fun ReadBar(readOnly: Boolean, fontSize: Int, onTapToType: () -> Unit, o
     }
 }
 
-/**
- * `e-exited`: what happened, the last error when there was one, Restart (the one blue button) and
- * Close. A clean exit says "Exited" with a muted dot and no alarm.
- */
+/** `e-exited`: what happened, the last error when there was one, Restart (the one blue button) and Close. */
 @Composable
 private fun ExitedPanel(exited: ExitedUi, readOnly: Boolean, onRestart: () -> Unit, onClose: () -> Unit) {
     val colors = TroupeTheme.colors
     val failed = exitFailed(exited.code)
-    val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .background(colors.card, shape)
-            .border(TroupeHairline.Thin, colors.border, shape)
-            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
+    RaisedCard(
+        Modifier.padding(top = 8.dp, bottom = 8.dp),
+        padding = PaddingValues(start = TroupeLayout.RaisedInset, end = TroupeLayout.RaisedEnd, top = 14.dp, bottom = 14.dp),
     ) {
-        Row(
-            Modifier.semantics(mergeDescendants = true) {},
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier.size(6.dp).background(
-                    if (failed) colors.destructive else colors.mutedForeground.copy(alpha = 0.6f),
-                    TroupeRadii.Full,
-                ),
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CardTitle(
+                exitedWord(exited.code),
+                Modifier.weight(1f).alignByBaseline(),
+                mark = RowMark.Dot(if (failed) colors.destructive else colors.mutedForeground.copy(alpha = 0.6f)),
             )
-            Text(
-                text = exitedWord(exited.code),
-                style = TerminalText.menuItem,
-                color = if (failed) colors.destructive else colors.foreground,
-                maxLines = 1,
-            )
-            exited.whenLabel?.let {
-                Text(text = "· $it", style = TerminalText.intro, color = colors.mutedForeground, maxLines = 1)
-            }
+            exited.whenLabel?.let { Text(it, style = TroupeTheme.typography.meta, color = colors.mutedForeground, maxLines = 1, modifier = Modifier.alignByBaseline()) }
         }
-        val body = when {
-            !failed -> "The shell ended. Its output is kept above."
-            exited.lastError != null -> "The command stopped with an error. Its output is kept above. The last error was:"
-            else -> "The command stopped with an error. Its output is kept above."
-        }
-        Text(text = body, style = TerminalText.panelBody, color = colors.foreground, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
-        if (failed && exited.lastError != null) {
-            val box = RoundedCornerShape(9.dp)
+        val lastError = exited.lastError.takeIf { failed }
+        Text(
+            text = when {
+                !failed -> "The shell ended. Its output is kept above."
+                lastError != null -> "The command stopped with an error. Its output is kept above. The last error was:"
+                else -> "The command stopped with an error. Its output is kept above."
+            },
+            style = TroupeTheme.typography.listSecond,
+            color = colors.mutedForeground,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        if (lastError != null) {
             Text(
-                text = exited.lastError,
+                text = lastError,
                 style = TerminalText.boxMono,
                 color = colors.destructive,
-                modifier = Modifier
-                    .padding(top = 6.dp, bottom = 6.dp)
-                    .fillMaxWidth()
-                    .background(colors.background, box)
-                    .border(TroupeHairline.Thin, colors.border, box)
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                modifier = Modifier.padding(top = 8.dp).fillMaxWidth().background(colors.muted, TroupeRadii.LgShape).padding(horizontal = 10.dp, vertical = 7.dp),
             )
         }
-        Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!readOnly) {
-                TroupeButton(
-                    text = TerminalLabels.RESTART,
-                    onClick = onRestart,
-                    leadingIcon = TroupeIcons.RotateCcw,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            TroupeButton(
-                text = "Close",
-                onClick = onClose,
-                variant = TroupeButtonVariant.Ghost,
-                modifier = Modifier.fillMaxWidth(),
-            )
+        ButtonRow(Modifier.padding(top = 12.dp)) {
+            if (!readOnly) TroupeButton(TerminalLabels.RESTART, onRestart, size = TroupeButtonSize.Phone, leadingIcon = TroupeIcons.RotateCcw)
+            TroupeButton("Close", onClose, variant = TroupeButtonVariant.Secondary, size = TroupeButtonSize.Phone)
         }
     }
 }

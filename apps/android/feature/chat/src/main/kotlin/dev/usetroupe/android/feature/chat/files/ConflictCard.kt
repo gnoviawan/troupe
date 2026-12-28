@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -29,10 +28,12 @@ import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.ButtonRow
 import dev.usetroupe.android.core.design.CardTitle
 import dev.usetroupe.android.core.design.RaisedCard
+import dev.usetroupe.android.core.design.RowMark
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.work.DiffLine
 import dev.usetroupe.android.feature.chat.work.DiffLineType
@@ -48,15 +49,12 @@ private val DiffShape = RoundedCornerShape(10.dp)
 internal fun ConflictCard(name: String, conflict: ConflictUi, onEvent: (FileViewEvent) -> Unit, modifier: Modifier = Modifier) {
     val colors = TroupeTheme.colors
     val computer = conflict.computer
-    RaisedCard(modifier.padding(bottom = 8.dp).testTag("file-conflict"), padding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp)) {
+    RaisedCard(modifier.padding(bottom = 8.dp).testTag("file-conflict"), padding = PaddingValues(start = TroupeLayout.RaisedInset, end = TroupeLayout.RaisedEnd, top = 14.dp, bottom = 14.dp)) {
         Column(
-            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 6.dp, end = 6.dp, bottom = 12.dp),
+            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(TroupeIcons.AlertTriangle, contentDescription = null, tint = colors.warning, modifier = Modifier.padding(top = 2.dp).size(18.dp))
-                CardTitle("$name changed on $computer")
-            }
+            CardTitle("$name changed on $computer", mark = RowMark.Glyph(TroupeIcons.AlertTriangle, colors.warning))
             Text(
                 "A newer version was saved on $computer while you were editing here. Your draft is safe until you choose. Keeping it replaces $computer's version.",
                 style = TroupeTheme.typography.listSecond,
