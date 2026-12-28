@@ -289,8 +289,9 @@ impl State {
         }
         let here = self.session.chat_route.hash.clone();
         self.crew_address.followed(&here, &hash);
-        // Back closes what is open over a page of Crew first, and the page keeps its address.
-        if self.in_crew() && self.close_crew_sheet() {
+        // Back closes what is open over a page of Crew first, in Code too, and the page keeps its
+        // address.
+        if self.close_crew_sheet() {
             self.session.chat_route.hash = hash;
             self.url_write(Write::Push(here));
             return;

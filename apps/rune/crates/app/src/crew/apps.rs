@@ -190,11 +190,13 @@ impl State {
         self.crew_apps.asking = None;
     }
 
-    /// Back to the Abilities the page was opened from.
+    /// Back to the Abilities the page was opened from, in the workspace they were open in.
     pub(crate) fn crew_apps_back(&mut self) {
         let Some(member) = self.crew_apps.member.clone() else { return };
-        self.open_crew_member(&member);
-        self.open_crew_about(&member);
+        if self.page_from_code().is_some() {
+            self.leave_crew_page();
+        }
+        self.open_about_here(&member);
         self.select_about_tab(AboutTab::Abilities);
     }
 
