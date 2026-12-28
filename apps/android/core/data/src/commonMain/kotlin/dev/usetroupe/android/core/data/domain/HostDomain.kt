@@ -30,6 +30,7 @@ import kotlinx.coroutines.launch
  * - [chatDetails], [changes] and [answers] are for a chat list: what each chat asks and does, a
  *   project's uncommitted changes, and answering without opening the chat. Pins and the archive are in [chats].
  * - [settings] is what the app settings of every device say on this host.
+ * - [devices] is who may open this host.
  * - [connectors] are the MCP servers of this host: the list, the catalog, installs and sign-ins.
  *   [actions] and [switches] start chats with the ones that are on.
  * - [switches] moves a running chat to another agent; [handoff] builds what the new agent reads.
@@ -74,6 +75,8 @@ class HostDomain(
     val catalogs: AgentCatalogs = AgentCatalogs(link, deviceId, clock)
 
     val settings: AppSettingsRepository = AppSettingsRepository(link, scope)
+
+    val devices: DevicesRepository = DevicesRepository(link, scope)
 
     val transcript: TranscriptRepository =
         TranscriptRepository(link, hostId, scope, cache, clock, pageSize, onHistoryPage = picker::seedFromHistory)

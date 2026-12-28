@@ -50,6 +50,18 @@ object HostsLogic {
         }
     }
 
+    /** A computer's second line: "In use, connected", "Last seen today, 09:12", "Needs you". */
+    fun computerLine(row: HostRowUi): String {
+        val state = when (row.status) {
+            HostStatusWord.Online -> if (row.isActive) "connected" else "online"
+            HostStatusWord.Offline -> row.lastSeenDetail?.let { "last seen $it" } ?: "offline"
+            HostStatusWord.NeedsYou -> if (row.needsPairing) "needs pairing again" else "needs you"
+            else -> statusWord(row.status).lowercase(Locale.US)
+        }
+        val line = listOfNotNull("in use".takeIf { row.isActive }, state, row.statusDetail).joinToString(", ")
+        return line.replaceFirstChar { it.titlecase(Locale.US) }
+    }
+
     /** `lib/device-changes-request.ts:141`: a six-digit code reads as `482 913`. */
     fun formatApprovalCode(code: String): String =
         if (Regex("^\\d{6}$").matches(code)) "${code.take(3)} ${code.drop(3)}" else code

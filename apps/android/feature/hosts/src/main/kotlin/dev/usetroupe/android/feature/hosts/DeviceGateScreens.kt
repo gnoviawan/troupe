@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,13 +20,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.ButtonRow
+import dev.usetroupe.android.core.design.RaisedCard
+import dev.usetroupe.android.core.design.SectionLabel
+import dev.usetroupe.android.core.design.TroupeButton
+import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
@@ -71,13 +76,10 @@ fun DevicePendingScreen(state: DevicePendingUiState, onEvent: (DevicePendingEven
         }
         DevicePendingStatus.Rejected -> ConnectScaffold(
             footer = {
-                GateButton(text = ConnectCopy.ASK_AGAIN, onClick = { onEvent(DevicePendingEvent.PairAgain) })
-                GateButton(
-                    text = ConnectCopy.USE_ANOTHER_COMPUTER,
-                    onClick = { onEvent(DevicePendingEvent.UseAnotherComputer) },
-                    variant = TroupeButtonVariant.Secondary,
-                    leadingIcon = TroupeIcons.ArrowRightLeft,
-                )
+                ButtonRow {
+                    TroupeButton(ConnectCopy.ASK_AGAIN, { onEvent(DevicePendingEvent.PairAgain) }, size = TroupeButtonSize.Phone)
+                    SecondaryButton(ConnectCopy.USE_ANOTHER_COMPUTER) { onEvent(DevicePendingEvent.UseAnotherComputer) }
+                }
             },
         ) {
             Spacer(Modifier.height(48.dp))
@@ -105,77 +107,57 @@ private fun PendingWaiting(state: DevicePendingUiState, onEvent: (DevicePendingE
     val grouped = code?.let(HostsLogic::formatApprovalCode)
     ConnectScaffold(
         footer = {
-            if (code != null) {
-                GateButton(
-                    text = ConnectCopy.APPROVE_ANOTHER_WAY,
-                    onClick = { onEvent(DevicePendingEvent.ApproveAnotherWay) },
-                    variant = TroupeButtonVariant.Secondary,
-                    leadingIcon = TroupeIcons.Terminal,
-                )
+            ButtonRow {
+                if (code != null) SecondaryButton(ConnectCopy.APPROVE_ANOTHER_WAY) { onEvent(DevicePendingEvent.ApproveAnotherWay) }
+                SecondaryButton(if (state.cancelling) ConnectCopy.CANCELLING else ConnectCopy.CANCEL, enabled = !state.cancelling) {
+                    onEvent(DevicePendingEvent.Cancel)
+                }
             }
-            GateButton(
-                text = if (state.cancelling) ConnectCopy.CANCELLING else ConnectCopy.CANCEL,
-                onClick = { onEvent(DevicePendingEvent.Cancel) },
-                variant = TroupeButtonVariant.Ghost,
-                enabled = !state.cancelling,
-                busy = state.cancelling,
-            )
         },
+        contentPadding = PaddingValues(0.dp),
     ) {
-        Spacer(Modifier.height(20.dp))
-        ConnectHeading(ConnectCopy.allowTitle(state.hostName), TitleSize.Screen)
+        val edge = Modifier.padding(horizontal = TroupeLayout.TextEdge)
+        Spacer(Modifier.height(28.dp))
+        ConnectHeading(ConnectCopy.allowTitle(state.hostName), TitleSize.Screen, edge)
         Spacer(Modifier.height(6.dp))
-        ConnectBody(ConnectCopy.allowBody(state.hostName))
-        if (code != null && grouped != null) {
-            Spacer(Modifier.height(22.dp))
-            GateCard {
+        ConnectBody(ConnectCopy.allowBody(state.hostName), edge)
+        if (code != null) {
+            Spacer(Modifier.height(18.dp))
+            RaisedCard(padding = PaddingValues(horizontal = TroupeLayout.RaisedInset, vertical = 14.dp)) {
                 ConnectLabel(ConnectCopy.PHONE_CODE)
-                Text(
-                    text = grouped,
-                    style = TroupeTheme.typography.code.copy(
-                        fontSize = 40.sp,
-                        lineHeight = 48.sp,
-                        letterSpacing = 4.sp,
-                    ),
-                    color = colors.foreground,
-                    maxLines = 1,
-                    modifier = Modifier.semantics { contentDescription = code.toList().joinToString(" ") },
-                )
+                BigCode(code)
             }
         }
-        Spacer(Modifier.height(24.dp))
-        ConnectLabel(ConnectCopy.onHost(state.hostName), Modifier.padding(bottom = 12.dp), heading = true)
+        SectionLabel(ConnectCopy.onHost(state.hostName))
         StepList(
             listOfNotNull(
                 ConnectCopy.stepGoTo(state.hostName, state.deviceName),
                 grouped?.let(ConnectCopy::stepCheckCode),
                 ConnectCopy.stepAllow(state.hostName),
             ),
+            edge.padding(top = 8.dp),
         )
-        Spacer(Modifier.height(24.dp))
-        ConnectStrip(StripTone.Muted) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                TroupeSpinner(size = 16.dp)
-                Text(
-                    text = ConnectCopy.waitingFor(state.hostName),
-                    style = TroupeTheme.typography.body,
-                    color = colors.foreground,
-                    modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-                )
-                if (state.waitingSinceMs != null) ElapsedSince(state.waitingSinceMs)
-            }
+        Row(
+            edge.fillMaxWidth().padding(vertical = 24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            TroupeSpinner(size = 16.dp)
+            Text(
+                text = ConnectCopy.waitingFor(state.hostName),
+                style = TroupeTheme.typography.body,
+                color = colors.foreground,
+                modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            if (state.waitingSinceMs != null) ElapsedSince(state.waitingSinceMs)
         }
-        if (state.error != null) {
-            Spacer(Modifier.height(16.dp))
-            FormError(state.error)
-        }
-        Spacer(Modifier.height(16.dp))
+        if (state.error != null) FormError(state.error, edge.padding(bottom = 16.dp))
     }
 }
+
+@Composable
+private fun SecondaryButton(text: String, enabled: Boolean = true, onClick: () -> Unit) =
+    TroupeButton(text, onClick, variant = TroupeButtonVariant.Secondary, size = TroupeButtonSize.Phone, enabled = enabled)
 
 /** `m:ss` since [sinceMs], ticking once a second. Not a live region: it would announce every tick. */
 @Composable
@@ -203,18 +185,12 @@ private fun ElapsedSince(sinceMs: Long) {
 fun RemotePolicyOffScreen(state: RemotePolicyOffUiState, onEvent: (RemotePolicyOffEvent) -> Unit) {
     ConnectScaffold(
         footer = {
-            GateButton(
-                text = ConnectCopy.USE_ANOTHER_COMPUTER,
-                onClick = { onEvent(RemotePolicyOffEvent.UseAnotherComputer) },
-                leadingIcon = TroupeIcons.ArrowRightLeft,
-            )
-            GateButton(
-                text = ConnectCopy.CHECK_AGAIN,
-                onClick = { onEvent(RemotePolicyOffEvent.CheckAgain) },
-                variant = TroupeButtonVariant.Ghost,
-                enabled = !state.checking,
-                busy = state.checking,
-            )
+            ButtonRow {
+                TroupeButton(ConnectCopy.USE_ANOTHER_COMPUTER, { onEvent(RemotePolicyOffEvent.UseAnotherComputer) }, size = TroupeButtonSize.Phone)
+                SecondaryButton(if (state.checking) ConnectCopy.CHECKING else ConnectCopy.CHECK_AGAIN, enabled = !state.checking) {
+                    onEvent(RemotePolicyOffEvent.CheckAgain)
+                }
+            }
         },
     ) {
         Spacer(Modifier.height(28.dp))
@@ -224,10 +200,8 @@ fun RemotePolicyOffScreen(state: RemotePolicyOffUiState, onEvent: (RemotePolicyO
         Spacer(Modifier.height(8.dp))
         ConnectBody(ConnectCopy.POLICY_BODY)
         Spacer(Modifier.height(24.dp))
-        GateCard {
-            ConnectLabel(ConnectCopy.OWNER_CAN, heading = true)
-            StepList(ConnectCopy.policySteps(state.hostName))
-        }
+        ConnectLabel(ConnectCopy.OWNER_CAN, Modifier.padding(bottom = 12.dp), heading = true)
+        StepList(ConnectCopy.policySteps(state.hostName))
         if (state.error != null) {
             Spacer(Modifier.height(16.dp))
             FormError(state.error)
