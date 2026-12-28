@@ -48,8 +48,13 @@ internal fun PlaceSheets(state: LauncherUiState, onEvent: (LauncherEvent) -> Uni
     val workspace = state.workspace
     val visible = state.sheet == LauncherSheet.Workspace && workspace != null
     var making by rememberSaveable { mutableStateOf(false) }
-    // Not when it closes: the page would go back while the sheet leaves.
-    LaunchedEffect(visible) { if (visible) making = false }
+    // Opening starts on the first page. Not when it closes: the page would go back while the sheet leaves.
+    // Kept, so that a sheet that is still open after a rotation stays on its page.
+    var open by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(visible) {
+        if (visible && !open) making = false
+        open = visible
+    }
     TroupeMobileSheet(
         visible = visible,
         onDismissRequest = close,

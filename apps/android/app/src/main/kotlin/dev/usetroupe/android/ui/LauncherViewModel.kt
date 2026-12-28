@@ -373,6 +373,16 @@ class LauncherViewModel(
         }
     }
 
+    /**
+     * Sets the composer to [projectId] with [text], which another page gives it, after what is already
+     * typed there. The same text a second time adds nothing.
+     */
+    fun handOff(projectId: String?, text: String?) = if (text.isNullOrBlank()) {
+        open(projectId)
+    } else {
+        target(projectId) { kept -> if (kept.text.trimEnd().endsWith(text.trimEnd())) kept else kept.backBefore(ComposerDraft(text)) }
+    }
+
     /** Sets the composer to [projectId] with [file] picked after what is already typed there. */
     fun mention(projectId: String?, file: FileMention) = target(projectId) { it.pickAtEnd(file.token) }
 

@@ -56,12 +56,11 @@ internal class NavScope(
 
     /**
      * The one way to a new chat: Home with its composer open in [projectId], null for a quick chat, on
-     * what waits there or on what [fill] puts in it. A project that takes no chats leaves the composer
-     * where it is.
+     * what waits there or on what [fill] puts in it. For a project that takes no chats it is a quick
+     * chat: the words stay out of another project's draft, and the reader can pick where they go.
      */
     suspend fun startChat(projectId: String?, fill: LauncherViewModel.(projectId: String?) -> Unit = { open(it) }) {
-        val shell = vms.shell.state.value
-        val target = if (projectId == null || shell.projects.any { it.id == projectId && it.startsChats }) projectId else shell.composerTarget.projectId
+        val target = projectId?.takeIf { id -> vms.shell.state.value.projects.any { it.id == id && it.startsChats } }
         // First the words, then Home: it finds its composer in this project already and leaves it alone.
         vms.launcher.fill(target)
         vms.shell.composeIn(target)

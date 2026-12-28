@@ -245,13 +245,42 @@ class RoutesTest {
     }
 
     @Test
+    fun aComposerOpenedOverAChatGoesBackToWhatWasReadThere() {
+        val chat = ChatsRoute.Chat("c1")
+        for (open in listOf(listOf(chat), listOf(chat, FilesRoute.FileView("/w/a.kt", 3)))) {
+            val composing = TabStacks.Initial.edit { it + open }.compose()
+            assertEquals(listOf(Home), composing.visible)
+            assertEquals("after the app was closed too", composing, TabStacks.decode(TabStacks.encode(composing)))
+            val back = composing.back()!!
+            assertEquals(listOf(Home) + open, back.visible)
+            assertNull("the way back is used once", back.returnTo)
+        }
+    }
+
+    @Test
+    fun backToAnotherTabKeepsTheChatThatWasOpenBeside() {
+        val inChat = TabStacks.Initial.openChat("c1")
+        assertEquals(inChat.select(Tab.Files), inChat.select(Tab.Files).compose().back())
+    }
+
+    /** The way back was put aside while a chat in it moved on. */
+    @Test
+    fun aChatThatStartedOrClosedMeanwhileIsSoOnTheWayBack() {
+        val composing = TabStacks.Initial.edit { BackStack.openStart(it, "new:t1") }.compose()
+        val started = composing.edit(Tab.Chats) { BackStack.settleStarts(it, mapOf("new:t1" to "c9")) }
+        assertEquals("c9", started.back()!!.visible.last().chatOnScreen)
+        assertNull("nothing left to go back to", composing.edit(Tab.Chats, BackStack::toRoot).back())
+    }
+
+    @Test
     fun goingOnFromTheComposerForgetsTheTabItWasOpenedFrom() {
         assertFalse("Home's own composer has nowhere to go back to", TabStacks.Initial.compose().rootGoesBack)
         val composing = TabStacks.Initial.select(Tab.Files).compose()
         assertNull("the message was sent", composing.edit { BackStack.openStart(it, "new:t1") }.returnTo)
         assertNull("another chat was opened", composing.openChat("c1").returnTo)
         assertNull("another tab was tapped", composing.select(Tab.Terminal).returnTo)
-        assertEquals("another project keeps it", Tab.Files, composing.startProjectOver().returnTo)
+        assertNull("Chats was tapped", composing.select(Tab.Chats).returnTo)
+        assertEquals("another project keeps it", Tab.Files, composing.startProjectOver().returnTo?.tab)
     }
 
     @Test

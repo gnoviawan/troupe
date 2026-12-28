@@ -354,6 +354,27 @@ class DraftsTest {
     }
 
     @Test
+    fun whatAnotherPageHandsOverJoinsTheWordsThatWait() = runTest(main.dispatcher) {
+        val app = App(this)
+        app.home("p-web")
+        app.typeHome("look at")
+        app.then { app.launcher.handOff("p-web", "error: no such file") }
+        assertEquals("look at\nerror: no such file", app.homeField)
+        app.then { app.launcher.handOff("p-web", "error: no such file") }
+        assertEquals("a second tap adds nothing", "look at\nerror: no such file", app.homeField)
+
+        app.home("p-api")
+        app.then { app.launcher.handOff("p-web", "Work on issue 12") }
+        val all = "look at\nerror: no such file\nWork on issue 12"
+        assertEquals("also from another project", all, app.homeField)
+        app.passes()
+        app.kill()
+        val after = App(this)
+        after.home("p-web")
+        assertEquals(all, after.homeField)
+    }
+
+    @Test
     fun wordsTypedOnHomeBeforeItHadAProjectGoAlong() = runTest(main.dispatcher) {
         val app = App(this)
         app.home(null)

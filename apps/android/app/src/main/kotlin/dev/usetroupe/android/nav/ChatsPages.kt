@@ -159,7 +159,7 @@ private suspend fun CoroutineScope.onChatNav(app: NavScope, nav: ChatNav) {
             // Where this chat runs, which is not always the project the rest of the app is in.
             val shell = app.vms.shell.state.value
             val chat = shell.chatOnScreen?.let(shell::chat)
-            app.startChat(if (chat == null) shell.composerTarget.projectId else chat.projectId) { open(it, nav.draft) }
+            app.startChat(if (chat == null) shell.composerTarget.projectId else chat.projectId) { handOff(it, nav.draft) }
         }
         is ChatNav.Share -> app.share(nav.text)
         ChatNav.CloseChat -> app.nav.editTab(Tab.Chats, BackStack::toRoot)

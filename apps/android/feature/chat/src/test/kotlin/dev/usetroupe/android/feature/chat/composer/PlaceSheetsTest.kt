@@ -3,12 +3,14 @@ package dev.usetroupe.android.feature.chat.composer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -57,9 +59,14 @@ class PlaceSheetsTest {
     private val shown = mutableStateOf(home)
     private val events = mutableListOf<LauncherEvent>()
 
-    private fun show(state: LauncherUiState, dark: Boolean = true, fontScale: Float = 1f) {
+    private fun show(
+        state: LauncherUiState,
+        dark: Boolean = true,
+        fontScale: Float = 1f,
+        setContent: (@Composable () -> Unit) -> Unit = composeRule::setContent,
+    ) {
         shown.value = state
-        composeRule.setContent {
+        setContent {
             TroupeTheme(dark = dark, reducedMotion = true) {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
                     Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) {
@@ -114,6 +121,21 @@ class PlaceSheetsTest {
         assertEquals("dev", workspace.baseBranch)
         assertEquals("Fix login", workspace.typedBranch)
         assertNull(shown.value.sheet)
+    }
+
+    @Test
+    fun aRotationStaysOnThePageOfTheNewWorktree() {
+        val restoration = StateRestorationTester(composeRule)
+        show(branch, setContent = restoration::setContent)
+        composeRule.onNodeWithContentDescription("Name and base of the new worktree").performClick()
+        composeRule.onNodeWithContentDescription("Branch name").performTextInput("fix-login")
+        restoration.emulateSavedInstanceStateRestore()
+        composeRule.onNodeWithText("Start from").assertExists()
+        composeRule.onNodeWithText("fix-login").assertExists()
+
+        composeRule.onNodeWithText("Use new worktree").performClick()
+        shown.value = shown.value.copy(sheet = LauncherSheet.Workspace)
+        composeRule.onNodeWithText("Work on").assertExists()
     }
 
     @Test

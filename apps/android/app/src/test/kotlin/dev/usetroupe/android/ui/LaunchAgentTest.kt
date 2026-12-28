@@ -137,6 +137,23 @@ class LaunchAgentTest {
         assertEquals("the chat went to the agent on screen", "claude-acp", picks.last(ws.hostId, "p-web")?.agentId?.removePrefix("acp-registry:"))
     }
 
+    /** A computer can list its agents bit by bit. */
+    @Test
+    fun anAgentThatIsListedAMomentLaterStillAnswers() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace(chats = listOf(chat("c1", goose)), entries = listOf(claude))
+        val vm = launcher(ws)
+        assertEquals("claude-acp", vm.agent)
+        advanceTimeBy(500)
+        ws.agentEntries.value = all
+        runCurrent()
+        assertEquals("goose", vm.agent)
+
+        advanceTimeBy(2_000)
+        ws.chats.value += chat("c2", claude, ageMs = 1_000)
+        runCurrent()
+        assertEquals("and then it stays", "goose", vm.agent)
+    }
+
     @Test
     fun anotherProjectAsksAgainAndAPickGoesAlong() = runTest(main.dispatcher) {
         val ws = FakeWorkspace(chats = listOf(chat("c1", claude), chat("c2", goose, project = "p-api", ageMs = 9_000_000)), entries = all)
