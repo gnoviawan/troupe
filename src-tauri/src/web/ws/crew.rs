@@ -301,7 +301,9 @@ fn member_memory(
         ("crew_member_memory_add", Some(text), None) => {
             store.change_memory(member, MemoryChange::Add(text))
         }
-        ("crew_member_memory_everywhere", None, Some(note)) => store.note_everywhere(member, note),
+        ("crew_member_memory_everywhere", Some(text), Some(note)) => {
+            store.note_everywhere(member, note, text)
+        }
         ("crew_member_memory_remove", None, Some(note)) => {
             store.change_memory(member, MemoryChange::Remove(note))
         }
