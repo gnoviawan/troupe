@@ -1102,7 +1102,7 @@ A crew member's own chat (`chatId` in the crew view) does not hold what the memb
 - `query` has words that all have to be there. `turn` reads one piece in full by its id, `812` or `c34`. `before` goes on from an earlier answer.
 - The answer is text in a `<troupe-look-back>` block of at most 8 KiB. What may hold a password or a token is counted, whatever `query` says, and never quoted (`may_hold_secret` for a `turn`). So is an answer in a chat outside a group when the host cannot tell what it was for, such as one after a sub-agent reported: it may be a group's. The list says how many, not where, and as a `turn` it is `not_found`.
 - Refused calls answer `{code, message}`: `not_a_member_chat` in a chat that is no hired member's, `no_turn` when no turn runs there or when the agent works in more than one chat, `no_such_place`, `not_found`, `may_hold_secret`, and the codes of a room.
-- Used in a group's turn, the other places it read are saved in that turn as `lookedIn` before the answer is given. When they cannot be saved there is no answer.
+- Used in a group's turn, the other places named in `where`, and those the answer shows something from, are saved in that turn as `lookedIn` before the answer is given. When they cannot be saved there is no answer. A look everywhere that shows nothing leaves no trace, also when it counts what was left out: that names no place and repeats no word.
 
 **`read_chat`** refuses an agent of the crew every chat of the crew but the one it is in, also another one of the same member. A sub-agent reads what the chat it works for may read. Ordinary chats read what they read before.
 
@@ -2001,8 +2001,9 @@ that does shows only the files.
   retried, but it can be stopped.
 - `lookedIn` lists the member's other places it looked in with `crew_look_back` during this turn,
   each once: `{ "kind": "personal" }`, `{ "kind": "group", "id": "grp-ads" }`,
-  `{ "kind": "teammates" }` or `{ "kind": "initiative" }`. It is left out when there are none, and
-  by older hosts. A client leaves out a place whose `kind` it does not know.
+  `{ "kind": "teammates" }` or `{ "kind": "initiative" }`. A place counts when the member asked for
+  it by name or was shown something from it. It is left out when there are none, and by older
+  hosts. A client leaves out a place whose `kind` it does not know.
 - `saidRev` is set once a turn has something to read: `text` of a `done` turn, or that it
   `failed`. A person has read it when the group is read up to there, see
   [Reading a group](#reading-a-group). It is left out on every other turn, and by older hosts.

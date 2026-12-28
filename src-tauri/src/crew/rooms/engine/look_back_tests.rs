@@ -437,6 +437,15 @@ async fn a_groups_turn_says_where_else_its_member_looked() {
         host.turn(&turn.id).looked_in.is_empty(),
         "that is this group"
     );
+    // Neither does a look everywhere that shows nothing, also when it counts
+    // what was left out.
+    let secret = said(&format!("It is {SECRET}"));
+    worked(&host, ADS, "ana", "Where is it?", secret, now());
+    let nothing = finds(&host, &chat, for_words("invoice")).await;
+    assert!(
+        nothing.contains("Nothing was found.\n1 is left out"),
+        "{nothing}"
+    );
     let shown = serde_json::to_value(host.turn(&turn.id)).unwrap();
     assert!(shown.get("lookedIn").is_none());
 
