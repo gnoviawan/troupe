@@ -91,7 +91,9 @@ crew-group-draft
 crew-group-empty
 crew-group-empty-rail
 crew-group-failed
+crew-group-left
 crew-group-limit
+crew-group-long-words
 crew-group-mention
 crew-group-menu 390x844
 crew-group-new
@@ -132,7 +134,10 @@ crew-initiative-plan-unknown
 crew-initiative-quiet
 crew-let-go
 crew-looking-around
+crew-member-arrived
+crew-member-days
 crew-member-detailed
+crew-member-doing
 crew-member-menu 390x844 320x640
 crew-member-queued
 crew-member-simple

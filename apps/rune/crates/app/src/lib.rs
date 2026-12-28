@@ -264,6 +264,8 @@ mod crew_shell_tests;
 #[cfg(test)]
 mod crew_rail_tests;
 #[cfg(test)]
+mod crew_talk_tests;
+#[cfg(test)]
 mod crew_transcript_tests;
 mod device_trust;
 mod device_trust_access;
@@ -1481,6 +1483,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_initiative_poll(tx);
     state.about_tab_poll(tx);
     changed |= state.crew_rooms_tick();
+    let (talk_changed, next_talk) = state.crew_talk_tick(now);
+    changed |= talk_changed;
     state.crew_rooms_keep(tx);
     changed |= state.crew_activity_poll(tx);
     changed |= state.crew_intro_tick();
@@ -1497,6 +1501,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_peek,
         next_hold,
         next_read,
+        next_talk,
         next_html_preview,
         next_worktrees,
         next_prefs,
@@ -1808,6 +1813,11 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-failed", crew::group_failed_scene),
             ("crew-group-empty", crew::group_empty_scene),
             ("crew-group-unsupported", crew::group_unsupported_scene),
+            ("crew-member-doing", crew::member_doing_scene),
+            ("crew-member-days", crew::member_days_scene),
+            ("crew-member-arrived", crew::member_arrived_scene),
+            ("crew-group-long-words", crew::group_long_words_scene),
+            ("crew-group-left", crew::group_left_scene),
             ("crew-chat-group-gone", crew::chat_group_gone_scene),
             ("crew-chat-handoff", crew::chat_hand_offs_scene),
             ("crew-chat-handoff-phone", crew::chat_hand_offs_phone_scene),

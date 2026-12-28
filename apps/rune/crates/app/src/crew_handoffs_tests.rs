@@ -274,9 +274,9 @@ fn a_turn_that_could_not_ask_says_what_to_change() {
         runtime_with(s, TALL)
     };
     for (member, group, words) in [
-        ("ask", "allowAll", "or set Raka to \"Just do it\"."),
-        ("ask", "ask", "or set Raka and Shop team to \"Just do it\"."),
-        ("allowAll", "ask", "or set Shop team to \"Just do it\"."),
+        ("ask", "allowAll", "or let Raka act without asking."),
+        ("ask", "ask", "or let Raka and Shop team act without asking."),
+        ("allowAll", "ask", "or let Shop team act without asking."),
         ("allowAll", "allowAll", "A sub-agent of Raka may still work for a group that asks. Try again when it is done."),
     ] {
         assert!(says(&refused(Some(member), group), words), "{member}, {group}");
@@ -307,7 +307,8 @@ fn a_reply_that_handed_work_out_has_its_card_under_it() {
 #[test]
 fn detailed_says_who_was_asked_before_the_words_that_came_after() {
     let rt = runtime_with(scene(crew::chat_hand_offs_detailed_scene), TALL);
-    assert!(says(&rt, "Asked Bima · Check the Gayo stock") && says(&rt, "hand-off 1 of 3 · answered"));
+    assert!(says(&rt, "Asked Bima") && says(&rt, "“Check the Gayo stock”") && says(&rt, "Answered"));
+    assert!(!says(&rt, "1 of 3"), "nobody counts them");
     assert!(top(&rt, "crew-hand-offs-t-bima") < top(&rt, "crew-message-a2"));
     assert!(says(&rt, "What does Gayo Wine cost after 20%?"), "the words of the post show too");
 }
@@ -429,7 +430,7 @@ fn a_limit_outside_a_group_can_be_lifted_in_the_chat() {
     answer(&mut s, READ, Ok(json!({"turns": [cap]})));
     s.crew_rooms_tick();
     let mut rt = runtime_with(s, TALL);
-    assert!(says(&rt, "Let them try 3 more times"));
+    assert!(says(&rt, "They asked each other 3 times and stopped.") && says(&rt, "Let them try 3 more times"));
     tap(&mut rt, "crew-group-continue-t-cap");
     assert_eq!(calls(&rt.state, "crew_turn_continue")[0].1, json!({"turnId": "t-cap"}));
 }

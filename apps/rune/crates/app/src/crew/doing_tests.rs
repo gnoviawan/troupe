@@ -1,0 +1,34 @@
+use serde_json::json;
+
+use super::*;
+
+fn tool(value: Value) -> Object {
+    serde_json::from_value(value).expect("a tool call")
+}
+
+#[test]
+fn a_call_that_runs_reads_as_a_colleague_would_say_it() {
+    for (call, words) in [
+        (json!({"title": "mcp__gmail__search_messages", "kind": "other"}), "reading Gmail"),
+        (json!({"title": "mcp__gmail__send_message", "kind": "other"}), "using Gmail"),
+        (json!({"title": "mcp__github__list_issues", "kind": "other"}), "reading GitHub"),
+        (json!({"title": "Sheets · read Stock!A1:F40", "kind": "read"}), "reading Sheets"),
+        (json!({"title": "Skill · tone-of-voice", "kind": "other"}), "working"),
+        (json!({"title": "git push --force", "kind": "execute"}), "running a command"),
+        (json!({"title": "Something new", "kind": "of a newer host"}), "working"),
+        (json!({}), "working"),
+    ] {
+        assert_eq!(call_words(&tool(call.clone())), words, "{call}");
+    }
+}
+
+#[test]
+fn a_step_never_shows_the_name_a_machine_gave_it() {
+    for (call, words) in [
+        (json!({"title": "mcp__gmail__search_messages", "status": "completed"}), "Gmail · Search messages"),
+        (json!({"title": "Label 3 emails as Customers", "status": "completed"}), "Label 3 emails as Customers"),
+        (json!({"status": "completed"}), "Used a tool"),
+    ] {
+        assert_eq!(step_title(&tool(call.clone())), words, "{call}");
+    }
+}

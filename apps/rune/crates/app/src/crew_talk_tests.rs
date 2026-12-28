@@ -1,0 +1,179 @@
+//! What a person reads in a talk with a teammate and in a group's: who said what and when, what
+//! they do now, and what fits on the screen.
+
+use model::acp::types::ChatMessage;
+use rune::Runtime;
+use serde_json::json;
+
+use crate::crew_rooms_tests::{draft, rect, room_delta, says, scene, turn, update};
+use crate::crew_routines_tests::calls;
+use crate::tests::{present, runtime_with, tap, tap_settled};
+use crate::{State, crew};
+
+const DESKTOP: (f32, f32) = (1440.0, 900.0);
+const PHONE: (f32, f32) = (390.0, 844.0);
+
+fn label(rt: &Runtime<State>, key: &str) -> Option<String> {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting)?.label
+}
+
+fn right(rect: [f32; 4]) -> f32 {
+    rect[0] + rect[2]
+}
+
+#[test]
+fn copy_is_an_icon_that_turns_into_a_tick() {
+    let clipboard = rune::clipboard::memory();
+    let mut rt = runtime_with(scene(crew::simple_scene), DESKTOP);
+    rt.use_clipboard(&clipboard);
+    assert_eq!(label(&rt, "crew-copy-a2").as_deref(), Some("Copy"));
+    tap(&mut rt, "crew-copy-a2");
+    let words = "Here is a draft. Would you like me to adjust the tone before you send it?";
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some(words));
+    assert_eq!(label(&rt, "crew-copy-a2").as_deref(), Some("Copied"));
+    assert_eq!(label(&rt, "crew-copy-a").as_deref(), Some("Copy"), "only the one that was pressed");
+}
+
+#[test]
+fn a_persons_copy_stands_left_of_their_bubble() {
+    let rt = runtime_with(scene(crew::simple_scene), DESKTOP);
+    let words = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with("Say sorry")));
+    let words = words.expect("their words").rect;
+    let copy = rect(&rt, "crew-copy-u2");
+    assert!(right(copy) <= words[0], "{copy:?} beside {words:?}");
+}
+
+#[test]
+fn a_phone_shows_copy_only_under_the_last_answer() {
+    let rt = runtime_with(scene(crew::simple_scene), PHONE);
+    let copy = rect(&rt, "crew-copy-a2");
+    assert!(copy[2] >= 44.0 && copy[3] >= 44.0, "a finger hits it: {copy:?}");
+    for other in ["crew-copy-u", "crew-copy-a", "crew-copy-u2"] {
+        assert!(!present(&rt, other), "{other}");
+    }
+}
+
+#[test]
+fn what_they_did_stands_under_their_name_and_over_their_words() {
+    let rt = runtime_with(scene(crew::simple_scene), DESKTOP);
+    let (block, steps, words) = (rect(&rt, "crew-said-draft"), rect(&rt, "crew-steps-crew-mia-draft"), rect(&rt, "crew-message-a2"));
+    assert!(block[1] < steps[1] && steps[1] < words[1], "{block:?} {steps:?} {words:?}");
+    assert!((steps[0] - words[0]).abs() < 1.0, "both start under the name: {steps:?} {words:?}");
+    let names = rt.elements().iter().filter(|e| !e.exiting && e.path.contains("crew-said-") && e.text.as_deref() == Some("Mia")).count();
+    assert_eq!(names, 2, "one name for each answer, none for the steps");
+}
+
+#[test]
+fn a_teammate_that_works_says_at_what_and_for_how_long() {
+    let rt = runtime_with(scene(crew::member_doing_scene), DESKTOP);
+    assert!(says(&rt, "Mia is reading Gmail…") && says(&rt, "· 1 min"));
+    assert!(!says(&rt, "mcp__") && !says(&rt, "search_messages"));
+}
+
+#[test]
+fn a_talk_names_its_days_and_where_the_new_begins() {
+    let mut s = scene(crew::member_days_scene);
+    s.crew_talk_tick(1.0);
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "Yesterday") && says(&rt, "Today"));
+    let (new, answer) = (rect(&rt, "crew-talk-new"), rect(&rt, "crew-message-a2"));
+    assert!(rect(&rt, "crew-message-a1")[1] < new[1] && new[1] < answer[1], "{new:?}");
+    // Somebody who answers has read it.
+    let now = crate::ids::now_ms();
+    let said = json!({"id": "u9", "role": "user", "streaming": false, "timestamp": now, "blocks": [{"type": "text", "text": "Thanks!"}]});
+    let said: ChatMessage = serde_json::from_value(said).expect("a message");
+    update(&mut rt, |s| {
+        s.session.chat.acp.messages.get_mut("crew-mia").expect("Mia's chat").push(said);
+        s.crew_talk_tick(2.0);
+    });
+    assert!(!present(&rt, "crew-talk-new") && says(&rt, "Thanks!"));
+}
+
+#[test]
+fn a_talk_that_was_read_has_no_line_for_the_new() {
+    let mut s = scene(crew::member_days_scene);
+    s.crew_ui.talk = Default::default();
+    s.crew_talk_tick(1.0);
+    assert!(!present(&runtime_with(s, DESKTOP), "crew-talk-new"));
+}
+
+#[test]
+fn a_routine_shows_its_instructions_on_a_press_and_never_the_apps_own_data() {
+    let mut s = scene(crew::member_arrived_scene);
+    s.crew.detailed = false;
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "Started by the routine “Answer new orders”"));
+    assert!(!says(&rt, "Thank the customer") && !says(&rt, "With 1 new item"));
+    update(&mut rt, |s| s.crew.detailed = true);
+    assert!(says(&rt, "Thank the customer and say when we roast next."));
+    assert!(says(&rt, "Order 412: two bags of Toraja, Bu Sinta"));
+    assert!(!says(&rt, "What arrived") && !says(&rt, "```") && !says(&rt, "\"id\""));
+    tap_settled(&mut rt, "crew-routine-marker-body-turn:routine-r2-open");
+    assert!(!says(&rt, "Thank the customer"));
+}
+
+#[test]
+fn a_word_that_never_ends_stays_in_the_talk() {
+    for size in [DESKTOP, PHONE] {
+        let rt = runtime_with(scene(crew::group_long_words_scene), size);
+        let talk = rect(&rt, "crew-group-entries");
+        let drawn = rt.elements();
+        let out = drawn.iter().find(|e| {
+            !e.exiting && e.text.is_some() && e.path.contains("crew-group-entries") && (right(e.rect) > right(talk) + 1.0 || e.rect[0] + 1.0 < talk[0])
+        });
+        assert!(out.is_none(), "{:?} runs out of {talk:?} at {size:?}", out.map(|e| (&e.text, e.rect)));
+    }
+}
+
+#[test]
+fn the_states_of_a_plan_stand_under_each_other() {
+    for size in [DESKTOP, PHONE] {
+        let rt = runtime_with(scene(crew::group_chat_scene), size);
+        let drawn = rt.elements();
+        let words = drawn.iter().filter(|e| !e.exiting && e.key.as_deref() == Some("word") && e.path.contains("crew-group-plan-t-nina"));
+        let starts: Vec<f32> = words.map(|e| e.rect[0]).collect();
+        assert!(starts.len() > 1 && starts.iter().all(|x| (x - starts[0]).abs() < 0.5), "{starts:?} at {size:?}");
+    }
+}
+
+#[test]
+fn a_turn_that_waits_can_be_skipped() {
+    let mut s = scene(crew::group_empty_scene);
+    s.apply(room_delta(&json!([turn("t-raka", 3, &json!({"state": "queued", "startedAt": null}))])));
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "Raka is next.") && says(&rt, "Skip Raka"));
+    tap(&mut rt, "crew-group-skip-t-raka");
+    assert_eq!(calls(&rt.state, "crew_turn_stop")[0].1, json!({"turnId": "t-raka"}));
+}
+
+#[test]
+fn an_idea_in_an_empty_group_fills_the_box_and_sends_nothing() {
+    let mut rt = runtime_with(scene(crew::group_empty_scene), DESKTOP);
+    tap_settled(&mut rt, "crew-talk-idea-0");
+    assert_eq!(draft(&rt.state), "A post for this week");
+    // The next idea takes its place, and what somebody typed themselves stays.
+    tap_settled(&mut rt, "crew-talk-idea-1");
+    assert_eq!(draft(&rt.state), "What do customers ask most?");
+    update(&mut rt, |s| s.crew_ui.rooms.group_mut("shop-team").draft.insert(" Ask Bima"));
+    tap_settled(&mut rt, "crew-talk-idea-0");
+    assert_eq!(draft(&rt.state), "What do customers ask most? Ask Bima");
+    assert!(calls(&rt.state, "crew_group_send").is_empty());
+}
+
+#[test]
+fn an_idea_in_a_group_nobody_leads_names_who_gets_it() {
+    let mut s = scene(crew::group_empty_scene);
+    s.crew.groups[0].lead = None;
+    let mut rt = runtime_with(s, DESKTOP);
+    tap_settled(&mut rt, "crew-talk-idea-0");
+    assert!(rt.state.send_group_message("shop-team"));
+    let sent = calls(&rt.state, "crew_group_send");
+    assert_eq!(sent[0].1, json!({"groupId": "shop-team", "text": "@Raka A post for this week", "mentions": ["raka"]}));
+}
+
+#[test]
+fn somebody_who_left_keeps_their_words_and_says_so() {
+    let rt = runtime_with(scene(crew::group_left_scene), DESKTOP);
+    assert!(says(&rt, "Ana, left the crew") && says(&rt, "I still need the key to the van."));
+    assert!(!says(&rt, "Nina, left the crew"));
+}

@@ -75,6 +75,7 @@ pub use code_scenes::{
     code_first_chat_scene, code_group_scene, code_group_settings_scene, code_groups_scene, code_hire_profile_scene,
     code_home_empty_scene, code_home_scene, code_menu_scene, code_new_group_scene,
 };
+mod doing;
 pub(crate) mod done_alone;
 mod done_alone_view;
 mod editor;
@@ -211,6 +212,13 @@ pub use scenes::{
 mod rule_sheet;
 mod settings_rail;
 mod shell;
+mod talk;
+mod talk_scenes;
+pub use talk_scenes::{
+    arrived_scene as member_arrived_scene, days_scene as member_days_scene, doing_scene as member_doing_scene, group_left_scene,
+    group_long_words_scene,
+};
+mod talk_seen;
 mod today;
 mod today_ideas;
 mod today_offers;

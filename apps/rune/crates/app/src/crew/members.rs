@@ -80,6 +80,8 @@ pub struct Ui {
     pub(crate) groups: super::groups::GroupsUi,
     /// The groups' conversations.
     pub(crate) rooms: super::rooms::RoomsUi,
+    /// How far the talks on screen were read.
+    pub(crate) talk: super::talk_seen::TalkUi,
     /// What the members handed to each other.
     pub(crate) hand_offs: super::handoffs::HandOffsUi,
     /// What Schedule and Activity show of the week.
