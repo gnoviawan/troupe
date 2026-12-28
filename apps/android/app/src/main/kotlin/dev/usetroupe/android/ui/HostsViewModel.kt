@@ -277,7 +277,6 @@ class HostsViewModel(
                         )
                     },
                     reader = local.reader?.takeIf { it.hostId == host.hostId }?.reader,
-                    archiveError = local.archiveError,
                 ),
             ),
         )
@@ -521,17 +520,8 @@ class HostsViewModel(
                 coverLocal.update { it.copy(logCopied = true) }
             }
             is OfflineHostEvent.Chats -> when (val chats = event.event) {
-                OfflineHostChatsEvent.Reconnect -> {
-                    val link = sessions.activeHostId.value?.let { sessions.links.value[it] }
-                    if (link is LinkState.NeedsPairing || link is LinkState.Refused || coverLocal.value.error != null) {
-                        _nav.tryEmit(HostsNav.AddHost)
-                    } else {
-                        sessions.activeHostId.value?.let(::openHost)
-                    }
-                }
                 is OfflineHostChatsEvent.OpenChat -> openCachedChat(chats.id)
                 OfflineHostChatsEvent.BackToChats -> offlineLocal.update { it.copy(reader = null) }
-                OfflineHostChatsEvent.ToggleArchive -> toggleOfflineArchive()
             }
         }
     }
@@ -545,15 +535,6 @@ class HostsViewModel(
                 CachedMessageUi(if (message.fromUser) CachedRole.User else CachedRole.Agent, message.text)
             }
             offlineLocal.update { it.copy(reader = OpenReader(hostId, CachedChatReaderUi(chatId, title, messages))) }
-        }
-    }
-
-    private fun toggleOfflineArchive() {
-        val hostId = sessions.activeHostId.value ?: return
-        val host = hosts.hosts.value?.firstOrNull { it.hostId == hostId } ?: return
-        offlineLocal.update { it.copy(archiveError = null) }
-        viewModelScope.launch {
-            if (!hosts.setArchived(hostId, !host.archived)) offlineLocal.update { it.copy(archiveError = HostsCopy.ERROR_ARCHIVE_STATE) }
         }
     }
 
@@ -718,7 +699,7 @@ class HostsViewModel(
     /** A reader belongs to the host it was opened on. */
     private data class OpenReader(val hostId: String, val reader: CachedChatReaderUi)
 
-    private data class OfflineLocal(val reader: OpenReader? = null, val archiveError: String? = null)
+    private data class OfflineLocal(val reader: OpenReader? = null)
 
     private companion object {
         const val FLEET_POLL_MS = 5_000L

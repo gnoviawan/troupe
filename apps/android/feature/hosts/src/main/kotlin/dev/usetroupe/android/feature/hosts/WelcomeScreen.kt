@@ -29,17 +29,10 @@ import dev.usetroupe.android.core.design.TroupeTheme
  */
 @Composable
 fun WelcomeScreen(state: ConnectSignInUiState, onEvent: (ConnectSignInEvent) -> Unit) {
-    val colors = TroupeTheme.colors
     ConnectScaffold(
-        topBar = {
-            Spacer(Modifier.weight(1f))
-            TroupeButton(
-                onClick = { onEvent(ConnectSignInEvent.OwnServer) },
-                variant = TroupeButtonVariant.Ghost,
-                size = TroupeButtonSize.Touch,
-            ) {
-                Text(ConnectCopy.OWN_SERVER, style = TroupeTheme.typography.button, color = colors.mutedForeground, maxLines = 1)
-            }
+        title = ConnectCopy.TROUPE,
+        actions = {
+            TroupeButton(ConnectCopy.OWN_SERVER, { onEvent(ConnectSignInEvent.OwnServer) }, variant = TroupeButtonVariant.Ghost, size = TroupeButtonSize.Phone)
         },
         footer = { WelcomeFooter(state, onEvent) },
     ) {
@@ -51,10 +44,8 @@ fun WelcomeScreen(state: ConnectSignInUiState, onEvent: (ConnectSignInEvent) -> 
         Spacer(Modifier.height(10.dp))
         ConnectBody(ConnectCopy.WELCOME_BODY)
         Spacer(Modifier.height(32.dp))
-        GateCard {
-            ConnectLabel(ConnectCopy.HOW_IT_WORKS, heading = true)
-            StepList(ConnectCopy.HOW_IT_WORKS_STEPS)
-        }
+        ConnectLabel(ConnectCopy.HOW_IT_WORKS, Modifier.padding(bottom = 12.dp), heading = true)
+        StepList(ConnectCopy.HOW_IT_WORKS_STEPS)
         Spacer(Modifier.weight(1f))
         Spacer(Modifier.height(16.dp))
     }
@@ -89,13 +80,13 @@ private fun WelcomeFooter(state: ConnectSignInUiState, onEvent: (ConnectSignInEv
                 text = ConnectCopy.REOPEN,
                 onClick = { onEvent(ConnectSignInEvent.ContinueToGithub) },
                 variant = TroupeButtonVariant.Secondary,
-                size = TroupeButtonSize.Touch,
+                size = TroupeButtonSize.Phone,
             )
             TroupeButton(
                 text = ConnectCopy.CANCEL,
                 onClick = { onEvent(ConnectSignInEvent.CancelSignIn) },
                 variant = TroupeButtonVariant.Ghost,
-                size = TroupeButtonSize.Touch,
+                size = TroupeButtonSize.Phone,
             )
         }
     } else {
