@@ -152,7 +152,7 @@ class WorkScreenshotTest {
     @Test fun f5Background() = chat("v2-f5-background", WorkFake(WorkFakes.backgroundV2, emptyList()), WorkTab.Background, busy = false)
 
     @Test fun f5BackgroundOutput() = chat("v2-f5-background-output", WorkFake(WorkFakes.backgroundV2, emptyList()), WorkTab.Background, busy = false) {
-        composeRule.onNodeWithContentDescription("bun run lint", substring = true).performClick()
+        composeRule.onNodeWithText("bun run lint", substring = true).performClick()
     }
 
     // ---- Earlier mockup screens --------------------------------------------------------------
@@ -216,7 +216,7 @@ class WorkScreenshotTest {
     @Test fun backgroundEmpty() = chat("work_sheet_background_empty", WorkFake(WorkFakes.emptyWork, emptyList()), WorkTab.Background)
 
     @Test fun backgroundLog() = chat("work_sheet_background_log", WorkFakes.chatWorking.copy(state = WorkFakes.backgroundSheet), WorkTab.Background) {
-        composeRule.onNodeWithContentDescription("bun run dev", substring = true).performClick()
+        composeRule.onNodeWithText("bun run dev", substring = true).performClick()
         composeRule.onAllNodesWithText("View full log")[0].performClick()
     }
 
