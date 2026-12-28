@@ -1,5 +1,6 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.core.data.workspace.GitFileStatus
 import dev.usetroupe.android.core.data.workspace.WorkspaceApi
 import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
@@ -51,18 +52,22 @@ internal class TickedCommit(
         val head = api.log(project, 1, allBranches = false).orStop().firstOrNull()?.hash.orEmpty()
         val now = changes()
         if (!now.containsAll(ticked) || staged(now) != staged(shown)) throw Stop(CommitResult.Moved)
-        ticked.filter { it.staged != null && it.unstaged != null }.forEach { refuseConflict(it.path) }
+        ticked.filter { it.staged != null && it.unstaged != null }.forEach { refuseConflict(it.path, whole = ticks[it.path] == Tick.In) }
         refuseOtherBranch()
 
-        stage(ticked.filter { it.unstaged != null && ticks[it.path] == Tick.In }, now)
+        val steps = stage(ticked.filter { it.unstaged != null && ticks[it.path] == Tick.In }, now)
         for (file in left) if (file.staged != null) api.unstage(project, inFolder(file.path)).orStop(file.path)
 
         val ready = changes()
         val wanted = ticked.map { it.path }.toSet()
-        val inIndex = staged(ready).map { it.path }
-        if (!wanted.containsAll(inIndex)) throw Stop(CommitResult.Moved)
+        val inIndex = staged(ready)
+        val extra = inIndex.filter { it.path !in wanted }
+        if (extra.isNotEmpty()) {
+            takeBack(extra, steps)
+            throw Stop(CommitResult.Moved)
+        }
         ready.firstOrNull { it.path in wanted && it.staged == null }?.let { throw Stop(CommitResult.NotAdded(it.path)) }
-        if (inIndex.isEmpty()) throw Stop(CommitResult.Moved)
+        if (inIndex.isEmpty() || isGone(ticked, ready)) throw Stop(CommitResult.Moved)
         refuseOtherBranch()
 
         when (val result = api.commit(project, title, description, expectedHead = head)) {
@@ -74,7 +79,8 @@ internal class TickedCommit(
         stop.result
     }
 
-    private suspend fun stage(files: List<FileChange>, now: List<FileChange>) {
+    /** Returns what it staged: files, and folders in one step. */
+    private suspend fun stage(files: List<FileChange>, now: List<FileChange>): List<String> {
         val steps = CommitTicks.stageSteps(
             ticked = files.map { inFolder(it.path) }.toSet(),
             changed = now.filter { it.unstaged != null }.map { inFolder(it.path) }.toSet(),
@@ -87,6 +93,28 @@ internal class TickedCommit(
                 throw Stop(CommitResult.Failed(refused, step))
             }
         }
+        return steps
+    }
+
+    /**
+     * A file that appeared in a folder while the folder was staged came along with it. Off the index
+     * again, or it would show with a tick that nobody made. A deletion stays: it can be the old name of
+     * a rename that was staged on the computer.
+     */
+    private suspend fun takeBack(extra: List<FileChange>, steps: List<String>) {
+        extra.filter { it.staged != GitFileStatus.Deleted }.map { inFolder(it.path) }
+            .filter { path -> steps.any { path.startsWith("$it/") } }
+            .forEach { api.unstage(project, it) }
+    }
+
+    /**
+     * A ticked file has no change any more, somebody put the old text back. A deleted one may be missing:
+     * the host lists a deletion and a new file like it as one rename, under the new name.
+     */
+    private fun isGone(ticked: List<FileChange>, ready: List<FileChange>): Boolean {
+        val listed = ready.map { it.path }.toSet()
+        val (deleted, others) = ticked.filter { it.path !in listed }.partition { (it.unstaged ?: it.staged) == GitFileStatus.Deleted }
+        return others.isNotEmpty() || deleted.size > ready.count { it.staged == GitFileStatus.Renamed }
     }
 
     /** The host commits on whatever branch the folder is on. A new branch has the same head, so the head does not tell. */
@@ -95,10 +123,14 @@ internal class TickedCommit(
         if (now != branch) throw Stop(CommitResult.OtherBranch(now))
     }
 
-    /** `/git/status` says "modified" twice for a file with a conflict, so its diff has to tell. */
-    private suspend fun refuseConflict(path: String) {
+    /**
+     * `/git/status` says "modified" twice for a file with a conflict, so its diff has to tell. The host has
+     * no diff for a submodule, which can have a conflict too, so the [whole] of one is never staged from here.
+     */
+    private suspend fun refuseConflict(path: String, whole: Boolean) {
         val diff = api.diff(project, inFolder(path), staged = false).orStop(path)
         if (CONFLICT.any { diff.trimStart().startsWith(it) }) throw Stop(CommitResult.Conflict(path))
+        if (whole && diff.isBlank()) throw Stop(CommitResult.NotAdded(path))
     }
 
     private suspend fun changes(): List<FileChange> = CommitTicks.changes(api.status(project).orStop())
