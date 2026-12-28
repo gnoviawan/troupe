@@ -857,7 +857,14 @@ impl HostPlanServer {
                     .await
             }
             FrameKind::Crew => crew::hand_off(&real_session_id, req.crew_hand_off).await,
-            FrameKind::ReadChat => self.read_chat(&real_session_id, req.read_chat).await,
+            FrameKind::CrewLookBack => {
+                self.look_back(&auth.agent_id, &real_session_id, req.crew_look_back)
+                    .await
+            }
+            FrameKind::ReadChat => {
+                self.read_chat(&auth.agent_id, &real_session_id, req.read_chat)
+                    .await
+            }
             FrameKind::StartChat => self.start_chat(&real_session_id, req.start_chat).await,
             FrameKind::SendToChat => self.send_to_chat(&real_session_id, req.send_to_chat).await,
             FrameKind::ListStartedChats => self.list_started_chats(&real_session_id).await,

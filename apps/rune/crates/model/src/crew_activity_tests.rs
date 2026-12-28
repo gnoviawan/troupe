@@ -59,7 +59,7 @@ fn all<'a>(requests: &'a [ApprovalRequest], runs: &'a [RoutineRun], member: Opti
 fn requests_and_runs_make_one_list_newest_first() {
     let (requests, runs) = both();
     let rows = all(&requests, &runs, None);
-    assert_eq!(ids(&rows), ["expired", "auto", "failed", "waits", "done", "answered"]);
+    assert_eq!(ids(&rows), ["expired", "skipped", "auto", "failed", "waits", "done", "answered"]);
 }
 
 #[test]
@@ -67,11 +67,38 @@ fn each_segment_lists_and_counts_its_own_rows() {
     let (requests, runs) = both();
     let rows = all(&requests, &runs, None);
     let listed = |filter| ids(&shown(&rows, filter));
-    assert_eq!(listed(Filter::All).len(), 6);
+    assert_eq!(listed(Filter::All).len(), 7);
     assert_eq!(listed(Filter::NeedsYou), ["waits"]);
     assert_eq!(listed(Filter::Sent), ["auto"]);
-    assert_eq!(listed(Filter::Failed), ["failed"]);
-    assert_eq!(Filter::ALL.map(|f| count(&rows, f)), [6, 1, 1, 1]);
+    assert_eq!(listed(Filter::Failed), ["failed"], "a routine that never ran did not fail");
+    assert_eq!(Filter::ALL.map(|f| count(&rows, f)), [7, 1, 1, 1]);
+}
+
+#[test]
+fn what_never_ran_and_what_was_stopped_are_rows_that_did_not_fail() {
+    let because = |id: &str, status: &str, reason: &str, at: i64| {
+        let mut run = run(id, "leo", status, at);
+        run.stop_reason = Some(reason.to_owned());
+        run
+    };
+    let slept = because("slept", "skipped", "missed", NOW - HOUR);
+    let runs = [
+        run("stopped", "leo", "cancelled", NOW),
+        slept.clone(),
+        because("slept-too", "skipped", "missed", NOW - HOUR - 60_000),
+        because("busy", "skipped", "member_busy", NOW - HOUR - 120_000),
+        because("paused", "skipped", "paused", NOW - 2 * HOUR),
+        run("going", "leo", "running", NOW - 3 * HOUR),
+    ];
+    let rows = all(&[], &runs, None);
+    assert_eq!(ids(&rows), ["stopped", "slept", "slept-too", "busy"]);
+    assert_eq!(count(&rows, Filter::Failed), 0);
+    assert_eq!(rows[0].what.title("Leo"), "“Morning sweep” didn't finish");
+    assert_eq!(rows[1].what.title("Leo"), "“Morning sweep” didn't run");
+    assert_eq!(slept.line("Leo", |_| String::new()), "Skipped, your computer was asleep");
+    // The same reason within an hour is one line, another reason is not.
+    let lines = days(&rows, |_| 0).remove(0).lines;
+    assert_eq!(lines.iter().map(|line| line.rows().len()).collect::<Vec<_>>(), [1, 2, 1]);
 }
 
 #[test]

@@ -444,9 +444,48 @@ fn everyone_on_without_asking_is_named_without_a_rule() {
             true
         });
         rt.frame(0.016);
-        assert!(!present(&rt, "crew-free-group-shop"), "nobody works in an archived group");
+        assert!(!present(&rt, "crew-free-group-shop"), "nobody works in this archived group");
         assert!(present(&rt, "crew-free-leo") && present(&rt, "crew-rules-older"), "known without the rules");
     }
+}
+
+/// Archive lets work under way finish, on "Without asking" too.
+#[test]
+fn an_archived_group_is_named_while_its_work_goes_on() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = State::default();
+        crew::approval_settings_free_scene(&mut s);
+        s.crew.groups[0].archived = true;
+        let work = |running: u32| json!({"groups": [{"groupId": "shop", "running": running, "lastAt": 1}]});
+        s.crew_rooms_activity(&work(1));
+        let mut rt = runtime_with(s, size);
+        assert!(present(&rt, "crew-free-group-shop"), "{size:?}");
+        assert!(texts(&rt).iter().any(|w| w == "Archived. Its work under way still acts without asking, until it's done"));
+        rt.update_if(|s, _| {
+            s.crew_rooms_activity(&work(0));
+            true
+        });
+        rt.frame(0.016);
+        assert!(!present(&rt, "crew-free-group-shop"), "{size:?}: its work is done");
+    }
+}
+
+#[test]
+fn the_words_beside_the_icons_start_together() {
+    for size in [DESKTOP, PHONE] {
+        let rt = runtime_with(scene(), size);
+        let (always, device) = (words(&rt, "Paying, refunding"), words(&rt, "Your computer"));
+        assert_eq!(always[0], device[0], "{size:?}");
+    }
+}
+
+#[test]
+fn a_list_of_nothing_has_no_number() {
+    let mut s = State::default();
+    crew::approval_settings_empty_scene(&mut s);
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-rules-empty") && !present(&rt, "crew-approvals-count"));
+    assert!(present(&runtime_with(scene(), DESKTOP), "crew-approvals-count"));
 }
 
 /// The host's word on how much some of the teammates who are set to ask do ask.

@@ -25,6 +25,8 @@ fn slots_and_endings_name_their_day() {
     assert_eq!(ended(now - 3 * DAY, now), "14 Dec");
     assert_eq!((said_on(now, now).as_str(), said_on(now - DAY, now).as_str()), ("12:00", "Yesterday"));
     assert_eq!((said_on(now - 3 * DAY, now).as_str(), said_on(now, now + 30 * DAY).as_str()), ("14 December", "17 December 2026"));
+    let days = [0, 1, 2, 6, 7].map(|back| since(now - back * DAY, now));
+    assert_eq!(days, ["12:00", "yesterday", "Tuesday", "Friday", "10 December"]);
     assert_eq!(long_day(now), "Thursday 17 December");
     let days = [0, 1, 6, 400].map(|back| day_name(now - back * DAY, now));
     assert_eq!(days, ["Today", "Yesterday", "Fri 11 Dec", "Wed 12 Nov 2025"]);

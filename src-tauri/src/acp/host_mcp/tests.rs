@@ -143,6 +143,7 @@ fn title_frame_round_trips_with_kind_and_title() {
         start_chat: None,
         send_to_chat: None,
         crew_hand_off: None,
+        crew_look_back: None,
         comu_tool: None,
         comu_input: None,
     };
@@ -479,6 +480,7 @@ fn title_frame_carries_the_optional_branch_slug() {
         start_chat: None,
         send_to_chat: None,
         crew_hand_off: None,
+        crew_look_back: None,
         comu_tool: None,
         comu_input: None,
     };

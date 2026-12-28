@@ -187,3 +187,32 @@ fn a_notice_says_who_works_where() {
     store.delete_group(SHOP).unwrap();
     assert_eq!(title("for-shop").as_deref(), Some("Raka"));
 }
+
+#[test]
+fn a_member_reads_no_other_chat_of_the_crew() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = raka(&dir);
+    store.upsert_member(test_member("bima"), None).unwrap();
+    let hire = store.state().member("bima").unwrap().created_at;
+    store
+        .set_member_chat(&id("bima"), hire, Some("bima-chat"))
+        .unwrap();
+    let chats: Vec<String> = {
+        let state = store.state();
+        let raka = state.member("raka").unwrap();
+        let chats = state.chats_of(raka).into_iter();
+        chats.map(|chat| chat.chat_id).collect()
+    };
+    assert_eq!(chats.len(), 2);
+    for own in &chats {
+        assert!(store.may_read(own, own));
+        assert!(store.may_read(own, "a-chat-of-the-user"));
+        assert!(!store.may_read(own, "bima-chat"));
+        assert!(!store.may_read("bima-chat", own));
+        assert!(store.may_read("a-chat-of-the-user", own));
+    }
+    // Its other places have rules of their own, which `crew_look_back` knows.
+    assert!(!store.may_read(&chats[0], &chats[1]));
+    store.let_go("bima").unwrap();
+    assert!(!store.may_read(&chats[0], "bima-chat"));
+}

@@ -2,9 +2,10 @@
 //! chat that a row opens.
 
 use client::link::Status;
-use client::ws::Output;
+use client::ws::{Command, Output};
 use model::crew::CrewPage;
 use model::crew_activity::Filter;
+use model::crew_requests::Heard;
 use rune::Runtime;
 use serde_json::{Value, json};
 
@@ -222,5 +223,45 @@ fn needs_you_is_said_to_be_empty_only_when_nobody_waits() {
         then(&|s| s.crew_ui.feeds.member = None, "No request waits here. A teammate needs you in their chat.");
         then(&|s| chats(s, json!({})), NOTHING);
         then(&|s| s.apply(Output::Status(Status::Reconnecting { tries: 1, delay_s: 1.0 })), "Checking what needs you…");
+    }
+}
+
+#[test]
+fn a_routine_that_slept_or_was_stopped_is_a_quiet_row_and_no_failure() {
+    let mut rt = open(crew::activity_scene, DESKTOP);
+    assert!(says(&rt, "“Morning inbox sweep” didn't run") && says(&rt, "Skipped, your computer was asleep"));
+    assert!(says(&rt, "“Stock update to regulars” didn't finish") && says(&rt, "Stopped by you"));
+    tap(&mut rt, "crew-activity-filter/3");
+    assert!(present(&rt, "crew-activity-r3") && !present(&rt, "crew-activity-r5") && !present(&rt, "crew-activity-r2"));
+}
+
+#[test]
+fn requests_the_computer_refuses_to_list_are_said_once_with_a_way_to_ask_again() {
+    const REFUSED: &str = "Could not check what needs you. Troupe keeps trying.";
+    const LOADING: &str = "Loading what your crew did…";
+    let times = |rt: &Runtime<State>, words: &str| {
+        rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some(words)).count()
+    };
+    for size in [DESKTOP, PHONE] {
+        for filter in [Filter::All, Filter::NeedsYou, Filter::Sent] {
+            let mut s = State::default();
+            crew::activity_requests_refused_scene(&mut s);
+            s.crew_ui.feeds.filter = filter;
+            s.crew_ui.routines.fill(RunsOf::Week, &json!({"runs": []}));
+            let mut rt = runtime_with(s, size);
+            assert_eq!(times(&rt, REFUSED), 1, "{filter:?} at {size:?}");
+            assert!(!says(&rt, LOADING), "{filter:?} at {size:?}: it can stay away for good");
+            tap(&mut rt, "crew-activity-requests-failed-retry");
+            assert_eq!(rt.state.crew_ui.approvals.heard, Heard::Nothing);
+            let asked = rt.state.session.sync.sent.iter().any(|c| matches!(c, Command::Watch { scope, .. } if scope == "requests"));
+            assert!(asked, "{filter:?} at {size:?}");
+        }
+        // What failed is not in that list, so the page says what it knows of it.
+        let mut s = State::default();
+        crew::activity_requests_refused_scene(&mut s);
+        s.crew_ui.feeds.filter = Filter::Failed;
+        s.crew_ui.routines.fill(RunsOf::Week, &json!({"runs": []}));
+        let rt = runtime_with(s, size);
+        assert!(says(&rt, "Nothing failed in the last 7 days.") && times(&rt, REFUSED) == 0, "{size:?}");
     }
 }

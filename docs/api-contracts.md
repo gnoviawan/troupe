@@ -1063,13 +1063,24 @@ A crew member's own chat (`chatId` in the crew view) does not hold what the memb
 ```
 
 - `places` counts the finished work the member was told of, the place with the newest first. `since` is when the first piece of it ended (epoch ms). Work outside a group has no `groupId`: `name` is then the member who asked for it, and is left out when nobody else did. `places` is empty when the turn only names what goes on.
-- `text` is the exact block the agent got: one line for each piece of work with when, where, who asked, and the first 160 characters of the request and of the reply. It says "you worked on" where the host does not know that a person or a teammate asked, as for a routine or the report of a reached limit. It has at most 8 lines and 2 KiB. Finished work that finds no room is counted (`Shop team: 2 more.`).
+- `text` is the exact block the agent got: one line for each piece of work with when, where, who asked, and the first 160 characters of the request and of the reply. It says "you worked on" where the host does not know that a person or a teammate asked, as for a routine or the report of a reached limit. It has at most 8 lines and 2 KiB, and each finished piece ends with its id (`[turn 812]`), which `crew_look_back` takes. Finished work that finds no room is counted (`Shop team: 2 more.`).
 - What may hold a password or a token, in the request or the reply, is counted and not quoted.
 - **Once:** the host keeps a mark for each chat and moves it when the turn ends with a stop reason, before the next one can start. A turn that the agent did not accept, that failed, or that a host restart cut off leaves the news for the next one, so after such a turn the same work can be told again. Work that ended more than 14 days ago is not told.
 - **What goes on:** up to 3 turns that run, wait for the user or failed in the last day and were not tried again get a line that says so on every turn, with the first 60 characters of the request. That does not move the mark, so their end is still told. When there is not room for all, the 3 newest finished pieces of work go first, then these lines, then older finished work.
 - **Left out:** what ran in this very chat, what an earlier hire of the member did, turns that were stopped, and groups with `keepsToItself`. That switch counts when the member's chat is told, not when the work was done: once it is off, earlier work can be told too.
 
 `knows` is left out when there is nothing to tell, in other chats, and by older hosts. A group's turn runs in the member's chat for that group, so it is news here; a hand-off outside a group still runs in the member's own chat. A client cannot set it. One a host cannot read is left out of the user message.
+
+**Looking back.** In any chat of its own a member can call the host MCP tool `crew_look_back` with `{where?, query?, turn?, before?}`, all optional. The host tells a group's turn that it can, and that what was said elsewhere stays there unless the user asks for it.
+
+- It finds the finished, failed and running work of the calling member in its current hire, and what was said in its own chat with the user, for teammates and on its own ideas. In a group it also finds what others posted in that group. Nothing of another member's chats is ever read.
+- `where` is the name or id of a group, or `here`, `user`, `teammates` or `ideas`. A group with `keepsToItself` is found only from inside it. Asked for from elsewhere it answers as a group that does not exist: `no_such_place`.
+- `query` has words that all have to be there. `turn` reads one piece in full by its id, `812` or `c34`. `before` goes on from an earlier answer.
+- The answer is text in a `<troupe-look-back>` block of at most 8 KiB. What may hold a password or a token is counted, whatever `query` says, and never quoted (`may_hold_secret` for a `turn`).
+- Refused calls answer `{code, message}`: `not_a_member_chat` in a chat that is no hired member's, `no_turn` when no turn runs there or when the agent works in more than one chat, `no_such_place`, `not_found`, `may_hold_secret`, and the codes of a room.
+- Used in a group's turn, the other places it read are saved in that turn as `lookedIn` before the answer is given. When they cannot be saved there is no answer.
+
+**`read_chat`** refuses an agent of the crew every chat of the crew but the one it is in, also another one of the same member. A sub-agent reads what the chat it works for may read. Ordinary chats read what they read before.
 
 ### One seq authority per session log
 
@@ -1927,6 +1938,10 @@ An entry is a message or a turn. `seq` orders a conversation and never changes.
   `cause: "message"`. `follows` is the id of the turn it goes on after, and `""` when the host
   does not know that one. It is left out on every other turn, and by older hosts. It cannot be
   retried, but it can be stopped.
+- `lookedIn` lists the member's other places it looked in with `crew_look_back` during this turn,
+  each once: `{ "kind": "personal" }`, `{ "kind": "group", "id": "grp-ads" }`,
+  `{ "kind": "teammates" }` or `{ "kind": "initiative" }`. It is left out when there are none, and
+  by older hosts. A client leaves out a place whose `kind` it does not know.
 
 While a `running` turn waits for an answer, `question` is the oldest question of its work
 that nobody answered yet (one left in the chat from other work is not shown):
@@ -2051,9 +2066,10 @@ Members hand work to each other:
   leave the group: `group_work`, see below. A hand-off to the member that waits for what
   this turn answers: `waits_for_you`, because the reply goes to that member by itself. This
   holds in the hand-off's own turn and in its `replies` turns, not in a turn the host
-  starts to go on after them, whose words reach nobody. A request that reached its limit and
-  an asker that left the group answer with their own code instead, because no reply goes to
-  that member then. These store nothing. The checks after them store a `refused` turn with
+  starts to go on after them, whose words reach nobody. These store nothing. A request that
+  reached its limit and an asker that left the group answer with their own code instead of
+  `waits_for_you`, because no reply goes to that member then. That code and the ones of the
+  checks after it store a `refused` turn with
   the code as its `reason`, at most 5 per asking turn: `not_in_group` (in a group, anyone
   may ask anyone in it), `not_teammate` (outside a group, only members
   in the asker's `canAsk`), `turn_cap` (5 per turn), `hop_cap` (the group's `hopCap` in a
@@ -2710,14 +2726,14 @@ that asks (see [Groups that ask first](#groups-that-ask-first)). Two limits:
   The same holds in a group on `allowAll`, where every member may ask every other one and
   `canAsk` does not count.
 
-Two of the host's own MCP tools, `crew_hand_off` and `crew_routine_propose`, are allowed
-once without the user, before the guard, and leave no entry in `crew_requests`. Each
-checks the member itself, and the work it starts is judged again. This needs an
+Three of the host's own MCP tools, `crew_hand_off`, `crew_routine_propose` and `crew_look_back`,
+are allowed once without the user, before the guard, and leave no entry in `crew_requests`. Each
+checks the member itself, and the work the first two start is judged again. This needs an
 allow-once option and a call the host can place at its own server, which only Claude's
 adapter lets it do: `_meta.claudeCode` of the request has the `toolName`
 `mcp__troupe__<tool>` and the `mcpServer` `{name: "troupe", source: "dynamic"}`, a server the
 client gave the session. One of that name from the user's own Claude settings has another
-source and asks. On every other agent the host answers the two tools as it answers every
+source and asks. On every other agent the host answers the three tools as it answers every
 tool. The name `troupe` is the host's: a server a client or the user's list gives under it is
 left out of the session.
 
@@ -2739,6 +2755,7 @@ they do. A test holds the marks of each one and names what it touches
   talks inside work the user allowed when it started, and a question would hold up a sub-agent
   nobody watches. `subagent_answer`: it answers a sub-agent this agent started, and the user has
   the same question on a card.
+- `crew_look_back` only reads, so Codex does not ask for it either.
 - `crew_routine_propose` is closed, so Codex does not ask for it: the routine does not run
   until the user turns it on.
 - The canvas tools other than `export` are closed. So the host refuses what would reach past the

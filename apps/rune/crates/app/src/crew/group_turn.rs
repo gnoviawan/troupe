@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use model::crew_knows::looked_words;
 use model::crew_room_words as words;
 use model::crew_rooms::{Question, Turn, TurnState};
 use rune::{El, col, row, text};
@@ -25,6 +26,10 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     let plan = if p.detailed() { None } else { super::group_plan::card(p, turn, &mut limit) };
     parts.extend(work.into_iter().chain(said).chain(turn.truncated.then(|| rest_of_it(p, turn))).chain(plan));
     let empty = parts.is_empty();
+    let looked = looked_words(turn, |id| p.s.crew.groups.iter().find(|group| group.id == id).map(|group| group.name.clone()));
+    if let Some(words) = looked {
+        parts.insert(0, super::knows::looked(p.look(), words));
+    }
     // One at a time, as in a chat: the next takes its place, so no answer moves another card.
     let requests = p.s.turn_requests(turn).filter(|r| !r.is_pending() || p.s.crew_turn_shows(r));
     let requests = requests.map(|r| super::approval_card::turn_card(p.s, p.t, r, p.phone));

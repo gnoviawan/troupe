@@ -28,6 +28,8 @@ mod clean_up_tests;
 mod elsewhere_tests;
 #[path = "engine/hand_offs_tests.rs"]
 mod hand_offs_tests;
+#[path = "engine/look_back_tests.rs"]
+mod look_back_tests;
 #[path = "engine/queue_tests.rs"]
 mod queue_tests;
 #[path = "engine/take_back_tests.rs"]

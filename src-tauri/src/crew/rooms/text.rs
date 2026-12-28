@@ -8,6 +8,8 @@ use chrono::TimeZone;
 
 mod elsewhere;
 pub use elsewhere::elsewhere_block;
+mod look_back;
+pub use look_back::{list_text, piece_text, Listed};
 
 use super::model::{Turn, TurnState};
 use super::store::{cut, Asked, Missed, Posted, Read};
@@ -48,6 +50,13 @@ const ADD_ONLY: &str = "Everyone here and the user read what the others post. Do
                         is missing. Answer only your own part.";
 /// What of that goes with each message.
 const ANSWER_SHORT: &str = "Do not repeat or sum up what others wrote. Answer only your own part.";
+/// How a member reads what the block has no room for.
+const READ_LEFT_OUT: &str = "Get more with crew_look_back, where \"here\".";
+/// What a group is told of the member's other chats: that there are some. The
+/// name of another group can already say too much.
+const OTHER_CHATS: &str = "You also work in chats that the people here do not see. Look there \
+                           with crew_look_back before you say you do not know. Do not tell here \
+                           what was said there, unless the user asks for it here.";
 /// What the host says before work that the member's chat has from an earlier
 /// try.
 pub const TRY_AGAIN: &str = "You are trying this again. Go on from what you already did.";
@@ -92,10 +101,10 @@ pub fn place_block(group: &CrewGroup, crew: &CrewState) -> String {
     };
     format!(
         "<{PLACE} name=\"{}\">\nThis chat is for your work in this Troupe group. This is how the \
-         group is now, until you are told of a change.\n{brief}Members: {}\n{ADD_ONLY}\nYou may be \
-         working in another chat at the same moment. Read a file again before you change it, and \
-         keep this group's files in `groups/{}/`. Only add lines to `MEMORY.md`, do not write it \
-         anew.\nThe user does not see this block.\n</{PLACE}>",
+         group is now, until you are told of a change.\n{brief}Members: {}\n{ADD_ONLY}\n\
+         {OTHER_CHATS}\nYou may be working in another chat at the same moment. Read a file again \
+         before you change it, and keep this group's files in `groups/{}/`. Only add lines to \
+         `MEMORY.md`, do not write it anew.\nThe user does not see this block.\n</{PLACE}>",
         group_name(group),
         people(group, crew),
         group.id
@@ -113,9 +122,13 @@ pub fn group_block(group: &CrewGroup, missed: &Missed, also_asked: &[Asked]) -> 
     let recent = recent_lines(&missed.posted);
     match missed.total.saturating_sub(recent.len()) {
         0 => {}
-        1 => block.push_str("1 earlier message is left out here.\n"),
+        1 => block.push_str(&format!(
+            "1 earlier message is left out here. {READ_LEFT_OUT}\n"
+        )),
         left_out => {
-            block.push_str(&format!("{left_out} earlier messages are left out here.\n"));
+            block.push_str(&format!(
+                "{left_out} earlier messages are left out here. {READ_LEFT_OUT}\n"
+            ));
         }
     }
     let shown = &missed.posted[missed.posted.len() - recent.len()..];

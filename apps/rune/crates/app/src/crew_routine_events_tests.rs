@@ -173,6 +173,21 @@ fn the_panel_has_one_edit() {
     assert_eq!(edits("app_unavailable: Mail"), (true, false));
 }
 
+#[test]
+fn the_panel_gives_one_reason_once() {
+    let shown = |last: &str| {
+        let mut s = broken(6, true, "app_items_invalid: Mail");
+        s.crew_ui.routines.panel = Some("a".into());
+        s.crew_ui.routines.fill(RunsOf::Routine("a".into()), &json!({ "runs": [failed("r", last)] }));
+        let rt = runtime_with(s, DESKTOP);
+        assert!(present(&rt, "crew-routine-panel-word-r"), "the run stays, with when it was");
+        rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("crew-routine-panel")).filter_map(|e| e.text).collect::<Vec<_>>()
+    };
+    let same = shown("app_items_invalid: Mail");
+    assert_eq!(same.iter().filter(|t| t.contains("Couldn't read what's new in Mail")).count(), 1, "{same:?}");
+    assert!(same.iter().any(|t| t == "Failed"));
+}
+
 /// Mia's panel over one run of each kind.
 fn panel(size: (f32, f32)) -> Runtime<State> {
     let mut s = State::default();

@@ -59,6 +59,10 @@ pub enum What<'a> {
     Expired(&'a ApprovalRequest),
     Failed(&'a RoutineRun),
     Done(&'a RoutineRun),
+    /// The person stopped it.
+    Stopped(&'a RoutineRun),
+    /// It never started: the computer slept, or its teammate was busy.
+    Skipped(&'a RoutineRun),
     /// What one turn handed to others.
     Handed(&'a Handed<'a>),
     /// A request that reached its hand-off limit.
@@ -78,7 +82,7 @@ impl<'a> Row<'a> {
     pub fn id(&self) -> &'a str {
         match self.what {
             What::Waiting(r) | What::Auto(r) | What::Answered(r) | What::Expired(r) => &r.request_id,
-            What::Failed(run) | What::Done(run) => &run.run_id,
+            What::Failed(run) | What::Done(run) | What::Stopped(run) | What::Skipped(run) => &run.run_id,
             What::Handed(handed) => &handed.first().id,
             What::Capped(capped) => &capped.turn.id,
             What::NotDone(turn) => &turn.id,
@@ -136,7 +140,11 @@ pub fn feed<'a>(
         let what = match run.status {
             RunStatus::Failed => What::Failed(run),
             RunStatus::Succeeded => What::Done(run),
-            _ => return None,
+            RunStatus::Cancelled => What::Stopped(run),
+            // The person paused it, and a routine that comes often would fill the page with that.
+            RunStatus::Skipped if run.stop_reason.as_deref() == Some("paused") => return None,
+            RunStatus::Skipped => What::Skipped(run),
+            RunStatus::Running | RunStatus::Unknown => return None,
         };
         (run.at() >= since).then_some(Row { at: run.at(), what })
     });
@@ -207,6 +215,7 @@ impl<'a> Line<'a> {
 enum Same<'a> {
     Done(&'a str, &'a str),
     Failed(&'a str, &'a str, Option<&'a str>),
+    Skipped(&'a str, &'a str, Option<&'a str>),
     Auto(Option<&'a str>, &'a str, Option<&'a str>),
 }
 
@@ -215,8 +224,10 @@ fn same<'a>(what: &What<'a>) -> Option<Same<'a>> {
     match *what {
         What::Done(run) => Some(Same::Done(&run.member_id, &run.routine_id)),
         What::Failed(run) => Some(Same::Failed(&run.member_id, &run.routine_id, run.stop_reason.as_deref())),
+        What::Skipped(run) => Some(Same::Skipped(&run.member_id, &run.routine_id, run.stop_reason.as_deref())),
         What::Auto(r) => Some(Same::Auto(r.member_id.as_deref(), &r.title, r.rule_id.as_deref())),
-        What::Waiting(_) | What::Answered(_) | What::Expired(_) | What::Handed(_) | What::Capped(_) | What::NotDone(_) => None,
+        What::Waiting(_) | What::Answered(_) | What::Expired(_) | What::Stopped(_) => None,
+        What::Handed(_) | What::Capped(_) | What::NotDone(_) => None,
     }
 }
 
@@ -277,11 +288,9 @@ impl What<'_> {
                 Some(act) => format!("{name}'s request to {act} ran out"),
                 None => format!("{name}'s request ran out: {}", r.title),
             },
-            // One that never started or is still going after hours did not finish either.
-            What::Failed(run) => match quoted(&run.routine_name) {
-                Some(routine) => format!("{routine} didn't finish"),
-                None => "A routine didn't finish".to_owned(),
-            },
+            // One that is still going after hours did not finish either. The second line says why.
+            What::Failed(run) | What::Stopped(run) => format!("{} didn't finish", routine(run)),
+            What::Skipped(run) => format!("{} didn't run", routine(run)),
             What::Done(run) => format!("{name} finished {}", quoted(&run.routine_name).as_deref().unwrap_or("a routine")),
             What::Handed(handed) => handed.title(),
             What::Capped(capped) => capped.title(),
@@ -294,6 +303,11 @@ impl What<'_> {
 fn quoted(name: &str) -> Option<String> {
     let name = name.trim();
     (!name.is_empty()).then(|| format!("“{name}”"))
+}
+
+/// A run's routine, where a sentence starts with it.
+fn routine(run: &RoutineRun) -> String {
+    quoted(&run.routine_name).unwrap_or_else(|| "A routine".to_owned())
 }
 
 /// Words a request's title starts with when it says what the member would do.

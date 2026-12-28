@@ -26,6 +26,8 @@ pub use apps_scenes::{
     remove_scene as apps_remove_scene, sign_in_scene as apps_sign_in_scene, sign_out_scene as apps_sign_out_scene,
     who_free_scene as apps_who_free_scene, who_nobody_scene as apps_who_nobody_scene, who_scene as apps_who_scene,
 };
+#[cfg(test)]
+pub(crate) use apps_scenes::checks_gmail;
 mod apps_view;
 pub(crate) mod app_source;
 mod app_source_calls;
@@ -169,6 +171,11 @@ pub use intro_scenes::{
     today_hello_scene, today_ideas_scene,
 };
 mod keep_draft;
+mod knows;
+mod knows_scenes;
+pub use knows_scenes::{
+    chat_knows_scene, chat_knows_text_scene, code_chat_knows_scene, group_kept_scene, group_looked_scene,
+};
 mod local_time;
 pub(crate) mod look_dialog;
 mod member_view;
@@ -235,8 +242,8 @@ mod schedule;
 mod schedule_daily;
 mod schedule_scenes;
 pub use schedule_scenes::{
-    activity_failed_scene, activity_needs_you_scene, activity_no_match_scene, activity_scene, activity_search_scene,
-    activity_times_scene, activity_unread_scene, schedule_all_scene, schedule_empty_scene, schedule_failed_scene, schedule_scene,
+    activity_failed_scene, activity_needs_you_scene, activity_no_match_scene, activity_requests_refused_scene, activity_scene,
+    activity_search_scene, activity_times_scene, activity_unread_scene, schedule_all_scene, schedule_empty_scene, schedule_failed_scene, schedule_scene,
 };
 mod scenes;
 pub use scenes::{

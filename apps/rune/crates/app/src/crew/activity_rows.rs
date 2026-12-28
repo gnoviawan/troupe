@@ -80,7 +80,7 @@ impl Go {
                 None if r.is_pending() && !r.session_id.is_empty() => Some(Go::Chat(r.session_id.clone())),
                 None => None,
             },
-            What::Failed(run) | What::Done(run) => {
+            What::Failed(run) | What::Done(run) | What::Stopped(run) | What::Skipped(run) => {
                 let m = member(s, run)?;
                 if run.chat_id.is_some() {
                     return Some(Go::Member(m.id.clone(), Some(format!("routine-{}", run.run_id))));
@@ -325,7 +325,8 @@ fn glyph(t: &Tokens, entry: &Row) -> (&'static Icon, Color) {
         What::Auto(_) => (&i::SEND, c.muted_foreground),
         What::Answered(r) if r.allowed() => (&i::CIRCLE_CHECK, c.muted_foreground),
         What::Answered(_) => (&i::CIRCLE_MINUS, c.muted_foreground),
-        What::Expired(_) => (&i::CLOCK, c.muted_foreground),
+        What::Expired(_) | What::Skipped(_) => (&i::CLOCK, c.muted_foreground),
+        What::Stopped(_) => (&i::CIRCLE_MINUS, c.muted_foreground),
         What::Failed(_) | What::NotDone(_) => (&i::XCIRCLE, c.destructive),
         What::Done(_) => (&i::CIRCLE_CHECK, c.muted_foreground),
         What::Handed(_) | What::Capped(_) => (&i::ARROW_RIGHT_LEFT, c.muted_foreground),
@@ -341,7 +342,7 @@ fn who<'a>(s: &'a State, entry: &Row) -> Option<&'a CrewMemberView> {
     let named = |id: &str| s.crew.members.iter().find(|m| m.id == id);
     match entry.what {
         What::Waiting(r) | What::Auto(r) | What::Answered(r) | What::Expired(r) => s.crew_approval_member(r),
-        What::Failed(run) | What::Done(run) => member(s, run),
+        What::Failed(run) | What::Done(run) | What::Stopped(run) | What::Skipped(run) => member(s, run),
         What::Handed(handed) => handed.first().from_member_id.as_deref().and_then(named),
         What::Capped(capped) => named(&capped.turn.member_id),
         What::NotDone(turn) => named(&turn.member_id),
@@ -350,14 +351,12 @@ fn who<'a>(s: &'a State, entry: &Row) -> Option<&'a CrewMemberView> {
 
 fn name(s: &State, entry: &Row) -> String {
     match entry.what {
-        // Requests and runs outlive the member who had them.
-        What::Waiting(_) | What::Auto(_) | What::Answered(_) | What::Expired(_) | What::Failed(_) | What::Done(_) => {
-            who(s, entry).map_or_else(|| PAST.to_owned(), |m| m.name.clone())
-        }
         // A turn has the names of its own time, and its title says them.
         What::Handed(handed) => handed.first().from_member_name.clone().unwrap_or_default(),
         What::Capped(capped) => capped.turn.member_name.clone(),
         What::NotDone(turn) => turn.member_name.clone(),
+        // Requests and runs outlive the member who had them.
+        _ => who(s, entry).map_or_else(|| PAST.to_owned(), |m| m.name.clone()),
     }
 }
 
@@ -380,7 +379,7 @@ fn detail(s: &State, entry: &Row, name: &str) -> (String, bool) {
             (r.source().into_iter().chain(from).collect::<Vec<_>>().join(" · "), false)
         }
         What::Expired(r) => (r.source().unwrap_or_default(), false),
-        What::Failed(run) => (run.line(name, local_time::clock), false),
+        What::Failed(run) | What::Stopped(run) | What::Skipped(run) => (run.line(name, local_time::clock), false),
         What::Done(run) => (run.with_items(run.result(name, local_time::clock)), false),
         What::Handed(handed) => (handed.about(), false),
         What::Capped(_) => (String::new(), false),

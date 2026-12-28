@@ -84,6 +84,7 @@ const HOST_TOOLS: &[Row] = &[
     ("browser", Outside, UNMARKED),
     ("comu_guide", Reads, READ_ONLY),
     ("crew_hand_off", OtherAgent, ALL_CLOSED),
+    ("crew_look_back", Reads, READ_ONLY),
     ("crew_routine_propose", TroupeData, CLOSED),
     ("get_canvas_style", Reads, READ_ONLY),
     ("list_started_chats", Reads, READ_ONLY),

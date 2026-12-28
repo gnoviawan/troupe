@@ -68,6 +68,7 @@ fn troupe_tool(name: &str) -> Option<Named> {
         "start_chat" => Named("Starting chat", "Started chat", "chat", |i| text(i, "title")),
         "send_to_chat" => Named("Messaging chat", "Messaged chat", "chat", none),
         "read_chat" => Named("Reading chat", "Read chat", "chat", none),
+        "crew_look_back" => Named("Looking through earlier work", "Looked through earlier work", "chat", none),
         "list_started_chats" => Named("Listing chats", "Listed chats", "chat", none),
         "set_session_title" => Named("Naming chat", "Named chat", "chat", |i| text(i, "title")),
         "mcp_install" => Named("Installing MCP server", "Installed MCP server", "mcp", none),

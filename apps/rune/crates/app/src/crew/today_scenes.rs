@@ -121,7 +121,7 @@ pub fn today_checking_scene(s: &mut State) {
 }
 
 /// `--scene crew-today-link-back`: the busy day after a link came back. The rows are of before it, and
-/// no number is said until the computer has sent its lists again.
+/// the headline and the numbers over them stay as they were.
 pub fn today_link_back_scene(s: &mut State) {
     today_busy_scene(s);
     s.crew_link_back();
