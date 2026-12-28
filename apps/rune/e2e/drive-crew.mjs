@@ -833,6 +833,7 @@ async function run() {
     const once = { key: 'crew-group-hops-pick', contains: '1 time' }
     await clickKey('crew-group-about')
     await poll('About this group', { key: 'crew-group-about-page' }, 10_000)
+    await poll('the switch for their own chats', { key: 'crew-group-told' }, 10_000)
     const about = await snapSettled('group-about')
     await openMenu('crew-group-hops-pick', 'crew-group-hops-menu')
     await clickKey('crew-group-hops-item0')
@@ -895,6 +896,31 @@ async function run() {
     if (!line.includes('Shop team') || !line.includes('You said:'))
       throw new Error(`he does not say where and what he answered: ${line}`)
     return await snapSettled('own-chat-knows-group')
+  })
+
+  await step('read what Bo was told of it, and go from there to the group', async () => {
+    const place = { keyPrefix: 'crew-knows-', role: 'button', contains: 'Shop team, 1 new since' }
+    await poll('what Bo knows about', place, 15_000)
+    const arrow = { keyPrefix: 'crew-knows-', keySuffix: '-open' }
+    const text = { keyPrefix: 'crew-knows-', contains: '</troupe-elsewhere>' }
+    await clickElement(await poll('the arrow', arrow, 10_000))
+    await poll('every word Bo was told', text, 10_000)
+    const shot = await snapSettled('own-chat-knows-text')
+    await clickElement(await poll('the arrow again', arrow, 10_000))
+    await pollGone('the words', text, 10_000)
+    await clickElement(await poll('the way to the group', place, 10_000))
+    await poll('the conversation of Shop team', { keyPrefix: 'crew-group-turn-' }, 15_000)
+    return shot
+  })
+
+  await step('let Bo look in his own chat from the group, and see the group say so', async () => {
+    await writeInGroup('bo', '[LOOK_BACK:user] what did we say?')
+    await poll('where Bo looked', { text: 'Bo looked in their chat with you' }, 60_000)
+    const answer = await poll('what Bo found', { contains: 'Looked back: ' }, 60_000)
+    if (`${visible(answer.text)}${visible(answer.label)}`.includes('Looked back: 0 '))
+      throw new Error('Bo found nothing in his own chat')
+    await groupAtRest()
+    return await snapSettled('group-looked-elsewhere')
   })
 
   await step('show the group in detail', async () => {

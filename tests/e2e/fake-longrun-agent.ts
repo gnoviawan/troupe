@@ -145,6 +145,10 @@
  * `[ELSEWHERE]`: answers with the lines the host told a crew member of what it
  * did in its other chats (`<troupe-elsewhere>`), or `Nothing elsewhere.`, and
  * ends the turn at once. What those lines quote never counts as a marker.
+ *
+ * `[LOOK_BACK:<where>]` (only in a crew member's chat): calls the host's
+ * `crew_look_back` with `{where}` and answers `Looked back: <n> found.`, not
+ * with the words, which other members' prompts would quote.
  */
 
 import { spawn } from 'node:child_process'
@@ -998,6 +1002,37 @@ function parseSpawn(text: string): SpawnMarker | null {
   return found && { agentId: found.name, task: found.body, parentText: found.rest }
 }
 
+function outsideHostBlocks(prompt: string): string {
+  return prompt.replace(/<(troupe-[a-z-]+)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+}
+
+const LOOK_BACK_MARKER = /\[LOOK_BACK:([^\]]+)\]/
+
+/** Looks back at `where`, says how much was found, and ends the turn. */
+async function runLookBack(id: number | string, sessionId: string, where: string): Promise<void> {
+  inFlightBySession.set(sessionId, {
+    id,
+    sessionId,
+    startedAt: Date.now(),
+    chunks: 0,
+    scripted: true
+  })
+  const server = troupeMcpBySession.get(sessionId)
+  const result = server ? await callTroupeMcp(server, 'crew_look_back', { where }) : null
+  // Cancelled meanwhile: the cancel already answered the prompt.
+  if (inFlightBySession.get(sessionId)?.id !== id) return
+  const found = JSON.stringify(result).split('\\n- ').length - 1
+  notify('session/update', {
+    sessionId,
+    update: {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: `Looked back: ${found} found.` }
+    }
+  })
+  inFlightBySession.delete(sessionId)
+  respond(id, { stopReason: 'end_turn' })
+}
+
 const NEXT_HEAD = /\[(NEXT):/
 /** The markers a session keeps for its next prompt. */
 const nextMarkersBySession = new Map<string, string>()
@@ -1007,7 +1042,7 @@ const nextMarkersBySession = new Map<string, string>()
  * hidden blocks, or that the prompt before it kept for this one.
  */
 function takeHandOffs(sessionId: string, prompt: string): HandOffMarker[] {
-  const text = prompt.replace(/<(troupe-[a-z-]+)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+  const text = outsideHostBlocks(prompt)
   const kept = nextMarkersBySession.get(sessionId) ?? ''
   nextMarkersBySession.delete(sessionId)
   const next = parseBalanced(text, NEXT_HEAD)
@@ -1433,6 +1468,11 @@ function handle(msg: JsonRpcMessage): void {
       const handOffs = takeHandOffs(sessionId, promptText(p.prompt))
       if (handOffs.length > 0 && id !== undefined) {
         void runHandOffs(id, sessionId, handOffs)
+        return
+      }
+      const lookBack = LOOK_BACK_MARKER.exec(outsideHostBlocks(promptText(p.prompt)))
+      if (lookBack && id !== undefined) {
+        void runLookBack(id, sessionId, lookBack[1])
         return
       }
       if (promptText(p.prompt).includes('[ELSEWHERE]')) {
