@@ -51,6 +51,9 @@ class DraftsTest {
 
     private val picture = PendingAttachment.Image("a1", "login-error.png", "image/png", "aGVsbG8=")
 
+    /** The disk's clock moves on with every draft, as on a phone, so which one is older never depends on the file system. */
+    private var written = Fixtures.NOW
+
     /** One run of the app over the phone's files. [kill] ends it with no goodbye. */
     private inner class App(
         private val test: TestScope,
@@ -60,7 +63,7 @@ class DraftsTest {
         private val process = CoroutineScope(test.backgroundScope.coroutineContext + Job(test.backgroundScope.coroutineContext[Job]))
         val sessions = FakeSessions(ws, link)
         val computers = MutableStateFlow(setOf(Fixtures.HOST_A, Fixtures.HOST_B))
-        val keeper = DraftKeeper(FileDraftStore(temp.root, clock = { Fixtures.NOW }, io = main.dispatcher), process)
+        val keeper = DraftKeeper(FileDraftStore(temp.root, clock = { written++ }, io = main.dispatcher), process)
         val launcher = LauncherViewModel(sessions, clock = { Fixtures.NOW }, drafts = keeper)
         val chat = ChatViewModel(sessions, InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, starts = launcher.starts, drafts = keeper)
 

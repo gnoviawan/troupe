@@ -80,6 +80,9 @@ class NothingLostTest {
     private val picture = PendingAttachment.Image("a1", "login-error.png", "image/png", "aGVsbG8=")
     private val named = "do it as in ${PromptToken.Conversation("Billing webhook retries", "c3").raw} please"
 
+    /** The disk's clock moves on with every draft, as on a phone, so which one is older never depends on the file system. */
+    private var written = Fixtures.NOW
+
     /** One run of the app over the phone's files. */
     private inner class App(
         private val test: TestScope,
@@ -92,7 +95,7 @@ class NothingLostTest {
         /** There is no computer yet. */
         away: Boolean = false,
         private val questionOf: (QuestionCard) -> AgentQuestion = ChatMapping::question,
-        val disk: Disk = Disk(FileDraftStore(temp.root, clock = { Fixtures.NOW }, io = main.dispatcher)),
+        val disk: Disk = Disk(FileDraftStore(temp.root, clock = { written++ }, io = main.dispatcher)),
     ) {
         /** What the connection sent by itself. */
         val resent = journal.toList()
