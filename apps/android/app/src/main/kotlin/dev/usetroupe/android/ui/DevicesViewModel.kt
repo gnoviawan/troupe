@@ -49,7 +49,7 @@ enum class DevicesNav {
  */
 class DevicesViewModel(
     private val sessions: SessionPort,
-    hosts: HostsPort,
+    private val hosts: HostsPort,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
     /** The user's answer so far to one device. A new code starts it over, with View only. */
@@ -214,6 +214,7 @@ class DevicesViewModel(
             settle(workspace.hostId) {
                 it.copy(busy = false, openedId = it.openedId.takeUnless { id -> done && id == device.id }, error = DevicesMapping.error(result, computer))
             }
+            if (leaves && done) hosts.leave(workspace.hostId)
             if (leaves && done && sessions.workspace.value.let { it == null || it.hostId == workspace.hostId }) _nav.emit(DevicesNav.Left)
         }
     }

@@ -3,12 +3,12 @@
 appId: ${APP_ID}
 ---
 - extendedWaitUntil:
-    visible: "Search chats|More options"
+    visible: "Search chats|Chat menu"
     timeout: 30000
 - waitForAnimationToEnd
 - runFlow:
     when:
-      visible: "More options"
+      visible: "Chat menu"
     commands:
       - runFlow: hide-keyboard.yaml
       - tapOn: "Back"

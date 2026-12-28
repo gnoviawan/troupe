@@ -44,6 +44,13 @@ class FilesScreenTest {
     private fun ticked(state: ToggleableState) = SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, state)
 
     @Test
+    fun `a file at the top of the repository may have any name`() {
+        val state = FilesSamples.staged()
+        show(state.copy(changes = state.changes.copy(rows = state.changes.rows + state.changes.rows.first().copy(path = "count", name = "count", dir = ""))))
+        composeRule.onNodeWithText("count").assertIsDisplayed()
+    }
+
+    @Test
     fun `a tick box is 48 dp and says its state, and the row beside it opens the diff`() {
         val state = FilesSamples.staged()
         show(state)

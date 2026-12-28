@@ -31,9 +31,25 @@ data class SidebarLayout(val chats: Map<String, ChatPlace> = emptyMap()) {
     fun entryId(row: ChatSummary): String =
         row.chainIds.lastOrNull { it.value in chats }?.value ?: row.id.value
 
+    /** The part of the record this app reads, for changes made before the computer gave the whole one. */
+    internal fun toRecord(): JsonObject = JsonObject(
+        mapOf(
+            CHATS to JsonObject(
+                chats.mapValues { (_, place) ->
+                    JsonObject(
+                        listOfNotNull(
+                            place.pinKey?.let { PIN_KEY to JsonPrimitive(it) },
+                            place.archivedAt?.let { ARCHIVED_AT to JsonPrimitive(it) },
+                        ).toMap(),
+                    )
+                },
+            ),
+        ),
+    )
+
     companion object {
         internal fun read(record: JsonObject): SidebarLayout = SidebarLayout(
-            record["chats"].fields().mapNotNull { (id, raw) ->
+            record[CHATS].fields().mapNotNull { (id, raw) ->
                 val entry = raw.fields().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
                 id to ChatPlace(
                     pinKey = entry.text(PIN_KEY)?.takeIf(OrderKey::isValid),
@@ -59,7 +75,7 @@ internal sealed interface SidebarOp {
 
     /** [record] after this change, or [record] itself when it says so already. Fields it does not know stay. */
     fun applyTo(record: JsonObject): JsonObject {
-        val chats = record["chats"].fields()
+        val chats = record[CHATS].fields()
         val entry = chats[chatId].fields()
         val place = SidebarLayout.read(record).chats[chatId] ?: ChatPlace()
         val next = when (this) {
@@ -69,7 +85,7 @@ internal sealed interface SidebarOp {
             is Restore -> if (ARCHIVED_AT !in entry) return record else entry - ARCHIVED_AT
         }
         val placed = if (next.isEmpty()) chats - chatId else chats + (chatId to JsonObject(next))
-        return JsonObject(record + ("chats" to JsonObject(placed)))
+        return JsonObject(record + (CHATS to JsonObject(placed)))
     }
 }
 
@@ -110,6 +126,7 @@ internal object OrderKey {
     }
 }
 
+private const val CHATS = "chats"
 private const val PIN_KEY = "pinKey"
 private const val ARCHIVED_AT = "archivedAt"
 

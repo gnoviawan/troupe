@@ -19,6 +19,8 @@ import dev.usetroupe.android.core.data.composer.skillItems
 import dev.usetroupe.android.core.data.composer.toolItems
 import dev.usetroupe.android.core.data.workspace.AgentSkill
 import dev.usetroupe.android.core.model.AvailableCommand
+import dev.usetroupe.android.feature.chat.connectors.ConnectorEvent
+import dev.usetroupe.android.feature.chat.connectors.ConnectorsUiState
 
 /** The `/search/file-names` answer behind the `@` menu and the sheet's Files and chats, for one query. */
 @Immutable
@@ -49,6 +51,7 @@ enum class AssistFailure {
 /** A page of the `+` sheet, behind the row of its name. */
 enum class AddPage(val title: String) {
     Mention("Files and chats"),
+    Connectors("Connectors"),
     Skills("Skills and commands"),
     Tools("Troupe tools"),
 }
@@ -101,6 +104,8 @@ data class ComposerAssist(
     val chats: List<ChatMention> = emptyList(),
     /** Whose files and chats these are; null while unknown. */
     val computerName: String? = null,
+    /** The computer's connectors for the next chat, or for the open one; null hides their row. */
+    val connectors: ConnectorsUiState? = null,
     val local: AssistLocal = AssistLocal(),
 ) {
     /** The sheet's skills and commands for its search field. */
@@ -284,6 +289,9 @@ sealed interface AssistEvent {
     /** A row of the sheet opens its page; null goes back to the first view. */
     data class OpenPage(val page: AddPage?) : AssistEvent
 
+    /** A switch or a button of the Connectors page; the view model runs it. */
+    data class Connectors(val event: ConnectorEvent) : AssistEvent
+
     /** Back over an open menu. */
     data object DismissMenu : AssistEvent
 
@@ -329,7 +337,7 @@ private fun ComposerAssist.after(draft: ComposerDraft, event: AssistEvent): Assi
         } ?: local.dismissedAt
         AssistResult(draft, local.copy(dismissedAt = at))
     }
-    AssistEvent.PickProject, AssistEvent.RetrySkills, AssistEvent.RetrySearch -> AssistResult(draft, local)
+    AssistEvent.PickProject, AssistEvent.RetrySkills, AssistEvent.RetrySearch, is AssistEvent.Connectors -> AssistResult(draft, local)
 }
 
 /** [token] in place of the `@` word at the caret, or at the caret when there is none. */

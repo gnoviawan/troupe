@@ -13,11 +13,13 @@ import dev.usetroupe.android.feature.hosts.HostPickerEvent
 import dev.usetroupe.android.feature.hosts.OfflineHostEvent
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.ui.ChatViewModel
+import dev.usetroupe.android.ui.ConnectorsViewModel
 import dev.usetroupe.android.ui.FilesViewModel
 import dev.usetroupe.android.ui.GithubViewModel
 import dev.usetroupe.android.ui.HomeViewModel
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
+import dev.usetroupe.android.ui.NotificationsViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellViewModel
 import dev.usetroupe.android.ui.TerminalViewModel
@@ -29,10 +31,12 @@ class AppViewModels(
     val home: HomeViewModel,
     val chat: ChatViewModel,
     val launcher: LauncherViewModel,
+    val connectors: ConnectorsViewModel,
     val settings: SettingsViewModel,
     val terminal: TerminalViewModel,
     val files: FilesViewModel,
     val github: GithubViewModel,
+    val notifications: NotificationsViewModel,
 )
 
 /** What every feature's pages get: the screen models, the back stacks and the phone around the app. */

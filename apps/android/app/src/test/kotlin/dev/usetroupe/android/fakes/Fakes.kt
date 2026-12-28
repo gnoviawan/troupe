@@ -55,6 +55,7 @@ import dev.usetroupe.android.core.data.host.StoredRoute
 import dev.usetroupe.android.core.data.workspace.BugReportApi
 import dev.usetroupe.android.core.data.workspace.GitDiffStat
 import dev.usetroupe.android.core.data.workspace.WorktreeApi
+import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ChatAsk
 import dev.usetroupe.android.core.model.ChatDetail
@@ -68,16 +69,16 @@ import dev.usetroupe.android.core.model.PlanEntry
 import dev.usetroupe.android.core.model.PlanEntryPriority
 import dev.usetroupe.android.core.model.PlanEntryStatus
 import dev.usetroupe.android.core.model.ProjectId
+import dev.usetroupe.android.core.model.ToolCallContent
+import dev.usetroupe.android.core.model.ToolCallLocation
+import dev.usetroupe.android.core.model.ToolCallStatus
+import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.core.model.SessionConfigOption
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.SessionMode
 import dev.usetroupe.android.core.model.SessionModeState
 import dev.usetroupe.android.core.model.SessionModel
 import dev.usetroupe.android.core.model.SessionModelState
-import dev.usetroupe.android.core.model.ToolCallContent
-import dev.usetroupe.android.core.model.ToolCallLocation
-import dev.usetroupe.android.core.model.ToolCallStatus
-import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.net.connect.ConnectRouteKind
 import dev.usetroupe.android.core.net.ws.RequestFailure
@@ -391,10 +392,14 @@ class FakeHostsPort(
     val paired = mutableListOf<AddHostInput.PairingLink>()
     var openResult: OpenHostResult = OpenHostResult.Started
 
+    /** Runs while a computer is opened, as the grant request does. */
+    var opening: suspend (hostId: String) -> Unit = {}
+
     override suspend fun refreshFleet() = Unit
 
     override suspend fun open(hostId: String): OpenHostResult {
         opened += hostId
+        opening(hostId)
         return openResult
     }
 
@@ -420,6 +425,13 @@ class FakeHostsPort(
     override suspend fun remove(hostId: String): Boolean {
         hosts.value = hosts.value?.filterNot { it.hostId == hostId }
         return true
+    }
+
+    /** Computers this phone was removed on. */
+    val left = mutableListOf<String>()
+
+    override suspend fun leave(hostId: String) {
+        left += hostId
     }
 
     override suspend fun signOut() {
@@ -507,6 +519,7 @@ class FakeWorkspace(
     override val chatsLoaded = MutableStateFlow(true)
     override val agentEntries = MutableStateFlow(entries)
     override val cards = MutableStateFlow(false)
+    override var composerConnectors: FakeConnectors? = null
     override var devices: DevicesApi? = null
     override val cardsKnown = MutableStateFlow(true)
 
@@ -522,11 +535,14 @@ class FakeWorkspace(
     override fun changesIn(folder: String): StateFlow<GitDiffStat?> = changes.getOrPut(folder) { MutableStateFlow(null) }
 
     override val noLayoutYet = MutableStateFlow(false)
+    override val movingChats = MutableStateFlow<Map<SessionId, AccountId>>(emptyMap())
+    override val restartingChats = MutableStateFlow<Set<SessionId>>(emptySet())
 
     /** `setPinned` and `setArchived` calls, and what the computer says to them. */
     val pins = mutableListOf<Pair<String, Boolean>>()
     val archives = mutableListOf<Pair<String, Boolean>>()
     var placeResult: PlaceResult = PlaceResult.Saved
+    var archiveGate: CompletableDeferred<Unit>? = null
 
     override suspend fun setPinned(chatId: SessionId, pinned: Boolean): PlaceResult {
         pins += chatId.value to pinned
@@ -536,6 +552,7 @@ class FakeWorkspace(
 
     override suspend fun setArchived(chatId: SessionId, archived: Boolean): PlaceResult {
         archives += chatId.value to archived
+        archiveGate?.await()
         if (placeResult == PlaceResult.Saved) place(chatId) { it.copy(archivedAt = if (archived) Fixtures.NOW else null) }
         return placeResult
     }
@@ -911,9 +928,11 @@ class FakeWorkspace(
         return deleteResult
     }
 
+    var closeResult: CloseResult = CloseResult.Closed
+
     override suspend fun closeChat(chatId: SessionId): CloseResult {
         closes += chatId.value
-        return CloseResult.Closed
+        return closeResult
     }
 
     override suspend fun setDefaultProject(projectId: ProjectId): SetDefaultResult {

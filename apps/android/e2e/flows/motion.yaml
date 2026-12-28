@@ -81,7 +81,7 @@ appId: ${APP_ID}
       MATCH: Q5 send
 - tapOn: "(?s).*Seeded chat from the fixture, .*"
 - extendedWaitUntil:
-    visible: "More options"
+    visible: "Chat menu"
     timeout: 30000
 - waitForAnimationToEnd
 - startRecording: Q5-swipe
@@ -90,13 +90,13 @@ appId: ${APP_ID}
     env:
       PATH_AND_QUERY: /swipe?edge=left&to=50&end=cancel&shot=motion/swipe-left-half
 - waitForAnimationToEnd
-- assertVisible: "More options"
+- assertVisible: "Chat menu"
 - runScript:
     file: scripts/control.js
     env:
       PATH_AND_QUERY: /swipe?edge=right&to=50&end=cancel&shot=motion/swipe-right-half
 - waitForAnimationToEnd
-- assertVisible: "More options"
+- assertVisible: "Chat menu"
 # The way out after the release, slowly. The recorder drops its last frames, so a tab follows.
 - runScript:
     file: scripts/control.js

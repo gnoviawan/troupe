@@ -3,8 +3,10 @@ package dev.usetroupe.android.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.core.data.domain.ChatSummary
+import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.DeleteResult
+import dev.usetroupe.android.core.data.domain.PlaceResult
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.RenameProjectResult
 import dev.usetroupe.android.core.data.domain.RenameResult
@@ -14,6 +16,7 @@ import dev.usetroupe.android.core.model.ChatTurnEnd
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
+import dev.usetroupe.android.feature.projects.shell.ChatHold
 import dev.usetroupe.android.feature.projects.shell.DiffStat
 import dev.usetroupe.android.feature.projects.shell.HomeView
 import dev.usetroupe.android.feature.projects.shell.HostLink
@@ -91,6 +94,8 @@ private data class WorkspaceData(
     val entries: List<ComposerAgentEntry>,
     val loaded: Boolean,
     val failures: Map<SessionId, ChatTurnEnd?>,
+    val hasLayout: Boolean = false,
+    val holds: Map<SessionId, ChatHold> = emptyMap(),
 )
 
 /**
@@ -149,6 +154,8 @@ class ShellViewModel(
         } else {
             combine(workspace.projects, workspace.chats, workspace.agentEntries, workspace.chatsLoaded, failures.turns) { p, c, e, l, f ->
                 WorkspaceData(p, c, e, l, f)
+            }.combine(combine(workspace.noLayoutYet, workspace.movingChats, workspace.restartingChats, ::Triple)) { all, (noLayout, moving, restarting) ->
+                all.copy(hasLayout = !noLayout, holds = ShellMapping.holds(moving.keys, restarting))
             }
         }
     }
@@ -200,14 +207,16 @@ class ShellViewModel(
             val filter = ui.filter.takeIf { f ->
                 f !is ChatFilter.Project || projectEntries.any { it.id == f.id && !it.archived }
             } ?: ChatFilter.All
-            val homeChats = ShellMapping.homeChats(chats, projects, entries, chatId, ShellMapping.canWrite(link), data?.failures.orEmpty())
+            val homeChats = ShellMapping.homeChats(chats, projects, entries, chatId, ShellMapping.canWrite(link), data?.failures.orEmpty(), data?.holds.orEmpty())
             ui.copy(
                 title = ShellMapping.title(current),
                 place = ShellMapping.place(projects, current),
                 agentName = agent?.name,
                 agentLogo = agent?.let(ChatMapping::logo),
                 attentionCount = ShellMapping.attention(homeChats),
+                nextWaiting = ShellMapping.nextWaiting(homeChats),
                 canNewChat = data != null,
+                homeViews = HomeView.entries,
                 chatOnScreen = chatId,
                 project = projectEntries.firstOrNull { it.isCurrent },
                 branch = branch,
@@ -218,9 +227,14 @@ class ShellViewModel(
                 chats = homeChats,
                 loaded = data?.loaded == true,
                 canWrite = ShellMapping.canWrite(link),
+                canPlace = ShellMapping.canWrite(link) && data?.hasLayout == true,
                 filter = filter,
                 composerTarget = ShellMapping.composerTarget(filter, projects),
-            )
+            ).let { shown ->
+                // A menu goes with its chat, when another device deletes it.
+                val menu = shown.sheet as? ShellSheet.ChatMenu
+                if (menu != null && shown.chat(menu.chatId) == null) shown.copy(sheet = null) else shown
+            }
         }
 
     val state: StateFlow<ShellUiState> = combine(base, ticks) { ui, _ ->
@@ -237,11 +251,14 @@ class ShellViewModel(
      */
     val search: StateFlow<SearchUi> = found.asStateFlow()
 
-    /** The uncommitted lines of each project that has some, by its id. The computer reads them while this is collected. */
+    /** The uncommitted lines of each project that has chats and some lines, by its id. The computer reads them while this is collected. */
     val projectChanges: StateFlow<Map<String, DiffStat>> = sessions.workspace.flatMapLatest { ws ->
         if (ws == null) return@flatMapLatest flowOf(emptyMap<String, DiffStat>())
-        ws.projects
-            .map { all -> all.projects.filterNot { it.archived }.mapNotNull { p -> p.path?.let { p.id.value to it } } }
+        combine(ws.projects, ws.chats) { all, chats ->
+            // By project has a head only for these.
+            val listed = chats.mapNotNullTo(HashSet()) { chat -> chat.projectId.takeUnless { chat.archived || chat.quick || chat.legacy } }
+            all.projects.filter { !it.archived && it.id in listed }.mapNotNull { p -> p.path?.let { p.id.value to it } }
+        }
             .distinctUntilChanged()
             .flatMapLatest { folders ->
                 if (folders.isEmpty()) return@flatMapLatest flowOf(emptyMap<String, DiffStat>())
@@ -309,18 +326,18 @@ class ShellViewModel(
                 toast = next.toast,
             )
         }
-        val actions = before.sheet as? ShellSheet.ChatActions
+        val menu = before.sheet as? ShellSheet.ChatMenu
+        // The chat a row of the menu is about.
+        val target = menu?.chatId ?: onScreen.value
         when (event) {
-            ShellEvent.CommitRenameChat -> if (actions != null && actions.renameDraft.isNotBlank()) {
-                // Enter stores a real title and closes the sheet; a blank one only ends the edit.
-                presentation.value = presentation.value.copy(sheet = null)
-                rename(actions, actions.renameDraft)
-            }
+            is ShellEvent.OpenChatMenu -> showAgentToStop()
             // The sheet closing ends the edit as a blur does, and a blur commits.
-            ShellEvent.CloseSheet -> if (actions != null && actions.renaming && actions.renameDraft.isNotBlank()) {
-                rename(actions, actions.renameDraft)
-            }
-            ShellEvent.ConfirmDeleteChat -> before.confirm?.chatId?.let(::delete)
+            ShellEvent.CommitRenameChat, ShellEvent.CloseSheet -> menu?.renameDraft?.takeIf { it.isNotBlank() }?.let { rename(menu, it) }
+            is ShellEvent.SetPinned -> pin(event.chatId, event.pinned)
+            is ShellEvent.SetArchived -> archive(event.chatId, event.archived, before)
+            is ShellEvent.UndoArchive -> if (sessions.workspace.value?.hostId == event.hostId) archive(event.chatId, false, before)
+            is ShellEvent.MarkChatRead -> sessions.workspace.value?.let { ws -> viewModelScope.launch { ws.markRead(SessionId(event.chatId)) } }
+            ShellEvent.ConfirmDeleteChat -> before.confirm?.chatId?.let { delete(it, before) }
             is ShellEvent.SetProjectDefault -> setDefault(event.projectId, before)
             is ShellEvent.SelectChat -> _nav.tryEmit(ShellNav.OpenChat(event.chatId))
             ShellEvent.OpenManageComputers -> _nav.tryEmit(ShellNav.OpenComputers)
@@ -329,20 +346,12 @@ class ShellViewModel(
             is ShellEvent.SetHomeView -> viewModelScope.launch { lastPlace.saveHomeView(event.view.name) }
             ShellEvent.CommitRenameProject -> (before.sheet as? ShellSheet.Scope)?.let { renameProject(it, before) }
             is ShellEvent.StartFromStarter -> _nav.tryEmit(ShellNav.NewChat(before.composerTarget.projectId, event.text))
-            ShellEvent.CopyChatReference -> {
-                val chatId = actions?.chatId ?: onScreen.value
-                if (chatId != null) _nav.tryEmit(ShellNav.Copy(chatId))
-            }
-            ShellEvent.CloseChat -> {
-                (actions?.chatId ?: onScreen.value)?.let { chatId ->
-                    close(chatId)
-                    forgetLastChat(chatId)
-                }
-                _nav.tryEmit(ShellNav.CloseChat)
-            }
-            ShellEvent.ReloadChat -> _nav.tryEmit(ShellNav.ReloadChat)
-            ShellEvent.OpenTerminalHere -> inProjectOfChat { ShellNav.OpenTerminal(it.cwd) }
-            ShellEvent.OpenFiles -> inProjectOfChat { ShellNav.OpenFiles }
+            is ShellEvent.NewTask -> _nav.tryEmit(ShellNav.NewChat(event.projectId))
+            ShellEvent.CopyChatReference -> if (target != null) _nav.tryEmit(ShellNav.Copy(target))
+            ShellEvent.CloseChat -> if (target != null) close(target, before)
+            ShellEvent.ReloadChat -> if (target != null) reload(target, before)
+            ShellEvent.OpenTerminalHere -> inProjectOfChat(target) { ShellNav.OpenTerminal(it.cwd) }
+            ShellEvent.OpenFiles -> inProjectOfChat(target) { ShellNav.OpenFiles }
             ShellEvent.AddHost -> _nav.tryEmit(ShellNav.AddHost)
             ShellEvent.OpenSettings -> _nav.tryEmit(ShellNav.OpenSettings)
             ShellEvent.OpenSearch -> {
@@ -368,15 +377,15 @@ class ShellViewModel(
     }
 
     /** The Work sheet's Open in Git: the changes of the project of the chat on screen. */
-    fun openGit() = inProjectOfChat { ShellNav.OpenChanges }
+    fun openGit() = inProjectOfChat(onScreen.value) { ShellNav.OpenChanges }
 
     /**
-     * Goes to a tab that shows one project, once the app is in the one of the chat on screen. A chat
+     * Goes to a tab that shows one project, once the app is in the one of [chatId]. A chat
      * without a project, or of an archived one, has no such page ([ShellMapping.projectOf]).
      */
-    private fun inProjectOfChat(nav: (ChatSummary) -> ShellNav) {
+    private fun inProjectOfChat(chatId: String?, nav: (ChatSummary) -> ShellNav) {
         val workspace = sessions.workspace.value ?: return
-        val chat = ShellMapping.chatOf(onScreen.value, workspace.chats.value) ?: return
+        val chat = ShellMapping.chatOf(chatId, workspace.chats.value) ?: return
         val project = ShellMapping.projectOf(chat, workspace.projects.value) ?: return
         val there = placeOf(workspace, project.id)
         if (place.value != there) onEvent(ShellEvent.UseProject(project.id.value))
@@ -406,7 +415,7 @@ class ShellViewModel(
      * `renameChat`: the title shows at once; a refusal puts the old one back with a toast. The
      * title the sheet opened with does nothing.
      */
-    private fun rename(sheet: ShellSheet.ChatActions, title: String) {
+    private fun rename(sheet: ShellSheet.ChatMenu, title: String) {
         val workspace = sessions.workspace.value ?: return
         if (title.trim() == sheet.title) return
         if (currentLink() !is LinkState.Connected) {
@@ -424,38 +433,120 @@ class ShellViewModel(
      * session in it, newest first, or the earlier ones would come back as rows
      * (`conversationDeleteIds`).
      */
-    private fun delete(chatId: String) {
+    private fun delete(chatId: String, before: ShellUiState) {
         val workspace = sessions.workspace.value ?: return
+        if (held(chatId, before)) return
         if (currentLink() !is LinkState.Connected) {
             toast(DELETE_FAILED, error = true)
             return
         }
         val chain = workspace.chats.value.firstOrNull { it.id.value == chatId }?.chainIds.orEmpty()
         val ids = chain.ifEmpty { listOf(SessionId(chatId)) }.asReversed()
-        if (ids.any { it.value == onScreen.value }) _nav.tryEmit(ShellNav.CloseChat)
-        ids.forEach { forgetLastChat(it.value) }
+        leave(chatId, before)
         viewModelScope.launch {
-            if (ids.any { workspace.deleteChat(it) is DeleteResult.Failed }) toast(DELETE_FAILED, error = true, about = workspace)
+            val failed = ids.any { workspace.deleteChat(it) is DeleteResult.Failed }
+            toast(if (failed) DELETE_FAILED else "Chat deleted", error = failed, about = workspace)
         }
     }
 
-    /** A closed or deleted chat is not the one a relaunch puts back on screen. */
-    private fun forgetLastChat(chatId: String) {
+    /** Says why [chatId] cannot be closed or deleted now. The menu shows it too, but a chat can start to move while it is open. */
+    private fun held(chatId: String, before: ShellUiState): Boolean {
+        val hold = before.chat(chatId)?.hold ?: return false
+        toast(hold.words, error = true)
+        return true
+    }
+
+    /** A chat that goes takes only its own page with it, and a relaunch does not put it back on the screen. */
+    private fun leave(chatId: String, before: ShellUiState) {
+        if (onScreen.value == chatId || before.chat(chatId)?.open == true) _nav.tryEmit(ShellNav.CloseChat)
+        val ids = sessions.workspace.value?.let { ws -> ShellMapping.chatOf(chatId, ws.chats.value)?.chainIds?.map { it.value } }.orEmpty() + chatId
         viewModelScope.launch {
             val place = lastPlace.load()
-            if (place.chatId == chatId) lastPlace.save(place.copy(chatId = null))
+            if (place.chatId in ids) lastPlace.save(place.copy(chatId = null))
         }
+    }
+
+    /** Close is offered only for a chat with an agent to stop, and only the computer's agent list knows that of an idle one. */
+    private fun showAgentToStop() {
+        val menu = presentation.value.sheet as? ShellSheet.ChatMenu ?: return
+        val live = menu.live || sessions.workspace.value?.agentFor(SessionId(menu.chatId)) != null
+        presentation.update { it.copy(sheet = menu.copy(live = live)) }
+    }
+
+    private fun pin(chatId: String, pinned: Boolean) {
+        val workspace = sessions.workspace.value ?: return
+        val failed = if (pinned) "Could not pin the chat. Try again." else "Could not unpin the chat. Try again."
+        if (currentLink() !is LinkState.Connected) {
+            toast(failed, error = true)
+            return
+        }
+        viewModelScope.launch { sayUnplaced(workspace.setPinned(SessionId(chatId), pinned), failed, workspace) }
     }
 
     /**
-     * Close chat: the chat leaves the screen whatever happens, and its agent is asked to end the
-     * session. A refusal is only logged, in the domain (`closeSession` in `slices/session.ts`).
+     * The row goes at once, with Undo, and comes back when the computer refuses. On a computer that has
+     * no layout the answer is waited for: most likely nothing goes.
      */
-    private fun close(chatId: String) {
+    private fun archive(chatId: String, archived: Boolean, before: ShellUiState) {
         val workspace = sessions.workspace.value ?: return
-        if ((currentLink() as? LinkState.Connected)?.write != true) return
+        val failed = if (archived) "Could not archive the chat. Try again." else "Could not bring the chat back. Try again."
+        if (currentLink() !is LinkState.Connected) {
+            toast(failed, error = true)
+            return
+        }
+        fun gone() {
+            if (!archived) return
+            leave(chatId, before)
+            toast("Archived", error = false, about = workspace, undo = ShellEvent.UndoArchive(chatId, workspace.hostId))
+        }
+        val unsure = workspace.noLayoutYet.value
+        if (!unsure) gone()
         viewModelScope.launch {
-            workspace.closeChat(SessionId(chatId))
+            val result = workspace.setArchived(SessionId(chatId), archived)
+            if (result == PlaceResult.Saved) {
+                if (unsure) gone()
+            } else {
+                sayUnplaced(result, failed, workspace)
+            }
+        }
+    }
+
+    private fun sayUnplaced(result: PlaceResult, failed: String, workspace: HostWorkspace) {
+        val words = when (result) {
+            PlaceResult.Saved -> return
+            PlaceResult.NoLayoutYet -> NO_LAYOUT
+            PlaceResult.NotAllowed -> "This phone can only look at this computer."
+            is PlaceResult.Failed -> failed
+        }
+        toast(words, error = true, about = workspace)
+    }
+
+    /** Loads the chat again. From its row on Home it opens too: a chat nobody sees has nothing to load again. */
+    private fun reload(chatId: String, before: ShellUiState) {
+        if (onScreen.value != chatId && before.chat(chatId)?.open != true) _nav.tryEmit(ShellNav.OpenChat(chatId))
+        _nav.tryEmit(ShellNav.ReloadChat)
+    }
+
+    /**
+     * Close chat: the chat leaves the screen, and its agent is asked to end the session. An agent that
+     * cannot end one still lets go of the chat (`closeSession` in `slices/session.ts`), so only a
+     * computer that does not answer is a failure.
+     */
+    private fun close(chatId: String, before: ShellUiState) {
+        // Nothing the computer knows of could be stopped, and a chat that is starting would go on.
+        if (before.chat(chatId) == null) return
+        val workspace = sessions.workspace.value ?: return
+        val link = currentLink() as? LinkState.Connected
+        if (link?.write == false || held(chatId, before)) return
+        if (link == null) {
+            toast(CLOSE_FAILED, error = true)
+            return
+        }
+        leave(chatId, before)
+        viewModelScope.launch {
+            val result = workspace.closeChat(SessionId(chatId))
+            val lost = result is CloseResult.Failed && result.code == null
+            toast(if (lost) CLOSE_FAILED else "Chat closed", error = lost, about = workspace)
         }
     }
 
@@ -485,9 +576,9 @@ class ShellViewModel(
     private fun currentLink(): LinkState? = sessions.activeHostId.value?.let { sessions.links.value[it] }
 
     /** An answer [about] a computer that is no longer the shown one is not said. */
-    private fun toast(message: String, error: Boolean, about: HostWorkspace? = sessions.workspace.value) {
+    private fun toast(message: String, error: Boolean, about: HostWorkspace? = sessions.workspace.value, undo: ShellEvent.UndoArchive? = null) {
         if (about !== sessions.workspace.value) return
-        presentation.value = presentation.value.copy(toast = ShellToast(++toastSeq, message, error))
+        presentation.value = presentation.value.copy(toast = ShellToast(++toastSeq, message, error, undo))
     }
 
     companion object {
@@ -498,6 +589,11 @@ class ShellViewModel(
 
         /** `components/chat/delete-conversation.ts`. */
         const val DELETE_FAILED: String = "Could not delete that chat. Try again."
+
+        const val CLOSE_FAILED: String = "Could not close that chat. Try again."
+
+        /** Only a desktop makes a computer's first layout, so this phone cannot. */
+        const val NO_LAYOUT: String = "Open Troupe on the computer once. Then Pin and Archive work here."
 
         /** `ProjectSwitcherDrawer.tsx`, followed by the reason. */
         const val DEFAULT_FAILED: String = "Could not set the default project"

@@ -9,9 +9,11 @@ import dev.usetroupe.android.core.data.domain.okOrNull
 import dev.usetroupe.android.core.data.randomUuid
 import dev.usetroupe.android.core.data.simpleNameOf
 import dev.usetroupe.android.core.model.AgentCapabilities
+import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.CONNECTORS_STORE_KEY
 import dev.usetroupe.android.core.model.Connector
 import dev.usetroupe.android.core.model.ConnectorLaunch
+import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.StoreReadPayload
 import dev.usetroupe.android.core.model.StoreReadReply
 import dev.usetroupe.android.core.model.StoreWritePayload
@@ -20,6 +22,7 @@ import dev.usetroupe.android.core.model.WsErrorCode
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.model.WsWatchName
 import dev.usetroupe.android.core.net.ws.WsResult
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +32,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonNull
 
 /** What this phone knows of the computer's connectors. */
@@ -97,6 +101,9 @@ class ConnectorsRepository(
      * got lost the entry may be there, so the same add made again goes by the same id.
      */
     private var unanswered: Pair<Any, String>? = null
+
+    /** What this phone gave each chat, and the agent it was given to. */
+    private val given = mutableMapOf<SessionId, Pair<AgentId, List<String>>>()
 
     val state: StateFlow<ConnectorsState> = _state.asStateFlow()
 
@@ -169,13 +176,22 @@ class ConnectorsRepository(
 
     /**
      * What a chat on an agent with [capabilities] starts with now, from a fresh read. It never
-     * fails: without an answer it is the list the watch told, and when there is none either the chat
-     * starts without connectors and [LaunchConnectors.listUnread] says so.
+     * fails: without an answer it is the list as it shows, and when there is none either the chat
+     * starts without connectors and [LaunchConnectors.listUnread] says so. A list that is known does
+     * not hold a start for longer than [KNOWN_LIST_WAIT].
      */
     suspend fun forLaunch(capabilities: AgentCapabilities?): LaunchConnectors {
-        refresh()
-        return host?.let { selectConnectors(it.connectors, capabilities) } ?: LaunchConnectors.Unread
+        if (host == null) refresh() else withTimeoutOrNull(KNOWN_LIST_WAIT) { refresh() }
+        return shown()?.let { selectConnectors(it.connectors, capabilities) } ?: LaunchConnectors.Unread
     }
+
+    /** [chat] started or opened again on [agent] with [launch]. */
+    internal fun gave(chat: SessionId, agent: AgentId, launch: LaunchConnectors) {
+        given[chat] = agent to launch.ids
+    }
+
+    /** The ids [chat] runs with on [agent], when it was this phone that put it there. */
+    internal fun givenTo(chat: SessionId, agent: AgentId): List<String>? = given[chat]?.takeIf { it.first == agent }?.second
 
     private suspend fun save(id: String, change: ConnectorChange): ConnectorSave = when (val written = write(change)) {
         is Write.Landed -> {
@@ -252,12 +268,15 @@ class ConnectorsRepository(
     }
 
     private fun publish() {
-        val list = host ?: return
-        val shown = pending?.invoke(list.data)?.let(list::with) ?: list
-        _state.value = ConnectorsState.Ready(shown.connectors)
+        _state.value = ConnectorsState.Ready((shown() ?: return).connectors)
     }
 
+    /** The list with the change that is on its way: a connector somebody just turned off is off. */
+    private fun shown(): StoredConnectors? = host?.let { list -> pending?.invoke(list.data)?.let(list::with) ?: list }
+
     private companion object {
+        val KNOWN_LIST_WAIT = 5.seconds
+
         /** Each round needs another device to have written within one round trip. */
         const val ATTEMPTS = 5
         const val UNREADABLE = "This app cannot read the connector list of this computer."

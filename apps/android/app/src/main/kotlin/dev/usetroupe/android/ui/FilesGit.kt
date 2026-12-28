@@ -21,6 +21,8 @@ import kotlinx.coroutines.launch
 
 internal data class ChangesDoc(
     val loaded: Boolean = false,
+    /** The last read got no answer: what shows is from an earlier one. */
+    val stale: Boolean = false,
     val error: String? = null,
     /** The ticks by path from the person's first tap on; before it they follow what is staged ([CommitTicks]). */
     val chosen: Map<String, ChosenTick> = emptyMap(),
@@ -98,9 +100,10 @@ internal class FilesGit(
         if (!keep && before.checkout == checkout && before.changes.loaded && read.git.context?.branch != before.git.context?.branch) events.branchChanged()
         model.update { m ->
             if (m.checkout != checkout) return@update m
-            if (keep) return@update edit(m)
+            if (keep) return@update edit(m.copy(changes = m.changes.copy(stale = true)))
             val changes = m.changes.copy(
                 loaded = read.failure == null,
+                stale = false,
                 error = read.failure?.let { FilesMapping.unread(it, computer()) },
                 hasRemote = read.hasRemote,
                 trouble = m.changes.trouble.takeIf { read.git.context == m.git.context },
@@ -160,7 +163,7 @@ internal class FilesGit(
             val result = if (m.git.stat?.root.isNullOrEmpty()) {
                 CommitResult.NoRoot
             } else {
-                TickedCommit(api, checkout.root, m.git.context?.branch) { it.removePrefix(prefix) }.run(m.git.changes, ticks, title, description)
+                TickedCommit(api, checkout.root, prefix, m.git.context?.branch).run(m.git.changes, ticks, title, description)
             }
             val trouble = FilesMapping.commitTrouble(result, computer())
             val read = read(checkout, api)

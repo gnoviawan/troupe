@@ -37,14 +37,16 @@ internal sealed interface CommandOutcome {
 /**
  * Requests that carry a `command_id`, kept until a terminal answer and re-sent with the same
  * id after a reconnect (protocol.md §4.4; host `ws/commands.rs:129-150`). A resend never runs
- * twice on the host: it answers the original outcome or a `{receipt}`, which counts as success.
+ * twice on the host: it answers the original outcome or `{"receipt":"accepted"}`, which counts as success.
  *
+ * - `{"receipt":"in_progress"}`: the first send still runs. Asked again with the same id until it is
+ *   done, however long that takes; only `send_prompt` ends with it, as its turn ends in the stream.
  * - `closed` (socket dropped): re-sent on the next authenticated socket, unbounded.
  * - `timeout`, `agent_crashed`, `unauthorized`, `command_in_progress`: uncertain; re-sent on
  *   the same socket at 1/2/4 s, then the last answer is final (`command-engine.ts:77-80`,
  *   `acp-transport/types.ts:163-187`).
  * - `outcome_unknown` and every other answer are final; auto-resend stops (`command-engine.ts:368-370`).
- * - An entry older than the retention (10 min) fails `Expired` (`command-journal.ts:31-35`).
+ * - An entry older than its retention (10 min) fails `Expired` (`command-journal.ts:31-35`).
  */
 internal class CommandJournal(private val host: LinkHost, private val scope: CoroutineScope) {
     class Entry(
@@ -70,9 +72,11 @@ internal class CommandJournal(private val host: LinkHost, private val scope: Cor
         entries[commandId]?.let { return it }
         val entry = Entry(commandId, request.type, request.payload, host.nowMs())
         entries[commandId] = entry
-        scope.launch {
-            delay(host.timing.journalRetentionMs)
-            finish(entry, CommandOutcome.Failed(RequestFailure.Expired))
+        host.timing.retentionMs(entry.type)?.let { retention ->
+            scope.launch {
+                delay(retention)
+                finish(entry, CommandOutcome.Failed(RequestFailure.Expired))
+            }
         }
         host.authedLink()?.let { dispatch(it, entry) }
         return entry
@@ -106,6 +110,7 @@ internal class CommandJournal(private val host: LinkHost, private val scope: Cor
             when (outcome) {
                 is ReplyOutcome.Reply -> {
                     val reply = outcome.reply
+                    if (entry.type != WsRequestType.SendPrompt && reply.stillRuns) return@launch resend(link, entry, host.timing.receiptRetryMs)
                     val uncertain = reply is WsReply.Err && reply.error.code.value in UNCERTAIN
                     if (uncertain && retryLater(link, entry)) return@launch
                     finish(entry, CommandOutcome.Reply(reply))
@@ -121,13 +126,19 @@ internal class CommandJournal(private val host: LinkHost, private val scope: Cor
     private suspend fun retryLater(link: Link, entry: Entry): Boolean {
         val ladder = host.timing.commandRetryMs
         if (entry.retries >= ladder.size) return false
-        val wait = ladder[entry.retries++]
-        entry.inFlightOn = link.id
-        delay(wait)
-        entry.inFlightOn = null
-        if (!link.closed) dispatch(link, entry)
+        resend(link, entry, ladder[entry.retries++])
         return true
     }
+
+    private suspend fun resend(link: Link, entry: Entry, waitMs: Long) {
+        entry.inFlightOn = link.id
+        delay(waitMs)
+        entry.inFlightOn = null
+        if (!link.closed) dispatch(link, entry)
+    }
+
+    private val WsReply.stillRuns: Boolean
+        get() = this is WsReply.Ok && ((payload as? JsonObject)?.get("receipt") as? JsonPrimitive)?.content == "in_progress"
 
     private fun finish(entry: Entry, outcome: CommandOutcome) {
         if (entries[entry.commandId] === entry) entries.remove(entry.commandId)

@@ -83,6 +83,12 @@ object HomeSamples {
         "deps" to ChatDetail(last = ChatLastMessage("- 14 packages are up to date")),
     )
 
+    /** By project, with what changed in three of them. One project has more chats than show. */
+    val byProject = input(chats + links).copy(
+        view = HomeView.ByProject,
+        changes = mapOf("troupe-web" to DiffStat(214, 38), "api-server" to DiffStat(42, 7), "docs-site" to DiffStat(12, 3)),
+    )
+
     /** The long script asks first. */
     val withScript = chats.filter { it.id != "cache" } + links
 

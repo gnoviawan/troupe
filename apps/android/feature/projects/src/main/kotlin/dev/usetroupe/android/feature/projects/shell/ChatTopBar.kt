@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.projects.shell
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -16,9 +18,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -33,6 +37,7 @@ import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.TroupeTouch
 import dev.usetroupe.android.core.design.TroupeTypography
 import dev.usetroupe.android.core.design.fadeEnd
 
@@ -61,8 +66,9 @@ fun chatPlace(project: String, branch: String?): String =
     listOfNotNull(project, branch?.takeIf { it.isNotBlank() }).joinToString(" \u00B7 ")
 
 /**
- * The chat's app bar (`.ab`): back, the title over its second line, and the ⋮ that opens the
- * chat's actions. The second line is the agent's logo, then `project · branch`, then [status].
+ * The chat's app bar: back, how many other chats wait for the user, the title over its second line,
+ * and the dots that open the chat's menu. A tap on the count goes to the next of them. The second
+ * line is the agent's logo, then `project · branch`, then [status].
  * The caller applies the status bar inset.
  */
 @Composable
@@ -82,16 +88,14 @@ fun ChatTopBar(
         status = status,
         onBack = onBack,
         modifier = modifier,
-    ) {
-        // The vertical ellipsis: the horizontal glyph turned a quarter (the round button is symmetric).
-        TroupeIconButton(
-            icon = TroupeIcons.MoreHorizontal,
-            contentDescription = "More options",
-            onClick = { onEvent(ShellEvent.OpenChatMenu) },
-            iconSize = 20.dp,
-            modifier = Modifier.rotate(90f),
-        )
-    }
+        waiting = state.attentionCount,
+        onWaiting = { state.nextWaiting?.let { onEvent(ShellEvent.SelectChat(it)) } },
+        trailing = if (state.listedOnScreen == null) {
+            null
+        } else {
+            { TroupeIconButton(TroupeIcons.MoreHorizontal, "Chat menu", onClick = { onEvent(ShellEvent.OpenChatMenu()) }, iconSize = 22.dp) }
+        },
+    )
 }
 
 /**
@@ -108,19 +112,21 @@ fun ChatHeaderBar(
     status: ChatHeaderStatus?,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    waiting: Int = 0,
+    onWaiting: () -> Unit = {},
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = TroupeTheme.colors
     Row(
         modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .heightIn(min = 60.dp)
+            .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TroupeIconButton(icon = TroupeIcons.ArrowLeft, contentDescription = "Back", onClick = onBack, iconSize = 20.dp)
-        Column(Modifier.weight(1f).padding(start = 4.dp, end = if (trailing == null) 12.dp else 4.dp)) {
+        TroupeIconButton(icon = TroupeIcons.ArrowLeft, contentDescription = "Back", onClick = onBack, iconSize = 22.dp)
+        if (waiting > 0) Waiting(waiting, onWaiting)
+        Column(Modifier.weight(1f).padding(end = if (trailing == null) 18.dp else 4.dp)) {
             FadingLine(
                 text = title,
                 style = HeaderText.title,
@@ -141,6 +147,26 @@ fun ChatHeaderBar(
             }
         }
         trailing?.invoke()
+    }
+}
+
+/** It stands in the back button's empty edge, so the title loses 24dp to it and not 30. */
+@Composable
+private fun Waiting(count: Int, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .layout { measurable, constraints ->
+                val body = measurable.measure(constraints)
+                val back = 6.dp.roundToPx()
+                layout(body.width - back, body.height) { body.placeRelative(-back, 0) }
+            }
+            .heightIn(min = TroupeTouch.Floor)
+            .widthIn(min = 30.dp)
+            .clickable(interactionSource = null, indication = null, role = Role.Button, onClickLabel = "Open the next one", onClick = onClick)
+            .clearAndSetSemantics { contentDescription = "$count more waiting" },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        CountBadge(count, Modifier.padding(end = 10.dp))
     }
 }
 

@@ -3,7 +3,9 @@ package dev.usetroupe.android.feature.projects.shell
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -12,9 +14,12 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.design.TroupeTheme
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -38,6 +43,8 @@ class ChatTopBarScreenshotTest {
         place = "troupe-web",
         agentName = "Claude Code",
         agentLogo = AgentLogoSpec(templateId = "claude-acp"),
+        chatOnScreen = "footer",
+        chats = listOf(HomeChat(id = "footer", title = "Fix footer overlap on login", open = true)),
     )
 
     private fun capture(
@@ -46,11 +53,15 @@ class ChatTopBarScreenshotTest {
         state: ShellUiState = chat,
         branch: String? = "main",
         dark: Boolean = true,
+        fontScale: Float = 1f,
+        onEvent: (ShellEvent) -> Unit = {},
     ) {
         composeRule.setContent {
             TroupeTheme(dark = dark, reducedMotion = true) {
-                Box(Modifier.fillMaxWidth().background(TroupeTheme.colors.background).testTag(TAG)) {
-                    ChatTopBar(state = state, onBack = {}, onEvent = {}, status = status, branch = branch)
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                    Box(Modifier.fillMaxWidth().background(TroupeTheme.colors.background).testTag(TAG)) {
+                        ChatTopBar(state = state, onBack = {}, onEvent = onEvent, status = status, branch = branch)
+                    }
                 }
             }
         }
@@ -63,6 +74,34 @@ class ChatTopBarScreenshotTest {
         composeRule.onNodeWithText("troupe-web \u00B7 main").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Claude Code").assertIsDisplayed()
         ChatHeaderStatus.entries.forEach { composeRule.onAllNodesWithText(it.label).assertCountEquals(0) }
+    }
+
+    private val events = mutableListOf<ShellEvent>()
+
+    /** `c-chat`: how many others wait. One tap goes to the next of them. */
+    @Test
+    fun othersWait() {
+        capture("c-chat_dark", state = chat.copy(title = "Add dark mode to settings", attentionCount = 3, nextWaiting = "c-footer"), onEvent = events::add)
+        composeRule.onNodeWithContentDescription("3 more waiting").performClick()
+        composeRule.onNodeWithContentDescription("Back").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Chat menu").performClick()
+        assertEquals(listOf(ShellEvent.SelectChat("c-footer"), ShellEvent.OpenChatMenu()), events)
+    }
+
+    @Test
+    fun othersWaitLight() = capture("c-chat_light", state = chat.copy(title = "Add dark mode to settings", attentionCount = 3), dark = false)
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xxhdpi")
+    fun othersWaitLargeText() =
+        capture("c-chat_dark-font2", ChatHeaderStatus.NeedsYou, state = chat.copy(title = "Add dark mode to settings", attentionCount = 112), fontScale = 2f)
+
+    /** Until the computer lists a new chat, none of the menu's rows could do what it says. */
+    @Test
+    fun aChatThatIsStartingHasNoMenu() {
+        capture("starting", ChatHeaderStatus.Working, state = chat.copy(chatOnScreen = "new:1", chats = emptyList()))
+        composeRule.onNodeWithContentDescription("Chat menu").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Back").assertIsDisplayed()
     }
 
     @Test

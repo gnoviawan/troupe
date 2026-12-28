@@ -132,7 +132,7 @@ private fun TabItem(tab: Tab, selected: Boolean, count: Int, onClick: () -> Unit
 
 /** The warning count on Chats, ringed in the bar's background so it reads over the pill. */
 @Composable
-private fun CountBadge(count: Int, modifier: Modifier) {
+internal fun CountBadge(count: Int, modifier: Modifier) {
     val colors = TroupeTheme.colors
     Box(
         modifier
