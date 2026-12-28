@@ -35,6 +35,7 @@ import java.time.ZoneOffset
 import java.util.Locale
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -200,7 +201,7 @@ class UsageMappingTest {
     private val later = limit.copy(resetsAt = Fixtures.NOW + 3_600_000)
 
     private fun TestScope.open(ws: FakeWorkspace, clock: () -> Long = { Fixtures.NOW }): ChatViewModel {
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = clock, compute = main.dispatcher, computerName = { "Studio" })
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = clock, compute = main.dispatcher, computerName = flowOf("Studio"))
         backgroundScope.launch { vm.composer.collect {} }
         vm.show("c1")
         runCurrent()

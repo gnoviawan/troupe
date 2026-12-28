@@ -87,9 +87,11 @@ class ShellReducerTest {
         fun rows(state: ShellUiState, id: String = "open") = state.reduce(ShellEvent.OpenChatMenu(id)).reduce(ShellEvent.MoreOfChatMenu).rows()
         val changed = placed.copy(chats = placed.chats.map { it.copy(pinned = true, archived = true, unread = true) })
         assertEquals(
-            listOf("Unpin", "Rename", "Open files", "Open terminal here", "Unarchive", "Mark as read", "Reload chat", "Copy chat ID", "Close chat", "Delete chat"),
+            "an archived chat is not pinned, as on the desktop",
+            listOf("Rename", "Open files", "Open terminal here", "Unarchive", "Mark as read", "Reload chat", "Copy chat ID", "Close chat", "Delete chat"),
             rows(changed),
         )
+        assertEquals("Unpin", rows(placed.copy(chats = placed.chats.map { it.copy(pinned = true) })).first())
         assertEquals("an idle chat of no project", listOf("Pin", "Archive", "Reload chat", "Copy chat ID", "Delete chat"), rows(placed, "older"))
         assertEquals(
             "a computer without a layout",
@@ -99,7 +101,18 @@ class ShellReducerTest {
         val watching = placed.copy(canPlace = false, canWrite = false, chats = placed.chats.map { it.copy(canRename = false, canDelete = false, unread = true) })
         assertEquals("a phone that may only look", listOf("Open files", "Open terminal here", "Reload chat", "Copy chat ID"), rows(watching))
         val starting = placed.copy(chatOnScreen = "start-1", chats = placed.chats.map { it.copy(open = false) })
-        assertEquals("a chat that is still starting", listOf("Reload chat", "Copy chat ID", "Close chat"), starting.reduce(ShellEvent.OpenChatMenu()).rows())
+        assertNull("a chat that is still starting has no menu", starting.reduce(ShellEvent.OpenChatMenu()).sheet)
+    }
+
+    @Test
+    fun anArchiveClosesOnlyTheMenuOfItsOwnChat() {
+        val menu = placed.reduce(ShellEvent.OpenChatMenu("open"))
+        val scope = placed.reduce(ShellEvent.OpenScope())
+        listOf<(String) -> ShellEvent>({ ShellEvent.SetArchived(it, true) }, { ShellEvent.UndoArchive(it, "h1") }).forEach { event ->
+            assertNull(menu.reduce(event("open")).sheet)
+            assertEquals("another chat's menu", menu.sheet, menu.reduce(event("older")).sheet)
+            assertEquals("the header's sheet", ShellSheet.Scope(), scope.reduce(event("older")).sheet)
+        }
     }
 
     @Test

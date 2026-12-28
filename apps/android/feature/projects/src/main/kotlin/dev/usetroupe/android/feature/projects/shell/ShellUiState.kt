@@ -280,5 +280,8 @@ data class ShellUiState(
     val canPlace: Boolean = false,
 ) {
     /** The listed chat [id], also by the id the one on screen had before it switched agents. */
-    fun chat(id: String?): HomeChat? = chats.firstOrNull { it.id == id } ?: chats.firstOrNull { it.open && id == chatOnScreen }
+    fun chat(id: String): HomeChat? = chats.firstOrNull { it.id == id } ?: chats.firstOrNull { it.open && id == chatOnScreen }
+
+    /** The chat on screen once the computer lists it. A new one has no menu until then: what its rows do needs the computer's own chat. */
+    val listedOnScreen: HomeChat? get() = chatOnScreen?.let(::chat)
 }

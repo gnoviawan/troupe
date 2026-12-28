@@ -163,7 +163,7 @@ internal class FilesGit(
             val result = if (m.git.stat?.root.isNullOrEmpty()) {
                 CommitResult.NoRoot
             } else {
-                TickedCommit(api, checkout.root, m.git.context?.branch) { it.removePrefix(prefix) }.run(m.git.changes, ticks, title, description)
+                TickedCommit(api, checkout.root, prefix, m.git.context?.branch).run(m.git.changes, ticks, title, description)
             }
             val trouble = FilesMapping.commitTrouble(result, computer())
             val read = read(checkout, api)

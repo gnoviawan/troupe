@@ -32,12 +32,16 @@ sealed interface HomeBody {
 /** A project's chats: who waits, who works, then the others with the unread ones first. */
 @Immutable
 data class ProjectGroup(
+    /** Tells it from the others, also from one with the same name. */
+    val key: String,
     val name: String,
-    /** Shows only these chats. Null for chats whose project is gone. */
+    /** Shows only these chats. Null when the header cannot pick them: the project is archived or gone. */
     val filter: ChatFilter?,
     val chats: List<ChatRowUi>,
     /** Uncommitted lines, when there are some. */
     val changes: DiffStat? = null,
+    /** A new chat can start in it. */
+    val takesTasks: Boolean = false,
 )
 
 /** Home's groups, in order. Chats that rest are split by the day of their last activity. */

@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.chat.composer
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -89,6 +90,7 @@ class DecisionsScreenshotTest {
         state = state.copy(draft = ComposerDraft("and check the mobile layout too"))
         composeRule.onNodeWithContentDescription("Queue message").assertIsDisplayed()
         composeRule.onNodeWithTag("composer-stop").assertIsDisplayed().performClick()
+        SystemClock.sleep(500)
         composeRule.onNodeWithContentDescription("Queue message").performClick()
         assertEquals(listOf(ComposerEvent.Stop, ComposerEvent.Send), events.filter { it == ComposerEvent.Stop || it == ComposerEvent.Send })
     }
