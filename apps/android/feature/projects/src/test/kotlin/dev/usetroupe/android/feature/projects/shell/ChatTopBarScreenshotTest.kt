@@ -140,6 +140,13 @@ class ChatTopBarScreenshotTest {
     fun needsYouLight() = capture("needs-you_light", ChatHeaderStatus.NeedsYou, dark = false)
 
     @Test
+    @Config(qualifiers = "w320dp-h740dp-xxhdpi")
+    fun waitsForAnswerOnANarrowPhone() {
+        capture("waits-for-answer_320", ChatHeaderStatus.WaitsForAnswer)
+        composeRule.onNodeWithText("Waiting for an answer").assertIsDisplayed()
+    }
+
+    @Test
     fun stopped() {
         capture("stopped", ChatHeaderStatus.Stopped)
         composeRule.onNodeWithText("Stopped").assertIsDisplayed()
