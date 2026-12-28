@@ -48,6 +48,9 @@ class FakeHostLink : HostLink {
     var subscribeCursor: SessionCursor? = null
     var subscribeCount: Int = 0
 
+    /** False: the host could not open its chats. */
+    override var keepsChats: Boolean = true
+
     /** A prompt reply; the default answers at once, a test can hold it to keep a turn running. */
     var promptReply: suspend (SendPromptPayload) -> WsResult<SendPromptReply> = {
         WsResult.Ok(SendPromptReply.Completed(dev.usetroupe.android.core.model.StopReason.EndTurn))
