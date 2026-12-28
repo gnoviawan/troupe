@@ -333,6 +333,7 @@ mod waiting_row;
 mod work_scenes;
 pub use work_scenes::{code_work_scene, group_stray_scene, work_asked_scene, work_scene, work_waiting_scene};
 mod work_view;
+mod works;
 pub(crate) use transcript::{hired_words, view as member_transcript};
 mod zero;
 
