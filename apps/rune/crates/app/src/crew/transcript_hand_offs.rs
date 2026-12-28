@@ -52,6 +52,14 @@ impl<'a> HandedOff<'a> {
         self.draw(&ended, Some(&ended), &rows)
     }
 
+    /// [`HandedOff::next`] where nobody sees it: the turn that is over was in a group, and the
+    /// group's page has what it handed off.
+    pub fn skip(&mut self, turn: Option<String>) {
+        if let Some(ended) = std::mem::replace(&mut self.turn, turn) {
+            self.left.remove(ended.as_str());
+        }
+    }
+
     /// In Detailed, what the turn handed off before the message at `at`: like its tool calls, these
     /// stand above the words that came after them (mockup 13).
     pub fn before(&mut self, at: f64) -> Option<El> {
@@ -65,10 +73,13 @@ impl<'a> HandedOff<'a> {
         self.draw(&rows.first()?.id, None, &rows)
     }
 
-    /// What goes on and belongs to no message that is here. What is done is in Activity.
+    /// What goes on and belongs to no message that is here. What is done is in Activity, and in
+    /// Simple what goes on in a group is in the group.
     pub fn rest(&mut self) -> Option<El> {
         let room = self.room?;
-        let goes_on = |turn: &&Turn| turn.open() || !room.room.open_below(&turn.id).is_empty();
+        let in_group = |turn: &Turn| turn.group_id.as_deref().and_then(|id| self.s.group_named(id)).is_some();
+        let here = |turn: &Turn| self.s.crew.detailed || !in_group(turn);
+        let goes_on = |turn: &&Turn| here(turn) && (turn.open() || !room.room.open_below(&turn.id).is_empty());
         let rows: Vec<&Turn> = std::mem::take(&mut self.left).into_values().flatten().filter(goes_on).collect();
         self.draw("rest", None, &rows)
     }
@@ -99,8 +110,25 @@ impl<'a> HandedOff<'a> {
         if let Some(turn) = known {
             return self.s.group_named(turn.group_id.as_deref()?);
         }
+        // A group that was renamed since still has the turn, once its page was open.
+        let id = turn.and_then(|turn| turn.strip_prefix("crew-"));
+        let has = |group: &&CrewGroupView| {
+            let held = self.s.crew_ui.rooms.group(&group.id);
+            id.is_some_and(|id| held.is_some_and(|held| held.room.turn(id).is_some()))
+        };
+        if let Some(group) = self.s.crew.groups.iter().find(has) {
+            return Some(group);
+        }
         let mut named = self.s.crew.groups.iter().filter(|group| group.name.split_whitespace().eq(name.split_whitespace()));
         named.next().filter(|_| named.next().is_none())
+    }
+
+    /// The group whose conversation the turn of this post was a part of, while it exists.
+    pub fn in_group(&self, post: &Post<'_>, id: &str) -> Option<&'a CrewGroupView> {
+        let turn = model::crew_posts::turn_id(id);
+        let says = post.hand_off(|name| self.group(turn.as_deref(), name).is_some());
+        let name = if post.kind == Kind::Group { Some(post.name) } else { says.and_then(|says| says.group()) };
+        self.group(turn.as_deref(), name?)
     }
 
     /// The row that stands for a post about a group or a hand-off. None for any other post.
@@ -134,7 +162,7 @@ impl<'a> HandedOff<'a> {
     }
 
     /// One line that opens the group it names.
-    fn line(&self, id: &str, glyph: &'static rune::Icon, words: String, group: Option<&CrewGroupView>) -> El {
+    pub fn line(&self, id: &str, glyph: &'static rune::Icon, words: String, group: Option<&CrewGroupView>) -> El {
         let c = &self.t.colors;
         let line = row()
             .min_h(20.0)

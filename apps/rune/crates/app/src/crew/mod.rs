@@ -60,6 +60,7 @@ mod group_page;
 mod group_parts;
 mod group_plan;
 mod group_rail;
+mod group_runs;
 mod group_scenes;
 pub use group_scenes::{
     group_about_asks_scene, group_about_phone_scene, group_about_scene, group_empty_rail_scene, group_new_phone_scene, group_new_scene,
@@ -110,8 +111,8 @@ pub(crate) mod page_swap;
 mod rail;
 mod room_scenes;
 pub use room_scenes::{
-    activity_hand_offs_scene, chat_hand_offs_detailed_scene, chat_hand_offs_phone_scene, chat_hand_offs_scene,
-    group_approval_scene, group_chat_phone_scene, group_chat_scene, group_detailed_scene, group_empty_scene,
+    activity_hand_offs_scene, chat_group_gone_scene, chat_hand_offs_detailed_scene, chat_hand_offs_phone_scene,
+    chat_hand_offs_scene, group_approval_scene, group_chat_phone_scene, group_chat_scene, group_detailed_scene, group_empty_scene,
     group_failed_scene, group_limit_phone_scene, group_limit_scene, group_mention_scene, group_unsupported_scene,
     group_waiting_scene, group_window_buttons_scene,
 };

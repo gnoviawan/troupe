@@ -1,9 +1,11 @@
 //! Crew's reading view. Tool detail is opt-in; a pending approval sits where it was asked
 //! (mockup 14), and questions stay in the shared chat dock. Never expose raw transport errors as conversation text.
+use super::group_runs;
 use crate::State;
 use model::acp::types::Role;
 use model::crew_posts::{self, Kind, Post};
 use rune::{El, col, el, icon, row, text};
+use std::collections::BTreeMap;
 use theme::Tokens;
 use theme::icons as i;
 use ui::ThinBar as _;
@@ -50,7 +52,14 @@ pub fn view(
     let mut asks = item.as_ref().map_or_else(String::new, |i| i.shape.clone());
     // Whether the last row drawn is the member's own, so that a card under it needs no face.
     let mut theirs = false;
-    for message in &shown {
+    // What was said in a group is in the group: here one line opens it. Detailed shows all of it.
+    let runs = if s.crew.detailed { BTreeMap::new() } else { group_runs::runs(&handed, &shown) };
+    // The last message of the run that is left out.
+    let mut folded: Option<usize> = None;
+    for (n, message) in shown.iter().enumerate() {
+        // The steps and the hand-offs before this message are the run's too.
+        let after_run = folded.is_some();
+        folded = folded.filter(|last| n <= *last);
         let mut steps = Vec::new();
         while let Some(tool) = tools.get(next_tool) {
             if tool_at(tool) > message.timestamp {
@@ -59,19 +68,27 @@ pub fn view(
             steps.push(tool);
             next_tool += 1;
         }
-        content = content.children(tool_steps(s, t, session, &steps));
+        if !after_run {
+            content = content.children(tool_steps(s, t, session, &steps));
+        }
         content = content.children(item.take_if(|i| i.at < message.timestamp).map(|i| asked(s, t, member, phone, i, true)));
-        theirs = message.role != Role::User;
+        theirs = message.role != Role::User && folded.is_none();
         content = content.children(match message.role {
+            Role::User if after_run => {
+                handed.skip(crew_posts::turn_id(&message.id));
+                None
+            }
             Role::User => handed.next(crew_posts::turn_id(&message.id)),
             _ => handed.before(message.timestamp),
         });
-        let mut words = message
-            .blocks
-            .iter()
-            .filter_map(|b| b.get("text").and_then(serde_json::Value::as_str))
-            .collect::<Vec<_>>()
-            .join("\n");
+        if let Some(run) = runs.get(&n) {
+            folded = Some(run.last);
+            content = content.child(group_runs::line(&handed, &message.id, run));
+        }
+        if folded.is_some() {
+            continue;
+        }
+        let mut words = group_runs::words(message);
         if message.role == Role::User
             && let Some(update) = model::acp::subagent_update::parse(&message.blocks)
         {
@@ -156,9 +173,15 @@ pub fn view(
             content = content.child(said(s, t, member, message.timestamp, phone, prose).key(key));
         }
     }
-    let steps = tool_steps(s, t, session, &tools[next_tool..].iter().collect::<Vec<_>>());
-    theirs |= steps.is_some();
-    content = content.children(steps).children(handed.next(None)).children(handed.rest());
+    let now_in = folded.and_then(|_| runs.values().next_back()).map(|run| run.group.name.as_str());
+    if now_in.is_some() {
+        handed.skip(None);
+    } else {
+        let steps = tool_steps(s, t, session, &tools[next_tool..].iter().collect::<Vec<_>>());
+        theirs |= steps.is_some();
+        content = content.children(steps).children(handed.next(None));
+    }
+    content = content.children(handed.rest());
     if item.is_some() {
         asks.push_str(if theirs { " under their words" } else { " under their name" });
     }
@@ -173,7 +196,7 @@ pub fn view(
     let question = s.session.chat.acp.pending_questions.values().any(|q| q.session_id == session);
     // Nothing is being worked on while the card or a question waits for the user.
     if busy && !waiting && !question {
-        content = content.child(working(s, t, member, session, phone));
+        content = content.child(working(s, t, member, session, now_in, phone));
     }
     if messages.is_empty() && !busy && !waiting {
         content = content.child(super::intro::empty_chat(s, t, member, phone));
@@ -320,15 +343,18 @@ pub(super) fn post_body(t: &Tokens, key: String, words: &str, phone: bool) -> El
         .pl(20.0)
 }
 
-/// The design's typing row: who is working, under the last message.
+/// The design's typing row: who is working, under the last message, and in which group when that is
+/// not this chat's own work.
 fn working(
     s: &State,
     t: &'static Tokens,
     member: &model::crew::CrewMemberView,
     session: &str,
+    group: Option<&str>,
     phone: bool,
 ) -> El {
-    let words = format!("{} is working…", member.name);
+    let place = group.map(|name| format!(" in {name}")).unwrap_or_default();
+    let words = format!("{} is working{place}…", member.name);
     row()
         .key(format!("crew-working-{session}"))
         .role("status")

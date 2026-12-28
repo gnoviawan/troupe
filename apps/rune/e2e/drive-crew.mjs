@@ -864,10 +864,12 @@ async function run() {
     return `${menu}, ${await snapSettled('group-mention')}`
   })
 
-  await step("find the group's marker in Bo's own chat", async () => {
+  await step("find one line for the group's talk in Bo's own chat", async () => {
     await clickKey('crew-member-bo')
     await waitForComposerReady()
-    await poll('the group marker', { keyPrefix: 'crew-group-marker-' }, 15_000)
+    await poll('the line for the group', { keyPrefix: 'crew-group-run-' }, 15_000)
+    if ((await countElements({ contains: 'the reader scrolls back' })) > 0)
+      throw new Error("what was said in the group stands in Bo's own chat again")
     return await snapSettled('group-marker')
   })
 
@@ -927,9 +929,14 @@ async function run() {
   await step("see in Bo's own chat who asked him", async () => {
     await clickKey('crew-member-bo')
     await waitForComposerReady()
+    // Simple has one line for all of the group's talk. Detailed says who asked.
+    await clickKey('crew-mode/1')
     const from = { keyPrefix: 'crew-marker-open-', contains: 'From Ana · Shop team' }
     await poll('the row for what Ana asked', from, 20_000)
-    return await snapSettled('member-from-row')
+    const shot = await snapSettled('member-from-row')
+    await clickKey('crew-mode/0')
+    await poll('the line for the group', { keyPrefix: 'crew-group-run-' }, 10_000)
+    return shot
   })
 
   await step('let Ana ask Bo from her own chat and see his reply come back', async () => {
