@@ -13,11 +13,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Prices are from last month."
     timeout: 30000
-- runFlow:
-    when:
-      visible: "Switch input method"
-    commands:
-      - hideKeyboard
+- runFlow: common/hide-keyboard.yaml
 - assertVisible: "(?s).*SegmentedControl.*"
 - takeScreenshot: cards-off
 
