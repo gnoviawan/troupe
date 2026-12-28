@@ -96,10 +96,10 @@ sealed interface ShellEvent {
     /** The chat menu's Open files: the Files tab on the chat's project. */
     data object OpenFiles : ShellEvent
 
-    /** A first-day starter: New chat with [text] filled in, nothing sent. */
+    /** A first-day starter: the composer opens with [text] in it, nothing sent. */
     data class StartFromStarter(val text: String) : ShellEvent
 
-    /** Opens New chat on [projectId], or for a quick chat when null. */
+    /** Opens the composer in [projectId], or for a quick chat when null. */
     data class NewTask(val projectId: String?) : ShellEvent
 
     /** Reach the computer now, not at the app's next own try. */
@@ -107,6 +107,11 @@ sealed interface ShellEvent {
 
     /** The toast's close button, or its timer. */
     data object DismissToast : ShellEvent
+
+    companion object {
+        /** The app goes on where the composer is set to: a project, or quick chats when null. */
+        fun composeIn(projectId: String?): ShellEvent = projectId?.let(::UseProject) ?: SetFilter(ChatFilter.Quick)
+    }
 }
 
 /**

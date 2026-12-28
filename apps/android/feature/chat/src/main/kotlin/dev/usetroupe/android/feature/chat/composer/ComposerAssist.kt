@@ -158,15 +158,15 @@ data class ComposerAssist(
             }
         }
         val options = picker.options.filterIsInstance<AgentOption.Choice>().map { option ->
-            val choices = option.choices.filter { !it.unavailable && !(option.isMode && isRiskyMode(picker.agentId, it.value)) }
+            val choices = option.choices.filter { !it.unavailable && !(option.isMode && isRiskyMode(picker.modeAgent, it.value)) }
             section(option.label, rankByFields(choices, filter, names = { listOf(it.name, option.label) })) { choice ->
                 SlashRow.Control(
                     key = "option:${option.id}=${choice.value}",
                     label = if (option.isMode) modeChipLabel(choice.value, choice.name) else choice.name,
-                    hint = if (option.isMode) modeDetail(picker.agentId, choice.value, choice.description) else choice.description,
+                    hint = if (option.isMode) modeDetail(picker.modeAgent, choice.value, choice.description) else choice.description,
                     selected = choice.value == option.value,
                     icon = if (option.isMode) ControlIcon.Mode(choice.value) else ControlIcon.Option,
-                    event = optionPick(option, choice.value, picker.agentId),
+                    event = optionPick(option, choice.value, picker.modeAgent),
                 )
             }
         }

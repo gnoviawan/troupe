@@ -1,6 +1,5 @@
 package dev.usetroupe.android.feature.chat.composer
 
-import androidx.compose.runtime.Composable
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -108,21 +107,10 @@ class AgentSheetVoiceTest {
     }
 
     @Test
-    fun newChatDictatesInTheSamePanel() = launcherDictates { voice, onEvent ->
-        NewChatLauncherScreen(spoken, onEvent, autoFocus = false, voice = voice)
-    }
-
-    @Test
-    fun homeDictatesInTheSamePanel() = launcherDictates { voice, onEvent ->
-        HomeComposer(spoken, onEvent, voice = voice)
-    }
-
-    private val spoken = PickerFakes.newChat.copy(draft = ComposerDraft("Now"))
-
-    private fun launcherDictates(screen: @Composable (VoiceInput, (LauncherEvent) -> Unit) -> Unit) {
+    fun homeDictatesInTheSamePanel() {
         val asked = mutableListOf<LauncherEvent>()
         val voice = StaticVoiceInput(VoicePhase.Listening(text = "run the tests"), PickerFakes.dictationLanguages)
-        composeRule.setContent { TroupeTheme(dark = true, reducedMotion = true) { screen(voice) { asked += it } } }
+        composeRule.setContent { TroupeTheme(dark = true, reducedMotion = true) { HomeComposer(PickerFakes.newChat.copy(draft = ComposerDraft("Now")), onEvent = { asked += it }, voice = voice) } }
         composeRule.onNodeWithText("run the tests", useUnmergedTree = true).assertExists()
         composeRule.onAllNodesWithText("ID", useUnmergedTree = true).assertCountEquals(1)
         tap("voice-use")

@@ -171,17 +171,6 @@ class ComposerLogicTest {
         assertTrue(base.copy(workspace = ws.copy(mode = WorkspaceMode.Existing, worktree = LauncherWorktree("/w/feat-x", "feat-x", "feat-x"))).canLaunch)
         assertFalse(base.copy(workspace = ws.copy(mode = WorkspaceMode.New, baseBranch = null)).canLaunch)
         assertTrue(base.copy(workspace = null).canLaunch)
-        assertEquals("What should we build?", base.heroText)
-        assertEquals("What should we build?", ComposerFakes.launcherQuick.heroText)
-    }
-
-    @Test
-    fun launcherHeroSaysWhereTheChatRuns() {
-        val base = ComposerFakes.launcher.copy(projectName = "troupe-web", computerName = "thio-desktop")
-        assertEquals("Runs on thio-desktop in troupe-web.", base.heroDetail)
-        assertEquals("Runs on thio-desktop.", base.copy(projectName = null).heroDetail)
-        assertEquals("Runs in troupe-web.", base.copy(computerName = null).heroDetail)
-        assertEquals(null, base.copy(projectName = null, computerName = null).heroDetail)
     }
 
     @Test

@@ -40,10 +40,10 @@ class ComposerScreenshotTest {
         capture(name, dark) { ComposerScreen(state, onEvent = {}) }
 
     private fun launcher(name: String, state: LauncherUiState, dark: Boolean = true) =
-        capture(name, dark) { NewChatLauncherScreen(state, onEvent = {}, autoFocus = false) }
+        capture(name, dark) { HomePage(state) }
 
     // Mirrors of the PWA captures.
-    @Test fun newChatLauncher() = launcher("05a-new-chat-launcher", ComposerFakes.launcher)
+    @Test fun homeComposer() = launcher("05a-new-chat-launcher", ComposerFakes.launcher)
 
     @Test fun launcherAgentPicker() = launcher("05b-launcher-agent-picker", ComposerFakes.launcherPicker)
 
@@ -100,10 +100,6 @@ class ComposerScreenshotTest {
     @Test fun launcherSavedIn() = launcher("launcher_banner_saved_in", ComposerFakes.launcherSavedIn)
 
     @Test fun launcherSavedInLight() = launcher("launcher_banner_saved_in_light", ComposerFakes.launcherSavedIn, dark = false)
-
-    @Test fun launcherProjects() = launcher("launcher_projects_sheet", ComposerFakes.launcherProjects)
-
-    @Test fun launcherWorkspace() = launcher("launcher_workspace_sheet", ComposerFakes.launcherWorkspace)
 
     @Test fun launcherQuick() = launcher("launcher_quick_chat", ComposerFakes.launcherQuick)
 

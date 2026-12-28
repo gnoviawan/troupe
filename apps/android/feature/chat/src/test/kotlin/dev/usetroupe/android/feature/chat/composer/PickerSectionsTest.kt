@@ -177,7 +177,15 @@ class PickerSectionsTest {
         val ws = LauncherWorkspace(branch = "main")
         assertEquals("main", ws.label)
         assertEquals("New worktree", ws.copy(mode = WorkspaceMode.New, baseBranch = "dev").label)
-        assertEquals("Recent in troupe-web", PickerFakes.newChat.recentTitle)
-        assertEquals("Recent quick chats", PickerFakes.newChat.copy(projectName = null).recentTitle)
+    }
+
+    @Test
+    fun theModesOfAnAgentSetUpByHandAreThoseOfItsTemplate() {
+        val goose = AgentLogoSpec(templateId = "goose")
+        val mine = picker.copy(agentId = "my-goose", agents = listOf(AgentChoice("my-goose", "My Goose", logo = goose)), agentLogo = AgentLogoSpec(templateId = "claude-acp"))
+        assertEquals("its own template, not the agent the next message goes to", "goose", mine.modeAgent)
+        assertTrue("auto never asks in Goose", isRiskyMode(mine.modeAgent, "auto"))
+        assertTrue("the config id says nothing", isUnknownMode(mine.agentId, "auto"))
+        assertEquals("my-agent", mine.copy(agentId = "my-agent", agents = emptyList()).modeAgent)
     }
 }

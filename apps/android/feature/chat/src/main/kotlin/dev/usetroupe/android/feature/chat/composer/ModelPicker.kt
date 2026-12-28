@@ -145,13 +145,13 @@ private fun ModelSheetRoot(picker: ModelPickerState, onEvent: (ModelPickerEvent)
     model.hint?.let { AgentHintRow(it) }
     model.settings.filterIsInstance<SettingRow.Segmented>().forEach { row ->
         SectionLabel(row.label)
-        Segmented(row, picker.enabled, onPick = { value -> picker.choice(row.optionId)?.let { optionPick(it, value, picker.agentId) }?.let(onEvent) })
+        Segmented(row, picker.enabled, onPick = { value -> picker.choice(row.optionId)?.let { optionPick(it, value, picker.modeAgent) }?.let(onEvent) })
     }
     model.settings.filterIsInstance<SettingRow.Mode>().forEach { row ->
         SheetGroup(label = row.label) {
             SheetRow(
                 title = row.valueName ?: "Choose a mode",
-                leading = { ModeGlyph(picker.agentId, row.value) },
+                leading = { ModeGlyph(picker.modeAgent, row.value) },
                 chevron = true,
                 enabled = picker.enabled,
                 onClick = { onEvent(ModelPickerEvent.OpenOption(row.optionId)) },
@@ -490,15 +490,15 @@ private fun ChoiceView(picker: ModelPickerState, optionId: String, onEvent: (Mod
         option.choices.forEach { choice ->
             SheetRow(
                 title = if (option.isMode) modeChipLabel(choice.value, choice.name) else choice.name,
-                subtitle = if (option.isMode) modeDetail(picker.agentId, choice.value, choice.description) else choice.description,
+                subtitle = if (option.isMode) modeDetail(picker.modeAgent, choice.value, choice.description) else choice.description,
                 leading = if (option.isMode) {
-                    { ModeGlyph(picker.agentId, choice.value) }
+                    { ModeGlyph(picker.modeAgent, choice.value) }
                 } else {
                     null
                 },
                 selected = choice.value == option.value,
                 enabled = picker.enabled && !choice.unavailable,
-                onClick = { onEvent(optionPick(option, choice.value, picker.agentId) ?: ModelPickerEvent.Back) },
+                onClick = { onEvent(optionPick(option, choice.value, picker.modeAgent) ?: ModelPickerEvent.Back) },
                 modifier = Modifier.testTag("picker-choice-${choice.value}"),
             )
         }

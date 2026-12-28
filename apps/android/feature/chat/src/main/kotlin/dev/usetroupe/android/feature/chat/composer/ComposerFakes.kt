@@ -191,7 +191,7 @@ object ComposerFakes {
         ),
     )
 
-    /** `05a-new-chat-launcher`. */
+    /** Home's composer, `05a-new-chat-launcher` on the PWA. */
     val launcher = LauncherUiState(
         projectName = "webapp-16bf",
         picker = fakeLongrun.copy(emptyChat = true),
@@ -218,7 +218,6 @@ object ComposerFakes {
 
     val launcherSavedIn = launcherTyping.copy(banner = LauncherBanner.savedIn("docs-site"))
 
-    val launcherProjects = launcher.copy(sheet = LauncherSheet.Projects)
     val launcherWorkspace = launcher.copy(sheet = LauncherSheet.Workspace)
     val launcherQuick = launcher.copy(projectName = null, workspace = null)
 
