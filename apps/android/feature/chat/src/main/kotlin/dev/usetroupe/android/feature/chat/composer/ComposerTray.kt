@@ -73,7 +73,7 @@ internal fun composerTray(
 /** The messages that wait at the start, what the turn changed so far at the end. Nothing when there is neither. */
 @Composable
 private fun BehindRow(waits: Int, work: WorkDock?, onEvent: (ComposerEvent) -> Unit) {
-    val rest = work?.line?.atRest()
+    val rest = work?.rest
     if (waits == 0 && rest == null) return
     Row(Modifier.fillMaxWidth().hairlineBottom(TroupeTheme.colors.border).testTag("tray-behind"), verticalAlignment = Alignment.CenterVertically) {
         if (waits > 0) RowOver("$waits queued", Modifier.weight(1f)) { onEvent(ComposerEvent.ShowQueue) }

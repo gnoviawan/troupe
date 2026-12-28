@@ -26,6 +26,7 @@ import dev.usetroupe.android.feature.chat.work.PlanItem
 import dev.usetroupe.android.feature.chat.work.StripStatus
 import dev.usetroupe.android.feature.chat.work.WorkTranscriptItem
 import dev.usetroupe.android.feature.chat.work.WorkingLine
+import dev.usetroupe.android.feature.chat.work.workLine
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.session.LinkState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -200,9 +201,9 @@ class SteerTest {
     }
 
     @Test
-    fun theWorkingLineSaysWhatRunsSinceWhenAndWhatChanged() = runTest(main.dispatcher) {
+    fun theWorkingLineSaysWhatRunsAndSinceWhen() = runTest(main.dispatcher) {
         val chat = Chat(this)
-        val line = WorkingLine(text = "Running command", sinceMs = 1_000, files = 1, added = 2, removed = 1)
+        val line = WorkingLine(text = "Running command", sinceMs = 1_000)
         assertEquals(line, chat.vm.work.value.working)
         assertEquals(8_000L, chat.vm.work.value.working?.elapsedMs(chat.vm.work.value.nowMs))
 
@@ -237,7 +238,8 @@ class SteerTest {
             .then(5, WsEventType.PromptComplete, """"turnId":"t1","stopReason":"end_turn"""")
             .then(6, WsEventType.UserPrompt, """"turnId":"t2","content":[{"type":"text","text":"And the tests"}]""")
         val work = WorkMapping.work(model, chat = null, agentLive = true, canControl = true, nowMs = 9_000)
-        assertEquals("an old plan and old edits say nothing about this turn", WorkingLine("Working", sinceMs = 6_000), work.working)
+        assertEquals("an old plan says nothing about this turn", WorkingLine("Working", sinceMs = 6_000), work.working)
+        assertEquals("the files are those of the chat, as in the Work sheet", listOf(1, 1), listOf(work.workLine()?.files, work.changes.files.size))
         assertEquals(emptyList<PlanItem>(), work.plan)
     }
 

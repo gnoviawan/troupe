@@ -719,7 +719,7 @@ object WorkMapping {
         return ChatWorkUiState(
             plan = plan,
             status = status,
-            working = workingLine(model, status, plan, projection.calls, subagents, chat?.cwd.orEmpty()),
+            working = workingLine(model, status, plan, subagents),
             subagents = subagents,
             subagentLogos = logos,
             background = background?.commands.orEmpty().map { command ->
