@@ -61,6 +61,11 @@ onFlowComplete:
     text: "\\[REPLY:40\\] R1 reopened"
     index: 1
 
+# Home asks an agent it does not know yet what it offers, which starts it. That happens here, before
+# the agents are stopped, so that the message is what starts the next one.
+- runFlow: common/home.yaml
+- tapOn: "alpha-app, \\d+ chats?"
+- runFlow: common/home-agent.yaml
 - runFlow:
     file: common/restart-agents.yaml
     env:

@@ -130,6 +130,23 @@ class SettingsRowsTest {
     }
 
     @Test
+    fun aReadThatFailsLeavesWhatTheComputerSaidLast() = runTest(main.dispatcher) {
+        val files = FakeWorkspaceApi().apply { skillList = listOf(skill("a"), skill("b")) }
+        val sessions = FakeSessions(FakeWorkspace(files = files))
+        val rows = shown(sessions)
+        assertEquals(SettingsRow("2"), rows()[SettingsLink.Skills])
+
+        files.skillsFailure = WorkspaceResult.Failed("TIMEOUT", "no answer")
+        sessions.setLink(LinkState.Connecting)
+        rows()
+        sessions.setLink(LinkState.Connected(write = true))
+        assertEquals("the read failed", SettingsRow("2"), rows()[SettingsLink.Skills])
+
+        sessions.setLink(LinkState.Connecting)
+        assertEquals("away again", SettingsRow("2"), rows()[SettingsLink.Skills])
+    }
+
+    @Test
     fun theSkillsCountIsNeverTheOneOfAnotherProject() = runTest(main.dispatcher) {
         val files = FakeWorkspaceApi().apply { skillList = listOf(skill("a"), skill("b", "project")) }
         val computer = FakeWorkspace(files = files)
