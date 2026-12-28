@@ -72,7 +72,9 @@ pub use model::{
     CrewError, CrewGroup, CrewGroupEdit, CrewMember, CrewState, Initiative, MemberBrain, MemberId, Notify,
     PendingMove, RetainedChat,
 };
-pub(crate) use open_agents::{is_for_places, room_to_reopen, IDLE_WINDOW as PLACE_IDLE_WINDOW};
+pub(crate) use open_agents::{
+    edit_goes_first, is_for_places, room_to_reopen, IDLE_WINDOW as PLACE_IDLE_WINDOW,
+};
 pub use reopen::{reopen_cwd, reopen_home, CrewReopen};
 pub(crate) use seats::is_over;
 pub use seats::{is_place_chat, place_title, NOT_THE_PERSONAL_CHAT, ONLY_THE_HOST_DELETES};

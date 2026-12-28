@@ -7,7 +7,9 @@
 //! Orchestrated sub-agent runs are the exception (issue #2222): their child
 //! sessions live on the children's own drivers, so the parent's driver never
 //! sees them. The orchestrator engine reports them through a
-//! [`ParentActivitySource`], merged into the probe here.
+//! [`ParentActivitySource`], merged into the probe here. So are the turns the
+//! host still makes ready, which the driver has not seen
+//! ([`crate::web::starting_turns`]).
 
 use std::time::Instant;
 
@@ -43,8 +45,11 @@ impl AcpManager {
     /// its driver is gone.
     pub async fn agent_activity(&self, agent_id: &AgentId) -> Result<AgentActivity, String> {
         let tx = self.command_tx(agent_id)?;
+        // Read first: a turn is no longer starting once the driver has it.
+        let starting = self.starting_turns.on(agent_id);
         let mut activity: AgentActivity =
             send_command(&tx, |reply| AcpCommand::ActivityProbe { reply }).await?;
+        activity.active_turns = activity.active_turns.max(starting);
         let source = self
             .parent_activity
             .lock()

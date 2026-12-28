@@ -2,7 +2,10 @@
 //! chat has an agent of its own, so a member in five groups would hold five.
 //! Past the limit the one that is idle the longest is closed before another
 //! starts; its chat reopens with its session at the next turn. Nothing at work
-//! is ever closed: when no agent is idle, the turn waits for a free place.
+//! is ever closed: when no agent is idle, the turn waits for a free place. At
+//! work is also an agent that is about to get a prompt: one the host makes
+//! ready, one after a move to another account, an edited draft, or the news
+//! of its sub-agents.
 //!
 //! The personal chats do not count and are never closed for this. Nor does a
 //! person wait: a chat a client opens on its own agent counts, and the host
@@ -12,6 +15,7 @@
 //! (`crate::web::agent_reaper`), which knows what idle is.
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -19,7 +23,7 @@ use parking_lot::Mutex;
 
 use super::model::MemberId;
 use super::place::Place;
-use super::seats::{Seat, Stand};
+use super::seats::Stand;
 use super::store::CrewStore;
 use crate::acp::config::AgentId;
 use crate::acp::AcpManager;
@@ -28,9 +32,13 @@ use crate::web::agent_reaper::close_if_idle;
 /// How long an agent of these chats may be idle.
 pub(crate) const IDLE_WINDOW: Duration = Duration::from_secs(5 * 60);
 
+/// How long an agent may take to answer while the others are counted. One that
+/// hangs must not hold up every group.
+const ANSWER_LIMIT: Duration = Duration::from_secs(2);
+
 const GIB: u64 = 1 << 30;
 
-/// How many agents may be open on a machine with `memory` bytes. A machine is
+/// How many agents may be open with `memory` bytes. A machine is
 /// sold as 8 GB and says a little less, never more.
 fn limit_for(memory: Option<u64>) -> usize {
     match memory {
@@ -118,6 +126,16 @@ struct OpenAgent {
     keys: Vec<Key>,
 }
 
+/// The agents that are open for members' chats.
+#[derive(Default)]
+struct Open {
+    /// Those that count.
+    agents: Vec<OpenAgent>,
+    /// Whom an agent has a chat for. A client may have opened such a chat on
+    /// the agent of the personal one, which does not count.
+    live: HashSet<Key>,
+}
+
 impl CrewStore {
     /// A place for the agent of `member` in `place`, for which an idle one may
     /// be closed. `None` for the personal chat, which needs none.
@@ -133,16 +151,15 @@ impl CrewStore {
         let key = (member.clone(), place.clone());
         let agents = &self.open_agents;
         let _counting = agents.counting.lock().await;
-        let open = self.agents_for_places(acp).await;
+        let open = self.open_now(acp).await;
         let held: HashSet<Key> = agents.held.lock().keys().cloned().collect();
-        let is_open = |key: &Key| open.iter().any(|agent| agent.keys.contains(key));
-        if !held.contains(&key) && !is_open(&key) {
-            let starting = held.iter().filter(|key| !is_open(key)).count();
-            let over = (open.len() + starting + 1).saturating_sub(agents.limit);
-            if !close_idle(acp, &open, &held, over).await {
+        if !held.contains(&key) && !open.live.contains(&key) {
+            let starting = held.difference(&open.live).count();
+            let taken = open.agents.len() + starting;
+            let over = (taken + 1).saturating_sub(agents.limit);
+            if !self.close_idle(acp, &open.agents, &held, over).await {
                 log::info!(
-                    "[crew] {member} waits for a free place: {} agents are open or start",
-                    open.len() + starting
+                    "[crew] {member} waits for a free place: {taken} agents are open or start"
                 );
                 return Err(NoRoom);
             }
@@ -159,76 +176,99 @@ impl CrewStore {
         }
     }
 
-    async fn agents_for_places(&self, acp: &AcpManager) -> Vec<OpenAgent> {
-        let mut open = Vec::new();
+    async fn open_now(&self, acp: &AcpManager) -> Open {
+        let mut open = Open::default();
         for id in acp.list_agents() {
             // One that is gone by now is not open.
-            let chats = acp.agent_session_ids(&id).await.unwrap_or_default();
-            let Some(seats) = self.seats_in_places(&chats) else {
+            let Some(chats) = in_time(acp.agent_session_ids(&id)).await else {
                 continue;
             };
-            let takes_turns = seats.into_iter().filter(|seat| seat.stand == Stand::Open);
-            let keys = takes_turns.map(|seat| (seat.member, seat.place)).collect();
-            open.push(OpenAgent { id, chats, keys });
+            let takes_turns = chats
+                .iter()
+                .filter_map(|chat| self.seat(chat))
+                .filter(|seat| seat.stand == Stand::Open && !seat.place.is_personal());
+            let keys: Vec<Key> = takes_turns.map(|seat| (seat.member, seat.place)).collect();
+            open.live.extend(keys.iter().cloned());
+            if self.are_all_in_places(&chats) {
+                open.agents.push(OpenAgent { id, chats, keys });
+            }
         }
         open
     }
 
-    /// What `chats`, those of one agent, are; `None` when there is none, or one
-    /// that is personal or no member's.
-    fn seats_in_places(&self, chats: &[String]) -> Option<Vec<Seat>> {
-        let in_place = |chat: &String| self.seat(chat).filter(|seat| !seat.place.is_personal());
-        let seats: Vec<Seat> = chats.iter().map(in_place).collect::<Option<_>>()?;
-        (!seats.is_empty()).then_some(seats)
+    /// Whether an agent with `chats` has any, and each is a member's and not
+    /// personal.
+    fn are_all_in_places(&self, chats: &[String]) -> bool {
+        let is_in_place = |chat: &String| {
+            self.seat(chat)
+                .is_some_and(|seat| !seat.place.is_personal())
+        };
+        !chats.is_empty() && chats.iter().all(is_in_place)
+    }
+
+    /// Closes `count` agents of `open`, first those that can open their chats
+    /// again and of these the one that is idle the longest. Answers whether it
+    /// closed as many.
+    async fn close_idle(
+        &self,
+        acp: &AcpManager,
+        open: &[OpenAgent],
+        held: &HashSet<Key>,
+        count: usize,
+    ) -> bool {
+        if count == 0 {
+            return true;
+        }
+        let gets_a_prompt = |chat: &String| {
+            wakes_soon(chat) || acp.is_host_moving(chat) || self.requests.edit_goes_first(chat)
+        };
+        let mut idle = Vec::new();
+        for agent in open {
+            let is_wanted = agent.keys.iter().any(|key| held.contains(key))
+                || agent.chats.iter().any(gets_a_prompt);
+            if is_wanted {
+                continue;
+            }
+            match in_time(acp.agent_activity(&agent.id)).await {
+                Some(activity) if !activity.has_evidence() => {
+                    let loses_its_chats = !acp.can_reopen_chats(&agent.id);
+                    idle.push((loses_its_chats, activity.last_active_at, &agent.id));
+                }
+                _ => {}
+            }
+        }
+        idle.sort_by_key(|(loses_its_chats, last_active_at, _)| {
+            (*loses_its_chats, *last_active_at)
+        });
+        let mut left = count;
+        for (.., agent) in idle {
+            // It is asked again right before the stop.
+            if close_if_idle(acp, agent, Instant::now(), Duration::ZERO).await {
+                log::info!("[crew] closed idle agent {agent} to make room for another");
+                left -= 1;
+            }
+            if left == 0 {
+                return true;
+            }
+        }
+        false
     }
 }
 
-/// Closes the `count` agents of `open` that are idle the longest. Answers
-/// whether it could; when too few are idle it closes none.
-async fn close_idle(
-    acp: &AcpManager,
-    open: &[OpenAgent],
-    held: &HashSet<Key>,
-    count: usize,
-) -> bool {
-    if count == 0 {
-        return true;
-    }
-    let mut idle = Vec::new();
-    for agent in open {
-        let is_wanted = agent.keys.iter().any(|key| held.contains(key))
-            || agent.chats.iter().any(|chat| wakes_soon(chat));
-        if is_wanted {
-            continue;
-        }
-        match acp.agent_activity(&agent.id).await {
-            Ok(activity) if !activity.has_evidence() => {
-                idle.push((activity.last_active_at, &agent.id));
-            }
-            _ => {}
-        }
-    }
-    if idle.len() < count {
-        return false;
-    }
-    idle.sort_by_key(|(last_active_at, _)| *last_active_at);
-    let mut left = count;
-    for (_, agent) in idle {
-        // It is asked again right before the stop.
-        if close_if_idle(acp, agent, Instant::now(), Duration::ZERO).await {
-            log::info!("[crew] closed idle agent {agent} to make room for another");
-            left -= 1;
-        }
-        if left == 0 {
-            return true;
-        }
-    }
-    false
+/// What an agent answers; `None` when it is gone or takes too long.
+async fn in_time<T>(answer: impl Future<Output = Result<T, String>>) -> Option<T> {
+    let answer = tokio::time::timeout(ANSWER_LIMIT, answer).await;
+    answer.ok()?.ok()
 }
 
 /// Whether the host is about to tell `chat` what its sub-agents did.
 fn wakes_soon(chat: &str) -> bool {
     crate::acp::orchestrator::installed().is_some_and(|engine| engine.wakes_soon(chat))
+}
+
+/// Whether a person's edited draft is about to go to `chat` on this host.
+pub(crate) fn edit_goes_first(chat: &str) -> bool {
+    super::installed().is_some_and(|store| store.requests.edit_goes_first(chat))
 }
 
 /// [`CrewStore::room`] for the agent that is about to reopen `chat` on this
@@ -246,7 +286,7 @@ pub(crate) async fn is_for_places(acp: &AcpManager, agent: &AgentId) -> bool {
         return false;
     };
     let chats = acp.agent_session_ids(agent).await.unwrap_or_default();
-    store.seats_in_places(&chats).is_some()
+    store.are_all_in_places(&chats)
 }
 
 #[cfg(test)]

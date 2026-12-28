@@ -5,6 +5,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::acp::config::SessionId;
 use crate::acp::manager::ReapRecord;
 use crate::acp::AgentActivity;
 use crate::crew::{installed_for_test, test_member, CrewGroup};
@@ -116,7 +117,7 @@ async fn the_agent_that_is_idle_the_longest_is_closed_first() {
 #[tokio::test]
 async fn an_agent_at_work_is_never_closed() {
     type Edit = fn(&mut AgentActivity);
-    let cases: [(&str, Edit); 7] = [
+    let cases: [(&str, Edit); 9] = [
         ("a turn", |a| a.active_turns = 1),
         ("an approval", |a| a.pending_permissions = 1),
         ("a question", |a| a.pending_questions = 1),
@@ -124,6 +125,8 @@ async fn an_agent_at_work_is_never_closed() {
         ("a sub-agent", |a| a.running_subagents = 1),
         ("a Troupe sub-agent", |a| a.running_orchestrated_runs = 1),
         ("a command", |a| a.running_background_commands = 1),
+        ("a terminal", |a| a.running_terminals = 1),
+        ("work outside a turn", |a| a.unprompted_sessions = 1),
     ];
     for (what, begin) in cases {
         let shop = Shop::with_room_for(1);
@@ -149,6 +152,91 @@ async fn an_agent_that_gets_a_turn_right_before_the_stop_stays() {
     *record.turn_begins_at_probe.lock() = Some(3);
     assert_eq!(shop.room("ben").await.unwrap_err(), NoRoom);
     assert!(shop.is_open(&ana));
+}
+
+/// The agent looks idle until its driver gets the prompt.
+#[tokio::test]
+async fn an_agent_that_is_about_to_get_a_prompt_is_never_closed() {
+    let shop = Shop::with_room_for(1);
+    let (ana, _) = shop.open("ana", 60);
+    let chat = "shop-ana";
+
+    let turn = shop.acp.starting_turns().begin(&ana, chat, None);
+    assert_eq!(shop.room("ben").await.unwrap_err(), NoRoom, "a prompt");
+    drop(turn);
+    let moving = shop.acp.begin_host_move(&SessionId(chat.into())).await;
+    assert_eq!(shop.room("ben").await.unwrap_err(), NoRoom, "a move");
+    drop(moving);
+    assert!(shop.store.requests.claim_edits(chat));
+    assert_eq!(shop.room("ben").await.unwrap_err(), NoRoom, "an edit");
+    assert!(shop.is_open(&ana));
+
+    // Another try of an edit the agent refused opens the chat again.
+    shop.store.requests.edit_refused(chat);
+    assert!(shop.room("ben").await.unwrap().is_some());
+    assert!(!shop.is_open(&ana));
+}
+
+/// An agent that knows no call to open a session again loses it.
+#[tokio::test]
+async fn an_agent_that_loses_its_chat_is_closed_last() {
+    let shop = Shop::with_room_for(2);
+    let (ana, _) = shop.open("ana", 60);
+    let (ben, _) = shop.open("ben", 10);
+    shop.acp.let_test_agent_resume(&ben);
+    assert!(shop.room("cleo").await.unwrap().is_some());
+    assert!(shop.is_open(&ana) && !shop.is_open(&ben));
+}
+
+/// A client may open the chat of a group on the agent of the personal one.
+#[tokio::test]
+async fn a_chat_that_is_live_on_a_personal_agent_needs_no_place() {
+    let shop = Shop::with_room_for(1);
+    let hire = shop.store.state().member("ana").unwrap().created_at;
+    let personal = shop
+        .store
+        .set_member_chat(&id("ana"), hire, Some("ana-chat"));
+    personal.unwrap();
+    shop.store.chat_in_group("ana", SHOP, "shop-ana");
+    let both = HashSet::from(["ana-chat".to_string(), "shop-ana".to_string()]);
+    let own = AgentId("agent-of-ana".into());
+    shop.acp
+        .install_test_agent_with_reap_state(own.clone(), both, false, false);
+    let (ben, _) = shop.open("ben", 60);
+
+    let ana = shop.room("ana").await.unwrap();
+    assert!(ana.is_some());
+    assert!(shop.is_open(&ben), "nothing is closed for it");
+    // It is held now, and still does not count.
+    assert!(shop.room("cleo").await.unwrap().is_some());
+    assert!(!shop.is_open(&ben) && shop.is_open(&own));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_that_hangs_does_not_hold_up_the_others() {
+    let shop = Shop::with_room_for(1);
+    let hangs = AgentId("hangs".into());
+    shop.acp
+        .install_test_agent_that_stops_answering(hangs.clone());
+    let (ana, _) = shop.open("ana", 60);
+    let room = tokio::time::timeout(Duration::from_secs(60), shop.room("ben")).await;
+    assert!(room.expect("an answer").unwrap().is_some());
+    assert!(shop.is_open(&hangs) && !shop.is_open(&ana));
+}
+
+/// After changes of agents there may be more than one too many.
+#[tokio::test]
+async fn too_many_open_agents_go_one_by_one_as_they_get_idle() {
+    let mut shop = Shop::with_room_for(3);
+    let (ana, _) = shop.open("ana", 60);
+    let (ben, record) = shop.open("ben", 60);
+    record.activity.lock().active_turns = 1;
+    shop.store.open_agents.limit = 1;
+    assert_eq!(shop.room("cleo").await.unwrap_err(), NoRoom);
+    assert!(!shop.is_open(&ana) && shop.is_open(&ben));
+    record.activity.lock().active_turns = 0;
+    assert!(shop.room("cleo").await.unwrap().is_some());
+    assert!(!shop.is_open(&ben));
 }
 
 #[tokio::test]
@@ -218,6 +306,12 @@ async fn an_agent_for_a_group_is_reaped_after_five_minutes_and_a_personal_one_is
     assert!(reap_idle_agents(&acp, after(4), half_an_hour)
         .await
         .is_empty());
+    // An edit that is about to go there keeps it.
+    assert!(store.requests.claim_edits("open-agents-group"));
+    assert!(reap_idle_agents(&acp, after(6), half_an_hour)
+        .await
+        .is_empty());
+    assert!(store.requests.next_edit("open-agents-group").is_none());
     assert_eq!(reap_idle_agents(&acp, after(6), half_an_hour).await, [shop]);
     assert_eq!(reap_idle_agents(&acp, after(31), half_an_hour).await, [own]);
 

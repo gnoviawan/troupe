@@ -1817,6 +1817,13 @@ impl AcpManager {
             .ok_or_else(|| format!("unknown agent: {agent_id}"))
     }
 
+    /// Whether the agent says it can open a chat again that it had before.
+    pub(crate) fn can_reopen_chats(&self, agent_id: &AgentId) -> bool {
+        self.capabilities(agent_id).is_ok_and(|caps| {
+            gate_resume_session(&caps).is_ok() || gate_load_session(&caps).is_ok()
+        })
+    }
+
     /// Resolve the stable agent namespace (config id or safe fallback) for a
     /// live agent. Returns `Ok(Some(namespace))` when the agent has a stable
     /// namespace, `Ok(None)` when it has none, or `Err` when the agent is
@@ -3144,7 +3151,8 @@ impl AcpManager {
     }
 
     /// Stop an agent for the idle reaper: same teardown as [`Self::kill`], but
-    /// announced with reason `reaped`.
+    /// announced with reason `reaped`. Refused while a turn is being made ready
+    /// for the agent.
     pub async fn reap_agent(&self, agent_id: &AgentId) -> Result<(), String> {
         self.stop_agent(agent_id, ExitIntent::Reaped).await
     }
@@ -3153,32 +3161,52 @@ impl AcpManager {
     /// `Drop`). The driver still winds down and kills the agent process; only
     /// the wait for its thread is skipped. Idempotent.
     pub(crate) fn kill_detached(&self, agent_id: &AgentId) {
-        drop(self.detach_agent(agent_id, ExitIntent::Killed));
+        if let Ok(entry) = self.take_entry(agent_id, ExitIntent::Killed) {
+            drop(self.wind_down(agent_id, ExitIntent::Killed, entry));
+        }
     }
 
     async fn stop_agent(&self, agent_id: &AgentId, intent: ExitIntent) -> Result<(), String> {
-        if let Some(handle) = self.detach_agent(agent_id, intent) {
+        let entry = self.take_entry(agent_id, intent)?;
+        if let Some(handle) = self.wind_down(agent_id, intent, entry) {
             // Bounded join: a wedged agent must never make `kill` hang.
             join_thread_bounded(handle).await;
         }
         Ok(())
     }
 
-    /// Deregister the agent and ask its driver to shut down. Returns the
-    /// driver thread to join, or `None` when the agent is already gone.
-    fn detach_agent(&self, agent_id: &AgentId, intent: ExitIntent) -> Option<JoinHandle<()>> {
+    /// Deregister the agent. `None` when it is already gone.
+    fn take_entry(
+        &self,
+        agent_id: &AgentId,
+        intent: ExitIntent,
+    ) -> Result<Option<AgentEntry>, String> {
+        let mut agents = self.agents.lock();
+        // Under the lock: a turn is noted before it looks the agent up, so it
+        // is either seen here or finds the agent gone.
+        if intent == ExitIntent::Reaped && self.starting_turns.on(agent_id) > 0 {
+            return Err("a turn is being made ready for it".to_string());
+        }
         // The exit intent is recorded under the same `agents` lock the
         // driver's self-reap removes its entry under, so a teardown that races
         // this stop either removed the entry first (nothing to stop) or reads
         // the intent already set and announces `killed`/`reaped`.
-        let entry = {
-            let mut agents = self.agents.lock();
-            let entry = agents.remove(agent_id);
-            if let Some(entry) = &entry {
-                entry.exit.set(intent);
-            }
-            entry
-        };
+        let entry = agents.remove(agent_id);
+        if let Some(entry) = &entry {
+            entry.exit.set(intent);
+        }
+        Ok(entry)
+    }
+
+    /// Ask the driver of an agent that [`Self::take_entry`] deregistered to
+    /// shut down. Returns the driver thread to join, or `None` when the agent
+    /// was already gone.
+    fn wind_down(
+        &self,
+        agent_id: &AgentId,
+        intent: ExitIntent,
+        entry: Option<AgentEntry>,
+    ) -> Option<JoinHandle<()>> {
         // Orchestrated runs whose parent agent is this one stop with it in
         // the driver teardown (`settle_orphaned_runs`), which every exit runs.
         //
@@ -3546,6 +3574,15 @@ impl AcpManager {
             },
         );
         record
+    }
+
+    /// Fixture: `agent_id` says that it can resume a session.
+    #[cfg(test)]
+    pub(crate) fn let_test_agent_resume(&self, agent_id: &AgentId) {
+        let mut agents = self.agents.lock();
+        if let Some(entry) = agents.get_mut(agent_id) {
+            entry.capabilities.session_capabilities.resume = Some(Default::default());
+        }
     }
 
     /// CAP-11 (VG2): install a test agent whose capabilities pass
