@@ -231,6 +231,8 @@ pub fn diagram_zoom<S: 'static>(
         }
         None => room,
     };
+    // Below the window's caption buttons, where they lie over the view.
+    let top = 16.0 + crate::shell::caption_height();
     let body = col()
         .key(format!("{DIAGRAM_ZOOM}-dialog"))
         .role("dialog")
@@ -239,8 +241,10 @@ pub fn diagram_zoom<S: 'static>(
         .w_full()
         .h_full()
         .padding(16.0)
+        .pt(top)
         .fill(c.background.alpha(0.95))
         .child(room)
-        .child(row().pin(None, Some(16.0), Some(16.0), None).child(icon_action_group(t, false, buttons)));
+        .children(crate::shell::caption_band().map(|band| band.pin(Some(0.0), Some(0.0), Some(0.0), None)))
+        .child(row().pin(None, Some(top), Some(16.0), None).child(icon_action_group(t, false, buttons)));
     layer.push(shut.surface(body));
 }

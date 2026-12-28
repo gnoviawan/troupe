@@ -4,16 +4,16 @@
 use client::link::Status;
 use model::crew_asks::{Asks, AsksView, hire_says};
 use model::crew_profile::{Profile, profiles};
-use rune::{El, TextEdit, col, icon, row, text};
+use model::setup::agents::crew_name;
+use rune::{El, TextEdit, col, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
-use theme::icons as i;
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::paint::shadows;
 use ui::type_::sans;
 
 use super::hire::{line, line_button, quiet};
-use super::members::{Call, Editor, NEW_ROLE, default_agent};
+use super::members::{Call, Editor, default_agent};
 use super::routines::unknown_read;
 use crate::State;
 use crate::sync::Pending;
@@ -60,9 +60,9 @@ impl Editor {
     /// changed since.
     pub(super) fn leave_profile(&mut self, agent: &str) {
         let Some(profile) = self.profile.take() else { return };
-        if self.agent == profile.agent_id && self.model.text.trim() == profile.model {
+        if self.agent == profile.agent_id && self.model == profile.model {
             self.agent = agent.to_owned();
-            self.model = TextEdit::new("");
+            self.model.clear();
             self.thinking = None;
         }
     }
@@ -82,15 +82,18 @@ impl Editor {
         }
         self.role = TextEdit::new(words);
         self.clip_role();
+        // In Code a role that is there opens as it reads. An empty one is there to be written.
+        self.preview = self.in_code && !words.is_empty();
         self.role_opened = self.role.text.clone();
     }
 }
 
 impl State {
-    /// The name of the agent a hire runs on.
+    /// What the form calls the agent it runs on: Crew names the AI, Code the agent.
     pub(super) fn hire_agent_name(&self, e: &Editor) -> String {
         let agent = self.session.composer.agents.iter().find(|a| a.id == e.agent);
-        agent.map_or_else(|| model::settings::subagents::agent_short_name(&e.agent), |a| a.name.clone())
+        let name = agent.map_or_else(|| model::settings::subagents::agent_short_name(&e.agent), |a| a.name.clone());
+        if e.in_code { name } else { crew_name(&e.agent, &name) }
     }
 
     /// The hire form, while it can still change.
@@ -107,11 +110,13 @@ impl State {
                 e.start = Start::Job;
                 e.job = None;
                 e.leave_profile(&agent);
-                e.fill_role(NEW_ROLE);
+                e.fill_role("");
+                e.on_form = false;
             }
             Start::Profile => {
                 let Some(e) = self.open_hire().filter(|e| e.start != Start::Profile) else { return };
                 e.start = Start::Profile;
+                e.on_form = false;
                 self.read_profiles();
             }
         }
@@ -131,10 +136,11 @@ impl State {
             e.title = TextEdit::new("");
         }
         e.agent = profile.agent_id.clone();
-        e.model = TextEdit::new(&profile.model);
+        e.model.clone_from(&profile.model);
         e.thinking = None;
-        e.fill_role(if profile.description.is_empty() { NEW_ROLE } else { &profile.description });
+        e.fill_role(&profile.description);
         e.profile = Some(profile);
+        e.on_form = true;
         log::info!("[crew] a hire copies a sub-agent profile");
     }
 
@@ -176,11 +182,23 @@ impl State {
         }
     }
 
-    /// Whether a screen that lists the profiles is open and nothing has asked for them yet.
-    pub(super) fn profiles_wanted(&self) -> bool {
-        let hire = self.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none() && e.start == Start::Profile);
+    /// Reads what an open form or Code's Crew page shows and nothing has asked for yet: the
+    /// profiles, and the models of the picked agent. True when the screen changes for it.
+    pub(super) fn hire_reads(&mut self) -> bool {
+        if self.session.status != Status::Live {
+            return false;
+        }
+        let editor = self.crew_ui.editor.as_ref();
+        let hire = editor.is_some_and(|e| e.id.is_none());
+        if let Some(agent) = editor.filter(|e| e.brain || e.id.is_none()).map(|e| e.agent.clone()) {
+            self.agent_models_read(&agent);
+        }
         let home = self.code_page_on().is_some_and(|page| page.pick == Start::Profile);
-        (hire || home) && self.crew_ui.profiles == Profiles::Unread && self.session.status == Status::Live
+        let wanted = (hire || home) && self.crew_ui.profiles == Profiles::Unread;
+        if wanted {
+            self.read_profiles();
+        }
+        wanted
     }
 }
 
@@ -200,7 +218,7 @@ pub(super) fn choices(t: &Tokens, key: &str, label: &str, choices: Vec<El>) -> E
 }
 
 /// One of a few; the picked one is a keycap.
-pub(super) fn choice(t: &Tokens, key: String, words: &str, mark: Option<El>, picked: bool, locked: bool, phone: bool) -> El {
+pub(super) fn choice(t: &Tokens, key: String, words: &str, picked: bool, locked: bool, phone: bool) -> El {
     let c = &t.colors;
     let ink = if picked { c.foreground } else { c.muted_foreground };
     let out = row()
@@ -213,47 +231,11 @@ pub(super) fn choice(t: &Tokens, key: String, words: &str, mark: Option<El>, pic
         .focus_ring(2.0, -2.0, c.focus_ring)
         .h(if phone { 44.0 } else { 24.0 })
         .px(10.0)
-        .gap(8.0)
         .items_center()
         .radius(6.0)
         .hover(c.row_hover)
-        .children(mark)
         .child(text(words.to_owned()).font(sans(if phone { 15.0 } else { 12.0 }, 500.0, 16.0)).color(ink).single_line());
     if picked { shadows(out.fill(c.keycap_fill), &t.shadows.keycap_shadow) } else { out }
-}
-
-pub(super) fn profile_choice(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
-    let e = s.crew_ui.editor.as_ref()?;
-    let mark = icon(&i::GIT_BRANCH, if phone { 18.0 } else { 14.0 }).color(t.colors.muted_foreground).a11y_hidden();
-    (s.crew_ui.profiles != Profiles::Hidden).then(|| {
-        let picked = e.start == Start::Profile;
-        choice(t, "crew-start-profile".to_owned(), "Sub-agent profile", Some(mark), picked, e.saving, phone)
-            .on_press(|s: &mut State| s.hire_start(Start::Profile))
-    })
-}
-
-pub(super) fn blank_choice(t: &'static Tokens, e: &Editor, phone: bool) -> El {
-    choice(t, "crew-start-blank".to_owned(), "Blank", None, e.start == Start::Blank, e.saving, phone)
-        .on_press(|s: &mut State| s.hire_start(Start::Blank))
-}
-
-/// Job, Sub-agent profile or Blank, over Crew's job cards.
-pub(super) fn start_switch(s: &State, t: &'static Tokens, phone: bool) -> El {
-    let e = s.crew_ui.editor.as_ref().expect("open editor");
-    let job = choice(t, "crew-start-job".to_owned(), "Job", None, e.start == Start::Job, e.saving, phone)
-        .on_press(|s: &mut State| s.hire_start(Start::Job));
-    let starts = [Some(job), profile_choice(s, t, phone), Some(blank_choice(t, e, phone))];
-    row()
-        .w_full()
-        .gap(10.0)
-        .items_center()
-        .flex_wrap()
-        .child(start_label(t, phone))
-        .child(choices(t, "crew-start", "Start from", starts.into_iter().flatten().collect()))
-}
-
-pub(super) fn start_label(t: &Tokens, phone: bool) -> El {
-    text("Start from").font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0)).color(t.colors.muted_foreground).single_line()
 }
 
 /// The host's sub-agent profiles to copy one from.
@@ -316,7 +298,6 @@ fn profile_row(s: &State, t: &'static Tokens, p: &Profile, phone: bool) -> El {
                 )
                 .child(text(about).font(sans(size, 400.0, 18.0)).color(c.muted_foreground).single_line().truncate()),
         )
-        .children(picked.then(|| icon(&i::CHECK, 14.0).color(c.foreground).a11y_hidden()))
         .on_press(move |s: &mut State| s.pick_hire_profile(&id));
     if picked {
         out = out.fill(c.foreground.alpha(0.10));

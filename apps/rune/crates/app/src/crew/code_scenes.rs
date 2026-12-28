@@ -23,7 +23,7 @@ fn with_project(s: &mut State) {
     s.session.workspace.activate("shop", None);
 }
 
-fn profiles(s: &mut State) {
+pub(super) fn profiles(s: &mut State) {
     let list = json!({"profiles": [
         {"id": "reviewer", "agentId": "assistant", "agentName": "Assistant", "model": "large", "mode": "auto", "approvals": "ask",
          "description": "Review changes for bugs before they merge. Say what breaks and how to see it."},

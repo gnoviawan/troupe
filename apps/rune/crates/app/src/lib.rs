@@ -206,6 +206,8 @@ mod crew_apps_tests;
 #[cfg(test)]
 mod crew_tests;
 #[cfg(test)]
+mod crew_today_tests;
+#[cfg(test)]
 mod crew_approvals_tests;
 #[cfg(test)]
 mod crew_intro_tests;
@@ -253,6 +255,8 @@ mod crew_activity_tests;
 mod crew_page_switch_tests;
 #[cfg(test)]
 mod crew_shell_tests;
+#[cfg(test)]
+mod crew_rail_tests;
 #[cfg(test)]
 mod crew_transcript_tests;
 mod device_trust;
@@ -1596,6 +1600,11 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about", crew::about_scene),
             ("crew-member-working", crew::working_scene),
             ("crew-switch", crew::switch_scene),
+            ("crew-rail", crew::rail_scene),
+            ("crew-rail-folded", crew::rail_folded_scene),
+            ("crew-rail-phone", crew::rail_phone_scene),
+            ("code-crew-rail", crew::code_rail_scene),
+            ("code-crew-rail-folded", crew::code_rail_folded_scene),
             ("crew-shell", crew::shell_scene),
             ("crew-shell-phone", crew::shell_phone_scene),
             ("crew-members", crew::members_scene),
@@ -1610,6 +1619,11 @@ fn window_spec() -> AppSpec<State> {
             ("crew-member-detailed", crew::detailed_scene),
             ("crew-member-window-buttons", crew::member_window_buttons_scene),
             ("crew-hire", crew::hire_scene),
+            ("crew-hire-form", crew::hire_form_scene),
+            ("crew-hire-jobs", crew::hire_jobs_scene),
+            ("crew-hire-refused", crew::hire_refused_scene),
+            ("crew-edit-brain", crew::edit_brain_scene),
+            ("crew-edit-name", crew::edit_name_scene),
             ("crew-hire-apps", crew::hire_apps_scene),
             ("crew-hire-no-apps", crew::hire_no_apps_scene),
             ("crew-hire-no-agent", crew::hire_no_agent_scene),
@@ -1642,6 +1656,10 @@ fn window_spec() -> AppSpec<State> {
             ("crew-routine-app-found", crew::event_found_scene),
             ("crew-routine-app-edit", crew::event_edit_scene),
             ("crew-about-routines", crew::about_phone_scene),
+            ("crew-today-busy", crew::today_busy_scene),
+            ("crew-today-menu", crew::today_menu_scene),
+            ("crew-today-paused", crew::today_paused_scene),
+            ("crew-today-quiet", crew::today_quiet_scene),
             ("crew-today-routines", crew::today_columns_scene),
             ("crew-today-routines-all", crew::today_all_scene),
             ("crew-routine-marker-simple", crew::marker_simple_scene),
@@ -1724,6 +1742,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-failed", crew::group_failed_scene),
             ("crew-group-empty", crew::group_empty_scene),
             ("crew-group-unsupported", crew::group_unsupported_scene),
+            ("crew-chat-group-gone", crew::chat_group_gone_scene),
             ("crew-chat-handoff", crew::chat_hand_offs_scene),
             ("crew-chat-handoff-phone", crew::chat_hand_offs_phone_scene),
             ("crew-chat-handoff-detailed", crew::chat_hand_offs_detailed_scene),
