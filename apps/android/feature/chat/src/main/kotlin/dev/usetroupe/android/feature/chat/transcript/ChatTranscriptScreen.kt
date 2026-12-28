@@ -47,6 +47,8 @@ import dev.usetroupe.android.feature.chat.transcript.markdown.TableGrid
 import dev.usetroupe.android.feature.chat.transcript.markdown.TableToolbar
 import dev.usetroupe.android.feature.chat.transcript.media.AttachmentPreview
 import dev.usetroupe.android.feature.chat.transcript.media.AttachmentPreviewHost
+import dev.usetroupe.android.feature.chat.transcript.media.LocalAgentWorks
+import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaPlace
 
 /**
  * The chat transcript (`AgentChatPanel` + `ChatTimelineStage` on the phone): the restore states,
@@ -101,7 +103,12 @@ fun ChatTranscriptScreen(
 
     val phase = readyOnceLanded(state.phase)
     val cardSheets = remember { CardSheets() }
-    CompositionLocalProvider(LocalMarkdownActions provides actions, LocalCardSheets provides cardSheets) {
+    CompositionLocalProvider(
+        LocalMarkdownActions provides actions,
+        LocalCardSheets provides cardSheets,
+        LocalMediaPlace provides state.place,
+        LocalAgentWorks provides state.runningIndicator,
+    ) {
         Box(modifier.fillMaxSize().background(colors.terminalBg)) {
             Column(Modifier.fillMaxSize().imePadding()) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {

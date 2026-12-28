@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,11 +40,13 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.transcript.markdown.LocalMarkdownActions
+import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaPlace
 import dev.usetroupe.android.feature.chat.transcript.media.MediaImageState
 import dev.usetroupe.android.feature.chat.transcript.media.PlayDisc
 import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
 import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaKind
 import dev.usetroupe.android.feature.chat.transcript.media.TILE_IMAGE_PX
+import dev.usetroupe.android.feature.chat.transcript.media.mediaAddress
 import dev.usetroupe.android.feature.chat.transcript.media.rememberMediaImage
 
 /** Pictures, and what the reader turns over or opens to read, in the tool list. */
@@ -61,14 +64,16 @@ internal val ToolMedia: Map<String, CardDrawing> = drawings {
 private const val WIDE_PICTURE = 16.0 / 9.0
 
 /**
- * The picture at [src] once it has loaded, cropped to its frame or [whole]; a tap opens it. Until
+ * The picture an agent [written] once it has loaded, cropped to its frame or [whole]; a tap opens it. Until
  * then, and for one that cannot load, its frame and what it is of. Without a [ratio] it keeps its
  * own shape. [onOpen] replaces what a tap does; its caller says what the picture is of.
  */
 @Composable
-internal fun Picture(src: String, alt: String, ratio: Double?, radius: Dp, whole: Boolean, onOpen: (() -> Unit)? = null) {
+internal fun Picture(written: String, alt: String, ratio: Double?, radius: Dp, whole: Boolean, onOpen: (() -> Unit)? = null) {
     val colors = TroupeTheme.colors
     val actions = LocalMarkdownActions.current
+    val place = LocalMediaPlace.current
+    val src = remember(written, place) { mediaAddress(written, place) }
     val image = (rememberMediaImage(src, TILE_IMAGE_PX) as? MediaImageState.Ready)?.bitmap
     val own = image?.takeIf { it.width > 0 && it.height > 0 }?.let { it.width.toDouble() / it.height }
     val shape = RoundedCornerShape(radius)

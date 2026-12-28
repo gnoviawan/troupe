@@ -202,7 +202,7 @@ object ChatMapping {
         val prompt = turn.items.firstOrNull() as? TranscriptItem.UserMessage ?: return null
         val answered = turn.items.drop(1).any { item ->
             when (item) {
-                is TranscriptItem.AssistantText -> item.text.isNotBlank()
+                is TranscriptItem.AssistantText -> item.text.isNotBlank() || item.media.isNotEmpty()
                 is TranscriptItem.Thought -> item.text.isNotBlank()
                 is TranscriptItem.UserMessage -> false
                 else -> true

@@ -40,6 +40,7 @@ import dev.usetroupe.android.feature.chat.transcript.cards.cardKey
 import dev.usetroupe.android.feature.chat.transcript.cards.isCard
 import dev.usetroupe.android.feature.chat.transcript.media.FileChip
 import dev.usetroupe.android.feature.chat.transcript.media.HtmlPreviewCard
+import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaPlace
 import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaBlock
 import dev.usetroupe.android.feature.chat.transcript.media.lightboxItems
 import dev.usetroupe.android.feature.chat.transcript.media.replyMediaItem
@@ -171,26 +172,29 @@ private fun MarkdownBlock(block: MdBlock, caret: Boolean, animate: Boolean, pref
             val link = if (prefix == null) standaloneLink(block) else null
             if (single is MdMath && single.display && prefix == null) {
                 FormulaBlock(single.tex, color)
-            } else if (single is MdImage && prefix == null) {
-                ReplyMedia(listOf(single))
-            } else if (single is MdFilePath && prefix == null) {
-                LoneFile(single)
             } else if (link != null) {
                 LinkCard(link)
             } else {
-                val prose = remember(block, colors, actions, prefix) { buildProse(block.inlines, colors, actions, prefix) }
-                ProseText(prose, proseStyle(), color, colors, Modifier.fillMaxWidth(), caret = caret, animate = animate)
+                WithPictures(block.inlines, prefix) { words, opening, last ->
+                    val lone = words.singleOrNull()
+                    if (lone is MdFilePath && opening == null) {
+                        LoneFile(lone)
+                    } else {
+                        val prose = remember(words, colors, actions, opening) { buildProse(words, colors, actions, opening) }
+                        ProseText(prose, proseStyle(), color, colors, Modifier.fillMaxWidth(), caret = caret && last, animate = animate)
+                    }
+                }
             }
         }
-        is MdHeading -> {
-            val prose = remember(block, colors, actions, prefix) { buildProse(block.inlines, colors, actions, prefix) }
+        is MdHeading -> WithPictures(block.inlines, prefix) { words, opening, last ->
+            val prose = remember(words, colors, actions, opening) { buildProse(words, colors, actions, opening) }
             ProseText(
                 prose,
                 headingStyle(block.level),
                 color,
                 colors,
                 Modifier.fillMaxWidth().semantics { heading() },
-                caret = caret,
+                caret = caret && last,
                 animate = animate,
             )
         }
@@ -212,6 +216,32 @@ private fun MarkdownBlock(block: MdBlock, caret: Boolean, animate: Boolean, pref
         is MdCodeBlock -> CodeBlockView(block)
         is MdTable -> MarkdownTableView(block)
         is MdGallery -> ReplyMedia(block.images)
+    }
+}
+
+/**
+ * The [words] of a paragraph or heading, each run of them told whether it opens the block with
+ * [prefix] and whether it ends it, with the pictures between them and those that go under it.
+ */
+@Composable
+private fun WithPictures(
+    inlines: List<MdInline>,
+    prefix: AnnotatedString?,
+    words: @Composable (inlines: List<MdInline>, opening: AnnotatedString?, last: Boolean) -> Unit,
+) {
+    val parts = remember(inlines) { partsAtPictures(inlines) }
+    val under = remember(inlines) { picturesUnder(inlines) }
+    if (parts == null && under.isEmpty()) return words(inlines, prefix, true)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val shown = parts ?: listOf(TextPart.Words(inlines))
+        if (prefix != null && shown.first() is TextPart.Pictures) words(emptyList(), prefix, false)
+        shown.forEachIndexed { index, part ->
+            when (part) {
+                is TextPart.Words -> words(part.inlines, prefix.takeIf { index == 0 }, index == shown.lastIndex)
+                is TextPart.Pictures -> ReplyMedia(part.images)
+            }
+        }
+        if (under.isNotEmpty()) ReplyMedia(under)
     }
 }
 
@@ -268,7 +298,8 @@ private fun listItemGap(previous: MdBlock, next: MdBlock): Dp = if (next is MdLi
 @Composable
 private fun ReplyMedia(images: List<MdImage>) {
     val actions = LocalMarkdownActions.current
-    val items = remember(images) { images.map { replyMediaItem(it.url, it.alt) } }
+    val place = LocalMediaPlace.current
+    val items = remember(images, place) { images.map { replyMediaItem(it.url, it.alt, place) } }
     ReplyMediaBlock(items, onOpen = { index -> actions.onMedia(lightboxItems(items), index) })
 }
 

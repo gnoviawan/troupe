@@ -62,9 +62,9 @@ import dev.usetroupe.android.core.model.BackgroundCommandState
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.drafts.DraftKeeper
-import dev.usetroupe.android.drafts.Outbox
 import dev.usetroupe.android.drafts.DraftKey
 import dev.usetroupe.android.drafts.DraftStay
+import dev.usetroupe.android.drafts.Outbox
 import dev.usetroupe.android.drafts.sameAs
 import dev.usetroupe.android.feature.chat.composer.AddPage
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
@@ -102,6 +102,7 @@ import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
 import dev.usetroupe.android.feature.chat.transcript.cards.CardHooks
 import dev.usetroupe.android.feature.chat.transcript.cards.CardStore
 import dev.usetroupe.android.feature.chat.transcript.cards.CardToolCalls
+import dev.usetroupe.android.feature.chat.transcript.media.MediaPlace
 import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
 import dev.usetroupe.android.feature.chat.work.ChatWorkUiState
 import dev.usetroupe.android.feature.chat.work.FileDiffUiState
@@ -557,7 +558,7 @@ class ChatViewModel(
             chatTitle = i.chat?.displayTitle,
             agentNames = agentNames(i.entries),
             cardOnTurn = cardOnTurn(i, l),
-        ).copy(editing = l.editing, chatId = i.id)
+        ).copy(editing = l.editing, chatId = i.id, place = i.workspace?.let { MediaPlace(it.hostId, i.chat?.cwd) })
     }.flowOn(compute)
 
     /**
@@ -703,6 +704,7 @@ class ChatViewModel(
             agentName = agentName,
             transcript = transcript.copy(
                 editEnabled = false,
+                place = i.workspace?.let { MediaPlace(it.hostId, i.model?.let { chat -> SubagentLens.folder(chat, dispatchId) } ?: i.chat?.cwd) },
                 rows = transcript.rows.map { row -> if (row is TranscriptRow.User) row.copy(from = agentName ?: PARENT_AGENT) else row },
             ),
             work = work,

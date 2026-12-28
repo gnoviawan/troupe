@@ -549,3 +549,32 @@ private fun PreviewSketch() {
         Box(Modifier.fillMaxWidth(0.42f).height(26.dp).clip(RoundedCornerShape(6.dp)).background(page.primary))
     }
 }
+
+private val CellShape = RoundedCornerShape(10.dp)
+
+/** The pictures of a table's cell: small tiles, since a full one would push the other columns off the screen. */
+@Composable
+internal fun CellPictures(items: List<ReplyMediaItem>, onOpen: (ReplyMediaItem) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(GridGap)) {
+        items.forEach { item ->
+            val tile = Modifier.size(width = 120.dp, height = 90.dp).clip(CellShape)
+            when {
+                !isLoadableMediaUrl(item.url) -> MediaAltChip(item.alt)
+                item.kind == ReplyMediaKind.Video -> Box(
+                    tile
+                        .background(TroupeTheme.colors.muted)
+                        .clickable(role = Role.Button, onClickLabel = "Open video") { onOpen(item) }
+                        .semantics { contentDescription = "Video: ${item.name}" },
+                    contentAlignment = Alignment.Center,
+                ) { PlayGlyph(18.dp, TroupeTheme.colors.foreground) }
+                else -> when (val state = rememberMediaImage(item.url, CELL_IMAGE_PX)) {
+                    is MediaImageState.Failed -> MediaFailedChip(item.name, state.why)
+                    else -> ImageTile(item, state, tile) { onOpen(item) }
+                }
+            }
+        }
+    }
+}
+
+/** The long edge a cell's tile asks for: 120dp on a 3x screen, and more for a wide picture it crops. */
+private const val CELL_IMAGE_PX = 576

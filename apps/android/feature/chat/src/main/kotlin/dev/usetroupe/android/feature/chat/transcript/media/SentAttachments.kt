@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.data.composer.SentAttachment
+import dev.usetroupe.android.core.data.composer.SentMedia
 import dev.usetroupe.android.core.data.composer.fileExtension
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
@@ -50,6 +51,7 @@ import dev.usetroupe.android.core.design.rememberMenuMotion
 import dev.usetroupe.android.core.design.sheet.OverPage
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
+import dev.usetroupe.android.feature.chat.transcript.markdown.LocalMarkdownActions
 
 /** What a tap on an attachment opens, in a sent message and in the composer. */
 @Immutable
@@ -67,6 +69,20 @@ internal fun previewOf(attachments: List<SentAttachment>, index: Int): Attachmen
     if (picked.mediaItem() == null) return null
     val before = attachments.subList(0, index).count { it.isVisual }
     return AttachmentPreview.Media(attachments.filter { it.isVisual }.mapNotNull { it.mediaItem() }, before)
+}
+
+/** The same attachments, a picture or video on the computer's disk by the address a loader takes, or as a file where none leads there. */
+internal fun List<SentAttachment>.at(place: MediaPlace?): List<SentAttachment> = map { attachment ->
+    when (attachment) {
+        is SentAttachment.Image -> attachment.media.at(place)?.let { attachment.copy(media = it) } ?: SentAttachment.File(attachment.name, "image/*")
+        is SentAttachment.Video -> attachment.media.at(place)?.let { attachment.copy(media = it) } ?: SentAttachment.File(attachment.name, "video/*")
+        is SentAttachment.Audio, is SentAttachment.File, is SentAttachment.TextFile -> attachment
+    }
+}
+
+private fun SentMedia.at(place: MediaPlace?): SentMedia? {
+    val written = address ?: return this
+    return mediaAddress(written, place).ifEmpty { null }?.let { if (it == written) this else SentMedia.url(it) }
 }
 
 private val SentAttachment.isVisual: Boolean get() = this is SentAttachment.Image || this is SentAttachment.Video
@@ -116,11 +132,13 @@ private val CardShape = RoundedCornerShape(12.dp)
  */
 @Composable
 internal fun SentAttachments(
-    attachments: List<SentAttachment>,
+    sent: List<SentAttachment>,
     onOpen: (AttachmentPreview) -> Unit,
     onLongPress: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
+    val place = LocalMediaPlace.current
+    val attachments = remember(sent, place) { sent.at(place) }
     val open = { index: Int -> previewOf(attachments, index)?.let(onOpen); Unit }
     val visuals = remember(attachments) { attachments.withIndex().filter { it.value.isVisual } }
     Column(modifier, horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -142,6 +160,30 @@ internal fun SentAttachments(
                 is SentAttachment.Audio -> AudioRow(ReplyMediaItem(ReplyMediaKind.Audio, attachment.media.url, attachment.name))
                 is SentAttachment.File -> FileCard(attachment.name, attachment.mimeType, onClick = null, onLongPress = null)
                 is SentAttachment.TextFile -> FileCard(attachment.name, "text/plain", onClick = { open(index) }, onLongPress = onLongPress)
+            }
+        }
+    }
+}
+
+/**
+ * What an agent sent beside its words, or what a step gave back: pictures and clips as those of a
+ * reply, then files as cards. A tap on embedded text goes to [onText].
+ */
+@Composable
+internal fun ReplyAttachments(sent: List<SentAttachment>, modifier: Modifier = Modifier, onText: ((SentAttachment.TextFile) -> Unit)? = null) {
+    val place = LocalMediaPlace.current
+    val actions = LocalMarkdownActions.current
+    val attachments = remember(sent, place) { sent.at(place) }
+    val media = remember(attachments) {
+        attachments.mapNotNull { if (it is SentAttachment.Audio) ReplyMediaItem(ReplyMediaKind.Audio, it.media.url, it.name) else it.mediaItem() }
+    }
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (media.isNotEmpty()) ReplyMediaBlock(media, onOpen = { index -> actions.onMedia(lightboxItems(media), index) })
+        attachments.forEach { attachment ->
+            when (attachment) {
+                is SentAttachment.File -> FileCard(attachment.name, attachment.mimeType, onClick = null, onLongPress = null)
+                is SentAttachment.TextFile -> FileCard(attachment.name, "text/plain", onClick = onText?.let { { it(attachment) } }, onLongPress = null)
+                is SentAttachment.Image, is SentAttachment.Video, is SentAttachment.Audio -> Unit
             }
         }
     }

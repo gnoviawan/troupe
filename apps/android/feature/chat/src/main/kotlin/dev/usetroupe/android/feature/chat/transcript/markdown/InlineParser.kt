@@ -137,23 +137,25 @@ internal class InlineParser(private val options: MarkdownOptions) {
             if (local != null) {
                 val (path, line) = FilePaths.splitLinkPath(local)
                 val text = label.plainText().trim()
-                out.node(MdFilePath(path, line, text.ifEmpty { local }))
+                out.node(MdFilePath(path, line, text.ifEmpty { local }, linked = true))
                 return
             }
         }
         out.node(MdLink(href, label, incomplete))
     }
 
-    /** `url` or `<url>`, then an optional title that is dropped. */
+    /**
+     * `url` or `<url>`, then an optional title that is dropped. An agent often writes a file name with
+     * spaces as it is, which strict markdown would not take for a link at all; here it is the name.
+     */
     private fun destination(inner: String): String {
         val t = inner.trim()
         if (t.startsWith("<")) {
             val end = t.indexOf('>')
             return unescape(if (end < 0) t.substring(1) else t.substring(1, end))
         }
-        var k = 0
-        while (k < t.length && !t[k].isWhitespace()) k++
-        return unescape(t.substring(0, k))
+        val untitled = TITLE.replace(t, "")
+        return unescape(if ('\n' in untitled) untitled.substringBefore('\n').trimEnd() else untitled)
     }
 
     private fun unescape(value: String): String {
@@ -432,6 +434,7 @@ internal class InlineParser(private val options: MarkdownOptions) {
     }
 
     companion object {
+        private val TITLE = Regex("""\s+(?:"[^"]*"|'[^']*'|\([^()]*\))$""")
         private val SCHEME = Regex("^[a-zA-Z][a-zA-Z0-9+.-]{1,31}:")
 
         fun isAsciiPunctuation(c: Char): Boolean = c in "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"

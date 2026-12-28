@@ -561,9 +561,10 @@ object TranscriptFold {
                     key = key,
                     seq = message.seq,
                     messageId = key,
-                    text = message.blocks.blockText(),
+                    text = message.blocks.wordsOnly(),
                     streaming = false,
                     atMs = message.timestamp,
+                    media = message.blocks.filter { it !is ContentBlock.Text },
                 )
             }
             rows.add(message.seq to items.size)
@@ -695,6 +696,9 @@ object TranscriptFold {
             return model.copy(agentId = model.agentId ?: event.agentId)
         }
         val thought = role == ChunkRole.Thought
+        val media = if (thought || event.content is ContentBlock.Text) emptyList() else listOf(event.content)
+        // What is drawn as an attachment does not stand in the words too.
+        val words = if (media.isEmpty()) text else ""
         val messageId = event.messageId
         val key = when {
             messageId != null -> messageKey(items, "msg:${role.value}:$messageId")
@@ -708,7 +712,7 @@ object TranscriptFold {
         if (index >= 0) {
             when (val current = items[index]) {
                 is TranscriptItem.AssistantText -> if (!thought) {
-                    items[index] = current.copy(text = current.text + text, streaming = true)
+                    items[index] = current.copy(text = current.text + words, streaming = true, media = current.media + media)
                 } else {
                     appended = false
                 }
@@ -726,7 +730,7 @@ object TranscriptFold {
                 if (thought) {
                     TranscriptItem.Thought(key, seq, messageId, text, streaming = true, atMs = atMs)
                 } else {
-                    TranscriptItem.AssistantText(key, seq, messageId, text, streaming = true, atMs = atMs)
+                    TranscriptItem.AssistantText(key, seq, messageId, words, streaming = true, atMs = atMs, media = media)
                 },
             )
         } else {
@@ -925,6 +929,8 @@ object TranscriptFold {
     }
 
     /** The visible text of a block list: text blocks joined, no reasoning, no images. */
+    private fun List<ContentBlock>.wordsOnly(): String = filterIsInstance<ContentBlock.Text>().joinToString("\n") { it.text }
+
     private fun List<ContentBlock>.blockText(): String = mapNotNull { block ->
         when (block) {
             is ContentBlock.Text -> block.text
