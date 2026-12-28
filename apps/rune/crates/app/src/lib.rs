@@ -248,6 +248,8 @@ mod crew_handoffs_tests;
 #[cfg(test)]
 mod crew_rooms_tests;
 #[cfg(test)]
+mod crew_live_tests;
+#[cfg(test)]
 mod crew_routine_events_tests;
 #[cfg(test)]
 mod crew_initiative_tests;
@@ -1874,6 +1876,8 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-limit-phone", crew::group_limit_phone_scene),
             ("crew-group-approval", crew::group_approval_scene),
             ("crew-group-waiting", crew::group_waiting_scene),
+            ("crew-group-writing", crew::group_writing_scene),
+            ("crew-group-writing-two", crew::group_writing_two_scene),
             ("crew-group-failed", crew::group_failed_scene),
             ("crew-group-empty", crew::group_empty_scene),
             ("crew-group-unsupported", crew::group_unsupported_scene),

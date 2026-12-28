@@ -120,14 +120,14 @@ impl<'a> Page<'a> {
         )
     }
 
-    /// A member's Markdown, with the names in it as chips.
-    pub fn markdown(&self, turn: &Turn, said: &str) -> El {
+    /// A member's Markdown, with the names in it as chips. `open` while more words come.
+    pub fn markdown(&self, turn: &Turn, said: &str, open: bool) -> El {
         let chat = turn.chat_id.clone().unwrap_or_default();
         let mut cache = self.hooks.borrow_mut();
         let hooks = cache.entry(chat.clone()).or_insert_with(|| hooks(self.s, self.t, &chat, self.look().prose()));
         let crew: Vec<&CrewMemberView> = self.s.crew.members.iter().collect();
         let linked = crew_mentions::linked(said, &crew);
-        ui::markdown::prose(self.t, &format!("md-{}", turn.id), &linked, false, &hooks.for_message(&turn.id))
+        ui::markdown::prose(self.t, &format!("md-{}", turn.id), &linked, open, &hooks.for_message(&turn.id))
     }
 }
 
@@ -225,7 +225,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         let (at, said, drawn) = match item {
             Item::Message(message) => (message.at, None, written(&page, message)),
             Item::Turn(turn) => {
-                let said = turn.said().and(turn.finished_at.or(turn.started_at));
+                let said = turn.said().or(room.room.writing(turn)).and(turn.finished_at.or(turn.started_at));
                 (turn.started_at.unwrap_or(turn.created_at), said, super::group_turn::view(&page, turn))
             }
             Item::Chain { cap, turns, open } => (cap.created_at, None, chain(&page, cap, turns, *open)),
@@ -287,14 +287,18 @@ fn earlier(p: &Page) -> El {
     )
 }
 
-/// The turn with the last answer there is, once nobody works any more.
+/// The turn with the last answer there is, once nobody works any more, or the one that is still
+/// being written and will be that.
 fn last_answer(room: &GroupRoom) -> Option<String> {
     let turns = || room.room.turns();
-    if turns().any(|turn| turn.state == TurnState::Running) {
+    let writing = |turn: &Turn| room.room.writing(turn).is_some();
+    let is_busy = turns().any(|turn| turn.state == TurnState::Running);
+    if turns().any(|turn| turn.state == TurnState::Running && !writing(turn)) {
         return None;
     }
-    let answers = turns().filter(|turn| turn.said().is_some());
-    answers.max_by_key(|turn| turn.started_at.unwrap_or(turn.created_at)).map(|turn| turn.id.clone())
+    let answers = turns().filter(|turn| turn.said().is_some() || writing(turn));
+    let last = answers.max_by_key(|turn| turn.started_at.unwrap_or(turn.created_at));
+    last.filter(|turn| !is_busy || writing(turn)).map(|turn| turn.id.clone())
 }
 
 fn empty(p: &Page) -> El {
