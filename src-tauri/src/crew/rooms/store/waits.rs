@@ -49,10 +49,9 @@ pub(super) fn read(row: &Row<'_>) -> Result<Option<Wait>> {
         return Ok(Some(Wait::for_the_host(working.unwrap_or_default())));
     }
     // A place that only a newer host knows hides no row.
-    let place: Option<Value> = match row.get::<_, Option<String>>("waits_in_json")? {
-        Some(json) => Some(serde_json::from_str(&json).unwrap_or_default()),
-        None => None,
-    };
+    let place: Option<Value> = row
+        .get::<_, Option<String>>("waits_in_json")?
+        .map(|json| serde_json::from_str(&json).unwrap_or_default());
     Ok(Some(place.map_or(waiting.into(), |place| {
         let apps_wait = place[APPS_WAIT] == true;
         match serde_json::from_value::<Option<Place>>(place) {
