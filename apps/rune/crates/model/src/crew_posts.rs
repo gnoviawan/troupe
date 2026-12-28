@@ -112,9 +112,10 @@ impl<'a> Post<'a> {
     /// member, and what that says came in.
     #[must_use]
     pub fn task(&self) -> (&'a str, Option<Arrived>) {
-        let host = (self.kind == Kind::Routine).then(|| self.body.rfind("What arrived (")).flatten();
-        // At the start of its own paragraph, and with the block the host always adds.
-        let host = host.filter(|at| *at == 0 || self.body[..*at].ends_with("\n\n"));
+        let mut said = self.body.rmatch_indices("What arrived (").map(|(at, _)| at).filter(|_| self.kind == Kind::Routine);
+        // At the start of its own paragraph, and with the block the host always adds. The words can
+        // stand in what arrived too.
+        let host = said.find(|at| *at == 0 || self.body[..*at].ends_with("\n\n"));
         let arrived = host.and_then(|at| {
             let rest = &self.body[at + "What arrived (".len()..];
             let count = rest.split_once(')')?.0.parse().ok()?;

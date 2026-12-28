@@ -23,12 +23,12 @@ fn with(mut value: Value, fields: &Value) -> Value {
     value
 }
 
-fn message(text: &str, mentions: &Value) -> Value {
+pub(super) fn message(text: &str, mentions: &Value) -> Value {
     json!({"kind": "message", "id": "m1", "seq": 1, "rev": 1, "groupId": "shop-team", "at": at(0), "text": text, "mentions": mentions})
 }
 
 /// A finished turn that answers the message; `fields` say what is different.
-fn turn(seq: i64, id: &str, name: &str, fields: &Value) -> Value {
+pub(super) fn turn(seq: i64, id: &str, name: &str, fields: &Value) -> Value {
     let member = name.to_lowercase();
     let turn = json!({
         "kind": "turn", "id": id, "seq": seq, "rev": seq, "groupId": "shop-team", "requestId": "m1",
@@ -49,7 +49,7 @@ fn asked(seq: i64, id: &str, from: (&str, &str), name: &str, title: &str, fields
 }
 
 /// Shop team's page with these entries.
-fn show(s: &mut State, entries: &[Value], running: u32) {
+pub(super) fn show(s: &mut State, entries: &[Value], running: u32) {
     super::group_scenes::crew(s, super::group_scenes::groups());
     s.crew.open_page(CrewPage::Group { id: "shop-team".into() });
     s.crew_rooms_activity(&json!({"groups": [{"groupId": "shop-team", "running": running, "lastAt": at(8)}], "handoffsRev": 1}));

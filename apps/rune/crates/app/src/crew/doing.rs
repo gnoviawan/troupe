@@ -55,6 +55,10 @@ fn in_app(tool: &Object) -> Option<(String, String)> {
         return Some((app_name(&server), tool_names::tool_call_name(tool)?.tool));
     }
     let (app, what) = title(tool).split_once(" · ")?;
+    // A skill is how they work, not an app.
+    if app.trim().eq_ignore_ascii_case("skill") {
+        return None;
+    }
     Some((app.trim().to_owned(), what.trim().to_owned()))
 }
 

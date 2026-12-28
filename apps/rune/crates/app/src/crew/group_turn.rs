@@ -5,12 +5,13 @@ use model::crew_room_words as words;
 use model::crew_rooms::{Question, Turn, TurnState};
 use rune::{El, Key, col, row, text};
 use ui::ButtonVariant;
-use ui::base::diff_stat_counts::tabular;
 use ui::base::panel_styles::panel_field_state;
 use ui::overlay::FieldMenu;
 
+use super::doing::{self, Doing};
 use super::group_transcript::Page;
 use super::rooms::Act;
+use super::talk::{self, NameLine};
 use crate::State;
 
 const FACE: f32 = 28.0;
@@ -19,7 +20,8 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     let mut parts: Vec<El> = Vec::new();
     let work = if p.detailed() { super::group_plan::work(p, turn) } else { None };
     let said = turn.said().map(|said| p.markdown(turn, said));
-    let plan = if p.detailed() { None } else { super::group_plan::card(p, turn) };
+    let mut limit = turn.can_continue.then(|| limit(p, turn));
+    let plan = if p.detailed() { None } else { super::group_plan::card(p, turn, &mut limit) };
     parts.extend(work.into_iter().chain(said).chain(turn.truncated.then(|| rest_of_it(p, turn))).chain(plan));
     let empty = parts.is_empty();
     let requests = p.s.turn_requests(turn).map(|r| super::approval_card::turn_card(p.s, p.t, r, p.phone));
@@ -38,87 +40,90 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
         return waiting(p, turn);
     }
     match turn.state {
-        TurnState::Running if !needs => parts.push(writing(p, turn)),
-        TurnState::Queued => parts.push(note(p, words::waiting_words(turn))),
+        TurnState::Running if !needs => parts.push(works(p, turn)),
+        TurnState::Queued => parts.push(queued(p, turn)),
         TurnState::Failed => parts.push(ended(p, turn, p.s.failure_words(turn))),
-        TurnState::Stopped => parts.push(ended(p, turn, "Stopped.".to_owned())),
+        TurnState::Stopped => parts.push(ended(p, turn, format!("{} was stopped before the end.", turn.member_name))),
         TurnState::Done if empty => parts.push(note(p, format!("{} finished without a message.", turn.member_name))),
         TurnState::Other if empty => parts.push(note(p, words::state_word(turn, false).to_owned())),
         _ => {}
     }
-    parts.extend(turn.can_continue.then(|| more(p, turn)));
-    row()
-        .w_full()
-        .gap(12.0)
-        .items_start()
-        .child(p.face(&turn.member_id, &turn.member_name, FACE))
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .child(header(p, turn))
-                .child(col().key("body").w_full().pt(4.0).gap(10.0).children(parts)),
-        )
+    parts.extend(limit);
+    let copied = turn.said().filter(|_| !turn.open()).map(|said| p.said(&turn.id, said));
+    let copy = copied.filter(|_| !p.phone).map(|said| talk::copy(p.s, p.look(), said));
+    parts.extend(copied.filter(|_| p.last.as_ref() == Some(&turn.id)).map(|said| talk::copy(p.s, p.look(), said)));
+    let face = p.face(&turn.member_id, &turn.member_name, FACE);
+    let block = talk::said(p.look(), face, name(p, turn, copy), parts);
+    match copied {
+        Some(said) => talk::held(p.look(), block, said, true),
+        None => block,
+    }
 }
 
-/// Name, time, then for whom; Detailed also says what the member runs on. A phone has the name
-/// alone in Simple, as the design does.
-fn header(p: &Page, turn: &Turn) -> El {
-    let c = &p.t.colors;
+/// Name, time, then for whom; Detailed also says what the member runs on, when that is known.
+fn name(p: &Page, turn: &Turn, copy: Option<El>) -> NameLine {
     let leads = p.group.lead.as_ref() == Some(&turn.member_id);
-    let runs = p.detailed().then(|| p.member(&turn.member_id)).flatten().map(|m| super::about::runs_on(p.s, m));
-    let after: String = runs
-        .into_iter()
-        .flatten()
-        .chain(words::cause_words(turn, leads, p.detailed()))
-        .map(|part| format!("· {part}"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let at = super::local_time::clock(turn.started_at.unwrap_or(turn.created_at));
-    let name = text(turn.member_name.clone()).font(p.small(500.0)).color(c.foreground).single_line();
-    if p.phone && !p.detailed() {
-        return row().key("header").w_full().min_h(20.0).items_center().child(name);
+    let mut runs = p.member(&turn.member_id).filter(|_| p.detailed()).map(|m| super::about::runs_on(p.s, m)).unwrap_or_default();
+    // An agent this app does not know has only an id, which is no name.
+    if runs.first().is_some_and(|agent| !p.s.session.composer.agents.iter().any(|a| a.name == *agent)) {
+        runs.remove(0);
     }
-    row()
-        .key("header")
-        .w_full()
-        .min_h(20.0)
-        .gap(6.0)
-        .items_center()
-        .child(name)
-        .child(text(at).font(tabular(p.small(400.0))).color(c.muted_foreground).single_line())
-        .children((!after.is_empty()).then(|| {
-            text(after).font(p.small(400.0)).color(c.muted_foreground).single_line().truncate().shrink().min_w(0.0)
-        }))
+    let after: Vec<String> =
+        runs.into_iter().chain(words::cause_words(turn, leads, p.detailed())).map(|part| format!("· {part}")).collect();
+    let name = if p.left(&turn.member_id) { format!("{}, left the crew", turn.member_name) } else { turn.member_name.clone() };
+    NameLine {
+        name,
+        time: super::local_time::clock(turn.started_at.unwrap_or(turn.created_at)),
+        after: (!after.is_empty()).then(|| after.join(" ")),
+        copy,
+    }
 }
 
 fn note(p: &Page, words: String) -> El {
-    text(words).font(p.body(400.0)).color(p.t.colors.muted_foreground).wrap().min_w(0.0).shrink().role("status")
+    text(words).font(p.body(400.0)).color(p.t.colors.muted_foreground).wrap_anywhere().min_w(0.0).shrink().role("status")
 }
 
-/// A turn with nothing to show yet: the face, and what it waits for or that it works.
+/// A turn with nothing to show yet: the face, and what it waits for or what it does.
 fn waiting(p: &Page, turn: &Turn) -> El {
-    let words = if turn.state == TurnState::Running { writing(p, turn) } else { note(p, words::waiting_words(turn)) };
+    let words = if turn.state == TurnState::Running { works(p, turn) } else { queued(p, turn) };
     row()
         .w_full()
         .min_h(FACE)
         .gap(12.0)
         .items_center()
         .child(p.face(&turn.member_id, &turn.member_name, FACE))
-        .child(col().grow(1.0).min_w(0.0).child(words))
+        .child(col().grow(1.0).min_w(0.0).items_start().child(words))
 }
 
-fn writing(p: &Page, turn: &Turn) -> El {
-    let c = &p.t.colors;
-    let words = format!("{} is writing…", turn.member_name);
+/// What a turn that runs does: from the member's chat when this window has it, else from the steps
+/// that were read.
+pub(super) fn now(p: &Page, turn: &Turn) -> Doing {
+    let since = turn.started_at.map(|at| at as f64);
+    let chat = turn.chat_id.as_deref().zip(turn.chat_turn_id.as_deref());
+    if let Some(now) = chat.and_then(|(chat, id)| doing::in_chat(p.s, chat, Some(id))) {
+        return Doing { since, ..now };
+    }
+    let step = p.room.steps(&turn.id).iter().rfind(|step| step.open());
+    step.map_or_else(|| Doing::working(since), |step| Doing { what: super::group_plan::step_words(step), since })
+}
+
+fn works(p: &Page, turn: &Turn) -> El {
+    doing::line(p.look(), "writing".to_owned(), &turn.member_name, &now(p, turn))
+}
+
+/// Why a turn has not started, and the way to do without it.
+fn queued(p: &Page, turn: &Turn) -> El {
+    let skip = (!p.locked).then(|| {
+        act(p, turn, Act::Stop, format!("Skip {}", turn.member_name), ButtonVariant::Ghost).key(format!("crew-group-skip-{}", turn.id))
+    });
     row()
-        .key("writing")
-        .role("status")
-        .label(words.clone())
+        .key("queued")
+        .w_full()
         .gap(8.0)
         .items_center()
-        .child(ui::Spinner::new().size(12.0).decorative().build(c.muted_foreground, false))
-        .child(text(words).font(p.body(400.0)).color(c.muted_foreground))
+        .flex_wrap()
+        .child(note(p, words::waiting_words(turn)))
+        .children(skip)
 }
 
 fn rest_of_it(p: &Page, turn: &Turn) -> El {
@@ -163,10 +168,17 @@ pub(super) fn act(p: &Page, turn: &Turn, act: Act, label: String, variant: Butto
         .on_press(move |s: &mut State| s.turn_act(&group, &id, act))
 }
 
-/// The members ran into the hand-off limit: let them go on.
-pub(super) fn more(p: &Page, turn: &Turn) -> El {
+/// They asked each other as often as the group lets them: why it is quiet now, and the way on.
+pub(super) fn limit(p: &Page, turn: &Turn) -> El {
     let button = act(p, turn, Act::Continue, words::more_words(p.group.hop_cap), ButtonVariant::Ghost);
-    row().key("more").child(if p.locked { button.disabled(true).opacity(0.5) } else { button })
+    row()
+        .key("limit")
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .flex_wrap()
+        .child(note(p, words::limit_words(p.group.hop_cap)))
+        .child(if p.locked { button.disabled(true).opacity(0.5) } else { button })
 }
 
 /// The member's chat waits for something this page cannot show.
@@ -185,7 +197,7 @@ fn blocked(p: &Page, turn: &Turn) -> El {
         .border(1.0, c.border)
         .child(rune::el().size(6.0, 6.0).radius(3.0).fill(c.warning))
         .child(
-            text(words::needs_words(turn)).font(p.body(400.0)).color(c.foreground).wrap().grow(1.0).min_w(0.0),
+            text(words::needs_words(turn)).font(p.body(400.0)).color(c.foreground).wrap_anywhere().grow(1.0).min_w(0.0),
         )
         .children(p.open_chat(turn))
 }

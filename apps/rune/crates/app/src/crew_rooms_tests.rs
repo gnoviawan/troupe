@@ -443,7 +443,7 @@ fn a_hand_off_is_not_done_while_work_below_it_goes_on() {
     done["state"] = json!("done");
     let replies = json!({"cause": "replies", "fromTurnId": "t-bima", "memberId": "bima", "memberName": "Bima"});
     update(&mut rt, |s| s.apply(room_delta(&json!([done, turn("t-replies", 22, &replies)]))));
-    assert!(label(&rt).ends_with(", Writing"), "Bima reads the answer: {}", label(&rt));
+    assert!(label(&rt).ends_with(", Working"), "Bima reads the answer: {}", label(&rt));
     let mut ended = turn("t-replies", 23, &replies);
     ended["state"] = json!("done");
     update(&mut rt, |s| s.apply(room_delta(&json!([ended]))));

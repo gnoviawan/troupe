@@ -480,7 +480,9 @@ pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: b
     }
     if let Some(mentions) = hooks.mentions.clone() {
         let pill = mentions.pill;
-        md = md.link_pill(move |url| pill(url)).link_pill_key(mentions.key);
+        // A talk of the crew. A long word or link breaks at the edge of its column, and code and
+        // tables keep their lines and scroll sideways.
+        md = md.link_pill(move |url| pill(url)).link_pill_key(mentions.key).wrap_anywhere(true).scroll_wide(true);
     }
     md
 }
