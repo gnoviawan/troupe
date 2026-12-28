@@ -167,12 +167,12 @@ fn code_and_the_chat_for_a_group_have_the_line_too() {
 }
 
 #[test]
-fn what_may_be_a_password_shows_no_word_and_undo_first() {
+fn what_may_be_a_password_shows_no_word_and_undo_where_it_always_is() {
     let rt = drawn(crew::chat_remembered_undone_scene, DESKTOP);
     let words = "Remembered: a note that looks like a password";
     let said = rt.elements().into_iter().find(|e| e.text.as_deref() == Some(words) && !e.exiting).expect("the line");
     let undo = rect(&rt, "crew-remembered-undo-c2");
-    assert!(undo[0] + undo[2] <= said.rect[0]);
+    assert!(said.rect[0] + said.rect[2] <= undo[0], "after the words");
 }
 
 #[test]
