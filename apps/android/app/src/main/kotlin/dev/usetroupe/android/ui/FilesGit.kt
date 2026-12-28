@@ -75,7 +75,7 @@ internal class FilesGit(
     fun recall(checkout: Checkout) {
         if (keeper == null || checkout in drafts) return
         scope.launch {
-            val kept = keeper.load(keyOf(checkout))?.text ?: return@launch
+            val kept = keeper.load(keyOf(checkout))?.displayText() ?: return@launch
             // Typed while the disk was read: that counts.
             if (checkout in drafts) return@launch
             drafts[checkout] = kept

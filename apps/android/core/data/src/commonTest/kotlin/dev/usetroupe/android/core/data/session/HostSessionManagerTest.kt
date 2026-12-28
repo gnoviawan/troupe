@@ -331,31 +331,25 @@ class HostSessionManagerTest {
     }
 
     @Test
-    fun aSteerThatFindsNoTurnAfterTheProcessDiedIsHandedBack() = runTest {
+    fun aMessageIsHeldForTheComputerUntilItAnswers() = runTest {
         val world = SessionWorld(this).apply { standardHost() }
         world.host.handlers["steer_prompt"] = { _, _ -> }
         val first = world.manager()
         first.start(hostId)
         world.settle(500)
         val steer = SteerPromptPayload(AgentId(FakeHost.AGENT), SessionId("chat-1"), text = "use the old API", steerId = "s1")
-        val taken = steer.copy(text = "already in", steerId = "s2")
         backgroundScope.launch { first.command(hostId, WsMethods.SteerPrompt, steer, CommandId("cmd-1")) }
-        backgroundScope.launch { first.command(hostId, WsMethods.SteerPrompt, taken, CommandId("cmd-2")) }
         world.settle(100)
         first.close()
         world.settle(100)
 
-        world.host.handlers["steer_prompt"] = { c, r ->
-            c.ok(r.id, if (r.commandId?.value == "cmd-1") """{"outcome":"promptRequired","reason":"noRunningTurn"}""" else """{"outcome":"injected"}""")
-        }
+        world.host.handlers["steer_prompt"] = { c, r -> c.ok(r.id, """{"outcome":"promptRequired","reason":"noRunningTurn"}""") }
         val second = world.manager()
-        val back = synchronizedList(mutableListOf<ReturnedSteer>())
-        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { second.returnedSteers.collect { back += it } }
+        assertTrue(second.holds(hostId, "s1"), "nobody else may take it for lost")
+        assertFalse(second.holds(hostId, "s2"))
         second.start(hostId)
         world.settle(1_000)
-
-        assertEquals(listOf(ReturnedSteer(hostId, steer)), back.toList())
-        assertTrue(world.store.commands.isEmpty())
+        assertFalse(second.holds(hostId, "s1"), "the computer said what became of it")
         second.close()
         world.settle()
     }

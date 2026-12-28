@@ -99,6 +99,18 @@ abstract class WhileItWorksScreenshots(private val look: String, private val dar
 
     @Test fun nineWait() = show("c-queue_9", turn, ComposerFakes.waiting(9))
 
+    private val rest = turn.copy(status = StripStatus.Idle, working = null)
+
+    @Test fun oneWaitsSinceTheAppWasClosed() = show("c-queue_closed-1", rest, ComposerFakes.paused(1))
+
+    @Test fun threeWaitSinceTheAppWasClosed() = show("c-queue_closed-3", rest, ComposerFakes.paused(3))
+
+    @Test fun threeThatAreLookedUp() = show("c-queue_closed-checking", rest, ComposerFakes.paused(3, asking = true))
+
+    @Test fun threeThatWaitForTheComputer() = show("c-queue_closed-away", rest, ComposerFakes.paused(3, asking = true).copy(enabled = false))
+
+    @Test fun threeInTheSheetSinceTheAppWasClosed() = show("c-queue_closed-sheet", rest, ComposerFakes.paused(3).copy(sheet = ComposerSheet.Queue))
+
     @Test fun nineInTheSheet() = show("c-queue_sheet", turn, ComposerFakes.waiting(9, steer = true).copy(sheet = ComposerSheet.Queue))
 
     @Test fun planAsked() = show("d-plan", turn, ComposerFakes.planAsked)

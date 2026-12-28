@@ -390,6 +390,10 @@ object ComposerFakes {
         return working.copy(queue = List(count) { QueuedPrompt("w$it", words[it % words.size]) }, canSteer = steer)
     }
 
+    /** [count] messages that wait since the app was closed; with [asking] nobody knows yet whether they went out. */
+    fun paused(count: Int, asking: Boolean = false): ComposerUiState =
+        waiting(count).run { copy(busy = false, queue = queue.map { it.copy(held = true, asking = asking, textOnly = !asking) }) }
+
     /** v2 `I1`: the turn failed with the provider's reason. */
     val turnFailed = mockupChat.copy(
         notice = ComposerNotice.TurnError(
