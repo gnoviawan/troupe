@@ -28,6 +28,7 @@ mod lines;
 mod motion;
 mod pointer;
 mod recut;
+mod search;
 pub mod wrap;
 
 #[cfg(test)]
@@ -210,12 +211,7 @@ impl Editor {
     /// Sets which language's words the keys and the pointer go by (a
     /// [`highlight::language_for_path`] name).
     pub fn set_language(&mut self, lang: Option<&str>) {
-        self.words = match lang {
-            Some("css") => "-",
-            Some("html") => "-_",
-            Some("javascript" | "typescript") => "$",
-            _ => "",
-        };
+        self.words = word_characters(lang);
     }
 
     pub fn set_wrap(&mut self, columns: usize) {
@@ -298,21 +294,6 @@ impl Editor {
     /// it: a find match's replace.
     pub fn replace(&mut self, range: Range<usize>, text: &str, now: f64) {
         self.put(range, normalize(text), false, now);
-    }
-
-    /// Replaces each of `ranges` (sorted, not overlapping) with its text, as one undo step.
-    pub fn replace_many(&mut self, edits: Vec<(Range<usize>, String)>, now: f64) {
-        if edits.is_empty() {
-            return;
-        }
-        let edits: Vec<(Range<usize>, String)> = edits.into_iter().map(|(r, t)| (r, normalize(&t))).collect();
-        let (mut shift, mut end) = (0isize, 0usize);
-        for (range, text) in &edits {
-            let n = text.chars().count();
-            end = range.start.saturating_add_signed(shift) + n;
-            shift += n as isize - range.len() as isize;
-        }
-        self.commit(&edits, Selection::caret(end), false, now);
     }
 
     /// Swaps the whole text for `text` (a reload from disk) as an undo step of its own, keeping the
@@ -474,6 +455,18 @@ impl Editor {
         }
         let head = motion::target(self, motion);
         self.sel = if extend { Selection { anchor: self.sel.anchor, head } } else { Selection::caret(head) };
+    }
+}
+
+/// What `lang` (a [`highlight::language_for_path`] name) counts to a word besides letters, digits
+/// and `_`: CodeMirror's `wordChars`.
+#[must_use]
+pub fn word_characters(lang: Option<&str>) -> &'static str {
+    match lang {
+        Some("css") => "-",
+        Some("html") => "-_",
+        Some("javascript" | "typescript") => "$",
+        _ => "",
     }
 }
 
