@@ -168,10 +168,15 @@ class AccountsRepository(
     suspend fun setResume(provider: AccountProvider, chat: SessionId, atMs: Long?): AccountResult<Unit> =
         link.request(provider.methods.setResume, ScheduleResumePayload(chat, atMs)).toResult(provider) {}
 
-    /** A new, signed out account. Sign it in with [startLinkSignIn] or [startAgentSignIn]. */
-    suspend fun add(provider: AccountProvider, name: String): AccountResult<AccountId> {
-        val reply = link.command(provider.methods.add, AddAccountPayload(name.trim()), CommandId(idFactory()))
-        return reply.toResult(provider) { it.id }.also { if (it is AccountResult.Done) list(provider, fresh = true) }
+    /**
+     * A new, signed out account. Sign it in with [startLinkSignIn] or [startAgentSignIn]. After a lost
+     * answer the same [command] with the same [name] answers with the account it already added.
+     */
+    suspend fun add(provider: AccountProvider, name: String, command: CommandId = CommandId(idFactory())): AccountResult<AccountId> {
+        val reply = link.command(provider.methods.add, AddAccountPayload(name.trim()), command)
+        // Also after a lost answer: the account may be there.
+        if (reply.errOrNull() == null) list(provider, fresh = true)
+        return reply.toResult(provider) { it.id }
     }
 
     suspend fun rename(provider: AccountProvider, account: AccountId, name: String): AccountResult<Unit> =
@@ -189,8 +194,8 @@ class AccountsRepository(
         link.request(AccountSignInMethods.StartClaudeLink, AccountPayload(account)).toResult(AccountProvider.Claude) { it }
 
     suspend fun finishLinkSignIn(account: AccountId, code: String): AccountResult<Unit> {
-        // Not a journaled command: the journal would keep the code in the phone's database.
-        val result = link.request(AccountSignInMethods.FinishClaudeLink, ClaudeLoginCode(account, code.trim())).toResult(AccountProvider.Claude) {}
+        val result = link.command(AccountSignInMethods.FinishClaudeLink, ClaudeLoginCode(account, code.trim()), CommandId(idFactory()))
+            .toResult(AccountProvider.Claude) {}
         val answerLost = result is AccountResult.Failed && result.code == null
         if (result is AccountResult.Done || answerLost) load(AccountProvider.Claude, fresh = true)
         return result
@@ -202,16 +207,20 @@ class AccountsRepository(
     /**
      * Codex and Antigravity: an agent running on [account]'s own login folder. The caller signs it in
      * with `authenticate_agent` (`chat-gpt-device-code` works from any device), ends it with
-     * `kill_agent`, then calls [load] with `fresh`.
+     * `kill_agent`, then calls [load] with `fresh`. The same [command] starts no second agent.
      */
-    suspend fun startAgentSignIn(provider: AccountProvider, account: AccountId): AccountResult<SpawnOutcome> {
+    suspend fun startAgentSignIn(
+        provider: AccountProvider,
+        account: AccountId,
+        command: CommandId = CommandId(idFactory()),
+    ): AccountResult<SpawnOutcome> {
         val method = when (provider) {
             AccountProvider.Claude -> return AccountResult.Failed(null, "Claude accounts sign in with a link.")
             AccountProvider.Codex -> AccountSignInMethods.StartCodex
             AccountProvider.Antigravity -> AccountSignInMethods.StartAntigravity
         }
         val payload = agentPayload(provider, account) ?: return missingAgent(provider)
-        return link.command(method, payload, CommandId(idFactory())).toResult(provider) { it }
+        return link.command(method, payload, command).toResult(provider) { it }
     }
 
     /** Antigravity tells its usage only when it is started to check it, which can take minutes. */

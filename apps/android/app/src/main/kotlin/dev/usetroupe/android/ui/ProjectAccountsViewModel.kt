@@ -34,9 +34,10 @@ class ProjectAccountsViewModel(
     val state: StateFlow<ProjectAccountsUiState> = combine(
         workspace.flatMapLatest { ws -> if (ws == null) flowOf(emptyMap()) else AccountsMapping.accountStates(ws) },
         local,
-    ) { states, l ->
+        everyMinute(clock),
+    ) { states, l, now ->
         val project = l.project ?: return@combine ProjectAccountsUiState()
-        val rows = states.values.filterIsInstance<AccountsState.Loaded>().mapNotNull { AccountsMapping.projectAccount(it.value, project, clock()) }
+        val rows = states.values.filterIsInstance<AccountsState.Loaded>().mapNotNull { AccountsMapping.projectAccount(it.value, project, now) }
         ProjectAccountsUiState(rows, rows.firstOrNull { it.provider == l.open }, l.notice)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ProjectAccountsUiState())
 

@@ -36,7 +36,7 @@ data class SettingsAccount(
     /** The login the agent had by itself. It stays, whatever happens to the others. */
     val builtin: Boolean = false,
     val windows: List<UsageLine> = emptyList(),
-    /** Why there are no windows. */
+    /** Why there are no windows, or how old they are. */
     val note: String? = null,
 ) {
     override fun toString(): String = "SettingsAccount(id=$id, isDefault=$isDefault, needsSignIn=$needsSignIn, windows=${windows.size})"
@@ -174,6 +174,8 @@ object AccountsCopy {
     const val EXPIRED = "Sign in again"
     const val SIGN_IN = "Sign in"
     const val RESETS = "{used}, resets {time}"
+    /** Under usage that was not read lately; the desktop's words (`apps/rune/crates/model/src/settings/accounts.rs` `format_checked`). */
+    const val UPDATED = "Updated {ago}"
     const val STARTED_AGAIN = "Started again"
     const val NO_WINDOWS = "This login has no limits to show."
     const val NOT_READ = "How much is used could not be read."

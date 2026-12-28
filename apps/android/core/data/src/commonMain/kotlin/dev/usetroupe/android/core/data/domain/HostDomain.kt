@@ -4,6 +4,7 @@ import dev.usetroupe.android.core.data.connectors.ConnectorsRepository
 import dev.usetroupe.android.core.data.connectors.HostConnectors
 import dev.usetroupe.android.core.data.epochMillis
 import dev.usetroupe.android.core.data.randomUuid
+import dev.usetroupe.android.core.data.session.SignInAgents
 import dev.usetroupe.android.core.data.workspace.HttpWorkspaceApi
 import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
@@ -60,6 +61,7 @@ class HostDomain(
     idFactory: () -> String = ::randomUuid,
     handoff: HandoffBuilder = HandoffBuilder.DraftOnly,
     snapshots: HostSnapshots? = null,
+    signIns: SignInAgents = SignInAgents(),
     /** This phone's id on the host, once signed in. */
     deviceId: () -> String? = { null },
 ) {
@@ -137,7 +139,7 @@ class HostDomain(
 
     val limits: ChatLimits = ChatLimits(transcript, chats, agents, accounts, scope, clock)
 
-    val setup: AgentSetup = AgentSetup(link, picker, accounts, idFactory)
+    val setup: AgentSetup = AgentSetup(link, hostId, picker, accounts, agents, signIns, scope, clock, idFactory)
 
     val subagents: SubagentSettingsRepository = SubagentSettingsRepository(link)
 

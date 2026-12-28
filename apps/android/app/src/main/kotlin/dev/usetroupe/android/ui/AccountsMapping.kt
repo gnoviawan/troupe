@@ -37,6 +37,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
@@ -46,6 +47,14 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+
+/** The time now and again each minute, for a page that says when something is or was. */
+internal fun everyMinute(clock: () -> Long): Flow<Long> = flow {
+    while (true) {
+        emit(clock())
+        delay(60_000)
+    }
+}
 
 /** What the computer says of its agents, accounts and subagents, in the words of those pages. */
 object AccountsMapping {
@@ -189,7 +198,7 @@ object AccountsMapping {
             needsSignIn = !works,
             builtin = account.builtin,
             windows = if (works) account.windows.map { usage(it, nowMs, zone, locale) } else emptyList(),
-            note = if (!works || account.windows.isNotEmpty()) null else whyNoWindows(account),
+            note = if (!works) null else if (account.windows.isEmpty()) whyNoWindows(account) else howOld(account, nowMs),
         )
     }
 
@@ -213,6 +222,10 @@ object AccountsMapping {
         is AccountResult.SignedOut -> result.message
         is AccountResult.Failed -> if (result.code == null) AccountsCopy.NO_ANSWER else result.message ?: AccountsCopy.NOT_SAVED
     }
+
+    /** "Updated 3h ago" under usage that is not from now: Antigravity's is only read when somebody asks. */
+    private fun howOld(account: Account, nowMs: Long): String? =
+        account.checkedAt?.takeIf { nowMs - it > OLD_USAGE_MS }?.let { AccountsCopy.UPDATED.replace("{ago}", TerminalMapping.ago(it, nowMs)) }
 
     private fun whyNoWindows(account: Account): String? = when (account.usage) {
         AccountUsageStatus.Unavailable -> account.message ?: AccountsCopy.NO_WINDOWS
@@ -248,6 +261,7 @@ object AccountsMapping {
     }
 
     private const val DAY_MS = 86_400_000L
+    private const val OLD_USAGE_MS = 900_000L
 
     fun subagents(settings: SubagentSettings): SubagentRules =
         SubagentRules(settings.enabled, settings.maxRunning, settings.maxDepth, settings.profiles.map(::subagentKind))

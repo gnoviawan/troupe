@@ -36,10 +36,10 @@ data class DeliverRedirectPayload(val agentId: AgentId, val url: String) : MayHo
     override fun toString(): String = "DeliverRedirectPayload(agentId=$agentId)"
 }
 
-/** The HTTP status the agent's own listener answered with. */
+/** The HTTP status the agent's own listener answered with; null in the receipt of a resend, which says only that it was delivered. */
 @Serializable
-data class DeliveredRedirect(val status: Int) {
-    val accepted: Boolean get() = status in 200..<400
+data class DeliveredRedirect(val status: Int? = null) {
+    val accepted: Boolean get() = status == null || status in 200..<400
 }
 
 /** One way an agent signs in (`src-tauri/src/acp/events.rs` `AuthMethodInfo`). */

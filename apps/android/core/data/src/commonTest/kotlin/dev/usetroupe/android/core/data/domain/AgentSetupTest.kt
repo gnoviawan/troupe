@@ -1,5 +1,7 @@
 package dev.usetroupe.android.core.data.domain
 
+import dev.usetroupe.android.core.data.session.SignInAgent
+import dev.usetroupe.android.core.data.session.SignInAgents
 import dev.usetroupe.android.core.data.testing.PlatformTest
 import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AccountSignInMethods
@@ -12,6 +14,7 @@ import dev.usetroupe.android.core.model.AgentsWatchEvent
 import dev.usetroupe.android.core.model.DeliverRedirectPayload
 import dev.usetroupe.android.core.model.InstallAgentPayload
 import dev.usetroupe.android.core.model.InstalledAgent
+import dev.usetroupe.android.core.model.KillAgentPayload
 import dev.usetroupe.android.core.model.MayHoldSecrets
 import dev.usetroupe.android.core.model.SpawnOutcome
 import dev.usetroupe.android.core.model.StoreReadReply
@@ -19,6 +22,7 @@ import dev.usetroupe.android.core.model.SubagentSettingsChange
 import dev.usetroupe.android.core.model.SubagentSettingsMethods
 import dev.usetroupe.android.core.model.TroupeJson
 import dev.usetroupe.android.core.model.WatchUpdate
+import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.model.WsWatchName
 import dev.usetroupe.android.core.net.ws.RequestFailure
@@ -51,12 +55,16 @@ class AgentSetupTest : PlatformTest() {
         ),
     )
 
-    private fun TestScope.host(configure: FakeHostLink.() -> Unit = {}): Pair<FakeHostLink, HostDomain> {
+    private fun TestScope.host(
+        kept: SignInAgents = SignInAgents(),
+        clock: () -> Long = { 0 },
+        configure: FakeHostLink.() -> Unit = {},
+    ): Pair<FakeHostLink, HostDomain> {
         val link = FakeHostLink()
         link.respond(WsRequestType.StoreRead, StoreReadReply(Fixtures.json("""{"_version":1,"data":[]}"""), revision = 0))
         link.respond(WsRequestType.ListAcpCatalog, catalog("ready"))
         link.configure()
-        val domain = HostDomain(link, backgroundScope, "host-fixture")
+        val domain = HostDomain(link, backgroundScope, HOST, clock = clock, signIns = kept)
         runCurrent()
         return link to domain
     }
@@ -173,6 +181,87 @@ class AgentSetupTest : PlatformTest() {
         assertEquals("just-started", domain.agents.agentForConfig("acp-registry:gemini")?.id?.value, "the start's answer named another one")
     }
 
+    private val gemini = "acp-registry:gemini"
+
+    private fun FakeHostLink.stopped(): List<Any?> = callsOf(WsRequestType.KillAgent).map { it.payload }
+
+    @Test
+    fun `an agent whose sign-in ended leaves nothing to do`() = runTest(UnconfinedTestDispatcher()) {
+        val kept = SignInAgents()
+        val (link, domain) = host(kept) { respond(WsRequestType.SpawnAgent, Fixtures.spawn(Fixtures.SPAWN_REPLY)) }
+        domain.setup.start(gemini)
+        assertEquals(Fixtures.AGENT, kept.of(HOST).single().agentId)
+
+        link.failWith(WsRequestType.KillAgent, RequestFailure.NotConnected)
+        domain.setup.stop(agent)
+        assertEquals(1, kept.of(HOST).size, "the computer did not hear it")
+        link.answer(WsMethods.KillAgent, "{}")
+        domain.setup.endLeftovers()
+        runCurrent()
+        assertEquals(List(2) { KillAgentPayload(agent) }, link.stopped())
+        assertTrue(kept.of(HOST).isEmpty())
+        domain.setup.endLeftovers()
+        runCurrent()
+        assertEquals(2, link.stopped().size)
+    }
+
+    @Test
+    fun `a sign-in that goes on is no leftover`() = runTest(UnconfinedTestDispatcher()) {
+        val (link, domain) = host { respond(WsRequestType.SpawnAgent, Fixtures.spawn(Fixtures.SPAWN_REPLY)) }
+        domain.setup.start(gemini)
+        domain.setup.endLeftovers()
+        runCurrent()
+        assertTrue(link.stopped().isEmpty())
+    }
+
+    @Test
+    fun `the app that was closed in the middle of a sign-in ends its agent and lends it to no chat`() = runTest(UnconfinedTestDispatcher()) {
+        val kept = SignInAgents()
+        kept.put(HOST, SignInAgent("start-1", gemini, agentId = Fixtures.AGENT, startedAtMs = 0))
+        kept.put("host-other", SignInAgent("start-2", gemini, agentId = "elsewhere", startedAtMs = 0))
+        val (link, domain) = host(kept) {
+            running(Fixtures.AGENT)
+            failWith(WsRequestType.KillAgent, RequestFailure.NotConnected)
+        }
+        domain.agents.refresh()
+        assertNull(domain.agents.agentForConfig(gemini))
+        assertEquals(listOf<Any?>(KillAgentPayload(agent)), link.stopped())
+        assertEquals(1, kept.of("host-other").size)
+    }
+
+    @Test
+    fun `an agent whose start was not answered is found and ended`() = runTest(UnconfinedTestDispatcher()) {
+        val kept = SignInAgents()
+        val (link, domain) = host(kept) {
+            failWith(WsRequestType.SpawnAgent, RequestFailure.Timeout)
+            answer(WsMethods.KillAgent, "{}")
+        }
+        assertEquals(SetupResult.Failed(null, null), domain.setup.start(gemini))
+        runCurrent()
+        link.running(Fixtures.AGENT)
+        domain.agents.refresh()
+        assertNull(domain.agents.agentForConfig(gemini), "nobody knows yet that it is the one")
+
+        link.respond(WsRequestType.SpawnAgent, Fixtures.spawn(Fixtures.SPAWN_REPLY))
+        domain.setup.endLeftovers()
+        runCurrent()
+        assertEquals(1, link.callsOf(WsRequestType.SpawnAgent).map { it.commandId }.toSet().size, "the same start, so no second agent")
+        assertEquals(listOf<Any?>(KillAgentPayload(agent)), link.stopped())
+        assertNull(domain.agents.agentForConfig(gemini))
+        assertTrue(kept.of(HOST).isEmpty())
+    }
+
+    @Test
+    fun `a start that nobody answered for half an hour is given up`() = runTest(UnconfinedTestDispatcher()) {
+        val kept = SignInAgents()
+        kept.put(HOST, SignInAgent("start-1", gemini, startedAtMs = 0))
+        val (link, domain) = host(kept, clock = { 1_800_001 }) { running("another") }
+        domain.agents.refresh()
+        assertTrue(link.callsOf(WsRequestType.SpawnAgent).isEmpty(), "it would start a new one")
+        assertTrue(kept.of(HOST).isEmpty())
+        assertEquals("another", domain.agents.agentForConfig(gemini)?.id?.value)
+    }
+
     @Test
     fun `the subagent settings follow each answer`() = runTest(UnconfinedTestDispatcher()) {
         val (link, domain) = host { answer(SubagentSettingsMethods.Get, """{"enabled":true,"maxRunning":4,"maxDepth":2,"agents":[],"profiles":[]}""") }
@@ -195,5 +284,9 @@ class AgentSetupTest : PlatformTest() {
             assertEquals(answer, domain.subagents.change(SubagentSettingsChange(enabled = true)), code)
         }
         assertEquals(5, domain.subagents.settings.value?.maxRunning, "a refusal changes nothing")
+    }
+
+    private companion object {
+        const val HOST = "host-fixture"
     }
 }

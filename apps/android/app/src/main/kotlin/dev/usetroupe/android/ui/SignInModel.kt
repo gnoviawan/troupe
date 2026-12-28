@@ -207,7 +207,7 @@ internal class SignInModel(private val scope: CoroutineScope, private val onSign
             val step = _state.value?.step
             if (event == SignInEvent.Opened && step is SignInStep.EnterCode && !step.opened) {
                 step { step.copy(opened = true) }
-                asked?.let { setup.answer(agent, it, goesOn = true) }
+                asked?.let { setup.goesToPage(agent, it) }
             }
             if (event == SignInEvent.Send && step is SignInStep.PasteAddress) sendBack(target, setup, agent, step)
         }

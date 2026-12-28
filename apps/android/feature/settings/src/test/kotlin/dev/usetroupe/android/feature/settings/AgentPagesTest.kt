@@ -336,6 +336,7 @@ class AgentPagesTest {
                         SettingsAccount("default", "Personal", "Signed out, new chats use this", warns = true, isDefault = true, canUse = false, needsSignIn = true),
                         SettingsAccount("work", "Work", "Sign in again", warns = true, canUse = false, needsSignIn = true),
                         SettingsAccount("key", "Key", null, note = "This login has no limits to show."),
+                        SettingsAccount("spare", "Spare", "Pro plan", windows = listOf(UsageLine("Weekly limit", "58%, resets Mon", 0.58f)), note = "Updated 3h ago"),
                     ),
                     switchesAtLimit = false,
                 ),

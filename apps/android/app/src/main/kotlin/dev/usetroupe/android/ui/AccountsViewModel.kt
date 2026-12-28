@@ -8,6 +8,7 @@ import dev.usetroupe.android.core.data.domain.AccountsState
 import dev.usetroupe.android.core.data.domain.SignInState
 import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AccountProvider
+import dev.usetroupe.android.core.model.CommandId
 import dev.usetroupe.android.feature.settings.SettingsComputer
 import dev.usetroupe.android.feature.settings.accounts.AccountQuestion
 import dev.usetroupe.android.feature.settings.accounts.AccountSheet
@@ -17,6 +18,7 @@ import dev.usetroupe.android.feature.settings.accounts.AccountsList
 import dev.usetroupe.android.feature.settings.accounts.AccountsUiState
 import dev.usetroupe.android.feature.settings.accounts.SettingsAccount
 import dev.usetroupe.android.session.HostWorkspace
+import java.util.UUID
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,7 +48,13 @@ class AccountsViewModel(
         val question: AccountQuestion? = null,
         val notice: String? = null,
         val checking: String? = null,
+        val unanswered: Adding? = null,
     )
+
+    /** An account that was sent and not answered: the same one goes out again under the same [command]. */
+    private data class Adding(val provider: AccountProvider, val name: String, val command: CommandId) {
+        override fun toString(): String = "Adding(provider=$provider)"
+    }
 
     private data class Known(val hostId: String? = null, val list: AccountsList = AccountsList.Loading, val offered: List<AccountProvider> = emptyList())
 
@@ -56,10 +64,10 @@ class AccountsViewModel(
 
     private val known: Flow<Known> = combine(workspace, computer.isOnline(), tries) { ws, _, _ -> ws }.flatMapLatest { ws ->
         if (ws == null) return@flatMapLatest flowOf(Known())
-        combine(ws.agentEntries, AccountsMapping.accountStates(ws)) { entries, states ->
+        combine(ws.agentEntries, AccountsMapping.accountStates(ws), everyMinute(clock)) { entries, states, now ->
             Known(
                 ws.hostId,
-                AccountsMapping.accounts(states, entries, clock()),
+                AccountsMapping.accounts(states, entries, now),
                 AccountProvider.entries.filter { p -> states[p] is AccountsState.Loaded && entries.any { it.configId == p.configId && it.ready } },
             )
         }
@@ -140,7 +148,7 @@ class AccountsViewModel(
             ws.accounts?.loaded(p) != null && ws.agentEntries.value.any { it.configId == p.configId && it.ready }
         }
         val first = offered.firstOrNull() ?: return
-        local.update { it.copy(sheet = AccountSheet.Add(offered, first), notice = null) }
+        local.update { it.copy(sheet = AccountSheet.Add(offered, first), notice = null, unanswered = null) }
     }
 
     private fun saveName() {
@@ -157,9 +165,11 @@ class AccountsViewModel(
         val ws = workspace.value ?: return
         val accounts = ws.accounts ?: return
         val visit = local.value.visit
+        val adding = local.value.unanswered?.takeIf { it.provider == sheet.provider && it.name == name }
+            ?: Adding(sheet.provider, name, CommandId(UUID.randomUUID().toString()))
         editAdd { it.copy(saving = true, error = null) }
         viewModelScope.launch {
-            val result = accounts.add(sheet.provider, name)
+            val result = accounts.add(sheet.provider, name, adding.command)
             if (local.value.visit != visit) return@launch
             if (result is AccountResult.Done) {
                 // Closed while it was being added: the account is there and waits, signed out.
@@ -167,6 +177,7 @@ class AccountsViewModel(
                 local.update { it.copy(sheet = null) }
                 signIn(ws, sheet.provider, result.value, name)
             } else {
+                local.update { it.copy(unanswered = adding.takeIf { result is AccountResult.Failed && result.code == null }) }
                 editAdd { it.copy(saving = false, error = AccountsMapping.refusal(result)) }
             }
         }

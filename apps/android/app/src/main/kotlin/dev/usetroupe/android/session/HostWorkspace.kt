@@ -389,6 +389,7 @@ class DomainWorkspace(
         domain.agents.refresh()
         domain.picker.refresh()
         domain.devices.refresh()
+        domain.setup.endLeftovers()
     }
 
     override suspend fun openTranscript(chatId: SessionId, hostAway: Boolean): StateFlow<TranscriptModel> =

@@ -157,8 +157,9 @@ private fun Stepper(
         Modifier.alpha(if (on) 1f else 0.5f),
         subtitle = detail,
         end = {
+            val dim = Modifier.alpha(if (canChange || !on) 1f else 0.5f)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Step(TroupeIcons.Minus, "${SubagentsCopy.FEWER}: $title", enabled && value > range.first) { onChange(value - 1) }
+                Step(TroupeIcons.Minus, "${SubagentsCopy.FEWER}: $title", dim, enabled && value > range.first) { onChange(value - 1) }
                 Text(
                     "$value",
                     style = TroupeTheme.typography.numeric.copy(fontWeight = FontWeight.Medium),
@@ -169,12 +170,12 @@ private fun Stepper(
                         liveRegion = LiveRegionMode.Polite
                     },
                 )
-                Step(TroupeIcons.Plus, "${SubagentsCopy.MORE}: $title", enabled && value < range.last) { onChange(value + 1) }
+                Step(TroupeIcons.Plus, "${SubagentsCopy.MORE}: $title", dim, enabled && value < range.last) { onChange(value + 1) }
             }
         },
     )
 }
 
 @Composable
-private fun Step(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) =
-    TroupeIconButton(icon, label, onClick, enabled = enabled, size = 44.dp, tint = TroupeTheme.colors.secondaryForeground)
+private fun Step(icon: ImageVector, label: String, modifier: Modifier, enabled: Boolean, onClick: () -> Unit) =
+    TroupeIconButton(icon, label, onClick, modifier, enabled = enabled, size = 44.dp, tint = TroupeTheme.colors.secondaryForeground)
