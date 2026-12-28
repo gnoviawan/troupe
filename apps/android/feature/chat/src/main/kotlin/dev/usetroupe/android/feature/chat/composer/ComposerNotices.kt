@@ -32,6 +32,7 @@ import dev.usetroupe.android.core.design.hairlineBottom
 internal fun NoticeDock(notice: ComposerNotice, onEvent: (ComposerEvent) -> Unit) {
     when (notice) {
         is ComposerNotice.TurnError -> Unit
+        is ComposerNotice.Limit -> LimitTray(notice, onEvent)
         is ComposerNotice.Stopped -> StoppedDock(notice, onEvent)
     }
 }

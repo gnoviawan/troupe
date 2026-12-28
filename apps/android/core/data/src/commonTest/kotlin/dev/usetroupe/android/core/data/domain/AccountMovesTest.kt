@@ -36,6 +36,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -43,6 +44,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -242,6 +244,33 @@ class AccountMovesTest : PlatformTest() {
 
         assertEquals(emptyList(), s.h.link.callsOf(WsRequestType.KillAgent).map { it.payload })
         assertEquals(listOf<Any?>(AgentSessionPayload(oldAgent, chat)), s.h.link.callsOf(WsRequestType.CloseSession).map { it.payload })
+    }
+
+    /** The host lists a chat on its agent only after it was made, so nothing but this phone knows of it. */
+    @Test
+    fun `an agent this phone makes a new chat on stays`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped()
+        val created = CompletableDeferred<Unit>()
+        val making = async { s.h.actions.joining(oldAgent) { created.await() } }
+
+        assertIs<MoveResult.Moved>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+
+        assertEquals(listOf("set_chat_claude_account", "close_session", "spawn_agent", "load_session", "send_prompt"), s.moveFrames)
+        created.complete(Unit)
+        making.await()
+    }
+
+    @Test
+    fun `the account a chat runs on is known after a move and not before`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped()
+        assertNull(s.h.agents.accountOn(chat).first())
+
+        assertIs<MoveResult.Moved>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+
+        s.h.agents.refresh()
+        assertEquals(AccountFrames.WORK, s.h.agents.accountOn(chat).first())
+        s.agentEnds()
+        assertNull(s.h.agents.accountOn(chat).first(), "the next agent may start on another one")
     }
 
     @Test
@@ -604,7 +633,7 @@ class AccountMovesTest : PlatformTest() {
     fun `a request that never went out does not claim another device's move`() = runTest(UnconfinedTestDispatcher()) {
         val s = stopped()
         s.h.link.failWith(setChat, RequestFailure.NotConnected)
-        assertIs<MoveResult.Failed>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        assertFalse(assertIs<MoveResult.Failed>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK)).started)
         val limit = s.limit
         s.movedByAnother(AccountFrames.WORK)
 

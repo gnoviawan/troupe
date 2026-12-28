@@ -55,17 +55,15 @@ appId: ${APP_ID}
     direction: DOWN
 - takeScreenshot: states-markdown-2
 
+# The chips show once the composer is open.
 - tapOn: "Message"
+- waitForAnimationToEnd
 - tapOn: "Opus 5\\.5\\. .*"
-# The sheet's root lists agents; the current agent's row opens its models.
-- tapOn:
-    text: "Fake Longrun"
-    below: "Agent"
 - extendedWaitUntil:
     visible: "Sonnet 5.5"
     timeout: 10000
+- waitForAnimationToEnd
 - takeScreenshot: states-agent-sheet
-- back
 - back
 - extendedWaitUntil:
     notVisible: "Sonnet 5.5"

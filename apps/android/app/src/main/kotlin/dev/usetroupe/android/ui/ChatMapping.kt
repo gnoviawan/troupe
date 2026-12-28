@@ -15,6 +15,7 @@ import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.data.domain.isUsageLimit
 import dev.usetroupe.android.core.data.domain.spliced
 import dev.usetroupe.android.core.design.AgentBrand
 import dev.usetroupe.android.core.design.AgentLogoOverride
@@ -28,6 +29,7 @@ import dev.usetroupe.android.feature.chat.composer.AgentChoice
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
 import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.AgentQuestion
+import dev.usetroupe.android.feature.chat.composer.BannerAction
 import dev.usetroupe.android.feature.chat.composer.ChangesRequest
 import dev.usetroupe.android.feature.chat.composer.ViewOnlyCard
 import dev.usetroupe.android.feature.hosts.ChangesRequestStatus
@@ -348,15 +350,15 @@ object ChatMapping {
         }
     }.let(::JsonObject)
 
-    /** The failed-turn band: the turn's own error, else a refused send. */
+    /** The failed turn's card: its own error, else a refused send. A usage limit has another card ([UsageWords.limit]). */
     fun notice(model: TranscriptModel?, prompt: PromptState): ComposerNotice? {
         val turnError = model?.lastError?.takeIf { model.runState == RunState.Failed }
         if (turnError != null) {
+            if (isUsageLimit(turnError)) return null
             return ComposerNotice.TurnError(
                 message = turnError.message,
                 code = turnError.code?.toString(),
                 data = turnError.providerCode,
-                providerCode = turnError.providerCode,
             )
         }
         val sendError = prompt.lastError ?: return null
@@ -422,7 +424,9 @@ object ChatMapping {
         val models = if (choices.isEmpty()) {
             ModelListState.NoChoice
         } else {
-            ModelListState.Loaded(choices.map { (id, name) -> ModelChoice(id, name) }, current)
+            val about = controls.models?.availableModels?.associate { it.modelId to it.description }
+                ?: controls.modelOption?.flatOptions.orEmpty().associate { it.value to it.description }
+            ModelListState.Loaded(choices.map { (id, name) -> ModelChoice(id, name, about[id]?.trim()?.ifEmpty { null }) }, current)
         }
         val label = choices.firstOrNull { it.first == current }?.second ?: agentName
         val options = buildList {
@@ -492,7 +496,7 @@ object ChatMapping {
         entry == null -> null
         entry.ready -> null
         entry.status == AgentStatus.InstallRequired ->
-            LauncherBanner.installRequired(entry.name).copy(body = "Install ${entry.name} in Troupe on your computer, then start the chat here.", actions = emptyList())
+            LauncherBanner.installRequired(entry.name).copy(body = "${entry.name} is not on this computer yet.", actions = listOf(BannerAction(OPEN_AGENTS)))
         entry.status == AgentStatus.NeedsRuntime ->
             LauncherBanner.runtimeRequired(entry.unavailableReason ?: "${entry.name} needs a runtime.", uv = entry.runtimeLauncher == "uvx")
                 .copy(actions = emptyList())

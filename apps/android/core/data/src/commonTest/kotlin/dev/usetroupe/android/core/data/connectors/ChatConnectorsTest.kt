@@ -16,7 +16,10 @@ import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.SwitchGateInputs
 import dev.usetroupe.android.core.data.testing.PlatformTest
+import dev.usetroupe.android.core.model.AgentBackgroundCommands
 import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.BackgroundCommand
+import dev.usetroupe.android.core.model.BackgroundCommandState
 import dev.usetroupe.android.core.model.ChatConnectorsReply
 import dev.usetroupe.android.core.model.ConnectorTransport
 import dev.usetroupe.android.core.model.CreateSessionPayload
@@ -206,6 +209,66 @@ class ChatConnectorsTest : PlatformTest() {
         assertIs<RestartResult.Restarted>(host.chats.restart(chat, idle))
 
         assertEquals(listOf("close_session", "spawn_agent", "resume_session"), link.calls.map { it.type }.filter { it in RESTART_FRAMES })
+    }
+
+    /** The host lists a chat on its agent only after it was made, so nothing but this phone knows of it. */
+    @Test
+    fun `a restart does not end an agent that a new chat is being made on`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host(live = owning(Fixtures.CHAT))
+        val created = link.hold(WsRequestType.CreateSession)
+        val making = async { host.actions.newChat(project = null, entry = host.entry) }
+        runCurrent()
+
+        assertIs<RestartResult.Restarted>(host.chats.restart(chat, idle))
+        assertEquals(listOf("close_session", "spawn_agent", "resume_session"), link.calls.map { it.type }.filter { it in RESTART_FRAMES })
+
+        created.complete(Unit)
+        assertEquals(AgentId(Fixtures.AGENT), assertIs<NewChatResult.Started>(making.await()).agentId)
+    }
+
+    @Test
+    fun `no new chat joins an agent that a restart ends`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host(live = owning(Fixtures.CHAT))
+        assertEquals(Fixtures.AGENT, host.agents.agentForConfig("fake-longrun")?.id?.value)
+        val ended = link.hold(WsRequestType.KillAgent)
+        val restart = async { host.chats.restart(chat, idle) }
+        runCurrent()
+        assertNull(host.agents.agentForConfig("fake-longrun"))
+        ended.complete(Unit)
+        assertIs<RestartResult.Restarted>(restart.await())
+    }
+
+    @Test
+    fun `work in the background is stopped only after a yes`() = runTest(UnconfinedTestDispatcher()) {
+        val works = SwitchGateInputs(backgroundCommands = true)
+        val host = host(live = owning(Fixtures.CHAT))
+        assertEquals(RestartResult.StopsWork, host.chats.restart(chat, works))
+        assertTrue(link.calls.none { it.type in RESTART_FRAMES })
+        assertEquals(PromptRoute.Open(), host.actions.prompt(chatId).value.route)
+
+        assertIs<RestartResult.Restarted>(host.chats.restart(chat, works, mayStopWork = true))
+    }
+
+    @Test
+    fun `work that starts after the page was drawn is not stopped without a yes`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host(live = owning(Fixtures.CHAT))
+        val command = BackgroundCommand("call-1", "npm run dev", startedAtMs = 1, state = BackgroundCommandState.Running)
+        link.respond(
+            WsRequestType.ListAgents,
+            owning(Fixtures.CHAT).map { it.copy(backgroundCommands = AgentBackgroundCommands(1, mapOf(Fixtures.CHAT to listOf(command)))) },
+        )
+        assertEquals(RestartResult.StopsWork, host.chats.restart(chat, idle))
+        assertTrue(link.calls.none { it.type in RESTART_FRAMES })
+        assertEquals(PromptRoute.Open(), host.actions.prompt(chatId).value.route)
+        assertTrue(host.chats.restarting.value.isEmpty())
+    }
+
+    @Test
+    fun `a restart waits for a move and for another agent`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host(live = owning(Fixtures.CHAT))
+        assertEquals(RestartResult.Blocked(RestartBlock.Moving), host.chats.restart(chat, SwitchGateInputs(moving = true)))
+        assertEquals(RestartResult.Blocked(RestartBlock.Switching), host.chats.restart(chat, SwitchGateInputs(switching = true)))
+        assertTrue(link.calls.none { it.type in RESTART_FRAMES })
     }
 
     @Test

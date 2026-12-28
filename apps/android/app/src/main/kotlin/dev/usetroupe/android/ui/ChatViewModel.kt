@@ -8,6 +8,8 @@ import dev.usetroupe.android.core.data.composer.chatsToRead
 import dev.usetroupe.android.core.data.composer.composePrompt
 import dev.usetroupe.android.core.data.composer.promptTitleText
 import dev.usetroupe.android.core.data.composer.resendPrompt
+import dev.usetroupe.android.core.data.domain.AccountsState
+import dev.usetroupe.android.core.data.domain.ChatLimit
 import dev.usetroupe.android.core.data.connectors.ANSWERED_ELSEWHERE
 import dev.usetroupe.android.core.data.connectors.ANSWERED_ELSEWHERE_WHY
 import dev.usetroupe.android.core.data.connectors.InstallAnswer
@@ -30,6 +32,7 @@ import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
+import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.SteeringPrompt
 import dev.usetroupe.android.core.data.domain.StopResult
@@ -46,6 +49,8 @@ import dev.usetroupe.android.core.data.domain.spliced
 import dev.usetroupe.android.core.data.workspace.GitCommitContext
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.design.AgentLogoSpec
+import dev.usetroupe.android.core.model.AccountId
+import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.BackgroundCommandState
 import dev.usetroupe.android.core.model.SessionId
@@ -63,7 +68,6 @@ import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
 import dev.usetroupe.android.feature.chat.composer.ComposerSheet
 import dev.usetroupe.android.feature.chat.composer.ComposerUiState
-import dev.usetroupe.android.feature.chat.composer.FileSearch
 import dev.usetroupe.android.feature.chat.composer.InstallAsk
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.feature.chat.composer.ModelPickerState
@@ -168,6 +172,11 @@ sealed interface ChatNav {
 
     /** "Open in Git" on the Work sheet's Changes tab: the Files tab and its git changes. */
     data object OpenGit : ChatNav
+
+    /** The Settings pages for agents and accounts; Back comes back to the chat. */
+    data object Agents : ChatNav
+
+    data object Accounts : ChatNav
 }
 
 /**
@@ -219,6 +228,10 @@ private data class ComposerLocal(
     /** The last Stop that failed, by chat. */
     val notStopped: Map<String, NotStopped> = emptyMap(),
     val assist: AssistLocal = AssistLocal(),
+    /** What came of going on with another account. */
+    val limitAnswer: LimitAnswer? = null,
+    /** A restart found work in the background that the page did not show yet, so it asks first. */
+    val restartAsks: Boolean = false,
     /** The chat's own draft while a sent message is back in [draft] for Edit and resend (v2 G2). */
     val setAside: ComposerDraft? = null,
     /** Whose draft [own] is on disk; null until that one has been read. */
@@ -279,11 +292,23 @@ private data class ChatInputs(
     val pending: PendingSend? = null,
     /** Its messages that wait for the chats they name to be read, behind the queue of [prompt]. */
     val reading: List<QueuedPrompt> = emptyList(),
-    /** It is on its way to another account. */
-    val moving: Boolean = false,
     /** Set while the chat is a new one from this phone: until the host lists it, this is all there is of it. */
     val start: ChatStart? = null,
     val canSteer: Boolean = false,
+    val usage: UsageFacts = UsageFacts(),
+)
+
+/** What the computer says of the chat's account. */
+private data class UsageFacts(
+    val accounts: AccountsState? = null,
+    val limit: ChatLimit? = null,
+    /** The account the chat's agent runs on, where the phone knows it. */
+    val runsOn: AccountId? = null,
+    val movingTo: AccountId? = null,
+    /** The chat restarts for new connectors. */
+    val restarting: Boolean = false,
+    /** Counts up when the limit's reset passes, so the card says so. */
+    val passed: Int = 0,
 )
 
 /** The new chat [id] while the host does not list it, or not yet by name: the launcher knew the rest. */
@@ -396,13 +421,30 @@ class ChatViewModel(
                 }.combine(ws.agentEntries) { i, entries -> i.copy(entries = entries) }
                     .combine(ws.switchState(sid)) { i, switch -> i.copy(switch = switch) }
                     .combine(ws.canSteer(sid)) { i, canSteer -> i.copy(canSteer = canSteer) }
+                    .combine(usageOf(ws, sid, chat)) { i, usage -> i.copy(usage = usage) }
                     .combine(starts.map { it.startOf(id) }.distinctUntilChanged()) { i, start -> if (start == null) i else i.startedFrom(start, sid) }
                     .combine(pendings.map { it[id] }.distinctUntilChanged()) { i, pending -> i.copy(pending = pending ?: i.start?.send?.takeIf { i.start.id == id }) }
                     .combine(reads.rows.map { it[id].orEmpty() }.distinctUntilChanged()) { i, reading -> i.copy(reading = reading) }
-                    .combine(ws.movingChats.map { sid in it }.distinctUntilChanged()) { i, moving -> i.copy(moving = moving) }
             }
         }
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
+
+    private fun usageOf(ws: HostWorkspace, id: SessionId, chat: Flow<ChatSummary?>): Flow<UsageFacts> {
+        val accounts = chat.map { AccountProvider.forConfig(it?.agentConfigId) }.distinctUntilChanged()
+            .flatMapLatest { provider -> provider?.let(ws::accountsOf) ?: flowOf(null) }
+        // The computer's chat has to be open before its limit can be asked for.
+        val limit = modelSource.flatMapLatest { if (it == null) flowOf(null) else ws.limit(id) }.transformLatest { limit ->
+            emit(limit to 0)
+            val wait = limit?.resetsAt?.minus(clock()) ?: return@transformLatest
+            if (wait > 0) {
+                delay(wait)
+                emit(limit to 1)
+            }
+        }
+        return combine(accounts, limit, ws.accountOn(id), ws.movingChats.map { it[id] }, ws.restartingChats.map { id in it }) { a, (l, passed), runsOn, to, restarting ->
+            UsageFacts(a, l, runsOn, to, restarting, passed)
+        }.distinctUntilChanged()
+    }
 
     private val projected: Flow<Projected> = inputs
         .map { Projected(it, projections.of(it.model)) }
@@ -1062,6 +1104,7 @@ class ChatViewModel(
                 else -> resume(ws, id)
             }
             ComposerEvent.ResumeChat -> resume(ws, id)
+            ComposerEvent.GoOn -> viewModelScope.launch { goOn(ws, id) }
             ComposerEvent.NewChat -> _nav.tryEmit(ChatNav.NewChat())
             is ComposerEvent.Picker -> onPicker(ws, id, event.event)
             else -> Unit
@@ -1223,8 +1266,27 @@ class ChatViewModel(
         }
     }
 
+    /** The newest limit, not the one drawn: after a move that stopped half way it names that move's account first. */
+    private suspend fun goOn(ws: HostWorkspace, id: SessionId) {
+        val usage = inputs.first { it.id == id.value }.usage
+        if (usage.restarting || ws.switchState(id).value is SwitchState.Running) return
+        val limit = usage.limit ?: return
+        val to = limit.alternatives.firstOrNull() ?: return
+        local.update { it.copy(limitAnswer = null) }
+        val answer = UsageWords(clock()).answer(ws.goOn(id, limit, to.id), limit, to)
+        if (chatId.value == id.value) local.update { it.copy(limitAnswer = answer) }
+    }
+
     private fun onPicker(ws: HostWorkspace, id: SessionId, event: ModelPickerEvent) {
         if (event is ModelPickerEvent.PickAgent) return onPickAgent(event.agentId)
+        if (event == ModelPickerEvent.Open) {
+            AccountProvider.forConfig(chatOf(ws, id)?.agentConfigId)?.let { viewModelScope.launch { ws.loadAccounts(it) } }
+            return
+        }
+        if (event == ModelPickerEvent.OpenAgents || event == ModelPickerEvent.OpenAccounts) {
+            _nav.tryEmit(if (event == ModelPickerEvent.OpenAgents) ChatNav.Agents else ChatNav.Accounts)
+            return
+        }
         val agent = ws.agentFor(id) ?: return
         when (event) {
             is ModelPickerEvent.SelectModel -> viewModelScope.launch { ws.setModel(id, agent, event.modelId) }
@@ -1243,10 +1305,10 @@ class ChatViewModel(
     }
 
     /**
-     * A tap on an agent tile in the open chat's sheet. Another Ready agent arms a switch for the next
-     * send and closes the sheet; the chat's own agent cancels an armed switch. A block other than a
-     * running turn refuses with the PWA's reason (`armAgentSwitch`); a running turn blocks the send
-     * instead, because it is the one block that clears on its own.
+     * A tap on an agent of the open chat's sheet. Another Ready agent arms a switch for the next send;
+     * the chat's own agent cancels an armed switch. A block refuses with the PWA's reason
+     * (`armAgentSwitch`), on the page, so the sheet closes; one that clears on its own, like a running
+     * turn, blocks the send instead.
      */
     fun onPickAgent(agentId: String) {
         val ws = sessions.workspace.value ?: return
@@ -1255,11 +1317,8 @@ class ChatViewModel(
         if (agentId == picker.agentId) return ws.cancelSwitch(id)
         val agent = picker.agents.firstOrNull { it.id == agentId && it.group == AgentGroup.Ready } ?: return
         if (ws.switchState(id).value is SwitchState.Running) return
-        val block = ws.armSwitch(id, SwitchTarget(agent.id, agent.name), gateInputs(ws, id))
-        local.update { l ->
-            l.copy(pickerOpen = false, pickerPath = emptyList())
-                .let { if (block == null) it else it.copy(localError = switchRefusal(block), localErrorTitle = SWITCH_REFUSED) }
-        }
+        val block = ws.armSwitch(id, SwitchTarget(agent.id, agent.name), gateInputs(ws, id)) ?: return
+        local.update { it.copy(pickerOpen = false, pickerPath = emptyList(), localError = switchRefusal(block), localErrorTitle = SWITCH_REFUSED) }
     }
 
     /** What the switch gate reads, from the chat as it is now (`switchBlockedReason`'s inputs). */
@@ -1278,14 +1337,21 @@ class ChatViewModel(
             question = model?.pendingQuestions?.isNotEmpty() == true,
             backgroundSubagents = subagents?.any { it.status == SubagentStatus.Running } == true,
             backgroundCommands = commands?.any { it.state == BackgroundCommandState.Running } == true,
+            moving = id in ws.movingChats.value,
+            restarting = id in ws.restartingChats.value,
+            switching = ws.switchState(id).value is SwitchState.Running,
         )
     }
 
     private fun onConnectors(event: ConnectorEvent) {
-        if (event != ConnectorEvent.RestartChat) return connectors?.onEvent(event) ?: Unit
+        if (event !is ConnectorEvent.RestartChat) return connectors?.onEvent(event) ?: Unit
         val ws = sessions.workspace.value ?: return
         val chat = chatId.value?.let { chatOf(ws, SessionId(it)) } ?: return
-        connectors?.restart(ws, chat, gateInputs(ws, chat.id), transcriptAgent(ws, chat.agentConfigId)?.name ?: "This agent")
+        val agentName = transcriptAgent(ws, chat.agentConfigId)?.name ?: "This agent"
+        local.update { it.copy(restartAsks = false) }
+        connectors?.restart(ws, chat, gateInputs(ws, chat.id), agentName, event.mayStopWork) {
+            if (chatId.value == chat.id.value) local.update { it.copy(restartAsks = true) }
+        }
     }
 
     /** A switch send or cancel came back. Its message moves to the session the chat continues in, or comes back. */
@@ -1426,7 +1492,12 @@ class ChatViewModel(
         if (id.value == chatId.value && opening.value == ChatMapping.Opening.Open) {
             gateInputs(ws, id)
         } else {
-            sent.copy(turnRunning = isBusy(ws, id), queued = ws.prompt(id).value.queued.isNotEmpty() || id.value in reads.rows.value)
+            sent.copy(
+                turnRunning = isBusy(ws, id),
+                queued = ws.prompt(id).value.queued.isNotEmpty() || id.value in reads.rows.value,
+                moving = id in ws.movingChats.value,
+                restarting = id in ws.restartingChats.value,
+            )
         }
 
     private fun isBusy(ws: HostWorkspace, id: SessionId): Boolean = ws.prompt(id).value.running || chatOf(ws, id)?.busy == true
@@ -1484,7 +1555,7 @@ class ChatViewModel(
 
     /** Brings the chat's agent back with nothing to send. */
     private fun resume(ws: HostWorkspace, id: SessionId) {
-        local.update { it.copy(localError = null, dismissedError = refused[id.value]) }
+        local.update { it.copy(localError = null, dismissedError = refused[id.value], limitAnswer = null) }
         viewModelScope.launch { ensureAgent(ws, id, turnId = null, restore = null) }
     }
 
@@ -1549,6 +1620,20 @@ class ChatViewModel(
 
     private fun projectOf(i: ChatInputs) = i.chat?.projectId?.let { pid -> i.projects.projects.firstOrNull { it.id == pid } }
 
+    private fun limitOf(i: ChatInputs, l: ComposerLocal, words: UsageWords, agentName: String): ComposerNotice.Limit? {
+        if (i.pending != null) return null
+        val model = i.model
+        val usage = i.usage
+        return words.limit(
+            limit = usage.limit,
+            error = model?.lastError?.takeIf { model.runState == RunState.Failed },
+            agentName = agentName,
+            movingTo = usage.movingTo?.let { to -> (usage.accounts as? AccountsState.Loaded)?.value?.find(to)?.name ?: "the other account" },
+            busy = usage.restarting || i.switch is SwitchState.Running,
+            answer = l.limitAnswer,
+        )
+    }
+
     private fun composerOf(i: ChatInputs, l: ComposerLocal, view: LinkView, menus: AssistMenus): ComposerUiState {
         val link = view.link
         val chat = i.chat
@@ -1559,10 +1644,12 @@ class ChatViewModel(
         val viewOnly = link is LinkState.Connected && !link.write
         // A view-only device cannot stop a turn: the button stays a disabled Send, not Stop.
         val busy = !viewOnly && (i.prompt.running || i.model?.busy == true || chat?.busy == true)
+        val words = UsageWords(clock())
         val notStopped = i.id?.let(l.notStopped::get)?.takeIf { busy && it.turn == runningTurn(i.prompt, i.model) }
         val notice = (
             notStopped?.let { ComposerNotice.TurnError(message = it.why, title = TURN_NOT_STOPPED, canRetry = false) }
                 ?: l.localError?.let { ComposerNotice.TurnError(message = it, title = l.localErrorTitle, canRetry = l.localErrorTitle !in NOTHING_TO_SEND_AGAIN) }
+                ?: limitOf(i, l, words, agentName)
                 ?: ChatMapping.notice(i.model, i.prompt)?.takeIf { i.pending == null && (it as? ComposerNotice.TurnError)?.message != l.dismissedError }
             ).let { if (it is ComposerNotice.TurnError) it.copy(detailsOpen = it.message == l.openError) else it }
         val emptyChat = i.pending == null && i.model?.items?.none { it is TranscriptItem.UserMessage } != false
@@ -1576,9 +1663,10 @@ class ChatViewModel(
                     p
                 } else {
                     val target = i.entries.firstOrNull { it.configId == armed.configId }
-                    p.copy(label = "→ ${armed.name}", note = ARMED_HINT, agentLogo = target?.let(ChatMapping::logo) ?: p.agentLogo)
+                    p.copy(label = "→ ${armed.name}", note = ARMED_HINT, agentLogo = target?.let(ChatMapping::logo) ?: p.agentLogo, armedId = armed.configId)
                 }
             }
+            .copy(account = words.use(i.usage.accounts, chat?.projectId, chat?.id, i.usage.runsOn), computer = view.computer)
         val permission = i.model?.pendingPermissions?.firstOrNull()?.let { ChatMapping.permission(it, agentName, entry?.templateId ?: agentKey).copy(sent = l.permissionsSent[it.requestId]) }
         val ended = i.model?.installEnded?.takeIf { it.requestId != l.installSeen }
         return ComposerUiState(
@@ -1616,13 +1704,15 @@ class ChatViewModel(
                 commands = i.model?.commands.orEmpty(),
                 local = l.assist,
             ).with(menus).let { assist ->
-                if (chat == null || i.workspace == null) assist else assist.copy(connectors = assist.connectors?.restartable { if (i.moving) RestartCheck.Blocked(RestartBlock.Moving) else restartCheck(i.workspace, chat) })
+                if (chat == null || i.workspace == null) assist else assist.copy(connectors = assist.connectors?.restartable { restartCheck(i.workspace, chat, l.restartAsks) })
             },
         )
     }
 
-    private fun restartCheck(ws: HostWorkspace, chat: ChatSummary): RestartCheck =
-        ws.composerConnectors?.check(chat, gateInputs(ws, chat.id)) ?: RestartCheck.Blocked(RestartBlock.NotOpen)
+    private fun restartCheck(ws: HostWorkspace, chat: ChatSummary, asks: Boolean): RestartCheck {
+        val now = ws.composerConnectors?.check(chat, gateInputs(ws, chat.id)) ?: RestartCheck.Blocked(RestartBlock.NotOpen)
+        return if (asks && now is RestartCheck.Ready) RestartCheck.Ready(stopsBackgroundWork = true) else now
+    }
 
     /** Says in the chat what its agent started without. */
     private fun startedWith(ws: HostWorkspace, configId: String?, launch: LaunchConnectors) {
@@ -1650,7 +1740,7 @@ class ChatViewModel(
             phase is ChatPhase.RestoreFailed || phase == ChatPhase.SessionGone -> ChatHeaderStatus.Failed
             composer.viewOnly == null && composer.asks -> ChatHeaderStatus.NeedsYou
             composer.busy || composer.sending -> ChatHeaderStatus.Working
-            composer.notice is ComposerNotice.TurnError -> ChatHeaderStatus.Failed
+            composer.notice is ComposerNotice.TurnError || composer.notice is ComposerNotice.Limit -> ChatHeaderStatus.Failed
             composer.notice is ComposerNotice.Stopped -> ChatHeaderStatus.Stopped
             else -> null
         }
