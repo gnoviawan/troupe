@@ -273,7 +273,7 @@ fn an_edit_of_a_teammate_over_codes_hire_gives_it_back() {
     s.edit_crew_member(Some("leo"));
     s.crew_code_tick();
     assert_eq!(s.crew_ui.editor.as_ref().and_then(|e| e.id.as_deref()), Some("leo"));
-    crew::editor::close_editor(&mut s);
+    assert!(s.close_crew_sheet());
     assert_eq!(written(&s), Some(("Sari", ROLE, 1)));
 }
 
