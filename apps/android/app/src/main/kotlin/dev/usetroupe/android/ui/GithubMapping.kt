@@ -466,5 +466,4 @@ internal object GithubMapping {
     private fun parse(iso: String): Instant? = runCatching { OffsetDateTime.parse(iso).toInstant() }.getOrNull()
 
     fun initials(login: String): String = login.filter { it.isLetterOrDigit() }.take(2).uppercase()
-
 }
