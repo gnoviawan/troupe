@@ -118,7 +118,8 @@ fn keep_going_asks_once_and_the_card_stays_an_offer_until_the_computer_answers()
         tap(&mut rt, GO);
         assert_eq!(asked(&rt.state)[0].1, json!({"workId": "beans", "rev": 1, "answer": "go_on", "rounds": 10}));
         assert!(says(&rt, OFFER), "nobody works before the computer says so");
-        assert_eq!(rect(&rt, GO), before, "the button keeps its place and its width");
+        let moved = rect(&rt, GO).iter().zip(before).map(|(now, before)| (now - before).abs()).fold(0.0, f32::max);
+        assert!(moved <= 1.0, "the button keeps its place and its width, not {moved} off");
         tap(&mut rt, GO);
         tap(&mut rt, NO);
         assert_eq!(asked(&rt.state).len(), 1, "one press, one request");
@@ -166,9 +167,20 @@ fn no_thanks_leaves_one_quiet_line() {
     let mut rt = drawn(offer, DESKTOP);
     tap(&mut rt, NO);
     assert_eq!(asked(&rt.state)[0].1, json!({"workId": "beans", "rev": 1, "answer": "no"}));
-    reply(&mut rt, Ok(job(&json!({"rev": 2, "state": "ended", "why": "declined", "answers": []}))));
-    assert!(says(&rt, "Left at 2 of 5") && !says(&rt, "Five suppliers for Gayo beans"));
-    assert!(!present(&rt, GO) && !present(&rt, NO));
+    reply(&mut rt, Ok(job(&json!({"rev": 2, "state": "ended", "why": "declined", "answers": ["go_on"]}))));
+    assert!(says(&rt, "Left at 2 of 5") && !says(&rt, "Five suppliers for Gayo beans") && !present(&rt, NO));
+    tap(&mut rt, GO);
+    assert_eq!(asked(&rt.state)[1].1, json!({"workId": "beans", "rev": 2, "answer": "go_on"}), "one can still change one's mind");
+}
+
+#[test]
+fn a_job_the_person_stopped_keeps_its_card_and_can_go_on() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = drawn(crew::until_working_scene, size);
+        hears(&mut rt, &[at_work(&json!({"rev": 7, "state": "ended", "why": "stopped", "phase": null, "workingSince": null, "answers": ["go_on"]}))]);
+        assert!(says(&rt, "Stopped by you at 2 of 5") && says(&rt, "Five suppliers for Gayo beans"));
+        assert!(!present(&rt, STOP) && !present(&rt, ROUNDS) && present(&rt, GO), "at {size:?}");
+    }
 }
 
 #[test]

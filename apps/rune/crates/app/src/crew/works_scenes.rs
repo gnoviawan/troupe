@@ -182,7 +182,7 @@ pub fn until_done_unchecked_scene(s: &mut State) {
 pub fn until_left_scene(s: &mut State) {
     talk(s, false);
     until_next(s);
-    works(s, &[job(&json!({"rev": 2, "state": "ended", "why": "declined", "answers": []}))]);
+    works(s, &[job(&json!({"rev": 2, "state": "ended", "why": "declined", "answers": ["go_on"]}))]);
 }
 
 /// `--scene code-crew-until`: the offer in the same chat as a Code tab.
