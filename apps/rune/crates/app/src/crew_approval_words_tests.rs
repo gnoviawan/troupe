@@ -80,6 +80,22 @@ fn a_card_without_its_content_opens_the_chat_first() {
     }
 }
 
+/// Their own chat is no teammate's page any more, so it opens by itself.
+#[test]
+fn a_request_of_somebody_who_left_can_be_read_first_too() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = State::default();
+        crew::approval_unseen_scene(&mut s);
+        s.crew.members.retain(|m| m.id != "raka");
+        let chat = s.crew_requests().find(|r| r.request_id == "perm-raka").expect("the request stays").session_id.clone();
+        let mut rt = runtime_with(s, size);
+        assert!(said(&rt, "crew-approval-missing-perm-raka").contains("Open the chat to read it first."));
+        tap(&mut rt, "crew-approval-open-perm-raka");
+        let page = &rt.state.crew.crew_page;
+        assert!(matches!(page, model::crew::CrewPage::Chat { session_id } if *session_id == chat), "{page:?}");
+    }
+}
+
 #[test]
 fn a_draft_alone_says_that_it_is_not_all() {
     let rt = draw(crew::today_waiting_scene, DESKTOP);

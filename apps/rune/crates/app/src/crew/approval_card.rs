@@ -271,7 +271,7 @@ fn error_line(s: &State, t: &Tokens, id: &str, phone: bool) -> Option<El> {
 fn foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone: bool, place: Place) -> Option<El> {
     let id = &r.request_id;
     if s.crew_ui.approvals.view_only {
-        let read = (words.missing == Missing::All && place != Place::Chat).then(|| open_chat(s, t, r, phone)).flatten();
+        let read = (words.missing == Missing::All && place != Place::Chat).then(|| open_chat(s, t, r, phone));
         let line = muted(t, READ_ONLY_COPY.to_owned(), phone).min_w(0.0).shrink();
         let line = line.key(format!("crew-approval-readonly-{id}"));
         return Some(row().w_full().gap(8.0).items_center().flex_wrap().child(line).children(read));
@@ -288,7 +288,7 @@ fn foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone
             let line = format!("The answers that {}'s AI offers are not here yet.", s.crew_approval_name(r));
             return Some(row().w_full().child(muted(t, line, phone).min_w(0.0).shrink().key(format!("crew-approval-no-answers-{id}"))));
         }
-        return Some(row().w_full().children(open_chat(s, t, r, phone).filter(|_| !words.missing.in_part())));
+        return Some(row().w_full().children((!words.missing.in_part()).then(|| open_chat(s, t, r, phone))));
     }
     Some(actions(s, t, r, words, phone, place))
 }
@@ -317,7 +317,7 @@ fn actions(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, ph
     let offer = r.offer(a.edit == Support::Yes);
     let size = if phone { ButtonSize::Touch } else { ButtonSize::Default };
     let unseen = words.missing == Missing::All;
-    let read = (unseen && place != Place::Chat).then(|| open_chat(s, t, r, phone)).flatten();
+    let read = (unseen && place != Place::Chat).then(|| open_chat(s, t, r, phone));
     let rule = (place != Place::Today && r.rule_switch(a.rules, &a.always_asks)).then(|| rule_switch(s, t, r, phone)).flatten();
     // Today has no switch, so its yes is for this once, whatever the switch in the chat says.
     let allow = if rule.is_some() && s.crew_ui.approval.rule_on.contains(&id) { Act::AllowAndRule } else { Act::Allow };

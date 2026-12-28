@@ -207,13 +207,20 @@ fn a_message_stays_in_the_field_until_the_host_takes_it() {
     assert!(sent[0].2.is_some() && sent[0].2 == sent[1].2, "it may have landed: the same command");
     answer(&mut s, SEND, Err(("CREW_WRITE_FAILED", "The disk is full")));
     assert_eq!(draft(&s), "  hello ");
-    assert_eq!(s.crew_ui.rooms.group("shop-team").and_then(|r| r.error.as_deref()), Some("The disk is full"));
+    let error = |s: &State| s.crew_ui.rooms.group("shop-team").and_then(|r| r.error.clone());
+    assert_eq!(error(&s).as_deref(), Some("Your computer couldn't save it. Its disk may be full."));
 
     assert!(s.send_group_message("shop-team"));
     assert_ne!(calls(&s, SEND)[1].2, calls(&s, SEND)[2].2, "an answered command is over");
     let message = json!({"kind": "message", "id": "m1", "seq": 1, "rev": 1, "at": 1, "text": "hello", "mentions": []});
     answer(&mut s, SEND, Ok(json!({"entries": [message]})));
     assert_eq!(draft(&s), "");
+
+    // The host's own sentence is for the log.
+    write(&mut s, "again");
+    assert!(s.send_group_message("shop-team"));
+    answer(&mut s, SEND, Err(("SOMETHING_NEW", "seq 41 < 42 in rooms.log")));
+    assert_eq!(error(&s).as_deref(), Some("Your message was not sent. Try again."));
     assert!(!s.crew_ui.rooms.group("shop-team").expect("the room").room.is_empty());
 }
 
