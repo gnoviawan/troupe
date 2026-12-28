@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -255,6 +256,62 @@ class HomeListTest {
     }
 
     @Test
+    fun anotherChatThatStartsOrStopsWorkingDoesNotHoldBackTheButtons() {
+        val flaky = HomeSamples.chats.single { it.id == "flaky" }
+        home = twoAsk(listOf(cache))
+        show(reducedMotion = true)
+        composeRule.mainClock.advanceTimeBy(500)
+        composeRule.mainClock.autoAdvance = false
+        home = twoAsk(listOf(cache, flaky))
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.onNodeWithText("Allow once").performClick()
+        composeRule.mainClock.advanceTimeByFrame()
+        assertEquals("one starts", listOf(Triple("cache", "r-cache", true)), answers)
+
+        home = twoAsk(listOf(cache))
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.onNodeWithText("Reject").performClick()
+        composeRule.mainClock.advanceTimeByFrame()
+        assertEquals("one stops", Triple("cache", "r-cache", false), answers.last())
+    }
+
+    @Test
+    fun theListUnderTheCardsStaysWhereItIsWhileTheyAreSwiped() {
+        val high = HomeSamples.chat("high", "Rename the assets", "docs-site", RowStatus.NeedsYou, 120_000L)
+        val details = mapOf(
+            "cache" to HomeSamples.details.getValue("cache"),
+            "second" to ChatDetail(ask = HomeSamples.command("second", "bun install")),
+            "high" to ChatDetail(ask = HomeSamples.command("high", "cd docs && mv assets images")),
+        )
+        val failed = HomeAnswer.Failed(details.getValue("high").ask!!, "No reply came back. Your answer may not have arrived.")
+        home = HomeSamples.home(HomeSamples.input(listOf(cache, second, high) + HomeSamples.resting, details, mapOf("high" to failed)).copy(view = HomeView.Focus))
+        show()
+        fun top() = composeRule.onNodeWithText("Today").getUnclippedBoundsInRoot().top
+        val before = top()
+        composeRule.onAllNodes(hasScrollToIndexAction())[1].performScrollToIndex(3)
+        composeRule.onNodeWithText("Rename the assets").assertIsDisplayed()
+        assertEquals(before, top())
+    }
+
+    @Test
+    fun aViewComesBackWhereItWasLeft() {
+        val chats = List(60) { HomeSamples.chat("c$it", "Chat ${it + 1}", "troupe-web", RowStatus.Idle, it * 60_000L) }
+        fun seen(view: HomeView) = HomeSamples.home(HomeSamples.input(chats, emptyMap()).copy(view = view))
+        home = seen(HomeView.Inbox)
+        show()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(55)
+        composeRule.onNodeWithText("Chat 50").assertIsDisplayed()
+        home = seen(HomeView.ByProject)
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("Chat 50").assertCountEquals(0)
+        home = seen(HomeView.Inbox)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Chat 50").assertIsDisplayed()
+    }
+
+    @Test
     fun aChatThatStartsToWaitShowsInFocusAlsoAfterASwipeAwayAndBack() {
         val working = HomeSamples.chats.filter { it.status == RowStatus.Working }
         home = HomeSamples.home(HomeSamples.input(working).copy(view = HomeView.Focus))
@@ -304,6 +361,21 @@ class HomeListTest {
         home = sixty("Laptop")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Laptop 1").assertIsDisplayed()
+    }
+
+    @Test
+    fun twoComputersWithOneNameHaveTheirOwnPlace() {
+        home = HomeSamples.home(HomeSamples.input(List(60) { HomeSamples.chat("c$it", "Chat ${it + 1}", "troupe-web", RowStatus.Idle, it * 60_000L) }, emptyMap()))
+        var id by mutableStateOf("one")
+        composeRule.setContent {
+            TroupeTheme {
+                HomeScreen(ScopeUi("All chats", "Studio"), home, {}, { _, _, _ -> }, composer = {}, accountInitials = "OC", tabBar = {}, computerId = id)
+            }
+        }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(55)
+        composeRule.onNodeWithText("Chat 50").assertIsDisplayed()
+        id = "two"
+        composeRule.onNodeWithText("Chat 1").assertIsDisplayed()
     }
 
     @Test

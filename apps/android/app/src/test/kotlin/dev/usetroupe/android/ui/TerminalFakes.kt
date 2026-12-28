@@ -62,6 +62,8 @@ class FakeHandle(initial: TerminalScreen) : TerminalHandle {
     override val screen = MutableStateFlow(initial)
     val sent = mutableListOf<String>()
     val keys = mutableListOf<TerminalKey>()
+    /** What the computer answers to a kill; one that is not completed yet has not answered. */
+    var killAnswer = CompletableDeferred(true)
     var killed = false
     var closed = false
     var cleared = false
@@ -94,8 +96,10 @@ class FakeHandle(initial: TerminalScreen) : TerminalHandle {
         cleared = true
     }
 
-    override fun kill() {
-        killed = true
+    override suspend fun kill(): Boolean {
+        val answer = killAnswer.await()
+        killed = answer
+        return answer
     }
 
     override fun close() {
@@ -114,6 +118,7 @@ class FakeTerminalHub : TerminalHub {
     val spawned = mutableListOf<Triple<String, String?, String?>>()
     var nextId = 1
     var refuse: String? = null
+    var refuseAfter = 0
 
     /** Every spawn and join waits for it: the moment in which the person can go elsewhere. */
     var hold: CompletableDeferred<Unit>? = null
@@ -123,7 +128,7 @@ class FakeTerminalHub : TerminalHub {
 
     override suspend fun spawn(projectId: String, cols: Int, rows: Int, cwd: String?, preface: String?): OpenResult {
         hold?.await()
-        refuse?.let { return OpenResult.Failed(it) }
+        refuse?.let { if (spawned.size >= refuseAfter) return OpenResult.Failed(it) }
         val id = "terminal-${nextId++}"
         spawned += Triple(id, cwd, preface)
         val terminal = OpenTerminal(id, projectId, FakeHandle(screen(id)))

@@ -169,6 +169,17 @@ class ChatMenuViewModelTest {
     }
 
     @Test
+    fun aLayoutThisAppCannotReadOffersNoPinAndNoArchive() = runTest(main.dispatcher) {
+        val vm = shell(chatOnScreen = "c2")
+        assertTrue(vm.state.value.canPlace)
+        ws.newerLayout.value = true
+        runCurrent()
+        assertFalse(vm.state.value.canPlace)
+        send(vm, ShellEvent.OpenChatMenu())
+        assertEquals(listOf("Rename", "Open files", "Open terminal here", "More", "Delete chat"), vm.rows())
+    }
+
+    @Test
     fun withoutALayoutTheMenuHasNoPinAndAnArchiveSaysNothingBeforeTheAnswer() = runTest(main.dispatcher) {
         ws.noLayoutYet.value = true
         ws.placeResult = PlaceResult.NoLayoutYet

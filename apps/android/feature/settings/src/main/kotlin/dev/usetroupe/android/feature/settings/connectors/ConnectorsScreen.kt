@@ -14,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -100,8 +101,8 @@ private fun AddMark() = Box(Modifier.size(32.dp), contentAlignment = Alignment.C
 @Composable
 private fun ConnectorRow(row: SettingsConnector, canChange: Boolean, onOpen: () -> Unit, onEvent: (ConnectorsEvent) -> Unit) {
     val colors = TroupeTheme.colors
-    // The page has the button too, and there it has the room that large text needs.
-    val repair = canChange && !largeText()
+    // The page has the button too, and there it has the room that large text and a narrow phone need.
+    val repair = canChange && !largeText() && LocalConfiguration.current.screenWidthDp >= 360
     SheetRow(
         title = visible(row.name),
         subtitle = statusLine(row, colors) ?: visible(row.address),

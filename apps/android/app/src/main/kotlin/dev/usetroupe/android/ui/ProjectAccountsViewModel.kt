@@ -41,7 +41,9 @@ class ProjectAccountsViewModel(
         ProjectAccountsUiState(rows, rows.firstOrNull { it.provider == l.open }, l.notice)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ProjectAccountsUiState())
 
-    fun show(project: String) = local.update { Local(it.visit + 1, ProjectId(project)) }
+    /** @param again the page was there before, as when the phone is turned: its open sheet and its refusal stay */
+    fun show(project: String, again: Boolean = false) =
+        local.update { if (again && it.project?.value == project) it else Local(it.visit + 1, ProjectId(project)) }
 
     fun onEvent(event: ProjectAccountsEvent) {
         when (event) {

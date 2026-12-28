@@ -217,7 +217,7 @@ class ConnectorCatalogViewModel(
                 target.title,
                 ReviewUi(
                     title = "Add ${target.title}?",
-                    facts = plan.consentView.facts(name, now.item.description),
+                    facts = plan.consentView.facts(name, publisherSays = now.item.description),
                     warnings = plan.consentView.warningWords(name),
                 ),
                 hasFields = form.fields.isNotEmpty(),
