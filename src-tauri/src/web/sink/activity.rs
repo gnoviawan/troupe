@@ -88,8 +88,6 @@ impl WsRelaySink {
         self.forget_activity(sid);
     }
 
-    /// Whether `sid` has a pending prompt, its read marker, its log epoch and
-    /// its project.
     /// Whether `sid` asked the user something that has no answer yet.
     pub(crate) fn waits_for_user(&self, sid: &str) -> bool {
         let permission = self
@@ -104,6 +102,8 @@ impl WsRelaySink {
         permission || question() || elicitation() || mcp_install()
     }
 
+    /// Whether `sid` has a pending prompt, its read marker, its log epoch and
+    /// its project.
     fn activity_inputs(&self, sid: &str) -> ActivityInputs {
         let project_id = self
             .persistence
