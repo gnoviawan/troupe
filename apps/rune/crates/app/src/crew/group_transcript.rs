@@ -211,11 +211,9 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
     if room.room.is_empty() && strays.is_empty() {
         return empty(&page);
     }
-    // Nothing that holds a card grows or fades: it and the rows by it take their places at once.
-    let turns = page.reading.items.iter().filter_map(|item| if let Item::Turn(turn) = item { Some(*turn) } else { None });
-    let asks = turns.flat_map(|turn| s.turn_requests(turn)).chain(strays.iter().copied());
-    let asks: Vec<String> = asks.map(|request| super::approval_card::shape(s, request)).collect();
-    if ui::workspace::swapped("crew-group-asks", format!("{} {asks:?}", group.id)) {
+    // Nothing that holds a card grows or fades: it and the rows by it take their places at once. All
+    // requests count, not only this group's, since Code can have two groups side by side.
+    if ui::workspace::swapped("crew-group-asks", super::approval_card::shapes(s)) {
         content = content.instant_changes();
     }
     content = content.children(strays.into_iter().map(|request| stray(&page, request)));

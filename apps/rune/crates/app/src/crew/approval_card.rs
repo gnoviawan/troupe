@@ -93,6 +93,12 @@ pub(super) fn shape(s: &State, r: &ApprovalRequest) -> String {
     format!("{id} {parts:?}")
 }
 
+/// [`shape`] of every request that a talk can show.
+pub(super) fn shapes(s: &State) -> String {
+    let shown = |r: &&ApprovalRequest| r.is_pending() || s.crew_result_shown(&r.request_id);
+    s.crew_ui.approvals.requests.iter().filter(shown).map(|r| shape(s, r)).collect::<Vec<_>>().join(", ")
+}
+
 /// One request where a group's turn made it: the member chat's card while it waits, then its line.
 pub(super) fn turn_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> El {
     if r.is_pending() { chat_card(s, t, r, phone) } else { result_line(s, t, r, phone, Place::Chat) }
