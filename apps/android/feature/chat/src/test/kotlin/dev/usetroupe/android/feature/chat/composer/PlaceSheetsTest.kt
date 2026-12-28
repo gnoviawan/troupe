@@ -134,6 +134,9 @@ class PlaceSheetsTest {
         composeRule.onNodeWithText("fix-login").assertExists()
 
         composeRule.onNodeWithText("Use new worktree").performClick()
+        assertNull(shown.value.sheet)
+        // The sheet has to be seen closed: opened again in the same frame, it never was.
+        composeRule.onNodeWithText("Use new worktree").assertDoesNotExist()
         shown.value = shown.value.copy(sheet = LauncherSheet.Workspace)
         composeRule.onNodeWithText("Work on").assertExists()
     }
