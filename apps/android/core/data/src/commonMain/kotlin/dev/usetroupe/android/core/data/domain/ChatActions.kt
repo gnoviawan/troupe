@@ -24,6 +24,7 @@ import dev.usetroupe.android.core.model.RenameSessionPayload
 import dev.usetroupe.android.core.model.RespondElicitationPayload
 import dev.usetroupe.android.core.model.RespondPermissionPayload
 import dev.usetroupe.android.core.model.SendPromptPayload
+import dev.usetroupe.android.core.model.SendPromptReply
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.SessionReopenPayload
 import dev.usetroupe.android.core.model.SpawnAgentPayload
@@ -34,13 +35,21 @@ import dev.usetroupe.android.core.model.WsError
 import dev.usetroupe.android.core.model.WsMethod
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.RequestFailure
+import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -79,14 +88,29 @@ data class QueuedPrompt(val id: String, val text: String, val createdAt: Long, v
     }
 }
 
+/** Whether a chat's prompts can go out. */
+sealed interface PromptRoute {
+    /** They go to the agent that has the chat; [agentId] took the last one. */
+    data class Open(val agentId: AgentId? = null) : PromptRoute
+
+    /** The chat is on its way to another agent: every prompt waits in the queue. */
+    data object Held : PromptRoute
+
+    /** That way ended half done. The queue waits for it to go on, or for the next prompt the user sends. */
+    data object Paused : PromptRoute
+}
+
 /** One chat's prompt turn and its queue. */
 data class PromptState(
     val running: Boolean = false,
     val turnId: TurnId? = null,
-    val agentId: AgentId? = null,
+    val route: PromptRoute = PromptRoute.Open(),
     val queued: List<QueuedPrompt> = emptyList(),
     val lastError: PromptError? = null,
 ) {
+    /** The agent that took the last prompt. */
+    val agentId: AgentId? get() = (route as? PromptRoute.Open)?.agentId
+
     /** The state's own "running" or the host's busy flag, for a Stop button that is always honest. */
     fun busy(hostBusy: Boolean): Boolean = running || hostBusy
 }
@@ -134,7 +158,8 @@ sealed interface ReopenResult {
     /** The agent cannot replay history: the cached transcript is all there is, and the chat is read-only. */
     data class ReadOnly(val agentId: AgentId) : ReopenResult
 
-    data class Failed(val code: String?, val message: String?) : ReopenResult
+    /** [spawned] is the agent that was started for the chat and did not get it. */
+    data class Failed(val code: String?, val message: String?, val spawned: AgentId? = null) : ReopenResult
 }
 
 /** The result of [ChatActions.stop]. */
@@ -236,6 +261,14 @@ sealed interface CloseResult {
     data class Failed(val code: String?, val message: String?) : CloseResult
 }
 
+/** The result, or null when the work ended with its computer. A caller that was cancelled itself stays cancelled. */
+internal suspend fun <T : Any> Deferred<T>.awaitOrNull(): T? = try {
+    await()
+} catch (_: CancellationException) {
+    currentCoroutineContext().ensureActive()
+    null
+}
+
 /**
  * The mutating chat actions: a new chat, sending and queueing a prompt, stopping, answering a
  * permission, reopening a chat that has no live agent, and the drawer row's rename, delete and
@@ -284,6 +317,9 @@ class ChatActions(
     private val renames = ConcurrentMap<String, PendingRename>()
     private val renameSeq = atomic(0L)
 
+    /** By chat: held by the one that decides which agent the chat runs on ([decideAgent]). */
+    private val agentRights = ConcurrentMap<SessionId, Mutex>()
+
     private data class PendingRename(val seq: Long, val confirmed: String, val confirmedSource: TitleSource?)
 
     init {
@@ -312,15 +348,45 @@ class ChatActions(
         if (body.isEmpty() && wire == null) return SubmitResult.Rejected("empty_prompt", "Type a message first.")
         val flow = promptFlow(chatId)
         val current = flow.value
-        if (current.running || hostBusy(chatId)) {
+        if (current.running || current.route == PromptRoute.Held || hostBusy(chatId)) {
             val queued = QueuedPrompt(idFactory(), body, clock(), wire)
             flow.value = current.copy(queued = current.queued + queued)
             return SubmitResult.Queued(queued.id, current.queued.size)
         }
         val turn = turnId ?: TurnId(idFactory())
-        flow.value = current.copy(running = true, turnId = turn, agentId = agentId, lastError = null)
+        flow.value = current.copy(running = true, turnId = turn, route = PromptRoute.Open(agentId), lastError = null)
         scope.launch { dispatch(chatId, flow, agentId, body, wire, turn) }
         return SubmitResult.Sent(turn)
+    }
+
+    /** Keeps [chatId]'s prompts in the queue while the chat goes to another agent, until [sendFirst], [release] or [pause]. */
+    internal fun hold(chatId: SessionId) {
+        promptFlow(chatId).update { it.copy(route = PromptRoute.Held) }
+    }
+
+    /**
+     * The first prompt on the agent [chatId] came to: ahead of the queue, which follows when its turn
+     * ends. Answers what the host said. A refused one is not queued, the caller sends it again.
+     */
+    internal fun sendFirst(chatId: SessionId, agentId: AgentId, text: String, turnId: TurnId): Deferred<WsResult<SendPromptReply>> {
+        val flow = promptFlow(chatId)
+        flow.update { it.copy(running = true, turnId = turnId, route = PromptRoute.Open(agentId), lastError = null) }
+        return scope.async {
+            link.sendPrompt(SendPromptPayload(agentId, chatId, text = text, turnId = turnId)).also { settle(chatId, flow, turnId, it) }
+        }
+    }
+
+    /** The chat stays with the agent it has: a held queue goes on. */
+    internal fun release(chatId: SessionId) {
+        val flow = promptFlow(chatId)
+        if (flow.value.route != PromptRoute.Held) return
+        flow.update { it.copy(route = PromptRoute.Open()) }
+        if (!hostBusy(chatId)) flush(chatId, flow)
+    }
+
+    /** The chat got stuck between two agents: a held queue waits. */
+    internal fun pause(chatId: SessionId) {
+        promptFlow(chatId).update { if (it.route == PromptRoute.Held) it.copy(route = PromptRoute.Paused) else it }
     }
 
     /** Removes a queued prompt the user took back. */
@@ -573,11 +639,37 @@ class ChatActions(
      * Makes [chat] writable again when no live agent owns it: spawn its stored config with
      * `sessionId`, then replay per the agent's capabilities. [entry] is the picker row for the
      * chat's `config:` namespace; when null it is looked up, and a missing config is a failure
-     * (the chat stays readable from history). With [freshAgent] an agent that still owns the chat is
-     * not reused: a restart just took the chat from it.
+     * (the chat stays readable from history). A caller that had to wait looks for the agent itself:
+     * it finds the one the other caller started, or tries again when that did not work.
      */
-    suspend fun openChat(chat: ChatSummary, entry: ComposerAgentEntry? = null, freshAgent: Boolean = false): ReopenResult {
-        if (!freshAgent) agents.agentFor(chat.id)?.let { return ReopenResult.AlreadyLive(it.id) }
+    suspend fun openChat(chat: ChatSummary, entry: ComposerAgentEntry? = null): ReopenResult =
+        decideAgent(chat, entry) { start ->
+            agents.agentFor(chat.id)?.let { ReopenResult.AlreadyLive(it.id) } ?: start()
+        } ?: ReopenResult.Failed(null, "The computer did not answer.")
+
+    /**
+     * Runs [decide] with the right to say which agent [chat] runs on. One caller per chat has the right,
+     * the others wait in line, so nobody starts an agent between what [decide] reads and what it does.
+     * Its `start` is the only way to start an agent for a chat that exists. [decide] must not ask for the
+     * right again, so it cannot use [openChat].
+     *
+     * It runs in [scope], and the right goes back when it ends: a caller that leaves does not cut it
+     * off. One that leaves while it waits never gets the right. Null when the computer went away.
+     */
+    internal suspend fun <T : Any> decideAgent(
+        chat: ChatSummary,
+        entry: ComposerAgentEntry? = null,
+        decide: suspend (start: suspend () -> ReopenResult) -> T,
+    ): T? {
+        val right = agentRights.computeIfAbsent(chat.id) { Mutex() }
+        right.lock()
+        val work = scope.async { decide { startAgentFor(chat, entry) } }
+        // Not in the coroutine: one that never ran, because the computer is gone, has to give it back too.
+        work.invokeOnCompletion { right.unlock() }
+        return work.awaitOrNull()
+    }
+
+    private suspend fun startAgentFor(chat: ChatSummary, entry: ComposerAgentEntry?): ReopenResult {
         val config = (entry ?: picker.entryForConfig(chat.agentConfigId))?.config
             ?: return ReopenResult.Failed("agent_missing", "This chat's agent is no longer configured.")
         val spawnReply = spawn(config, chat.projectId, sessionId = chat.id)
@@ -603,9 +695,11 @@ class ChatActions(
             ReopenMethod.Local -> return ReopenResult.ReadOnly(agentId)
         }
         val outcome = reply.valueOrNull()
-            ?: return ReopenResult.Failed(reply.failureCode(), reply.failureMessage())
+            ?: return ReopenResult.Failed(reply.failureCode(), reply.failureMessage(), spawned = agentId)
         agents.opened(payload.sessionId, agentId)
         picker.seed(payload.sessionId, agentId, outcome.models, outcome.modes, outcome.configOptions)
+        // Read before the right to this chat goes back, so the next caller finds the agent.
+        agents.refresh()
         return ReopenResult.Reopened(agentId, method, launch)
     }
 
@@ -675,6 +769,11 @@ class ChatActions(
             SendPromptPayload(agentId, chatId, content = blocks.wire, turnId = turn, displayContent = blocks.display?.takeIf { it.isNotEmpty() })
         }
         val reply = link.sendPrompt(payload)
+        val error = reply.errOrNull()
+        if (error != null && isTurnBusy(error)) requeue(chatId, flow, turn, text, blocks) else settle(chatId, flow, turn, reply)
+    }
+
+    private fun settle(chatId: SessionId, flow: MutableStateFlow<PromptState>, turn: TurnId, reply: WsResult<SendPromptReply>) {
         if (reply.okOrNull() != null) {
             // The reply arrives when the turn ends, or as a receipt for a resend.
             finish(chatId, flow, turn)
@@ -682,11 +781,7 @@ class ChatActions(
         }
         val error = reply.errOrNull()
         if (error != null) {
-            if (isTurnBusy(error)) {
-                requeue(chatId, flow, turn, text, blocks)
-            } else {
-                fail(flow, turn, error.code.value, error.message)
-            }
+            fail(flow, turn, error.code.value, error.message)
             return
         }
         when (reply.requestFailureOrNull()) {
@@ -737,11 +832,14 @@ class ChatActions(
         val current = flow.value
         if (current.running) return
         val next = current.queued.firstOrNull() ?: return
-        val agentId = current.agentId ?: return
+        val route = current.route as? PromptRoute.Open ?: return
+        // Who has the chat now, not who had it when the prompt was queued.
+        val agentId = agents.agentFor(chatId)?.id ?: route.agentId ?: return
         val turn = TurnId(idFactory())
         flow.value = current.copy(
             running = true,
             turnId = turn,
+            route = PromptRoute.Open(agentId),
             queued = current.queued.drop(1),
             lastError = null,
         )

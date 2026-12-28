@@ -2,6 +2,7 @@ package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.data.DataLog
 import dev.usetroupe.android.core.data.simpleNameOf
+import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AgentBackgroundCommands
 import dev.usetroupe.android.core.model.AgentCapabilities
 import dev.usetroupe.android.core.model.AgentId
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** One live agent process (`list_agents` / the `agents` watch: `WsAgentSummary`). */
@@ -63,6 +65,15 @@ class AgentsRepository(
     private val _agents = MutableStateFlow<List<LiveAgent>>(emptyList())
     val agents: StateFlow<List<LiveAgent>> = _agents.asStateFlow()
 
+    /** Agents that may be on another account than a new chat should have ([retire], [keepApart]). */
+    private val retired = MutableStateFlow<Set<AgentId>>(emptySet())
+
+    /** By config: which agents, also those still to come, no new chat joins. */
+    private val apart = MutableStateFlow<Map<String, (LiveAgent) -> Boolean>>(emptyMap())
+
+    /** The host does not say which account an agent runs on; this is what an account change on this phone found out. */
+    private val accounts = MutableStateFlow<Map<AgentId, AccountId>>(emptyMap())
+
     /** The agent this phone last opened each chat on. */
     private val openedOn = mutableMapOf<SessionId, AgentId>()
 
@@ -72,7 +83,7 @@ class AgentsRepository(
                 .catch { failure -> DataLog.warn("agents watch ended: ${simpleNameOf(failure)}") }
                 .collect { update ->
                     when (update) {
-                        is WatchUpdate.AgentsState -> _agents.value = update.agents.map(::toLiveAgent)
+                        is WatchUpdate.AgentsState -> show(update.agents.map(::toLiveAgent))
                         is WatchUpdate.AgentsChanged -> refresh()
                         is WatchUpdate.Malformed -> DataLog.warn("agents frame did not decode: ${update.reason}")
                         else -> Unit
@@ -82,22 +93,33 @@ class AgentsRepository(
         scope.launch { refresh() }
     }
 
-    suspend fun refresh() {
+    /** Reads the agents again; null when the host did not answer, and [agents] then still shows the last list. */
+    suspend fun refresh(): List<LiveAgent>? {
         val reply = link.request(WsMethods.ListAgents, Empty)
-        val list = reply.okOrNull()
-        if (list != null) {
-            _agents.value = list.map(::toLiveAgent)
-        } else {
-            DataLog.warn("list_agents failed: ${reply.failureLabel()}")
-        }
+        val list = reply.okOrNull()?.map(::toLiveAgent)
+        if (list != null) show(list) else DataLog.warn("list_agents failed: ${reply.failureLabel()}")
+        return list
+    }
+
+    private fun show(list: List<LiveAgent>) {
+        setApart(list)
+        _agents.value = list
+    }
+
+    private fun setApart(list: List<LiveAgent>) {
+        val ids = apart.value.flatMap { (config, which) -> list.filter { it.runs(config) && which(it) } }.map { it.id }
+        if (ids.isNotEmpty()) retired.update { it + ids }
     }
 
     /**
      * The live agent that owns [chat], if any. An agent that cannot close a chat keeps a copy when
      * the chat moves to another one, and the host then lists both: the one it was opened on goes first.
      */
-    fun agentFor(chat: SessionId): LiveAgent? {
-        val owners = _agents.value.filter { it.owns(chat) }
+    fun agentFor(chat: SessionId): LiveAgent? = agentFor(chat, _agents.value)
+
+    /** [agentFor] as [list] shows it. */
+    internal fun agentFor(chat: SessionId, list: List<LiveAgent>): LiveAgent? {
+        val owners = list.filter { it.owns(chat) }
         return owners.firstOrNull { it.id == openedOn[chat] } ?: owners.firstOrNull()
     }
 
@@ -106,9 +128,28 @@ class AgentsRepository(
         openedOn[chat] = agent
     }
 
+    /** The account [agent] runs on, when this phone knows it. It never changes while the agent lives. */
+    internal fun accountOf(agent: AgentId): AccountId? = accounts.value[agent]
+
+    /** Notes [accountOf]; what was noted first stays. */
+    internal fun noteAccount(agent: AgentId, account: AccountId) = accounts.update { if (agent in it) it else it + (agent to account) }
+
     /** The live agent started from a stored config, if any: reuse it instead of spawning. */
-    fun agentForConfig(configId: String): LiveAgent? =
-        _agents.value.firstOrNull { it.configId == configId || it.namespace == CONFIG_NAMESPACE_PREFIX + configId }
+    fun agentForConfig(configId: String): LiveAgent? = _agents.value.firstOrNull { it.runs(configId) && it.id !in retired.value }
+
+    /** Keeps [configId]'s live agents that match [which] for the chats they have: no new chat joins them. */
+    fun retire(configId: String, which: (LiveAgent) -> Boolean) {
+        val ids = _agents.value.filter { it.runs(configId) && which(it) }.map { it.id }
+        if (ids.isNotEmpty()) retired.update { it + ids }
+    }
+
+    /** [retire] for every agent of [configId] that matches [which] from now on, until the next call for it. */
+    fun keepApart(configId: String, which: (LiveAgent) -> Boolean) {
+        apart.update { it + (configId to which) }
+        setApart(_agents.value)
+    }
+
+    private fun LiveAgent.runs(config: String): Boolean = configId == config || namespace == CONFIG_NAMESPACE_PREFIX + config
 
     /** The request that reopens [chat] with [agentId], or null when the agent cannot replay history. */
     fun reopenRequest(agent: LiveAgent): WsRequestType? = when (reopenMethod(agent.capabilities)) {

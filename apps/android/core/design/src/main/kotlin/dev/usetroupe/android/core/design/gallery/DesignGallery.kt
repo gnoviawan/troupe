@@ -179,7 +179,7 @@ private fun TypeAndLayoutPage() {
             "6" to TroupeRadii.MdShape,
             "8" to TroupeRadii.LgShape,
             "12" to TroupeRadii.XlShape,
-            "14" to RoundedCornerShape(TroupeRadii.Sheet),
+            "26" to RoundedCornerShape(TroupeRadii.Sheet),
             "16" to TroupeRadii.XxlShape,
             "full" to TroupeRadii.Full,
         ).forEach { (name, shape) ->

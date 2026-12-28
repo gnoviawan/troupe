@@ -21,6 +21,7 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollAction
@@ -213,6 +214,19 @@ class LongDecisionTest {
     @Test fun reviewDark() = review(dark = true)
 
     @Test fun reviewLight() = review(dark = false)
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xxhdpi")
+    fun onASmallPhoneTheCommandAndTheButtonsStartAtTheSamePlace() {
+        show(command(LONG))
+        composeRule.onNodeWithText("Show all 37 lines").performClick()
+        composeRule.waitForIdle()
+        val lines = composeRule.onNodeWithTag("command-lines").getUnclippedBoundsInRoot()
+        val allow = composeRule.onAllNodesWithText("Allow once").onLast().getUnclippedBoundsInRoot()
+        assertEquals(20f, lines.left.value, 0.5f)
+        assertEquals(20f, allow.left.value, 0.5f)
+        capture("d-review-360", dark = true)
+    }
 
     @Test
     fun shortDark() {

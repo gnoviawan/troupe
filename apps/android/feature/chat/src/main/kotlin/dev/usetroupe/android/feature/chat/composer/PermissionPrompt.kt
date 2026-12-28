@@ -40,11 +40,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.ButtonRow
+import dev.usetroupe.android.core.design.HeaderAction
 import dev.usetroupe.android.core.design.ScrollBox
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
-import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.fadeEnd
@@ -244,14 +244,12 @@ internal fun CommandSheet(request: PermissionRequest, onEvent: (ComposerEvent) -
         visible = true,
         onDismissRequest = { onEvent(ComposerEvent.CloseSheet) },
         title = request.tool.question,
+        actions = { HeaderAction(TroupeIcons.Copy, "Copy the command", onClick = { clipboard.setText(AnnotatedString(request.toolTitle)) }) },
         bodyPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 4.dp),
         footer = { PermissionButtons(request, onEvent) },
     ) {
         val about = listOfNotNull(folder?.let { "in $it" }, if (lines > 1) "$lines lines" else null)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            DecisionNote(about.joinToString(", "), Modifier.weight(1f).padding(start = 4.dp))
-            TroupeIconButton(TroupeIcons.Copy, "Copy the command", onClick = { clipboard.setText(AnnotatedString(request.toolTitle)) })
-        }
+        if (about.isNotEmpty()) DecisionNote(about.joinToString(", "), Modifier.padding(start = 4.dp))
         NumberedLines(request.toolTitle)
     }
 }
