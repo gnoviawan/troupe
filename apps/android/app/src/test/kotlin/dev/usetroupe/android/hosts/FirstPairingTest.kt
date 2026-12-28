@@ -29,6 +29,7 @@ import dev.usetroupe.android.core.net.ws.HostConnection
 import dev.usetroupe.android.core.net.ws.SocketFactory
 import dev.usetroupe.android.core.net.ws.SocketListener
 import dev.usetroupe.android.fakes.FakeSignIn
+import dev.usetroupe.android.fakes.NoSnapshots
 import dev.usetroupe.android.feature.hosts.HostsLogic.AddHostInput
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.session.AppSessions
@@ -36,21 +37,22 @@ import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.PendingEnrollments
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.MainDispatcherRule
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -70,9 +72,9 @@ import org.robolectric.RuntimeEnvironment
 
 /**
  * A fresh install and its first pairing link, over the app's own database, session manager and
- * start ("open the first saved computer"). The pairing runs on a dispatcher the test steps by
- * hand, so the app always wakes in the worst moment: the computer is saved, the pairing has not
- * gone on. The sockets come last, so what they still have to close is still open.
+ * start ("open the first saved computer"). The pairing is held where it asks for the time, so the
+ * app always wakes in the worst moment: the computer is saved, its pairing code is not there yet.
+ * The sockets come last, so what they still have to close is still open.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -164,7 +166,8 @@ class FirstPairingTest {
         private val keys = SoftwareHostKeys()
         private val repository = HostRepository(db, PlainCipher, keys)
         private val credentials = RepositoryHostCredentialStore(repository, db, keys, DeviceId("install-1"))
-        private val enrollments = PendingEnrollments()
+        private val time = HeldTime()
+        private val enrollments = PendingEnrollments(time::now)
         private val http = ChallengeHttp(host.challenge)
 
         val manager = HostSessionManager(
@@ -193,7 +196,7 @@ class FirstPairingTest {
             dispatcher = main.dispatcher,
         )
 
-        val sessions = AppSessions(manager, cacheFor = { null }, scope = appScope)
+        val sessions = AppSessions(manager, cacheFor = { null }, snapshots = NoSnapshots, scope = appScope)
 
         private val controller = HostsController(
             repository = repository,
@@ -207,39 +210,30 @@ class FirstPairingTest {
             scope = appScope,
         )
 
-        private val steps = Steps()
-
         init {
             HostsViewModel(controller, sessions, FakeSignIn(), InMemoryLastPlaceStore())
             settle()
         }
 
         /** The pairing as far as the saved computer, and then everything else the app does with it. */
-        fun pairUntilSaved(): CompletableDeferred<OpenHostResult> {
-            val result = CompletableDeferred<OpenHostResult>()
-            CoroutineScope(steps).launch {
-                val link = AddHostInput.PairingLink("http://10.0.2.2:8188/", "ABCD-1234", HOST, HostFingerprint.of(host.spki))
-                result.complete(controller.pair(link))
-            }
-            while (runBlocking { repository.findHost(HOST) } == null) {
-                steps.next()
-                waitFor { steps.waiting }
-            }
-            check(!result.isCompleted) { "the pairing ran past the saved computer" }
+        fun pairUntilSaved(): Deferred<OpenHostResult> {
+            val link = AddHostInput.PairingLink("http://10.0.2.2:8188/", "ABCD-1234", HOST, HostFingerprint.of(host.spki))
+            val pairing = io.async { controller.pair(link) }
+            waitFor { time.asked || pairing.isCompleted }
+            check(time.asked) { "the pairing never came as far as its code" }
             waitFor { controller.hosts.value.orEmpty().isNotEmpty() }
             settle()
-            return result
+            return pairing
         }
 
-        fun finish(pairing: CompletableDeferred<OpenHostResult>): OpenHostResult {
-            while (!pairing.isCompleted) {
-                steps.next()
-                waitFor { steps.waiting || pairing.isCompleted }
-            }
+        /** The rest of the pairing in one go, as on the main thread of a phone, and then the app and the sockets. */
+        fun finish(pairing: Deferred<OpenHostResult>): OpenHostResult {
+            time.goOn()
+            val result = runBlocking { withTimeout(5_000) { pairing.await() } }
             settle()
             host.answers.complete(Unit)
             waitFor { sessions.links.value[HOST] is LinkState.Connected }
-            return pairing.getCompleted()
+            return result
         }
 
         /** A second computer, saved and started with nothing to sign in with. */
@@ -255,17 +249,24 @@ class FirstPairingTest {
         }
     }
 
-    /** Runs one piece of a coroutine at a time, when asked. */
-    private class Steps : CoroutineDispatcher() {
-        private val queue = LinkedBlockingQueue<Runnable>()
+    /**
+     * The time as the kept pairing codes ask for it. The first to ask is a pairing that saved its
+     * computer and is about to keep its code: it waits here until the test lets it go on.
+     */
+    private class HeldTime {
+        private val released = CountDownLatch(1)
 
-        val waiting: Boolean get() = queue.isNotEmpty()
+        @Volatile
+        var asked = false
+            private set
 
-        override fun dispatch(context: CoroutineContext, block: Runnable) {
-            queue += block
+        fun now(): Long {
+            asked = true
+            check(released.await(10, TimeUnit.SECONDS)) { "nobody let the pairing go on" }
+            return System.currentTimeMillis()
         }
 
-        fun next() = checkNotNull(queue.poll(5, TimeUnit.SECONDS)) { "the pairing waits for something that never comes" }.run()
+        fun goOn() = released.countDown()
     }
 
     /** A computer: its sockets open once [answers] completes, and a pairing code gets a credential. */

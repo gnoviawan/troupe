@@ -4,6 +4,7 @@ import dev.usetroupe.android.fakes.FakeComputers
 import dev.usetroupe.android.fakes.Fixtures.HOST_A
 import dev.usetroupe.android.fakes.Fixtures.HOST_B
 import dev.usetroupe.android.fakes.Fixtures.NOW
+import dev.usetroupe.android.fakes.NoSnapshots
 import dev.usetroupe.android.feature.hosts.ReconnectEscalation.Stage
 import dev.usetroupe.android.ui.ShownLink
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -24,6 +25,7 @@ class AppSessionsTest {
         val sessions = AppSessions(
             manager = computers.manager,
             cacheFor = { null },
+            snapshots = NoSnapshots,
             scope = test.backgroundScope,
             clock = { NOW + test.testScheduler.currentTime },
         )

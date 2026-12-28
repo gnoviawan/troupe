@@ -101,10 +101,10 @@ Each lane screenshot in `android-e2e-screenshots`:
 Every flow that pairs also saves `<flow>/settings-cleartext-on.png`.
 
 The `shell` flow runs right after `pair`. It covers the U02 shell: the tab bar, Settings
-from the avatar, a chat that needs you, the project chips, the one-line composer and back.
+from the avatar, a chat that needs you, the header's picks, the one-line composer and back.
 Its screenshots are `shell-home`, `composer-agent`, `tab-terminal`, `tab-files`,
 `tab-github`, `tab-chats`, `settings-avatar`, `needs-you`, `needs-you-open`,
-`needs-you-answered`, `chip-beta`, `chip-alpha`, `chip-all`, `composer-typed`,
+`needs-you-answered`, `show-beta`, `show-alpha`, `show-all`, `composer-typed`,
 `composer-reply`, `back-chat`, `back-tab`, `back-exit` and `back-relaunch`. Its review video
 is `shell/U02-review.mp4` in the logs artifact.
 
@@ -119,7 +119,7 @@ Flows after the lanes:
 | `sent-attachments` | R7: a photo sent with a prompt shows as a tile, is still there after leaving and reopening the chat, opens full screen and closes; one picked in the composer opens before it is sent; one sent without words | `sent-photo`, `sent-photo-reopened`, `sent-photo-open`, `sent-preview`, `sent-photo-alone` |
 | `drafts`       | V08: a chat's words and photo and a project's words on Home come back after the app was killed; a sent message leaves none | `drafts-typed`, `drafts-back`, `drafts-sent`, `drafts-home`, `drafts-home-back` |
 | `steer`        | V08: "Send now" puts a queued message into the running turn, which goes on | `steer-queued`, `steer-sent`, `steer-reopened` |
-| `connect`      | U05: Welcome, pairing by link, the connected screen, a forced disconnect (strip after 10 s, recovered), 30 s out of reach (saved chats), back online | `connect-welcome`, `connect-pair-code`, `connect-paired`, `connect-reconnecting`, `connect-recovered`, `connect-offline`, `connect-back`; video `U05-review.mp4` in the logs artifact |
+| `connect`      | U05: Welcome, pairing by link, the connected screen, a forced disconnect (strip after 10 s, recovered), 30 s out of reach (Home keeps its list), back online | `connect-welcome`, `connect-pair-code`, `connect-paired`, `connect-reconnecting`, `connect-recovered`, `connect-offline`, `connect-back`; video `U05-review.mp4` in the logs artifact |
 | `devices`      | V33: a second device asks, the phone compares the code and approves it as View only, lets it make changes, removes it, rejects another, and makes a code for a new one | `devices-settings`, `devices-ask`, `devices-confirm`, `devices-in`, `devices-raise`, `devices-add` |
 | `connectors-chat` | V04: a chat started on Home gets the host's connector that is on and that its agent can use, and opens again with the list as it is then | `connectors-chat`, `connectors-chat-reopened` |
 | `install-request` | V17: an agent asks to install a connector: declined, answered in your own words, and read and installed | `install-asked`, `install-typed`, `install-review`, `install-done` |
@@ -187,11 +187,10 @@ Selector notes:
   or content description, so use `(?s).*word.*` for "contains".
 - Use the accessibility labels from the Compose screens. Home: "Search chats"
   (the ready marker), the header "<title>. <computer>, branch <branch>. Change" (it opens the
-  sheet "Show": computers and projects), "Settings" (the avatar), the chips "All" and
-  "<project>, <n> chats", the tabs "Chats", "Terminal", "Files" and "GitHub", and the
+  sheet "Show": computers and projects; `common/show.yaml` picks there), "Settings" (the avatar), the tabs "Chats", "Terminal", "Files" and "GitHub", and the
   composer's "Start a task", its agent pill ("<model>. <effort>. <agent>", or "Default model.
   <agent>" while the model is not known) and "Start chat". A chat row
-  reads "<title>, <status>, <project>, <time>": a tap opens it, a long press
+  reads "<title>, <status>, <project>, <what it does>, <time>": a tap opens it, a long press
   (`longPressOn`) opens its actions. In a chat: "Back", "More options" (the chat's actions), "Message",
   "Send message" and "Cancel turn".
 - Sheets draw in the app's window, so the screen under a sheet stays in the hierarchy.

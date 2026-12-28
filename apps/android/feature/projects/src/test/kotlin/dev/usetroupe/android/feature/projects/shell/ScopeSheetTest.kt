@@ -3,8 +3,6 @@ package dev.usetroupe.android.feature.projects.shell
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -105,9 +103,11 @@ class ScopeSheetTest {
                     Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) {
                         if (overHome) {
                             HomeScreen(
-                                state = state,
+                                scope = state.scope(Tab.Chats),
+                                home = HomeSamples.home(),
                                 onEvent = {},
-                                composer = { modifier -> Box(modifier.fillMaxWidth().height(100.dp).background(TroupeTheme.colors.card)) },
+                                onAnswer = { _, _, _ -> },
+                                composer = { ComposerPlace("New task in troupe-web") },
                                 accountInitials = "OC",
                                 tabBar = {},
                             )

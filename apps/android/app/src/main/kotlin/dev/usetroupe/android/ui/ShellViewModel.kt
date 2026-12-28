@@ -10,11 +10,11 @@ import dev.usetroupe.android.core.data.domain.RenameProjectResult
 import dev.usetroupe.android.core.data.domain.RenameResult
 import dev.usetroupe.android.core.data.domain.SetDefaultResult
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
+import dev.usetroupe.android.core.model.ChatTurnEnd
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
 import dev.usetroupe.android.feature.projects.shell.DiffStat
-import dev.usetroupe.android.feature.projects.shell.HomeModel
 import dev.usetroupe.android.feature.projects.shell.HomeView
 import dev.usetroupe.android.feature.projects.shell.HostLink
 import dev.usetroupe.android.feature.projects.shell.SearchModel
@@ -90,13 +90,15 @@ private data class WorkspaceData(
     val chats: List<ChatSummary>,
     val entries: List<ComposerAgentEntry>,
     val loaded: Boolean,
+    val failures: Map<SessionId, ChatTurnEnd?>,
 )
 
 /**
- * The shell: Home's one list across projects, its composer target, the sheet behind the header,
- * search and the chat actions. Presentation (which sheet is open, the filter, the rename draft) is
- * [ShellReducer]'s; data comes from the active host's workspace. The app has one project, so a
- * filter on a project and the active project are always the same one. Picking it is device-local ([dev.usetroupe.android.session.HostWorkspace.selectProject]):
+ * The shell: the chats and what the header picked of them, the composer's target, the sheet behind the
+ * header, search and the chat actions. [HomeViewModel] lays the list out. Presentation (which sheet is
+ * open, the filter, the rename draft) is [ShellReducer]'s; data comes from the active host's workspace.
+ * The app has one project, so a filter on a project and the active project are always the same one.
+ * Picking it is device-local ([dev.usetroupe.android.session.HostWorkspace.selectProject]):
  * no frame, the connection is untouched.
  *
  * The chat row actions and the default project go to the host. Their words are the PWA's: a refused
@@ -138,12 +140,15 @@ class ShellViewModel(
     private val _nav = MutableSharedFlow<ShellNav>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val nav: SharedFlow<ShellNav> = _nav.asSharedFlow()
 
+    /** What [HomeViewModel] learns of chats that failed: they count on the Chats tab. */
+    val failures = KnownFailures()
+
     private val data: Flow<WorkspaceData?> = sessions.workspace.flatMapLatest { workspace ->
         if (workspace == null) {
             flowOf(null)
         } else {
-            combine(workspace.projects, workspace.chats, workspace.agentEntries, workspace.chatsLoaded) { p, c, e, l ->
-                WorkspaceData(p, c, e, l)
+            combine(workspace.projects, workspace.chats, workspace.agentEntries, workspace.chatsLoaded, failures.turns) { p, c, e, l, f ->
+                WorkspaceData(p, c, e, l, f)
             }
         }
     }
@@ -195,12 +200,13 @@ class ShellViewModel(
             val filter = ui.filter.takeIf { f ->
                 f !is ChatFilter.Project || projectEntries.any { it.id == f.id && !it.archived }
             } ?: ChatFilter.All
+            val homeChats = ShellMapping.homeChats(chats, projects, entries, chatId, ShellMapping.canWrite(link), data?.failures.orEmpty())
             ui.copy(
                 title = ShellMapping.title(current),
                 place = ShellMapping.place(projects, current),
                 agentName = agent?.name,
                 agentLogo = agent?.let(ChatMapping::logo),
-                attentionCount = ShellMapping.attention(chats, chatId),
+                attentionCount = ShellMapping.attention(homeChats),
                 canNewChat = data != null,
                 chatOnScreen = chatId,
                 project = projectEntries.firstOrNull { it.isCurrent },
@@ -209,7 +215,7 @@ class ShellViewModel(
                 link = said,
                 projects = projectEntries,
                 hosts = hostEntries,
-                chats = ShellMapping.homeChats(chats, projects, entries, chatId, ShellMapping.canWrite(link)),
+                chats = homeChats,
                 loaded = data?.loaded == true,
                 canWrite = ShellMapping.canWrite(link),
                 filter = filter,
@@ -218,11 +224,7 @@ class ShellViewModel(
         }
 
     val state: StateFlow<ShellUiState> = combine(base, ticks) { ui, _ ->
-        val nowMs = clock()
-        ui.copy(
-            nowMs = nowMs,
-            home = HomeModel.build(ui.chats, ui.projects, ui.filter, ui.loaded, nowMs),
-        )
+        ui.copy(nowMs = clock())
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ShellUiState())
 
     private val asked = MutableStateFlow(SearchUi())
@@ -290,7 +292,7 @@ class ShellViewModel(
         onScreen.value = chatId
     }
 
-    /** Re-reads the clock so Home's relative times (`now`, `5m`) move on; Home calls it when it shows. */
+    /** Reads the branch again, and the clock for search's times. Home calls it when it shows. */
     fun tick() {
         ticks.value += 1
     }

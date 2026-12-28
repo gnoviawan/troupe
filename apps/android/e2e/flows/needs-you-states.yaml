@@ -131,24 +131,22 @@ onFlowComplete:
     timeout: 5000
 - assertVisible: "More options"
 
-# I6: the computer goes offline under the open chat, then comes back.
+# The computer goes offline under the open chat, which keeps its messages, then comes back.
 - runScript:
     file: scripts/control.js
     env:
       PATH_AND_QUERY: /server/stop
 - extendedWaitUntil:
-    visible: "(?s).* is offline"
+    visible: "Can't send while offline"
     timeout: 60000
-- assertVisible: "Try again"
 - takeScreenshot: offline
 - runScript:
     file: scripts/control.js
     env:
       PATH_AND_QUERY: /server/start
-- tapOn: "Try again"
 - extendedWaitUntil:
-    notVisible: "(?s).* is offline"
-    timeout: 60000
+    notVisible: "Can't send while offline"
+    timeout: 90000
 - assertVisible: "More options"
 - takeScreenshot: back-online
 - stopRecording

@@ -235,7 +235,7 @@ class TranscriptFoldTest : PlatformTest() {
         assertEquals("allow-once", card.allowOption?.optionId)
         assertEquals("reject-once", card.denyOption?.optionId)
         assertFalse(card.isHostTicket)
-        assertEquals(RunState.NeedsInput, asked.runState)
+        assertEquals(RunState.Running, asked.runState, "the open turn outranks the waiting card")
 
         val ended = TranscriptFold.apply(asked, 26, Fixtures.at(Fixtures.PROMPT_COMPLETE).second)
         assertTrue(ended.pendingPermissions.isEmpty())

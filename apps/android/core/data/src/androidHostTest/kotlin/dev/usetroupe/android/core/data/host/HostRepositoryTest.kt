@@ -12,8 +12,12 @@ import dev.usetroupe.android.core.net.connect.ConnectRoute
 import dev.usetroupe.android.core.net.connect.ConnectRouteKind
 import dev.usetroupe.android.core.net.connect.FleetHost
 import java.io.IOException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -88,6 +92,31 @@ class HostRepositoryTest {
         assertEquals("Studio Mac (office)", host.name)
         assertEquals(addedAt, host.addedAt)
         assertEquals(1_700_000_100_000, host.lastSeenAt)
+    }
+
+    @Test
+    fun aHostWasLastSeenWhenItsLinkWentAway() = runBlocking {
+        repository.mergeFleet(listOf(fleetHost(), fleetHost(hostId = "host-b")))
+        val connected = MutableStateFlow(emptySet<String>())
+        val follow = launch { repository.followLastSeen(connected, everyMs = 50) }
+        suspend fun seenAt(at: Long) = withTimeout(10_000) { repository.observeHost("host-a").first { it?.lastSeenAt == at } }
+
+        now = 1_700_000_200_000
+        connected.value = setOf("host-a")
+        seenAt(1_700_000_200_000)
+
+        now = 1_700_000_260_000
+        seenAt(1_700_000_260_000)
+
+        now = 1_700_000_290_000
+        connected.value = emptySet()
+        seenAt(1_700_000_290_000)
+
+        now = 1_700_000_900_000
+        delay(200)
+        assertEquals("gone, so not seen any more", 1_700_000_290_000, repository.findHost("host-a")?.lastSeenAt)
+        assertEquals("never connected", 1_700_000_100_000, repository.findHost("host-b")?.lastSeenAt)
+        follow.cancel()
     }
 
     @Test

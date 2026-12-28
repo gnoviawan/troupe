@@ -16,8 +16,11 @@
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
-# A project chip makes that project the active one, which the Files tab shows.
-- tapOn: "alpha-app, \\d+ chats?"
+# Picking a project in the header makes it the active one, which the Files tab shows.
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: alpha-app
 - extendedWaitUntil:
     visible: "Start a task in alpha-app.*"
     timeout: 15000

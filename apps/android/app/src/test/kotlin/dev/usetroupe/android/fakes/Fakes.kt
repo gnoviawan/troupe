@@ -16,6 +16,8 @@ import dev.usetroupe.android.core.data.domain.DevicesApi
 import dev.usetroupe.android.core.data.domain.ElicitationReply
 import dev.usetroupe.android.core.data.domain.ElicitationResult
 import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
+import dev.usetroupe.android.core.data.domain.HostSnapshot
+import dev.usetroupe.android.core.data.domain.HostSnapshots
 import dev.usetroupe.android.core.data.domain.InstallCard
 import dev.usetroupe.android.core.data.domain.ListAnswer
 import dev.usetroupe.android.core.data.domain.MarkAllReadResult
@@ -450,6 +452,13 @@ class FakeSignIn : SignInPort {
     }
 }
 
+/** A phone that keeps no chat list. */
+object NoSnapshots : HostSnapshots {
+    override suspend fun load(hostId: String): HostSnapshot? = null
+
+    override suspend fun save(hostId: String, snapshot: HostSnapshot) = Unit
+}
+
 class FakeSessions(workspace: HostWorkspace? = null, link: LinkState = LinkState.Connected(write = true)) : SessionPort {
     override val links = MutableStateFlow(if (workspace != null) mapOf(workspace.hostId to link) else emptyMap())
     override val activeHostId = MutableStateFlow(workspace?.hostId)
@@ -616,7 +625,7 @@ class FakeWorkspace(
         refreshes++
     }
 
-    override suspend fun openTranscript(chatId: SessionId): StateFlow<TranscriptModel> = transcriptOf(chatId.value)
+    override suspend fun openTranscript(chatId: SessionId, hostAway: Boolean): StateFlow<TranscriptModel> = transcriptOf(chatId.value)
 
     override fun closeTranscript(chatId: SessionId, keep: Boolean) = Unit
 

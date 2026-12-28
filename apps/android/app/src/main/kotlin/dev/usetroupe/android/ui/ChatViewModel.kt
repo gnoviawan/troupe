@@ -787,7 +787,7 @@ class ChatViewModel(
                 }
             }
             try {
-                val model = ws.openTranscript(SessionId(id))
+                val model = ws.openTranscript(SessionId(id), hostAway = sessions.links.value[ws.hostId] !is LinkState.Connected)
                 modelSource.value = model
                 opening.value = ChatMapping.Opening.Open
             } catch (e: CancellationException) {

@@ -24,10 +24,16 @@
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
-# A terminal opens in the active project's folder. The alpha-app chip makes alpha-app the active
-# project, and All lists every chat again without changing it (as in shell.yaml).
-- tapOn: "alpha-app, \\d+ chats?"
-- tapOn: "All"
+# A terminal opens in the active project's folder. Showing alpha-app makes it the active
+# project, and All chats lists every chat again without changing it (as in shell.yaml).
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: alpha-app
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: All chats
 
 - startRecording: U07b-review
 - tapOn: "Terminal"

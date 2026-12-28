@@ -252,7 +252,7 @@ internal data class ScopeCounts(val all: ChatCounts, val quick: ChatCounts, val 
         }
 
         private fun count(chats: List<HomeChat>) =
-            ChatCounts(chats.size, chats.count { it.status == RowStatus.NeedsYou }, chats.count { it.status == RowStatus.Working })
+            ChatCounts(chats.size, chats.count { it.waits }, chats.count { it.status == RowStatus.Working })
     }
 }
 

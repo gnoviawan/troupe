@@ -1,0 +1,13 @@
+# On Home: shows WHAT ("All chats" or a project's name) from the sheet behind the header.
+appId: ${APP_ID}
+---
+- tapOn: "(?s).*\\. Change"
+- extendedWaitUntil:
+    visible: "Show"
+    timeout: 10000
+- tapOn:
+    text: "(?s)${WHAT}.*"
+    below: "Show"
+- extendedWaitUntil:
+    visible: "(?s)${WHAT}\\. .*\\. Change"
+    timeout: 15000

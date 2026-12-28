@@ -1,5 +1,7 @@
 package dev.usetroupe.android.core.design
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -250,17 +252,21 @@ fun SectionLabel(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text, style = type.sectionLabel, color = colors.mutedForeground, modifier = Modifier.weight(1f).semantics { heading() })
-        if (end != null) {
-            if (onEndClick == null) {
-                Text(end, style = type.meta, color = colors.mutedForeground)
-            } else {
-                Text(
-                    end,
-                    Modifier.clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onEndClick),
-                    style = type.sectionLabel,
-                    color = colors.secondaryForeground,
-                )
+        when {
+            end == null -> Unit
+            onEndClick == null -> {
+                // A count that changes fades where it stands.
+                val motion = TroupeTheme.motion
+                AnimatedContent(end, transitionSpec = { motion.partIn togetherWith motion.partOut }, label = "section-end") {
+                    Text(it, style = type.meta, color = colors.mutedForeground)
+                }
             }
+            else -> Text(
+                end,
+                Modifier.clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onEndClick),
+                style = type.sectionLabel,
+                color = colors.secondaryForeground,
+            )
         }
     }
 }

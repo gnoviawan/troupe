@@ -1,81 +1,174 @@
 package dev.usetroupe.android.feature.projects.shell
 
+import dev.usetroupe.android.core.model.ChatAsk
+import dev.usetroupe.android.core.model.ChatAskKind
+import dev.usetroupe.android.core.model.ChatLastMessage
+import dev.usetroupe.android.core.model.PermissionOptionKind
+import dev.usetroupe.android.core.model.ToolKind
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
 
 /**
- * Lays out Home from the chat list: Needs you first, then Working, then the rest by the day of
- * their last activity. Each group is newest first. The chips filter by project; legacy chats (no
- * project, not quick) show only under All.
+ * Lays out Home: who waits for the user, who works, then the rest by the day of their last
+ * activity. Chats without a project that are not quick chats show only under All.
  */
 object HomeModel {
-    fun build(
-        chats: List<HomeChat>,
-        projects: List<ProjectEntry>,
-        filter: ChatFilter,
-        loaded: Boolean,
-        nowMs: Long,
-        zone: ZoneId = ZoneId.systemDefault(),
-        locale: Locale = Locale.getDefault(),
-    ): HomeLists {
-        if (chats.isEmpty()) return HomeLists(firstDay = loaded)
-        val listed = chats.filterNot { it.archived }
-        val shown = listed.filter { it.matches(filter) }
-        val today = localDate(nowMs, zone)
-        val buckets = LinkedHashMap<HomeSectionKind, MutableList<HomeChat>>()
-        for (chat in shown.sortedByDescending { it.updatedAt }) {
-            val kind = when (chat.status) {
-                RowStatus.NeedsYou -> HomeSectionKind.NeedsYou
-                RowStatus.Working -> HomeSectionKind.Working
-                else -> when (localDate(chat.updatedAt, zone)) {
-                    today -> HomeSectionKind.Today
-                    today.minusDays(1) -> HomeSectionKind.Yesterday
-                    else -> HomeSectionKind.Earlier
-                }
+    /** [before] is the order of the last layout: the chat on the card stays there while it waits, and the working ones keep their places. */
+    fun build(input: HomeInput, before: HomeOrder = HomeOrder(), zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): HomeUi {
+        val all = input.chats
+        if (all.isEmpty()) {
+            return HomeUi(
+                when {
+                    input.loaded -> HomeBody.FirstDay(input.computer, hasProject = input.projects.any { it.isCurrent })
+                    input.away -> HomeBody.Away(input.computer)
+                    else -> HomeBody.Loading
+                },
+            )
+        }
+        val chats = all.filter { !it.archived && it.matches(input.filter) }.map { Now(it, input) }
+        if (chats.isEmpty()) return HomeUi(HomeBody.Empty(emptyTitle(input.filter, input.projects)))
+
+        val newest = compareByDescending<Now> { it.chat.updatedAt }
+        val asking = chats.filter { it.status == RowStatus.NeedsYou }.sortedWith(newest)
+        val lead = asking.firstOrNull { it.chat.id == before.lead } ?: asking.firstOrNull()
+        val failed = chats.filter { it.status == RowStatus.Failed && it.chat.unread }.sortedWith(newest)
+        val waiting = listOfNotNull(lead) + (asking - setOfNotNull(lead)) + failed
+        val places = before.working.withIndex().associate { (place, id) -> id to place }
+        val working = chats.filter { it.status == RowStatus.Working }
+            .sortedWith(compareBy<Now> { places[it.chat.id] ?: -1 }.then(newest))
+        val rest = (chats - waiting.toSet() - working.toSet()).sortedWith(newest)
+
+        val today = localDate(input.nowMs, zone)
+        val showPlace = input.filter !is ChatFilter.Project
+        fun group(kind: HomeGroupKind, of: List<Now>, count: Int? = null) = HomeGroup(
+            kind,
+            of.map { now ->
+                val ask = now.ask.takeIf { now === lead && !input.away }
+                HomeChatUi(
+                    row = chatRow(now.chat, showPlace, input.nowMs, zone, locale).copy(status = now.status, note = if (ask != null) wants(ask) else now.note()),
+                    card = ask?.let { card(it, now.answer, input) },
+                    answered = now.answer is HomeAnswer.Settled,
+                )
+            },
+            count,
+        ).takeIf { of.isNotEmpty() }
+        val byDay = rest.groupBy { now ->
+            val day = localDate(now.chat.updatedAt, zone)
+            when {
+                // Later than today: the computer's clock is ahead, or midnight just passed.
+                day >= today -> HomeGroupKind.Today
+                day == today.minusDays(1) -> HomeGroupKind.Yesterday
+                else -> HomeGroupKind.Earlier
             }
-            buckets.getOrPut(kind) { mutableListOf() }.add(chat)
         }
-        val showPlace = filter == ChatFilter.All
-        val sections = HomeSectionKind.entries.mapNotNull { kind ->
-            buckets[kind]?.let { list -> HomeSection(kind, list.map { row(it, showPlace, nowMs, zone, locale) }) }
-        }
-        return HomeLists(
-            sections = sections,
-            chips = chips(listed, projects, filter),
-            emptyMessage = if (shown.isEmpty()) emptyMessage(filter, projects) else null,
+        val groups = listOf(
+            group(HomeGroupKind.NeedsYou, waiting, waiting.size.takeIf { it > 1 }),
+            group(HomeGroupKind.Working, working),
+        ) + listOf(HomeGroupKind.Today, HomeGroupKind.Yesterday, HomeGroupKind.Earlier).map { group(it, byDay[it].orEmpty()) }
+        return HomeUi(
+            HomeBody.Inbox(input.filter, groups.filterNotNull()),
+            HomeOrder(lead?.chat?.id, working.map { it.chat.id }),
         )
     }
 
-    /** All, every project with a chat (or the one picked), and Quick when a quick chat exists. */
-    fun chips(chats: List<HomeChat>, projects: List<ProjectEntry>, filter: ChatFilter): List<FilterChip> {
-        val counts = chats.filter { !it.quick && !it.legacy }.groupingBy { it.projectId }.eachCount()
-        val projectChips = projects.filter { !it.archived }.mapNotNull { project ->
-            val count = counts[project.id] ?: 0
-            val picked = filter == ChatFilter.Project(project.id)
-            if (count == 0 && !picked) null else FilterChip(ChatFilter.Project(project.id), project.name, count, picked)
+    /** [chat] with what the computer said about it last and what the user just answered. */
+    private class Now(val chat: HomeChat, input: HomeInput) {
+        private val detail = input.details[chat.id]
+        private val away = input.away
+        private val asked = detail?.ask
+        val answer: HomeAnswer? = input.answers[chat.id]?.takeIf { given ->
+            given is HomeAnswer.Told || asked == null || asked.requestId == given.ask.requestId
         }
-        val quick = if (chats.any { it.quick } || filter == ChatFilter.Quick) {
-            listOf(FilterChip(ChatFilter.Quick, QUICK, selected = filter == ChatFilter.Quick))
-        } else {
-            emptyList()
+        val ask: ChatAsk? = if (answer is HomeAnswer.Told) answer.ask else asked
+        val status: RowStatus = when {
+            answer is HomeAnswer.Told -> RowStatus.NeedsYou
+            answer is HomeAnswer.Settled && chat.status == RowStatus.NeedsYou -> RowStatus.Working
+            chat.status == RowStatus.NeedsYou || (ask != null && answer !is HomeAnswer.Settled) -> RowStatus.NeedsYou
+            // It may have ended since; the dot and the days are still true.
+            away && chat.status == RowStatus.Working -> RowStatus.Idle
+            chat.status == RowStatus.Idle && detail?.failure != null -> RowStatus.Failed
+            else -> chat.status
         }
-        return listOf(FilterChip(ChatFilter.All, ALL, selected = filter == ChatFilter.All)) + projectChips + quick
+
+        fun note(): String? = when (status) {
+            RowStatus.NeedsYou -> ask?.let { if (it.kind == ChatAskKind.Question) it.text ?: wants(it) else wants(it) }
+            RowStatus.Working -> detail?.step?.text?.let(::plain)
+            RowStatus.Failed -> detail?.failure?.text
+            RowStatus.Idle -> detail?.last?.let { said(it, chat.unread) }
+        }?.ifBlank { null }
     }
 
-    fun row(chat: HomeChat, showPlace: Boolean, nowMs: Long, zone: ZoneId, locale: Locale): ChatRowUi = ChatRowUi(
-        id = chat.id,
-        title = chat.titleOrFallback,
-        agentName = chat.agentName,
-        agentLogo = chat.agentLogo,
-        status = chat.status,
-        unread = chat.unread,
-        meta = if (showPlace) listOf(chat.placeLabel) else emptyList(),
-        trailing = rowTime(chat.updatedAt, nowMs, zone, locale).ifEmpty { null },
-        branch = chat.branch,
-    )
+    private fun card(ask: ChatAsk, answer: HomeAnswer?, input: HomeInput): AskCardUi {
+        val command = ask.text?.takeIf { ask.kind == ChatAskKind.Permission && ask.tool == ToolKind.Execute }?.trimEnd()?.ifBlank { null }
+        val answerable = input.canAnswer && (answer as? HomeAnswer.Failed)?.answerable != false
+        val allow = ask.allowOption
+        return AskCardUi(
+            requestId = ask.requestId,
+            command = command,
+            text = ask.text?.takeIf { command == null }?.ifBlank { null },
+            button = when {
+                (ask.kind == ChatAskKind.Question || ask.kind == ChatAskKind.Form) && answerable && showsAll(ask) -> CardButton.Open("Answer")
+                command != null && answerable && allow != null && fitsOnCard(ask) ->
+                    CardButton.Allow(if (allow.kind == PermissionOptionKind.AllowOnce) "Allow once" else allow.name)
+                command != null && !ask.cut && command.lines().size > 1 -> CardButton.Open("Review ${command.lines().size} lines")
+                else -> CardButton.Open("Review it")
+            },
+            canReject = ask.kind == ChatAskKind.Permission && answerable,
+            said = (answer as? HomeAnswer.Told)?.said,
+            problem = (answer as? HomeAnswer.Failed)?.problem,
+        )
+    }
+
+    /**
+     * Whether the card shows everything [ask] would run, so that it may offer Allow. The host can cut a
+     * command, mask a secret and what follows it (`curl -H "Cookie: [redacted]`, with `cut: false`), or
+     * send no text at all; and a character that does not show can hide a part. Then only the chat may ask.
+     */
+    fun fitsOnCard(ask: ChatAsk): Boolean {
+        val command = ask.text?.trimEnd().orEmpty()
+        return showsAll(ask) && command.length <= CARD_CHARS && command.lines().size <= CARD_LINES && command.codePoints().noneMatch(::hides)
+    }
+
+    /**
+     * Whether [point] does not show, or turns the direction of the text. The rule of the host's `hides`
+     * (`chat_details.rs`): `\p{C}`, `\p{Zl}`, `\p{Zp}` and `\p{Default_Ignorable_Code_Point}`, but for a new line and a tab.
+     */
+    private fun hides(point: Int): Boolean = point != '\n'.code && point != '\t'.code &&
+        (Character.getType(point).toByte() in HIDDEN_TYPES || IGNORABLE.any { point in it })
+
+    /** The host gave us the whole text. */
+    private fun showsAll(ask: ChatAsk): Boolean = !ask.cut && !ask.text.isNullOrBlank() && MASKED !in ask.text.orEmpty()
+
+    private fun wants(ask: ChatAsk): String = when (ask.kind) {
+        ChatAskKind.Question -> "Has a question"
+        ChatAskKind.Form -> "Has a form to fill in"
+        ChatAskKind.Install -> "Wants to add a connector"
+        else -> when (ask.tool) {
+            ToolKind.Execute -> "Wants to run a command"
+            ToolKind.Edit -> "Wants to edit a file"
+            ToolKind.Delete -> "Wants to delete a file"
+            ToolKind.Move -> "Wants to move a file"
+            ToolKind.Read -> "Wants to read a file"
+            ToolKind.Fetch -> "Wants to open a page"
+            else -> "Wants to use a tool"
+        }
+    }
+
+    private fun said(last: ChatLastMessage, unread: Boolean): String? {
+        val files = last.files?.takeIf { it > 0 }?.let { if (it == 1) "1 file changed" else "$it files changed" }
+        return if (unread && files != null) "Done, $files" else last.text?.let(::plain)?.ifBlank { null } ?: files
+    }
+
+    /** One line of Markdown as it reads. */
+    private fun plain(line: String): String = line
+        .replace(LINK, "$1")
+        .replace(LINE_START, "")
+        .replace(MARKS, "")
+        .trim()
 
     private fun HomeChat.matches(filter: ChatFilter): Boolean = when (filter) {
         ChatFilter.All -> true
@@ -83,15 +176,41 @@ object HomeModel {
         is ChatFilter.Project -> !quick && !legacy && projectId == filter.id
     }
 
-    private fun emptyMessage(filter: ChatFilter, projects: List<ProjectEntry>): String = when (filter) {
-        ChatFilter.All -> NO_CHATS
-        ChatFilter.Quick -> "No quick chats yet."
-        is ChatFilter.Project -> "No chats in ${projects.firstOrNull { it.id == filter.id }?.name ?: "this project"} yet."
+    private fun emptyTitle(filter: ChatFilter, projects: List<ProjectEntry>): String = when (filter) {
+        ChatFilter.All -> "No chats yet"
+        ChatFilter.Quick -> "No quick chats yet"
+        is ChatFilter.Project -> "No chats in ${projects.firstOrNull { it.id == filter.id }?.name ?: "this project"} yet"
     }
 
-    const val ALL: String = "All"
-    const val QUICK: String = "Quick"
-    const val NO_CHATS: String = "No chats yet."
+    private val HIDDEN_TYPES = setOf(
+        Character.CONTROL,
+        Character.FORMAT,
+        Character.SURROGATE,
+        Character.PRIVATE_USE,
+        Character.UNASSIGNED,
+        Character.LINE_SEPARATOR,
+        Character.PARAGRAPH_SEPARATOR,
+    )
+
+    /** `Default_Ignorable_Code_Point` where the type of the character is a letter or a mark. */
+    private val IGNORABLE = listOf(
+        0x034F..0x034F,
+        0x115F..0x1160,
+        0x17B4..0x17B5,
+        0x180B..0x180F,
+        0x3164..0x3164,
+        0xFE00..0xFE0F,
+        0xFFA0..0xFFA0,
+        0xE0000..0xE0FFF,
+    )
+    private const val CARD_LINES = 2
+    private const val CARD_CHARS = 70
+
+    /** What the host writes over a credential (`chat_details`). */
+    private const val MASKED = "[redacted]"
+    private val LINK = Regex("""!?\[([^\]]*)]\([^)]*\)""")
+    private val LINE_START = Regex("""^\s*(#{1,6}|[-*+>]|\d+[.)])\s+""")
+    private val MARKS = Regex("""\*\*|__|`+|(?<!\w)[*_](?=\S)|(?<=\S)[*_](?!\w)""")
 }
 
 /** Finds chats by title, agent, branch, model or project: every word of the query has to be in there somewhere. */
@@ -108,11 +227,11 @@ object SearchModel {
         return chats
             .filter { it.passes(filter) && it.has(words) }
             .sortedByDescending { it.updatedAt }
-            .map { HomeModel.row(it, showPlace = true, nowMs, zone, locale) }
+            .map { chatRow(it, showPlace = true, nowMs, zone, locale).copy(agentName = it.agentName, agentLogo = it.agentLogo) }
     }
 
     private fun HomeChat.passes(filter: SearchFilter?): Boolean = archived == (filter == SearchFilter.Archived) && when (filter) {
-        SearchFilter.NeedsYou -> status == RowStatus.NeedsYou
+        SearchFilter.NeedsYou -> waits
         SearchFilter.Working -> status == RowStatus.Working
         SearchFilter.Unread -> unread
         SearchFilter.Archived, null -> true
@@ -125,24 +244,37 @@ object SearchModel {
     }
 }
 
+private fun chatRow(chat: HomeChat, showPlace: Boolean, nowMs: Long, zone: ZoneId, locale: Locale): ChatRowUi = ChatRowUi(
+    id = chat.id,
+    title = chat.titleOrFallback,
+    status = chat.status,
+    unread = chat.unread,
+    pinned = chat.pinned,
+    place = if (showPlace) chat.placeLabel else null,
+    branch = chat.branch,
+    time = rowTime(chat.updatedAt, nowMs, zone, locale).ifEmpty { null },
+)
+
 /**
- * A row's trailing time: `now` under a minute, `5m` under an hour, today's clock, `Yesterday`,
- * `MMM d` this year, `MMM d, yyyy` before. Nothing for a missing stamp.
+ * A row's time: `now` under a minute, `5m`, `2h` today, yesterday's clock, the weekday within a week,
+ * then `20 Dec`, with the year when it is not this one. Nothing for a missing stamp.
  */
 fun rowTime(at: Long, now: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
     if (at <= 0L) return ""
-    val ageMs = now - at
-    if (ageMs in 0L until 60_000L) return "now"
-    if (ageMs in 60_000L until 3_600_000L) return "${ageMs / 60_000L}m"
+    val minutes = (now - at).coerceAtLeast(0L) / 60_000L
     val time = Instant.ofEpochMilli(at).atZone(zone)
     val today = localDate(now, zone)
     val date = time.toLocalDate()
+    fun of(pattern: String) = DateTimeFormatter.ofPattern(pattern, locale).format(time)
     return when {
-        date == today -> DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(time)
-        date == today.minusDays(1) -> "Yesterday"
-        date.year == today.year -> DateTimeFormatter.ofPattern("MMM d", locale).format(time)
-        else -> DateTimeFormatter.ofPattern("MMM d, yyyy", locale).format(time)
+        minutes < 1 -> "now"
+        minutes < 60 -> "${minutes}m"
+        date == today -> "${minutes / 60}h"
+        date == today.minusDays(1) -> DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(time)
+        date > today.minusDays(7) -> of("EEE")
+        date.year == today.year -> of("d MMM")
+        else -> of("d MMM yyyy")
     }
 }
 
-private fun localDate(at: Long, zone: ZoneId) = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
+private fun localDate(at: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
