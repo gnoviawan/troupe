@@ -8,9 +8,10 @@ use rune::TextEdit;
 use serde_json::{Value, json};
 
 use super::app_source::{Issue, Part};
+use super::local_time;
 use super::routine_event::{Event, Missing};
 use super::routines::Then;
-use crate::chat_strips::user_timezone;
+use crate::chat_strips::{device_timezone, user_timezone};
 
 /// Where an error is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -560,7 +561,7 @@ impl Draft {
             && self.starts().is_ok_and(|starts| starts == stored.starts)
     }
 
-    /// The slots ahead of the schedule on screen, or None where only the host could count them.
+    /// The slots ahead of the schedule on screen, or None where nobody here can count them.
     pub fn next(&self, now: i64) -> Option<Vec<i64>> {
         // What an app brings has no next time to show.
         if self.from_app {
@@ -570,8 +571,13 @@ impl Draft {
         match picked.repeat {
             Repeat::Once => None,
             Repeat::Every => Some(picked.next_every(self.since, now, 2)),
+            _ if self.opened.as_ref().is_none_or(|stored| stored.starts != Starts::Clock(picked.clone())) => {
+                // The host has not seen this one: its days are counted here, on this device's clock.
+                let device = device_timezone()?;
+                let ahead = picked.other_zone(&device).is_none().then(|| local_time::slots(&picked, now, 2))?;
+                (!ahead.is_empty()).then_some(ahead)
+            }
             _ => {
-                self.opened.as_ref().filter(|stored| stored.starts == Starts::Clock(picked.clone()))?;
                 let listed = self.upcoming.as_ref()?;
                 let shown = if picked.repeat == Repeat::Custom { 3 } else { 2 };
                 let ahead: Vec<i64> = listed.iter().copied().filter(|at| *at > now).take(shown).collect();

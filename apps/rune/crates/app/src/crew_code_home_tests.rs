@@ -432,6 +432,23 @@ fn closing_the_page_closes_its_routine_dialog() {
     s.leave_code_tab(HOME);
     s.crew_code_tick();
     assert!(s.crew_ui.routines.dialog.is_none());
+    assert!(!s.toasts.visible().iter().any(|t| t.title == "Your changes are kept"), "nothing was in it");
+}
+
+#[test]
+fn a_filled_routine_waits_when_its_page_is_closed() {
+    let mut s = code();
+    s.open_crew_home();
+    s.new_routine("leo");
+    s.crew_ui.routines.dialog.as_mut().expect("the dialog").message = TextEdit::new("Post the weekend promo.");
+    s.leave_code_tab(HOME);
+    s.crew_code_tick();
+    assert!(s.crew_ui.routines.dialog.is_none());
+    let toast = s.toasts.visible().last().and_then(|t| t.description.clone());
+    assert_eq!(toast.as_deref(), Some("Start a new routine for Leo to go on where you were."));
+    s.open_crew_home();
+    s.new_routine("leo");
+    assert_eq!(s.crew_ui.routines.dialog.as_ref().map(|d| d.message.text.as_str()), Some("Post the weekend promo."));
 }
 
 #[test]

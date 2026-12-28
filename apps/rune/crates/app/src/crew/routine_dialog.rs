@@ -485,6 +485,8 @@ fn when_part(
     if let Some(next) = next_words(draft) {
         out = out.child(under(note(t, &next, touch).key("crew-routine-next")));
     }
+    let skipped = draft.picked().ok().filter(|_| !draft.from_app).and_then(|when| when.skipped());
+    out = out.children(skipped.map(|words| under(note(t, &words, touch).key("crew-routine-skipped"))));
     // For an app, When is wrong only about its hours, further down.
     if let Some((Field::When, why)) = draft.error.as_ref().filter(|_| !draft.from_app) {
         out = out.child(under(error(t, why, touch)));

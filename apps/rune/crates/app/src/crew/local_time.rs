@@ -1,6 +1,7 @@
 //! Times of day and days as Crew writes them ("08:05", "Tomorrow 08:00", "Thu 10 Dec"), in the
 //! user's local zone on both targets.
 
+use model::crew_routine_when::When;
 use ui::overlay::Minute;
 
 const DAY_MS: f64 = 86_400_000.0;
@@ -101,6 +102,21 @@ fn over_gap(
     let before = noon - (12 * 60 - of_day(at)) * 60_000;
     let gap = (of_day(at) - of_day(local(before))).rem_euclid(24 * 60);
     Some(if later { before + gap * 60_000 } else { before })
+}
+
+/// The next `n` moments of a schedule that runs at one time on some days, on this device's clock. A
+/// time that the clocks skip has no run that day.
+pub(super) fn slots(when: &When, now: i64, n: usize) -> Vec<i64> {
+    // The longest wait for two 31sts: from the end of August to the end of December.
+    const DAYS_AHEAD: i64 = 125;
+    let Some(noon) = moment_ms(Minute { hour: 12, minute: 0, ..minute(now) }) else { return Vec::new() };
+    (0..DAYS_AHEAD)
+        .filter_map(|ahead| local(noon + ahead * DAY_MS as i64))
+        .filter(|(day, weekday)| when.runs_on(*weekday as u8, day.day) == Some(true))
+        .map(|(day, _)| Minute { hour: when.hour, minute: when.minute, ..day })
+        .filter_map(|at| moment_ms(at).filter(|ms| *ms > now && minute(*ms) == at))
+        .take(n)
+        .collect()
 }
 
 /// Whole local days from `now` to `ms`: 0 today, 1 tomorrow, -1 yesterday.

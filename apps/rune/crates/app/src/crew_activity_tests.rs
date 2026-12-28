@@ -77,6 +77,37 @@ fn an_empty_filter_leads_back_to_everything() {
 }
 
 #[test]
+fn a_list_that_could_not_be_read_never_says_that_nothing_failed() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = open(crew::activity_unread_scene, size);
+        assert!(says(&rt, "Could not read the runs.") && present(&rt, "crew-activity-runs-failed-retry"));
+        assert!(!present(&rt, "crew-activity-empty"), "nobody knows whether anything failed: {size:?}");
+        // What was read is still there.
+        rt.state.crew_ui.feeds.filter = Filter::All;
+        let rt = runtime_with(rt.state, size);
+        assert!(present(&rt, "crew-activity-auto-leo") && present(&rt, "crew-activity-runs-failed"));
+    }
+}
+
+#[test]
+fn a_search_is_there_on_the_way_back_from_a_row_and_ends_with_the_page() {
+    let mut rt = open(crew::activity_search_scene, DESKTOP);
+    let poll = |rt: &mut Runtime<State>| {
+        rt.update_if(|s, tx| s.crew_activity_poll(tx));
+        rt.frame(0.016);
+    };
+    tap(&mut rt, "crew-activity-open-r3");
+    assert_ne!(rt.state.crew.crew_page, CrewPage::Activity, "the row led to its chat");
+    poll(&mut rt);
+    rt.state.open_crew_page(CrewPage::Activity);
+    poll(&mut rt);
+    assert_eq!(rt.state.crew_ui.feeds.activity.search.text, "customer");
+    rt.state.open_crew_page(CrewPage::Today);
+    poll(&mut rt);
+    assert_eq!(rt.state.crew_ui.feeds.activity.search.text, "");
+}
+
+#[test]
 fn equal_rows_of_one_hour_are_one_line_that_opens() {
     let mut rt = open(crew::activity_scene, DESKTOP);
     assert!(says(&rt, "6 times") && !present(&rt, "crew-activity-e3"));
