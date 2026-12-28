@@ -1364,7 +1364,8 @@ async function main(): Promise<void> {
             const plan = {
               delayMs: Math.min(Number(url.searchParams.get('delayMs') ?? 0) || 0, 30_000),
               fail: url.searchParams.get('fail') === '1',
-              steer: url.searchParams.get('steer') === '1'
+              steer: url.searchParams.get('steer') === '1',
+              models: url.searchParams.get('models') ?? undefined
             }
             await writeFile(START_PLAN, JSON.stringify(plan))
             note(`agent start ${JSON.stringify(plan)}`)

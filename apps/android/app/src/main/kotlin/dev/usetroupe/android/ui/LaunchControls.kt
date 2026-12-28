@@ -31,10 +31,10 @@ internal fun launchControls(agent: String?, ran: SessionControls?, catalog: Agen
     val from = offered(agent, ran, catalog?.controls)
     val model = picks.modelId?.takeIf { id -> from.modelChoices.any { it.first == id } } ?: from.currentModelId
     val mode = picks.modeId?.takeIf { id -> from.modes?.availableModes.orEmpty().any { it.id == id } }
-    val kept = catalog?.settingsOf(model)
     val last = ran?.settingsOf(model)
-    // One without a time is only the part of the settings that an older app kept.
-    val options = kept?.options?.takeIf { kept.at > 0 } ?: last ?: kept?.options
+    // One without a time is only the part of the settings that an older app kept, and what holds for any
+    // model comes from a session that named none: the last chat, which was on this one, knows better.
+    val options = catalog?.settings?.get(model.orEmpty())?.takeIf { it.at > 0 }?.options ?: last ?: catalog?.settingsOf(model)?.options
     val wanted = model?.let(set).orEmpty()
     return SessionControls(
         models = from.models?.let { it.copy(currentModelId = model ?: it.currentModelId) },
