@@ -236,7 +236,7 @@ impl State {
 
     /// Where the back arrow of the page goes: to the page the user came from, else to the one this
     /// page belongs to.
-    fn crew_back_place(&self) -> Place {
+    pub(super) fn crew_back_place(&self) -> Place {
         let here = self.crew_place_under();
         let before = self.crew_address.behind.last().and_then(|hash| Place::of(hash));
         before

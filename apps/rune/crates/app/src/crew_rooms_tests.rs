@@ -711,7 +711,7 @@ fn a_waiting_row_leads_to_the_group_its_teammate_is_busy_in() {
         for why in ["Waiting, Raka needs your answer in Launch first.", "Waiting, Mia needs your answer in the chat with you first."] {
             assert!(says(&rt, why), "{why} at {size:?}");
         }
-        assert!(!present(&rt, "crew-group-waits-in-t-mia") && !present(&rt, "crew-group-waits-in-t-bima"), "no group to go to");
+        assert!(!present(&rt, "crew-group-waits-in-t-bima"), "no chat to go to");
         if size == PHONE {
             assert!(rect(&rt, WAY)[3] >= 44.0, "a finger's size: {:?}", rect(&rt, WAY));
         }
@@ -720,6 +720,11 @@ fn a_waiting_row_leads_to_the_group_its_teammate_is_busy_in() {
         assert!(says(&rt, "Waiting, Raka is working in Launch."), "{size:?}");
         tap_settled(&mut rt, WAY);
         assert_eq!(at(&rt), CrewPage::Group { id: "launch".into() }, "{size:?}");
+
+        // The chat with the person is as near as a group.
+        let mut rt = runtime_with(scene(crew::group_waiting_answer_scene), size);
+        tap_settled(&mut rt, "crew-group-waits-in-t-mia");
+        assert_eq!(at(&rt), CrewPage::Member { id: "mia".into() }, "{size:?}");
     }
 }
 

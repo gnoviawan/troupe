@@ -144,6 +144,11 @@ pub fn scroll_key(session_id: &str) -> String {
     format!("chat-scroll-{session_id}")
 }
 
+/// The column of all rows of a transcript, in its scroller.
+pub fn rows_key(session_id: &str) -> String {
+    format!("chat-rows-{session_id}")
+}
+
 /// A detail line the tray shows, and the newest one it is holding back.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct ThrottledLine {
@@ -944,7 +949,7 @@ pub fn transcript_mode_on<S: 'static>(
     let sources = std::rc::Rc::new(message_sources(messages));
     let selecting = session_id.to_owned();
     let list = col()
-        .key(format!("chat-rows-{session_id}"))
+        .key(rows_key(session_id))
         // The messages' text is one selection, as a web page's paragraphs are.
         .selection_group(true)
         .on_selection_change(move |s: &mut S, change: &rune::SelectionChange, tx: &mut rune::Tx| {

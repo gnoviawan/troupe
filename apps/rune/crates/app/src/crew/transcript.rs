@@ -18,6 +18,11 @@ use ui::{Button, ButtonSize, ButtonVariant};
 /// The face beside what a teammate said.
 pub(super) const FACE: f32 = 32.0;
 
+/// The column of all rows of a talk, in its scroller.
+pub(super) fn rows_key(session: &str) -> String {
+    format!("crew-chat-rows-{session}")
+}
+
 pub fn view(
     s: &State,
     t: &'static Tokens,
@@ -32,6 +37,7 @@ pub fn view(
     // rows above. In a plain column a streamed line draws at once while the rows below still
     // glide to their new place, so they cover it.
     let mut content = col()
+        .key(rows_key(session))
         .w_full()
         .max_w(COLUMN)
         .gap(look.gap())

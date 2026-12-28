@@ -51,13 +51,17 @@ impl State {
     /// Open the page a chat of the crew is read on, in the workspace on screen. False when the
     /// chat is not the crew's.
     pub(crate) fn open_chat_in_place(&mut self, chat: &str) -> bool {
-        match self.way_to_chat(chat) {
-            Some(Way::Group(id)) => self.open_group_here(&id),
-            Some(Way::Member(id)) => self.open_member_here(&id),
-            Some(Way::Alone(chat)) => self.open_chat_alone(&chat),
-            None => return false,
-        }
+        let Some(way) = self.way_to_chat(chat) else { return false };
+        self.go_to_chat(&way);
         true
+    }
+
+    pub(super) fn go_to_chat(&mut self, way: &Way) {
+        match way {
+            Way::Group(id) => self.open_group_here(id),
+            Way::Member(id) => self.open_member_here(id),
+            Way::Alone(chat) => self.open_chat_alone(chat),
+        }
     }
 
     /// Show a chat that no page of the crew holds, to read and answer. It is no tab: Code's tabs

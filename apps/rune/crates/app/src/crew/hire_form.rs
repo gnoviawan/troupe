@@ -14,6 +14,15 @@ pub(super) const MAX_NAME: usize = 80;
 /// Hire is off without a name, and Enter in the empty field says why.
 pub(super) const NO_NAME: &str = "Give them a name";
 
+/// A kept hire that opened in place of the job that was pressed.
+pub struct Instead {
+    /// "Throw away" goes on with it.
+    pub job: &'static str,
+    /// Whom the form was hiring when it was left, or when it last went to the host. What is typed
+    /// in it now is no news to the person.
+    pub name: String,
+}
+
 pub struct Editor {
     pub id: Option<String>,
     pub name: TextEdit,
@@ -39,9 +48,8 @@ pub struct Editor {
     pub face_opened: model::crew_face::Face,
     /// The job card the hire started from, for the page's title bar and selected card.
     pub job: Option<&'static str>,
-    /// The job pressed on the empty Today while this hire was kept. The form says why it is here,
-    /// and "Throw away" goes on with that job.
-    pub instead: Option<&'static str>,
+    /// Why this hire is here again, when a job on the empty Today was pressed.
+    pub instead: Option<Instead>,
     /// A phone shows a hire in two steps. Past the list of jobs, it shows the form.
     pub on_form: bool,
     /// What a hire starts from.
