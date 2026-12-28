@@ -830,9 +830,12 @@ fn a_teammate_without_an_ai_is_not_set_up() {
         crew::code_home_scene(&mut s);
         s.session.composer.agents_read = read;
         s.crew.members.iter_mut().filter(|m| m.id == "leo").for_each(|m| drop(m.rest.remove("brain")));
+        // Claude was taken off the computer.
+        s.session.composer.agents.retain(|agent| agent.id != "claude-acp");
         let rt = runtime_with(s, DESKTOP);
-        let ai = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("code-crew-ai-leo"));
-        assert_eq!(ai.and_then(|e| e.text).unwrap_or_default(), words, "the list of AIs was read: {read}");
+        let ai = |id: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(id)).and_then(|e| e.text).unwrap_or_default();
+        assert_eq!(ai("code-crew-ai-leo"), words, "the list of AIs was read: {read}");
+        assert_eq!(ai("code-crew-ai-mia"), if read { "Not set up" } else { "Claude" }, "read: {read}");
     }
 }
 

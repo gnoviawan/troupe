@@ -75,7 +75,8 @@ impl State {
 
     /// The request of a teammate's chat where Crew's reading view does not draw it, which is in Code.
     /// Its card stands over the message box there, or over the question that stands in its place.
-    /// Also in the reading view while the messages are not here and the chat brought the request.
+    /// Also in the reading view while the messages are not here and the chat brought the request, or
+    /// when they did not come: whoever is asked can always answer.
     pub(crate) fn crew_dock_request(&self, session: &str) -> Option<&ApprovalRequest> {
         let r = self.crew_asked_card(session)?;
         let reads = self.crew_member_for_chat(session).is_some();
@@ -86,7 +87,8 @@ impl State {
                 .pending_permissions
                 .contains_key(&r.request_id)
         };
-        let opening = || !self.session.chat.loaded.contains(session) && brought();
+        let chat = &self.session.chat;
+        let opening = || !chat.loaded.contains(session) && (brought() || chat.restore.error(session).is_some());
         (!reads || opening()).then_some(r)
     }
 

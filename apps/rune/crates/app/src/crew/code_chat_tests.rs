@@ -2,13 +2,15 @@
 //! Code, and a message box only where somebody can write.
 
 use client::ws::Output;
-use model::acp::window::HISTORY_TAIL_MESSAGES;
+use model::acp::window::{HISTORY_TAIL_MESSAGES, MAX_LIVE_WINDOW_MESSAGES};
 use model::crew::CrewPage;
 use rune::{ElementInfo, Runtime};
 use serde_json::{Value, json};
+use troupe_protocol::ws::WsRequestType;
 
 use crate::chat_follows_tests::hear;
-use crate::chat_restore_tests::{read_of, row};
+use crate::chat_restore::RESTORE_WATCHDOG_S;
+use crate::chat_restore_tests::{read_of, reads, row};
 use crate::crew::apart_scenes::{ASKED, BEFORE, IDEAS};
 use crate::crew::code_scenes::group_tab;
 use crate::crew::code_tab_scenes::in_code;
@@ -222,9 +224,8 @@ fn a_chat_with_nothing_in_it_says_so_and_offers_nothing() {
     assert!(says(&rt, "Nothing here yet.") && !present(&rt, "crew-talk-idea-0"));
 }
 
-/// A page can be shorter than the window, so nobody has to scroll for the ones before it.
-#[test]
-fn older_messages_are_read_while_the_top_is_in_view() {
+/// A chat of Bima's that is here from its last page on, which is shorter than the window.
+fn cut_short() -> State {
     let mut s = State::default();
     crew::apart_scene(&mut s);
     s.session.host = Some(Host::quiet());
@@ -243,11 +244,83 @@ fn older_messages_are_read_while_the_top_is_in_view() {
     s.session.chat.loaded.insert(ASKED.to_owned());
     assert!(s.session.chat.acp.history_cut(ASKED) && !s.session.chat.acp.loading_older(ASKED));
     s.open_chat_alone(ASKED);
-    let mut rt = runtime_with(s, DESKTOP);
+    s
+}
+
+/// A page can be shorter than the window, so nobody has to scroll for the ones before it.
+#[test]
+fn older_messages_are_read_while_the_top_is_in_view() {
+    let mut rt = runtime_with(cut_short(), DESKTOP);
     rt.settle_all();
     rt.frame(0.1);
     assert!(rt.state.session.chat.acp.loading_older(ASKED));
     assert!(says(&rt, "Loading earlier messages"));
+}
+
+/// The top stays in view then, and every poll looks at it.
+#[test]
+fn a_page_that_brings_nothing_is_asked_for_again_only_from_the_top() {
+    let mut s = cut_short();
+    let pages = |s: &State| reads(s, WsRequestType::GetSessionPayloadBefore).len();
+    assert!(s.talk_near_top(ASKED, true));
+    assert_eq!(pages(&s), 1);
+    let (call, _) = reads(&s, WsRequestType::GetSessionPayloadBefore).pop().expect("the page before");
+    let nothing = json!({"metadata": {"id": ASKED, "lastSeq": 50}, "messages": [], "exhausted": false});
+    hear(&mut s, Output::Reply { call, result: Ok(Some(nothing)) });
+    assert!(s.session.chat.acp.history_cut(ASKED) && !s.session.chat.acp.loading_older(ASKED));
+    for now in 1..4 {
+        s.crew_talk_tick(f64::from(now));
+    }
+    assert_eq!(pages(&s), 1, "nobody asked for it again");
+    s.talk_near_top(ASKED, false);
+    assert!(s.talk_near_top(ASKED, true), "the person came back to the top");
+    assert_eq!(pages(&s), 2);
+}
+
+#[test]
+fn what_was_read_back_goes_once_the_end_is_in_view_again() {
+    let mut s = cut_short();
+    let long: Vec<Value> = (0..MAX_LIVE_WINDOW_MESSAGES as u64 + 40).map(|n| row(&format!("back-{n}"), "agent", n)).collect();
+    s.session.chat.acp.messages.insert(ASKED.into(), serde_json::from_value(json!(long)).expect("messages"));
+    let here = |s: &State| s.session.chat.acp.messages[ASKED].len();
+    let there_and_back = |s: &mut State| {
+        s.talk_at_end(ASKED, false);
+        s.talk_at_end(ASKED, true);
+    };
+    s.crew_ui.talk.near_top = Some(ASKED.into());
+    there_and_back(&mut s);
+    assert_eq!(here(&s), MAX_LIVE_WINDOW_MESSAGES + 40, "the top is in view too, so it would be read again");
+    s.crew_ui.talk.near_top = None;
+    there_and_back(&mut s);
+    assert_eq!(here(&s), MAX_LIVE_WINDOW_MESSAGES);
+}
+
+/// Who only reads a chat still answers what it asks, also when its messages did not come.
+#[test]
+fn a_chat_that_did_not_open_still_shows_what_it_asks() {
+    let asks = |failed: bool| {
+        let mut s = State::default();
+        crew::apart_asks_scene(&mut s);
+        s.open_chat_alone(ASKED);
+        s.session.host = Some(Host::quiet());
+        let held = &mut s.session.chat;
+        held.loaded.remove(ASKED);
+        held.acp.sessions.remove(ASKED);
+        held.acp.messages.remove(ASKED);
+        held.acp.pending_permissions.clear();
+        s.restore_chat(ASKED);
+        let gives_up = s.now + RESTORE_WATCHDOG_S;
+        assert!(!failed || s.restore_tick(gives_up).0);
+        s
+    };
+    let on_its_way = asks(false);
+    assert!(on_its_way.crew_ask(ASKED).is_some() && on_its_way.crew_dock_request(ASKED).is_none(), "it will stand in the talk");
+    let s = asks(true);
+    assert!(s.crew_dock_request(ASKED).is_some(), "over the foot");
+    for size in [DESKTOP, PHONE] {
+        let rt = runtime_with(asks(true), size);
+        assert!(present(&rt, "crew-approval-perm-bima") && says(&rt, "Bima needs you"), "{size:?}");
+    }
 }
 
 /// A phone's header names the teammate and has the ways on in its menu, so no card is over the chat.

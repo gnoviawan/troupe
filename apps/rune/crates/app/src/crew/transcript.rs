@@ -297,13 +297,13 @@ pub fn view(
         .scroll(rune::ScrollSpec { stick_bottom: true })
         // What is read stays put when something above it grows or arrives.
         .scroll_anchor()
-        .on_at_bottom_if(move |s: &mut State, at_end| s.session.chat.reader.set_at_end(&id, at_end))
+        .on_at_bottom_if(move |s: &mut State, at_end| s.talk_at_end(&id, at_end))
         .on_near_top_if(NEAR_TOP, move |s: &mut State, near| s.talk_near_top(&top, near))
         .child(super::question::after(s, t, member, session, phone, content))
         .thin_bar(t);
-    // The waiting card, or a question, is the last thing here: scrolled up from it, the way back shows.
-    let jump = ((waiting || s.crew_question(session).is_some()) && s.session.chat.reader.is_away(session))
-        .then(|| ui::chat::latest::scroll_to_latest::<State>(t, session, 1));
+    // Scrolled up, the way back shows. It is marked while a card or a question waits there.
+    let waits = usize::from(waiting || question);
+    let jump = s.session.chat.reader.is_away(session).then(|| ui::chat::latest::scroll_to_latest::<State>(t, session, waits));
     // Older messages that are read or did not come. That there are no more needs no word.
     let older = ui::chat::older_status::older_banner_kind(&s.session.chat.acp, session, false)
         .map(|kind| ui::chat::older_status::banner(t, kind, session, crate::chat_view::lenses().step));
@@ -313,9 +313,21 @@ pub fn view(
 impl State {
     /// The top of a talk came near, or is far again. A page can be shorter than the window, so more
     /// of them are read as long as it stays near (`crew_talk_tick`).
-    fn talk_near_top(&mut self, session: &str, near: bool) -> bool {
-        self.crew_ui.talk.near_top = near.then(|| session.to_owned());
+    pub(super) fn talk_near_top(&mut self, session: &str, near: bool) -> bool {
+        let talk = &mut self.crew_ui.talk;
+        talk.near_top = near.then(|| session.to_owned());
+        talk.older_than = None;
         near && self.read_older_in(session)
+    }
+
+    /// The end of a talk came into view, or left it. Back at the end, what was read back is let go,
+    /// as in Code. A talk whose top is in view as well would read it and let it go in turn.
+    pub(super) fn talk_at_end(&mut self, session: &str, at_end: bool) -> bool {
+        let changed = self.session.chat.reader.set_at_end(session, at_end);
+        if changed && at_end && self.crew_ui.talk.near_top.as_deref() != Some(session) {
+            self.acp_step(model::acp::Event::ClearSessionBackfill(session.to_owned()));
+        }
+        changed
     }
 
     /// Asks for the messages before the ones that are here. A page that did not come waits for the
@@ -325,6 +337,11 @@ impl State {
         if !acp.history_cut(session) || acp.loading_older(session) || acp.older_failed(session) {
             return false;
         }
+        let first = acp.messages.get(session).and_then(|messages| messages.first()).map(|message| message.id.clone());
+        if first.is_none() || first == self.crew_ui.talk.older_than {
+            return false;
+        }
+        self.crew_ui.talk.older_than = first;
         self.acp_step(model::acp::Event::LoadOlderMessages(session.to_owned(), OLDER));
         true
     }

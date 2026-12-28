@@ -34,6 +34,9 @@ pub(crate) struct TalkUi {
     pub(super) seen: BTreeMap<String, f64>,
     /// The chat whose oldest messages here are in view.
     pub(super) near_top: Option<String>,
+    /// The first message there was when the ones before it were asked for last. An answer that
+    /// brings none is no reason to ask again: the person comes back to the top for that.
+    pub(super) older_than: Option<String>,
     beat: f64,
 }
 

@@ -530,8 +530,9 @@ pub(crate) fn posted<'a>(marker: &str, text: &'a str) -> Option<(&'a str, &'a st
     (!name.is_empty()).then_some((name, body.trim()))
 }
 
-/// A new routine's name, from what it does: its first line. A long one gives its first sentence, else its last whole
-/// clause, else the words that fit and "…": a name that breaks off says so.
+/// A new routine's name, from what it does: its first line. A long one gives its first sentence, else the words that
+/// fit and "…". A clause alone would be a name that is not true: "Every Monday" of "Every Monday, list what to order",
+/// or "Answer the reviews" of "Answer the reviews, but post nothing".
 #[must_use]
 pub fn name_from(message: &str) -> String {
     const WANT: usize = 48;
@@ -552,8 +553,7 @@ pub fn name_from(message: &str) -> String {
     // Where the character with this number starts, in bytes. None past the end.
     let at = |n: usize| line.char_indices().nth(n).map(|(at, _)| at);
     let (Some(least), Some(most), Some(cut)) = (at(LEAST), at(WANT), at(WANT - 1)) else { return line };
-    let part = sentence_end(&line, least, most).or_else(|| clause_end(&line, least, most));
-    if let Some(name) = part.map(|end| without_end_marks(&line[..end])).filter(|name| !name.is_empty()) {
+    if let Some(name) = sentence_end(&line, least, most).map(|end| without_end_marks(&line[..end])).filter(|name| !name.is_empty()) {
         return name.to_owned();
     }
     // A word longer than the name, an address or a language without spaces, is cut where it is.
@@ -575,20 +575,6 @@ fn sentence_end(line: &str, least: usize, most: usize) -> Option<usize> {
     });
     // A question keeps its mark.
     ends.map(|(at, mark)| if mark == "?" { at + 1 } else { at }).next()
-}
-
-/// Where the last clause of `line` ends, between two bytes. "1,000" and "08:00" do not end one.
-fn clause_end(line: &str, least: usize, most: usize) -> Option<usize> {
-    let ends = line.char_indices().filter(|(at, _)| (least..=most).contains(at)).filter(|&(at, mark)| {
-        let rest = &line[at + mark.len_utf8()..];
-        match mark {
-            ',' | ';' | ':' => rest.starts_with(' '),
-            '，' | '；' | '：' | '。' | '、' | '،' => true,
-            ' ' => rest.starts_with("and "),
-            _ => false,
-        }
-    });
-    ends.map(|(at, _)| at).next_back()
 }
 
 /// The longest whole-character prefix of `text` within `max` bytes.

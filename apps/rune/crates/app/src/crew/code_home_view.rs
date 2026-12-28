@@ -422,9 +422,11 @@ fn member_row(s: &State, t: &'static Tokens, m: &CrewMemberView, wide: bool, pho
 fn runs_on(s: &State, m: &CrewMemberView) -> String {
     let brain = m.rest.get("brain").and_then(|brain| brain.get("agentId"));
     let agent = brain.and_then(serde_json::Value::as_str).unwrap_or_default();
-    let name = s.session.composer.agents.iter().find(|a| a.id == agent).map_or("", |a| a.name.as_str());
-    let name = model::setup::agents::crew_name(agent, name);
-    if name.is_empty() && s.session.composer.agents_read { "Not set up".to_owned() } else { name }
+    let here = s.session.composer.agents.iter().find(|a| a.id == agent);
+    if here.is_none() && s.session.composer.agents_read {
+        return "Not set up".to_owned();
+    }
+    model::setup::agents::crew_name(agent, here.map_or("", |a| a.name.as_str()))
 }
 
 /// The last routine they finished this week: "Finished Weekly report, 2 h ago".

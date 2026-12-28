@@ -180,7 +180,7 @@ pub fn permission_prompt<S: 'static>(
     let name = if block.is_some() { name.single_line().truncate() } else { name.wrap_anywhere() };
     let chip = row().min_w(0.0).shrink().px(6.0).py(2.0).radius(4.0).fill(c.muted).child(name);
     let line = match does {
-        Some((name, does)) => said(format!("{name} wants to {does}.")).color(c.foreground),
+        Some((name, does)) => said(format!("{name} wants to {}.", does.trim_end_matches('.'))).color(c.foreground),
         None => row()
             .w_full()
             .gap(4.0)

@@ -263,21 +263,22 @@ fn a_name_comes_from_what_the_routine_does() {
     assert_eq!(name_from(", then sort the inbox"), "then sort the inbox");
     assert_eq!(name_from("\n - Sort the inbox"), "Sort the inbox");
     assert_eq!(name_from("Mail"), "Mail");
-    assert_eq!(name_from("?!"), "?!");
+    assert_eq!(name_from("!!"), "!!");
     assert_eq!(name_from(" \n\t"), "");
 }
 
 #[test]
 fn the_name_of_a_long_routine_ends_where_its_words_do_or_says_that_it_goes_on() {
     for (message, name) in [
-        ("Sort the new mail, and tell me what needs an answer today.", "Sort the new mail"),
-        ("Total this month's sales and list the unpaid invoices.", "Total this month's sales"),
-        ("Total the sales from Monday to Friday and then list every unpaid invoice", "Total the sales from Monday to Friday"),
+        ("Total this month's sales and list the unpaid invoices.", "Total this month's sales and list the unpaid…"),
+        ("Every Monday, prepare a list of what we have to order for the shop", "Every Monday, prepare a list of what we have to…"),
+        ("Answer the new reviews, but do not post anything before I have read it", "Answer the new reviews, but do not post…"),
+        ("Balas semua ulasan baru, tapi jangan kirim apa pun sebelum saya setuju", "Balas semua ulasan baru, tapi jangan kirim apa…"),
         ("Read the reviews. Then write an answer to each one that has none.", "Read the reviews"),
         ("Is there new stock today? Tell me which of the shelves has room for it.", "Is there new stock today?"),
         ("Ask Mr. Budi Santoso how many of the 1,000 boxes came before 08:00", "Ask Mr. Budi Santoso how many of the 1,000…"),
         ("Rapikan semua email baru di kotak masuk toko setiap pagi sebelum buka", "Rapikan semua email baru di kotak masuk toko…"),
-        ("整理收件箱里的新邮件，告诉我哪些需要回复，然后把发票放进文件夹里，再告诉我一共有多少封需要今天处理的邮件", "整理收件箱里的新邮件，告诉我哪些需要回复，然后把发票放进文件夹里"),
+        ("整理收件箱里的新邮件，告诉我哪些需要回复，然后把发票放进文件夹里，再告诉我一共有多少封需要今天处理的邮件", "整理收件箱里的新邮件，告诉我哪些需要回复，然后把发票放进文件夹里，再告诉我一共有多少封需要今天…"),
     ] {
         assert_eq!(name_from(message), name);
     }

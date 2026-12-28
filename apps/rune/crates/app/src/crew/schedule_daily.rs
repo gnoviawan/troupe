@@ -16,16 +16,18 @@ pub(super) fn daily_row(s: &State, t: &'static Tokens, daily: &Daily, now: i64, 
     let m = s.crew.members.iter().find(|m| m.id == routine.member_id)?;
     let when = When::parse(&routine.when);
     let next = daily.next.or(daily.last.map(|run| run.scheduled_for));
-    // The next of many times would look out of order between the ones that come once a day.
-    let at = if daily.often { "All day".to_owned() } else { next.map_or_else(|| when.brief(), local_time::clock) };
+    // The next of many times would look out of order between the ones that come once a day. It is
+    // told of a few set times, "0 8,12,16 * * *", for which there are no words.
+    let cadence = when.cadence().filter(|_| daily.often);
+    let at = if cadence.is_some() { "All day".to_owned() } else { next.map_or_else(|| when.brief(), local_time::clock) };
     let (words, mark) = stands(s, t, daily, now);
     let mut by = who(m, routine, false, phone);
-    if daily.often && !phone && let Some(cadence) = when.cadence() {
+    if !phone && let Some(cadence) = &cadence {
         by = format!("{by}, {}", cadence.to_lowercase());
     }
     let fix = daily.last.filter(|run| run.status == RunStatus::Failed);
     let fix = fix.and_then(|run| fix_button(s, t, run, &routine.name, phone));
-    let days = if daily.often { at.clone() } else { format!("Every day, next at {at}") };
+    let days = if cadence.is_some() { at.clone() } else { format!("Every day, next at {at}") };
     let label = format!("{days}, {}, {}, {words}", routine.name, m.name);
     let id = routine.id.clone();
     let out = ended(line(s, t, m, &routine.name, at, by, false, phone), [word(t, words, mark, phone)], fix, phone)

@@ -389,6 +389,21 @@ fn the_week_says_how_each_row_stands() {
     assert_eq!(at.as_deref(), Some("All day"), "the next of its many times would stand out of order");
 }
 
+/// The form makes no such time, but the schedule can hold one.
+#[test]
+fn a_few_set_times_a_day_show_the_next_one() {
+    let (now, hour) = (crate::ids::now_ms() as i64, 3_600_000);
+    let mut few = routine("a");
+    few["when"]["expr"] = json!("0 8,12,16 * * *");
+    few["upcoming"] = json!([now + hour, now + 5 * hour, now + 9 * hour]);
+    let mut s = schedule(&[few]);
+    s.crew_ui.routines.fill(RunsOf::Week, &json!({"runs": []}));
+    let rt = runtime_with(s, DESKTOP);
+    let row = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("crew-schedule-daily-a"));
+    let label = row.and_then(|e| e.label).expect("a row with a name");
+    assert!(label.starts_with("Every day, next at ") && !says(&rt, "All day"), "{label}");
+}
+
 #[test]
 fn a_failed_daily_routine_says_so_and_can_be_put_right() {
     let mut s = State::default();

@@ -10,6 +10,9 @@ use ui::{Button, ButtonSize, ButtonVariant};
 use super::super::form_rows::pressed;
 use crate::State;
 
+/// How many letters of a name half of a phone's row has room for, between "Let" and "go".
+const SHORT_NAME: usize = 10;
+
 pub(in crate::crew) fn dialog(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let Some(id) = &s.crew_ui.let_go else {
         return;
@@ -69,7 +72,10 @@ pub(in crate::crew) fn dialog(s: &State, t: &'static Tokens, phone: bool, layer:
         }
     }
     let cancel = Button::new("Cancel").variant(ButtonVariant::Outline);
-    let confirm = Button::new(format!("Let {name} go")).variant(ButtonVariant::Destructive).disabled(locked);
+    // Half a phone has no room for a long name, which the title says too.
+    let go = format!("Let {name} go");
+    let short = phone && name.chars().count() > SHORT_NAME;
+    let confirm = Button::new(if short { "Let go".to_owned() } else { go.clone() }).variant(ButtonVariant::Destructive).disabled(locked);
     // A phone's questions have two buttons of one width, and their own red.
     let (cancel, confirm) = if phone {
         let half = |button: Button| button.size(ButtonSize::Touch).build(t).radius(10.0).grow(1.0);
@@ -82,6 +88,7 @@ pub(in crate::crew) fn dialog(s: &State, t: &'static Tokens, phone: bool, layer:
         .footer(
             confirm
                 .key("crew-let-go-confirm")
+                .label(go)
                 .on_press(|s: &mut State| s.let_go_crew_member()),
         )
         .open(true)
