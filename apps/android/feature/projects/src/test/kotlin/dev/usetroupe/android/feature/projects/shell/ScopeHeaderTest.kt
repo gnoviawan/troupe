@@ -4,10 +4,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -95,6 +104,17 @@ class ScopeHeaderTest {
             .assertHeightIsAtLeast(48.dp)
             .performClick()
         assertEquals(1, opened)
+    }
+
+    @Test
+    fun aDropIsReadOutWhereverTheReaderIs() {
+        var link by mutableStateOf(ScopeLink.Online)
+        composeRule.setContent { TroupeTheme { ScopeHeader(ScopeUi("All chats", "Studio", link), onOpen = {}) } }
+        val header = composeRule.onNode(hasClickAction())
+        header.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+        link = ScopeLink.Reconnecting
+        header.assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        header.assertContentDescriptionEquals("All chats. Studio, reconnecting. Change")
     }
 
     @Test

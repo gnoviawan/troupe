@@ -89,6 +89,8 @@ internal fun FilesPage(app: NavScope, route: FilesRoute) {
 internal fun FilesTab(app: NavScope, shell: ShellUiState, tabBar: @Composable () -> Unit) {
     LaunchedEffect(Unit) { app.vms.files.open() }
     val files by app.vms.files.state.collectAsStateWithLifecycle()
+    // A branch picked here is the header's too.
+    LaunchedEffect(files.changes.branch) { app.vms.shell.tick() }
     FilesScreen(state = files, scope = shell.scope(Tab.Files), onEvent = app.vms.files::onEvent, tabBar = tabBar)
 }
 

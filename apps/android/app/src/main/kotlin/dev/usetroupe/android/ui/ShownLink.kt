@@ -6,7 +6,6 @@ import dev.usetroupe.android.feature.hosts.ReconnectEscalation.Stage
 import dev.usetroupe.android.feature.projects.shell.HostLink
 import dev.usetroupe.android.feature.projects.shell.ScopeLink
 import dev.usetroupe.android.session.LinkState
-import dev.usetroupe.android.session.SessionPort
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -28,11 +27,11 @@ import kotlinx.coroutines.flow.transformLatest
 data class ShownLink(val link: LinkState?, val stage: Stage? = null, val since: Long? = null)
 
 /**
- * The one clock of a dropped link: the tabs' header, a chat's header and the offline page all follow
- * it, so they change together.
+ * The clock of a dropped link. Every collection counts from its own start, so the app collects it
+ * once, in [dev.usetroupe.android.session.SessionPort.shownLink].
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-internal fun SessionPort.shownLink(clock: () -> Long): Flow<ShownLink> = flow {
+internal fun followLink(links: Flow<Map<String, LinkState>>, activeHostId: Flow<String?>, clock: () -> Long): Flow<ShownLink> = flow {
     var reached: String? = null
     emitAll(
         combine(links, activeHostId) { links, id -> id to links[id] }

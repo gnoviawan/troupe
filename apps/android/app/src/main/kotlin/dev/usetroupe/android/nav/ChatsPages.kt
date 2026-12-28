@@ -213,7 +213,6 @@ private fun settleStarts(app: NavScope) {
 internal fun HomeTab(app: NavScope, shell: ShellUiState, tabBar: @Composable () -> Unit) {
     val target = shell.composerTarget
     LaunchedEffect(target.projectId) { app.vms.launcher.open(target.projectId) }
-    LaunchedEffect(Unit) { app.vms.shell.tick() }
     val lifecycle = LocalLifecycleOwner.current
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
