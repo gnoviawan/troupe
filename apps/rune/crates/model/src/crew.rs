@@ -107,11 +107,20 @@ pub struct CrewMemberView {
     pub rest: BTreeMap<String, Value>,
 }
 
+/// The member field of [`CrewMemberView::one_at_a_time`].
+pub const ONE_AT_A_TIME: &str = "oneAtATime";
+
 impl CrewMemberView {
     /// "Just do it": what no rule allows is allowed all the same, but for what always asks.
     #[must_use]
     pub fn just_does_it(&self) -> bool {
         self.rest.get("approvals").and_then(Value::as_str) == Some("allowAll")
+    }
+
+    /// Whether they do one thing at a time. None on a host that does not have the setting.
+    #[must_use]
+    pub fn one_at_a_time(&self) -> Option<bool> {
+        self.rest.get(ONE_AT_A_TIME).and_then(Value::as_bool)
     }
 }
 

@@ -99,12 +99,15 @@ pub enum Waiting {
     Other,
 }
 
-/// What a busy turn waits for when that is not its member.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+/// What a busy turn waits for. An older host says only when it is the computer.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WaitsFor {
-    /// As many agents are open as the computer takes.
+    /// As many teammates work as the computer takes at once.
     Host,
+    /// Its member, who works there. None when the host does not say where, or names a kind of place
+    /// this client does not know.
+    Place(#[serde(deserialize_with = "soft")] Option<CrewPlace>),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -193,6 +196,9 @@ pub struct Turn {
     /// None also for what a newer host may say.
     #[serde(default, deserialize_with = "soft")]
     pub waits_for: Option<WaitsFor>,
+    /// How many are at work, when it waits for a free place. None on an older host.
+    #[serde(default, deserialize_with = "soft")]
+    pub working: Option<u32>,
     #[serde(default)]
     pub reason: Option<String>,
     #[serde(default, deserialize_with = "soft")]

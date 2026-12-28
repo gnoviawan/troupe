@@ -16,7 +16,10 @@ use crate::crew::form_rows::pressed;
 use super::rows::{button, detail, leads, part, says, shell, title, words};
 
 pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> Vec<El> {
-    vec![apps_section(s, t, m, phone), teammates_section(s, t, m, phone)]
+    let mut sections = vec![apps_section(s, t, m, phone), teammates_section(s, t, m, phone)];
+    // A host that does not have the setting could not keep it.
+    sections.extend(m.one_at_a_time().map(|on| one_thing_section(s, t, m, on, phone)));
+    sections
 }
 
 fn locked(s: &State) -> bool {
@@ -143,6 +146,28 @@ fn teammates_section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: b
             card(t, "crew-about-teammates-card", rows),
             // The switches do not hold in a group.
             detail(t, "In a group, anyone can ask anyone.", phone).key("crew-about-teammates-groups"),
+        ],
+    )
+}
+
+/// For an app that takes one login: work elsewhere waits until the member is done.
+fn one_thing_section(s: &State, t: &'static Tokens, m: &CrewMemberView, on: bool, phone: bool) -> El {
+    let (locked, name, member) = (locked(s), &m.name, m.id.clone());
+    let label = format!("{name} finishes one job before the next");
+    let toggle = Switch::new(on).label(label.clone()).disabled(locked).build(t).key("crew-about-one-thing-switch");
+    let toggle = pressed(toggle, locked, move |s| s.set_member_field(&member, crew::ONE_AT_A_TIME, Value::from(!on)));
+    let row = shell("crew-about-one-thing-row", phone).child(words(t, &label, "", phone)).child(toggle);
+    let writes = format!("What you write in {name}'s own chat never waits.");
+    part(
+        t,
+        phone,
+        "crew-about-one-thing",
+        "One thing at a time",
+        "",
+        &format!("Switch this on when an app {name} uses allows only one login. Groups and teammates then wait until {name} is done elsewhere, also with you."),
+        vec![
+            card(t, "crew-about-one-thing-card", vec![row]),
+            detail(t, &writes, phone).key("crew-about-one-thing-writes"),
         ],
     )
 }

@@ -183,6 +183,42 @@ fn a_groups_line_follows_the_draft() {
     assert!(!says(&rt, "Nina picks who answers"));
 }
 
+/// What the line says when Raka is named while these of Raka's chats work.
+fn named_while_at_work(one_at_a_time: bool, chats: &[&str]) -> String {
+    let mut s = scene(crew::group_empty_scene);
+    let mut view = json!({"members": s.crew.members, "groups": s.crew.groups});
+    for member in view["members"].as_array_mut().expect("members") {
+        if member["id"] == "raka" {
+            member["oneAtATime"] = json!(one_at_a_time);
+            member["chats"] = json!([
+                {"chatId": "launch-raka", "place": {"kind": "group", "id": "launch"}, "ended": false},
+                {"chatId": "asked-raka", "place": {"kind": "teammates"}, "ended": false},
+            ]);
+        }
+    }
+    s.crew.apply_watch(view).expect("a crew view");
+    for chat in chats {
+        let session = json!({"id": chat, "agentId": "assistant", "status": "active", "title": null, "activeTurn": true, "openTurnId": "turn-1"});
+        let session = serde_json::from_value(session).expect("a session");
+        s.session.chat.acp.sessions.insert((*chat).into(), session);
+    }
+    s.crew_ui.rooms.group_mut(GROUP).draft.insert("@");
+    s.pick_group_mention(GROUP, "raka");
+    let rt = runtime_with(s, DESKTOP);
+    let line = rt.elements().into_iter().filter_map(|e| e.text).find(|text| text.starts_with("Goes to"));
+    line.expect("the line under the words")
+}
+
+#[test]
+fn a_message_waits_only_for_who_takes_no_more_work() {
+    let waits = "Goes to Raka. Raka is busy and gets to it after that.";
+    assert_eq!(named_while_at_work(false, &["crew-raka"]), "Goes to Raka", "the own chat holds nothing up");
+    assert_eq!(named_while_at_work(false, &["crew-raka", "launch-raka"]), "Goes to Raka");
+    assert_eq!(named_while_at_work(false, &["launch-raka", "asked-raka"]), waits);
+    assert_eq!(named_while_at_work(true, &[]), "Goes to Raka");
+    assert_eq!(named_while_at_work(true, &["crew-raka"]), waits);
+}
+
 #[test]
 fn a_file_for_a_group_is_answered_in_words_until_the_draft_changes() {
     let mut rt = drawn(crew::group_empty_scene, DESKTOP);

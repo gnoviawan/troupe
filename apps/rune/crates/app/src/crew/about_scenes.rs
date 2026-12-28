@@ -1,7 +1,7 @@
 //! Snapshot scenes of About a teammate: each tab with what it says when there is much to say, and
 //! when there is nothing.
 
-use model::crew::{CrewPage, MAX_ROLE_BYTES, MemberChat, MemoryNote, MemoryView};
+use model::crew::{CrewPage, MAX_ROLE_BYTES, MemberChat, MemoryNote, MemoryView, ONE_AT_A_TIME};
 use serde_json::{Value, json};
 
 use super::about_state::{AboutTab, MemoryStatus};
@@ -89,19 +89,27 @@ pub fn brain_none_scene(s: &mut State) {
     s.session.composer.agents.clear();
 }
 
-/// `--scene crew-about-abilities`: apps in every state, one with a long name, and the teammates.
+/// `--scene crew-about-abilities`: apps in every state, one with a long name, the teammates, and one
+/// thing at a time switched on.
 pub fn abilities_scene(s: &mut State) {
     mia(s, AboutTab::Abilities);
+    if let Some(mia) = s.crew.members.iter_mut().find(|m| m.id == "mia") {
+        mia.rest.insert(ONE_AT_A_TIME.into(), json!(true));
+    }
     let long = json!({"id": "long", "name": "Warehouse stock and wholesale price lists", "enabled": true,
         "description": "What is on the shelves of every shop, and what each customer pays for it", "transport": "http", "url": "https://stock.example.com/mcp"});
     s.session.chat.acp.mcp_servers.push(long.as_object().expect("scene app").clone());
 }
 
-/// `--scene crew-about-abilities-empty`: no apps on the computer, and nobody else works here.
+/// `--scene crew-about-abilities-empty`: no apps on the computer, nobody else works here, and one
+/// thing at a time is off.
 pub fn abilities_empty_scene(s: &mut State) {
     mia(s, AboutTab::Abilities);
     s.session.chat.acp.mcp_servers.clear();
     s.crew.members.retain(|m| m.id == "mia");
+    for mia in &mut s.crew.members {
+        mia.rest.insert(ONE_AT_A_TIME.into(), json!(false));
+    }
 }
 
 /// `--scene crew-about-job-full`: a job as long as it can be, which was just saved.

@@ -347,6 +347,13 @@ impl State {
         self.crew.groups.iter().find(|group| group.id == id)
     }
 
+    /// Why a turn has not started, with the group its member works in and whether they are paused.
+    pub(super) fn waiting_words(&self, turn: &Turn) -> String {
+        let group = |id: &str| self.group_named(id).map(|group| group.name.as_str());
+        let paused = self.crew.members.iter().any(|member| member.id == turn.member_id && member.paused);
+        words::waiting_words(turn, group, paused)
+    }
+
     /// Why a turn did not finish, with the settings that can be the reason.
     pub(super) fn failure_words(&self, turn: &Turn) -> String {
         words::failure_words(turn, self.asked_by(turn))
