@@ -9,7 +9,7 @@ use model::acp::Event;
 use model::acp::approvals::PendingPermission;
 use model::crew_request_words::room_words;
 use model::crew_requests::{
-    APPROVE_NOT_ALLOWED, Act, ApprovalRequest, FOLLOW_UP_NOT_DELIVERED, Support,
+    APPROVE_NOT_ALLOWED, Act, ApprovalRequest, FOLLOW_UP_NOT_DELIVERED, Heard, Support,
     not_delivered_copy, unknown_command,
 };
 use rune::TextEdit;
@@ -183,6 +183,8 @@ impl State {
         log::warn!("[crew.approvals] requests watch refused: {}", error.code);
         if error.code == "unsupported" || unknown_command(&error.code, &error.message) {
             self.crew_approvals_unsupported();
+        } else {
+            self.crew_ui.approvals.heard.refuse();
         }
     }
 
@@ -416,6 +418,7 @@ impl State {
     fn crew_approvals_unsupported(&mut self) {
         let a = &mut self.crew_ui.approvals;
         a.unsupported = true;
+        a.heard = Heard::Answer;
         a.requests.clear();
         a.edit = Support::No;
         a.rules = Support::No;

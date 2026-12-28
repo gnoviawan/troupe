@@ -8,10 +8,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use model::acp::types::SessionStatus;
 use model::chat_activity::{ChatActivity, LiveState, live_state};
+use model::crew_requests::{Heard, unknown_command};
 use model::chats::Chat;
 use model::projects::Project;
 use model::workspace::Tab;
 use serde_json::Value;
+use troupe_protocol::ws::WsError;
 
 use crate::State;
 
@@ -26,6 +28,8 @@ const OUTPUT_QUIET: f64 = 2.0;
 pub struct Live {
     /// The host's chat records.
     pub activity: ChatActivity,
+    /// Whether the host has sent those records.
+    pub heard: Heard,
     /// When each terminal last printed, on the frame clock.
     pub output_at: BTreeMap<String, f64>,
     /// Chats whose turn just ended, and when the frame clock first saw it (none until the next
@@ -52,8 +56,14 @@ impl State {
         let activity = &mut self.rail.live.activity;
         if let Some(state) = state {
             match activity.replace(state) {
-                Ok(n) => log::info!("[rail] chat activity state received for {n} chats"),
-                Err(e) => log::warn!("[rail] unreadable chat_activity state: {e}"),
+                Ok(n) => {
+                    self.rail.live.heard = Heard::Answer;
+                    log::info!("[rail] chat activity state received for {n} chats");
+                }
+                Err(e) => {
+                    self.rail.live.heard.refuse();
+                    log::warn!("[rail] unreadable chat_activity state: {e}");
+                }
             }
         }
         if let Some(delta) = delta {
@@ -66,6 +76,15 @@ impl State {
             {
                 self.rail.live.turn_ended.insert(id, None);
             }
+        }
+    }
+
+    /// The host refused the watch. The link asks again unless the host does not know it.
+    pub(crate) fn chat_activity_refused(&mut self, error: &WsError) {
+        if error.code == "unsupported" || unknown_command(&error.code, &error.message) {
+            self.rail.live.heard = Heard::Answer;
+        } else {
+            self.rail.live.heard.refuse();
         }
     }
 

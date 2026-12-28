@@ -235,7 +235,10 @@ mod today_offers;
 mod today_routines;
 mod today_rows;
 mod today_scenes;
-pub use today_scenes::{today_busy_scene, today_menu_scene, today_paused_scene, today_quiet_scene};
+pub use today_scenes::{
+    today_busy_scene, today_checking_scene, today_menu_scene, today_paused_scene, today_quiet_scene,
+    today_routines_failed_scene, today_routines_loading_scene,
+};
 mod transcript;
 mod transcript_hand_offs;
 mod work_scenes;
@@ -495,6 +498,8 @@ pub fn shell_scene(s: &mut State) {
     s.layout.record.rail_expanded = true;
     s.crew.members.clear();
     s.crew.groups.clear();
+    s.crew_ui.approvals.heard = model::crew_requests::Heard::Answer;
+    s.rail.live.heard = model::crew_requests::Heard::Answer;
     s.crew.open_page(CrewPage::Today);
 }
 

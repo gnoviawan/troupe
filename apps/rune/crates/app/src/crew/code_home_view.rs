@@ -290,7 +290,7 @@ fn members(s: &State, t: &'static Tokens, width: f32, phone: bool) -> El {
         .gap(20.0)
         .children(if phone { super::code_rail::opening(s, t, true) } else { Vec::new() })
         .children(asks)
-        .children(nothing.then(|| quiet(t, "Nothing needs you right now.", phone)))
+        .children(nothing.then(|| today::not_known(s, t, phone).unwrap_or_else(|| quiet(t, "Nothing needs you right now.", phone))))
         .child(table(s, t, !phone && room >= WIDE_ROWS, phone))
         .children(code_home_parts::groups(s, t, phone))
         .children(code_home_parts::latest(s, t, phone));

@@ -1,7 +1,13 @@
 //! Today as a person reads it: who, what first, where things stand and what a press does.
 
+use client::ws::Output;
+use model::crew_requests::{Approvals, Heard};
+use model::crew_routines::Status;
 use rune::Runtime;
+use serde_json::json;
+use troupe_protocol::ws::{WsError, WsWatchName};
 
+use crate::crew::routines::RunsOf;
 use crate::crew_initiative_tests::{rect, text_of};
 use crate::tests::{present, runtime_with, tap, tap_settled};
 use crate::{State, crew};
@@ -189,4 +195,139 @@ fn today_says_without_asking_and_never_on_its_own() {
             }
         }
     }
+}
+
+fn update(rt: &mut Runtime<State>, change: impl FnOnce(&mut State)) {
+    rt.update(|s, _| change(s));
+    rt.frame(0.1);
+}
+
+/// The first ledger, with nothing in it that waits.
+fn no_requests() -> Output {
+    Output::WatchState { watch: WsWatchName::Crew, scope: "requests".into(), state: json!({"requests": []}) }
+}
+
+fn refusal(watch: WsWatchName, scope: &str, code: &str) -> Output {
+    let error = WsError { code: code.into(), message: "no".into(), details: None };
+    Output::WatchRefused { watch, scope: scope.into(), error }
+}
+
+/// A quiet day whose requests have not been read.
+fn requests_unread(s: &mut State) {
+    crew::today_quiet_scene(s);
+    s.crew_ui.approvals = Approvals::default();
+}
+
+/// The same with the chats' activity.
+fn activity_unread(s: &mut State) {
+    crew::today_quiet_scene(s);
+    s.rail.live.heard = Heard::Nothing;
+}
+
+fn says_quiet_day(rt: &Runtime<State>) -> bool {
+    let date = text_of(rt, "crew-today-date").expect("the date");
+    let (nobody, or_try) = (date.contains("nobody needs you"), present(rt, "crew-today-try"));
+    assert_eq!(nobody, or_try, "both or neither: {date}");
+    nobody
+}
+
+#[test]
+fn nobody_needs_you_is_said_only_once_the_computer_has_answered() {
+    let no_activity = || Output::WatchState {
+        watch: WsWatchName::ChatActivity,
+        scope: String::new(),
+        state: json!({"sessions": {}}),
+    };
+    let unread: [(fn(&mut State), fn() -> Output); 2] = [(requests_unread, no_requests), (activity_unread, no_activity)];
+    for (scene, answer) in unread {
+        for size in [DESKTOP, PHONE] {
+            let mut rt = open(scene, size);
+            assert!(!says_quiet_day(&rt), "{size:?}");
+            assert!(says(&rt, "Checking what needs you…"));
+            update(&mut rt, |s| s.apply(answer()));
+            assert!(says_quiet_day(&rt), "{size:?}");
+            assert!(!present(&rt, "crew-today-not-known"));
+        }
+    }
+}
+
+#[test]
+fn a_computer_too_old_for_requests_has_none_that_wait() {
+    let mut rt = open(requests_unread, DESKTOP);
+    update(&mut rt, |s| s.apply(refusal(WsWatchName::Crew, "requests", "unsupported")));
+    assert!(says_quiet_day(&rt));
+    update(&mut rt, |s| s.crew_ui.approvals.relink());
+    assert!(says_quiet_day(&rt), "a new link does not ask the page to wait again");
+}
+
+#[test]
+fn a_refused_check_is_said_and_does_not_hold_the_page() {
+    let refused: [(fn(&mut State), WsWatchName, &str); 2] =
+        [(requests_unread, WsWatchName::Crew, "requests"), (activity_unread, WsWatchName::ChatActivity, "")];
+    for (scene, watch, scope) in refused {
+        let mut rt = open(scene, PHONE);
+        assert!(!present(&rt, "crew-today-coming-up"));
+        update(&mut rt, |s| s.apply(refusal(watch, scope, "rate_limited")));
+        assert!(says(&rt, "Could not check what needs you. Troupe keeps trying."));
+        assert!(!says_quiet_day(&rt) && present(&rt, "crew-today-coming-up"));
+    }
+}
+
+#[test]
+fn what_stands_under_the_requests_comes_with_them() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = open(crew::ideas_scene, size);
+        update(&mut rt, |s| s.crew_ui.approvals = Approvals::default());
+        assert!(!present(&rt, "crew-today-ideas"), "a request would push the ideas away");
+        update(&mut rt, |s| s.apply(no_requests()));
+        assert!(present(&rt, "crew-today-ideas"));
+    }
+}
+
+const NOTHING_PLANNED: &str = "Nothing scheduled yet.";
+const NOTHING_DONE: &str = "Nothing yet. What your crew finishes shows up here.";
+
+#[test]
+fn routines_on_their_way_are_not_said_to_be_none() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = open(crew::today_routines_loading_scene, size);
+        assert!(says(&rt, "Loading the routines…") && says(&rt, "Loading what your crew did…"));
+        assert!(!says(&rt, NOTHING_PLANNED) && !says(&rt, NOTHING_DONE));
+        update(&mut rt, |s| s.crew_routines_watched(&json!({"routines": []})));
+        assert!(says(&rt, NOTHING_PLANNED) && !says(&rt, NOTHING_DONE), "the runs are still on their way");
+        update(&mut rt, |s| s.crew_ui.routines.fill(RunsOf::Today, &json!({"runs": []})));
+        assert!(says(&rt, NOTHING_DONE) && !present(&rt, "crew-today-done-loading"));
+    }
+}
+
+#[test]
+fn routines_that_could_not_be_read_can_be_asked_for_again() {
+    for size in [DESKTOP, PHONE] {
+        for again in ["crew-today-routines-failed-retry", "crew-today-done-failed-retry"] {
+            let mut rt = open(crew::today_routines_failed_scene, size);
+            assert!(says(&rt, "Could not read the routines.") && says(&rt, "Could not read the runs."));
+            assert!(!says(&rt, NOTHING_PLANNED) && !says(&rt, NOTHING_DONE));
+            tap(&mut rt, again);
+            assert_eq!(rt.state.crew_ui.routines.list.status, Status::Loading, "{again} at {size:?}");
+        }
+    }
+}
+
+#[test]
+fn crews_page_in_code_knows_no_more_than_today() {
+    let mut rt = open(crew::code_home_scene, DESKTOP);
+    update(&mut rt, |s| {
+        s.crew_ui.approvals = Approvals::default();
+        s.crew_ui.routines.list.status = Status::Loading;
+    });
+    assert!(says(&rt, "Checking what needs you…") && !says(&rt, "Nothing needs you right now."));
+    assert!(says(&rt, "Loading the routines…") && !says(&rt, NOTHING_PLANNED));
+    update(&mut rt, |s| {
+        s.apply(no_requests());
+        s.crew_ui.routines.list.status = Status::Error("no".into());
+    });
+    assert!(says(&rt, "Nothing needs you right now."));
+    assert!(says(&rt, "Could not read the routines.") && !says(&rt, NOTHING_PLANNED));
+    tap(&mut rt, "crew-today-routines-failed-retry");
+    assert_eq!(rt.state.crew_ui.routines.list.status, Status::Loading);
 }

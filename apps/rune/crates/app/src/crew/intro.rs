@@ -126,7 +126,18 @@ impl State {
 
     /// A single hire was saved and its chat is opening: they speak first.
     pub(super) fn greet_new_hire(&mut self, member: &str) {
-        self.crew_ui.intro.pending = Some(Pending { member: member.to_owned(), first: First::Hello });
+        self.wait_to_send(member, First::Hello);
+    }
+
+    /// One first message waits at a time. Today's words that waited for another chat were not
+    /// sent, and the field they are still in says so.
+    fn wait_to_send(&mut self, member: &str, first: First) {
+        let intro = &mut self.crew_ui.intro;
+        let words = matches!(first, First::Ask(_));
+        let before = intro.pending.replace(Pending { member: member.to_owned(), first });
+        if !words && before.is_some_and(|before| matches!(before.first, First::Ask(_))) {
+            intro.ask_failed = true;
+        }
     }
 
     pub(crate) fn say_hello(&mut self, member: &str) {
@@ -186,7 +197,7 @@ impl State {
     }
 
     fn start_first(&mut self, member: &str, first: First) {
-        self.crew_ui.intro.pending = Some(Pending { member: member.to_owned(), first });
+        self.wait_to_send(member, first);
         let open = matches!(&self.crew.crew_page, CrewPage::Member { id } if id == member)
             && matches!(&self.crew.member_chat, MemberChat::Open { member_id, .. } if member_id == member);
         if !open {

@@ -350,6 +350,27 @@ pub(crate) fn humanize(name: &str) -> String {
         .unwrap_or_default()
 }
 
+/// What the host has answered so far to a watch that says who needs the user. In order of what
+/// may be said when two of them count together: the least one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Heard {
+    /// It refused, and the link asks again by itself.
+    Refused,
+    #[default]
+    Nothing,
+    /// It sent its state once, or it is too old to have any. A new link does not undo this.
+    Answer,
+}
+
+impl Heard {
+    /// A refusal does not take back what is on screen.
+    pub fn refuse(&mut self) {
+        if *self == Heard::Nothing {
+            *self = Heard::Refused;
+        }
+    }
+}
+
 /// The client's approvals: the ledger, which commands this host has, and per-card UI.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Approvals {
@@ -359,6 +380,8 @@ pub struct Approvals {
     pub loaded: bool,
     /// The host has no request ledger (an older host): Today shows no group.
     pub unsupported: bool,
+    /// Whether "nobody needs you" can be known at all.
+    pub heard: Heard,
     pub edit: Support,
     pub rules: Support,
     pub always_asks: Vec<AlwaysAsk>,
@@ -403,6 +426,7 @@ impl Approvals {
         self.requests = requests;
         self.loaded = true;
         self.unsupported = false;
+        self.heard = Heard::Answer;
         Ok(resolved)
     }
 

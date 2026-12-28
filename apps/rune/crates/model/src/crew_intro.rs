@@ -106,8 +106,9 @@ pub struct Counts {
 }
 
 impl Counts {
+    /// `things` is None while nobody has said yet who needs the user.
     #[must_use]
-    pub fn words(self, things: usize, first_day: bool) -> Vec<String> {
+    pub fn words(self, things: Option<usize>, first_day: bool) -> Vec<String> {
         let mut out: Vec<String> = first_day.then(|| "first day".to_owned()).into_iter().collect();
         if self.working > 0 {
             out.push(format!("{} working", self.working));
@@ -118,7 +119,7 @@ impl Counts {
         if self.ideas > 0 {
             out.push(if self.ideas == 1 { "1 idea".to_owned() } else { format!("{} ideas", self.ideas) });
         }
-        if out.is_empty() && things == 0 {
+        if out.is_empty() && things == Some(0) {
             out.push("nobody needs you".to_owned());
         }
         out

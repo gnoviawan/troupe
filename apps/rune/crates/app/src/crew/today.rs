@@ -4,6 +4,7 @@
 
 use model::crew::{self, CrewPage};
 use model::crew_intro;
+use model::crew_requests::Heard;
 use model::workspace::Tab;
 use rune::{El, col, row, text};
 use theme::Tokens;
@@ -76,6 +77,21 @@ pub(super) fn things_waiting(s: &State) -> usize {
     crew::needs_you(&s.rail.live.activity, |chat| ours(chat) && !asked(chat)) + s.crew_requests().count()
 }
 
+/// Whether [`things_waiting`] is the whole truth: both lists it counts were read.
+fn heard(s: &State) -> Heard {
+    s.crew_ui.approvals.heard.min(s.rail.live.heard)
+}
+
+/// Stands where what needs the user goes until that is known. None once it is.
+pub(super) fn not_known(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
+    let words = match heard(s) {
+        Heard::Answer => return None,
+        Heard::Nothing => "Checking what needs you…",
+        Heard::Refused => "Could not check what needs you. Troupe keeps trying.",
+    };
+    Some(super::today_routines::quiet(t, words, phone).key("crew-today-not-known").role("status"))
+}
+
 /// The chats that need the user and the ones at work. One whose request is on the page already
 /// is not listed twice.
 pub(super) fn board(s: &State) -> crew::TodayBoard<'_> {
@@ -120,6 +136,20 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
         .children(banner.map(|card| row().w_full().max_w(MAIN).child(card)))
         .child(headline(s, t, phone, layer))
         .children(s.crew.unavailable.as_ref().map(|reason| super::member_view::unavailable(t, reason, phone)));
+    // What needs the user pushes the rest down, so the rest comes with it and not before. After a
+    // refusal it does not wait: that can take long.
+    let heard = heard(s);
+    if heard == Heard::Nothing {
+        let needs = needs.or_else(|| not_known(s, t, phone));
+        if phone {
+            return page.own_banner().child(scroller(body.children(needs)));
+        }
+        let main = col().key("crew-today-main").gap(28.0).child(super::intro::today_ask(s, t, layer)).children(needs);
+        let side = split.then(|| super::today_routines::columns(s, t, phone));
+        return page.own_banner().child(scroller(body.child(in_columns(main, side))));
+    }
+    let quiet = needs.is_none();
+    let needs = needs.into_iter().chain(not_known(s, t, phone));
     let ideas = super::today_ideas::section(s, t, phone);
     let offers = super::today_offers::section(s, t, phone);
     // The offers read as the last of the ideas, as the design has them.
@@ -127,8 +157,9 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
     let ideas = any.then(|| col().key("crew-today-ideas").w_full().gap(8.0).children(ideas).children(offers));
     let working = super::today_rows::working(s, t, phone);
     let hello = super::intro::hello_list(s, t, phone);
-    let quiet = needs.is_none() && ideas.is_none() && working.is_none();
-    let try_these = super::intro::or_try(s, t, phone, quiet);
+    let quiet = quiet && ideas.is_none() && working.is_none();
+    // Whether a day is quiet, or the first, is known only then.
+    let try_these = (heard == Heard::Answer).then(|| super::intro::or_try(s, t, phone, quiet)).flatten();
     let side = super::today_routines::columns(s, t, phone);
     if phone {
         // A person on a phone writes to someone on that one's page, so there is no box here.
@@ -146,19 +177,30 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
         .children(hello)
         .children(try_these);
     let columns = if split {
-        let main = main.grow(1.0).flex_basis(0.0).min_w(0.0).max_w(MAIN);
-        row().w_full().gap(GAP).items_start().child(main).child(side.w(SIDE).shrink_by(0.0))
+        in_columns(main, Some(side))
     } else {
-        col().w_full().max_w(MAIN).gap(28.0).child(main.w_full()).child(side.w_full())
+        in_columns(main, None).child(side.w_full())
     };
     page.own_banner().child(scroller(body.child(columns)))
+}
+
+/// The page's own column, with `side` beside it or room for more under it.
+fn in_columns(main: El, side: Option<El>) -> El {
+    match side {
+        Some(side) => {
+            let main = main.grow(1.0).flex_basis(0.0).min_w(0.0).max_w(MAIN);
+            row().w_full().gap(GAP).items_start().child(main).child(side.w(SIDE).shrink_by(0.0))
+        }
+        None => col().w_full().max_w(MAIN).gap(28.0).child(main.w_full()),
+    }
 }
 
 /// Who needs the user, or a greeting, over the day and what it holds.
 fn headline(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
     let now = crate::ids::now_ms();
     let things = things_waiting(s);
-    let first = crew_intro::first_day(&s.crew, &s.rail.live.activity, now as u64);
+    let known = heard(s) == Heard::Answer;
+    let first = known && crew_intro::first_day(&s.crew, &s.rail.live.activity, now as u64);
     let hour = super::local_time::minute(now as i64).hour;
     let counts = crew_intro::Counts {
         working: board(s).working.len(),
@@ -166,8 +208,9 @@ fn headline(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> 
         ideas: super::today_ideas::waiting(s),
     };
     let mut day = vec![super::local_time::long_day(now as i64)];
-    if s.crew.loaded {
-        day.extend(counts.words(things, first));
+    // One line in one step: a count that came first would be pushed along by the next.
+    if s.crew.loaded && heard(s) != Heard::Nothing {
+        day.extend(counts.words(known.then_some(things), first));
     }
     let words = col()
         .key("words")

@@ -12,7 +12,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::handoffs::Of;
 use super::local_time;
-use super::routine_parts::{hand_offs_failed, held, runs_failed, time};
+use super::routine_parts::{hand_offs_failed, held, read_failed, runs_failed, time};
 use super::routines::RunsOf;
 use crate::State;
 
@@ -51,7 +51,7 @@ pub(super) fn section(t: &Tokens, key: &str, title: &str, count: usize, phone: b
     col().key(key.to_owned()).w_full().child(head)
 }
 
-fn quiet(t: &Tokens, words: &str, phone: bool) -> El {
+pub(super) fn quiet(t: &Tokens, words: &str, phone: bool) -> El {
     text(words.to_owned())
         .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
         .color(t.colors.muted_foreground)
@@ -127,8 +127,17 @@ fn coming_up(s: &State, t: &'static Tokens, phone: bool) -> El {
     out.children(more.map(|more| under(more, phone)))
 }
 
-/// The next runs, or one line on why there are none.
+/// The next runs, or one line on why there are none. Today and Crew's page in Code show these.
 pub(super) fn coming_up_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
+    match &s.crew_ui.routines.list.status {
+        Status::Loading => return vec![quiet(t, "Loading the routines…", phone).key("crew-today-routines-loading")],
+        Status::Error(_) => {
+            let words = "Could not read the routines.";
+            return vec![read_failed(t, "crew-today-routines-failed", words, phone, State::retry_routines)];
+        }
+        // A computer too old for routines has none.
+        Status::Ready | Status::Unsupported => {}
+    }
     let now = crate::ids::now_ms() as i64;
     let rows: Vec<El> = s
         .crew_ui
@@ -218,15 +227,28 @@ fn done_today(s: &State, t: &'static Tokens, phone: bool) -> El {
     let done = done_rows(s, crate::ids::now_ms());
     let count = done.iter().map(|done| done.times).sum();
     let mut out = section(t, "crew-today-done", "Done today", count, phone);
-    let runs_missing = s.crew_ui.routines.runs(&RunsOf::Today).is_some_and(|runs| runs.failed);
+    let routines = &s.crew_ui.routines;
+    let runs = routines.runs(&RunsOf::Today);
+    let read = runs.is_some_and(|runs| runs.loaded);
+    let refused = runs.is_some_and(|runs| runs.failed);
+    // The runs are asked for once the routines are read.
+    let never_asked = !read && matches!(routines.list.status, Status::Error(_));
+    let runs_missing = refused || never_asked;
     let handed_missing = s.crew_ui.hand_offs.failed(&Of::Everyone);
-    if runs_missing {
+    if never_asked {
+        let words = "Could not read the runs.";
+        out = out.child(read_failed(t, "crew-today-done-failed", words, phone, State::retry_routines));
+    } else if refused {
         out = out.child(runs_failed(t, "crew-today-done-failed", RunsOf::Today, phone));
     }
     if handed_missing {
         out = out.child(hand_offs_failed(t, "crew-today-done-hand-offs-failed", phone));
     }
     if done.is_empty() && !runs_missing && !handed_missing {
+        let runs_to_come = !read && routines.list.status != Status::Unsupported;
+        if runs_to_come || s.crew_ui.hand_offs.waiting(&Of::Everyone) {
+            return out.child(quiet(t, "Loading what your crew did…", phone).key("crew-today-done-loading"));
+        }
         return out.child(quiet(t, "Nothing yet. What your crew finishes shows up here.", phone));
     }
     for row in done.iter().take(DONE) {
