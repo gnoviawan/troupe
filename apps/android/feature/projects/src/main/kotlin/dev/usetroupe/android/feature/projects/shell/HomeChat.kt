@@ -163,9 +163,10 @@ internal fun AskWords(card: AskCardUi, modifier: Modifier, commandLines: Int, te
  *
  * @param primary the first one is the page's blue button
  * @param equal see [ButtonRow]
+ * @param place where the card stands. When it changes, a tap may still be for the card that stood here before
  */
 @Composable
-internal fun CardEnd(card: AskCardUi, onOpen: () -> Unit, onAnswer: (String, Boolean) -> Unit, modifier: Modifier, primary: Boolean = true, equal: Boolean = false) {
+internal fun CardEnd(card: AskCardUi, onOpen: () -> Unit, onAnswer: (String, Boolean) -> Unit, modifier: Modifier, primary: Boolean = true, equal: Boolean = false, place: Any? = null) {
     val motion = TroupeTheme.motion
     AnimatedContent(
         targetState = card.said,
@@ -174,7 +175,7 @@ internal fun CardEnd(card: AskCardUi, onOpen: () -> Unit, onAnswer: (String, Boo
         modifier = modifier,
         label = "card-end",
     ) { said ->
-        if (said != null) SaidLine(said, Modifier.padding(start = ButtonsOut)) else CardButtons(card, onOpen, onAnswer, primary, equal)
+        if (said != null) SaidLine(said, Modifier.padding(start = ButtonsOut)) else CardButtons(card, onOpen, onAnswer, primary, equal, place)
     }
 }
 
@@ -196,11 +197,11 @@ private fun SaidLine(said: Said, modifier: Modifier) {
 }
 
 @Composable
-private fun CardButtons(card: AskCardUi, onOpen: () -> Unit, onAnswer: (String, Boolean) -> Unit, primary: Boolean, equal: Boolean) {
+private fun CardButtons(card: AskCardUi, onOpen: () -> Unit, onAnswer: (String, Boolean) -> Unit, primary: Boolean, equal: Boolean, place: Any?) {
     val haptics = LocalHapticFeedback.current
     // The list moves under the thumb when the next chat becomes the card, so its buttons wait a moment.
-    var ready by remember(card.requestId) { mutableStateOf(false) }
-    LaunchedEffect(card.requestId) {
+    var ready by remember(card.requestId, place) { mutableStateOf(false) }
+    LaunchedEffect(card.requestId, place) {
         delay(TAP_GUARD_MS)
         ready = true
     }

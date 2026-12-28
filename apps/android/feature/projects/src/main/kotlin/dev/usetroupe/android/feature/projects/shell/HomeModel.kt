@@ -93,10 +93,12 @@ object HomeModel {
             val project = (filter as? ChatFilter.Project)?.let { known[it.id] }
             byPlace[filter]?.let { of ->
                 ProjectGroup(
+                    key = project?.let { "project ${it.id}" } ?: "$filter",
                     name = project?.name ?: if (filter == ChatFilter.Quick) ShellTitles.QUICK_CHATS else HomeChat.NO_PROJECT,
-                    filter = filter,
+                    filter = filter.takeUnless { project?.archived == true },
                     chats = of.map(row),
                     changes = project?.let { input.changes[it.id] },
+                    takesTasks = if (project != null) project.hasPath && !project.archived else filter == ChatFilter.Quick,
                 )
             }
         }

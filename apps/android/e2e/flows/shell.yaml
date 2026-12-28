@@ -200,7 +200,9 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "New task in beta-service"
     timeout: 10000
-- assertVisible: "New task in alpha-app"
+- assertVisible:
+    text: "New task in alpha-app"
+    rightOf: "alpha-app"
 - takeScreenshot: view-projects
 - runFlow:
     file: common/view.yaml

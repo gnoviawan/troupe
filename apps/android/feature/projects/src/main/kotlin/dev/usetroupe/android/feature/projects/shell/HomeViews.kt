@@ -60,10 +60,7 @@ internal fun ByProject(body: HomeBody.Projects, onEvent: (ShellEvent) -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 40.dp)) {
         item(key = "top") { Spacer(Modifier.height(1.dp)) }
         body.groups.forEach { group ->
-            val id = when (val filter = group.filter) {
-                is ChatFilter.Project -> "project ${filter.id}"
-                else -> group.name
-            }
+            val id = group.key
             val more = if (id in opened) 0 else group.chats.size - PROJECT_CHATS
             item(key = "head $id", contentType = "head") { ProjectHead(group, onEvent, travelItem()) }
             items(if (more > 0) group.chats.take(PROJECT_CHATS) else group.chats, key = { it.id }, contentType = { "chat" }) { chat ->
@@ -123,7 +120,7 @@ private fun ProjectHead(group: ProjectGroup, onEvent: (ShellEvent) -> Unit, modi
             if (under) changes()
         }
         if (!under) changes()
-        if (filter != null) {
+        if (group.takesTasks) {
             TroupeIconButton(
                 TroupeIcons.Plus,
                 if (filter == ChatFilter.Quick) "New quick chat" else "New task in ${group.name}",
@@ -167,6 +164,8 @@ private fun FocusCards(cards: List<HomeChatUi>, onEvent: (ShellEvent) -> Unit, o
                 FocusCard(
                     chat,
                     first = at == 0,
+                    // The last card can go too: then the one before it slides in, at its own number.
+                    place = at to cards.size,
                     onOpen = { onEvent(ShellEvent.SelectChat(chat.row.id)) },
                     onLongClick = { onEvent(ShellEvent.OpenChatActions(chat.row.id)) },
                     onAnswer = { requestId, allow -> onAnswer(chat.row.id, requestId, allow) },
@@ -181,6 +180,7 @@ private fun FocusCards(cards: List<HomeChatUi>, onEvent: (ShellEvent) -> Unit, o
 private fun FocusCard(
     chat: HomeChatUi,
     first: Boolean,
+    place: Any,
     onOpen: () -> Unit,
     onLongClick: () -> Unit,
     onAnswer: (String, Boolean) -> Unit,
@@ -199,7 +199,7 @@ private fun FocusCard(
             if (card != null) AskWords(card, words, commandLines = 3, textLines = 2) else Doing(row, words)
         }
         val end = Modifier.padding(start = TroupeLayout.RaisedInset - ButtonsOut, end = TroupeLayout.RaisedEnd, top = 12.dp)
-        if (card != null) CardEnd(card, onOpen, onAnswer, end, primary = first, equal = true) else OpenButton(onOpen, first && row.status != RowStatus.Working, end)
+        if (card != null) CardEnd(card, onOpen, onAnswer, end, primary = first, equal = true, place = place) else OpenButton(onOpen, first && row.status != RowStatus.Working, end)
     }
 }
 
