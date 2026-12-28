@@ -106,6 +106,64 @@ pub fn group_about_asks_scene(s: &mut State) {
     s.crew.asks = model::crew_asks::AsksView::read(Some(&asks));
 }
 
+/// `--scene crew-group-delete-working`: the question Delete asks while Mia works in the group.
+pub fn group_delete_working_scene(s: &mut State) {
+    super::group_chat_scene(s);
+    s.open_group_about("shop-team");
+    s.crew_ui.groups.delete = Some("shop-team".into());
+}
+
+/// `--scene crew-group-lead-removed`: Nina, who led, was removed a moment ago.
+pub fn group_lead_removed_scene(s: &mut State) {
+    group_about_scene(s);
+    s.remove_from_group("shop-team", "nina");
+    keep_notice(s);
+}
+
+/// `--scene crew-group-archived`: the conversation of an archived group in which Mia still works.
+pub fn group_archived_scene(s: &mut State) {
+    super::group_chat_scene(s);
+    for group in s.crew.groups.iter_mut().filter(|group| group.id == "shop-team") {
+        group.archived = true;
+    }
+}
+
+/// `--scene crew-group-archive-undo`: Today, right after Shop team was archived.
+pub fn group_archive_undo_scene(s: &mut State) {
+    group_about_scene(s);
+    s.archive_group("shop-team", true);
+    keep_notice(s);
+}
+
+/// `--scene crew-group-changed`: somebody else changed what everyone knows while the user typed.
+pub fn group_changed_scene(s: &mut State) {
+    group_about_scene(s);
+    *s.group_brief_edit("shop-team") = TextEdit::new("We roast on Tuesday and Friday. Gayo Wine is Rp 145.000 per 150 g.");
+    for group in s.crew.groups.iter_mut().filter(|group| group.id == "shop-team") {
+        "We roast on Monday. Gayo Wine is Rp 150.000 per 150 g.".clone_into(&mut group.brief);
+    }
+}
+
+/// `--scene crew-group-new-at-once`: the form set to "Without asking".
+pub fn group_new_at_once_scene(s: &mut State) {
+    group_new_scene(s);
+    s.crew_ui.groups.draft.as_mut().expect("the form opened").just_do_it = true;
+}
+
+/// `--scene crew-group-throw-away`: Escape in a filled form.
+pub fn group_throw_away_scene(s: &mut State) {
+    group_new_scene(s);
+    super::keep_draft::leave(s, &super::group_new::FORM);
+}
+
+/// The notice outlasts the time a picture takes.
+fn keep_notice(s: &mut State) {
+    let shown = s.toasts.visible().last().map(|toast| toast.id);
+    if let Some(id) = shown {
+        s.toasts.stick(id);
+    }
+}
+
 /// `--scene crew-group-about-phone`: the same page, for a narrow window.
 pub fn group_about_phone_scene(s: &mut State) {
     group_about_scene(s);

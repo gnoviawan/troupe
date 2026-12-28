@@ -107,18 +107,24 @@ crew-group
 crew-group-about
 crew-group-about-asks
 crew-group-approval
+crew-group-archive-undo
+crew-group-archived
+crew-group-changed
 crew-group-command
+crew-group-delete-working
 crew-group-detailed
 crew-group-draft
 crew-group-empty
 crew-group-empty-rail
 crew-group-failed
+crew-group-lead-removed
 crew-group-left
 crew-group-limit
 crew-group-long-words
 crew-group-mention
 crew-group-menu 390x844
 crew-group-new
+crew-group-new-at-once
 crew-group-new-early
 crew-group-new-many
 crew-group-nobody
@@ -129,6 +135,7 @@ crew-group-read-already
 crew-group-send-failed
 crew-group-stray
 crew-group-take-back
+crew-group-throw-away
 crew-group-unsupported
 crew-group-waiting
 crew-group-window-buttons 1440x900 390x844 1024x768

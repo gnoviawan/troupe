@@ -17,6 +17,7 @@ use crate::State;
 pub(super) const ANSWERS: &str = "Who answers";
 pub(super) const ANSWERS_NOTE: &str = "When you don't @mention anyone";
 pub(super) const ACTS: &str = "Before anyone acts";
+pub(super) const ACTS_NOTE: &str = "For this group only. A teammate set to Ask me first still asks.";
 const ONLY_MENTIONED: &str = "Only who I @mention";
 
 pub(super) const HOPS: &str = "Ask me after they pass work on";
@@ -104,6 +105,32 @@ pub(super) fn before_acting(
         });
     }
     if locked { choice.opacity(0.5) } else { choice }
+}
+
+/// What "Without asking" lets happen, as a teammate's Brain tab warns of it. It speaks of those who
+/// are set to it as well, because the others still ask.
+pub(super) fn at_once(t: &Tokens, key: &str, phone: bool) -> El {
+    let warn = t.colors.warning;
+    let words = format!(
+        "Teammates set to Without asking start at once, also on things that can't be undone. {}",
+        super::approval_settings::ALWAYS_ASKS
+    );
+    row()
+        .key(key.to_owned())
+        .w_full()
+        .px(14.0)
+        .py(12.0)
+        .gap(12.0)
+        .items_start()
+        .child(icon(&i::ALERT_TRIANGLE, 14.0).color(warn).mt(2.0).a11y_hidden())
+        .child(
+            text(words)
+                .font(if phone { sans(15.0, 400.0, 22.0) } else { sans(12.0, 400.0, 18.0) })
+                .color(warn)
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0),
+        )
 }
 
 /// What a line under "Before anyone acts" is about.

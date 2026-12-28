@@ -121,14 +121,17 @@ mod group_runs;
 pub(crate) use group_runs::folds as group_folds;
 mod group_scenes;
 pub use group_scenes::{
-    group_about_asks_scene, group_about_phone_scene, group_about_scene, group_empty_rail_scene, group_menu_scene,
-    group_new_early_scene, group_new_many_scene, group_new_phone_scene, group_new_scene, group_panel_closed_scene, group_paused_scene,
+    group_about_asks_scene, group_about_phone_scene, group_about_scene, group_archive_undo_scene, group_archived_scene,
+    group_changed_scene, group_delete_working_scene, group_empty_rail_scene, group_lead_removed_scene, group_menu_scene,
+    group_new_at_once_scene, group_new_early_scene, group_new_many_scene, group_new_phone_scene, group_new_scene,
+    group_panel_closed_scene, group_paused_scene, group_throw_away_scene,
 };
 mod group_settings;
 mod group_side;
 pub(crate) mod group_tab;
 mod group_transcript;
 mod group_turn;
+mod group_undo;
 pub(crate) mod groups;
 pub(crate) mod handoffs;
 mod hire;
@@ -156,6 +159,7 @@ pub use intro_scenes::{
     first_chat_scene, hire_apps_scene, hire_no_agent_scene, hire_no_apps_scene, today_ask_scene, today_first_day_scene,
     today_hello_scene, today_ideas_scene,
 };
+mod keep_draft;
 mod local_time;
 pub(crate) mod look_dialog;
 mod member_view;
