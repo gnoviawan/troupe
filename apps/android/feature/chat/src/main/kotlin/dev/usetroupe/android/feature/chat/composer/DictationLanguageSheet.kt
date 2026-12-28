@@ -1,10 +1,9 @@
 package dev.usetroupe.android.feature.chat.composer
 
 import android.view.WindowManager
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -20,10 +19,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import dev.usetroupe.android.core.design.RowNote
+import dev.usetroupe.android.core.design.SectionLabel
 import dev.usetroupe.android.core.design.TroupeDurations
 import dev.usetroupe.android.core.design.TroupeIcons
-import dev.usetroupe.android.core.design.TroupeTheme
-import dev.usetroupe.android.core.design.sheet.SheetGroup
+import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.SheetSearchField
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
@@ -91,6 +91,7 @@ internal fun DictationLanguageSheetContent(
         title = if (all) MORE_LANGUAGES else "Dictation language",
         path = if (all) listOf(MORE_LANGUAGES) else emptyList(),
         onBack = { all = false },
+        bodyPadding = PaddingValues(0.dp),
         bodySpacing = 0.dp,
     ) { route ->
         if (route == null) OwnLanguages(languages, pick, voice::download, onMore = { all = true }) else OtherLanguages(languages, query, { query = it }, pick)
@@ -99,57 +100,44 @@ internal fun DictationLanguageSheetContent(
 
 @Composable
 private fun OwnLanguages(languages: VoiceLanguages, onPick: (String) -> Unit, onDownload: (String) -> Unit, onMore: () -> Unit) {
-    SheetGroup {
-        languages.spoken.forEach { LanguageRow(it, selected = it == languages.current, onPick) }
-        if (languages.others.isNotEmpty()) {
-            SheetRow(MORE_LANGUAGES, value = languages.others.size.toString(), chevron = true, onClick = onMore, modifier = Modifier.testTag("voice-more-languages"))
-        }
+    languages.spoken.forEach { LanguageRow(it, selected = it == languages.current, onPick) }
+    if (languages.others.isNotEmpty()) {
+        SheetRow(MORE_LANGUAGES, value = languages.others.size.toString(), chevron = true, onClick = onMore, modifier = Modifier.testTag("voice-more-languages"))
     }
     if (languages.mixed.isNotEmpty()) {
         val names = (listOf(languages.current) + languages.mixed).map(::languageName)
-        Text(
-            "You can mix ${names.dropLast(1).joinToString(", ")} and ${names.last()} in one sentence.",
-            style = TroupeTheme.typography.sheetRowSubtitle,
-            color = TroupeTheme.colors.mutedForeground,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 10.dp),
-        )
+        RowNote("You can mix ${names.dropLast(1).joinToString(", ")} and ${names.last()} in one sentence.")
     }
     if (languages.downloadable.isNotEmpty()) {
-        SheetGroup(label = "Offline") {
-            languages.downloadable.forEach { tag ->
-                val state = languages.download?.takeIf { it.language == tag }?.state
-                SheetRow(
-                    title = "Download ${languageName(tag)}",
-                    subtitle = when (state) {
-                        is DownloadState.Running -> "Downloading, ${state.percent}%"
-                        DownloadState.Scheduled -> "Your phone downloads it in the background"
-                        DownloadState.Failed -> "Did not download. Tap to try again"
-                        DownloadState.Done, null -> "Dictate without a network"
-                    },
-                    icon = TroupeIcons.Download,
-                    enabled = state !is DownloadState.Running,
-                    onClick = { onDownload(tag) },
-                    modifier = Modifier.testTag("voice-download-$tag"),
-                )
-            }
+        SectionLabel("Offline")
+        languages.downloadable.forEach { tag ->
+            val state = languages.download?.takeIf { it.language == tag }?.state
+            SheetRow(
+                title = "Download ${languageName(tag)}",
+                subtitle = when (state) {
+                    is DownloadState.Running -> "Downloading, ${state.percent}%"
+                    DownloadState.Scheduled -> "Your phone downloads it in the background"
+                    DownloadState.Failed -> "Did not download. Tap to try again"
+                    DownloadState.Done, null -> "Dictate without a network"
+                },
+                icon = TroupeIcons.Download,
+                enabled = state !is DownloadState.Running,
+                onClick = { onDownload(tag) },
+                modifier = Modifier.testTag("voice-download-$tag"),
+            )
         }
     }
 }
 
 @Composable
 private fun OtherLanguages(languages: VoiceLanguages, query: String, onQuery: (String) -> Unit, onPick: (String) -> Unit) {
-    SheetSearchField(query, onQuery, placeholder = "Search languages", label = "Search languages", modifier = Modifier.padding(bottom = 8.dp))
+    SheetSearchField(query, onQuery, placeholder = "Search languages", label = "Search languages", modifier = Modifier.padding(horizontal = TroupeLayout.SheetInset).padding(bottom = 8.dp))
     val shown = languages.others.filter { tag -> listOfNotNull(languageName(tag), regionName(tag), tag).any { it.contains(query.trim(), ignoreCase = true) } }
     if (shown.isEmpty()) {
-        Text(
-            "No languages match.",
-            style = TroupeTheme.typography.row,
-            color = TroupeTheme.colors.mutedForeground,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 14.dp),
-        )
+        RowNote("No languages match.")
         return
     }
-    SheetGroup { shown.forEach { LanguageRow(it, selected = false, onPick) } }
+    shown.forEach { LanguageRow(it, selected = false, onPick) }
 }
 
 @Composable

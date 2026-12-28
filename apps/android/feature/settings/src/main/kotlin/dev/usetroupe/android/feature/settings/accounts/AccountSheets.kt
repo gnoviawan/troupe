@@ -2,6 +2,7 @@ package dev.usetroupe.android.feature.settings.accounts
 
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -11,6 +12,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.ButtonRow
+import dev.usetroupe.android.core.design.LocalTextEdge
 import dev.usetroupe.android.core.design.RowNote
 import dev.usetroupe.android.core.design.Segment
 import dev.usetroupe.android.core.design.SegmentOption
@@ -18,8 +20,8 @@ import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeIcons
-import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.sheet.ConfirmSheet
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
@@ -123,22 +125,22 @@ private fun NameForm(
 
 @Composable
 internal fun AccountQuestions(question: AccountQuestion?, computer: String, onOpenUrl: (String) -> Unit, onEvent: (AccountsEvent) -> Unit) {
-    // What was asked stays readable while its card fades.
+    // What was asked stays readable while its sheet leaves.
     val remove = lastOf(question as? AccountQuestion.Remove)
-    TroupePhoneModal(
+    ConfirmSheet(
         visible = question is AccountQuestion.Remove,
         onDismissRequest = { onEvent(AccountsEvent.CloseQuestion) },
-        title = AccountsCopy.REMOVE_TITLE.replace("{name}", remove?.account?.name.orEmpty()),
+        question = AccountsCopy.REMOVE_TITLE.replace("{name}", remove?.account?.name.orEmpty()),
         confirmLabel = AccountsCopy.REMOVE_CONFIRM,
         onConfirm = { onEvent(AccountsEvent.Confirm) },
         message = remove?.let { removeText(it, computer) },
         destructive = true,
     )
     val switch = lastOf(question as? AccountQuestion.SwitchAtLimit)
-    TroupePhoneModal(
+    ConfirmSheet(
         visible = question is AccountQuestion.SwitchAtLimit,
         onDismissRequest = { onEvent(AccountsEvent.CloseQuestion) },
-        title = AccountsCopy.SWITCH_TITLE.replace("{name}", switch?.provider?.label.orEmpty()),
+        question = AccountsCopy.SWITCH_TITLE.replace("{name}", switch?.provider?.label.orEmpty()),
         confirmLabel = AccountsCopy.SWITCH_CONFIRM,
         onConfirm = { onEvent(AccountsEvent.Confirm) },
         message = switch?.let { "${AccountsCopy.switchRisk(it.provider)}\n\n${AccountsCopy.SWITCH_SHARED_RISK}" },
@@ -150,6 +152,7 @@ internal fun AccountQuestions(question: AccountQuestion?, computer: String, onOp
                     size = TroupeButtonSize.PhoneSmall,
                     variant = TroupeButtonVariant.Ghost,
                     leadingIcon = TroupeIcons.ExternalLink,
+                    modifier = Modifier.padding(horizontal = LocalTextEdge.current - TroupeButtonSize.PhoneSmall.horizontalPadding),
                 )
             }
         },

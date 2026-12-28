@@ -561,7 +561,7 @@ class ViewModelsTest {
         vm.setChatOnScreen("c2")
         send(vm, ShellEvent.OpenChatMenu("c2"))
         send(vm, ShellEvent.RequestDeleteChat("c2"))
-        assertEquals("Delete this chat?", vm.state.value.confirm?.title)
+        assertEquals("Delete “Add dark mode to settings”?", vm.state.value.confirm?.title)
         send(vm, ShellEvent.ConfirmDeleteChat)
         runCurrent()
         assertEquals(listOf("c2"), ws.deletes)

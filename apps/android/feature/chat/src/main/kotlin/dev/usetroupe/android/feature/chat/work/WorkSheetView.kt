@@ -131,7 +131,7 @@ internal fun WorkSheetView(
 fun StopSubagentSheet(name: String, onDismiss: () -> Unit, visible: Boolean = true, onStop: () -> Unit) = ConfirmSheet(
     visible = visible,
     onDismissRequest = onDismiss,
-    question = "Stop $name?",
+    question = "Stop “$name”?",
     message = "Its work so far is kept.",
     confirmLabel = "Stop",
     destructive = true,

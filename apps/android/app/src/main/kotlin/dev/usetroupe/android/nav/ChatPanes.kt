@@ -212,7 +212,7 @@ internal fun SubagentPane(chat: ChatViewModel, route: ChatsRoute.Subagent, onBac
                 }
             }
         }
-        StopSubagentSheet(state?.title ?: "this subagent", onDismiss = { confirmStop = false }, visible = confirmStop) {
+        StopSubagentSheet(state?.title ?: "Subagent", onDismiss = { confirmStop = false }, visible = confirmStop) {
             confirmStop = false
             chat.onWork(WorkEvent.StopSubagent(route.toolCallId), route.toolCallId)
         }

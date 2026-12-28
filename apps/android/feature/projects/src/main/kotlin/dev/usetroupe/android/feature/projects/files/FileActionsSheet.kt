@@ -9,7 +9,7 @@ import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.RowDivider
 import dev.usetroupe.android.core.design.RowNote
 import dev.usetroupe.android.core.design.TroupeIcons
-import dev.usetroupe.android.core.design.TroupePhoneModal
+import dev.usetroupe.android.core.design.sheet.ConfirmSheet
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 
@@ -46,10 +46,10 @@ internal fun FileActionsSheet(row: FileRowUi, copied: Boolean, off: String?, onE
 /** The delete confirm: what goes, that it cannot come back, Delete in the destructive fill. */
 @Composable
 internal fun DeleteConfirm(row: FileRowUi, onEvent: (FilesEvent) -> Unit) {
-    TroupePhoneModal(
+    ConfirmSheet(
         visible = true,
         onDismissRequest = { onEvent(FilesEvent.AskDelete(null)) },
-        title = "Delete ${row.name}?",
+        question = "Delete ${row.name}?",
         confirmLabel = "Delete",
         onConfirm = { onEvent(FilesEvent.Delete(row)) },
         message = if (row.isDirectory) {
