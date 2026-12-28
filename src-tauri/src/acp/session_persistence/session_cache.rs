@@ -1,6 +1,6 @@
 //! Read-through caches of per-session values folded from the log
-//! (`last_commands`, `last_controls`), and the guard that stops a scan of a
-//! log that has since been rewritten from seeding one.
+//! (`last_commands`, `last_controls`, `last_progress`), and the guard that
+//! stops a scan of a log that has since been rewritten from seeding one.
 //!
 //! The writer updates an entry in place as it writes each append, so an
 //! entry follows the durable order of the log. The first payload read of a
@@ -29,6 +29,7 @@ use std::collections::hash_map::Entry;
 use std::sync::Weak;
 
 use super::*;
+use crate::acp::session_payload::SessionProgress;
 
 /// Lock-free scans a read tries before it scans under the session lock.
 const UNLOCKED_SCAN_ATTEMPTS: usize = 3;
@@ -203,17 +204,23 @@ pub(super) struct AppendedLogDerived {
     session_id: String,
     commands: Option<Option<CommandList>>,
     controls: ControlsFold,
+    progress: SessionProgress,
 }
 
 impl AppendedLogDerived {
-    /// `None` when the record changes neither cache.
+    /// `None` when the record changes no cache.
     pub(super) fn of(record: &PersistedEventRecord) -> Option<Self> {
         let commands = (record.type_ == "commands_update").then(|| CommandList::of_record(record));
         let controls = ControlsFold::of_records([record]);
-        (commands.is_some() || controls != ControlsFold::default()).then(|| Self {
+        let progress = SessionProgress::of_record(record);
+        (commands.is_some()
+            || controls != ControlsFold::default()
+            || progress != SessionProgress::default())
+        .then(|| Self {
             session_id: record.session_id.clone(),
             commands,
             controls,
+            progress,
         })
     }
 
@@ -236,6 +243,14 @@ impl AppendedLogDerived {
             inner
                 .last_commands
                 .update(&self.session_id, writer_entry, |entry| *entry = commands);
+        }
+        let progress = self.progress;
+        if progress != SessionProgress::default() {
+            inner
+                .last_progress
+                .update(&self.session_id, writer_entry, |entry| {
+                    entry.newest.merge(progress);
+                });
         }
     }
 }
@@ -367,6 +382,7 @@ impl SessionPersistence {
     pub(super) fn forget_log_derived(&self, session_id: &str) {
         self.inner.last_commands.forget(session_id);
         self.inner.last_controls.forget(session_id);
+        self.inner.last_progress.forget(session_id);
     }
 
     /// Bind the log-derived caches of `session_id` to its new catalog
@@ -374,6 +390,7 @@ impl SessionPersistence {
     pub(super) fn register_log_derived(&self, session_id: &str, entry: &CatalogEntry) {
         self.inner.last_commands.register(session_id, entry);
         self.inner.last_controls.register(session_id, entry);
+        self.inner.last_progress.register(session_id, entry);
     }
 
     /// Unbind the log-derived caches of `session_id` from its removed
@@ -381,6 +398,7 @@ impl SessionPersistence {
     pub(super) fn unregister_log_derived(&self, session_id: &str) {
         self.inner.last_commands.unregister(session_id);
         self.inner.last_controls.unregister(session_id);
+        self.inner.last_progress.unregister(session_id);
     }
 
     /// The session's catalog entry.

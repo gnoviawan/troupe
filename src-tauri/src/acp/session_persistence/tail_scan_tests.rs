@@ -224,6 +224,10 @@ impl<'a> LogBuilder<'a> {
             self.chunks(role, count);
             if self.rng.chance(10) {
                 self.push("usage_update", json!({"used": self.seq, "size": 1000}));
+                self.push(
+                    "plan_update",
+                    json!({"plan": {"entries": [{"content": format!("step {turn}")}]}}),
+                );
             }
             match self.rng.below(5) {
                 0 => self.subagent(),

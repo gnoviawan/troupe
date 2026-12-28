@@ -57,10 +57,12 @@ use troupe_protocol::ws::PromptOrigin;
 use crate::acp::subagents::SUBAGENT_META_KEY;
 
 mod controls;
+mod progress;
 mod subagent_messages;
 
 pub(crate) use controls::CONTROLS_RECORD_TYPES;
 pub use controls::{ControlsFold, SessionControls};
+pub use progress::{ContextUsage, SessionPlan, SessionProgress};
 pub use subagent_messages::MaterializedSubagentMessage;
 use subagent_messages::SubagentMessages;
 
@@ -277,6 +279,10 @@ pub struct MaterializedSessionPayload {
     /// are absent when no record carried any.
     #[serde(flatten)]
     pub controls: Option<SessionControls>,
+    /// The session's newest context usage (`usage`) and plan (`plan`),
+    /// however old. Each key is absent when no record carried it.
+    #[serde(flatten)]
+    pub progress: SessionProgress,
     /// A cursor page reached the first stored message (`Some(true)`), or a
     /// page that still has older stored messages (`Some(false)`). Absent on a
     /// full payload and on a tail. A page always serializes this flag,
@@ -371,6 +377,7 @@ pub fn materialize_session_payload(
         tool_calls,
         commands: last_command_list(records),
         controls: ControlsFold::of_records(records).controls(),
+        progress: SessionProgress::of_records(records),
         exhausted: None,
     }
 }
