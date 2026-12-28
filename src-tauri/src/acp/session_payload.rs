@@ -62,7 +62,7 @@ mod subagent_messages;
 
 pub(crate) use controls::CONTROLS_RECORD_TYPES;
 pub use controls::{ControlsFold, SessionControls};
-pub use progress::{ContextUsage, SessionPlan, SessionProgress};
+pub use progress::SessionProgress;
 pub use subagent_messages::MaterializedSubagentMessage;
 use subagent_messages::SubagentMessages;
 
