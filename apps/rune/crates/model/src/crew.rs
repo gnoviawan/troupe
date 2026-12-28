@@ -14,6 +14,7 @@ use crate::chat_activity::{ChatActivity, chat_needs_you};
 use crate::crew_asks::AsksView;
 use crate::crew_face::Face;
 use crate::crew_groups::CrewGroupView;
+use crate::crew_places::Seats;
 use crate::workspace::GroupPlace;
 
 /// Device-store key for this client's Crew place (`device/<id>/crew/workspace`).
@@ -103,18 +104,6 @@ impl CrewMemberView {
     pub fn just_does_it(&self) -> bool {
         self.rest.get("approvals").and_then(Value::as_str) == Some("allowAll")
     }
-
-    /// Where `chat` is theirs: `Some(None)` for their own chat, else the group it belongs to. A
-    /// host that keeps no chat per group lists no `chats`.
-    fn place_of(&self, chat: &str) -> Option<Option<&str>> {
-        if self.chat_id.as_deref() == Some(chat) {
-            return Some(None);
-        }
-        let mut chats = self.rest.get("chats").and_then(Value::as_array)?.iter();
-        let place = chats.find(|row| row.get("chatId").and_then(Value::as_str) == Some(chat))?.get("place")?;
-        let group = place.get("kind").and_then(Value::as_str) == Some("group");
-        Some(place.get("id").and_then(Value::as_str).filter(|_| group))
-    }
 }
 
 /// A chat of the crew: whose it is, and the group it is for when it is not their own.
@@ -163,6 +152,8 @@ pub struct State {
     pub read_only_reason: Option<String>,
     /// How much each member asks, by the host's word. None from a host that does not say.
     pub asks: Option<AsksView>,
+    /// What each chat of the crew is for ([`crate::crew_places`]).
+    pub(crate) seats: Seats,
     pub loaded: bool,
     /// Why the host gave no Crew view (no Crew support, or a refused watch).
     pub unavailable: Option<String>,
@@ -192,6 +183,7 @@ impl Default for State {
             read_only: false,
             read_only_reason: None,
             asks: None,
+            seats: Seats::default(),
             loaded: false,
             unavailable: None,
             detailed: false,
@@ -311,9 +303,8 @@ impl State {
     /// Whose chat `chat` is, or None for a chat of the computer that no teammate owns.
     #[must_use]
     pub fn crew_chat(&self, chat: &str) -> Option<CrewChat<'_>> {
-        self.members
-            .iter()
-            .find_map(|member| member.place_of(chat).map(|group| CrewChat { member, group }))
+        let seat = self.seat(chat)?;
+        Some(CrewChat { member: seat.member?, group: seat.place.group() })
     }
 
     /// The chat the Crew shell is drawing, if the current page is a chat.
@@ -351,8 +342,11 @@ impl State {
             read_only_reason: Option<String>,
             #[serde(default)]
             asks: Option<Value>,
+            #[serde(default)]
+            retained_chats: Option<Value>,
         }
         let v: View = serde_json::from_value(value)?;
+        self.seats = Seats::read(&v.members, v.retained_chats.as_ref());
         self.members = v.members;
         self.groups = v.groups;
         self.roles = v.roles;
