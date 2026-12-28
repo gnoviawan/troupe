@@ -185,4 +185,9 @@ object FilesSamples {
         tree = TreeUiState(phase = LoadPhase.NoProject),
         changes = ChangesUiState(phase = LoadPhase.NoProject),
     )
+
+    fun noFolder(): FilesUiState = FilesUiState(
+        tree = TreeUiState(phase = LoadPhase.NoFolder),
+        changes = ChangesUiState(phase = LoadPhase.NoFolder),
+    )
 }

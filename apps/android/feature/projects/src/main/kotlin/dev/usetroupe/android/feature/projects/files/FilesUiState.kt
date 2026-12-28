@@ -45,8 +45,10 @@ sealed interface LoadPhase {
 
     data object Ready : LoadPhase
 
-    /** No project is picked, or the picked one has no folder on the computer. */
     data object NoProject : LoadPhase
+
+    /** The picked project has no folder on the computer. */
+    data object NoFolder : LoadPhase
 
     data class Failed(val message: String) : LoadPhase
 }

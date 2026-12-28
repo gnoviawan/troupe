@@ -105,11 +105,6 @@ class GithubViewModel(
     private fun blocked(m: GithubModel, rights: Rights): String? =
         away(rights) ?: GithubMapping.READ_ONLY.takeIf { !rights.write || m.refusedWrites }
 
-    /** A project is chosen, and the computer keeps no folder for it. */
-    private val folderless: Flow<Boolean> = sessions.workspace.flatMapLatest { workspace ->
-        workspace?.projects?.map { all -> all.projects.any { it.id == all.activeProjectId && it.path == null } } ?: flowOf(false)
-    }.distinctUntilChanged()
-
     private val checkouts: Flow<Checkout?> = sessions.workspace.flatMapLatest { workspace ->
         workspace?.projects?.map { projects ->
             val project = projects.projects.firstOrNull { it.id == projects.activeProjectId }
@@ -117,7 +112,7 @@ class GithubViewModel(
         } ?: flowOf(null)
     }.distinctUntilChanged()
 
-    val state: StateFlow<GithubHomeUiState> = combine(model, rights, folderless, ::homeUi)
+    val state: StateFlow<GithubHomeUiState> = combine(model, rights, sessions.folderless, ::homeUi)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GithubHomeUiState())
 
     init {
