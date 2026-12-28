@@ -159,6 +159,7 @@ mod today;
 mod today_ideas;
 mod today_offers;
 mod today_routines;
+mod today_rows;
 mod transcript;
 mod transcript_hand_offs;
 pub(crate) use transcript::{hired_words, view as member_transcript};

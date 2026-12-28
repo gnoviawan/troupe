@@ -9,6 +9,12 @@ use ui::type_::sans;
 use ui::{Button, ButtonVariant};
 
 pub fn banner(s: &State, t: &Tokens, phone: bool) -> El {
+    let Some(card) = banner_card(s, t, phone) else { return col() };
+    row().w_full().px(if phone { 12.0 } else { 24.0 }).pt(16.0).child(card)
+}
+
+/// The banner without the room around it, for a page that draws it in its own column.
+pub(super) fn banner_card(s: &State, t: &Tokens, phone: bool) -> Option<El> {
     let now = crate::ids::now_ms() as u64;
     if s.crew.read_only {
         let message = s
@@ -16,16 +22,16 @@ pub fn banner(s: &State, t: &Tokens, phone: bool) -> El {
             .read_only_reason
             .as_deref()
             .unwrap_or("This crew record is read-only.");
-        return text(message.to_owned())
-            .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
-            .color(t.colors.warning)
-            .wrap()
-            .px(16.0)
-            .py(8.0)
-            .key("crew-record-banner");
+        return Some(
+            text(message.to_owned())
+                .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
+                .color(t.colors.warning)
+                .wrap()
+                .key("crew-record-banner"),
+        );
     }
     if !s.crew.paused_at(now) {
-        return col();
+        return None;
     }
     let title = s
         .crew
@@ -35,50 +41,46 @@ pub fn banner(s: &State, t: &Tokens, phone: bool) -> El {
             || "Your crew is paused".to_owned(),
             |until| format!("Your crew is paused until {until}"),
         );
-    row()
-        .w_full()
-        .px(if phone { 12.0 } else { 24.0 })
-        .pt(16.0)
-        .child(
-            row()
-                .key("crew-record-banner")
-                .role("status")
-                .w_full()
-                .max_w(680.0)
-                .px(16.0)
-                .py(12.0)
-                .gap(12.0)
-                .items_center()
-                .radius(12.0)
-                .fill(t.colors.card)
-                .border(1.0, t.colors.border)
-                .child(icon(&i::PAUSE, 16.0).color(t.colors.muted_foreground))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .child(
-                            text(title)
-                                .font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0))
-                                .color(t.colors.foreground)
-                                .wrap(),
-                        )
-                        .child(
-                            text("You can still chat with anyone.")
-                                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0))
-                                .color(t.colors.muted_foreground)
-                                .wrap(),
-                        ),
-                )
-                .child(
-                    Button::new("Resume now")
-                        .disabled(s.crew_ui.mutation_pending)
-                        .build(t)
-                        .min_h(if phone { 44.0 } else { 36.0 })
-                        .key("crew-resume-now")
-                        .on_press(|s: &mut State| s.set_crew_paused(false)),
-                ),
-        )
+    Some(
+        row()
+            .key("crew-record-banner")
+            .role("status")
+            .w_full()
+            .max_w(680.0)
+            .px(16.0)
+            .py(12.0)
+            .gap(12.0)
+            .items_center()
+            .radius(12.0)
+            .fill(t.colors.card)
+            .border(1.0, t.colors.border)
+            .child(icon(&i::PAUSE, 16.0).color(t.colors.muted_foreground))
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .child(
+                        text(title)
+                            .font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0))
+                            .color(t.colors.foreground)
+                            .wrap(),
+                    )
+                    .child(
+                        text("You can still chat with anyone.")
+                            .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0))
+                            .color(t.colors.muted_foreground)
+                            .wrap(),
+                    ),
+            )
+            .child(
+                Button::new("Resume now")
+                    .disabled(s.crew_ui.mutation_pending)
+                    .build(t)
+                    .min_h(if phone { 44.0 } else { 36.0 })
+                    .key("crew-resume-now")
+                    .on_press(|s: &mut State| s.set_crew_paused(false)),
+            ),
+    )
 }
 
 /// "08:00", or "Monday 08:00" when the deadline is not today. None for a time the

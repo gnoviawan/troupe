@@ -291,16 +291,13 @@ fn members(s: &State, t: &'static Tokens, width: f32, phone: bool) -> El {
         .items_center()
         .child(heading(t, words.join(" · "), phone).grow(1.0).flex_basis(0.0).min_w(180.0))
         .child(workspace_button(s, t, phone));
-    let body = if phone { 15.0 } else { 14.0 };
     let asks = approval_card::today_group(s, t, phone);
-    let needs = today::board(s).needs_you;
-    let nothing = asks.is_none() && needs.is_empty();
+    let nothing = asks.is_none();
     let left = col()
         .min_w(0.0)
         .gap(20.0)
         .children(if phone { super::code_rail::opening(s, t, true) } else { Vec::new() })
         .children(asks)
-        .children((!needs.is_empty()).then(|| today::section(s, t, "Needs you", &needs, phone, body)))
         .children(nothing.then(|| quiet(t, "Nothing needs you right now.", phone)))
         .child(table(s, t, !phone && width >= WIDE_ROWS, phone))
         .children(groups(s, t, phone));
