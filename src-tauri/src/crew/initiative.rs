@@ -223,8 +223,8 @@ pub struct IdeaHost {
 }
 
 /// Whether an earlier start of `idea`, whose end nobody knows, got its turn
-/// into one of the member's chats. A turn that was cut short is in the log without its end, and
-/// the chat would take it again.
+/// into one of the member's chats. A turn that was cut short is in the log
+/// without its end, and the chat would take it again.
 async fn earlier_start(host: &IdeaHost, idea: &Idea) -> StartOutcome {
     if idea.body.maybe_sent.is_none() {
         return StartOutcome::NotSent;

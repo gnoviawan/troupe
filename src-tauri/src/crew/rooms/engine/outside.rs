@@ -175,7 +175,3 @@ pub(crate) fn own_work_in(
         }
     }
 }
-
-#[cfg(test)]
-#[path = "outside_tests.rs"]
-mod tests;

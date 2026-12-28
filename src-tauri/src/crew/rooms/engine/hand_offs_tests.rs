@@ -79,6 +79,7 @@ impl Host {
     fn is_running(&self, turn: &Turn) -> bool {
         let chat = match &turn.group_id {
             Some(group) => chat_in(group, &turn.member_id),
+            None if turn.cause == Cause::Handoff => teammates_chat_of(&turn.member_id),
             None => chat_of(&turn.member_id),
         };
         self.engine.sink.running_turn(&chat) == Some(chat_turn_id(&turn.id))

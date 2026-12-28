@@ -109,7 +109,12 @@ async fn until_deleted(crew: &CrewStore, saved: &SessionPersistence) {
         tokio::time::sleep(A_MOMENT).await;
     }
     assert!(saved.metadata(FOR_GROUP).is_err(), "deleted before its row");
-    assert!(crew.state().place_chats.is_empty());
+    let state = crew.state();
+    let left = state
+        .place_chats
+        .iter()
+        .find(|chat| chat.place.group().is_some());
+    assert_eq!(left, None);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

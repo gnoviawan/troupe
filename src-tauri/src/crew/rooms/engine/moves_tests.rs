@@ -13,6 +13,8 @@ mod group_work_tests;
 mod late_tests;
 #[path = "moved_work_tests.rs"]
 mod moved_work_tests;
+#[path = "outside_tests.rs"]
+mod outside_tests;
 
 impl Host {
     /// The host goes on with what the member did last, in the turn `id`.
