@@ -5,12 +5,15 @@ use client::ws::{Command, Output};
 use model::chat_route::Write;
 use model::crew::{CrewPage, WorkspaceMode};
 use model::notify::Target;
-use model::workspace::Event;
-use rune::Runtime;
+use model::workspace::{CrewTab, Event};
+use rune::{Runtime, TextEdit};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsRequestType, WsWatchName};
 
 use crate::chat_route::Arrival;
+use crate::crew::about_state::AboutTab;
+use crate::crew::code_tabs::Shown;
+use crate::crew_routines_tests::{frame, routine};
 use crate::tests::{present, read_reply, runtime_with, showing_alpha, tap};
 use crate::{State, crew};
 
@@ -20,6 +23,10 @@ const PHONE: (f32, f32) = (390.0, 844.0);
 const GROUP: &str = "#/g/shop-team";
 const SETTINGS: &str = "#/g/shop-team/about";
 const CHAT: &str = "#/c/chat-1";
+const HOME: &str = "#/t";
+const ACTIVITY: &str = "#/t/activity";
+const HIRE: &str = "#/t/hire";
+const ABOUT: &str = "#/t/m/raka";
 
 /// One handler, then the app's real poll, as a frame runs them.
 fn set(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
@@ -268,4 +275,129 @@ fn a_link_to_a_teammates_chat_opens_the_teammate() {
         _ => None,
     });
     assert_eq!(asked, Some(&json!({"memberId": "raka"})));
+}
+
+/// The page of Crew that Code has in front.
+fn page(rt: &Runtime<State>) -> Option<CrewTab> {
+    match rt.state.code_crew_in_front()? {
+        Shown::Page(page) => Some(page.clone()),
+        Shown::Group(_) => None,
+    }
+}
+
+fn raka() -> CrewTab {
+    CrewTab::About { member: "raka".into() }
+}
+
+#[test]
+fn every_page_of_crew_in_code_is_a_step_for_back_and_there_after_a_reload() {
+    for size in [DESKTOP, PHONE] {
+        for (tab, address) in [(CrewTab::Activity, ACTIVITY), (CrewTab::Hire, HIRE), (raka(), ABOUT)] {
+            let mut rt = code(size);
+            set(&mut rt, State::open_crew_home);
+            assert_eq!(last(&rt), Some(&Write::Push(HOME.into())), "{size:?}");
+            set(&mut rt, |s| s.show_code_page(&tab));
+            assert_eq!((page(&rt).as_ref(), last(&rt)), (Some(&tab), Some(&Write::Push(address.into()))), "{size:?}");
+
+            let again = reload(&rt);
+            assert!(!again.state.in_crew());
+            assert_eq!((page(&again), hash(&again).as_str()), (Some(tab.clone()), address), "after a reload");
+
+            moved(&mut rt, HOME);
+            assert_eq!((page(&rt), hash(&rt).as_str()), (Some(CrewTab::Home), HOME), "{address} at {size:?}");
+            moved(&mut rt, CHAT);
+            assert_eq!((page(&rt), chat(&rt).as_deref()), (None, Some("chat-1")), "{address} at {size:?}");
+        }
+    }
+}
+
+#[test]
+fn the_arrow_after_back_leads_where_it_led_before() {
+    let mut rt = code(PHONE);
+    set(&mut rt, State::open_crew_home);
+    set(&mut rt, |s| s.open_about_here("raka"));
+    set(&mut rt, |s| s.select_about_tab(AboutTab::Abilities));
+    moved(&mut rt, HOME);
+    moved(&mut rt, ABOUT);
+    assert_eq!(rt.state.crew_ui.about_tab, AboutTab::Abilities, "Forward finds the tab that was picked");
+    moved(&mut rt, HOME);
+    press(&mut rt, "code-crew-close");
+    assert_eq!(chat(&rt).as_deref(), Some("chat-1"), "not to About, which was opened from here");
+    assert_eq!(last(&rt), Some(&Write::Back(CHAT.into())));
+}
+
+#[test]
+fn a_link_to_a_teammate_who_left_changes_nothing() {
+    let rt = code(DESKTOP);
+    let gone = opened_on(&rt, "#/t/m/nobody", "navigate", |_| {});
+    assert_eq!((chat(&gone).as_deref(), last(&gone)), (Some("chat-1"), Some(&Write::Replace(CHAT.into()))));
+}
+
+#[test]
+fn a_hire_that_is_over_leaves_no_entry_to_an_empty_form() {
+    let mut rt = code(PHONE);
+    set(&mut rt, |s| s.show_code_page(&CrewTab::Hire));
+    assert_eq!(hash(&rt), HIRE);
+    set(&mut rt, |s| {
+        // As a hire that landed does, before the first chat shows.
+        crate::crew::editor::close_editor(s);
+        s.chat_route_navigate("chat-2", None);
+    });
+    let pushed = rt.state.session.chat_route.writes.contains(&Write::Push("#/c/chat-2".into()));
+    assert!(!pushed, "Back would open the form again, empty");
+}
+
+#[test]
+fn back_on_a_phone_closes_what_is_open_over_a_page_in_code_before_the_page() {
+    type Case = (&'static str, fn(&mut State), fn(&State) -> bool);
+    let cases: [Case; 6] = [
+        (
+            "a routine",
+            |s| {
+                frame(s, &[routine("a")]);
+                s.open_routine("a");
+            },
+            |s| s.crew_ui.routines.panel.is_some(),
+        ),
+        ("New group", State::new_group, |s| s.crew_ui.groups.draft.is_some()),
+        ("the archived groups", |s| s.crew_ui.groups.archived_open = true, |s| s.crew_ui.groups.archived_open),
+        ("the name sheet", |s| s.edit_crew_member(Some("raka")), |s| s.crew_ui.editor.is_some()),
+        ("Let go", |s| s.crew_ui.let_go = Some("raka".into()), |s| s.crew_ui.let_go.is_some()),
+        ("Pause everyone", |s| s.crew_ui.pause_all = true, |s| s.crew_ui.pause_all),
+    ];
+    for (name, open, is_open) in cases {
+        let mut rt = code(PHONE);
+        set(&mut rt, State::open_crew_home);
+        set(&mut rt, |s| s.open_about_here("raka"));
+        set(&mut rt, open);
+        assert!(is_open(&rt.state), "{name} opens");
+        moved(&mut rt, HOME);
+        assert!(!is_open(&rt.state), "Back closes {name}");
+        assert_eq!((page(&rt), hash(&rt).as_str()), (Some(raka()), ABOUT), "{name}: the page stays");
+        moved(&mut rt, HOME);
+        assert_eq!(page(&rt), Some(CrewTab::Home), "{name}: the next Back leaves the page");
+    }
+}
+
+#[test]
+fn back_over_throw_this_away_keeps_the_form_in_code() {
+    let mut rt = code(PHONE);
+    set(&mut rt, State::open_crew_home);
+    set(&mut rt, State::new_group);
+    set(&mut rt, |s| s.crew_ui.groups.draft.as_mut().expect("the form").name = TextEdit::new("Front shop"));
+    let open = |rt: &Runtime<State>| (rt.state.crew_ui.groups.draft.is_some(), rt.state.crew_ui.throw_away.is_some());
+    moved(&mut rt, CHAT);
+    assert_eq!(open(&rt), (true, true), "Back asks first");
+    moved(&mut rt, CHAT);
+    assert_eq!(open(&rt), (true, false), "and Back over the question keeps the words");
+    assert_eq!(page(&rt), Some(CrewTab::Home));
+}
+
+#[test]
+fn what_crew_has_open_takes_no_back_in_code() {
+    let mut rt = code(PHONE);
+    set(&mut rt, State::open_crew_home);
+    set(&mut rt, |s| s.crew_apps.sheet = Some("mail".into()));
+    moved(&mut rt, CHAT);
+    assert_eq!((chat(&rt).as_deref(), rt.state.crew_apps.sheet.as_deref()), (Some("chat-1"), Some("mail")));
 }

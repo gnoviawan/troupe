@@ -5,7 +5,7 @@
 
 use model::chat_route::{self, Write};
 use model::crew::{CrewPage, WorkspaceMode};
-use model::code_route::GroupAt;
+use model::code_route::CrewAt;
 use model::crew_route::{self, Place};
 
 use super::apps::SettingsPage;
@@ -65,7 +65,7 @@ impl Address {
     /// The app was opened on `hash`.
     pub fn launched(&mut self, hash: &str) {
         self.launch = Place::of(hash);
-        self.code = chat_route::session_of(hash).is_some() || GroupAt::of(hash).is_some();
+        self.code = chat_route::session_of(hash).is_some() || CrewAt::of(hash).is_some();
     }
 
     /// Whether the address the app was opened on keeps it in Code. True once.

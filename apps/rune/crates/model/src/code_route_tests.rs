@@ -1,21 +1,27 @@
-use super::{GroupAt, step};
+use super::{CrewAt, step};
 use crate::chat_route::Write;
 use crate::crew_route::Place;
+use crate::workspace::CrewTab;
 
 #[test]
-fn a_group_in_code_reads_back_from_its_address() {
-    for (id, about) in [("shop-team", false), ("shop team/7?x", true)] {
-        let at = GroupAt { id: id.into(), about };
-        assert_eq!(GroupAt::of(&at.hash()), Some(at.clone()), "{}", at.hash());
+fn what_code_shows_of_crew_reads_back_from_its_address() {
+    let group = |id: &str, about| CrewAt::Group { id: id.into(), about };
+    let about = |id: &str| CrewAt::Page(CrewTab::About { member: id.into() });
+    let pages = [CrewTab::Home, CrewTab::Activity, CrewTab::Hire].map(CrewAt::Page);
+    let all = [group("shop-team", false), group("shop team/7?x", true), about("leo"), about("a/b c")].into_iter().chain(pages);
+    for at in all {
+        assert_eq!(CrewAt::of(&at.hash()), Some(at.clone()), "{}", at.hash());
         assert_eq!(Place::of(&at.hash()), None, "no page of the Crew workspace");
     }
-    assert_eq!(GroupAt { id: "shop".into(), about: true }.hash(), "#/g/shop/about");
+    assert_eq!(group("shop", true).hash(), "#/g/shop/about");
+    assert_eq!(about("leo").hash(), "#/t/m/leo");
 }
 
 #[test]
-fn the_other_addresses_are_no_group_in_code() {
-    for hash in ["", "#/", "#/g", "#/g/", "#/g/shop/files", "#/c/g", "#/crew/g/shop", "#/snapshots"] {
-        assert_eq!(GroupAt::of(hash), None, "{hash}");
+fn the_other_addresses_are_nothing_of_crew_in_code() {
+    let others = ["", "#/", "#/g", "#/g/", "#/g/shop/files", "#/t/m", "#/t/m/", "#/t/files", "#/c/g", "#/crew/g/shop", "#/snapshots"];
+    for hash in others {
+        assert_eq!(CrewAt::of(hash), None, "{hash}");
     }
 }
 

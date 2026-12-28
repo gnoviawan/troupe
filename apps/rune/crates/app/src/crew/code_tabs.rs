@@ -77,7 +77,7 @@ pub(super) fn view_id(view: &QuickView) -> Option<String> {
     view_shown(view).map(shown_id)
 }
 
-fn shown_id(shown: Shown<'_>) -> String {
+pub(super) fn shown_id(shown: Shown<'_>) -> String {
     match shown {
         Shown::Group(id) => group_tab::tab(id).id().to_owned(),
         Shown::Page(page) => page.tab_id().to_owned(),
@@ -168,6 +168,30 @@ impl State {
         }
         log::info!("[crew] open {} in Code", page.tab_id());
         self.open_code_tab(page_tab(page));
+    }
+
+    /// Open one of Crew's pages as the control that leads to it does.
+    pub(crate) fn show_code_page(&mut self, page: &CrewTab) {
+        match page {
+            CrewTab::Home => self.open_crew_home(),
+            CrewTab::Activity => self.open_code_page(CrewTab::Activity),
+            CrewTab::Hire => self.open_code_hire(Start::Job),
+            // It is still on the tab that was picked there.
+            CrewTab::About { member } if self.crew_ui.role.member.as_ref() == Some(member) => {
+                self.open_code_page(page.clone());
+            }
+            CrewTab::About { member } => self.open_about_here(member),
+        }
+    }
+
+    /// Back or Forward shows a tab with `open`. What it was opened over stays: the page the user
+    /// comes from now is not where its arrow leads.
+    pub(super) fn code_tab_again(&mut self, id: &str, open: impl FnOnce(&mut State)) {
+        let from = self.crew_ui.code_tabs.from.remove(id);
+        open(self);
+        if let Some(from) = from {
+            self.crew_ui.code_tabs.from.insert(id.to_owned(), from);
+        }
     }
 
     pub(super) fn open_code_tab(&mut self, tab: Tab) {
