@@ -241,6 +241,9 @@ jobs:
       - name: Test the split
         run: python3 apps/android/e2e/shards_test.py
 
+      - name: Test how a round is judged
+        run: python3 -I apps/android/e2e/summarize_test.py
+
       - name: Plan the shards
         id: plan
         env:
@@ -369,9 +372,6 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: apps/android/e2e
-
-      - name: Check how a round is judged
-        run: python3 -I apps/android/e2e/summarize_test.py
 
       - name: Download every shard's logs and screenshots
         uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
