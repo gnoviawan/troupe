@@ -10,9 +10,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
+import androidx.compose.ui.input.pointer.positionChangedIgnoreConsumed
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.unit.Velocity
@@ -27,9 +30,20 @@ import kotlinx.coroutines.launch
 /** An owner that was asked to close the sheet and still shows it after this keeps it: it comes back. */
 private const val KEPT_AFTER_MS = 300L
 
+/** What the finger on the body may do with the sheet. */
+private enum class BodyDrag {
+    /** Nothing: there is no finger, or the list has scrolled under it. */
+    None,
+
+    /** Pull it, when the list has nothing to scroll. */
+    Undecided,
+
+    Pulls,
+}
+
 /**
  * Where the finger has pulled the sheet, and what happens when it lets go. The header pulls through
- * [pullToClose]; the body through this [NestedScrollConnection], once it is at its top.
+ * [pullToClose]; the body through this [NestedScrollConnection], with a drag that starts at its top.
  */
 @Stable
 internal class SheetPull(private val scope: CoroutineScope) : NestedScrollConnection {
@@ -44,6 +58,8 @@ internal class SheetPull(private val scope: CoroutineScope) : NestedScrollConnec
 
     /** The touch on the body. */
     val touch = TouchWatch()
+
+    private var body = BodyDrag.None
 
     private var move: Job? = null
 
@@ -63,6 +79,7 @@ internal class SheetPull(private val scope: CoroutineScope) : NestedScrollConnec
     /** Catches it and takes over what it was pulled by. */
     fun take(): Float {
         grab()
+        body = BodyDrag.None
         return offsetPx.also { offsetPx = 0f }
     }
 
@@ -92,25 +109,66 @@ internal class SheetPull(private val scope: CoroutineScope) : NestedScrollConnec
         }
     }
 
+    fun bodyTouched() {
+        body = BodyDrag.Undecided
+    }
+
+    fun bodyTapped() {
+        if (body == BodyDrag.Undecided) body = BodyDrag.None
+    }
+
+    /** The page under the finger leaves, and the end of its drag is never heard: the sheet goes back now. */
+    fun pageChanged() {
+        if (body == BodyDrag.Pulls) release(0f, cancelled = true)
+        body = BodyDrag.None
+    }
+
+    private fun mayPull(source: NestedScrollSource) = source == NestedScrollSource.UserInput && body != BodyDrag.None
+
     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-        if (source != NestedScrollSource.UserInput || offsetPx <= 0f || available.y >= 0f) return Offset.Zero
+        if (!mayPull(source) || offsetPx <= 0f || available.y >= 0f) return Offset.Zero
         grab()
+        body = BodyDrag.Pulls
         val used = available.y.coerceAtLeast(-offsetPx)
         offsetPx += used
         return Offset(0f, used)
     }
 
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-        if (source != NestedScrollSource.UserInput || available.y <= 0f) return Offset.Zero
+        if (!mayPull(source)) return Offset.Zero
+        if (consumed.y != 0f) {
+            body = BodyDrag.None
+            return Offset.Zero
+        }
+        if (available.y <= 0f) return Offset.Zero
         grab()
+        body = BodyDrag.Pulls
         offsetPx += available.y
         return Offset(0f, available.y)
     }
 
     override suspend fun onPreFling(available: Velocity): Velocity {
-        if (offsetPx <= 0f) return Velocity.Zero
+        val pulled = body == BodyDrag.Pulls
+        body = BodyDrag.None
+        if (!pulled || offsetPx <= 0f) return Velocity.Zero
         release(available.y, cancelled = touch.taken, flickFromDp = SheetDrag.BODY_FLICK_FROM_DP)
         return available
+    }
+}
+
+/** Tells [pull] of a finger on the body before the list hears of it. A mouse never pulls. */
+internal fun Modifier.watchBody(pull: SheetPull): Modifier = pointerInput(pull) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        if (down.type == PointerType.Mouse) return@awaitEachGesture
+        pull.bodyTouched()
+        var dragged = false
+        do {
+            val changes = awaitPointerEvent().changes
+            dragged = dragged || changes.any { it.isConsumed && it.positionChangedIgnoreConsumed() }
+        } while (changes.any { it.pressed })
+        // The end of a drag comes later, with its fling.
+        if (!dragged) pull.bodyTapped()
     }
 }
 
