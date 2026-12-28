@@ -263,6 +263,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    # A flow that needs an outside service may fail without failing the round (OUTSIDE in shards.py).
+    continue-on-error: ${{ matrix.service != null }}
     # The server binary links the same WebKit libraries it was built against.
     runs-on: ubuntu-22.04
     timeout-minutes: 30

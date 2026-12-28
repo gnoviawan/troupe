@@ -393,10 +393,14 @@ class FakeHostsPort(
     val paired = mutableListOf<AddHostInput.PairingLink>()
     var openResult: OpenHostResult = OpenHostResult.Started
 
+    /** Runs while a computer is opened, as the grant request does. */
+    var opening: suspend (hostId: String) -> Unit = {}
+
     override suspend fun refreshFleet() = Unit
 
     override suspend fun open(hostId: String): OpenHostResult {
         opened += hostId
+        opening(hostId)
         return openResult
     }
 
@@ -422,6 +426,13 @@ class FakeHostsPort(
     override suspend fun remove(hostId: String): Boolean {
         hosts.value = hosts.value?.filterNot { it.hostId == hostId }
         return true
+    }
+
+    /** Computers this phone was removed on. */
+    val left = mutableListOf<String>()
+
+    override suspend fun leave(hostId: String) {
+        left += hostId
     }
 
     override suspend fun signOut() {

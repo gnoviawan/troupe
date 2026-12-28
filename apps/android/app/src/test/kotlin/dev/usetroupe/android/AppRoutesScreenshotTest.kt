@@ -12,6 +12,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -44,11 +45,13 @@ import dev.usetroupe.android.feature.hosts.ComputersCopy
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.settings.SettingsCopy
+import dev.usetroupe.android.feature.settings.notifications.NotificationsCopy
 import dev.usetroupe.android.nav.AppViewModels
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.nav.LastPlace
 import dev.usetroupe.android.nav.TroupeApp
 import dev.usetroupe.android.nav.computerRows
+import dev.usetroupe.android.nav.phoneRows
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.ui.AboutThisPhone
 import dev.usetroupe.android.ui.ChatViewModel
@@ -66,6 +69,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import dev.usetroupe.android.terminal.InMemoryTerminalNotes
 import dev.usetroupe.android.terminal.TerminalPort
+import dev.usetroupe.android.notifications.Notifications
+import dev.usetroupe.android.ui.NotificationsViewModel
 import dev.usetroupe.android.ui.TerminalViewModel
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -116,10 +121,12 @@ class AppRoutesScreenshotTest {
                 AboutThisPhone("Pixel 9", "0.1.0-staging", build = "1042"),
                 computers = hostsVm.picker.map { picker -> picker.hosts.map(ShellMapping::settingsComputer) },
                 rows = computerRows,
+                phoneRows = phoneRows(Notifications.None.state),
             ) { "" },
             files = FilesViewModel(sessions, clock = { Fixtures.NOW }),
             github = GithubViewModel(sessions, clock = { Fixtures.NOW }),
             terminal = TerminalViewModel(sessions, TerminalPort.None, InMemoryTerminalNotes(), shell.state, clock = { Fixtures.NOW }),
+            notifications = NotificationsViewModel(Notifications.None, hosts, canAskToUnlock = true),
         )
     }
 
@@ -189,6 +196,19 @@ class AppRoutesScreenshotTest {
         composeRule.onNodeWithContentDescription("Back").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Projects").assertExists()
+    }
+
+    @Test
+    fun settingsSaysWhatThisPhoneNotifiesAboutAndOpensThePage() {
+        val (hosts, sessions) = connected()
+        val app = App(hosts, sessions)
+        show(app, "08c_settings_dark") { app.vms.shell.onEvent(ShellEvent.OpenSettings) }
+        composeRule.onNode(hasText("Notifications") and hasText(NotificationsCopy.OFF)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(NotificationsCopy.LEAD).assertExists()
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Appearance").assertExists()
     }
 
     @Test

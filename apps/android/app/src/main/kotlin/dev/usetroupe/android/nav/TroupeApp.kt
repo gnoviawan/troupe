@@ -30,8 +30,10 @@ import dev.usetroupe.android.feature.projects.shell.ToastFloor
 import dev.usetroupe.android.feature.projects.shell.TroupeTabBar
 import dev.usetroupe.android.feature.projects.shell.overToastFloor
 import dev.usetroupe.android.feature.projects.shell.toastFloor
+import dev.usetroupe.android.notifications.NoticeTaps
 import dev.usetroupe.android.ui.Gate
 import dev.usetroupe.android.ui.HostCover
+import kotlinx.coroutines.flow.filterNotNull
 
 /**
  * The single-activity navigation. The gate picks the root (sign in, no hosts, or the shell). The
@@ -52,6 +54,10 @@ fun TroupeApp(
     lastChat: suspend () -> String?,
     onOpenUrl: (String) -> Unit,
     onExit: () -> Unit,
+    /** Chats asked for by a tapped notification, also the one that started the app. */
+    noticeTaps: NoticeTaps = remember { NoticeTaps() },
+    /** The chat on screen, or null. */
+    onShowing: (chatId: String?) -> Unit = {},
     scanPreview: (@Composable (Modifier, Boolean, (String) -> Unit) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -63,7 +69,20 @@ fun TroupeApp(
     }
     val gate by vms.hosts.gate.collectAsStateWithLifecycle()
 
-    LaunchedEffect(gate) { nav.follow(gate, lastChat) }
+    // A tapped notification says which chat opens at a cold start, before the last one.
+    LaunchedEffect(gate) { nav.follow(gate) { lastChat().takeUnless { noticeTaps.tapped } } }
+
+    LaunchedEffect(gate) {
+        if (gate != Gate.Shell) return@LaunchedEffect
+        noticeTaps.pending.filterNotNull().collect { place ->
+            val switches = !vms.hosts.isShown(place.hostId)
+            if (vms.hosts.show(place.hostId)) {
+                if (switches || place.chatId == null) nav.startOver()
+                place.chatId?.let(nav::openChat)
+            }
+            noticeTaps.done(place)
+        }
+    }
 
     LaunchedEffect(Unit) {
         collectHosts(app)
@@ -78,6 +97,9 @@ fun TroupeApp(
 
     // The chat on screen follows the top of the stack; a subagent or diff keeps its chat open.
     val top = visible.lastOrNull()
+    // Two computers can have the same chat, and then only the computer changes.
+    val shownHost by vms.hosts.shownHost.collectAsStateWithLifecycle()
+    LaunchedEffect(top, shownHost) { onShowing(top?.chatOnScreen) }
     LaunchedEffect(top) {
         val chatId = top?.chatOnScreen
         if (top?.inWorkspace == true || chatId != null) {

@@ -58,5 +58,11 @@ interface HostsPort {
 
     suspend fun remove(hostId: String): Boolean
 
+    /**
+     * This phone was removed on [hostId] itself (its Devices page), and the computer stays saved here:
+     * ends the notifications from it.
+     */
+    suspend fun leave(hostId: String) = Unit
+
     suspend fun signOut()
 }
