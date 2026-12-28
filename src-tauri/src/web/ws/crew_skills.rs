@@ -16,11 +16,7 @@ fn parse<T: serde::de::DeserializeOwned>(payload: Value) -> Result<T, SkillError
 /// where waiting is allowed.
 pub(super) async fn handle_crew_skills(id: String, request: &str, payload: Value) -> WsReply {
     let Some(store) = crate::crew::installed() else {
-        return WsReply::err(
-            id,
-            WsErrorCode::Unsupported,
-            "Crew is not available on this host",
-        );
+        return no_crew(id);
     };
     let name = request.to_string();
     let answered = tokio::task::spawn_blocking(move || answer(&store, &name, payload)).await;

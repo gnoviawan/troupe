@@ -5313,7 +5313,8 @@
       "payload": {
         "memberId": "ana",
         "skillId": "skill-1",
-        "take": true
+        "take": true,
+        "seen": "2caa431b998e05ce939cada9628df57a78b83feb4ba38ab1f7f6593833653b29"
       }
     }
   },
@@ -5942,8 +5943,8 @@
             }
           ]
         },
-        "added": ["Put the total on page 2."],
-        "removed": ["Put the total on top."],
+        "added": [],
+        "removed": [],
         "because": "put it on page 2",
         "why": "yourLine",
         "from": {
@@ -6140,7 +6141,8 @@
           "lookOut": []
         },
         "earlier": [],
-        "fileText": "# Shop window\n\n## Steps\n1. Clean the glass twice.\n"
+        "fileText": "# Shop window\n\n## Steps\n1. Clean the glass twice.\n",
+        "fileHash": "2caa431b998e05ce939cada9628df57a78b83feb4ba38ab1f7f6593833653b29"
       }
     }
   },
@@ -6370,7 +6372,7 @@
                   ],
                   "lookOut": []
                 },
-                "added": ["Write a short mail."],
+                "added": [],
                 "removed": [],
                 "why": "ownIdea",
                 "from": {
@@ -6440,6 +6442,14 @@
                 }
               }
             ]
+          },
+          {
+            "memberId": "cora",
+            "learns": true,
+            "skills": [],
+            "offers": [],
+            "lastUses": [],
+            "readOnly": true
           }
         ],
         "changes": [
@@ -6527,7 +6537,7 @@
                   ],
                   "lookOut": []
                 },
-                "added": ["Write a short mail."],
+                "added": [],
                 "removed": [],
                 "why": "ownIdea",
                 "from": {
