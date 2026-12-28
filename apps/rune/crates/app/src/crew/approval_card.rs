@@ -112,7 +112,9 @@ pub(super) fn turn_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phon
 
 /// The same card over the message box of a teammate's chat that Crew's reading view does not draw.
 pub(crate) fn dock_card(s: &State, t: &'static Tokens, session: &str, phone: bool) -> Option<El> {
-    s.crew_dock_request(session).map(|r| stands(chat_card(s, t, r, phone, Place::Chat), session, &r.request_id))
+    // The talk of the same chat scrolls apart from this.
+    let dock = format!("crew-approval-dock-{session}");
+    s.crew_dock_request(session).map(|r| stands(chat_card(s, t, r, phone, Place::Chat), &dock, &r.request_id))
 }
 
 fn face(s: &State, t: &Tokens, r: &ApprovalRequest, side: f32) -> El {
