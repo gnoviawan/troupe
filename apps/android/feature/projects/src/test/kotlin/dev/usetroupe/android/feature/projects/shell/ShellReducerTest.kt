@@ -98,7 +98,8 @@ class ShellReducerTest {
         )
         val watching = placed.copy(canPlace = false, canWrite = false, chats = placed.chats.map { it.copy(canRename = false, canDelete = false, unread = true) })
         assertEquals("a phone that may only look", listOf("Open files", "Open terminal here", "Reload chat", "Copy chat ID"), rows(watching))
-        assertEquals("a chat that is still starting", listOf("Reload chat", "Copy chat ID", "Close chat"), placed.copy(chatOnScreen = "start-1").reduce(ShellEvent.OpenChatMenu()).rows())
+        val starting = placed.copy(chatOnScreen = "start-1", chats = placed.chats.map { it.copy(open = false) })
+        assertEquals("a chat that is still starting", listOf("Reload chat", "Copy chat ID", "Close chat"), starting.reduce(ShellEvent.OpenChatMenu()).rows())
     }
 
     @Test

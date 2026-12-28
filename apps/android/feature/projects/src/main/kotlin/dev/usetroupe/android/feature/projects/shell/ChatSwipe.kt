@@ -1,5 +1,8 @@
 package dev.usetroupe.android.feature.projects.shell
 
+import androidx.compose.foundation.gestures.DraggableState
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -9,6 +12,8 @@ import dev.usetroupe.android.core.design.swipeAway
 
 /** TalkBack's name for a row's long press, also offered as a custom action. */
 const val MORE_ACTIONS_LABEL: String = "More actions"
+
+private val Nowhere = DraggableState {}
 
 /**
  * What a chat's row does besides opening: hold it for its menu, swipe it to the start to archive it.
@@ -23,5 +28,6 @@ internal fun Modifier.chatRowActions(onMore: (() -> Unit)?, onArchive: (() -> Un
             onArchive?.let { CustomAccessibilityAction(ChatMenuItem.Archive.label) { it(); true } },
         )
     }
-    return if (onArchive == null) said else said.swipeAway(ChatMenuItem.Archive.label, TroupeIcons.Archive, onGone = onArchive)
+    // A row that stays still takes the sideways drag, or a slow try to swipe counts as a hold and opens the menu.
+    return if (onArchive == null) said.draggable(Nowhere, Orientation.Horizontal) else said.swipeAway(ChatMenuItem.Archive.label, TroupeIcons.Archive, onGone = onArchive)
 }

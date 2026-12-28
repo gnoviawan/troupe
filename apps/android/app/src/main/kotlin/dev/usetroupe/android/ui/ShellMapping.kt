@@ -136,9 +136,10 @@ object ShellMapping {
     /** Chats that wait for the user, other than the one on screen: the amber count on Chats. */
     fun attention(chats: List<HomeChat>): Int = chats.count { it.waits && !it.archived && !it.open }
 
-    /** The waiting chat after the one on screen, in Home's order: who asks, then what failed, the newest first. */
+    /** The waiting chat after the one on screen, in Home's order: who asks, then what failed, the pinned first, then the newest. */
     fun nextWaiting(chats: List<HomeChat>): String? {
-        val waiting = chats.filter { it.waits && !it.archived }.sortedWith(compareBy<HomeChat> { it.status != RowStatus.NeedsYou }.thenByDescending { it.updatedAt })
+        val order = compareBy<HomeChat> { it.status != RowStatus.NeedsYou }.thenByDescending { it.pinned }.thenByDescending { it.updatedAt }
+        val waiting = chats.filter { it.waits && !it.archived }.sortedWith(order)
         val here = waiting.indexOfFirst { it.open }
         return (waiting.drop(here + 1) + waiting).firstOrNull { !it.open }?.id
     }
