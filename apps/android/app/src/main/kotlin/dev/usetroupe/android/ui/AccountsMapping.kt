@@ -236,7 +236,11 @@ object AccountsMapping {
 
     private fun whyNoWindows(account: Account): String? = when (account.usage) {
         AccountUsageStatus.Unavailable -> account.message ?: AccountsCopy.NO_WINDOWS
-        AccountUsageStatus.Error -> account.message ?: AccountsCopy.NOT_READ
+        AccountUsageStatus.Error -> when (account.message) {
+            null -> AccountsCopy.NOT_READ
+            CLAUDE_NOT_SET_UP -> AccountsCopy.NOT_SET_UP.replace("{agent}", CLAUDE_AGENT)
+            else -> account.message
+        }
         AccountUsageStatus.NotChecked -> AccountsCopy.NOT_ASKED.takeIf { account.provider == AccountProvider.Antigravity }
         AccountUsageStatus.Ok, AccountUsageStatus.SignedOut -> null
     }
@@ -265,6 +269,10 @@ object AccountsMapping {
             else -> DateTimeFormatter.ofPattern("d MMM", locale).format(time)
         }
     }
+
+    /** The computer's words when its Claude agent is not installed (`src-tauri/src/acp/claude_agent/usage.rs`); they name a package. */
+    private const val CLAUDE_NOT_SET_UP = "Install Claude Agent ACP to read usage"
+    private const val CLAUDE_AGENT = "Claude Code"
 
     private const val DAY_MS = 86_400_000L
     private const val OLD_USAGE_MS = 900_000L

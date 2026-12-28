@@ -68,26 +68,20 @@ data class WorkLine(
             plural(subagents, "subagent").takeIf { subagents > 0 && tone != WorkTone.Quiet },
             changedFiles(files).takeIf { files > 0 && tone != WorkTone.Quiet },
         ).joinToString(", ")
-
-    /** What there is to look at while the turn waits for an answer or has failed; null when that is nothing. */
-    fun atRest(): WorkLine? = when {
-        files > 0 -> copy(text = changedFiles(files), tone = WorkTone.Quiet, sinceMs = null, subagents = 0, tab = WorkTab.Changes)
-        subagents > 0 -> WorkLine(plural(subagents, "subagent"), WorkTone.Quiet, tab = WorkTab.Subagents)
-        else -> null
-    }
 }
 
 private fun changedFiles(count: Int) = "${plural(count, "file")} changed"
 
 /**
  * The line for this chat. After the turn it stays as long as the Work sheet has something to show, because it is the
- * way into that sheet. Null when there is nothing to say.
+ * way into that sheet. It counts the files of the chat, as that sheet does, also while a turn runs. Null when there is
+ * nothing to say.
  */
 fun ChatWorkUiState.workLine(): WorkLine? {
     val turn = working.takeIf { status is StripStatus.Working }
-    val listed = if (changes.hidden) emptyList() else changes.files
-    val agents = subagents.count { it.status == SubagentStatus.Running }
-    val commands = background.count { it.outcome() == CommandOutcome.Running }
+    val listed = listed()
+    val agents = runningSubagents()
+    val commands = runningCommands()
     val tab = when {
         agents > 0 -> WorkTab.Subagents
         commands > 0 -> WorkTab.Background
@@ -96,39 +90,51 @@ fun ChatWorkUiState.workLine(): WorkLine? {
         background.isNotEmpty() -> WorkTab.Background
         else -> WorkTab.Changes
     }
-    val inTurn = turn != null && !changes.hidden
-    val line = WorkLine(
-        text = "",
-        files = if (inTurn) turn.files else listed.size,
-        added = if (inTurn) turn.added else listed.sumOf { it.added },
-        removed = if (inTurn) turn.removed else listed.sumOf { it.removed },
-        subagents = agents,
-        tab = tab,
-    )
+    val line = WorkLine("", files = listed.size, added = listed.sumOf { it.added }, removed = listed.sumOf { it.removed }, subagents = agents, tab = tab)
     return when (val now = status) {
         is StripStatus.Working -> line.copy(text = turn?.text ?: now.text, sinceMs = turn?.sinceMs ?: now.sinceMs)
         is StripStatus.Failed -> line.copy(text = now.text, tone = WorkTone.Failed)
         StripStatus.Idle -> when {
             agents > 0 -> line.copy(text = "Subagents working")
             commands > 0 -> line.copy(text = "${plural(commands, "command")} running")
-            listed.isNotEmpty() -> line.copy(text = changedFiles(listed.size), tone = WorkTone.Quiet)
-            subagents.isNotEmpty() -> line.copy(text = plural(subagents.size, "subagent"), tone = WorkTone.Quiet)
-            background.isNotEmpty() -> line.copy(text = plural(background.size, "command"), tone = WorkTone.Quiet)
-            else -> null
+            else -> restLine()
         }
     }
 }
 
-/** What [ChatWorkScreen] hands to the input under it: the [line] it draws, and what a tap on that opens. */
+/** What there is to look at in the Work sheet, whatever runs: the way in while something else stands over the input. */
+fun ChatWorkUiState.restLine(): WorkLine? {
+    val listed = listed()
+    val agents = runningSubagents()
+    val commands = runningCommands()
+    val steps = planProgress(plan)
+    return when {
+        listed.isNotEmpty() -> WorkLine(changedFiles(listed.size), WorkTone.Quiet, files = listed.size, added = listed.sumOf { it.added }, removed = listed.sumOf { it.removed })
+        agents > 0 -> WorkLine(plural(agents, "subagent"), WorkTone.Quiet, tab = WorkTab.Subagents)
+        commands > 0 -> WorkLine("${plural(commands, "command")} running", WorkTone.Quiet, tab = WorkTab.Background)
+        steps != null -> WorkLine("Plan: ${planWords(steps).lowercase()}", WorkTone.Quiet)
+        subagents.isNotEmpty() -> WorkLine(plural(subagents.size, "subagent"), WorkTone.Quiet, tab = WorkTab.Subagents)
+        background.isNotEmpty() -> WorkLine(plural(background.size, "command"), WorkTone.Quiet, tab = WorkTab.Background)
+        else -> null
+    }
+}
+
+private fun ChatWorkUiState.listed(): List<ChangedFile> = if (changes.hidden) emptyList() else changes.files
+
+private fun ChatWorkUiState.runningSubagents(): Int = subagents.count { it.status == SubagentStatus.Running }
+
+private fun ChatWorkUiState.runningCommands(): Int = background.count { it.outcome() == CommandOutcome.Running }
+
+/** What [ChatWorkScreen] hands to the input under it: the [line] it draws, the [rest] behind a request or a failure, and the tab a tap opens. */
 @Immutable
-data class WorkDock(val line: WorkLine, val onOpen: () -> Unit)
+data class WorkDock(val line: WorkLine, val rest: WorkLine?, val onOpen: (WorkTab) -> Unit)
 
 /**
  * The [WorkLine] as one button that opens Work. The words fade at their end and never push the rest away. When they get
  * less than 120dp, the others leave: first the word "files", then the time, the subagents and the counts.
  */
 @Composable
-internal fun WorkLineRow(line: WorkLine, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+internal fun WorkLineRow(line: WorkLine, onOpen: (WorkTab) -> Unit, modifier: Modifier = Modifier) {
     val colors = TroupeTheme.colors
     val quiet = TroupeTheme.typography.control.copy(fontWeight = FontWeight.Normal, fontFeatureSettings = INTER_NUMERIC_FEATURES)
     Layout(
@@ -170,7 +176,7 @@ internal fun WorkLineRow(line: WorkLine, onOpen: () -> Unit, modifier: Modifier 
             { Icon(TroupeIcons.ChevronUp, contentDescription = null, tint = colors.secondaryForeground, modifier = Modifier.size(16.dp)) },
         ),
         modifier = modifier
-            .clickable(interactionSource = null, indication = null, role = Role.Button, onClickLabel = "Open work", onClick = onOpen)
+            .clickable(interactionSource = null, indication = null, role = Role.Button, onClickLabel = "Open work") { onOpen(line.tab) }
             .pressFill()
             .testTag("work-line")
             .semantics(mergeDescendants = true) {

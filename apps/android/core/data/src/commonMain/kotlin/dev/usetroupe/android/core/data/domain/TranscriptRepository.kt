@@ -174,7 +174,7 @@ class TranscriptRepository(
     }
 
     private fun TranscriptModel.withHostActivity(): TranscriptModel =
-        TranscriptFold.hostActivity(this, idle = busyChats?.contains(chatId.value) == false)
+        TranscriptFold.hostActivity(this, works = busyChats?.contains(chatId.value))
 
     /** A chat this phone still holds, open or closed lately, shows [key]. */
     fun shows(chatId: SessionId, key: String): Boolean =

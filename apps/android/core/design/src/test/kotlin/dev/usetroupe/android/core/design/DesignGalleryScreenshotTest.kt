@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.sp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.gallery.DesignGallery
 import dev.usetroupe.android.core.design.gallery.GalleryPage
+import dev.usetroupe.android.core.design.sheet.ConfirmSheet
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.SheetSearchField
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
@@ -125,12 +126,12 @@ class DesignGalleryScreenshotTest {
     }
 
     @Test
-    fun phoneModalDark() = capture("phone_modal_dark", dark = true) {
+    fun confirmDark() = capture("confirm_dark", dark = true) {
         Backdrop()
-        TroupePhoneModal(
+        ConfirmSheet(
             visible = true,
             onDismissRequest = {},
-            title = "Delete chat?",
+            question = "Delete chat?",
             message = "This removes the chat and its history from this host.",
             confirmLabel = "Delete",
             onConfirm = {},

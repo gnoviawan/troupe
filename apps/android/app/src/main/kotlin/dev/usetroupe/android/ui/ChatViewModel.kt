@@ -48,6 +48,7 @@ import dev.usetroupe.android.core.data.domain.SwitchGateInputs
 import dev.usetroupe.android.core.data.domain.SwitchOutcome
 import dev.usetroupe.android.core.data.domain.SwitchState
 import dev.usetroupe.android.core.data.domain.SwitchTarget
+import dev.usetroupe.android.core.data.domain.TranscriptFold
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.domain.spliced
@@ -337,6 +338,16 @@ private fun ChatInputs.startedFrom(start: ChatStart, id: SessionId): ChatInputs 
     )
 }
 
+/**
+ * Until the echo is there, the host's word that the chat works is about the message on its way, not about the turn
+ * before it. An agent that says it works outside a turn goes on with that.
+ */
+private fun ChatInputs.beforeEcho(): ChatInputs {
+    val before = model ?: return this
+    if (pending == null || before.hostWorks != true || before.agentWorking || before.openTurn != null || before.items.any { it.key == pending.key }) return this
+    return copy(model = TranscriptFold.hostActivity(before, works = false))
+}
+
 /** What [chatId] shows that the host does not have: the messages on their way, and the key of the prompt that started it. */
 private data class Outgoing(val chatId: String?, val pending: PendingSend?, val startKey: String?, val steering: List<SteeringPrompt>)
 
@@ -468,6 +479,7 @@ class ChatViewModel(
     }
 
     private val projected: Flow<Projected> = inputs
+        .map(ChatInputs::beforeEcho)
         .map { Projected(it, projections.of(it.model)) }
         .flowOn(compute)
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
@@ -1190,7 +1202,6 @@ class ChatViewModel(
             }
             ComposerEvent.SendHeld -> viewModelScope.launch { sendHeld(ws, id, answered(ws, id)) }
             is ComposerEvent.RemoveQueued -> unqueue(ws, id, event.id)
-            ComposerEvent.ClearQueue -> current.queue.filterNot { it.asking }.forEach { unqueue(ws, id, it.id) }
             is ComposerEvent.RespondPermission -> if (event.requestId !in local.value.permissionsSent) onPermission(ws, id, event)
             is ComposerEvent.Question -> onQuestion(ws, id, next.question ?: return, event.event)
             is ComposerEvent.Elicitation -> onElicitation(ws, id, next.elicitation ?: return, event.event)
@@ -1901,13 +1912,13 @@ class ChatViewModel(
         /**
          * The top bar's status (mockup `header()`). A dropped link makes the rest stale, so it
          * comes first; a decision waiting on the user beats a running turn, as on Home's rows. A
-         * view-only device cannot answer, so it never says Needs you.
+         * view-only device cannot answer, so it says that the chat waits, and never Needs you.
          */
         fun headerStatus(phase: ChatPhase, composer: ComposerUiState, drop: ReconnectEscalation.Stage? = null): ChatHeaderStatus? = when {
             drop == ReconnectEscalation.Stage.Offline -> ChatHeaderStatus.Offline
             drop != null -> ChatHeaderStatus.Reconnecting
             phase is ChatPhase.RestoreFailed || phase == ChatPhase.SessionGone -> ChatHeaderStatus.Failed
-            composer.viewOnly == null && composer.asks -> ChatHeaderStatus.NeedsYou
+            composer.asks -> if (composer.viewOnly == null) ChatHeaderStatus.NeedsYou else ChatHeaderStatus.WaitsForAnswer
             composer.busy || composer.sending -> ChatHeaderStatus.Working
             composer.notice is ComposerNotice.TurnError || composer.notice is ComposerNotice.Limit -> ChatHeaderStatus.Failed
             composer.notice is ComposerNotice.Stopped -> ChatHeaderStatus.Stopped

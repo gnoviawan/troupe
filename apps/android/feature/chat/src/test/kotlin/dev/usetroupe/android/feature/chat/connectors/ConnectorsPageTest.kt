@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -115,6 +116,13 @@ class ConnectorsPageTest {
         switch("Linear").assertIsOn().assertHeightIsAtLeast(48.dp).performClick()
         switch("Notion").assertIsOff().assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch)).performClick()
         assertEquals(listOf(ConnectorEvent.Switch("id-linear", false), ConnectorEvent.Switch("id-notion", true)), sent())
+    }
+
+    @Test
+    fun addStandsUnderTheNames() {
+        sheet(ConnectorFakes.page(ConnectorFakes.state()))
+        fun left(words: String) = composeRule.onNodeWithText(words, useUnmergedTree = true).getUnclippedBoundsInRoot().left.value
+        assertEquals(left("Linear"), left("Add a connector"), 0.5f)
     }
 
     @Test fun onAndOffLight() = picture("p-conns-light", ConnectorFakes.state(), dark = false)

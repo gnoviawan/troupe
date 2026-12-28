@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.util.lerp
 import dev.usetroupe.android.core.design.TroupeMotion
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.sheet.PageScrims
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.first
@@ -189,11 +190,13 @@ fun Modifier.closesComposer(opening: ComposerOpening, take: Boolean): Modifier =
 
 /**
  * The page over Home's composer leaves 32% of itself while the composer is open: the rest is [ground].
- * Drawn from the composer, which is over the page and under its own card.
+ * Drawn from the composer, which is over the page and under its own card. A sheet over both dims the page
+ * too ([scrims]): the stronger of the two counts and not their sum, so the page is as bright behind a sheet
+ * of the composer as behind any other, and never brighter on the way.
  */
-internal fun Modifier.dimsThePage(opening: ComposerOpening, ground: Color): Modifier = drawBehind {
-    val open = opening.progress
-    if (open > 0f) drawRect(ground, Offset(0f, -OVER_ANY_PAGE), Size(size.width, OVER_ANY_PAGE + size.height), alpha = open * (1f - DIMMED))
+internal fun Modifier.dimsThePage(opening: ComposerOpening, ground: Color, scrims: PageScrims): Modifier = drawBehind {
+    val covered = 1f - (1f - opening.progress * (1f - DIMMED)) / scrims.left
+    if (covered > 0f) drawRect(ground, Offset(0f, -OVER_ANY_PAGE), Size(size.width, OVER_ANY_PAGE + size.height), alpha = covered)
 }
 
 private const val DIMMED = 0.32f

@@ -82,7 +82,6 @@ sealed interface ComposerEvent {
 
     /** Sends the messages that wait since the app was closed. */
     data object SendHeld : ComposerEvent
-    data object ClearQueue : ComposerEvent
 
     /** All the messages that wait, in a sheet. */
     data object ShowQueue : ComposerEvent

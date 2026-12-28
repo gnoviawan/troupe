@@ -606,6 +606,8 @@ object TranscriptFold {
             title = meta.title?.takeUnless { it.isBlank() || it == UNTITLED },
             items = ordered,
             lastError = lastError,
+            // Only the last prompt can be open. Its end comes after [lastSeq], so the stream still brings it.
+            openTurn = if (meta.turnActive == true) ordered.filterIsInstance<TranscriptItem.UserMessage>().lastOrNull { !it.steered }?.turnId else null,
             lastSeq = meta.lastSeq,
             logEpoch = meta.logEpoch,
             hasOlder = payload.exhausted != true,
@@ -898,21 +900,29 @@ object TranscriptFold {
         return next.copy(notices = notices).recompute()
     }
 
-    /** What the host's `chat_activity` says of this chat: [idle] ends work outside a turn. An open turn ends by its own event. */
-    fun hostActivity(model: TranscriptModel, idle: Boolean): TranscriptModel {
-        if (model.hostIdle == idle) return model
-        return model.copy(hostIdle = idle, agentWorking = model.agentWorking && !idle).recompute()
+    /**
+     * What the host's `chat_activity` says of this chat: [works], or null while it has not said. While it works, its last
+     * turn is open, whoever saw it start. Idle ends work outside a turn; an open turn ends by its own event. Only a turn
+     * that was open before the host first spoke goes too: a history page calls the turn of a host that crashed open.
+     */
+    fun hostActivity(model: TranscriptModel, works: Boolean?): TranscriptModel {
+        if (model.hostWorks == works || model.gone) return model
+        val idle = works == false
+        return model.copy(
+            hostWorks = works,
+            agentWorking = model.agentWorking && !idle,
+            openTurn = model.openTurn.takeUnless { idle && model.hostWorks == null },
+        ).recompute()
     }
 
     /**
-     * The run state after a fold: an open turn or a working agent is running, waiting cards,
+     * The run state after a fold: an open turn, a working agent or a host that says so is running, waiting cards,
      * questions and elicitations ask for input, and a remembered error with nothing running is a failed turn.
      */
     private fun TranscriptModel.recompute(): TranscriptModel {
         val state = when {
-            openTurn != null || agentWorking -> RunState.Running
-            pendingPermissions.isNotEmpty() || pendingQuestions.isNotEmpty() || pendingElicitations.isNotEmpty() ||
-                pendingInstalls.isNotEmpty() -> RunState.NeedsInput
+            openTurn != null || agentWorking || hostWorks == true -> RunState.Running
+            waitsForAnswer -> RunState.NeedsInput
             lastError != null -> RunState.Failed
             else -> RunState.Idle
         }
