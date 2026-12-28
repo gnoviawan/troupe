@@ -217,7 +217,7 @@ pub(super) async fn send(
     store: &Arc<CrewStore>,
     member: &MemberId,
     opened: Opened,
-    turn: Turn,
+    mut turn: Turn,
     cancel: &CancellationToken,
 ) -> Result<Started, StartError> {
     let chat = opened.chat.clone();
@@ -246,7 +246,13 @@ pub(super) async fn send(
         }
         let mut content = text_blocks(turn.content.clone());
         if !turn.pictures.is_empty() && acp.takes_pictures(&agent) {
-            content.extend(turn.pictures.iter().cloned());
+            // They can hold 20 MB. A copy is only for a try that another may follow.
+            let is_last = lost_agent && gives_up(deadline);
+            content.extend(if is_last {
+                std::mem::take(&mut turn.pictures)
+            } else {
+                turn.pictures.clone()
+            });
         }
         let request = PromptTurnRequest {
             agent_id: agent.clone(),
@@ -307,13 +313,18 @@ pub(super) async fn send(
     }
 }
 
+/// Whether a chat that is busy now is not tried again.
+fn gives_up(deadline: tokio::time::Instant) -> bool {
+    tokio::time::Instant::now() + RETRY > deadline
+}
+
 /// Waits until a busy chat is tried again, unless `deadline` comes first.
 async fn wait_for_chat(
     member: &MemberId,
     deadline: tokio::time::Instant,
     cancel: &CancellationToken,
 ) -> Result<(), StartError> {
-    if tokio::time::Instant::now() + RETRY > deadline {
+    if gives_up(deadline) {
         log::info!("[crew] the chat of {member} stayed busy; gave up");
         return Err(StartError::Busy);
     }
