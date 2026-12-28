@@ -178,4 +178,4 @@ private fun Stepper(
 
 @Composable
 private fun Step(icon: ImageVector, label: String, modifier: Modifier, enabled: Boolean, onClick: () -> Unit) =
-    TroupeIconButton(icon, label, onClick, modifier, enabled = enabled, size = 44.dp, tint = TroupeTheme.colors.secondaryForeground)
+    TroupeIconButton(icon, label, onClick, modifier, enabled = enabled, size = 44.dp)

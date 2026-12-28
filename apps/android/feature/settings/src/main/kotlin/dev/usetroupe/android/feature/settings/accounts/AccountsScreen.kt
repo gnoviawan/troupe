@@ -154,7 +154,7 @@ private fun RowButton(label: String, enabled: Boolean, onClick: () -> Unit) =
 private fun Window(line: UsageLine) {
     val type = TroupeTheme.typography
     val colors = TroupeTheme.colors
-    val title = @Composable { modifier: Modifier -> Text(line.title, modifier, style = type.listSecond.copy(lineHeight = 22.sp), color = colors.secondaryForeground) }
+    val title = @Composable { modifier: Modifier -> Text(line.title, modifier, style = type.listSecond.copy(lineHeight = 22.sp), color = colors.foreground) }
     val says = @Composable { Text(line.says, style = type.meta, color = colors.mutedForeground) }
     Column(Modifier.fillMaxWidth().padding(start = TroupeLayout.TextEdge, end = TroupeLayout.TextEdge, top = 4.dp, bottom = 10.dp)) {
         // The bar says all of it, so a screen reader stops here once.
