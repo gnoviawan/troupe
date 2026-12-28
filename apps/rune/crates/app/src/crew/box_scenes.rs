@@ -37,11 +37,11 @@ pub fn group_nobody_scene(s: &mut State) {
     write(s, "Can somebody count the bags on the shelf?");
 }
 
-/// `--scene crew-group-only-words`: "+" was pressed.
+/// `--scene crew-group-only-words`: "+" was pressed, and the computer takes no files yet.
 pub fn group_only_words_scene(s: &mut State) {
     group_chat_scene(s);
     write(s, "This is the new label");
-    s.crew_ui.rooms.group_mut(GROUP).only_words = true;
+    s.crew_ui.rooms.group_mut(GROUP).note = Some(model::crew_box_words::ONLY_WORDS);
 }
 
 /// `--scene crew-group-send-failed`: the message did not go, and is still here.

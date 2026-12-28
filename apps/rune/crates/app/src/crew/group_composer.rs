@@ -1,5 +1,5 @@
-//! A group's message box: words and member names, no files and no `/`. Names are pills picked from
-//! the @ menu. The line under the words follows the draft and says who gets it.
+//! A group's message box: words, member names and files (`group_files`), and no `/`. Names are
+//! pills picked from the @ menu. The line under the words follows the draft and says who gets it.
 
 use std::collections::BTreeMap;
 
@@ -22,11 +22,13 @@ use ui::pointer::TOUCH_TARGET;
 use ui::type_::{TEXT_BASE, TEXT_TOUCH, TEXT_XS};
 use ui::{Button, ButtonSize, ButtonVariant};
 
+use super::group_file_view;
 use super::group_transcript::portrait;
 use super::rooms::GroupRoom;
 use super::take_back::{self, LastMessage};
 use super::talk::COLUMN;
 use crate::State;
+use crate::composer::Host;
 
 /// How many chats besides their own a teammate works in at once (`who_first` on the host).
 const MOST_AT_ONCE: usize = 2;
@@ -66,7 +68,7 @@ impl State {
         let room = self.crew_ui.rooms.group_mut(id);
         room.highlight = 0;
         room.error = None;
-        room.only_words = false;
+        room.note = None;
         room.end_stale_browse();
         // The saved draft is not here yet: it does not come back over this one.
         room.saved.touched |= room.saved.reading || room.saved.unread;
@@ -84,13 +86,6 @@ impl State {
             edit.insert(" ");
         });
         self.group_draft_changed(group);
-    }
-
-    /// A file was offered. Only its words could go, and nobody would know that the rest did not.
-    fn group_takes_only_words(&mut self, id: &str) {
-        let room = self.crew_ui.rooms.group_mut(id);
-        room.only_words = true;
-        room.error = None;
     }
 
     pub(super) fn group_menu_open(&self, id: &str) -> bool {
@@ -130,23 +125,27 @@ fn send(s: &mut State, id: &str, tx: &mut rune::Tx) {
 pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, phone: bool) -> El {
     let (message, mentions) = s.group_message(group);
     let blocked = s.group_send_blocked(group, &message, &mentions);
+    let host = Host::Group(group.id.clone());
+    s.session.composer.attach.shown.borrow_mut().push(host.clone());
+    let nothing = room.draft.text.trim().is_empty() && s.group_attachments(&group.id).is_empty();
+    let (files, layer) = group_file_view::staged(s, t, room, &host, phone);
     let boxed = message_box(
         t,
         MessageBox {
             key: "crew-group-composer".to_owned(),
             field_key: s.group_field(&group.id),
             phone,
-            one_row: phone && room.draft.text.is_empty() && room.back.is_none(),
+            one_row: phone && room.draft.text.is_empty() && room.back.is_none() && files.is_none(),
             busy: room.last_message() == Some(LastMessage::Stop),
+            files,
             above: above(t, group, room, phone),
             field: field(s, t, group, room, phone),
             start: Some(add(t, group, phone)),
-            end: buttons(s, t, group, room, blocked.as_deref(), phone),
+            end: buttons(s, t, group, room, blocked.as_deref(), nothing, phone),
             strip: strip(s, group, room, &message, &mentions, blocked),
         },
     );
-    let dropped = group.id.clone();
-    let boxed = boxed.on_drop_files(move |s: &mut State, _, _| s.group_takes_only_words(&dropped));
+    let boxed = group_file_view::drop_target(s, t, room, &host, boxed, layer);
     col()
         .w_full()
         .items_center()
@@ -167,12 +166,16 @@ fn strip(s: &State, group: &CrewGroupView, room: &GroupRoom, message: &str, ment
     if let Some(why) = &room.error {
         return line(why.clone(), true);
     }
-    let over = mentions.len() > MAX_MENTIONS || message.len() > crew_rooms::MAX_TEXT_BYTES;
+    if let Some(files) = room.sending_files() {
+        return line(files, false);
+    }
+    let is_refused = blocked.as_deref() == Some(words::ONLY_WORDS);
+    let over = is_refused || mentions.len() > MAX_MENTIONS || message.len() > crew_rooms::MAX_TEXT_BYTES;
     if let Some(why) = blocked.filter(|_| over) {
         return line(why, true);
     }
-    if room.only_words {
-        return line(words::ONLY_WORDS.to_owned(), false);
+    if let Some(note) = room.note {
+        return line(note.to_owned(), false);
     }
     if let Some(LastMessage::StopAndEdit(stays)) = room.last_message() {
         return line(stays, false);
@@ -206,7 +209,7 @@ fn takes_no_more(s: &State, m: &CrewMemberView) -> bool {
     its.filter(works).count() >= if one { 1 } else { MOST_AT_ONCE }
 }
 
-/// "+" is where it is in a teammate's box. The host takes no files for a group, so a press says so.
+/// "+", as in a teammate's box.
 fn add(t: &'static Tokens, group: &CrewGroupView, phone: bool) -> El {
     let (side, reach) = if phone { (36.0, TOUCH_TARGET) } else { (32.0, 32.0) };
     let id = group.id.clone();
@@ -218,7 +221,7 @@ fn add(t: &'static Tokens, group: &CrewGroupView, phone: bool) -> El {
         .rest_ink(t.colors.muted_foreground)
         .build(t)
         .key("crew-group-add")
-        .on_press(move |s: &mut State| s.group_takes_only_words(&id))
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| s.add_group_files(&id, phone, tx))
 }
 
 fn field(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, phone: bool) -> El {
@@ -244,7 +247,7 @@ fn field(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom,
             // A copied table brings a picture of itself along: its words are what is wanted.
             let only_file = !content.files().is_empty() || (content.image().is_some() && content.text().is_empty());
             if only_file {
-                s.group_takes_only_words(&pasted);
+                s.composer_paste(&Host::Group(pasted.clone()), content);
             }
             only_file
         })
@@ -281,9 +284,8 @@ fn field(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom,
 
 /// What can be done with the last message while it waits or is worked on, and Send. With nothing
 /// written, the first is alone.
-fn buttons(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, blocked: Option<&str>, phone: bool) -> El {
+fn buttons(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, blocked: Option<&str>, nothing: bool, phone: bool) -> El {
     let (side, reach) = if phone { (36.0, TOUCH_TARGET) } else { (32.0, 32.0) };
-    let nothing = room.draft.text.trim().is_empty();
     let stop = room.last_message().map(|does| take_back::button(s, t, &group.id, does, nothing, phone));
     let send_it = (stop.is_none() || !nothing).then(|| {
         let id = group.id.clone();

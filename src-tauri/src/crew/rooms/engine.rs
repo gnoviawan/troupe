@@ -26,6 +26,8 @@ mod clean_up;
 mod deliver;
 mod elsewhere;
 pub(crate) use elsewhere::{news_for, News};
+mod files;
+pub use files::Upload;
 mod hand_offs;
 pub use hand_offs::HandOffError;
 mod in_chat;
@@ -46,13 +48,14 @@ pub(crate) use places::{place_for, place_for_turn_in, Taken};
 mod read_mark;
 mod take_back;
 
+use super::files::stand_in;
 use super::live::{self, Live};
 use super::model::{
     End, Entry, NewTurn, RoomError, Target, Turn, TurnState, Wait, Waiting, WaitsFor, MAX_MENTIONS,
     MAX_MESSAGE_BYTES,
 };
 use super::sink::RoomsSink;
-use super::store::{RoomStore, Scope};
+use super::store::{RoomStore, Scope, Sent};
 use super::{watch, who_first};
 use crate::acp::AcpManager;
 use crate::crew::post::{is_paused, OwnedResolver};
@@ -73,6 +76,7 @@ const MAX_RUN: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// A turn that is taken, until it is over or back in the queue.
 struct Active {
+    member: String,
     _place: Taken,
     /// Stops the turn in the member's chat. The row is ended by whoever
     /// cancels it.
@@ -262,14 +266,28 @@ impl RoomsEngine {
         self.due.notify_one();
     }
 
-    /// Posts a person's message and queues a turn for everyone it is for:
-    /// those it mentions, or else who leads the group. Answers the message
-    /// and its turns, also when `command` posted them before.
+    /// [`Self::send_with`] without files.
+    #[cfg(test)]
     pub fn send(
         &self,
         group_id: &str,
         text: &str,
         mentions: &[String],
+        command: Option<&str>,
+    ) -> Result<Vec<Entry>, RoomError> {
+        self.send_with(group_id, text, mentions, &[], command)
+    }
+
+    /// Posts a person's message with the files it has by id, and queues a turn
+    /// for everyone it is for: those it mentions, or else who leads the group.
+    /// Answers the message and its turns, also when `command` posted them
+    /// before.
+    pub fn send_with(
+        &self,
+        group_id: &str,
+        text: &str,
+        mentions: &[String],
+        files: &[String],
         command: Option<&str>,
     ) -> Result<Vec<Entry>, RoomError> {
         // Before any refusal: the group may have changed since.
@@ -291,7 +309,7 @@ impl RoomsEngine {
             return Err(RoomError::Archived);
         }
         let text = text.trim();
-        if text.is_empty() {
+        if text.is_empty() && files.is_empty() {
             return Err(RoomError::Invalid("the message is empty".to_string()));
         }
         if text.len() > MAX_MESSAGE_BYTES {
@@ -328,9 +346,22 @@ impl RoomsEngine {
             return Err(RoomError::Unavailable);
         }
 
-        let entries = self
-            .store
-            .post(group_id, text, &mentioned, targets, command, now())?;
+        let files = self.files_to_send(group_id, files)?;
+        let only_files = text.is_empty();
+        let words = if only_files {
+            stand_in(&files)
+        } else {
+            text.to_string()
+        };
+        let sent = Sent {
+            group: group_id,
+            text: &words,
+            mentions: &mentioned,
+            files: &files,
+            only_files,
+            command,
+        };
+        let entries = self.store.post_message(sent, targets, now())?;
         self.keep_only_in_a_group(group_id)?;
         for entry in &entries {
             if let Entry::Turn(turn) = entry {
@@ -547,6 +578,7 @@ impl RoomsEngine {
             active.insert(
                 turn.id.clone(),
                 Active {
+                    member: turn.member_id.clone(),
                     _place: place,
                     cancel: cancel.clone(),
                     unsaved_chat: None,

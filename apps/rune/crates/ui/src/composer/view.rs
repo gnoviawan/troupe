@@ -22,7 +22,7 @@ use super::selector::ChipRoom;
 use super::Attachment;
 use super::actions::{add_button, send_button, send_hint};
 pub use super::attachments::picture;
-use super::attachments::{attachments, drop_overlay};
+use super::attachments::{Chips, attachments, drop_overlay};
 pub use super::glyphs::STOP;
 pub use super::input::{history_hint, phone_newline};
 use super::input::{field, field_font, placeholder_line, resuming_line, suggestion_hint};
@@ -49,7 +49,7 @@ type OnIndex<S> = Rc<dyn Fn(&mut S, usize)>;
 type OnFlag<S> = Rc<dyn Fn(&mut S, bool)>;
 type OnAdd<S> = Rc<dyn Fn(&mut S, &str, &mut Tx)>;
 type OnWidth<S> = Rc<dyn Fn(&mut S, f32, &mut Tx)>;
-type OnAttachment<S> = Rc<dyn Fn(&mut S, AttachAct)>;
+pub type OnAttachment<S> = Rc<dyn Fn(&mut S, AttachAct)>;
 
 /// A staged attachment's chip, or a file drag over the composer (`AttachmentPreviewGroup`,
 /// `useAttachmentDropZone`).
@@ -371,7 +371,15 @@ fn card<S: 'static>(t: &'static Tokens, spec: &mut Spec, hooks: &Hooks<S>, layer
     let over = if spec.one_row {
         Vec::new()
     } else {
-        attachments(t, spec, hooks, layer).into_iter().chain(spec.history.map(|h| history_hint(t, &spec.key, h))).collect()
+        let chips = Chips {
+            key: &spec.key,
+            attachments: spec.attachments,
+            thumbs: &spec.thumbs,
+            hover: spec.attachment_hover,
+            phone,
+            disabled: spec.disabled,
+        };
+        attachments(t, &chips, &hooks.attachment, layer).into_iter().chain(spec.history.map(|h| history_hint(t, &spec.key, h))).collect()
     };
     let parts = Rows {
         key: &spec.key,

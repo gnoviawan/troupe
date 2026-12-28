@@ -380,6 +380,7 @@ export const WS_COMMAND_CLASSES: Readonly<
   crew_group_delete: ['idempotent', null],
   crew_group_messages: ['read', null],
   crew_turn_steps: ['read', null],
+  crew_group_file: ['idempotent', null],
   crew_group_send: ['command', 'payload'],
   crew_group_mark_read: ['idempotent', null],
   crew_message_take_back: ['idempotent', null],

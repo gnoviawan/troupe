@@ -293,8 +293,10 @@ wire_enum! {
         CrewGroupUpsert = "crew_group_upsert",
         CrewGroupDelete = "crew_group_delete",
         // A group's conversation: `crew_group_messages` `{ groupId, before?,
-        // limit? }` → `{ entries, hasMore }`, `crew_group_send` `{ groupId,
-        // text, mentions }` → `{ entries }` (the message and its turns),
+        // limit? }` → `{ entries, hasMore }`, `crew_group_file` `{ groupId,
+        // fileId, name, mimeType, data }` → `{ file }` (kept for a message that
+        // is still to come), `crew_group_send` `{ groupId, text, mentions,
+        // files? }` → `{ entries }` (the message and its turns),
         // `crew_group_mark_read` `{ groupId, rev }` → `{ groupId, readRev }`,
         // `crew_message_take_back` `{ groupId, messageId }` → `{ takenBack,
         // readBy }` (who has read it, and then it stays),
@@ -304,9 +306,10 @@ wire_enum! {
         // `crew_turn_continue` `{ turnId }` → `{ turn }`. `crew_handoffs`
         // `{ memberId?, before?, limit? }` → `{ turns }`, newest first.
         // `CREW_GROUP_NEEDS_MENTION`, `CREW_GROUP_ARCHIVED`,
-        // `CREW_TURN_STATE` or `CREW_ROOMS_UNAVAILABLE`.
+        // `CREW_FILE_NOT_FOUND`, `CREW_TURN_STATE` or `CREW_ROOMS_UNAVAILABLE`.
         CrewGroupMessages = "crew_group_messages",
         CrewTurnSteps = "crew_turn_steps",
+        CrewGroupFile = "crew_group_file",
         CrewGroupSend = "crew_group_send",
         CrewGroupMarkRead = "crew_group_mark_read",
         CrewMessageTakeBack = "crew_message_take_back",

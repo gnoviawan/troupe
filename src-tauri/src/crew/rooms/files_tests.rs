@@ -1,0 +1,133 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! What a client may call a file, what the host takes it for, and where the
+//! host writes: only in its own folder and in the folder for copies.
+
+use super::*;
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
+const ID: &str = "0b9f3f0a-6a55-4c6a-8a0e-2f6c1f1c9a11";
+
+fn home() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    (dir, home)
+}
+
+#[test]
+fn a_name_is_a_label_and_never_a_path() {
+    for (raw, kept) in [
+        ("photo.png", "photo.png"),
+        ("../../etc/passwd", "passwd"),
+        ("..\\..\\boot.ini", "boot.ini"),
+        ("/abs/notes.txt", "notes.txt"),
+        ("../", "file"),
+        ("..", "file"),
+        ("", "file"),
+        ("a\0b\nc.txt", "abc.txt"),
+        ("invoice\u{202e}gpj.exe", "invoicegpj.exe"),
+        ("a:b*c?.txt", "a_b_c_.txt"),
+        ("report. . ", "report"),
+        ("con", "_con"),
+        ("LPT1.txt", "_LPT1.txt"),
+        ("Laporan akhir 2026.pdf", "Laporan akhir 2026.pdf"),
+    ] {
+        assert_eq!(clean_name(raw), kept, "{raw:?}");
+    }
+}
+
+#[test]
+fn a_long_name_is_cut_and_keeps_its_ending() {
+    let name = clean_name(&format!("{}.pdf", "é".repeat(300)));
+    assert!(name.len() <= MAX_NAME_BYTES);
+    assert!(name.starts_with("éé") && name.ends_with("é.pdf"));
+    let name = clean_name(&"x".repeat(300));
+    assert_eq!(name.len(), MAX_NAME_BYTES);
+}
+
+#[test]
+fn a_picture_is_one_by_its_bytes_and_not_by_what_a_client_says() {
+    assert_eq!(type_of(PNG, "text/plain"), "image/png");
+    assert_eq!(type_of(b"<svg xmlns='x'/>", ""), "image/svg+xml");
+    assert_eq!(type_of(b"<script>", "image/png"), ANY_TYPE);
+    assert_eq!(type_of(b"%PDF-1.7", "application/pdf"), "application/pdf");
+    assert_eq!(type_of(b"hi", "Text/Plain; charset=utf-8"), "text/plain");
+    for claimed in ["", "text", "a/b/c", "text/\r\nx: y", "te xt/plain"] {
+        assert_eq!(type_of(b"hi", claimed), ANY_TYPE, "{claimed:?}");
+    }
+}
+
+#[test]
+fn only_an_id_of_this_host_names_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = RoomFiles::beside(&dir.path().join("crew-rooms.sqlite"));
+    for id in [
+        "",
+        "..",
+        "../crew.json",
+        &ID.to_uppercase(),
+        &ID.replace('-', ""),
+    ] {
+        assert!(files.write(id, b"x").is_err(), "{id:?}");
+        assert!(files.read(id).is_err(), "{id:?}");
+    }
+    files.write(ID, PNG).unwrap();
+    assert!(files.has(ID));
+    assert_eq!(files.read(ID).unwrap(), PNG);
+    files.remove(ID).unwrap();
+    files.remove(ID).unwrap();
+    assert!(!files.has(ID));
+}
+
+#[cfg(unix)]
+#[test]
+fn nobody_else_on_the_machine_can_read_the_files() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let files = RoomFiles::beside(&dir.path().join("crew-rooms.sqlite"));
+    files.write(ID, PNG).unwrap();
+    let path = files.path(ID).unwrap();
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&path), 0o600);
+    assert_eq!(mode(path.parent().unwrap()), 0o700);
+}
+
+#[test]
+fn a_copy_that_was_changed_stays_and_an_untouched_one_goes() {
+    let (_dir, home) = home();
+    put_copy(&home, "launch", "a.txt", b"as sent").unwrap();
+    put_copy(&home, "launch", "b.txt", b"as sent").unwrap();
+    let copy = |name: &str| home.join(copy_path("launch", name));
+    fs::write(copy("b.txt"), b"by ana!").unwrap();
+    // Given again, it stays as the member left it.
+    put_copy(&home, "launch", "b.txt", b"as sent").unwrap();
+    assert_eq!(fs::read(copy("b.txt")).unwrap(), b"by ana!");
+
+    remove_copy(&home, "launch", "a.txt", b"as sent").unwrap();
+    remove_copy(&home, "launch", "b.txt", b"as sent").unwrap();
+    assert!(!copy("a.txt").exists());
+    assert!(copy("b.txt").exists());
+}
+
+#[test]
+fn a_folder_that_holds_only_copies_goes_with_the_last_one() {
+    let (_dir, home) = home();
+    put_copy(&home, "launch", "a.txt", b"as sent").unwrap();
+    remove_copy(&home, "launch", "a.txt", b"as sent").unwrap();
+    assert!(!home.join("groups/launch").exists());
+    assert!(home.join("groups").is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_is_written_or_removed_through_a_link() {
+    let (_other, outside) = home();
+    let (_dir, home) = home();
+    std::os::unix::fs::symlink(&outside, home.join("groups")).unwrap();
+    assert!(put_copy(&home, "launch", "a.txt", b"as sent").is_err());
+    assert!(!outside.join("launch").exists());
+
+    fs::create_dir_all(outside.join("launch/files")).unwrap();
+    fs::write(outside.join("launch/files/a.txt"), b"as sent").unwrap();
+    remove_copy(&home, "launch", "a.txt", b"as sent").unwrap();
+    assert!(outside.join("launch/files/a.txt").exists());
+}

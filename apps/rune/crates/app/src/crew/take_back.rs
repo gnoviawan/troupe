@@ -33,6 +33,8 @@ const REFUSED: &str = "Could not take it back";
 pub(super) struct Taking {
     pub(super) id: String,
     pub(super) words: String,
+    /// It has files, which the host deletes with it.
+    files: bool,
     answer: Answer,
 }
 
@@ -70,6 +72,9 @@ pub(super) enum LastMessage {
 impl GroupRoom {
     /// Offer `words` over the field, under what is offered there already.
     pub(super) fn offer(&mut self, words: &str) {
+        if words.is_empty() {
+            return;
+        }
         let before = self.back.take().map(|before| before + "\n");
         self.back = Some(before.unwrap_or_default() + words);
     }
@@ -125,11 +130,12 @@ impl State {
         let words = room
             .room
             .message(&request)
-            .map(|message| message.text.clone());
+            .map(|message| (message.text.clone(), !message.files.is_empty()));
         let held = words.is_some() && room.saved.reading;
-        room.taking = words.map(|words| Taking {
+        room.taking = words.map(|(words, files)| Taking {
             id: request.clone(),
             words,
+            files,
             answer: if held {
                 Answer::Held { stops }
             } else {
@@ -263,7 +269,7 @@ impl State {
     /// The host did what was asked, so the words are free to be changed.
     pub(super) fn give_words_back(&mut self, id: &str) {
         if let Some(taking) = self.crew_ui.rooms.group_mut(id).taking.take() {
-            self.put_group_words_back(id, &taking.words);
+            self.put_group_message_back(id, &taking);
         }
     }
 
@@ -272,15 +278,17 @@ impl State {
     pub(super) fn messages_gone(&mut self, id: &str, gone: Vec<Message>) {
         for message in gone {
             log::info!("[crew.rooms] a message of group {id} was taken back");
+            let files: Vec<String> = message.files.iter().map(|file| file.id.clone()).collect();
             // The same words again are a new message, also when the first send was never answered.
             let sent = fingerprint(
                 "crew_group_send",
-                &send_payload(id, &message.text, &message.mentions),
+                &send_payload(id, &message.text, &message.mentions, &files),
             );
             self.crew_ui.rooms.commands.remove(&sent);
             let room = self.crew_ui.rooms.group_mut(id);
+            room.outbox.forget(&files);
             if let Some(taking) = room.taking.take_if(|taking| taking.id == message.id) {
-                self.put_group_words_back(id, &taking.words);
+                self.put_group_message_back(id, &taking);
             }
         }
     }
@@ -298,6 +306,9 @@ impl State {
         };
         if room.room.message(&taking.id).is_none() {
             room.offer(&taking.words);
+            if taking.files {
+                self.put_group_files_back(id, &taking.id);
+            }
         } else if taking.answer == Answer::Lost {
             self.toast_error(REFUSED, NOT_ANSWERED);
         }
@@ -316,6 +327,7 @@ impl State {
         room.taking = Some(Taking {
             id: message,
             words,
+            files: false,
             answer: Answer::Missed,
         });
         if room.fresh {
@@ -338,6 +350,14 @@ impl State {
                 .map(|(at, m)| (at, m.id.clone()))
                 .collect(),
         ))
+    }
+
+    /// What a message had is back in the box.
+    fn put_group_message_back(&mut self, id: &str, taking: &Taking) {
+        self.put_group_words_back(id, &taking.words);
+        if taking.files {
+            self.put_group_files_back(id, &taking.id);
+        }
     }
 
     /// The words of the last message return to an empty field. Over something else that is being

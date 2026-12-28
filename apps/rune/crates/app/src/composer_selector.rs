@@ -104,6 +104,7 @@ impl State {
     /// The agent the launcher's chip names: the pick, else the first config.
     pub(crate) fn shown_agent_id(&self, host: &Host) -> Option<String> {
         match host {
+            Host::Group(_) => None,
             Host::Chat(id) => self.chat_config_id(id),
             Host::Launcher(_) => {
                 let agents = &self.session.composer.agents;
@@ -137,7 +138,7 @@ impl State {
     /// other agent a chat's tab shows.
     fn selector_list_target(&self, host: &Host) -> Option<String> {
         match host {
-            Host::Launcher(_) => self.shown_agent_id(host),
+            Host::Launcher(_) | Host::Group(_) => self.shown_agent_id(host),
             Host::Chat(_) => self.draft(host).and_then(|d| d.selector.viewed_agent().map(str::to_owned)),
         }
     }
@@ -532,7 +533,7 @@ impl State {
                 Host::Chat(_) => self.selector_act(host, SelectorAct::SelectTab(id), tx),
                 // The launcher takes and starts the agent it opens, so the keys only reach its
                 // tile, and Enter there opens it.
-                Host::Launcher(_) => tx.focus(format!("{}-tab-{id}", host.key()), true),
+                Host::Launcher(_) | Host::Group(_) => tx.focus(format!("{}-tab-{id}", host.key()), true),
             },
             KeyStep::Act(act, words) => {
                 self.selector_act(host, act, tx);
@@ -844,6 +845,7 @@ impl State {
                 Host::Launcher(_) => {
                     self.launcher_model_pick(host, &config_id, model_id, values, &ctx.catalog())
                 }
+                Host::Group(_) => {}
             }
             return;
         }
@@ -892,6 +894,7 @@ impl State {
                 self.launcher_model_pick(host, &config_id, model_id, pick.values, &known);
                 self.draft_mut(host).selector.follow_pick();
             }
+            Host::Group(_) => {}
         }
     }
 
@@ -1044,6 +1047,7 @@ impl State {
                     self.session.composer.selector.optimistic.insert((session.clone(), option_id.to_owned()), (value, call));
                 }
             }
+            Host::Group(_) => {}
             Host::Launcher(_) => {
                 let Some(config_id) = self.shown_agent_id(host) else {
                     return;

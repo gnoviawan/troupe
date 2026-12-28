@@ -158,6 +158,8 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("crew_group_delete", CommandClass::idempotent()),
     ("crew_group_messages", CommandClass::read()),
     ("crew_turn_steps", CommandClass::read()),
+    // The client names the file, so a repeat finds it stored.
+    ("crew_group_file", CommandClass::idempotent()),
     // A resend after a lost reply must not post the message again.
     ("crew_group_send", CommandClass::command(Replay::Payload)),
     ("crew_group_mark_read", CommandClass::idempotent()),

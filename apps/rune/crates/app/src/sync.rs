@@ -536,6 +536,9 @@ impl State {
             self.leave_crew();
         }
         let kept = self.crew.relink(&computer);
+        if let Some(images) = &self.session.chat.images {
+            images.ask_refused_again();
+        }
         // About and its unsaved ROLE.md drafts are screen state, not link state: replacing
         // the link to the same host must not throw away text the user typed before the blur
         // save can run again. Memory and the mutation flags do re-read or settle on the new

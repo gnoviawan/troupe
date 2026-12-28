@@ -96,3 +96,14 @@ fn a_failed_later_window_fails_the_read() {
     assert_eq!(asked.len(), 2);
     assert_eq!(done, ("/p/clip.mp4".to_owned(), Err(not_found())));
 }
+
+#[test]
+fn a_file_of_a_group_is_read_by_its_id() {
+    let key = model::crew_group_files::key("shop-team", "4f0c");
+    let (asked, done) = read(&key, vec![Ok(RawWindow::Whole(vec![7]))]);
+    assert_eq!(
+        asked,
+        vec!["/fs/group-file?group=shop-team&file=4f0c&offset=0&length=2097152"]
+    );
+    assert_eq!(done, (key, Ok(vec![7])));
+}

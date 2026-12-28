@@ -1,6 +1,6 @@
 //! The message box a person writes to teammates in: a card with the words over its buttons, on a
 //! strip that always says who gets them. A teammate's chat draws it through [`super::view`], which
-//! adds what only a chat has (files, `/`, waiting messages); a group and Today call
+//! adds what only a chat has (`/`, waiting messages); a group and Today call
 //! [`message_box`].
 
 use rune::{col, row, text, El};
@@ -39,6 +39,8 @@ pub struct MessageBox {
     pub one_row: bool,
     /// Somebody works on the last message.
     pub busy: bool,
+    /// What goes along with the words, over them.
+    pub files: Option<El>,
     /// A caption over the words ("History 2/6").
     pub above: Option<El>,
     pub field: El,
@@ -99,12 +101,13 @@ pub fn message_box(t: &Tokens, parts: MessageBox) -> El {
             key: &parts.key,
             phone,
             one_row: parts.one_row,
-            pad: match (phone, parts.above.is_some()) {
-                (_, true) => [7.0, 16.0, 4.0, 16.0],
-                (true, false) => [12.0, 16.0, 2.0, 16.0],
+            pad: match (phone, parts.files.is_some()) {
+                _ if parts.above.is_some() => [7.0, 16.0, 4.0, 16.0],
+                (true, _) => [12.0, 16.0, 2.0, 16.0],
                 (false, false) => [14.0, 16.0, 4.0, 16.0],
+                (false, true) => [12.0, 16.0, 4.0, 16.0],
             },
-            over: parts.above.into_iter().collect(),
+            over: parts.files.into_iter().chain(parts.above).collect(),
             prompt: col().child(parts.field),
             start: parts.start,
             end: parts.end,

@@ -19,6 +19,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use model::chat_media::ImageSource;
+use model::crew_group_files::of_key;
 use model::picture_bytes::picture_bytes;
 use rune::{Image, ImageCache, Waker};
 
@@ -212,6 +213,12 @@ impl ChatImages {
         });
         self.seen.borrow_mut().insert(key.to_owned(), image);
         true
+    }
+
+    /// A new link: the files of a group that could not be read on the old one are asked for again
+    /// when they show.
+    pub fn ask_refused_again(&self) {
+        self.seen.borrow_mut().retain(|key, image| image.is_some() || of_key(key).is_none());
     }
 
     /// Whether a read or fetch of `key` is on its way.

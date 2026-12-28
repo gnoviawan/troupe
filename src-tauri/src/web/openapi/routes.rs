@@ -56,7 +56,7 @@ use crate::web::troupe_mcp::api::ForgetBody;
 use crate::web::troupe_mcp::control::{McpStatus, SettingsChange};
 use crate::web::fs_api::{
     CopyRequest, DeleteRequest, DirectoryEntryDto, FileContentDto, FileInfoDto, GitInitRequest,
-    MkdirRequest, PathQuery, RawQuery, RenameRequest, WriteRequest,
+    GroupFileQuery, MkdirRequest, PathQuery, RawQuery, RenameRequest, WriteRequest,
 };
 use crate::web::git_api::{
     GitBranchNameRequest, GitCheckoutBranchRequest, GitCommitRequest, GitCreateBranchRequest,
@@ -122,6 +122,9 @@ const IMAGES: &[&str] = &["image/png", "image/jpeg", "image/webp", "image/gif", 
 /// files `/fs/raw` serves.
 /// Pictures `GET /chat/image` returns.
 const CHAT_IMAGE: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif", "image/x-icon", "image/svg+xml"];
+
+/// Pictures as such, everything else as bytes.
+const GROUP_FILE: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif", "image/x-icon", "image/svg+xml", "application/octet-stream"];
 
 pub(super) const MEDIA: &[&str] = &[
     "image/png",
@@ -281,6 +284,10 @@ pub static ROUTES: &[ApiRoute] = &[
     ApiRoute::get("/fs/raw", Tag::Fs, "Read a media file's raw bytes")
         .query::<RawQuery>()
         .reply(Reply::ByteWindows(MEDIA)),
+    ApiRoute::get("/fs/group-file", Tag::Fs, "Read a file somebody sent to a Crew group")
+        .query::<GroupFileQuery>()
+        .reply(Reply::ByteWindows(GROUP_FILE))
+        .describe("Only a file that a message of the group has. A picture is served as one, anything else as `application/octet-stream` to be saved."),
     ApiRoute::get("/fs/info", Tag::Fs, "File metadata")
         .query::<PathQuery>()
         .ipc::<FileInfoDto>(),

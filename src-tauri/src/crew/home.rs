@@ -303,7 +303,7 @@ fn has_parked_owner(name: &str) -> bool {
 
 /// `path` as its real path when it is a real folder (not a link) whose
 /// real parent is `parent`, which the caller passes already real.
-fn contained(path: &Path, parent: &Path) -> io::Result<PathBuf> {
+pub(super) fn contained(path: &Path, parent: &Path) -> io::Result<PathBuf> {
     if !std::fs::symlink_metadata(path)?.is_dir() {
         return Err(io::Error::other(format!(
             "{} is a link or a file, not a folder",

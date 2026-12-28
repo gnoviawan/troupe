@@ -51,7 +51,7 @@ impl RoomStore {
         let turns = end_turns(&tx, id, now)?;
         tx.execute(
             "UPDATE entry SET kind = ?2, rev = ?3, group_id = NULL, text = NULL,
-                 mentions_json = NULL, posted_rev = NULL
+                 mentions_json = NULL, files_json = NULL, only_files = 0, posted_rev = NULL
              WHERE id = ?1",
             params![id, TAKEN_BACK, next_rev(&tx)?],
         )?;

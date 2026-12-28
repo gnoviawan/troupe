@@ -32,7 +32,8 @@ impl RoomsEngine {
         };
         let no_chat_left = self.delete_gone_chats();
         let nothing_left_to_stop = self.stop_ended_chats();
-        self.end_let_go() && all_cleared && no_chat_left && nothing_left_to_stop
+        let no_file_left = self.remove_files();
+        self.end_let_go() && all_cleared && no_chat_left && nothing_left_to_stop && no_file_left
     }
 
     /// Keeps the chats that ended with this change of the crew.

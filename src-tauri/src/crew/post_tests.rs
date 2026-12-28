@@ -35,6 +35,7 @@ fn id(raw: &str) -> MemberId {
 fn a_turn() -> Turn {
     Turn {
         content: "ok".into(),
+        pictures: Vec::new(),
         record: "ok".into(),
         turn_id: format!("turn-{}", uuid::Uuid::new_v4()),
         origin: TurnOrigin::User,

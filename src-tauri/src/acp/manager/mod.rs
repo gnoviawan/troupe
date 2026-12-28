@@ -1829,6 +1829,12 @@ impl AcpManager {
             .ok_or_else(|| format!("unknown agent: {agent_id}"))
     }
 
+    /// Whether the agent says it takes pictures in a prompt.
+    pub(crate) fn takes_pictures(&self, agent_id: &AgentId) -> bool {
+        self.capabilities(agent_id)
+            .is_ok_and(|caps| caps.prompt_capabilities.image)
+    }
+
     /// Whether the agent says it can open a chat again that it had before.
     pub(crate) fn can_reopen_chats(&self, agent_id: &AgentId) -> bool {
         self.capabilities(agent_id).is_ok_and(|caps| {
