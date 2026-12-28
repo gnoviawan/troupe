@@ -75,6 +75,7 @@ mod activity;
 pub(crate) use activity::{ParentActivity, ParentActivitySource};
 mod close;
 mod discard_empty;
+mod end_chat;
 mod exit;
 pub(crate) use gates::{
     gate_mcp_servers, is_claude_agent_acp, is_reopen_unsupported, ApiKey, AuthCredential, ConfigOptionValue,
@@ -3131,7 +3132,8 @@ impl AcpManager {
         }
         if let Some(agent_id) = recorded_agent_id.filter(|id| !id.is_empty()) {
             let recorded = AgentId(agent_id.to_string());
-            if !stop.contains(&recorded) {
+            // It may run other chats by now, and this one is not on it.
+            if !stop.contains(&recorded) && !self.holds_another_chat(&recorded, session_id).await {
                 stop.push(recorded);
             }
         }
