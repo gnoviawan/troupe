@@ -252,7 +252,7 @@ internal fun showAllLabel(command: String): String {
 
 /**
  * The primary, Always and Reject, then any other option on a line of its own. The others scroll when the
- * screen has no room for all of them. With [typing] none of them is blue: Send is. Once one is chosen
+ * screen has no room for all of them. With [typing] none of them is blue, Send is, and they are equally wide. Once one is chosen
  * ([PermissionRequest.sent]) it says so, and none can be tapped until the computer has the answer.
  */
 @Composable
@@ -270,7 +270,7 @@ internal fun PermissionButtons(request: PermissionRequest, onEvent: (ComposerEve
     // Consent to a browser is Allow or Not now; the standing grant is the quieter line.
     val quiet = if (browser) listOfNotNull(layout.always) + layout.quiet else layout.quiet
     Column {
-        ButtonRow(Modifier.semantics { contentDescription = "Permission options" }) {
+        ButtonRow(Modifier.semantics { contentDescription = "Permission options" }, equal = typing) {
             layout.primary?.let { DecisionButton(label(it.optionId, if (browser) BROWSER_ALLOW else it.name), primary = !typing, enabled = sent == null) { pick(it) } }
             layout.always?.takeIf { !browser }?.let { DecisionButton(label(it.optionId, ALWAYS_LABEL), enabled = sent == null) { pick(it) } }
             DecisionButton(label(layout.reject.optionId, if (browser) BROWSER_DENY else layout.reject.label), enabled = sent == null) {
@@ -335,8 +335,8 @@ internal fun AlwaysAllowSheet(confirm: ComposerSheet.ConfirmAlways, agentName: S
         visible = true,
         onDismissRequest = { onEvent(ComposerEvent.CloseSheet) },
         title = "Always allow this?",
-        bodyPadding = PaddingValues(horizontal = 24.dp),
-        bodySpacing = 12.dp,
+        bodyPadding = PaddingValues(horizontal = 20.dp),
+        bodySpacing = 10.dp,
         footer = {
             ButtonRow {
                 DecisionButton(confirm.label, primary = true) {
@@ -346,9 +346,9 @@ internal fun AlwaysAllowSheet(confirm: ComposerSheet.ConfirmAlways, agentName: S
             }
         },
     ) {
-        DecisionNote("$agentName will remember it and stop asking before it does this again.")
+        DecisionNote("$agentName will remember it and stop asking before it does this again.", Modifier.padding(horizontal = 4.dp))
         ScrollBox(
-            Modifier.fillMaxWidth().padding(bottom = 12.dp).background(TroupeTheme.colors.muted, WellShape).padding(horizontal = 14.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().padding(bottom = 4.dp).background(TroupeTheme.colors.muted, WellShape).padding(horizontal = 14.dp, vertical = 12.dp),
             maxHeight = 156.dp,
         ) {
             Text(remember(confirm.scope) { commandToRead(confirm.scope) }, style = TroupeTheme.typography.command, color = TroupeTheme.colors.foreground)

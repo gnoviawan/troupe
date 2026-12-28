@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.sheet.SheetLayer
 import dev.usetroupe.android.feature.chat.composer.ChatComposer
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.ComposerFakes
@@ -63,7 +64,7 @@ class NeedsYouStatesScreenshotTest {
         composeRule.setContent {
             TroupeTheme(dark = dark, reducedMotion = true) {
                 CompositionLocalProvider(LocalWorkEnvironment provides WorkEnvironment(nowMs = TranscriptFakes.THINKING_STARTED_AT + 3_000)) {
-                    TranscriptOverlayBox(Modifier.background(TroupeTheme.colors.terminalBg)) {
+                    SheetLayer(Modifier.background(TroupeTheme.colors.terminalBg)) {
                         Column(Modifier.fillMaxSize()) {
                             StandInChatHeader("Fix footer overlap on login", transcript.agent, status, warning)
                             Box(Modifier.weight(1f)) {
@@ -219,8 +220,7 @@ class NeedsYouStatesScreenshotTest {
         screen(true, ComposerFakes.question)
         composeRule.onNodeWithText("1 of 2").assertIsDisplayed()
         composeRule.onNodeWithText("Recommended").assertIsDisplayed()
-        composeRule.onNodeWithText("Answer in my own words").assertIsDisplayed()
-        composeRule.onNodeWithText("Or type your own answer", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("Or write your own answer", useUnmergedTree = true).assertExists()
         SystemClock.sleep(500)
         composeRule.onNodeWithText("Next").performClick()
         composeRule.onNodeWithText("Skip").performClick()

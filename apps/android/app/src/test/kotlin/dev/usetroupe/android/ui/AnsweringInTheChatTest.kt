@@ -36,6 +36,7 @@ import dev.usetroupe.android.feature.chat.composer.InstallStep
 import dev.usetroupe.android.feature.chat.composer.PermissionAnswer
 import dev.usetroupe.android.feature.chat.composer.QuestionEvent
 import dev.usetroupe.android.feature.chat.composer.SendMode
+import dev.usetroupe.android.feature.chat.composer.canAnswer
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import kotlinx.coroutines.CompletableDeferred
@@ -48,6 +49,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -318,6 +320,59 @@ class AnsweringInTheChatTest {
         runCurrent()
         assertEquals("Neither of them", vm.composer.value.draft.text)
         assertEquals("The answer was not sent.", (vm.composer.value.notice as ComposerNotice.TurnError).title)
+    }
+
+    @Test
+    fun anOwnAnswerThatWasNotSentIsInTheFieldAgainAndNotInTheCard() = runTest(main.dispatcher) {
+        ws.live("c1")
+        running()
+        model { copy(pendingQuestions = listOf(question("q1").copy(allowFreeText = true))) }
+        val vm = open()
+        ws.questionResult = QuestionResult.Failed(null, "timeout")
+        say(vm, "Neither of them")
+        assertEquals("Neither of them", vm.composer.value.draft.text)
+        assertEquals("The answer was not sent.", (vm.composer.value.notice as ComposerNotice.TurnError).title)
+        assertFalse("nothing that nobody sees can go out", vm.composer.value.question!!.canAnswer())
+
+        ws.questionResult = QuestionResult.Answered
+        vm.onComposer(ComposerEvent.Question(QuestionEvent.Pick("b")))
+        runCurrent()
+        assertEquals("a pick does not drop them", "Neither of them", vm.composer.value.draft.text)
+        vm.onComposer(ComposerEvent.Send)
+        runCurrent()
+        assertEquals(listOf("Neither of them"), ws.questionAnswers.last().second)
+    }
+
+    @Test
+    fun aPickIsStillTheReadersAfterTheyLookedAtAnotherChatWithAQuestion() = runTest(main.dispatcher) {
+        ws.live("c1")
+        model { copy(pendingQuestions = listOf(question("q1"))) }
+        ws.transcriptOf("c2").value = ws.transcriptOf("c2").value.copy(pendingQuestions = listOf(question("q2")))
+        val vm = open()
+        fun picked() = vm.composer.value.question?.let { it.requestId to it.steps.single().selected }
+        vm.onComposer(ComposerEvent.Question(QuestionEvent.Pick("b")))
+        runCurrent()
+        vm.show("c2")
+        runCurrent()
+        assertEquals("q2" to setOf("a"), picked())
+        vm.onComposer(ComposerEvent.Question(QuestionEvent.Pick("b")))
+        vm.onComposer(ComposerEvent.Question(QuestionEvent.Pick("a")))
+        runCurrent()
+        vm.show("c1")
+        runCurrent()
+        assertEquals("q1" to setOf("b"), picked())
+
+        ws.replies = CompletableDeferred()
+        vm.onComposer(ComposerEvent.Question(QuestionEvent.Submit))
+        runCurrent()
+        vm.show("c2")
+        runCurrent()
+        vm.show("c1")
+        runCurrent()
+        assertTrue("its answer is on the way", vm.composer.value.question!!.submitting)
+        ws.replies?.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("q1" to listOf("b")), ws.questionAnswers)
     }
 
     @Test

@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -38,7 +39,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.sheet.OverlayContent
-import dev.usetroupe.android.core.design.sheet.ReportClosed
+import dev.usetroupe.android.core.design.sheet.OverPage
+import dev.usetroupe.android.core.design.sheet.coversPage
 import dev.usetroupe.android.core.design.sheet.overlayVisible
 
 /**
@@ -46,7 +48,7 @@ import dev.usetroupe.android.core.design.sheet.overlayVisible
  * a `card` with a 1dp `border`, 16dp radius, 24dp padding and `shadow-lg`, 16dp side gutters inside
  * the safe areas, a body that scrolls when the card hits its max height, and a footer whose buttons
  * stack full width at 44dp with the confirm on top. Fades and zooms in over 200ms, out over 140ms.
- * Drawn inside the caller's layout, like [dev.usetroupe.android.core.design.sheet.TroupeMobileSheet].
+ * Drawn over the whole page, like [dev.usetroupe.android.core.design.sheet.TroupeMobileSheet].
  */
 @Composable
 fun TroupePhoneModal(
@@ -61,25 +63,46 @@ fun TroupePhoneModal(
     destructive: Boolean = false,
     body: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
+    OverPage(overlayVisible(visible)) { shown, onClosed ->
+        OpenModal(shown, onClosed, onDismissRequest, title, confirmLabel, onConfirm, modifier, message, dismissLabel, destructive, body)
+    }
+}
+
+/** The modal from its first frame until its close has played, which it tells with [onClosed]. */
+@Composable
+private fun OpenModal(
+    shown: Boolean,
+    onClosed: () -> Unit,
+    onDismissRequest: () -> Unit,
+    title: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    modifier: Modifier,
+    message: String?,
+    dismissLabel: String,
+    destructive: Boolean,
+    body: (@Composable ColumnScope.() -> Unit)?,
+) {
     val colors = TroupeTheme.colors
     val shadows = TroupeTheme.shadows
     val type = TroupeTheme.typography
     val reduced = TroupeTheme.reducedMotion
     val dismiss by rememberUpdatedState(onDismissRequest)
-    val shown = overlayVisible(visible)
     BackHandler(enabled = shown) { dismiss() }
 
     // Starts hidden, so a modal composed already visible still plays its entrance.
     val state = remember { MutableTransitionState(false) }
     state.targetState = shown
     val transition = rememberTransition(state, label = "modal")
-    ReportClosed(!state.currentState && !state.targetState)
+    val closed = !state.currentState && !state.targetState
+    LaunchedEffect(closed) { if (closed) onClosed() }
+    DarkenBars(up = shown, navigation = true)
 
     val enterMs = if (reduced) 0 else TroupeDurations.DIALOG_IN
     val exitMs = if (reduced) 0 else TroupeDurations.DIALOG_OUT
-    if (!state.currentState && !state.targetState) return
+    if (closed) return
     // The second tap of a double tap must not answer a question that opens under the finger.
-    Box(modifier.fillMaxSize().inertWhile(closing = !shown).blockTouches(Unit) { !state.currentState }) {
+    Box(modifier.fillMaxSize().then(if (shown) Modifier.coversPage(title) else Modifier.inertWhile(closing = true)).blockTouches(Unit) { !state.currentState }) {
         transition.AnimatedVisibility(
             visible = { it },
             enter = fadeIn(tween(enterMs, easing = TroupeEasing.Out)),

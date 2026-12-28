@@ -51,6 +51,7 @@ import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
+import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.troupeShadow
 import dev.usetroupe.android.core.model.ToolCallContent
@@ -356,7 +357,7 @@ private fun CallStepRow(line: CallLine, modifier: Modifier = Modifier) {
         ) {
             Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
                 if (line.running) {
-                    CometSpinner(size = 13.dp)
+                    TroupeSpinner(size = 13.dp)
                 } else {
                     Icon(
                         line.icon.vector(),
