@@ -37,6 +37,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -49,6 +50,9 @@ class ChatConnectorsTest : PlatformTest() {
     private val chatId = SessionId(Fixtures.CHAT)
     private val link = FakeHostLink()
     private val idle = SwitchGateInputs()
+
+    /** What the computer says the chat is doing (`chat_activity.busy`). */
+    private var hostBusy = false
 
     private val chat = ChatSummary(
         id = chatId,
@@ -80,7 +84,7 @@ class ChatConnectorsTest : PlatformTest() {
         val agents = AgentsRepository(link, backgroundScope)
         val picker = PickerRepository(link, backgroundScope)
         val list = ConnectorsRepository(link, backgroundScope)
-        val actions = ChatActions(link, agents, picker, backgroundScope, connectors = list)
+        val actions = ChatActions(link, agents, picker, backgroundScope, connectors = list, hostBusy = { hostBusy })
         runCurrent()
         val entry = checkNotNull(picker.entryForConfig("fake-longrun"))
         return Host(ChatConnectors(link, list, agents, picker, actions, backgroundScope), actions, agents, entry)
@@ -188,6 +192,30 @@ class ChatConnectorsTest : PlatformTest() {
 
         assertTrue(link.calls.none { it.type in RESTART_FRAMES })
         assertEquals(PromptRoute.Open(), host.actions.prompt(chatId).value.route)
+    }
+
+    /** The agent list can take as long as a lost connection, and a desktop or an automation can start a turn meanwhile. */
+    @Test
+    fun `a chat that starts to work while the restart asks for the agents is left alone`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host(live = owning(Fixtures.CHAT))
+        val list = link.hold(WsRequestType.ListAgents)
+        val restart = async { host.chats.restart(chat, idle) }
+        runCurrent()
+        hostBusy = true
+        list.complete(Unit)
+
+        assertEquals(RestartResult.Blocked(RestartBlock.Busy), restart.await())
+        assertTrue(link.calls.none { it.type in RESTART_FRAMES })
+        assertEquals(PromptRoute.Open(), host.actions.prompt(chatId).value.route)
+    }
+
+    @Test
+    fun `an agent that works in the chat on its own is left alone`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host(live = owning(Fixtures.CHAT))
+        link.respond(WsRequestType.ListAgents, owning(Fixtures.CHAT).map { it.copy(workingSessions = listOf(chatId)) })
+
+        assertEquals(RestartResult.Blocked(RestartBlock.Busy), host.chats.restart(chat, idle))
+        assertTrue(link.calls.none { it.type in RESTART_FRAMES })
     }
 
     @Test

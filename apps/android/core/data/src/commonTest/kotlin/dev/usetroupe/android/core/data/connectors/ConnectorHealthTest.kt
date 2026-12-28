@@ -126,6 +126,22 @@ class ConnectorHealthTest : PlatformTest() {
         assertEquals(emptyList(), asked)
     }
 
+    /** An approved phone and an updated computer both answer the next time a screen asks. */
+    @Test
+    fun `a refusal does not outlive its reason`() = runTest(UnconfinedTestDispatcher()) {
+        val served = icons
+        icons = """{"success":false,"code":"READ_ONLY","error":"Read only"}""" to 403
+        val health = health()
+        health.look(listOf(files, api), dark = true)
+        assertEquals(emptyMap(), health.statuses.value)
+
+        icons = served
+        health.look(listOf(files, api), dark = true)
+
+        assertEquals(mapOf("stdio" to ConnectorStatus.Works(2), "http" to ConnectorStatus.SignInNeeded), health.statuses.value)
+        assertEquals("data:image/png;base64,AA==", health.logos.value["http"]?.dataUri)
+    }
+
     @Test
     fun `a try that lost the computer says nothing about the connector`() = runTest(UnconfinedTestDispatcher()) {
         val lost = WorkspaceHttp { request ->

@@ -18,6 +18,7 @@ import dev.usetroupe.android.core.model.Connector
 import dev.usetroupe.android.core.model.ConnectorLaunch
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.session.ComposerConnectors
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
@@ -40,6 +41,9 @@ class FakeConnectors(vararg connectors: Connector) : ComposerConnectors {
 
     /** Set to have the computer not save a switch. */
     var refusal: ConnectorSave? = null
+
+    /** Set to have the computer answer only when it completes. */
+    var hold: CompletableDeferred<Unit>? = null
     var check: RestartCheck = RestartCheck.Ready(stopsBackgroundWork = false)
     var restartResult: RestartResult = RestartResult.Restarted(AgentId("agent-2"), LaunchConnectors.None)
     val restarts = mutableListOf<String>()
@@ -52,6 +56,7 @@ class FakeConnectors(vararg connectors: Connector) : ComposerConnectors {
     override fun capabilities(chatId: SessionId?, configId: String?): Flow<AgentCapabilities?> = capabilities
 
     override suspend fun setEnabled(id: String, on: Boolean): ConnectorSave {
+        hold?.await()
         refusal?.let { return it }
         val changed = (list.value as ConnectorsState.Ready).connectors.map { if (it.id == id) it.withEnabled(on) else it }
         list.value = ConnectorsState.Ready(changed)
@@ -79,10 +84,14 @@ class FakeConnectors(vararg connectors: Connector) : ComposerConnectors {
 
     override suspend fun restart(chat: ChatSummary, gate: SwitchGateInputs): RestartResult {
         restarts += chat.id.value
+        hold?.await()
         return restartResult
     }
 
-    override suspend fun startSignIn(url: String) = signInStart
+    override suspend fun startSignIn(url: String): ConnectorAnswer<ConnectorSignIn> {
+        hold?.await()
+        return signInStart
+    }
 
     override suspend fun finishSignIn(callbackUrl: String): ConnectorAnswer<Unit> {
         finished += callbackUrl

@@ -21,6 +21,7 @@ import dev.usetroupe.android.fakes.FakeConnectors
 import dev.usetroupe.android.fakes.FakeConnectors.Companion.connector
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
+import dev.usetroupe.android.fakes.Fixtures
 import dev.usetroupe.android.feature.chat.composer.AddPage
 import dev.usetroupe.android.feature.chat.composer.AssistEvent
 import dev.usetroupe.android.feature.chat.composer.ChangesRequest
@@ -36,6 +37,7 @@ import dev.usetroupe.android.feature.hosts.ChangesRequestStatus
 import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.session.LinkState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -238,6 +240,82 @@ class ConnectorsViewModelTest {
         assertEquals(ChangesRequest.Available, state?.viewOnly?.request)
         vm.onEvent(ConnectorEvent.AskForAccess)
         assertEquals(listOf(ws.hostId), sessions.asks)
+    }
+
+    @Test
+    fun aPhoneThatMayMakeChangesNowHasTheConnectorsTriedAgain() = runTest(main.dispatcher) {
+        sessions.setLink(LinkState.Connected(write = false))
+        watch()
+        assertEquals(1, host.looks.size)
+        sessions.setLink(LinkState.Connected(write = true))
+        runCurrent()
+        assertEquals(2, host.looks.size)
+    }
+
+    /** Lets the computer answer only after the person went on to another one. */
+    private fun TestScope.answersAfterASwitch(act: () -> Unit) {
+        sessions.workspace.value = ws
+        runCurrent()
+        val answer = CompletableDeferred<Unit>().also { host.hold = it }
+        act()
+        runCurrent()
+        sessions.workspace.value = FakeWorkspace(hostId = Fixtures.HOST_B)
+        runCurrent()
+        answer.complete(Unit)
+        runCurrent()
+    }
+
+    @Test
+    fun aLateAnswerOfOneComputerSaysNothingOnAnother() = runTest(main.dispatcher) {
+        val chat = openChat()
+        watch()
+        val restart = ComposerEvent.Assist(AssistEvent.Connectors(ConnectorEvent.RestartChat))
+
+        host.refusal = ConnectorSave.Failed("INTERNAL", "disk full")
+        answersAfterASwitch { vm.onEvent(ConnectorEvent.Switch("id-linear", false)) }
+        assertNull(vm.toast.value)
+
+        answersAfterASwitch { chat.onComposer(restart) }
+        assertEquals(listOf("c1"), host.restarts)
+        assertNull(vm.toast.value)
+
+        host.restartResult = RestartResult.Restarted(AgentId("agent-2"), LaunchConnectors.Unread)
+        answersAfterASwitch { chat.onComposer(restart) }
+        assertEquals(listOf("c1", "c1"), host.restarts)
+        assertNull(vm.toast.value)
+    }
+
+    @Test
+    fun aNoteLeavesWithItsComputer() = runTest(main.dispatcher) {
+        host.refusal = ConnectorSave.Failed("INTERNAL", "disk full")
+        watch()
+        vm.onEvent(ConnectorEvent.Switch("id-linear", false))
+        runCurrent()
+        assertEquals("Couldn't save. Linear is still on.", vm.toast.value?.text)
+        sessions.workspace.value = FakeWorkspace(hostId = Fixtures.HOST_B)
+        runCurrent()
+        assertNull(vm.toast.value)
+    }
+
+    @Test
+    fun aSlowSignInOpensNoPageOverAnotherComputerOrAClosedSheet() = runTest(main.dispatcher) {
+        val pages = mutableListOf<String>()
+        backgroundScope.launch { vm.signInPages.collect { pages += it } }
+        watch()
+        answersAfterASwitch { vm.onEvent(ConnectorEvent.SignIn("id-linear")) }
+        assertEquals(emptyList<String>(), pages)
+        assertNull(vm.toast.value)
+
+        sessions.workspace.value = ws
+        val answer = CompletableDeferred<Unit>().also { host.hold = it }
+        vm.onEvent(ConnectorEvent.SignIn("id-linear"))
+        runCurrent()
+        place.value = place.value.copy(open = false)
+        runCurrent()
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals(emptyList<String>(), pages)
+        assertNull(vm.toast.value)
     }
 
     private fun TestScope.openChat(): ChatViewModel {
