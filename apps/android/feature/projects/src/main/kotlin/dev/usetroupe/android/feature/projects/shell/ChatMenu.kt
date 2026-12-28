@@ -182,12 +182,13 @@ fun DeleteChatSheet(confirm: ShellConfirm, onEvent: (ShellEvent) -> Unit) {
         onDismissRequest = { onEvent(ShellEvent.CancelDeleteChat) },
         title = confirm.title,
         modifier = Modifier.testTag("delete-chat-sheet"),
+        bodyPadding = PaddingValues(horizontal = TroupeLayout.SheetInset, vertical = 4.dp),
     ) {
         Text(
             confirm.message,
             style = TroupeTheme.typography.body.copy(fontSize = 15.sp, lineHeight = 22.sp),
             color = colors.secondaryForeground,
-            modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
+            modifier = Modifier.padding(bottom = 8.dp),
         )
         TroupeButton(
             text = confirm.confirmLabel,

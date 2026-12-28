@@ -118,7 +118,7 @@ fun ChatHeaderBar(
         modifier
             .fillMaxWidth()
             .heightIn(min = 60.dp)
-            .padding(horizontal = 2.dp),
+            .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TroupeIconButton(icon = TroupeIcons.ArrowLeft, contentDescription = "Back", onClick = onBack, iconSize = 22.dp)
@@ -147,14 +147,14 @@ fun ChatHeaderBar(
     }
 }
 
-/** It stands in the back button's empty edge, so the title loses 22dp to it and not 28. */
+/** It stands in the back button's empty edge, so the title loses 24dp to it and not 30. */
 @Composable
 private fun Waiting(count: Int, onClick: () -> Unit) {
     Box(
         Modifier
             .layout { measurable, constraints ->
                 val body = measurable.measure(constraints)
-                val back = 8.dp.roundToPx()
+                val back = 6.dp.roundToPx()
                 layout(body.width - back, body.height) { body.placeRelative(-back, 0) }
             }
             .heightIn(min = TroupeTouch.Floor)
