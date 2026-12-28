@@ -13,15 +13,15 @@ use crate::State;
 use crate::chat_images::ChatImages;
 use crate::composer::Host;
 
-const GROUP: &str = "shop-team";
+pub(super) const GROUP: &str = "shop-team";
 const LABEL: &[u8] = include_bytes!("scene-label.png");
 const ORDERS: &str = "customer,bags,roast\nPak Budi,4,Gayo Wine\nKopi Senja,12,Toraja\nRuang Seduh,6,Gayo Wine\n";
 
-fn file(id: &str, name: &str, mime: &str, size: usize) -> Value {
+pub(super) fn file(id: &str, name: &str, mime: &str, size: usize) -> Value {
     json!({"id": id, "name": name, "mimeType": mime, "size": size})
 }
 
-fn with_files(mut message: Value, id: &str, seq: i64, files: &Value) -> Value {
+pub(super) fn with_files(mut message: Value, id: &str, seq: i64, files: &Value) -> Value {
     message["id"] = json!(id);
     message["seq"] = json!(seq);
     message["rev"] = json!(seq);
@@ -51,7 +51,7 @@ fn conversation(s: &mut State) {
 }
 
 /// What the computer sent for a picture; None when it could not be read.
-fn picture(s: &mut State, file: &str, bytes: Option<&[u8]>) {
+pub(super) fn picture(s: &mut State, file: &str, bytes: Option<&[u8]>) {
     let wake = s.waker.clone().unwrap_or_else(|| Arc::new(|| {}));
     let images = s.session.chat.images.get_or_insert_with(|| ChatImages::new(wake)).clone();
     let key = files::key(GROUP, file);

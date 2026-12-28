@@ -124,6 +124,7 @@ mod drawn {
     use serde_json::{Value, json};
 
     use super::super::background::Command;
+    use super::super::picture::Pictures;
     use super::super::tool_call::{Actions, Shown, card};
 
     struct S {
@@ -148,13 +149,12 @@ mod drawn {
             duration_ms: s.duration_ms,
             background: s.background.as_ref(),
             now: 70_000.0,
-            images: Some(&images),
+            pictures: Pictures { images: Some(&images), open: None, again: None, clips: None, phone: false },
             mcp_server: None,
             mcp_image: None,
-            clips: None,
             ring: s.ring,
         };
-        let actions = Actions { toggle: Box::new(|s: &mut S| s.open = !s.open), expand_diff: Rc::new(|_, _| {}), open_file: None, open_image: None };
+        let actions = Actions { toggle: Box::new(|s: &mut S| s.open = !s.open), expand_diff: Rc::new(|_, _| {}), open_file: None };
         card(theme::tokens("termul", true), "tool-x", &s.tool, shown, actions)
     }
 

@@ -143,6 +143,13 @@ mod group_new;
 mod group_outbox;
 mod group_page;
 mod group_parts;
+mod group_picture_scenes;
+pub use group_picture_scenes::{
+    chat_pictures_scene, group_picture_scene, group_picture_words_light_scene, group_picture_words_scene,
+    group_pictures_coming_light_scene, group_pictures_coming_scene, group_pictures_missing_light_scene,
+    group_pictures_missing_scene, group_pictures_mixed_light_scene, group_pictures_mixed_scene, group_pictures_scene,
+    group_pictures_shapes_scene,
+};
 mod group_plan;
 mod group_rail;
 mod group_read;

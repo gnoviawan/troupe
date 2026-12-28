@@ -221,15 +221,78 @@ fn drawn(of: fn(&mut State), size: (f32, f32)) -> Runtime<State> {
 #[test]
 fn a_picture_has_its_place_before_it_is_here_and_when_it_never_comes() {
     for size in [DESKTOP, PHONE] {
-        let (here, never) = (drawn(crew::group_files_scene, size), drawn(crew::group_files_missing_scene, size));
+        let (mut here, never) = (drawn(crew::group_files_scene, size), drawn(crew::group_files_missing_scene, size));
         for id in ["label-front", "label-back"] {
             let key = format!("crew-file-{id}");
             assert_eq!(rect(&here, &key)[2..], [96.0, 96.0], "{size:?}");
             assert_eq!(rect(&never, &key)[2..], [96.0, 96.0], "{size:?}");
         }
+        assert_eq!((rect(&here, "crew-file-shelf")[3], rect(&never, "crew-file-shelf")[3]), (168.0, 168.0), "alone it is larger");
         assert!(!says(&here, "1 picture"), "a picture alone needs no words");
         assert!(says(&here, "orders-this-week.csv") && says(&here, "Pak Budi,4,Gayo Wine"));
-        assert!(says(&never, files::NOT_READ));
+        assert!(says(&never, files::NOT_READ) && says(&never, ui::chat::picture::NOT_READ));
+        assert!(labelled(&never, "label-front.png. This picture can't be read right now. Try again").is_some());
+
+        let at = decoded(&mut here, "Open image: label-back.png");
+        press(&mut here, at);
+        let viewer = here.state.session.chat.lightbox.as_ref().expect("the viewer opens");
+        assert_eq!((viewer.index(), viewer.images.len()), (1, 2), "on the pressed one of its message");
+    }
+}
+
+fn labelled(rt: &Runtime<State>, label: &str) -> Option<[f32; 4]> {
+    rt.elements().iter().find(|e| e.label.as_deref() == Some(label) && !e.exiting).map(|e| e.rect)
+}
+
+/// Where the picture with this label is, once the decoder is done with it.
+fn decoded(rt: &mut Runtime<State>, label: &str) -> [f32; 4] {
+    for _ in 0..200 {
+        update(rt, |_| {});
+        if let Some(at) = labelled(rt, label) {
+            return at;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    panic!("{label} is not there")
+}
+
+fn press(rt: &mut Runtime<State>, [x, y, w, h]: [f32; 4]) {
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+}
+
+/// As in a chat: the pictures stand on the talk itself, and the words under them in their bubble.
+#[test]
+fn pictures_stand_over_the_words_and_at_the_right() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = drawn(crew::group_pictures_scene, size);
+        let _ = decoded(&mut rt, "Open image: eight.png");
+        let words = rt.elements().iter().find(|e| e.text.as_deref() == Some("All of today's.")).expect("the words").rect;
+        let of = |id: &str| rect(&rt, &format!("crew-file-{id}"));
+        assert!(of("eight")[1] + of("eight")[3] < words[1], "{size:?}");
+        let right = |[x, _, w, _]: [f32; 4]| x + w;
+        let first_line = if size == PHONE { "three" } else { "four" };
+        assert!((right(of(first_line)) - right(of("eight"))).abs() < 1.0, "each line ends at the right");
+        let across = if size == PHONE { 3 } else { 4 };
+        let ids = ["one", "two", "three", "four", "five", "six", "seven", "eight"];
+        assert_eq!(ids.iter().filter(|id| of(id)[1] == of("one")[1]).count(), across, "{size:?}");
+    }
+}
+
+#[test]
+fn a_press_on_a_picture_that_cannot_be_read_asks_the_computer_again() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = drawn(crew::group_pictures_missing_scene, size);
+        let store = rt.state.session.chat.images.clone().expect("the pictures");
+        let _ = store.take_wanted();
+        let at = labelled(&rt, "alone.png. This picture can't be read right now. Try again").expect("it says so");
+        press(&mut rt, at);
+        update(&mut rt, |_| {});
+        assert_eq!(store.take_wanted().files, [files::key(GROUP, "alone")]);
+        assert!(labelled(&rt, "alone.png").is_some(), "on its way again");
+        assert_eq!(rect(&rt, "crew-file-alone")[2..], at[2..], "in the same place");
     }
 }
 

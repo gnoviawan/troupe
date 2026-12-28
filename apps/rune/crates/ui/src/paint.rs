@@ -1,6 +1,7 @@
 //! Paint helpers the components share.
 
-use rune::{Color, El, Shadow};
+use rune::{Color, El, Shadow, el};
+use theme::Tokens;
 
 /// Adds a CSS `box-shadow` list. CSS paints the first layer on top; Rune paints each added
 /// layer above the ones before it, so the list goes on in reverse.
@@ -12,6 +13,12 @@ pub fn shadows(e: El, list: &[Shadow]) -> El {
 /// draws outside its box, so it goes on a layer inside the card: the card keeps its ring and shadow.
 pub fn clipped(card: El, radius: f32, content: El) -> El {
     card.radius(radius).child(content.w_full().clip_rounded(radius))
+}
+
+/// The line round a picture, drawn over it: it keeps one apart from its ground whatever its
+/// colours. A child of what holds the picture.
+pub fn hairline(t: &Tokens, radius: f32) -> El {
+    el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(radius).border(1.0, t.colors.foreground.alpha(0.1))
 }
 
 /// WCAG contrast of two opaque colours.

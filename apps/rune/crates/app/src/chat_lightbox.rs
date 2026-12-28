@@ -187,6 +187,15 @@ pub(crate) fn opener() -> ui::chat::attachments::OnImageOpen<State> {
     Rc::new(|s: &mut State, images: Vec<ChatImage>, at: usize| s.open_lightbox(images, at))
 }
 
+/// What a press on a message's picture that could not be read does.
+pub(crate) fn again(s: &State) -> Option<ui::chat::picture::Again<State>> {
+    let (store, asked) = (s.session.chat.images.clone()?, s.session.chat.images.clone()?);
+    Some(ui::chat::picture::Again {
+        failed: Rc::new(move |key: &str| store.has_failed(key)),
+        ask: Rc::new(move |_: &mut State, key: &str| asked.ask_again(key)),
+    })
+}
+
 /// The viewer, when it is open.
 pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let Some(viewer) = s.session.chat.lightbox.as_ref().filter(|_| s.overlays.is_open(LIGHTBOX)) else { return };

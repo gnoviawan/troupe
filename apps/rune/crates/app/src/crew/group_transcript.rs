@@ -345,13 +345,11 @@ fn written(p: &Page, message: &Message) -> El {
         };
     }
     let has_words = !message.text.trim().is_empty();
-    let body = match super::group_file_view::files(p, message) {
-        Some(files) => col().min_w(0.0).gap(8.0).children(has_words.then_some(body)).child(files),
-        None => body,
-    };
+    let files = super::group_file_view::files(p, message);
     let own = p.said(&message.id, &message.text);
     let copy = (!p.phone && has_words).then(|| talk::copy(p.s, p.look(), own));
-    talk::held(p.look(), talk::bubble(p.look(), talk::COLUMN, copy, body), own, false)
+    let body = (has_words || files.is_none()).then_some(body);
+    talk::held(p.look(), talk::written(p.look(), talk::COLUMN, files, copy, body), own, false)
 }
 
 /// "Raka asked Bima · Bima asked Raka": the hand-offs a limit ended, as one line that opens.

@@ -13,8 +13,10 @@ use theme::Tokens;
 use theme::icons as i;
 
 use crate::ThinBar as _;
+use super::attachments::Stands;
 use super::background::Command;
 use super::diff;
+use super::picture::Pictures;
 use crate::type_::{MONO_XS_RELAXED, TEXT_XS};
 use crate::{IconActionButton, IconActionSize};
 
@@ -405,24 +407,8 @@ fn plain_text(t: &Tokens, words: &str) -> El {
     text(words.to_owned()).font(TEXT_XS).color(t.colors.foreground.alpha(0.9)).wrap()
 }
 
-/// Where a result's pictures come from and what a press on one does.
-struct Media<'a, S> {
-    images: Option<&'a crate::markdown::Images>,
-    open: Option<&'a super::attachments::OnImageOpen<S>>,
-    clips: Option<&'a super::playable::Clips<S>>,
-}
-
-// By hand: a derive would ask `S: Copy`, but only references are copied.
-impl<S> Clone for Media<'_, S> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<S> Copy for Media<'_, S> {}
-
 /// `renderContentItem`; `key` names the item within its card.
-fn item<S: 'static>(t: &'static Tokens, key: &str, it: &Value, lang: Option<&str>, json: bool, terminal: (&str, Option<i64>), media: Media<'_, S>) -> Option<El> {
+fn item<S: 'static>(t: &'static Tokens, key: &str, it: &Value, lang: Option<&str>, json: bool, terminal: (&str, Option<i64>), from: Pictures<'_, S>) -> Option<El> {
     match it.get("type").and_then(Value::as_str) {
         Some("diff") => {
             let path = it.get("path").and_then(Value::as_str).unwrap_or("");
@@ -445,7 +431,7 @@ fn item<S: 'static>(t: &'static Tokens, key: &str, it: &Value, lang: Option<&str
                 // card or embedded text.
                 _ => {
                     let items = model::chat_media::attachments(std::slice::from_ref(block));
-                    super::attachments::media_blocks(t, key, &items, media.images, media.open, media.clips)
+                    super::attachments::media_blocks(t, key, &items, from, Stands::Result)
                 }
             }
         }
@@ -478,8 +464,6 @@ pub struct Actions<S> {
     pub toggle: Box<dyn Fn(&mut S)>,
     pub expand_diff: ExpandDiff<S>,
     pub open_file: Option<OpenFile<S>>,
-    /// Opens the image viewer from a result's image tile.
-    pub open_image: Option<super::attachments::OnImageOpen<S>>,
 }
 
 /// What the reader set on this card (its result open, and which diffs show in full) and what
@@ -493,14 +477,12 @@ pub struct Shown<'a, S> {
     pub background: Option<&'a Command>,
     /// The wall clock (epoch ms) a running background command's elapsed time reads.
     pub now: f64,
-    /// Pictures for image results, from the chat's image cache.
-    pub images: Option<&'a crate::markdown::Images>,
+    /// Pictures, videos and audio in a result.
+    pub pictures: Pictures<'a, S>,
     /// The other MCP server this call ran on, when the row should use that server's icon.
     pub mcp_server: Option<String>,
     /// That server's resolved icon, when the host has one and it has decoded.
     pub mcp_image: Option<rune::Image>,
-    /// Inline video and audio in a tool result.
-    pub clips: Option<&'a super::playable::Clips<S>>,
     /// The reveal count of the ring this card wears while the agents tray's row for it was just
     /// pressed (`RevealRing`); a new count mounts a new ring.
     pub ring: Option<u64>,
@@ -635,8 +617,7 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
     }
     if has_detail && shown.open {
         let blocks: Vec<El> = if !detail_items.is_empty() {
-            let media = Media { images: shown.images, open: actions.open_image.as_ref(), clips: shown.clips };
-            detail_items.iter().enumerate().filter_map(|(n, it)| item(t, &format!("{key}-item{n}"), it, lang, json, (terminal_output, exit), media)).collect()
+            detail_items.iter().enumerate().filter_map(|(n, it)| item(t, &format!("{key}-item{n}"), it, lang, json, (terminal_output, exit), shown.pictures)).collect()
         } else if !result.is_empty() {
             let pretty = if json && lang.is_none() { pretty_json(&result) } else { None };
             vec![result_block(t, key, pretty.as_deref().unwrap_or(&result), lang)]

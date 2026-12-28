@@ -7,6 +7,7 @@ use theme::icons as i;
 
 use std::rc::Rc;
 
+use super::attachments::Stands;
 use super::timeline::{Activity, Item, Row, RowKind, message_text, tool_id, turn_text};
 use super::{Ctx, MessageSheet, message_key, tool_call, turn};
 use crate::markdown::{self, classify};
@@ -301,11 +302,10 @@ fn select_hint<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, has_actions: bool) -> 
 }
 
 /// A message's attachments (`MediaBlocks`) keyed under its id, or None without any.
-fn media<S: 'static>(ctx: &Ctx<S>, id: &str, blocks: &[serde_json::Value]) -> Option<El> {
+fn media<S: 'static>(ctx: &Ctx<S>, id: &str, blocks: &[serde_json::Value], stands: Stands) -> Option<El> {
     let items = model::chat_media::attachments(blocks);
-    let open = ctx.hooks.chat_media.as_ref().map(|m| &m.open);
-    let clips = ctx.hooks.chat_media.as_ref().and_then(|media| media.clips.as_ref());
-    super::attachments::media_blocks(ctx.t, &format!("media-{id}"), &items, Some(&ctx.hooks.images), open, clips)
+    let from = super::picture::Pictures::of(&ctx.hooks, ctx.phone);
+    super::attachments::media_blocks(ctx.t, &format!("media-{id}"), &items, from, stands)
 }
 
 /// The label over a steered user bubble (`ChatMessage`'s "Steered").
@@ -348,9 +348,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_
             text(STEERED_LABEL).key(format!("steered-{id}")).font(TEXT_XS).color(ctx.t.colors.muted_foreground).px(4.0),
         );
     }
-    if let Some(media) = media(ctx, id, blocks) {
-        content = content.child(media.items_end());
-    }
+    content = content.children(media(ctx, id, blocks, Stands::Own));
     if !words.is_empty() {
         content = content.child(bubble);
     }
@@ -370,7 +368,7 @@ fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, wo
     let id = m.id.as_str();
     let prose = markdown::reply_prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks.for_message(id));
     let mut content = col().key(message_key(id)).w_full().min_w(0.0).gap(4.0).child(prose);
-    if let Some(media) = media(ctx, id, &m.blocks) {
+    if let Some(media) = media(ctx, id, &m.blocks, Stands::Reply) {
         content = content.child(media);
     }
     // Only a settled turn tail has actions, on the phone too (`hasActions`).
@@ -762,7 +760,6 @@ pub(super) fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::type
         open_file: Some(Rc::new(move |s: &mut S, path: String, line: Option<usize>| {
             (lenses.open_file)(s, &session, workspace.as_deref(), line.map_or_else(|| path.clone(), |l| format!("{path}:{l}")))
         })),
-        open_image: ctx.hooks.chat_media.as_ref().map(|m| m.open.clone()),
     };
     let now = super::subagents::now_ms();
     let status = tool.get("status").and_then(serde_json::Value::as_str);
@@ -774,17 +771,15 @@ pub(super) fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::type
     let background = commands.iter().find(|c| c.tool_call_id == id);
     let mcp_server = super::tool_names::external_mcp_server(tool);
     let mcp_image = mcp_server.as_deref().and_then(|name| (ctx.hooks.mcp_icon)(name));
-    let clips = ctx.hooks.chat_media.as_ref().and_then(|media| media.clips.as_ref());
     let shown = tool_call::Shown {
         open: reader.is_tool_open(&key),
         expanded: &expanded,
         duration_ms,
         background,
         now,
-        images: Some(&ctx.hooks.images),
+        pictures: super::picture::Pictures::of(&ctx.hooks, ctx.phone),
         mcp_server,
         mcp_image,
-        clips,
         ring: reader.ring_of(&key, now),
     };
     tool_call::card(ctx.t, &key, tool, shown, actions)

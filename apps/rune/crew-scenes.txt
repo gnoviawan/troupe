@@ -105,6 +105,7 @@ crew-chat-knows-many
 crew-chat-knows-text
 crew-chat-opening
 crew-chat-paused
+crew-chat-pictures
 crew-chat-remembered
 crew-chat-remembered-undone
 crew-chat-routine
@@ -164,6 +165,17 @@ crew-group-nobody
 crew-group-only-words
 crew-group-panel-closed
 crew-group-paused
+crew-group-picture
+crew-group-picture-words
+crew-group-picture-words-light
+crew-group-pictures
+crew-group-pictures-coming
+crew-group-pictures-coming-light
+crew-group-pictures-missing
+crew-group-pictures-missing-light
+crew-group-pictures-mixed
+crew-group-pictures-mixed-light
+crew-group-pictures-shapes
 crew-group-read-already
 crew-group-remembered
 crew-group-send-failed

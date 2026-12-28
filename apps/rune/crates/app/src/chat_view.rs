@@ -126,6 +126,7 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
     Hooks {
         chat_media: Some(ui::markdown::ChatMedia {
             open: crate::chat_lightbox::opener(),
+            again: crate::chat_lightbox::again(s),
             cwd,
             workspace: workspace.map(str::to_owned),
             clips: Some(ui::chat::playable::Clips {

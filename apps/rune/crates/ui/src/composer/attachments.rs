@@ -8,7 +8,7 @@ use super::Attachment;
 use super::view::{AttachAct, OnAttachment};
 use crate::base::diff_stat_counts::tabular;
 use crate::overlay::{HoverCard, Placement};
-use crate::paint::PILL;
+use crate::paint::{PILL, hairline};
 use crate::pointer::{self, TOUCH_TARGET};
 use crate::type_::{TEXT_SM_MEDIUM, TEXT_TOUCH, TEXT_XS};
 
@@ -92,8 +92,7 @@ fn image_tile<S: 'static>(t: &'static Tokens, chips: &Chips<'_>, act: &OnAttachm
     if let Some(thumb) = thumb.as_ref().filter(|i| i.is_ready()) {
         image = image.child(el().size(TILE, TILE).pixels_fit(thumb.pixels(), SurfaceFit::Fill));
     }
-    // A hairline keeps a picture apart from the tile whatever its colours.
-    let image = image.child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(8.0).border(1.0, c.foreground.alpha(0.1)));
+    let image = image.child(hairline(t, 8.0));
     let image = if chips.phone {
         let open = act.clone();
         image.on_press(move |s: &mut S| open(s, AttachAct::View(n)))

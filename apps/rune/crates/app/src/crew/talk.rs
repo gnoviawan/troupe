@@ -183,6 +183,19 @@ pub(super) fn bubble(look: Look, column: f32, copy: Option<El>, words: El) -> El
         )
 }
 
+/// A person's message: its pictures and files, and under them the words in their bubble. Without
+/// words there is no bubble.
+pub(super) fn written(look: Look, column: f32, files: Option<El>, copy: Option<El>, words: Option<El>) -> El {
+    let Some(files) = files else { return bubble(look, column, copy, words.unwrap_or_else(el)) };
+    // Three squares on a phone, four on a desktop.
+    let files = files.min_w(0.0).max_w(if look.phone { 304.0 } else { column * 0.75 });
+    col()
+        .w_full()
+        .gap(4.0)
+        .child(row().w_full().justify_end().child(files))
+        .children(words.map(|words| bubble(look, column, copy, words)))
+}
+
 /// "Yesterday", between two days.
 pub(super) fn day_line(look: Look, words: String) -> El {
     row().w_full().min_h(20.0).items_center().justify_center().child(
