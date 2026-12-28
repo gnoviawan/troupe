@@ -20,7 +20,7 @@ use super::store::{now_ms, persist, CrewStore, Durability};
 pub(super) const SAVE_EVERY: Duration = Duration::from_secs(30);
 
 /// Save the counts of `store` on `handle` for as long as the store lives. The
-/// words of notes a person removed a day ago go at the same time.
+/// words of notes and skills a person removed a day ago go at the same time.
 pub fn save_regularly(store: &Arc<CrewStore>, handle: &Handle) {
     let store = Arc::downgrade(store);
     handle.spawn(async move {
@@ -28,12 +28,16 @@ pub fn save_regularly(store: &Arc<CrewStore>, handle: &Handle) {
             tokio::time::sleep(SAVE_EVERY).await;
             let Some(store) = store.upgrade() else { return };
             let now = now_ms();
-            if !store.unsaved_uses.load(Ordering::Acquire) && !store.remembered.has_past(now) {
+            if !store.unsaved_uses.load(Ordering::Acquire)
+                && !store.remembered.has_past(now)
+                && !store.skills.has_past(now)
+            {
                 continue;
             }
             let saved = tokio::task::spawn_blocking(move || {
                 store.save_rule_uses();
                 store.drop_past(now);
+                store.drop_past_skills(now);
             });
             if saved.await.is_err() {
                 log::warn!("[crew-approvals] saving the rule counts did not finish");

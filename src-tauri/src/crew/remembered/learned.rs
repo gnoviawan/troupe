@@ -12,11 +12,12 @@ use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewRemembered};
 
 use super::lines::{digest, lines, names, words};
 use super::row::Row;
-use super::{Held, Hire, Watch, MAX_SENT};
+use super::{Held, Hire, Remembered, Watch, MAX_SENT};
 use crate::crew::home::RoleText;
 use crate::crew::memory::line_text;
 use crate::crew::model::CrewState;
 use crate::crew::place::Place;
+use crate::crew::private::Groups;
 use crate::crew::store::CrewStore;
 
 /// The groups a line was learned in, by its digest. A line that was learned in
@@ -252,6 +253,13 @@ impl Held {
             return None;
         }
         Some(self.anew(|held| held.saved.groups.follow(crew)))
+    }
+}
+
+impl Remembered {
+    /// Which groups keep to themselves, for whatever else a member learns.
+    pub(in crate::crew) fn groups(&self) -> Groups {
+        self.held.lock().saved.groups.clone()
     }
 }
 

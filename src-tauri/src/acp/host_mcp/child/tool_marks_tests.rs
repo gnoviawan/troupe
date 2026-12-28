@@ -86,6 +86,8 @@ const HOST_TOOLS: &[Row] = &[
     ("crew_hand_off", OtherAgent, ALL_CLOSED),
     ("crew_look_back", Reads, READ_ONLY),
     ("crew_routine_propose", TroupeData, CLOSED),
+    ("crew_skill_read", Reads, READ_ONLY),
+    ("crew_skill_save", TroupeData, ALL_CLOSED),
     ("get_canvas_style", Reads, READ_ONLY),
     ("list_started_chats", Reads, READ_ONLY),
     ("mcp_install", Outside, OPEN),
@@ -253,6 +255,7 @@ fn every_tool_has_the_marks_decided_for_it() {
         session_id: provisional,
         agent_id: "agent-1".to_string(),
         cards: true,
+        skills: true,
     })));
     // Without a desktop these are placeholders that only say so. The engine's
     // own are checked below.

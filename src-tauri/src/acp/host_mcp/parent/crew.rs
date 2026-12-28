@@ -123,7 +123,7 @@ fn reply(handed: &HandedOff) -> FrameReply {
 }
 
 /// A refused call: the code, and `{code, message}` as the tool text.
-fn refusal(code: &str, message: &str) -> FrameReply {
+pub(super) fn refusal(code: &str, message: &str) -> FrameReply {
     let text: Value = json!({ "code": code, "message": message });
     FrameReply {
         result: Some(text),

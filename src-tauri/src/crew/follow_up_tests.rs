@@ -417,6 +417,7 @@ async fn a_turn_the_crew_starts_waits_for_the_edit_of_its_chat() {
         turn_id: "group-turn-1".into(),
         origin: TurnOrigin::User,
         sent_for: None,
+        said: None,
         max_wait,
         still_wanted: None,
     };
