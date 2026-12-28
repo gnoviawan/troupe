@@ -7,6 +7,9 @@
 //! `{action, args}` is not its serde form: `tests/vectors.rs` (`call`)
 //! rewrites it as `{action: args}`, `{action: arg}` or `"action"` first.
 
+mod group_tabs;
+#[cfg(test)]
+mod group_tabs_tests;
 pub(crate) mod ids;
 #[cfg(test)]
 mod ids_tests;
@@ -27,6 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Effect, Ids};
 
+pub use group_tabs::{GroupPlace, group_of, group_places};
 pub use ids::{
     agent_chat as agent_chat_tab_id, canonical_path, commit_diff_tab_id, diff_tab_id,
     editor as editor_tab_id, normalize_path,
@@ -122,6 +126,11 @@ pub enum Tab {
         id: String,
         project_id: String,
     },
+    /// A Crew group's conversation. The workspace record does not keep it (`group_tabs`).
+    CrewGroup {
+        id: String,
+        group_id: String,
+    },
 }
 
 impl Tab {
@@ -138,7 +147,8 @@ impl Tab {
             | Self::Diff { id, .. }
             | Self::CommitDiff { id, .. }
             | Self::Canvas { id, .. }
-            | Self::Automations { id, .. } => id,
+            | Self::Automations { id, .. }
+            | Self::CrewGroup { id, .. } => id,
         }
     }
 }
@@ -295,6 +305,9 @@ pub enum Event {
     ),
     AddCanvasTab(String, String, #[serde(default)] Option<String>),
     AddAutomationsTab(String, #[serde(default)] Option<String>),
+    AddCrewGroupTab(String, #[serde(default)] Option<String>),
+    /// Put back the group tabs this device had open. It brings nothing to the front.
+    RestoreCrewGroupTabs(Vec<GroupPlace>),
     RemapAgentChatSession(String, String, #[serde(default)] Option<String>),
     RemoveTab(String),
     RenameEditorTab(String, String),
@@ -447,6 +460,10 @@ pub fn step(state: &mut State, event: Event, ids: &mut dyn Ids) -> Out {
         Event::AddAutomationsTab(project_id, target) => {
             tabs::add_automations_tab(state, &project_id, target.as_deref(), fx);
         }
+        Event::AddCrewGroupTab(group_id, target) => {
+            tabs::add_crew_group_tab(state, &group_id, target.as_deref());
+        }
+        Event::RestoreCrewGroupTabs(places) => group_tabs::restore(state, &places),
         Event::RemapAgentChatSession(from, to, target) => {
             tabs::remap_agent_chat_session(state, &from, &to, target.as_deref(), fx);
         }

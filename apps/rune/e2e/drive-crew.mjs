@@ -459,11 +459,11 @@ async function pollStill(description, match, timeoutMs) {
 const GROUP_TURN = { keyPrefix: 'crew-group-turn-' }
 
 /** Writes to one member of the group that is open: `@` picks them, then come the words. */
-async function writeInGroup(member, words) {
-  await typeInto('crew-group-field', '@')
+async function writeInGroup(member, words, field = 'crew-group-field') {
+  await typeInto(field, '@')
   await clickKey(`crew-group-mention-member-${member}`)
   await pollGone('the @ menu', { key: 'crew-group-mention-menu' }, 10_000)
-  await poll('the field with focus again', { key: 'crew-group-field', focused: true }, 10_000)
+  await poll('the field with focus again', { key: field, focused: true }, 10_000)
   await type(words)
   await clickKey('crew-group-send')
 }
@@ -489,7 +489,9 @@ async function sendComposer(base, text) {
 
 /** The keys of Code's tabs, in order. */
 async function codeTabs() {
-  return (await tree()).map((el) => el.key ?? '').filter((key) => /^tab-chat-/.test(key))
+  return (await tree())
+    .map((el) => el.key ?? '')
+    .filter((key) => /^tab-(chat|crew-group)-/.test(key))
 }
 
 const alive = (pid) => {
@@ -1458,6 +1460,32 @@ async function run() {
     return shot
   })
 
+  await step('open Shop team from Code and write there without leaving Code', async () => {
+    const tab = 'tab-crew-group-shop-team'
+    const inCode = async (when) => {
+      if (!(await countElements({ key: 'code-crew-section' }))) throw new Error(`${when} left Code`)
+    }
+    await clickKey('crew-rail-group-shop-team')
+    await poll('the tab of the group', { key: tab, contains: 'Shop team' }, 15_000)
+    await inCode('opening the group')
+    await poll('the conversation', GROUP_TURN, 15_000)
+    const before = await countElements(GROUP_TURN)
+    await writeInGroup('bo', 'hello from Code', 'crew-group-field-shop-team')
+    await poll('the message in the conversation', { contains: 'hello from Code' }, 30_000)
+    for (const end = Date.now() + 60_000; (await countElements(GROUP_TURN)) <= before; ) {
+      if (Date.now() > end) throw new Error('nobody took the message')
+      await sleep(250)
+    }
+    await groupAtRest()
+    await inCode('writing in the group')
+    const chat = await snapSettled('code-group')
+    // The same row again shows the same tab.
+    await clickKey('crew-rail-group-shop-team')
+    const tabs = await codeTabs()
+    if (tabs.length !== 2 || tabs[1] !== tab) throw new Error(`the tabs are ${tabs}`)
+    return chat
+  })
+
   await step('hire Citra from a sub-agent profile', async () => {
     await clickKey('code-crew-add')
     await clickKey('code-crew-add-menu-item2')
@@ -1474,7 +1502,8 @@ async function run() {
 
   await step('restart the app and find the same tabs', async () => {
     const before = await codeTabs()
-    if (before.length !== 2) throw new Error(`two hires left ${before.length} tabs: ${before}`)
+    if (before.length !== 3)
+      throw new Error(`two hires and a group left ${before.length} tabs: ${before}`)
     await restartApp()
     await resizeWindow(1200, 1050)
     await poll('the last tab after the restart', { key: before.at(-1) }, 60_000)
