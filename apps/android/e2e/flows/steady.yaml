@@ -27,12 +27,13 @@ onFlowComplete:
       PATH_AND_QUERY: /device?animations=1
 - startRecording: V60-steady
 
-# Home: the chats come from the phone, what the first one asks comes from the computer.
+# Home: the chats come from the phone. The server of the suite is older than what a chat asks on Home, so
+# its row keeps no room for a card.
 - launchApp:
     appId: ${APP_ID}
     stopApp: true
 - extendedWaitUntil:
-    visible: "Allow once"
+    visible: "(?s).*V60 waits, Needs you, .*"
     timeout: 30000
 - takeScreenshot: steady-home
 - runFlow: common/open-seeded-chat.yaml
@@ -43,7 +44,7 @@ onFlowComplete:
       PATH_AND_QUERY: /wait?ms=7000
 - tapOn: "Back"
 - extendedWaitUntil:
-    visible: "Allow once"
+    visible: "(?s).*V60 waits, Needs you, .*"
     timeout: 15000
 
 # Show: the title and the computers stand still over the projects.

@@ -51,6 +51,7 @@ import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.sheet.ConfirmSheet
+import dev.usetroupe.android.core.design.sheet.SheetHeight
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
@@ -93,6 +94,7 @@ internal fun WorkSheetView(
         bodySpacing = 0.dp,
         // Another tab holds another number of rows, and a turn adds to each of them.
         tall = { page -> page == null && tabs.size > 1 },
+        tallHeight = SheetHeight.Page,
         pinned = { page ->
             if (page == null) {
                 PlanSummary(state.plan) { onSheet(sheet.show(WorkPage.Plan)) }

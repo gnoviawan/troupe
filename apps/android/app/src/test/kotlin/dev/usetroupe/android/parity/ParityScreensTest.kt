@@ -70,7 +70,7 @@ class ParityScreensTest {
         val vms = AppViewModels(
             hosts = HostsViewModel(hosts, sessions, FakeSignIn(), places, clock = { fixture.now }),
             shell = shell,
-            home = HomeViewModel(sessions, shell.state, shell.projectChanges, shell.failures, clock = { fixture.now }, compute = Dispatchers.Main.immediate),
+            home = HomeViewModel(sessions, shell.state, shell.projectChanges, shell.failures, shell.seen, clock = { fixture.now }, compute = Dispatchers.Main.immediate),
             chat = ChatViewModel(sessions, places, clock = { fixture.now }, compute = Dispatchers.Main.immediate),
             launcher = LauncherViewModel(sessions),
             connectors = ConnectorsViewModel(sessions),

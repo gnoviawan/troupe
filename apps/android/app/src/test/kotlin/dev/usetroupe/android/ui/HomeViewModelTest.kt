@@ -24,6 +24,8 @@ import dev.usetroupe.android.feature.projects.shell.HomeChatUi
 import dev.usetroupe.android.feature.projects.shell.HomeView
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
+import dev.usetroupe.android.nav.LastPlaceStore
+import dev.usetroupe.android.nav.SeenComputer
 import dev.usetroupe.android.session.LinkState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -52,11 +54,11 @@ class HomeViewModelTest {
         fun chat(id: String): HomeChatUi = (body as HomeBody.Inbox).groups.flatMap { it.chats }.single { it.row.id == id }
     }
 
-    private fun TestScope.home(ws: FakeWorkspace, link: LinkState = LinkState.Connected(write = true)): Home {
+    private fun TestScope.home(ws: FakeWorkspace, link: LinkState = LinkState.Connected(write = true), kept: LastPlaceStore = InMemoryLastPlaceStore()): Home {
         val sessions = FakeSessions(ws, link)
         val hosts = FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio")))
-        val shell = ShellViewModel(sessions, hosts, InMemoryLastPlaceStore(), clock = { Fixtures.NOW })
-        val vm = HomeViewModel(sessions, shell.state, shell.projectChanges, shell.failures, clock = { Fixtures.NOW }, compute = main.dispatcher)
+        val shell = ShellViewModel(sessions, hosts, kept, clock = { Fixtures.NOW })
+        val vm = HomeViewModel(sessions, shell.state, shell.projectChanges, shell.failures, shell.seen, clock = { Fixtures.NOW }, compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         runCurrent()
         return Home(ws, sessions, shell, vm)
@@ -110,9 +112,15 @@ class HomeViewModelTest {
         assertEquals(listOf("Today: c4"), home.groups)
     }
 
+    private suspend fun saidBefore() = InMemoryLastPlaceStore().apply { saveSeenComputers(mapOf(Fixtures.HOST_A to SeenComputer(saysWhatChatsAsk = true))) }
+
     @Test
     fun aChatThatWaitsHasTheRoomOfItsQuestionBeforeTheComputerSaysIt() = runTest(main.dispatcher) {
-        val home = home(FakeWorkspace(chats = listOf(waiting("a", 60_000))))
+        val kept = InMemoryLastPlaceStore()
+        assertNull("this computer never said what a chat asks", home(FakeWorkspace(chats = listOf(waiting("a", 60_000))), kept = kept).chat("a").card)
+        home(twoWait(ListAnswer.Done), kept = kept)
+
+        val home = home(FakeWorkspace(chats = listOf(waiting("a", 60_000))), kept = kept)
         assertEquals(true, home.chat("a").card?.coming)
         assertEquals("Review it", home.chat("a").card?.button?.label)
 
@@ -123,8 +131,9 @@ class HomeViewModelTest {
     }
 
     @Test
-    fun aComputerThatNeverSaysWhatAChatAsksGetsNoRoomForIt() = runTest(main.dispatcher) {
-        val home = home(FakeWorkspace(chats = listOf(waiting("a", 60_000))), LinkState.Connecting)
+    fun aComputerThatSaysItNoMoreLosesTheRoomForIt() = runTest(main.dispatcher) {
+        val kept = saidBefore()
+        val home = home(FakeWorkspace(chats = listOf(waiting("a", 60_000))), LinkState.Connecting, kept)
         advanceTimeBy(10_000)
         assertEquals("the wait starts when the computer is there", true, home.chat("a").card?.coming)
 
@@ -132,6 +141,7 @@ class HomeViewModelTest {
         advanceTimeBy(3_001)
         runCurrent()
         assertNull(home.chat("a").card)
+        assertNull("nor the next time", home(FakeWorkspace(chats = listOf(waiting("a", 60_000))), kept = kept).chat("a").card)
     }
 
     @Test
@@ -297,7 +307,7 @@ class HomeViewModelTest {
         val ws = FakeWorkspace(chats = listOf(Fixtures.chat("a", "Billing webhook retries", unread = true)))
         val sessions = FakeSessions(ws, LinkState.Connected(write = true))
         val shell = ShellViewModel(sessions, FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio"))), InMemoryLastPlaceStore(), clock = { Fixtures.NOW })
-        val vm = HomeViewModel(sessions, shell.state, shell.projectChanges, shell.failures, clock = { Fixtures.NOW }, compute = main.dispatcher)
+        val vm = HomeViewModel(sessions, shell.state, shell.projectChanges, shell.failures, shell.seen, clock = { Fixtures.NOW }, compute = main.dispatcher)
         backgroundScope.launch { shell.state.collect {} }
         backgroundScope.launch { vm.followFailures() }
         runCurrent()

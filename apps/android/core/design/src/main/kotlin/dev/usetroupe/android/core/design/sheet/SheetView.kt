@@ -34,6 +34,9 @@ internal fun SheetView(
     spacing: Dp,
     bottom: Dp,
     tall: (route: String?) -> Boolean,
+    tallHeight: SheetHeight,
+    /** How much a [SheetHeight.Frame] is under the most a sheet may take. */
+    spare: Dp,
     pinned: (@Composable (route: String?) -> Unit)?,
     footer: (@Composable (route: String?) -> Unit)?,
     touch: TouchWatch,
@@ -42,7 +45,12 @@ internal fun SheetView(
 ) {
     val fills = tall(route)
     val scroll = rememberScrollState()
-    Column((if (fills) Modifier.fillMaxHeight() else Modifier).fillMaxWidth().then(modifier)) {
+    val height = when {
+        !fills -> Modifier
+        tallHeight is SheetHeight.Frame -> Modifier.fillHeightBut(spare, needs = tallHeight.needs + bottom)
+        else -> Modifier.fillMaxHeight()
+    }
+    Column(height.fillMaxWidth().then(modifier)) {
         if (pinned != null) {
             // It scrolls nothing. The drag only goes on to the sheet, which closes on it as from the list.
             Column(Modifier.fillMaxWidth().scrollable(rememberScrollableState { 0f }, Orientation.Vertical).watchTouch(touch)) {

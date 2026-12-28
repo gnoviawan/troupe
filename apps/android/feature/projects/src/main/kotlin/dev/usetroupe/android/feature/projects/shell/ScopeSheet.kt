@@ -41,6 +41,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.HeaderAction
 import dev.usetroupe.android.core.design.RowNote
@@ -55,20 +56,27 @@ import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.TroupeTouch
 import dev.usetroupe.android.core.design.keycap
+import dev.usetroupe.android.core.design.lineHeightOf
 import dev.usetroupe.android.core.design.pressFill
+import dev.usetroupe.android.core.design.segmentHeight
+import dev.usetroupe.android.core.design.sheet.SheetHeight
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
+import dev.usetroupe.android.core.design.twoLineRowHeight
+import kotlin.math.max
 
 private const val ACTIONS_VIEW = "actions"
 private const val RENAME_VIEW = "rename"
+
+private val ViewTop = 14.dp
 
 /**
  * What every tab's header opens: the computer, the project, and on Chats how Home is laid out. A
  * pick closes it, but for the layout. Only Chats can show all chats or the quick ones; the other
  * tabs always have a project. A long press on a project opens its actions.
  *
- * The computers stand still over the projects. With more than one of them the sheet is as tall as it
- * can be, so it is the same one for a computer with two projects and for one with forty.
+ * The computers stand still over the projects. The sheet has the height the fullest computer needs, up
+ * to that of every sheet that keeps still, so it is the same one for each of them.
  *
  * @param changes the uncommitted lines of each project, by its id; asked only while the list shows
  */
@@ -79,8 +87,10 @@ fun ScopeSheet(
     onEvent: (ShellEvent) -> Unit,
     changes: @Composable () -> Map<String, DiffStat>,
 ) {
-    // Kept while it is open: what arrives in it then does not make it shorter.
-    val tall = rememberSaveable { state.hosts.size > 1 || !state.loaded }
+    // Kept while it is open: what arrives in it then does not change its height. Null: nothing is known yet.
+    val fullest = rememberSaveable { max(state.projects.count { !it.archived }, state.mostProjects).takeIf { it > 0 || state.loaded } }
+    val onChats = sheet.tab == Tab.Chats
+    val views = onChats && state.homeViews.size > 1
     val project = sheet.actionsFor?.let { id -> state.projects.firstOrNull { it.id == id } }
     TroupeMobileSheet(
         visible = true,
@@ -94,7 +104,8 @@ fun ScopeSheet(
         onBack = { onEvent(ShellEvent.ScopeBack) },
         bodyPadding = PaddingValues(0.dp),
         bodySpacing = 0.dp,
-        tall = { route -> tall && route == null },
+        tall = { route -> route == null },
+        tallHeight = SheetHeight.Frame(needs = fullest?.let { heightFor(it, onChats, views) } ?: Dp.Infinity),
         pinned = { route -> if (route == null) Computers(state, onEvent) },
         actions = {
             if (sheet.actionsFor == null) {
@@ -106,13 +117,24 @@ fun ScopeSheet(
             ACTIONS_VIEW -> ProjectActions(project, state.canWrite, onEvent)
             RENAME_VIEW -> RenameProject(sheet.renameDraft.orEmpty(), onEvent)
             else -> if (state.loaded) {
-                Choices(sheet.tab == Tab.Chats, state, changes(), onEvent)
-                if (sheet.tab == Tab.Chats && state.homeViews.size > 1) HomeViews(state, onEvent)
+                Choices(onChats, state, changes(), onEvent)
+                if (views) HomeViews(state, onEvent)
             } else {
                 RowsToCome()
             }
         }
     }
+}
+
+/** What the sheet needs under its title for a computer with [projects] of them. */
+@Composable
+private fun heightFor(projects: Int, onChats: Boolean, views: Boolean): Dp {
+    val computers = 2.dp + TroupeTouch.Floor + 8.dp
+    // Without a project there is a note in their place.
+    val rows = twoLineRowHeight() * (projects.coerceAtLeast(1) + if (onChats) 2 else 0)
+    val view = if (views) ViewTop + lineHeightOf(TroupeTheme.typography.sectionLabel) + 3.dp + 3.dp + segmentHeight() + 4.dp else 0.dp
+    // One more for what the pixels of the parts round up to: a list that just fits does not scroll.
+    return computers + rows + view + 1.dp
 }
 
 /** The computers side by side, starting at the shown one, then "+" to add one. */
@@ -327,7 +349,7 @@ internal fun DiffStat.words(): AnnotatedString {
 
 @Composable
 private fun HomeViews(state: ShellUiState, onEvent: (ShellEvent) -> Unit) {
-    SectionLabel("View", top = 14.dp)
+    SectionLabel("View", top = ViewTop)
     Segment(
         options = state.homeViews.map { SegmentOption(it, it.label) },
         selected = state.homeView,

@@ -3,17 +3,25 @@ package dev.usetroupe.android.feature.projects
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.shiftsBetween
 import dev.usetroupe.android.core.design.shiftsWhen
@@ -36,6 +44,7 @@ import dev.usetroupe.android.feature.projects.shell.DiffStat
 import dev.usetroupe.android.feature.projects.shell.HomeSamples
 import dev.usetroupe.android.feature.projects.shell.HomeScreen
 import dev.usetroupe.android.feature.projects.shell.HomeUi
+import dev.usetroupe.android.feature.projects.shell.HomeView
 import dev.usetroupe.android.feature.projects.shell.HostStatus
 import dev.usetroupe.android.feature.projects.shell.ProjectEntry
 import dev.usetroupe.android.feature.projects.shell.ScopeHeader
@@ -88,6 +97,49 @@ class ProjectsStillTest {
 
     @Test
     fun aComputerWithoutProjectsOpensTheSameSheet() = assertEquals(none, show(show.copy(projects = projects(40)), show.copy(projects = emptyList())))
+
+    private val studio2 = show.copy(projects = projects(2), mostProjects = 14, hosts = show.hosts.map { it.copy(status = HostStatus.Online, detail = null) })
+    private val laptop14 = studio2.copy(projects = projects(14), hosts = studio2.hosts.map { it.copy(isActive = !it.isActive) })
+
+    @Test
+    fun theSheetOpensTheSameForAComputerWithTwoProjectsAndForOneWithFourteen() {
+        var state by mutableStateOf(studio2)
+        composeRule.setContent { TroupeTheme(reducedMotion = true) { Box(Modifier.fillMaxSize()) { ShellOverlays(state, {}) } } }
+        val moved = composeRule.shiftsWhen(except = { it == "Quick chats" || it == "1 chat" || it == "View" || it in listOf("Inbox", "By project", "Focus") }) {
+            state = laptop14.copy(sheet = null)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Show").assertDoesNotExist()
+            state = laptop14
+        }
+        assertEquals(none, moved)
+        assertEquals("72% of 915 is more than 600", 315f, top(), 1f)
+    }
+
+    /** Where the sheet starts, in dp from the top of the screen. */
+    private fun top() = composeRule.onNodeWithContentDescription("Close").getUnclippedBoundsInRoot().top.value
+
+    /** How far its list can be scrolled, in pixels. */
+    private fun hidden() = composeRule.onNode(hasScrollAction() and hasAnyDescendant(hasText("Focus"))).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].maxValue()
+
+    private fun open(state: ShellUiState, textScale: Float = 1f) = composeRule.setContent {
+        TroupeTheme(reducedMotion = true) {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, textScale)) { Box(Modifier.fillMaxSize()) { ShellOverlays(state, {}) } }
+        }
+    }
+
+    /** The handle 22, the title 46, the computers 54, four rows of 52, View 35 and 51, one of rounding and 12 under it. */
+    @Test
+    fun aComputerWithTwoProjectsGetsNoMoreThanItNeeds() {
+        open(show.copy(projects = projects(2), homeViews = HomeView.entries))
+        assertEquals(486f, top(), 2f)
+        assertEquals(0f, hidden(), 0f)
+    }
+
+    @Test
+    fun inLargerTextItStillFits() {
+        open(show.copy(projects = projects(2), homeViews = HomeView.entries), textScale = 1.3f)
+        assertEquals(0f, hidden(), 0f)
+    }
 
     @Test
     fun aComputerThatAnswersKeepsItsPlaceAmongTheOthers() = assertEquals(

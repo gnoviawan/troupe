@@ -114,7 +114,7 @@ class AppRoutesScreenshotTest {
         val vms = AppViewModels(
             hosts = hostsVm,
             shell = shell,
-            home = HomeViewModel(sessions, shell.state, shell.projectChanges, shell.failures, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate),
+            home = HomeViewModel(sessions, shell.state, shell.projectChanges, shell.failures, shell.seen, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate),
             chat = ChatViewModel(sessions, places, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate, starts = launcher.starts, drafts = drafts),
             launcher = launcher,
             connectors = ConnectorsViewModel(sessions),

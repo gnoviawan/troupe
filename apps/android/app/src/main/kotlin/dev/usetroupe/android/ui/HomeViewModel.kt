@@ -71,15 +71,13 @@ class HomeViewModel(
     shell: Flow<ShellUiState>,
     projectChanges: Flow<Map<String, DiffStat>>,
     private val failures: KnownFailures,
+    private val seen: SeenComputers,
     private val clock: () -> Long = System::currentTimeMillis,
     /** A list of 500 chats is laid out off the main thread. */
     compute: CoroutineContext = Dispatchers.Default,
 ) : ViewModel() {
     private val answers = MutableStateFlow<Map<String, HomeAnswer>>(emptyMap())
     private val now = MutableStateFlow(clock())
-
-    /** Computers that sent no details in time, so Home keeps no room for them. An older one never does. */
-    private val silent = MutableStateFlow<Set<String>>(emptySet())
 
     private class Details(val byChat: Map<String, ChatDetail>, val coming: Boolean)
 
@@ -88,17 +86,18 @@ class HomeViewModel(
             flowOf(Details(emptyMap(), coming = false))
         } else {
             val patient = flow {
-                if (ws.hostId !in silent.value) {
+                // Room for what never comes would be one more thing that moves: only for a computer that said it before.
+                if (seen.of(ws.hostId).saysWhatChatsAsk) {
                     emit(true)
                     sessions.links.first { it[ws.hostId] is LinkState.Connected }
                     delay(DETAILS_MS)
-                    if (ws.chatDetails.value.isEmpty()) silent.update { it + ws.hostId }
+                    if (ws.chatDetails.value.isEmpty() && ws.chats.value.any { it.needsYou }) seen.learn(ws.hostId) { it.copy(saysWhatChatsAsk = false) }
                 }
                 emit(false)
             }
             combine(ws.chatDetails, ws.chats, patient, ::Triple)
                 .onEach { (details, chats) ->
-                    if (details.isNotEmpty()) silent.update { it - ws.hostId }
+                    if (details.isNotEmpty()) seen.learn(ws.hostId) { it.copy(saysWhatChatsAsk = true) }
                     failures.learn(details, chats)
                 }
                 .map { (details, _, waits) -> Details(details.mapKeys { it.key.value }, coming = waits && details.isEmpty()) }

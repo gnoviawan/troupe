@@ -12,7 +12,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -173,14 +175,14 @@ class ScopeSheetTest {
         composeRule.onNodeWithText("project-40").performScrollTo().assertIsDisplayed()
     }
 
-    private val twelve = home.copy(projects = home.projects + listOf("landing-page", "mobile-app", "design-tokens", "search-index", "status-page", "import-jobs", "playground", "infra").map { ProjectEntry(id = it, name = it) })
+    private val more = listOf("landing-page", "mobile-app", "design-tokens", "search-index", "status-page", "import-jobs", "playground", "infra", "style-guide", "release-notes")
+    private val fourteen = home.copy(projects = home.projects + more.map { ProjectEntry(id = it, name = it) })
 
-    private fun ShellUiState.onLaptop() =
-        copy(hosts = hosts.map { it.copy(isActive = !it.isActive, status = HostStatus.Online, detail = null) }, projects = projects.take(2), chats = chats.take(2))
+    private fun ShellUiState.onLaptop() = copy(hosts = hosts.map { it.copy(isActive = !it.isActive, status = HostStatus.Online, detail = null) }, chats = chats.take(2))
 
     private fun scrolled(dark: Boolean) {
-        show(twelve.open(), dark = dark, overHome = true)
-        composeRule.onNodeWithText("Focus").performScrollTo()
+        show(fourteen.open(), dark = dark, overHome = true)
+        composeRule.onNode(hasScrollAction() and hasAnyDescendant(hasText("Focus"))).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 230f * 3) }
         picture("scope_sheet_scrolled_${if (dark) "dark" else "light"}")
     }
 
@@ -192,14 +194,28 @@ class ScopeSheetTest {
 
     @Test
     fun anotherComputerDark() {
-        show(twelve.onLaptop().open(), overHome = true)
+        show(home.onLaptop().open(), overHome = true)
         picture("scope_sheet_laptop_dark")
     }
 
     @Test
     fun anotherComputerLight() {
-        show(twelve.onLaptop().open(), dark = false, overHome = true)
+        show(home.onLaptop().open(), dark = false, overHome = true)
         picture("scope_sheet_laptop_light")
+    }
+
+    private val small = home.copy(hosts = home.hosts.take(1), projects = home.projects.take(2), chats = chats.take(2))
+
+    @Test
+    fun oneComputerWithTwoProjectsDark() {
+        show(small.open(), overHome = true)
+        picture("scope_sheet_small_dark")
+    }
+
+    @Test
+    fun oneComputerWithTwoProjectsLight() {
+        show(small.open(), dark = false, overHome = true)
+        picture("scope_sheet_small_light")
     }
 
     @Test

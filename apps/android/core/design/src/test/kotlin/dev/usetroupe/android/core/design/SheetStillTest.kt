@@ -20,13 +20,16 @@ import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.sheet.SheetHeight
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
+import dev.usetroupe.android.core.design.sheet.sheetFrameHeight
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -47,7 +50,7 @@ class SheetStillTest {
     private val none = emptyList<String>()
 
     @Composable
-    private fun Sheet(rows: Int, tall: Boolean, onDismiss: () -> Unit = {}) = Box(Modifier.fillMaxSize().testTag("screen")) {
+    private fun Sheet(rows: Int, tall: Boolean, height: SheetHeight = SheetHeight.Frame(), onDismiss: () -> Unit = {}) = Box(Modifier.fillMaxSize().testTag("screen")) {
         TroupeMobileSheet(
             visible = true,
             onDismissRequest = onDismiss,
@@ -55,6 +58,7 @@ class SheetStillTest {
             bodyPadding = PaddingValues(0.dp),
             bodySpacing = 0.dp,
             tall = { tall },
+            tallHeight = height,
             pinned = { Text("Studio") },
         ) {
             Box(Modifier.fillMaxWidth().height((rows * 50).dp).background(Color.White).testTag("rows"))
@@ -94,6 +98,29 @@ class SheetStillTest {
         composeRule.waitForIdle()
         assertEquals(1, closed)
     }
+
+    /** Where the sheet starts, in dp from the top of the screen. */
+    private fun top(height: SheetHeight, rows: Int = 40): Float {
+        composeRule.setContent { TroupeTheme(reducedMotion = true) { Sheet(rows, tall = true, height = height) } }
+        return composeRule.onNodeWithContentDescription("Close").getUnclippedBoundsInRoot().top.value
+    }
+
+    @Test
+    fun aSheetThatKeepsItsHeightStartsInReachOfTheThumb() = assertEquals(224f, top(SheetHeight.Frame()), 1f)
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w400dp-h1000dp-mdpi")
+    fun onATallPhoneItIsNoTallerThan600() = assertEquals(400f, top(SheetHeight.Frame()), 1f)
+
+    /** The handle 22, the title 46, what it needs 100 and the room under the last line 12. */
+    @Test
+    fun aSheetThatNeedsLessIsNoTallerThanThat() = assertEquals(620f, top(SheetHeight.Frame(needs = 100.dp)), 1f)
+
+    @Test
+    fun aPageToReadTakesNineTenthsOfTheScreen() = assertEquals(80f, top(SheetHeight.Page, rows = 1), 1f)
+
+    @Test
+    fun overTheKeyboardItTakesNoMoreThanNineTenthsOfWhatIsLeft() = assertEquals(450f, sheetFrameHeight(room = 500.dp, screen = 915.dp).value, 0.1f)
 
     /** How light the sheet is [y] px from the top of the screen; its rows are white. */
     private fun light(y: Int): Float = composeRule.onNodeWithTag("screen").captureToImage().toPixelMap().let { it[it.width / 2, y].red }

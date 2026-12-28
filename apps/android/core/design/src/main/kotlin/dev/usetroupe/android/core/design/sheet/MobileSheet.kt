@@ -97,7 +97,6 @@ val SheetBodyPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp)
 val ShellSheetBodyPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp)
 
 private const val SCRIM_ALPHA = 0.8f
-private const val MAX_HEIGHT = 0.9f
 private const val SUBVIEW_DIM = 0.35f
 private const val SUBVIEW_BENEATH_SHIFT = 0.3f
 
@@ -105,8 +104,8 @@ private const val SUBVIEW_BENEATH_SHIFT = 0.3f
  * The phone bottom sheet. It is drawn over the whole page by the [SheetLayer] round it, wherever it is
  * called. Without one it is drawn in place: put it last in a full-screen Box.
  *
- * - As tall as its content, at most 90% of the screen; a view that is [tall] is always 90%: something
- *   to read, or a list that comes late or gets shorter while it is searched.
+ * - As tall as its content, at most 90% of the screen; a view that is [tall] keeps its [tallHeight]: a
+ *   list that comes late or gets shorter while it is searched, or something to read.
  *   26dp top corners, `popover`. Opens in 300ms, closes in 200ms, on the drawer curve.
  * - A grab handle (a tap closes), then the title at the 24dp text edge with [actions] at its end, and
  *   Back in front of it on a pushed view. An empty [title] leaves the header out.
@@ -128,7 +127,7 @@ private const val SUBVIEW_BENEATH_SHIFT = 0.3f
  *
  * @param title the title of the view on top; it cross-fades when it changes
  * @param bodyPadding zero for rows that fill edge to edge: they bring their own 24dp ([LocalTextEdge])
- * @param tall whether the view [route] always takes 90% of the screen, so nothing in it can change its height
+ * @param tall whether the view [route] has [tallHeight] whatever is in it, so nothing in it can change its height
  * @param pinned stays on the screen between the title and the part that scrolls
  * @param footer stays on the screen under the part that scrolls: the
  *   buttons that decide something. Use a `ButtonRow`. It keeps clear of the navigation bar
@@ -145,6 +144,7 @@ fun TroupeMobileSheet(
     bodyPadding: PaddingValues = SheetBodyPadding,
     bodySpacing: Dp = 8.dp,
     tall: (route: String?) -> Boolean = { false },
+    tallHeight: SheetHeight = SheetHeight.Frame(),
     actions: @Composable RowScope.() -> Unit = {},
     pinned: (@Composable (route: String?) -> Unit)? = null,
     footer: (@Composable (route: String?) -> Unit)? = null,
@@ -155,7 +155,7 @@ fun TroupeMobileSheet(
     val wasOpen = rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(wanted) { if (!wanted) wasOpen.value = false }
     OverPage(wanted) { shown, onClosed ->
-        OpenSheet(shown, wasOpen, onClosed, onDismissRequest, title, modifier, path, onBack, bodyPadding, bodySpacing, tall, actions, pinned, footer, content)
+        OpenSheet(shown, wasOpen, onClosed, onDismissRequest, title, modifier, path, onBack, bodyPadding, bodySpacing, tall, actions, pinned, footer, content, tallHeight)
     }
 }
 
@@ -177,6 +177,7 @@ private fun OpenSheet(
     pinned: (@Composable (route: String?) -> Unit)?,
     footer: (@Composable (route: String?) -> Unit)?,
     content: @Composable ColumnScope.(route: String?) -> Unit,
+    tallHeight: SheetHeight = SheetHeight.Frame(),
 ) {
     val colors = TroupeTheme.colors
     val shadows = TroupeTheme.shadows
@@ -233,7 +234,8 @@ private fun OpenSheet(
     }
     LaunchedEffect(last.path) { drag.pageChanged() }
 
-    Box(modifier.fillMaxSize().then(if (shown) Modifier.coversPage(title) else Modifier.inertWhile(closing = true))) {
+    BoxWithConstraints(modifier.fillMaxSize().then(if (shown) Modifier.coversPage(title) else Modifier.inertWhile(closing = true))) {
+        val screen = maxHeight
         // Scrim: `overlay` at 80%, fading with the open progress and the drag.
         Box(
             Modifier
@@ -246,6 +248,7 @@ private fun OpenSheet(
         val overKeyboard = if (keyboardIsOurs) Modifier.windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.navigationBars)) else Modifier
         BoxWithConstraints(Modifier.fillMaxSize().then(overKeyboard)) {
             val most = maxHeight * MAX_HEIGHT
+            val spare = most - sheetFrameHeight(room = maxHeight, screen = screen)
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -275,6 +278,8 @@ private fun OpenSheet(
                     bodyPadding = bodyPadding,
                     bodySpacing = bodySpacing,
                     tall = tall,
+                    tallHeight = tallHeight,
+                    spare = spare,
                     pinned = pinned,
                     footer = footer,
                     touch = drag.touch,
@@ -363,6 +368,8 @@ private fun SheetViews(
     bodyPadding: PaddingValues,
     bodySpacing: Dp,
     tall: (route: String?) -> Boolean,
+    tallHeight: SheetHeight,
+    spare: Dp,
     pinned: (@Composable (route: String?) -> Unit)?,
     footer: (@Composable (route: String?) -> Unit)?,
     touch: TouchWatch,
@@ -412,6 +419,8 @@ private fun SheetViews(
             spacing = bodySpacing,
             bottom = bottomPadding,
             tall = tall,
+            tallHeight = tallHeight,
+            spare = spare,
             pinned = pinned,
             footer = footer,
             touch = touch,
