@@ -21,7 +21,7 @@ data class GithubRowUi(
     val kind: GithubItemKind,
     val number: Long,
     val title: String,
-    /** "Review asked", "Draft", an issue's labels; the words of [checks] follow. */
+    /** "Review asked", "Draft", an issue's labels. The words of [checks] follow, but for a failure, which comes first. */
     val words: String? = null,
     val checks: ChecksTone? = null,
     /** "5m", "Mon". */

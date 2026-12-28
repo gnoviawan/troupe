@@ -7,6 +7,8 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -20,6 +22,7 @@ import dev.usetroupe.android.feature.projects.shell.ShellSamples
 import dev.usetroupe.android.feature.projects.shell.Tab
 import dev.usetroupe.android.feature.projects.shell.TroupeTabBar
 import dev.usetroupe.android.feature.projects.shell.scope
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -197,6 +200,9 @@ class TerminalScreenshotTest {
         "terminals-saved" to @Composable { SnapshotsScreen(TerminalSamples.snapshots(), onEvent = {}) },
     )
 
+    /** The last words of a list that is longer than the screen at 150% text. */
+    private val ends = mapOf("terminals" to "Save open terminals", "terminals-saved" to "1 terminal")
+
     /** The top of each page, and its end. */
     private fun everyPage(size: String, textScale: Float) {
         var name by mutableStateOf(pages.keys.first())
@@ -209,8 +215,11 @@ class TerminalScreenshotTest {
             name = page
             composeRule.waitForIdle()
             composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/small/$size-$page.png")
-            repeat(4) { composeRule.onRoot().performTouchInput { swipeUp() } }
+            if (size == "150") ends[page]?.let { assertFalse(it, composeRule.onNodeWithText(it, useUnmergedTree = true).isDisplayed()) }
+            // From the middle of the list: the bar at the bottom does not scroll it.
+            repeat(6) { composeRule.onRoot().performTouchInput { swipeUp(startY = height * 0.55f, endY = height * 0.15f) } }
             composeRule.waitForIdle()
+            ends[page]?.let { composeRule.onNodeWithText(it, useUnmergedTree = true).assertIsDisplayed() }
             composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/small/$size-$page-end.png")
         }
     }

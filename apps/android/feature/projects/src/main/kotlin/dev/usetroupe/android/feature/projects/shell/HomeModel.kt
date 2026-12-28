@@ -9,6 +9,7 @@ import dev.usetroupe.android.core.model.ToolKind
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -285,14 +286,21 @@ private fun chatRow(chat: HomeChat, showPlace: Boolean, nowMs: Long, zone: ZoneI
     pinned = chat.pinned,
     place = if (showPlace) chat.placeLabel else null,
     branch = chat.branch,
-    time = rowTime(chat.updatedAt, nowMs, zone, locale).ifEmpty { null },
+    // Under the heading "Yesterday" the hour says more. By project and in the search the design has the hour too.
+    time = rowTime(chat.updatedAt, nowMs, zone, locale, yesterday = { clockTime(it, locale) }).ifEmpty { null },
 )
 
 /**
- * A row's time: `now` under a minute, `5m`, `2h` today, yesterday's clock, the weekday within a week,
+ * The time of a row in every list: `now` under a minute, `5m`, `2h` today, `Yesterday`, the weekday within a week,
  * then `20 Dec`, with the year when it is not this one. Nothing for a missing stamp.
  */
-fun rowTime(at: Long, now: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
+fun rowTime(
+    at: Long,
+    now: Long,
+    zone: ZoneId = ZoneId.systemDefault(),
+    locale: Locale = Locale.getDefault(),
+    yesterday: (ZonedDateTime) -> String = { "Yesterday" },
+): String {
     if (at <= 0L) return ""
     val minutes = (now - at).coerceAtLeast(0L) / 60_000L
     val time = Instant.ofEpochMilli(at).atZone(zone)
@@ -303,7 +311,7 @@ fun rowTime(at: Long, now: Long, zone: ZoneId = ZoneId.systemDefault(), locale: 
         minutes < 1 -> "now"
         minutes < 60 -> "${minutes}m"
         date == today -> "${minutes / 60}h"
-        date == today.minusDays(1) -> clockTime(time, locale)
+        date == today.minusDays(1) -> yesterday(time)
         date > today.minusDays(7) -> of("EEE")
         date.year == today.year -> of("d MMM")
         else -> of("d MMM yyyy")
