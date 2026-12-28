@@ -38,7 +38,7 @@ private val AGENT_MODES: Map<String, Map<String, ModeReach>> = mapOf(
     "kilo" to mapOf("ask" to Asks, "plan" to Asks),
     "nca" to mapOf("plan" to Asks, "ask" to Partly, "dont-ask" to Asks, "accept-edits" to Partly, "bypass" to NeverAsks),
     // It runs commands unasked in every mode, also in one the user made.
-    OPENCODE to emptyMap<String, ModeReach>(),
+    OPENCODE to mapOf("build" to NeverAsks, "plan" to NeverAsks),
 ).mapValues { (_, modes) -> modes.mapKeys { normalized(it.key) } }
 
 private const val OPENCODE = "opencode"
@@ -51,6 +51,16 @@ private val NEVER_ASKING_PARTS = listOf("bypass", "yolo", "fullaccess", "autoapp
 
 /** Modes that ask because they only answer, plan or read. */
 private val CHANGES_NOTHING = setOf("readonly", "ask", "plan", "dontask", "chat")
+
+/**
+ * Whether [mode] is known to do less than others of the same reach. Where the agent has a list, the
+ * name alone is not enough: `plan` of Claude is missing there, as Claude may judge commands itself in it.
+ */
+private fun changesNothing(agent: String?, mode: String): Boolean {
+    val listed = AGENT_MODES[registryId(agent)]
+    val name = normalized(mode)
+    return name in CHANGES_NOTHING && (listed == null || name in listed)
+}
 
 /** How far [mode] of the agent with the config id [agent] goes: by the agent's own list, else by its name. */
 fun modeReach(agent: String?, mode: String): ModeReach {
@@ -84,7 +94,7 @@ fun askingMode(agent: String?, offered: List<SessionMode>): SessionMode? =
  */
 fun goesPast(agent: String?, real: String, shown: String): Boolean {
     if (real == shown) return false
-    val order = compareBy<String>({ modeReach(agent, it) }, { normalized(it) !in CHANGES_NOTHING }).compare(real, shown)
+    val order = compareBy<String>({ modeReach(agent, it) }, { !changesNothing(agent, it) }).compare(real, shown)
     // Two modes with one reach can still differ, so the chat gets the one the user saw.
     return if (order == 0) modeReach(agent, shown) != NeverAsks else order > 0
 }
