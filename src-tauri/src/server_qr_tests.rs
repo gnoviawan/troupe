@@ -28,6 +28,7 @@ fn write_public_config(state_dir: &Path, port: u16) {
         allow_remote_writes: true,
         update_channel: None,
         update_interval_secs: 21600,
+        telemetry: None,
     };
     server_config_file::save(state_dir, &cfg).expect("save server-config.json");
 }

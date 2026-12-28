@@ -31,7 +31,7 @@ object FilesSamples {
     private fun file(name: String, meta: String, git: GitMark? = null, dir: String = "") =
         FileRowUi(path = if (dir.isEmpty()) name else "$dir/$name", name = name, dir = dir, isDirectory = false, meta = meta, git = git)
 
-    private val settingsPage = file("settings.tsx", "3.8 KB · 4m ago", GitMark(GitWord.Modified, 86, 12), "src/pages")
+    private val settingsPage = file("settings.tsx", "3.8 KB · 4m", GitMark(GitWord.Modified, 86, 12), "src/pages")
 
     private val root = TreeUiState(
         phase = LoadPhase.Ready,
@@ -41,9 +41,9 @@ object FilesSamples {
             folder("public"),
             folder("src"),
             folder("tests"),
-            file("README.md", "2.1 KB · last week"),
-            file("package.json", "1.4 KB · yesterday"),
-            file("tsconfig.json", "860 B · 3 days ago"),
+            file("README.md", "2.1 KB · 12 Dec"),
+            file("package.json", "1.4 KB · 18:40"),
+            file("tsconfig.json", "860 B · Fri"),
         ),
     )
 
@@ -54,7 +54,7 @@ object FilesSamples {
         crumbs = pagesCrumbs,
         rows = listOf(
             FileRowUi("src/pages/account", "account", "src/pages", isDirectory = true),
-            file("home.tsx", "1.2 KB · yesterday", dir = "src/pages"),
+            file("home.tsx", "1.2 KB · 18:40", dir = "src/pages"),
             settingsPage,
         ),
     )

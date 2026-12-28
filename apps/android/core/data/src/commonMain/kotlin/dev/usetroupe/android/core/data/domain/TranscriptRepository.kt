@@ -22,6 +22,7 @@ import dev.usetroupe.android.core.model.WsEvent
 import dev.usetroupe.android.core.model.WsEventType
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.model.installRequests
+import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.SessionCursor
 import dev.usetroupe.android.core.net.ws.SessionUpdate
 import dev.usetroupe.android.core.net.ws.WsResult
@@ -116,6 +117,8 @@ class TranscriptRepository(
     private val compute: CoroutineContext = Dispatchers.Default,
     /** Every history page the host returns, for the controls it carries ([HostDomain] seeds the picker). */
     private val onHistoryPage: (SessionId, AgentId?, MaterializedSessionPayload) -> Unit = { _, _, _ -> },
+    /** The events of every [SessionUpdate.Reset]: they are no [liveEvents]. */
+    private val onReset: (SessionId, List<Pair<Long, SessionEvent>>) -> Unit = { _, _ -> },
 ) {
     private class OpenChat(
         val state: MutableStateFlow<TranscriptModel>,
@@ -477,6 +480,7 @@ class TranscriptRepository(
             is SessionUpdate.Reset -> {
                 val snapshot = update.snapshot
                 val events = snapshot.events.map { it.seq to it.decode() }
+                onReset(chatId, events)
                 val rebuilt = TranscriptFold.fromSnapshot(entry.state.value, snapshot.logEpoch, snapshot.watermark, events)
                 val withQuestions = snapshot.pendingQuestions
                     ?.let { TranscriptFold.restoreQuestions(rebuilt, it, snapshot.headSeq) }
@@ -646,6 +650,52 @@ suspend fun HostLink.readTail(
     chatId: SessionId,
     limit: Int = TranscriptRepository.DEFAULT_PAGE_SIZE,
 ): WsResult<MaterializedSessionPayload> = request(WsMethods.GetSessionPayloadTail, SessionPayloadTailRequest(chatId, limit))
+
+/**
+ * What the host has of a chat: which of the messages somebody looked for, and the turn a message started last.
+ * [known] is false when the host answered that it cannot read the chat: of the messages that are not in [keys]
+ * nobody can say then whether it has them, and asking again says the same.
+ */
+data class Recorded(val keys: Set<String>, val lastTurn: TurnId? = null, val turnActive: Boolean? = null, val known: Boolean = true)
+
+/** How far before a message was written it is looked for: the clocks of a phone and a computer differ. */
+const val LOOK_BACK_MS: Long = 24L * 60 * 60 * 1000
+
+private const val LOOK_PAGE = 200
+
+/**
+ * Which of [keys] (`turn:<id>`, `steer:<id>`) are messages of [chatId], looked up by their ids from the
+ * newest message back to the ones before [sinceMs]. Null when the host could not be asked: then somebody has
+ * to ask again. A chat the host does not have has none of them.
+ */
+suspend fun HostLink.recorded(chatId: SessionId, keys: Set<String>, sinceMs: Long): Recorded? {
+    val tail = readTail(chatId, LOOK_PAGE)
+    if (tail.errOrNull()?.code == WsErrorCode.NotFound) return Recorded(emptySet())
+    var page = tail.okOrNull() ?: return if (tail.asksAgain) null else Recorded(emptySet(), known = false)
+    val turnActive = page.metadata.turnActive
+    var lastTurn: TurnId? = null
+    val found = HashSet<String>()
+    var reached = Long.MAX_VALUE
+    while (true) {
+        page.messages.mapNotNullTo(found) { message -> message.id.takeIf { it in keys } }
+        if (lastTurn == null) lastTurn = page.messages.filter { it.id.startsWith("turn:") }.maxByOrNull { it.seq }?.let { TurnId(it.id.removePrefix("turn:")) }
+        val oldest = page.messages.minByOrNull { it.seq }
+        val all = found.size == keys.size && lastTurn != null
+        if (all || oldest == null || page.exhausted == true || oldest.timestamp < sinceMs || oldest.seq >= reached) {
+            return Recorded(found, lastTurn, turnActive)
+        }
+        reached = oldest.seq
+        val before = request(WsMethods.GetSessionPayloadBefore, SessionPayloadBeforeRequest(chatId, beforeSeq = oldest.seq, limit = LOOK_PAGE))
+        page = before.okOrNull() ?: return if (before.asksAgain) null else Recorded(found, lastTurn, turnActive, known = false)
+    }
+}
+
+/** The request did not reach what it asks, so another time it can say more. */
+private val WsResult<*>.asksAgain: Boolean
+    get() = when (val code = errOrNull()?.code) {
+        null -> requestFailureOrNull() != RequestFailure.Malformed
+        else -> code == WsErrorCode.Unauthorized || code == WsErrorCode.RateLimited
+    }
 
 /** The chat's cursor, seeded without subscribing (`get_session_cursor`, protocol.md §4.3). */
 suspend fun HostLink.sessionCursor(chatId: SessionId): SessionCursor? {

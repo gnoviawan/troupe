@@ -11,7 +11,7 @@ use model::workspace::{Query, Reply, Tab};
 use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, text_input};
 use theme::Tokens;
 use ui::mobile::{self, TOUCH};
-use ui::type_::sans;
+use ui::type_::{TEXT_BASE, TEXT_TOUCH};
 
 use crate::State;
 
@@ -61,7 +61,7 @@ pub(crate) fn actions_sheet(s: &State, t: &'static Tokens, window: (f32, f32), l
         // `SHEET_SUBTITLE_CLASS_NAME` (`text-xs`) is 15/24 on a touch phone (the phone text floor).
         rows.push(
             rune::row().key("terminal-sheet-exit-code").w_full().justify_center().pb(8.0).child(
-                rune::text(format!("Last exit code {code}")).font(sans(15.0, 400.0, 24.0)).color(c.muted_foreground).single_line().truncate(),
+                rune::text(format!("Last exit code {code}")).font(TEXT_TOUCH).color(c.muted_foreground).single_line().truncate(),
             ),
         );
     }
@@ -115,7 +115,7 @@ fn choose(t: &'static Tokens, icon: &str, label: &str, key: &'static str, run: i
 fn rename_field(t: &Tokens, edit: &TextEdit, name: &str) -> El {
     let c = &t.colors;
     el().w_full().px(8.0).child(
-        text_input(edit, sans(16.0, 400.0, 24.0))
+        text_input(edit, TEXT_BASE)
             .single_line()
             .align_y(rune::Align::Center)
             .key(RENAME_FIELD)

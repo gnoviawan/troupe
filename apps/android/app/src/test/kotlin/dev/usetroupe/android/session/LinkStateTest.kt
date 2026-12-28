@@ -96,7 +96,7 @@ class LinkStateTest {
             of(DisconnectReason.HttpRefused(530, retryAfterMs = null), tunnel),
         )
         assertEquals(
-            LinkState.Reconnecting(2, "Handshake failed: host key mismatch · Relay"),
+            LinkState.Reconnecting(2, "Handshake failed: the computer's key does not match · Relay"),
             of(DisconnectReason.E2ee(E2eeFailure.HostKeyMismatch), relay),
         )
         assertEquals(LinkState.Reconnecting(2, "Handshake timed out"), of(DisconnectReason.HandshakeTimeout, null))

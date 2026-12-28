@@ -243,6 +243,24 @@ fn query_params(route: &ApiRoute, schema: Value) -> Vec<Value> {
         .collect()
 }
 
+fn binary_content(content_types: &[&str]) -> Value {
+    Value::Object(
+        content_types
+            .iter()
+            .map(|content_type| {
+                (
+                    content_type.to_string(),
+                    json!({ "schema": { "type": "string", "format": "binary" } }),
+                )
+            })
+            .collect::<Map<_, _>>(),
+    )
+}
+
+fn content_range(description: &str) -> Value {
+    json!({ "description": description, "schema": { "type": "string" } })
+}
+
 fn responses(route: &ApiRoute, generator: &mut SchemaGenerator) -> Map<String, Value> {
     let mut responses = into_object(match route.reply {
         Reply::Ipc(data) => ipc_responses(data(generator).to_value()),
@@ -261,14 +279,19 @@ fn responses(route: &ApiRoute, generator: &mut SchemaGenerator) -> Map<String, V
         }),
         Reply::Bytes(content_types) => json!({
             "default": { "$ref": "#/components/responses/IpcError" },
-            "200": {
-                "description": "The raw bytes.",
-                "content": content_types
-                    .iter()
-                    .map(|content_type| {
-                        (content_type.to_string(), json!({ "schema": { "type": "string", "format": "binary" } }))
-                    })
-                    .collect::<Map<_, _>>(),
+            "200": { "description": "The raw bytes.", "content": binary_content(content_types) },
+        }),
+        Reply::ByteWindows(content_types) => json!({
+            "default": { "$ref": "#/components/responses/IpcError" },
+            "200": { "description": "The whole file.", "content": binary_content(content_types) },
+            "206": {
+                "description": "One byte window of the file.",
+                "headers": { "Content-Range": content_range("`bytes <first>-<last>/<size>`") },
+                "content": binary_content(content_types),
+            },
+            "416": {
+                "description": "The window starts at or past the end of the file. No body.",
+                "headers": { "Content-Range": content_range("`bytes */<size>`") },
             },
         }),
         Reply::Redirect => json!({
@@ -289,12 +312,16 @@ fn responses(route: &ApiRoute, generator: &mut SchemaGenerator) -> Map<String, V
             "101": { "description": "Switching Protocols: the connection becomes a WebSocket." },
         }),
     });
+    let error_schema = route
+        .error_schema
+        .map(|schema| schema(generator).to_value())
+        .unwrap_or_else(error_body_schema);
     for (status, description) in route.errors {
         let previous = responses.insert(
             status.to_string(),
             json!({
                 "description": description,
-                "content": { "application/json": { "schema": error_body_schema() } },
+                "content": { "application/json": { "schema": error_schema.clone() } },
             }),
         );
         assert!(

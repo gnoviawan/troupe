@@ -112,6 +112,11 @@ impl Paths {
         self.launcher_dir.join("window.json")
     }
 
+    /// The frame the last closed thread window had.
+    pub fn thread_window_file(&self) -> PathBuf {
+        self.launcher_dir.join("thread-window.json")
+    }
+
     /// The single-instance id: one running app per data dir, so a test run under its own
     /// data dir never hands its launch to the user's app. Aliases of one folder (a symlink,
     /// `a/../a`) share an id once the folder exists.

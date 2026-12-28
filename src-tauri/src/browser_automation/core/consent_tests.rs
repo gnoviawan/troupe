@@ -234,6 +234,78 @@ async fn always_allow_lands_in_the_project_policy_file_and_survives_a_restart() 
     );
 }
 
+/// #3547: chats with no project all have the same project id, and a failed
+/// lookup gives the empty one.
+#[tokio::test]
+async fn a_chat_with_no_project_gets_approvals_for_itself_only() {
+    use crate::acp::browser_policy::test_support::fixture;
+    use crate::acp::session_persistence::UNASSIGNED_PROJECT_ID;
+    const URL: &str = "https://dashboard.example.net/home";
+    for project_id in [UNASSIGNED_PROJECT_ID, ""] {
+        let root = tempfile::tempdir().unwrap();
+        let service = fixture(root.path(), Vec::new()).service;
+        service
+            .apply_app_op(0, crate::acp::browser_policy::AppPolicyOp::SetAskBeforeOpeningSites(true))
+            .await
+            .unwrap();
+        // An answer that was not offered is taken for the chat alone.
+        let always = || TicketOutcome::Answered(ConsentOption::AllowProject);
+        let perms = Arc::new(ScriptedPermissions::answering([always(), always(), always(), always()]));
+        let gate = ConsentGate::new(perms.clone(), service.clone());
+        let submit = Sensitive {
+            class: ActionClass::PaymentSubmit,
+            origin: CanonicalOrigin::parse(URL).ok(),
+            target: URL.to_string(),
+            pinned: false,
+        };
+        for chat in ["chat-1", "chat-2"] {
+            let token = gate.begin(chat).unwrap();
+            let open = OriginRequest { project_id, ..req(chat, URL) };
+            token.guard(gate.authorize(&token, open)).await.unwrap();
+            let act = SensitiveRequest {
+                session_id: chat,
+                project_id,
+                element: None,
+                file: None,
+                profile: TabProfile::Ephemeral,
+                deadline: Deadline::after(budgets::FRAME_BUDGET),
+            };
+            gate.confirm_sensitive(&token, &act, &submit).await.unwrap();
+        }
+        let asked = perms.requests.lock();
+        assert_eq!(asked.len(), 4, "each chat asks for itself ({project_id:?})");
+        for (ticket, _) in asked.iter() {
+            assert_eq!(ticket.options, ConsentOption::ONCE_OR_DENY);
+        }
+        assert!(!root.path().join("projects").exists(), "nothing is saved");
+    }
+}
+
+/// What was saved for them before #3547 no longer counts, and they keep the
+/// default profile.
+#[tokio::test]
+async fn a_policy_saved_for_chats_with_no_project_is_not_used() {
+    use crate::acp::browser_policy::test_support::fixture;
+    use crate::acp::session_persistence::UNASSIGNED_PROJECT_ID;
+    let root = tempfile::tempdir().unwrap();
+    let service = fixture(root.path(), Vec::new()).service;
+    let allow = ProjectPolicyOp::AddOrigin(OriginPattern::parse("https://a.example").unwrap());
+    service.apply_project_op("p1", 0, allow.clone()).await.unwrap();
+    let projects = root.path().join("projects");
+    std::fs::copy(
+        projects.join("p1.json"),
+        projects.join(format!("{UNASSIGNED_PROJECT_ID}.json")),
+    )
+    .unwrap();
+
+    let policy = service.project_policy(UNASSIGNED_PROJECT_ID).await.unwrap();
+    assert_eq!(policy, ProjectPolicy::default());
+    assert_eq!(
+        service.apply_project_op(UNASSIGNED_PROJECT_ID, 0, allow).await,
+        Err(PolicyRefusal::InvalidProjectId)
+    );
+}
+
 #[tokio::test]
 async fn always_allow_retries_a_concurrent_policy_edit() {
     let store = Arc::new(InMemoryPolicyStore::default());

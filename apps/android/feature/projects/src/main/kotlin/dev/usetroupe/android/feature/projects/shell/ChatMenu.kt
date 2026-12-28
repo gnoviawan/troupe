@@ -1,27 +1,22 @@
 package dev.usetroupe.android.feature.projects.shell
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.ButtonRow
+import dev.usetroupe.android.core.design.RowDivider
 import dev.usetroupe.android.core.design.TroupeButton
+import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
-import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeLayout
-import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.sheet.ConfirmSheet
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 
@@ -115,13 +110,7 @@ private fun Rows(menu: ShellSheet.ChatMenu, state: ShellUiState, onEvent: (Shell
     chatMenuItems(menu, state).forEach { item ->
         val ends = item == ChatMenuItem.Close || item == ChatMenuItem.Delete
         if (item == ChatMenuItem.Delete) {
-            Box(
-                Modifier
-                    .padding(horizontal = TroupeLayout.SheetInset, vertical = 7.dp)
-                    .fillMaxWidth()
-                    .height(TroupeHairline.Regular)
-                    .background(TroupeTheme.colors.border),
-            )
+            RowDivider()
         }
         SheetRow(
             title = item.label,
@@ -145,62 +134,22 @@ private fun RenameChat(draft: String, title: String, onEvent: (ShellEvent) -> Un
             onValueChange = { onEvent(ShellEvent.ChangeRenameDraft(it)) },
             onDone = { if (draft.isNotBlank()) onEvent(ShellEvent.CommitRenameChat) },
         )
-        TroupeButton(
-            text = "Save",
-            onClick = { onEvent(ShellEvent.CommitRenameChat) },
-            enabled = draft.isNotBlank(),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        TroupeButton(
-            text = "Cancel",
-            onClick = { onEvent(ShellEvent.CancelRenameChat) },
-            variant = TroupeButtonVariant.Secondary,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        ButtonRow {
+            TroupeButton("Save", { onEvent(ShellEvent.CommitRenameChat) }, enabled = draft.isNotBlank(), size = TroupeButtonSize.Phone)
+            TroupeButton("Cancel", { onEvent(ShellEvent.CancelRenameChat) }, variant = TroupeButtonVariant.Secondary, size = TroupeButtonSize.Phone)
+        }
     }
 }
 
-/** What the delete confirm says (v2 `J2`); [hostName] null reads "your computer". */
-@Immutable
-data class DeleteConfirmCopy(val title: String, val body: String, val confirm: String)
-
-fun deleteConfirmCopy(hostName: String?): DeleteConfirmCopy = DeleteConfirmCopy(
-    title = "Delete this chat?",
-    body = "The chat and its history are removed from ${hostName?.ifBlank { null } ?: "your computer"}. Files the agent changed stay.",
-    confirm = "Delete chat",
-)
-
-/**
- * The delete confirm as a bottom sheet (v2 `J2`): the question, what goes and what stays, then a
- * solid destructive Delete chat over Cancel, both full width.
- */
+/** Asks before a chat is deleted: what goes and what stays. */
 @Composable
-fun DeleteChatSheet(confirm: ShellConfirm, onEvent: (ShellEvent) -> Unit) {
-    val colors = TroupeTheme.colors
-    TroupeMobileSheet(
-        visible = true,
-        onDismissRequest = { onEvent(ShellEvent.CancelDeleteChat) },
-        title = confirm.title,
-        modifier = Modifier.testTag("delete-chat-sheet"),
-        bodyPadding = PaddingValues(horizontal = TroupeLayout.SheetInset, vertical = 4.dp),
-    ) {
-        Text(
-            confirm.message,
-            style = TroupeTheme.typography.body.copy(fontSize = 15.sp, lineHeight = 22.sp),
-            color = colors.secondaryForeground,
-            modifier = Modifier.padding(bottom = 8.dp),
-        )
-        TroupeButton(
-            text = confirm.confirmLabel,
-            onClick = { onEvent(ShellEvent.ConfirmDeleteChat) },
-            variant = TroupeButtonVariant.Destructive,
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-        )
-        TroupeButton(
-            text = "Cancel",
-            onClick = { onEvent(ShellEvent.CancelDeleteChat) },
-            variant = TroupeButtonVariant.Secondary,
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-        )
-    }
-}
+fun DeleteChatSheet(confirm: ShellConfirm, onEvent: (ShellEvent) -> Unit) = ConfirmSheet(
+    visible = true,
+    onDismissRequest = { onEvent(ShellEvent.CancelDeleteChat) },
+    question = confirm.title,
+    message = confirm.message,
+    confirmLabel = "Delete chat",
+    onConfirm = { onEvent(ShellEvent.ConfirmDeleteChat) },
+    destructive = true,
+    modifier = Modifier.testTag("delete-chat-sheet"),
+)

@@ -121,7 +121,14 @@ pub(crate) fn start_screen(s: &State, t: &'static Tokens, session_id: &str, phon
     frame
         .child(el().key(format!("chat-start-top-{session_id}")).grow(1.0).min_h(0.0))
         .child(greeting.mb(24.0))
-        .child(col().key(format!("chat-start-composer-{session_id}")).w_full().max_w(680.0).child(crate::composer_view::composer(s, t, &host, Place::Start)))
+        .child(
+            col()
+                .key(format!("chat-start-composer-{session_id}"))
+                .w_full()
+                .max_w(680.0)
+                .children(crate::chat_docks::prompt_cards(s, t, session_id, false))
+                .child(crate::composer_view::composer(s, t, &host, Place::Start)),
+        )
         .child(el().key(format!("chat-start-bottom-{session_id}")).grow(1.0).min_h(0.0))
         .child(el().key(format!("chat-start-tabs-{session_id}")).h(44.0))
 }

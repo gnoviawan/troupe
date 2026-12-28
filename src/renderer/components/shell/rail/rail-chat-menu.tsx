@@ -124,9 +124,21 @@ export function RailChatMenu({
               <ArrowDown className={ICON} /> Move down
             </ContextMenuItem>
             {arrange.placed && !arrange.pinned && (
-              <ContextMenuItem onSelect={arrange.reset} data-testid="rail-chat-reset-position">
+              <ContextMenuItem
+                disabled={arrange.sortLocked}
+                onSelect={arrange.reset}
+                data-testid="rail-chat-reset-position"
+              >
                 <RotateCcw className={ICON} /> Reset position
               </ContextMenuItem>
+            )}
+            {arrange.sortLocked && (
+              <p
+                className="px-2 pb-1.5 text-xs text-muted-foreground"
+                data-testid="rail-chat-sort-hint"
+              >
+                Switch to Recent activity to reorder
+              </p>
             )}
             <ContextMenuSub>
               <ContextMenuSubTrigger data-testid="rail-chat-move-to-folder">

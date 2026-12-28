@@ -284,7 +284,10 @@ pub struct UpdateOptions {
 /// Does **not** restart — the caller logs + reexecs on `Updated` so the
 /// orchestrator stays unit-testable (no process replacement in the hot path).
 pub async fn check_and_apply_update(opts: &UpdateOptions) -> Result<UpdateOutcome> {
-    let manifest = fetch_manifest(opts.channel).await?;
+    use crate::telemetry::catalog::UpdateStage;
+    let manifest = fetch_manifest(opts.channel)
+        .await
+        .inspect_err(|_| report_update_failure(UpdateStage::Check))?;
 
     let Some(record) = select_platform_record(&manifest, opts.platform_key) else {
         // Manifest has no server entry for this platform key — nothing to do.
@@ -295,19 +298,26 @@ pub async fn check_and_apply_update(opts: &UpdateOptions) -> Result<UpdateOutcom
         return Ok(UpdateOutcome::NoUpdate);
     }
 
-    let new_bytes = download_binary(&record.url).await?;
+    let new_bytes = download_binary(&record.url)
+        .await
+        .inspect_err(|_| report_update_failure(UpdateStage::Download))?;
     // verify-before-swap guarantees a bad signature never bricks the server.
     let old_path = apply_verified_update(
         &opts.binary_path,
         &new_bytes,
         &record.signature,
         opts.public_key,
-    )?;
+    )
+    .inspect_err(|_| report_update_failure(UpdateStage::Install))?;
 
     Ok(UpdateOutcome::Updated {
         new_version: manifest.version,
         old_path,
     })
+}
+
+fn report_update_failure(stage: crate::telemetry::catalog::UpdateStage) {
+    crate::telemetry::record(crate::telemetry::catalog::TelemetryEvent::UpdateFailed { stage });
 }
 
 /// Restart into the (just-swapped) new binary via self-reexec. `exec` replaces
@@ -334,6 +344,10 @@ pub fn restart_binary(binary_path: &Path) -> Result<()> {
             .skip(1)
             .filter(|arg| arg != "--check-update")
             .collect();
+        // `exec` ends this process before the save at shutdown.
+        if let Some(crew) = crate::crew::installed() {
+            crew.save_rule_uses();
+        }
         let error = std::process::Command::new(binary_path).args(&args).exec();
         // `exec` only returns on failure.
         Err(anyhow!(

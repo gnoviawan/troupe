@@ -172,13 +172,14 @@ import {
   _resetInFlightHistoryOpensForTesting,
   _resetInFlightPreparedForTesting,
   _resetLiveSwitchSourcesForTesting,
+  _resetPromptReconcileForTesting,
   _resetSessionIndexLoadGenerationForTesting,
   agentReuseKey,
   MAX_LIVE_WINDOW_MESSAGES,
   prepareChatKey,
   useAcpStore
 } from '@/stores/acp-store'
-import { spliceSwitchTranscript } from './helpers'
+import { applyOptionValues, spliceSwitchTranscript } from './helpers'
 import {
   activeWirePromptTurns,
   invalidateSessionReopen,
@@ -255,6 +256,7 @@ describe('switchAgent (story 3)', () => {
     _resetInFlightPreparedForTesting()
     _resetSessionIndexLoadGenerationForTesting()
     _resetHistorySeqWatermarksForTesting()
+    _resetPromptReconcileForTesting()
     _resetLiveSwitchSourcesForTesting()
     useAcpStore.setState(FRESH)
     workspaceStateRef.current = {
@@ -313,6 +315,40 @@ describe('switchAgent (story 3)', () => {
       throw new Error(`unexpected invoke command: ${command}`)
     })
   }
+
+  it('QUICK_CHAT: a quick chat switches in its own folder, as a quick chat, with no warm-up', async () => {
+    mockHappyPathInvoke()
+    const folder = '/home/u/.troupe/quick-chats/q1'
+    useAcpStore.setState((s) => ({
+      sessions: {
+        ...s.sessions,
+        's-old': { ...s.sessions['s-old'], cwd: folder, projectId: '__unassigned__', kind: 'quick' }
+      }
+    }))
+
+    const armed = await useAcpStore.getState().armAgentSwitch('s-old', 'cfg-new')
+    expect(armed).toBe(true)
+    // No temporary session in the quick-chat folder: the host refuses one.
+    expect(Object.keys(useAcpStore.getState().preparedSessions)).toEqual([])
+
+    await useAcpStore.getState().sendPrompt('s-old', 'carry on')
+    await flushTurnEnd()
+
+    const creates = vi
+      .mocked(invoke)
+      .mock.calls.filter((c) => c[0] === 'acp_new_session')
+      .map((c) => c[1] as Record<string, unknown>)
+    expect(creates).toHaveLength(1)
+    expect(creates[0]).toMatchObject({ agentId: 'agent-new', cwd: folder, kind: 'quick' })
+    expect(creates[0]).not.toHaveProperty('projectId')
+    expect(creates[0]).not.toHaveProperty('ephemeral')
+    const spawn = vi.mocked(invoke).mock.calls.find((c) => c[0] === 'acp_spawn_agent')?.[1] as {
+      projectId: string | null
+    }
+    expect(spawn.projectId).toBeNull()
+    const next = useAcpStore.getState().sessions['s-new']
+    expect(next).toMatchObject({ kind: 'quick', projectId: '__unassigned__' })
+  })
 
   it('HAPPY_PATH: arms, sends, and lands the conversation on the new agent/session', async () => {
     mockHappyPathInvoke()
@@ -4143,7 +4179,8 @@ describe('composer option fidelity', () => {
       expect(session.creationOptionDefaults).toEqual({
         modeId: 'agent',
         modelId: 'm1',
-        configValues: { thought_level: 'low' }
+        configValues: { thought_level: 'low' },
+        agentId: 'agent-1'
       })
     })
 
@@ -4260,7 +4297,8 @@ describe('composer option fidelity', () => {
       expect(session.creationOptionDefaults).toEqual({
         modeId: 'agent',
         modelId: undefined,
-        configValues: { thought_level: 'low' }
+        configValues: { thought_level: 'low' },
+        agentId: 'agent-1'
       })
     })
 
@@ -4384,6 +4422,57 @@ describe('composer option fidelity', () => {
       expect(logFrontendError).toHaveBeenCalledWith(
         expect.objectContaining({ source: 'acp.configOptionEchoPreserved', level: 'warn' })
       )
+    })
+
+    it('believes the defaults of an agent the chat reopened on, and sets the saved value again (#3503)', async () => {
+      seedOptionsSession('s1', 'agent-2', {
+        configOptions: [makeConfigOption('thought_level', 'max', ['low', 'max'])],
+        creationOptionDefaults: { configValues: { thought_level: 'low' }, agentId: 'agent-1' }
+      })
+      const set = vi.fn()
+      vi.mocked(invoke).mockImplementation(async (command: string, args?: unknown) => {
+        if (command !== 'acp_set_config_option')
+          throw new Error(`unexpected invoke command: ${command}`)
+        set(args)
+        return [makeConfigOption('thought_level', 'max', ['low', 'max'])]
+      })
+      const effort = () => useAcpStore.getState().sessions['s1'].configOptions[0]?.currentValue
+
+      useAcpStore.getState()._onConfigOptionsUpdate({
+        agentId: 'agent-2',
+        sessionId: 's1',
+        configOptions: [makeConfigOption('thought_level', 'low', ['low', 'max'])]
+      })
+      expect(effort()).toBe('low')
+
+      await applyOptionValues(
+        useAcpStore.getState,
+        's1',
+        { thought_level: 'max' },
+        { source: 'test', persist: false }
+      )
+      expect(set).toHaveBeenCalledTimes(1)
+      expect(effort()).toBe('max')
+    })
+
+    it('shows what the reopened agent runs with when it refuses the saved value (#3503)', async () => {
+      seedOptionsSession('s1', 'agent-2', {
+        configOptions: [makeConfigOption('thought_level', 'max', ['low', 'max'])],
+        creationOptionDefaults: { configValues: { thought_level: 'low' }, agentId: 'agent-1' }
+      })
+      vi.mocked(invoke).mockRejectedValue(new Error('refused'))
+      useAcpStore.getState()._onConfigOptionsUpdate({
+        agentId: 'agent-2',
+        sessionId: 's1',
+        configOptions: [makeConfigOption('thought_level', 'low', ['low', 'max'])]
+      })
+      await applyOptionValues(
+        useAcpStore.getState,
+        's1',
+        { thought_level: 'max' },
+        { source: 'test', persist: false }
+      )
+      expect(useAcpStore.getState().sessions['s1'].configOptions[0]?.currentValue).toBe('low')
     })
 
     it('_onConfigOptionsUpdate preserves a grouped model pick against a creation-default echo', () => {

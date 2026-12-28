@@ -42,14 +42,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import dev.usetroupe.android.core.design.PageNote
 import dev.usetroupe.android.core.design.SectionLabel
-import dev.usetroupe.android.core.design.TroupeButton
-import dev.usetroupe.android.core.design.TroupeButtonSize
-import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeDurations
 import dev.usetroupe.android.core.design.TroupeEasing
 import dev.usetroupe.android.core.design.TroupeIcons
@@ -102,17 +99,14 @@ private fun HomeBodyOf(
     onAnswer: (chatId: String, requestId: String, allow: Boolean) -> Unit,
 ) = when (shown) {
     HomeBody.Loading -> Skeleton()
-    is HomeBody.Away -> HomeNote("${shown.computer ?: "This computer"} is offline", "Its chats show here when it is back.") {
-        TroupeButton(
-            "Try again",
-            onClick = { onEvent(ShellEvent.TryAgain) },
-            variant = TroupeButtonVariant.Secondary,
-            size = TroupeButtonSize.Phone,
-            modifier = Modifier.padding(top = 16.dp),
-        )
-    }
+    is HomeBody.Away -> PageNote(
+        text = "Its chats show here when it is back.",
+        title = "${shown.computer ?: "This computer"} is offline",
+        action = "Try again",
+        onAction = { onEvent(ShellEvent.TryAgain) },
+    )
     is HomeBody.FirstDay -> FirstDay(shown, onEvent)
-    is HomeBody.Empty -> HomeNote(shown.title, "Write below to start one.")
+    is HomeBody.Empty -> PageNote("Write below to start one.", title = shown.title)
     is HomeBody.Inbox -> Inbox(shown, canArchive, onEvent, onAnswer)
     is HomeBody.Projects -> ByProject(shown, canArchive, onEvent)
     is HomeBody.Focus -> Focus(shown, onEvent, onAnswer)
@@ -163,21 +157,6 @@ internal fun MoreRow(count: Int, onClick: () -> Unit, modifier: Modifier) {
         contentAlignment = Alignment.CenterStart,
     ) {
         Text("$count more", style = TroupeTheme.typography.listSecond, color = TroupeTheme.colors.mutedForeground)
-    }
-}
-
-/** Two lines in the upper half of the page: why there is no list. */
-@Composable
-private fun HomeNote(title: String, text: String, action: @Composable () -> Unit = {}) {
-    val colors = TroupeTheme.colors
-    val type = TroupeTheme.typography
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 40.dp, end = 40.dp, top = 120.dp, bottom = 40.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(title, style = type.cardTitle, color = colors.foreground, textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
-        Text(text, style = type.body, color = colors.mutedForeground, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
-        action()
     }
 }
 

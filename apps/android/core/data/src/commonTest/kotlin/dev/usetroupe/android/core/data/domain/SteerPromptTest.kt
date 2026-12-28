@@ -33,6 +33,9 @@ class SteerPromptTest : PlatformTest() {
 
     /** False while the chat cannot be read. */
     private var readable = true
+
+    /** False when the host says that it cannot read the chat. */
+    private var known = true
     private val turn = PromptGate()
     private var hostBusy = false
 
@@ -53,7 +56,7 @@ class SteerPromptTest : PlatformTest() {
             scope = backgroundScope,
             turnEnds = ends,
             hostBusy = { hostBusy },
-            steerLanded = { _, id -> if (readable) id in recorded else null },
+            steerLanded = { _, id -> Recorded(setOf(id).filter { it in recorded }.mapTo(HashSet(), TranscriptFold::steerKey), known = known).takeIf { readable } },
         )
         runCurrent()
         actions.submit(chat, agent, "long turn", turnId = TurnId("t1"))
@@ -229,6 +232,24 @@ class SteerPromptTest : PlatformTest() {
         advanceTimeBy(5_000)
         assertEquals(listOf<String?>("long turn", "lost"), link.sent())
         assertEquals(listOf("waits"), actions.queue())
+        assertEquals(emptyList(), actions.steers())
+    }
+
+    @Test
+    fun `a lost answer in a chat the host cannot read stays in doubt and the queue goes on`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val actions = running(link)
+        link.failWith(WsRequestType.SteerPrompt, RequestFailure.Closed)
+        val steer = actions.steer(chat, agent, "maybe") as SubmitResult.Steering
+        actions.submit(chat, agent, "waits")
+        runCurrent()
+        known = false
+
+        endTurn()
+        assertEquals(listOf<String?>("long turn", "waits"), link.sent())
+        assertEquals(listOf("maybe" to SteerStage.Doubt), actions.steers())
+
+        actions.cancelQueued(chat, steer.id)
         assertEquals(emptyList(), actions.steers())
     }
 

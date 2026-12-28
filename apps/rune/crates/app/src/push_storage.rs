@@ -76,12 +76,17 @@ pub(crate) fn encode_uri_component(input: &str) -> String {
     out
 }
 
+/// React's `hostKey(key, hostId)`.
+pub(crate) fn host_key(key: &str, host_id: Option<&str>) -> String {
+    match host_id.filter(|id| !id.is_empty()) {
+        None | Some("local") => key.to_owned(),
+        Some(id) => format!("troupe-host:{}:{key}", encode_uri_component(id)),
+    }
+}
+
 /// Host-scoped storage key matching React's `hostKey('troupe.push.hideContent', hostId)`.
 pub fn hide_content_storage_key(host_id: Option<&str>) -> String {
-    match host_id.filter(|id| !id.is_empty()) {
-        None | Some("local") => PUSH_HIDE_CONTENT_STORAGE_KEY.to_owned(),
-        Some(id) => format!("troupe-host:{}:{PUSH_HIDE_CONTENT_STORAGE_KEY}", encode_uri_component(id)),
-    }
+    host_key(PUSH_HIDE_CONTENT_STORAGE_KEY, host_id)
 }
 
 fn read_legacy_record(store: &dyn KeyValueStore) -> Option<(Option<String>, String, String, bool)> {

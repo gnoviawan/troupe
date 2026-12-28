@@ -120,7 +120,7 @@ pub(super) fn build_internal_plan_stdio(
         log::warn!("[host-mcp] current_exe() failed ({e}); falling back to PATH lookup");
         std::path::PathBuf::from("termul-manager")
     });
-    let env = vec![
+    let mut env = vec![
         EnvVariable::new(crate::acp::host_mcp::ENV_PORT, port.to_string()),
         EnvVariable::new(crate::acp::host_mcp::ENV_TOKEN, token.to_string()),
         EnvVariable::new(
@@ -129,6 +129,9 @@ pub(super) fn build_internal_plan_stdio(
         ),
         EnvVariable::new(crate::acp::host_mcp::ENV_AGENT_ID, agent_id.to_string()),
     ];
+    if crate::acp::host_mcp::cards_guide::enabled() {
+        env.push(EnvVariable::new(crate::acp::host_mcp::ENV_CARDS, "1".to_string()));
+    }
     let stdio = McpServerStdio::new("troupe".to_string(), exe)
         .args(vec![crate::acp::host_mcp::CHILD_ARG.to_string()])
         .env(env);
@@ -274,6 +277,13 @@ impl ConfigOptionValue {
             _ => Err("config option value must be a string or a boolean".to_string()),
         }
     }
+
+    pub(crate) fn to_json(&self) -> Value {
+        match self {
+            Self::Text(text) => Value::from(text.as_str()),
+            Self::Bool(flag) => Value::from(*flag),
+        }
+    }
 }
 
 /// A key typed into Troupe for an API-key sign-in. Its `Debug` never prints
@@ -367,8 +377,11 @@ pub(super) async fn join_thread_bounded(handle: JoinHandle<()>) {
 /// Backend-ephemeral sessions (un-promoted warm-pool seeds, one-shot
 /// generations) were never registered, so finalizing them would surface a
 /// spurious "history finalization failed" — they skip the call entirely.
+/// Only `agent_id`'s own writer is finalized: another agent the chat moved to
+/// goes on writing its history (#3485).
 pub(super) async fn finalize_closed_session_if_durable(
     persistence: Option<&Arc<SessionPersistence>>,
+    agent_id: &AgentId,
     session_id: &str,
     was_ephemeral: bool,
 ) -> Result<(), String> {
@@ -379,7 +392,11 @@ pub(super) async fn finalize_closed_session_if_durable(
         return Ok(());
     };
     persistence
-        .finalize_session(session_id, PersistedSessionStatus::Closed)
+        .finalize_session_for(
+            session_id,
+            PersistedSessionStatus::Closed,
+            Some(agent_id.0.as_str()),
+        )
         .await
         .map_err(|error| format!("session closed but history finalization failed: {error}"))
 }
@@ -522,6 +539,9 @@ pub(super) struct AgentRuntimeProfile {
     /// summarized thinking display. The chat already renders `agent_thought_chunk`
     /// as a Thought row.
     pub(super) summarize_thinking: bool,
+    /// Claude Agent ACP takes settings for the session, among them the rules
+    /// that make it ask (`ask_rules`).
+    pub(super) takes_ask_rules: bool,
     /// Claude and Codex ACP versions that send native subagent sessions (AIR
     /// draft or RFD form): advertise `subagents` so each subagent reports its
     /// real end and can be stopped. Gates only the advertisement; the router in
@@ -533,6 +553,7 @@ pub(super) struct AgentRuntimeProfile {
     /// How long the agent may take to exit after its protocol ends
     /// ([`agent_exit_grace`]).
     pub(super) exit_grace: Duration,
+    pub(super) telemetry_agent: crate::telemetry::catalog::AgentKind,
 }
 
 /// True for the managed Claude ACP agent and for a process launched from the
@@ -565,7 +586,8 @@ pub(super) fn summarized_thinking_meta() -> Meta {
 /// `meta` plus the Claude Agent ACP options of a headless session. Claude
 /// Code reads, searches and runs some tools inside its cwd without asking,
 /// so the host also limits its built-in tools to the ones `allowlist` names
-/// and denies the protected paths in the flag settings tier. It loads no
+/// and denies the protected paths in the flag settings tier. A session
+/// without built-in tools also gets no MCP server but the host's. It loads no
 /// settings files, so no saved allow rule, hook or sandbox auto-allow runs a
 /// tool without asking the host, and it offers no bypass mode. Other agents
 /// ignore `claudeCode`.
@@ -626,6 +648,10 @@ pub(super) fn with_headless_options(
             serde_json::json!(false),
         );
         options.insert("tools".to_string(), serde_json::json!(tools));
+        if tools.is_empty() {
+            // Else the account's own connectors would still be there.
+            options.insert("strictMcpConfig".to_string(), serde_json::json!(true));
+        }
         let mut permissions = serde_json::json!({ "deny": deny });
         if allowlist.subagents() {
             permissions["ask"] = serde_json::json!([SUBAGENT_TOOL]);
@@ -672,9 +698,13 @@ impl AgentRuntimeProfile {
             lenient_config_option_ack: factory_droid,
             mask_failure_details: factory_droid,
             summarize_thinking: is_claude_agent_acp(config),
+            takes_ask_rules: is_claude_agent_acp(config),
             native_subagents: super::native_subagents::uses_native_subagents(config),
             init_timeout: super::initialize_timeout(config),
             exit_grace: super::agent_exit_grace(config),
+            telemetry_agent: crate::telemetry::catalog::AgentKind::of_config_id(
+                config.config_id.as_deref(),
+            ),
         }
     }
 }

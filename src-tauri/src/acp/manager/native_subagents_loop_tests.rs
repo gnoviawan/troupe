@@ -187,6 +187,7 @@ impl MockAgent {
             content: blocks.clone(),
             record_content: blocks,
             turn_id: Some("t1".to_string()),
+            origin: crate::web::prompt_turn::TurnOrigin::User,
         };
         match accept_prompt_turn(&self.acp, &self.relay, request).await {
             Ok(PromptAdmission::Running(running)) => complete_prompt_turn(&self.acp, running).await,

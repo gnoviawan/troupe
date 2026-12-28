@@ -193,7 +193,6 @@ object SettingsCopy {
     const val SIGN_OUT_CONFIRM_TITLE = "Sign out of Troupe?"
     const val SIGN_OUT_CONFIRM_MESSAGE =
         "This phone forgets your computers, its keys for them and the chats it saved. Your chats stay on your computers. Sign in or pair again to reconnect."
-    const val CANCEL = "Cancel"
 
     const val COMPUTERS = "Computers"
     const val MANAGE_COMPUTERS = "Manage computers"

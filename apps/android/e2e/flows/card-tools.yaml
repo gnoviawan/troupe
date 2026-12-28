@@ -1,7 +1,7 @@
 # R11: a card with a tool, formulas and a page an agent wrote (the fake agent's `[CARD:TOOLS]`).
-# This suite's server does not let a phone call a card's tools, so the card says that and the rest
-# of it works. The page writes what it could not reach, hears the card's number, and is closed when
-# it goes to another address.
+# The project has no server for the card's tool, so the card says that and the rest of it works.
+# The page writes what it could not reach, hears the card's number, and is closed when it goes to
+# another address.
 # Pass screenshots: card-tools, card-tools-page, card-tools-told, card-tools-left.
 appId: ${APP_ID}
 ---
@@ -37,7 +37,7 @@ appId: ${APP_ID}
     commands:
       - hideKeyboard
 - extendedWaitUntil:
-    visible: ".*This computer cannot run tools for cards yet.*"
+    visible: ".*This chat has no server for this tool.*"
     timeout: 60000
 - takeScreenshot: card-tools
 

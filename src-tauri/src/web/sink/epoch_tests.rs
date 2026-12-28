@@ -135,6 +135,7 @@ async fn durable_epoch_is_persisted_and_survives_a_restart() {
         "cursor ahead of a durable head"
     );
 
+    persistence.shutdown().await.unwrap();
     let reopened = SessionPersistence::open(root.join("sessions"))
         .await
         .unwrap();
@@ -230,6 +231,7 @@ async fn events_before_registration_adopt_the_persisted_epoch() {
     // buffer), so the frontier is not ahead of it: the epoch survives a restart.
     persistence.flush_session("sess-p").await.unwrap();
     assert_eq!(persistence.last_seq("sess-p").unwrap(), 2);
+    persistence.shutdown().await.unwrap();
     drop((relay, persistence));
     let reopened = SessionPersistence::open(root.join("sessions"))
         .await
@@ -263,6 +265,7 @@ async fn restart_rotates_the_epoch_when_the_frontier_had_run_ahead_of_the_disk()
         1,
         "and never on disk"
     );
+    persistence.shutdown().await.unwrap();
     drop((relay, persistence));
 
     let reopened = SessionPersistence::open(root.join("sessions"))
@@ -315,6 +318,7 @@ async fn live_only_event_before_registration_still_rotates_the_epoch_on_restart(
     relay.note_session_registered_inherent("sess-r");
     persistence.flush_session("sess-r").await.unwrap();
     let before = persistence.log_epoch("sess-r").unwrap();
+    persistence.shutdown().await.unwrap();
     drop((relay, persistence));
 
     let reopened = SessionPersistence::open(root.join("sessions"))
@@ -466,6 +470,7 @@ async fn pre_registration_buffer_overflow_rotates_the_epoch_on_restart() {
     relay.note_session_registered_inherent("sess-o");
     persistence.flush_session("sess-o").await.unwrap();
     let before = persistence.log_epoch("sess-o").unwrap();
+    persistence.shutdown().await.unwrap();
     drop((relay, persistence));
 
     let reopened = SessionPersistence::open(root.join("sessions"))

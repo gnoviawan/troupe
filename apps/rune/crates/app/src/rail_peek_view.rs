@@ -9,7 +9,7 @@ use model::rail_peek::Target;
 use rune::{Align, El, PointerPress, Side, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use ui::shell;
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_XS, TEXT_XS_MEDIUM};
 
 use crate::State;
 use crate::rail_live::RailIndex;
@@ -35,6 +35,7 @@ fn square(t: &'static Tokens) -> El {
         .center()
         .radius(8.0)
         .hover(c.row_hover)
+        .press(c.foreground.alpha(0.06))
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
 }
@@ -66,8 +67,38 @@ pub(crate) fn collapsed_chats(ix: &RailIndex, t: &'static Tokens, project: &Proj
                 .key(format!("rail-show-more-{}", project.id))
                 .label(if all { "Show fewer chats".to_owned() } else { format!("Show {hidden} more chats") })
                 .expanded(all)
-                .child(text("···").font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).a11y_hidden())
+                .child(text("···").font(TEXT_XS).color(t.colors.muted_foreground).a11y_hidden())
                 .on_press(move |s: &mut State| s.toggle_chats_shown_all(&key)),
+        );
+    }
+    list
+}
+
+/// The Quick chats on the collapsed rail (`QuickChatsGroup` collapsed, `ChatList` in a
+/// `RailChatGroup`): an agent icon per shown chat, then "···" when some do not fit. `key` is
+/// the list's Show more key, which the expanded list shares. No peek opens from it.
+pub(crate) fn collapsed_quick_chats(ix: &RailIndex, t: &'static Tokens, key: &'static str, chats: &[&Chat], still: bool) -> El {
+    let s = ix.s;
+    let open = crate::view::active_chat_session(s);
+    let pinned = open.as_deref().and_then(|id| chats.iter().position(|c| c.shows(id)));
+    let all = s.rail.shown_all.contains(key);
+    let hidden = hidden_count(chats.len(), pinned);
+    let mut list = col().key(format!("rail-chats-{key}")).role("list").label("Quick chats").w_full().gap(1.0).pb(4.0);
+    for (i, chat) in chats.iter().enumerate().filter(|(i, _)| row_shown(*i, pinned, all)) {
+        list = list.child(chat_icon_row(ix, t, chat, Some(i) == pinned, still));
+    }
+    if hidden > 0 || all {
+        list = list.child(
+            square(t)
+                .key(format!("rail-show-more-{key}"))
+                .label(if all { "Show fewer chats".to_owned() } else { format!("Show {hidden} more chats") })
+                .expanded(all)
+                .child(text("···").font(TEXT_XS).color(t.colors.muted_foreground).a11y_hidden())
+                .on_press(move |s: &mut State| {
+                    if !s.rail.shown_all.remove(key) {
+                        s.rail.shown_all.insert(key.to_owned());
+                    }
+                }),
         );
     }
     list
@@ -150,7 +181,7 @@ fn panel(t: &'static Tokens, key: &str, project: &Project) -> El {
         .w(PANEL_WIDTH)
         .padding(PANEL_PADDING)
         .gap(1.0)
-        .radius(10.0)
+        .radius(12.0)
         .fill(c.popover)
         .border(0.5, c.popover_edge);
     // `RailHoverPanel`'s own elevation token, not a one-off black.
@@ -171,7 +202,7 @@ fn panel_project_row(s: &State, t: &'static Tokens, project: &Project, trail: Ve
         .child(row().size(16.0, 16.0).shrink().center().child(crate::project_icons::view(s, t, project, 16.0)))
         .child(
             text(project.name.clone())
-                .font(sans(12.0, 500.0, 16.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(t.colors.secondary_foreground)
                 .single_line()
                 .truncate()
@@ -195,7 +226,7 @@ fn worktree_branch(s: &State, t: &'static Tokens, project: &Project) -> Option<E
             .items_center()
             .label(format!("Worktree: {branch}"))
             .child(icon(&theme::icons::GIT_BRANCH, 10.0).color(c.muted_foreground).a11y_hidden())
-            .child(text(branch.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0)),
+            .child(text(branch.to_owned()).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0)),
     )
 }
 
@@ -247,7 +278,7 @@ pub(crate) fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
             let c = &t.colors;
             let mut trail: Vec<El> = worktree_branch(s, t, project).into_iter().collect();
             if let Some((added, removed)) = diff_stat(s, project)
-                && let Some(counts) = ui::diff_stat_counts::diff_stat_counts(t, added, removed, true, mono(12.0, 400.0, 16.0))
+                && let Some(counts) = ui::diff_stat_counts::diff_stat_counts(t, added, removed, true, MONO_XS)
             {
                 trail.push(
                     row()
@@ -262,7 +293,7 @@ pub(crate) fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                 trail.push(
                     text("Terminal crashed")
                         .key("rail-project-card-crashed")
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.destructive)
                         .single_line(),
                 );

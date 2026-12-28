@@ -35,6 +35,8 @@ data class ComposerDraft(
     val tokens: List<DraftToken> = emptyList(),
     /** Skill paths from the picks, by name (`skillPathsRef`); a send falls back to the live skills list. */
     val skillPaths: Map<String, String> = emptyMap(),
+    /** The words were a message already, which did not go out: Send makes them one again and never an answer. */
+    val meant: Boolean = false,
 ) {
     /** Nothing to send: no text and no attachment. */
     val isBlank: Boolean get() = text.isBlank() && attachments.isEmpty()

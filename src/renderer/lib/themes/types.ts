@@ -98,6 +98,12 @@ export interface ThemeChrome {
    * palette clamp, so the value must pass 4.5:1 with white on its own.
    */
   brandFill?: string
+  /**
+   * How far `--disabled-foreground` moves from the foreground toward the page
+   * before the 3:1 floor lifts it back. Default 0.45. Higher sits further below
+   * `--muted-foreground`, so a disabled muted control reads as off.
+   */
+  disabledMix?: number
   /** Component tokens (switch, emboss, elevation...). Unset keys keep the defaults. */
   tokens?: ThemeComponentTokens
 }

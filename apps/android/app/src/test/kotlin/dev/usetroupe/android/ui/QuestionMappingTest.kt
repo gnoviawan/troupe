@@ -7,7 +7,10 @@ import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.feature.chat.composer.QuestionEvent
 import dev.usetroupe.android.feature.chat.composer.QuestionOption as UiQuestionOption
 import dev.usetroupe.android.feature.chat.composer.answers
+import dev.usetroupe.android.feature.chat.composer.canAnswer
+import dev.usetroupe.android.feature.chat.composer.inOwnWords
 import dev.usetroupe.android.feature.chat.composer.reduce
+import dev.usetroupe.android.feature.chat.composer.skipEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -38,7 +41,39 @@ class QuestionMappingTest {
         )
         assertFalse(step.multiSelect)
         assertFalse("the _session/question path offers no typed answer", step.allowFreeText)
-        assertFalse(step.answered)
+    }
+
+    @Test
+    fun aSingleChoiceComesWithThePickOfTheAgentElseTheFirst() {
+        val first = ChatMapping.question(card).steps.single()
+        assertEquals(setOf("unit"), first.selected)
+        assertTrue("the reader did not pick it", first.preselected)
+
+        val marked = card.copy(options = card.options.map { if (it.value == "e2e") it.copy(label = "${it.label} (Recommended)") else it })
+        assertEquals(setOf("e2e"), ChatMapping.question(marked).steps.single().selected)
+
+        val own = ChatMapping.question(card).reduce(QuestionEvent.Pick("e2e")).steps.single()
+        assertEquals(listOf("e2e"), own.answers())
+        assertFalse(own.preselected)
+    }
+
+    @Test
+    fun severalChoicesAndATypedAnswerComeWithNothingPicked() {
+        assertFalse(ChatMapping.question(card.copy(multiSelect = true)).steps.single().answered)
+        assertFalse(ChatMapping.question(card.copy(options = emptyList(), allowFreeText = true)).steps.single().answered)
+    }
+
+    @Test
+    fun typingLetsGoOfThePickTheReaderDidNotMake() {
+        val question = ChatMapping.question(card.copy(allowFreeText = true))
+        assertFalse(question.inOwnWords().canAnswer())
+        assertEquals("their own pick stays", setOf("e2e"), question.reduce(QuestionEvent.Pick("e2e")).inOwnWords().steps.single().selected)
+        assertEquals("choices only: the words are a message", setOf("unit"), ChatMapping.question(card).inOwnWords().steps.single().selected)
+    }
+
+    @Test
+    fun skipLeavesTheAgentWithoutAnAnswerAlsoWithAPick() {
+        assertEquals(QuestionEvent.Cancel, ChatMapping.question(card).skipEvent())
     }
 
     @Test

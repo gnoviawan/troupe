@@ -41,12 +41,15 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
@@ -61,11 +64,13 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.HeaderAction
+import dev.usetroupe.android.core.design.PageHeader
 import dev.usetroupe.android.core.design.TroupeButton
-import dev.usetroupe.android.core.design.TroupeButtonVariant
+import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeHairline
-import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.hairlineTop
@@ -153,22 +158,22 @@ private fun editorGutter(layout: TextLayoutResult?): String {
 internal fun ColumnScope.FileEditorPane(state: FileViewUiState, editor: EditorUi, onEvent: (FileViewEvent) -> Unit) {
     val colors = TroupeTheme.colors
     val conflict = editor.conflict
-    val subtitle = when {
+    val line = when {
         conflict != null -> "Read-only until you choose"
         editor.save == SaveState.Dirty -> "Not saved"
         editor.save == SaveState.Saving -> "Saving…"
         editor.save == SaveState.Saved -> "Saved"
         else -> state.folder.ifEmpty { null }
     }
-    FileViewTopBar(
+    PageHeader(
         title = state.name,
-        subtitle = subtitle,
         onBack = { onEvent(FileViewEvent.CloseEditor) },
-        dirty = editor.save == SaveState.Dirty,
+        line = line,
+        lineDot = if (editor.save == SaveState.Dirty) colors.secondaryForeground else Color.Unspecified,
     ) {
         if (conflict == null) {
-            TroupeIconButton(TroupeIcons.Undo2, "Undo", { onEvent(FileViewEvent.Undo) }, enabled = editor.canUndo, size = 48.dp)
-            TroupeIconButton(TroupeIcons.Redo2, "Redo", { onEvent(FileViewEvent.Redo) }, enabled = editor.canRedo, size = 48.dp)
+            HeaderAction(TroupeIcons.Undo2, "Undo", { onEvent(FileViewEvent.Undo) }, enabled = editor.canUndo)
+            HeaderAction(TroupeIcons.Redo2, "Redo", { onEvent(FileViewEvent.Redo) }, enabled = editor.canRedo)
         }
         SaveButton(
             saving = editor.save == SaveState.Saving,
@@ -179,9 +184,12 @@ internal fun ColumnScope.FileEditorPane(state: FileViewUiState, editor: EditorUi
     if (editor.error != null) {
         Text(
             editor.error,
-            style = TroupeTheme.typography.caption,
+            style = TroupeTheme.typography.listSecond,
             color = colors.destructive,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .padding(horizontal = TroupeLayout.TextEdge, vertical = 4.dp),
         )
     }
 
@@ -239,11 +247,9 @@ internal fun ColumnScope.FileEditorPane(state: FileViewUiState, editor: EditorUi
 private fun SaveButton(saving: Boolean, enabled: Boolean, onClick: () -> Unit) {
     TroupeButton(
         onClick = onClick,
-        variant = TroupeButtonVariant.Primary,
+        size = TroupeButtonSize.Phone,
         enabled = enabled,
-        modifier = Modifier
-            .padding(end = 4.dp)
-            .semantics { if (saving) stateDescription = "Saving" },
+        modifier = Modifier.semantics { if (saving) stateDescription = "Saving" },
     ) {
         if (saving) TroupeSpinner(size = 16.dp, tint = LocalContentColor.current)
         Text("Save", style = TroupeTheme.typography.button, color = LocalContentColor.current, maxLines = 1)

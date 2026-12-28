@@ -81,13 +81,7 @@ object ConnectMapping {
                 hostName = host.name,
                 why = why,
                 switchTo = switchTo,
-                // Archive lives in the picker's row menu now, not on this screen.
-                chats = OfflineHostChatsUi(
-                    hostName = host.name,
-                    needsPairing = why == OfflineWhy.NeedsPairing,
-                    reconnecting = shown.link is LinkState.Reconnecting,
-                    archived = null,
-                ),
+                chats = OfflineHostChatsUi(),
                 logCopied = shown.local.logCopied,
                 error = shown.local.error,
             ),

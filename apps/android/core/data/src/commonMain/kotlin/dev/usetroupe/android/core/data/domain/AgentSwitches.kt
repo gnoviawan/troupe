@@ -162,7 +162,7 @@ sealed interface SwitchBlock {
 
     /** The chat left the host's index. */
     data object ChatGone : SwitchBlock {
-        override val reason = "this chat is not on the host any more"
+        override val reason = "this chat is not on the computer any more"
     }
 }
 

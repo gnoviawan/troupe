@@ -12,9 +12,10 @@ use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use super::background::Command;
 use super::diff;
-use crate::type_::{MICRO, mono, sans};
+use crate::type_::{MONO_XS_RELAXED, TEXT_XS};
 use crate::{IconActionButton, IconActionSize};
 
 type Object = model::acp::types::Object;
@@ -357,15 +358,17 @@ pub(crate) fn nesting_exceeds(json: &[u8], max: usize) -> bool {
     false
 }
 
-/// `RESULT_BLOCK_CLASS`: monospace output in a bordered box that scrolls past 288 points.
-fn result_block(t: &Tokens, words: &str, lang: Option<&str>) -> El {
+/// `RESULT_BLOCK_CLASS`: monospace output in a bordered box that scrolls past 288 points. `key`
+/// names it among its card's items, which keeps each box's scroll its own.
+fn result_block(t: &Tokens, key: &str, words: &str, lang: Option<&str>) -> El {
     let c = &t.colors;
-    let mut body = text(words.to_owned()).font(mono(12.0, 400.0, 19.5)).color(c.foreground.alpha(0.9)).wrap();
+    let mut body = text(words.to_owned()).font(MONO_XS_RELAXED).color(c.foreground.alpha(0.9)).wrap();
     if let Some(lang) = lang {
         let highlights = crate::markdown::recut(words, rune_kit::syntax::Highlighter::builtin().highlight(Some(lang), words).to_vec());
         body = body.spans(crate::markdown::syntax_theme(t).spans(&highlights, 0));
     }
     col()
+        .key(format!("{key}-output"))
         .w_full()
         .max_h(288.0)
         .radius(4.0)
@@ -373,6 +376,7 @@ fn result_block(t: &Tokens, words: &str, lang: Option<&str>) -> El {
         .fill(c.background.alpha(0.6))
         .scroll(rune::ScrollSpec { stick_bottom: false })
         .child(col().w_full().px(8.0).py(6.0).child(body))
+        .thin_bar(t)
 }
 
 /// `formatDuration`: a settled call's elapsed time, `840ms`, `2.4s`, `75s`.
@@ -398,7 +402,7 @@ pub fn image_source(block: &Value) -> Option<String> {
 }
 
 fn plain_text(t: &Tokens, words: &str) -> El {
-    text(words.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.foreground.alpha(0.9)).wrap()
+    text(words.to_owned()).font(TEXT_XS).color(t.colors.foreground.alpha(0.9)).wrap()
 }
 
 /// Where a result's pictures come from and what a press on one does.
@@ -432,8 +436,8 @@ fn item<S: 'static>(t: &'static Tokens, key: &str, it: &Value, lang: Option<&str
                     // A JSON result (an MCP tool's response) reads as indented code, not prose.
                     let pretty = if json && lang.is_none() { pretty_json(words) } else { None };
                     Some(match (lang, pretty) {
-                        (Some(_), _) => result_block(t, words, lang),
-                        (None, Some(pretty)) => result_block(t, &pretty, None),
+                        (Some(_), _) => result_block(t, key, words, lang),
+                        (None, Some(pretty)) => result_block(t, key, &pretty, None),
                         (None, None) => plain_text(t, words),
                     })
                 }
@@ -453,10 +457,10 @@ fn item<S: 'static>(t: &'static Tokens, key: &str, it: &Value, lang: Option<&str
                 label.push_str(&format!(" \u{b7} exit {code}"));
             }
             let mut out = col().w_full().gap(4.0).child(
-                row().w_full().px(8.0).py(4.0).radius(4.0).border(1.0, c.border.alpha(0.4)).child(text(label).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)),
+                row().w_full().px(8.0).py(4.0).radius(4.0).border(1.0, c.border.alpha(0.4)).child(text(label).font(TEXT_XS).color(c.muted_foreground)),
             );
             if !terminal.0.is_empty() {
-                out = out.child(result_block(t, terminal.0, None));
+                out = out.child(result_block(t, key, terminal.0, None));
             }
             Some(out)
         }
@@ -497,6 +501,9 @@ pub struct Shown<'a, S> {
     pub mcp_image: Option<rune::Image>,
     /// Inline video and audio in a tool result.
     pub clips: Option<&'a super::playable::Clips<S>>,
+    /// The reveal count of the ring this card wears while the agents tray's row for it was just
+    /// pressed (`RevealRing`); a new count mounts a new ring.
+    pub ring: Option<u64>,
 }
 
 /// The card for `tool` keyed `key`.
@@ -540,8 +547,13 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
 
     let summary = describe(tool);
     let label = format!("{} {}", summary.verb, summary.primary).trim().to_owned();
-    let font = sans(12.0, 400.0, 16.0);
+    let font = TEXT_XS;
     let in_background = shown.background.filter(|b| b.running);
+    // A command left running is a filled card of its own (Wonder S15), not a row.
+    if let Some(bg) = in_background {
+        let ring = shown.ring.map(|nonce| reveal_ring(t, key, nonce));
+        return super::tool_call_background::card(t, key, tool, bg, &shown, actions, ring);
+    }
     // `<Spinner size={13} decorative />` while the command runs on: the shared comet ring, which
     // turns (the runtime holds it still under reduced motion and off screen).
     let mark = match in_background {
@@ -576,7 +588,7 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
     };
     // `title={label}` on the truncating span: the whole label on hover.
     line = line.child(row().key(format!("{key}-label")).grow(1.0).min_w(0.0).help(hover).child(words));
-    let meta = sans(MICRO, 400.0, 18.0);
+    let meta = TEXT_XS;
     if in_background.is_none() {
         if let Some((a, r)) = summary.diff_stat {
             line = line.child(diff::stat(t, a, r, false, meta));
@@ -613,6 +625,9 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
         head = head.child(IconActionButton::new(&i::EXTERNAL_LINK, "Open file").size(IconActionSize::Sm).build(t).key(format!("{key}-open")).on_press(move |s: &mut S| open(s, file.clone(), None)));
     }
     let mut body = col().key(key.to_owned()).w_full().child(head);
+    if let Some(nonce) = shown.ring {
+        body = body.child(reveal_ring(t, key, nonce));
+    }
     // An answered `ask_user` keeps what the user chose under its question.
     let answer = super::tool_results::ask_user_answer(tool);
     if let Some(words) = super::tool_results::ask_user_answer_line(answer.as_ref()) {
@@ -624,13 +639,13 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
             detail_items.iter().enumerate().filter_map(|(n, it)| item(t, &format!("{key}-item{n}"), it, lang, json, (terminal_output, exit), media)).collect()
         } else if !result.is_empty() {
             let pretty = if json && lang.is_none() { pretty_json(&result) } else { None };
-            vec![result_block(t, pretty.as_deref().unwrap_or(&result), lang)]
+            vec![result_block(t, key, pretty.as_deref().unwrap_or(&result), lang)]
         } else {
             let words = match exit {
                 Some(code) => format!("{terminal_output}\nexit {code}"),
                 None => terminal_output.to_owned(),
             };
-            vec![result_block(t, &words, lang)]
+            vec![result_block(t, key, &words, lang)]
         };
         body = body.child(
             // No `w_full`: a full width plus the 16 pt inset ran every open result 16 pt past
@@ -654,11 +669,35 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
     }
 }
 
+/// `RevealRing`: the outline over a card the agents tray revealed (Wonder "S15 Background
+/// Command Revealed"), a `primary` ring with its soft glow round the card's bounds. The glow is
+/// widening rings: a blurred shadow would also tint the text inside, as this overlay has no fill. An overlay
+/// whose opacity moves (150 ms in, 1.2 s hold, 400 ms out), never an animated shadow; under
+/// reduced motion it shows at full opacity, with no fades. It takes no room and no pointer.
+fn reveal_ring(t: &Tokens, key: &str, nonce: u64) -> El {
+    let c = &t.colors;
+    let ring = [2.0, 4.0, 6.0, 8.0].into_iter().fold(el(), |ring, spread| {
+        ring.box_shadow(rune::Shadow { spread, color: c.primary.alpha(0.04), ..rune::Shadow::default() })
+    });
+    let ring = ring
+        .key(format!("{key}-ring-{nonce}"))
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .radius(12.0)
+        .border(1.0, c.primary)
+        .a11y_hidden();
+    match super::tray_motion::reveal_ring_sequence(crate::base::shimmer_text::reduced_motion()) {
+        Some(fade) => ring.sequence(fade),
+        None => ring,
+    }
+}
+
 /// The `ask-user-answer` line: "Answered <choices>" (the choices medium weight), or a muted
 /// "Dismissed", on the result's left rule.
 fn answer_line(t: &Tokens, key: &str, words: &str, dismissed: bool) -> El {
     let c = &t.colors;
-    let font = sans(12.0, 400.0, 16.0);
+    let font = TEXT_XS;
     let line = if dismissed {
         text(words.to_owned()).font(font).color(c.muted_foreground).wrap()
     } else {
@@ -669,44 +708,48 @@ fn answer_line(t: &Tokens, key: &str, words: &str, dismissed: bool) -> El {
     col().key(format!("{key}-answer")).min_w(0.0).ml(16.0).px(8.0).pb(6.0).border_sides([0.0, 0.0, 0.0, 1.0], c.border.alpha(0.5)).child(line)
 }
 
-/// `ACTIVITY_PHRASES`: the one and many forms of each category, in `ACTIVITY_CATEGORY_RULES`
-/// order of first match.
-fn category(tool: &Object) -> (&'static str, &'static str) {
+/// `ACTIVITY_PHRASES`: each category's settled verb, running verb, and one and many forms, in
+/// `ACTIVITY_CATEGORY_RULES` order of first match.
+type Category = [&'static str; 4];
+
+fn category(tool: &Object) -> Category {
     let created = || {
         let diffs: Vec<&Value> = content(tool).iter().filter(|c| is_diff(c)).collect();
         !diffs.is_empty() && diffs.iter().all(|d| d.get("oldText").is_none_or(Value::is_null))
     };
     let background = tool.get("subagent").and_then(|s| s.get("background")).and_then(Value::as_bool) == Some(true);
     match kind(tool) {
-        _ if is_subagent_control(tool) => ("sent 1 agent command", "sent {} agent commands"),
-        _ if background => ("ran 1 background agent", "ran {} background agents"),
-        _ if is_subagent(tool) => ("ran 1 agent", "ran {} agents"),
-        "execute" => ("ran 1 command", "ran {} commands"),
-        "read" => ("read 1 file", "read {} files"),
-        "edit" if created() => ("created 1 file", "created {} files"),
-        "edit" => ("edited 1 file", "edited {} files"),
-        "delete" => ("deleted 1 file", "deleted {} files"),
-        "move" => ("moved 1 file", "moved {} files"),
-        "search" => ("ran 1 search", "ran {} searches"),
-        "fetch" => ("fetched 1 page", "fetched {} pages"),
-        "switch_mode" => ("switched mode", "switched mode {} times"),
-        _ => ("used 1 tool", "used {} tools"),
+        _ if is_subagent_control(tool) => ["sent", "sending", "1 agent command", "{} agent commands"],
+        _ if background => ["ran", "running", "1 background agent", "{} background agents"],
+        _ if is_subagent(tool) => ["ran", "running", "1 agent", "{} agents"],
+        "execute" => ["ran", "running", "1 command", "{} commands"],
+        "read" => ["read", "reading", "1 file", "{} files"],
+        "edit" if created() => ["created", "creating", "1 file", "{} files"],
+        "edit" => ["edited", "editing", "1 file", "{} files"],
+        "delete" => ["deleted", "deleting", "1 file", "{} files"],
+        "move" => ["moved", "moving", "1 file", "{} files"],
+        "search" => ["ran", "running", "1 search", "{} searches"],
+        "fetch" => ["fetched", "fetching", "1 page", "{} pages"],
+        "switch_mode" => ["switched", "switching", "mode", "mode {} times"],
+        _ => ["used", "using", "1 tool", "{} tools"],
     }
 }
 
 /// `summarizeToolActivity`: "Thought 2 times, ran 3 commands" and the summed `+N −M`; past
-/// four phrases the rest count as "and N more". None with neither calls nor thoughts.
-pub fn summarize(calls: &[&Object], thoughts: usize) -> Option<(String, usize, usize)> {
+/// four phrases the rest count as "and N more". None with neither calls nor thoughts. The calls
+/// that still run (`running`) count apart, in the present: "ran 2 commands, running 1 command".
+pub fn summarize(calls: &[&Object], thoughts: usize, running: impl Fn(&Object) -> bool) -> Option<(String, usize, usize)> {
     if calls.is_empty() && thoughts == 0 {
         return None;
     }
-    let mut counts: Vec<((&str, &str), usize)> = Vec::new();
+    let mut counts: Vec<((&str, &str, &str), usize)> = Vec::new();
     let (mut added, mut removed) = (0, 0);
     for call in calls {
-        let cat = category(call);
-        match counts.iter_mut().find(|(c, _)| *c == cat) {
+        let [settled, present, one, many] = category(call);
+        let phrase = (if running(call) { present } else { settled }, one, many);
+        match counts.iter_mut().find(|(c, _)| *c == phrase) {
             Some((_, n)) => *n += 1,
-            None => counts.push((cat, 1)),
+            None => counts.push((phrase, 1)),
         }
         if let Some((a, r)) = describe(call).diff_stat {
             added += a;
@@ -714,9 +757,12 @@ pub fn summarize(calls: &[&Object], thoughts: usize) -> Option<(String, usize, u
         }
     }
     if thoughts > 0 {
-        counts.insert(0, (("thought", "thought {} times"), thoughts));
+        counts.insert(0, (("thought", "", "{} times"), thoughts));
     }
-    let phrase = |((one, many), n): &((&str, &str), usize)| if *n == 1 { (*one).to_owned() } else { many.replace("{}", &n.to_string()) };
+    let phrase = |((verb, one, many), n): &((&str, &str, &str), usize)| {
+        let what = if *n == 1 { (*one).to_owned() } else { many.replace("{}", &n.to_string()) };
+        format!("{verb} {what}").trim_end().to_owned()
+    };
     let mut label = counts.iter().take(4).map(phrase).collect::<Vec<_>>().join(", ");
     let hidden: usize = counts.iter().skip(4).map(|(_, n)| n).sum();
     if hidden > 0 {

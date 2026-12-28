@@ -9,7 +9,7 @@ use model::automations::kinds::{self, Group};
 use rune::{El, col, el, icon, row, text, text_input};
 use theme::Tokens;
 use ui::automations::{glyph, kind_icon};
-use ui::type_::{TEXT_SM, TEXT_XS, sans};
+use ui::type_::{LABEL_SECTION, TEXT_BASE, TEXT_SM, TEXT_TOUCH, TEXT_XS, TITLE};
 
 use crate::State;
 use crate::automation_editor::EditorUi;
@@ -61,7 +61,7 @@ fn rows(t: &Tokens, groups: &[(Group, Vec<NodeKind>)], phone: bool) -> Vec<El> {
     for (g, kinds) in groups {
         out.push(
             text(g.label())
-                .font(sans(12.0, 500.0, 16.8))
+                .font(LABEL_SECTION)
                 .color(c.muted_foreground)
                 .px(8.0)
                 .pt(8.0)
@@ -80,12 +80,13 @@ fn rows(t: &Tokens, groups: &[(Group, Vec<NodeKind>)], phone: bool) -> Vec<El> {
                     .gap(8.0)
                     .radius(8.0)
                     .items_center()
-                    .hover(c.foreground.alpha(0.06))
+                    .hover(c.foreground.alpha(ui::overlay::menu::MENU_HIGHLIGHT))
+                    .press(c.foreground.alpha(ui::overlay::menu::MENU_PICKED))
                     .child(
                         icon(kind_icon(kind), if phone { 18.0 } else { 16.0 })
                             .color(c.muted_foreground),
                     )
-                    .child(text(kinds::label(kind)).font(TEXT_SM).color(c.foreground))
+                    .child(text(kinds::label(kind)).font(if phone { TEXT_TOUCH } else { TEXT_SM }).color(c.foreground))
                     .on_press(move |s: &mut State| s.automation_add(kind)),
             );
         }
@@ -96,7 +97,7 @@ fn rows(t: &Tokens, groups: &[(Group, Vec<NodeKind>)], phone: bool) -> Vec<El> {
 /// The search band (`PopoverSearchBand`): a 40 px band with a hairline below.
 fn search(t: &Tokens, ed: &EditorUi) -> El {
     let c = &t.colors;
-    let field = text_input(&ed.add_query, TEXT_SM)
+    let field = text_input(&ed.add_query, if ui::pointer::coarse() { TEXT_BASE } else { TEXT_SM })
         .single_line()
         .align_y(rune::Align::Center)
         .key("automation-add-search")
@@ -162,7 +163,7 @@ pub(crate) fn add_menu(s: &State, t: &Tokens, ed: &EditorUi) -> Option<El> {
             .gap(8.0)
             .child(
                 text("Add a step")
-                    .font(sans(16.0, 600.0, 24.0))
+                    .font(TITLE)
                     .color(c.foreground)
                     .role("heading")
                     .py(12.0),

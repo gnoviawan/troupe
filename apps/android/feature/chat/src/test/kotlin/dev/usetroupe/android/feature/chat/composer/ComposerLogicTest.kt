@@ -196,15 +196,8 @@ class ComposerLogicTest {
 
     @Test
     fun bannerCopy() {
-        assertEquals(
-            "Troupe will install the pinned @google/gemini-cli package in its host cache.",
-            LauncherBanner.installRequired("Gemini CLI", "@google/gemini-cli").body,
-        )
-        assertEquals("Gemini CLI needs a local ACP binary before it can start chats.", LauncherBanner.installRequired("Gemini CLI").body)
-        assertEquals("Installing…", LauncherBanner.installRequired("x", installing = true).actions.single().label)
-        assertEquals("This ACP agent is not available on this platform.", LauncherBanner.unavailable(null).title)
-        val auth = LauncherBanner.authRequired("Claude", null, listOf("A", "B"))
-        assertEquals(listOf("A", "B", "Retry"), auth.actions.map { it.label })
-        assertTrue(auth.actions[1].primary)
+        assertEquals(LauncherBanner("Install required", "Gemini CLI is not on this computer yet.", BannerAction.OpenAgents), LauncherBanner.installRequired("Gemini CLI"))
+        assertEquals("This agent does not run on this computer.", LauncherBanner.unavailable(null).title)
+        assertEquals("Try again", LauncherBanner.setupFailed("Claude", "Could not start", null).action?.label)
     }
 }

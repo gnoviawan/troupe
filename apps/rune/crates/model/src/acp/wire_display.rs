@@ -550,3 +550,7 @@ pub(crate) fn display_record_blocks(blocks: Vec<Value>) -> Vec<Value> {
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "wire_display_props_tests.rs"]
+mod props_tests;

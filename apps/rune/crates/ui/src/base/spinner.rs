@@ -1,12 +1,17 @@
 //! `Spinner` (`components/ui/spinner.tsx`): the comet ring, a full ring that fades into its tail
-//! with a dot at its head, one lap every 500 ms. Reduced motion holds it still: the spinner reads
-//! the window's setting itself ([`crate::base::shimmer_text::reduced_motion`]), so no caller has
-//! to remember to pass it. The ring is drawn
+//! with a dot at its head, one lap every `--duration-very-slow` (500 ms). Reduced motion holds it
+//! still: the spinner reads the window's setting itself ([`crate::motion::reduced_motion`]), so no
+//! caller has to remember to pass it. The ring is drawn
 //! from short arcs whose opacity climbs to the head, as the CSS conic gradient does.
 
 use std::sync::OnceLock;
 
 use rune::{El, Icon, LoopSpec, icon};
+use theme::Tokens;
+
+/// One lap in seconds when no tokens are given: `--duration-very-slow` (500 ms) in every theme.
+/// [`Spinner::tokens`] reads the token itself.
+pub const LAP_S: f64 = 0.5;
 
 /// Arcs in the tail: enough that neighbours differ by under 2 % opacity.
 const ARCS: usize = 60;
@@ -45,6 +50,7 @@ fn comet() -> &'static Icon {
 pub struct Spinner {
     size: f32,
     label: Option<String>,
+    lap: f64,
 }
 
 impl Spinner {
@@ -53,7 +59,22 @@ impl Spinner {
         Spinner {
             size: 16.0,
             label: Some("Loading".into()),
+            lap: LAP_S,
         }
+    }
+
+    /// One lap every `t.numbers.duration_very_slow`, as `.tm-comet-spin` reads the token.
+    pub fn tokens(mut self, t: &Tokens) -> Self {
+        let ms = t.numbers.duration_very_slow;
+        if ms.is_finite() && ms > 0.0 {
+            self.lap = f64::from(ms) / 1000.0;
+        }
+        self
+    }
+
+    /// Seconds per lap.
+    pub fn lap(&self) -> f64 {
+        self.lap
     }
 
     /// Diameter in points.
@@ -77,9 +98,9 @@ impl Spinner {
     /// The ring in `ink` (the web client's `currentColor`). It holds still when `still` or when
     /// the window reduces motion.
     pub fn build(self, ink: rune::Color, still: bool) -> El {
-        let still = still || crate::base::shimmer_text::reduced_motion();
+        let still = still || crate::motion::reduced_motion();
         let ring = icon(comet(), self.size).color(ink);
-        let ring = if still { ring } else { ring.looping(LoopSpec::rotation(0.5)) };
+        let ring = if still { ring } else { ring.looping(LoopSpec::rotation(self.lap)) };
         match self.label {
             Some(l) => ring.role("status").label(l),
             None => ring.a11y_hidden(),

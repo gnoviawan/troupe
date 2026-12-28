@@ -226,7 +226,13 @@ object AccountsMapping {
 
     /** "Updated 3h ago" under usage that is not from now: Antigravity's is only read when somebody asks. */
     private fun howOld(account: Account, nowMs: Long): String? =
-        account.checkedAt?.takeIf { nowMs - it > OLD_USAGE_MS }?.let { AccountsCopy.UPDATED.replace("{ago}", TerminalMapping.ago(it, nowMs)) }
+        account.checkedAt?.takeIf { nowMs - it > OLD_USAGE_MS }?.let { AccountsCopy.UPDATED.replace("{ago}", ago(nowMs - it)) }
+
+    private fun ago(ms: Long): String = when {
+        ms < HOUR_MS -> "${ms / 60_000L}m ago"
+        ms < 24 * HOUR_MS -> "${ms / HOUR_MS}h ago"
+        else -> "${ms / (24 * HOUR_MS)}d ago"
+    }
 
     private fun whyNoWindows(account: Account): String? = when (account.usage) {
         AccountUsageStatus.Unavailable -> account.message ?: AccountsCopy.NO_WINDOWS
@@ -262,6 +268,7 @@ object AccountsMapping {
 
     private const val DAY_MS = 86_400_000L
     private const val OLD_USAGE_MS = 900_000L
+    private const val HOUR_MS = 3_600_000L
 
     fun subagents(settings: SubagentSettings): SubagentRules =
         SubagentRules(

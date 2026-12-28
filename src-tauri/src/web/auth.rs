@@ -769,6 +769,8 @@ fn well_known_sid(
     Ok(buffer)
 }
 
+#[cfg(all(test, unix))]
+mod resolve_props_tests;
 #[cfg(test)]
 mod tests;
 
@@ -777,6 +779,7 @@ pub mod identity;
 pub(crate) mod legacy;
 pub mod registry;
 pub mod devices;
+pub mod approving_off;
 pub mod device_approval;
 pub mod change_requests;
 pub mod persistence;

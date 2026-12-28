@@ -143,7 +143,7 @@ data class HistoryCommandUi(val command: String, val terminalName: String, val w
 data class ExitedUi(
     val code: Int?,
     val signal: Int?,
-    /** "9:38, 3m ago"; null when the phone did not see it end. */
+    /** "3m"; null when the phone did not see it end. */
     val whenLabel: String?,
     /** The last screen row that reads like an error, shown in the code box; null for none. */
     val lastError: String?,
@@ -251,7 +251,7 @@ sealed interface TerminalSessionEvent {
 data class SnapshotUi(
     val id: String,
     val name: String,
-    /** "Today 9:12", "Yesterday 18:40", "12 Dec". */
+    /** As on Home: "2h", "18:40", "12 Dec". */
     val whenLabel: String,
     val terminalNames: List<String>,
 )

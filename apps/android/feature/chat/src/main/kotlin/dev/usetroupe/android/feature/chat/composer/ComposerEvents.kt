@@ -76,7 +76,12 @@ sealed interface ComposerEvent {
     /** Moves the prompt's text back into the draft; the host drops it from the queue. */
     data class EditQueued(val id: String) : ComposerEvent
     data class RemoveQueued(val id: String) : ComposerEvent
-    data class MoveQueued(val from: Int, val to: Int) : ComposerEvent
+
+    /** [to] is the place in the queue, which the messages that are still held or read are not in. */
+    data class MoveQueued(val id: String, val to: Int) : ComposerEvent
+
+    /** Sends the messages that wait since the app was closed. */
+    data object SendHeld : ComposerEvent
     data object ClearQueue : ComposerEvent
 
     /** All the messages that wait, in a sheet. */
@@ -191,7 +196,7 @@ fun AgentQuestion.reduce(event: QuestionEvent): AgentQuestion {
         is QuestionEvent.OtherTextChanged -> withStep(step.typeOther(event.text))
         is QuestionEvent.Page -> copy(index = event.index.coerceIn(0, steps.lastIndex))
         QuestionEvent.Skip -> {
-            val skipped = withStep(step.copy(selected = emptySet(), otherText = "", skipped = true))
+            val skipped = withStep(step.copy(selected = emptySet(), otherText = "", skipped = true, preselected = false))
             if (index < steps.lastIndex) skipped.copy(index = index + 1) else skipped
         }
         QuestionEvent.Next -> if (index < steps.lastIndex && step.answered) copy(index = index + 1) else this
@@ -203,12 +208,28 @@ fun AgentQuestion.reduce(event: QuestionEvent): AgentQuestion {
 fun QuestionStep.pick(value: String): QuestionStep = if (multiSelect) {
     copy(selected = if (value in selected) selected - value else selected + value, skipped = false)
 } else {
-    copy(selected = setOf(value), otherText = "", skipped = false)
+    copy(selected = setOf(value), otherText = "", skipped = false, preselected = false)
 }
 
 /** Typing on a single-choice question clears the pick (`AskUserQuestion.tsx:72-79`). */
 fun QuestionStep.typeOther(text: String): QuestionStep =
-    if (!multiSelect && text.isNotBlank()) copy(otherText = text, selected = emptySet(), skipped = false) else copy(otherText = text)
+    if (!multiSelect && text.isNotBlank()) copy(otherText = text, selected = emptySet(), skipped = false, preselected = false) else copy(otherText = text)
+
+/**
+ * A single choice comes with a pick, so one tap answers: the option the agent recommends, else the first.
+ * Several choices and a question with only a typed answer come with none.
+ */
+fun QuestionStep.preselect(): QuestionStep {
+    if (multiSelect) return this
+    val pick = options.firstOrNull { splitRecommended(it.label).second } ?: options.firstOrNull() ?: return this
+    return copy(selected = setOf(pick.value), preselected = true)
+}
+
+/** While the reader types an answer: a pick the card made lets go, their own stays. */
+fun AgentQuestion.inOwnWords(): AgentQuestion {
+    val step = steps.getOrNull(index)?.takeIf { it.preselected && it.allowFreeText } ?: return this
+    return copy(steps = steps.toMutableList().also { it[index] = step.copy(selected = emptySet(), preselected = false) })
+}
 
 /** What a submit sends for one step: the picks plus the trimmed typed answer. */
 fun QuestionStep.answers(): List<String> =

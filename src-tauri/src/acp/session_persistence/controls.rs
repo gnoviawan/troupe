@@ -73,11 +73,17 @@ impl SessionPersistence {
     /// The session's latest controls. An unseeded session (after a host
     /// restart, a log rewrite, or one no append of this process touched)
     /// scans the log on the blocking pool.
-    pub(super) async fn last_controls_async(
+    pub(crate) async fn last_controls_async(
         self: &Arc<Self>,
         session_id: &str,
     ) -> Result<Option<SessionControls>> {
         self.read_through::<CachedControls>(session_id).await
+    }
+
+    /// The session's latest controls; `None` when it has none or they
+    /// cannot be read.
+    pub async fn session_controls(self: &Arc<Self>, session_id: &str) -> Option<SessionControls> {
+        self.last_controls_async(session_id).await.ok()?
     }
 
     /// The mode the session runs in now, from its newest controls record.

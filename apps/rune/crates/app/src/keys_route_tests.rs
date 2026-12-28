@@ -150,3 +150,43 @@ fn alt_comma_in_a_focused_editor_opens_settings_and_types_nothing() {
     assert_eq!(rt.state.session.editors.docs.docs[PATH].editor.rope().to_string(), "abc", "no comma typed");
     assert!(rt.state.overlays.is_open(crate::settings_view::APP), "Settings opened");
 }
+
+/// An editor stays the last focused one after the keyboard moves to a control such as Copy.
+#[test]
+fn composed_text_reaches_the_editor_only_while_its_surface_has_focus() {
+    let mut rt = rune::Runtime::new(editing(), crate::view, (1280.0, 800.0), rune::Env::new(false, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.016);
+    let commit = rune::Ime::Commit("\u{65e5}".into());
+    let text = |s: &State| s.session.editors.docs.docs[PATH].editor.rope().to_string();
+    rt.update(|s, tx| {
+        s.session.editors.focused = Some(PATH.into());
+        tx.blur();
+    });
+    rt.frame(0.05);
+    rt.update(|s, tx| assert!(!crate::editor_host::on_ime(s, &commit, tx)));
+    assert_eq!(text(&rt.state), "ab", "nothing typed while the keyboard is elsewhere");
+    rt.update(|_, tx| tx.focus(ui::editor::surface_key(PATH), false));
+    rt.frame(0.1);
+    rt.update(|s, tx| assert!(crate::editor_host::on_ime(s, &commit, tx)));
+    assert_eq!(text(&rt.state), "ab\u{65e5}");
+}
+
+/// A chat in its own window hides the workspace: its projects and its browser tab take no key.
+#[test]
+fn a_thread_windows_keys_leave_the_hidden_workspace_alone() {
+    let mut s = shown();
+    s.open_browser_tab(None, Some("127.0.0.1:8199/test".into()));
+    let tab = s.browser.focused.clone().expect("a browser tab");
+    let (project, before) = (s.session.projects.store.active_project_id.clone(), s.zoom);
+    s.route = crate::Route::ThreadWindow("s1".into());
+    assert!(s.session.projects.store.projects.len() >= 2, "there is a project to switch to");
+    for digit in ["1", "2"] {
+        press(&mut s, &mod_key(Key::Text(digit.into()), false, false));
+    }
+    assert_eq!(s.route, crate::Route::ThreadWindow("s1".into()), "the chat stays on screen");
+    assert_eq!(s.session.projects.store.active_project_id, project);
+    assert!(press(&mut s, &mod_key(Key::Text("=".into()), false, false)));
+    assert_eq!(s.browser.session.tabs[&tab].zoom_factor, 1.0, "the hidden page keeps its zoom");
+    assert_eq!(s.zoom, before.zoom_in(), "the chat zooms");
+}

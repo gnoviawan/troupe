@@ -538,7 +538,7 @@ impl State {
         if let Some(edit) = self.device_trust.manual_codes.get_mut(device_id) {
             let cleaned = sanitize_digits(&edit.text);
             if edit.text != cleaned {
-                *edit = TextEdit::new(cleaned);
+                edit.amend_text(cleaned);
             }
         }
     }
@@ -828,6 +828,7 @@ impl State {
         if self.first_run.gate != Gate::Off {
             self.first_run.auth = AuthGate::Unauthorized;
         }
+        self.leave_unapproved();
     }
 
     /// Leave the rejected screen and clear the rejected credential so the user can pair again.

@@ -403,7 +403,8 @@ describe('claude account switch with chats that have no open tab', () => {
     expect(retryCrashedSession.mock.calls.map(([id]) => id)).toEqual(['c1'])
     expect(state.preparedSessions).toEqual({})
     expect(state.configToLiveAgent[warmKey]).toBeUndefined()
-    expect(state.sessions.warm?.status).toBe('closed')
+    // Closed, or gone already: nothing waits for its agent to stop (#3721).
+    expect(state.sessions.warm?.status ?? 'closed').toBe('closed')
     expect(vi.mocked(logFrontendError).mock.calls.filter(([e]) => e.level === 'warn')).toEqual([])
   })
 

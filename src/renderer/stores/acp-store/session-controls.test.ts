@@ -410,6 +410,8 @@ describe('acp-store: a reopened chat comes back on its own model and values', ()
       chatModel?: string
       /** Throw to fail `session/resume`. */
       onResume?: () => void
+      /** Throw to fail `session/load`. */
+      onLoad?: () => void
       /** False when the restore is held by `onSet`: the open settles only after it. */
       awaitOpen?: boolean
     } = {}
@@ -441,7 +443,10 @@ describe('acp-store: a reopened chat comes back on its own model and values', ()
       ...base,
       listAgentDetails: async () =>
         (await base.listAgentDetails()).map((detail) => ({ ...detail, capabilities })),
-      loadSession: vi.fn(async () => ({ configOptions: advertised() })),
+      loadSession: vi.fn(async () => {
+        opts.onLoad?.()
+        return { configOptions: advertised() }
+      }),
       resumeSession: vi.fn(async () => {
         opts.onResume?.()
         return { configOptions: advertised() }
@@ -617,6 +622,26 @@ describe('acp-store: a reopened chat comes back on its own model and values', ()
     expect(controlsOf(id)).toContainEqual(['context', '200k'])
   })
 
+  it('an option the user sets is not overwritten while the agent has not answered it', async () => {
+    const id = 's-own-user-option-pending'
+    const answered = deferred<void>()
+    let userSet: Promise<void> | null = null
+    const { wire, opened } = await reopen(id, {
+      awaitOpen: false,
+      onSet: (configId, valueId) => {
+        if (configId === 'context' && valueId === '200k') return answered.promise
+        // The user picks a 200K context while the restore's model switch is in flight.
+        if (configId === 'model')
+          userSet = useAcpStore.getState().setConfigOption(id, 'context', '200k')
+      }
+    })
+    await opened
+    answered.resolve()
+    await userSet
+
+    expect(wire).toEqual(['model=opus', 'effort=low', 'context=200k'])
+  })
+
   it('keeps the agent model, with a warn and no calls, when the chat model is gone', async () => {
     vi.mocked(persistenceApi.read).mockImplementation(async (key: string) =>
       key === `agents/composer-options/${CONFIG_ID}`
@@ -663,6 +688,53 @@ describe('acp-store: a reopened chat comes back on its own model and values', ()
     expect(wire).toEqual([])
     expect(toast.error).not.toHaveBeenCalled()
     expect(controlsOf(id)).toContainEqual(['effort', 'high'])
+  })
+
+  /** The agent's record holds a model picked in another of its chats. */
+  async function withPickElsewhere(modelId: string, run: () => Promise<void>): Promise<void> {
+    vi.mocked(persistenceApi.read).mockImplementation(async (key: string) =>
+      key === `agents/composer-options/${CONFIG_ID}`
+        ? ({ success: true, data: { modelId } } as never)
+        : ({ success: false } as never)
+    )
+    try {
+      await run()
+    } finally {
+      vi.mocked(persistenceApi.read).mockImplementation(async () => ({ success: false }) as never)
+    }
+  }
+
+  it('a chat whose model was refused does not take the one picked in another chat', async () => {
+    await withPickElsewhere('opus', async () => {
+      const id = 's-own-refused-elsewhere'
+      let refused = false
+      const { wire } = await reopen(id, {
+        onSet: () => {
+          if (refused) return
+          refused = true
+          throw new Error('model rejected')
+        }
+      })
+      expect(refused).toBe(true)
+      await reapplyPersistedComposerOptions(useAcpStore.getState as never, id, CONFIG_ID)
+      expect(wire).toEqual([])
+      expect(controlsOf(id)[0]).toEqual(['model', 'sonnet'])
+    })
+  })
+
+  it('a chat opened while its turn runs does not take the model picked in another chat', async () => {
+    await withPickElsewhere('sonnet', async () => {
+      const id = 's-own-running-elsewhere'
+      const { wire } = await reopen(id, {
+        onLoad: () => {
+          throw new Error('ACP_REOPEN_TURN_ACTIVE: running')
+        }
+      })
+      expect(useAcpStore.getState().sessions[id].status).toBe('active')
+      await reapplyPersistedComposerOptions(useAcpStore.getState as never, id, CONFIG_ID)
+      expect(wire).toEqual([])
+      expect(controlsOf(id)[0]).toEqual(['model', 'opus'])
+    })
   })
 
   it('a prompt typed while the restore runs is sent on the chat model and values', async () => {

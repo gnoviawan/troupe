@@ -1,4 +1,4 @@
-use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col};
+use rune::{Cx, El, Env, Key, KeyEvent, Mods, Runtime, col, el};
 
 use super::*;
 use crate::Button;
@@ -400,6 +400,9 @@ fn select_wrap_options_bounds_listbox_to_trigger_and_wraps_while_default_stays_s
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.016);
+    // The listbox grows in from 0.97; measure it where it lands.
+    rt.settle_all();
+    rt.frame(0.0);
 
     let trigger = rect_of(&rt, "wrapped-trigger");
     let listbox = rect_of(&rt, "wrapped-listbox");
@@ -421,6 +424,8 @@ fn select_wrap_options_bounds_listbox_to_trigger_and_wraps_while_default_stays_s
     rt.pointer_down(cx, cy);
     rt.pointer_up(cx, cy);
     rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.0);
     let compact_opt = rect_of(&rt, "option1");
     assert!(compact_opt[3] <= 33.0, "default compact option stays single-line (<=32px): {compact_opt:?}");
 }
@@ -526,6 +531,241 @@ fn right_opens_the_focused_rows_submenu_and_does_nothing_on_a_plain_row() {
     assert_eq!(line.label.as_deref(), Some("Computer Use"));
 }
 
+/// A project menu with two submenus and a plain row, as the rail's: Settings, Default shell ▸,
+/// Move to group ▸.
+#[derive(Default)]
+struct Subs {
+    overlays: Overlays,
+    picked: u32,
+}
+
+fn subs_view(s: &Subs, _cx: &mut Cx<Subs>) -> El {
+    let t = theme::tokens("termul", true);
+    let mut layer = Vec::new();
+    let sub = |key: &'static str, row: &'static str| {
+        Menu::new(key).width(160.0).item(MenuItem::new(row).on_select(|s: &mut Subs| s.picked += 1)).open(s.overlays.is_open(key)).on_close(
+            move |s: &mut Subs| {
+                s.overlays.close(key);
+            },
+        )
+    };
+    let menu = Menu::new("project")
+        .width(224.0)
+        .item(MenuItem::new("Settings").on_select(|s: &mut Subs| s.picked += 1))
+        .item(MenuItem::new("Default shell").submenu(sub("shell", "Bash")).on_select(|s: &mut Subs| s.overlays.open("shell")))
+        .item(MenuItem::new("Move to group").submenu(sub("moves", "No group (root)")).on_select(|s: &mut Subs| s.overlays.open("moves")))
+        .open(true)
+        .on_close(|s: &mut Subs| {
+            s.overlays.close("project");
+        })
+        .build(t, &mut layer, el().key("opener").w(10.0).h(10.0));
+    root(col().padding(20.0).child(menu), layer)
+}
+
+fn subs_runtime() -> Runtime<Subs> {
+    let mut state = Subs::default();
+    state.overlays.open("project");
+    let mut rt = Runtime::new(state, subs_view, (800.0, 600.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt
+}
+
+/// The centre of the element keyed `key`.
+fn centre(rt: &Runtime<Subs>, key: &str) -> (f32, f32) {
+    let r = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("{key} is drawn")).rect;
+    (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0)
+}
+
+/// Moves the pointer onto `key` and waits `rest` seconds there.
+fn rest_on(rt: &mut Runtime<Subs>, key: &str, rest: f64) {
+    let (x, y) = centre(rt, key);
+    rt.pointer_move(x, y);
+    rt.frame(0.0);
+    rt.frame(rest);
+    rt.frame(0.0);
+}
+
+fn open_subs(rt: &Runtime<Subs>) -> Vec<&str> {
+    rt.state.overlays.keys().iter().map(String::as_str).filter(|k| *k != "project").collect()
+}
+
+#[test]
+fn resting_on_a_submenu_row_opens_its_submenu_after_the_intent_delay() {
+    let mut rt = subs_runtime();
+    let (x, y) = centre(&rt, "project-item1");
+    rt.pointer_move(x, y);
+    rt.frame(0.0);
+    rt.frame(0.05);
+    assert!(open_subs(&rt).is_empty(), "a pass shorter than the delay opens nothing");
+    rt.frame(0.06);
+    rt.frame(0.0);
+    assert_eq!(open_subs(&rt), ["shell"], "resting on Default shell opens its submenu, as Radix's SubTrigger does");
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("shell-menu")), "the submenu is drawn");
+}
+
+#[test]
+fn resting_on_a_sibling_submenu_row_swaps_the_open_submenu() {
+    let mut rt = subs_runtime();
+    rest_on(&mut rt, "project-item1", 0.12);
+    assert_eq!(open_subs(&rt), ["shell"]);
+    rest_on(&mut rt, "project-item2", 0.12);
+    assert_eq!(open_subs(&rt), ["moves"], "one submenu at a time: Move to group replaces Default shell");
+    let expanded: Vec<_> = rt.elements().into_iter().filter(|e| e.expanded == Some(true)).filter_map(|e| e.key).filter(|k| k.starts_with("project-item")).collect();
+    assert_eq!(expanded, ["project-item2"], "only the open submenu's row is expanded");
+}
+
+#[test]
+fn pressing_a_sibling_submenu_row_swaps_the_open_submenu() {
+    let mut rt = subs_runtime();
+    rest_on(&mut rt, "project-item1", 0.12);
+    let (x, y) = centre(&rt, "project-item2");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.0);
+    assert_eq!(open_subs(&rt), ["moves"], "a click opens the sibling and closes the first");
+}
+
+#[test]
+fn resting_on_a_plain_row_closes_the_open_submenu() {
+    let mut rt = subs_runtime();
+    rest_on(&mut rt, "project-item1", 0.12);
+    assert_eq!(open_subs(&rt), ["shell"]);
+    rest_on(&mut rt, "project-item0", 0.03);
+    assert_eq!(open_subs(&rt), ["shell"], "crossing Settings on the way somewhere keeps the submenu");
+    rt.frame(0.1);
+    rt.frame(0.0);
+    assert!(open_subs(&rt).is_empty(), "resting on Settings closes Default shell's submenu");
+}
+
+#[test]
+fn the_pointer_inside_the_submenu_or_outside_the_menu_keeps_it_open() {
+    let mut rt = subs_runtime();
+    rest_on(&mut rt, "project-item1", 0.12);
+    rest_on(&mut rt, "shell-item0", 0.5);
+    assert_eq!(open_subs(&rt), ["shell"], "moving into the submenu keeps it open");
+    rt.pointer_move(780.0, 580.0);
+    rt.frame(0.0);
+    rt.frame(0.5);
+    assert_eq!(open_subs(&rt), ["shell"], "leaving the whole menu keeps it open, as Radix does");
+    rest_on(&mut rt, "shell-item0", 0.12);
+    let (x, y) = centre(&rt, "shell-item0");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.0);
+    assert_eq!(rt.state.picked, 1, "the submenu's row still picks");
+}
+
+#[test]
+fn right_on_a_sibling_submenu_row_swaps_the_open_submenu() {
+    let mut rt = subs_runtime();
+    rt.update_if(|_, tx| {
+        tx.focus("project-item1", true);
+        true
+    });
+    rt.frame(0.016);
+    rt.key(KeyEvent { key: Key::Right, mods: Mods::default() });
+    rt.frame(0.016);
+    assert_eq!(open_subs(&rt), ["shell"], "Right opens the focused row's submenu");
+    rt.update_if(|_, tx| {
+        tx.focus("project-item2", true);
+        true
+    });
+    rt.frame(0.016);
+    rt.key(KeyEvent { key: Key::Right, mods: Mods::default() });
+    rt.frame(0.016);
+    assert_eq!(open_subs(&rt), ["moves"], "Right on Move to group closes Default shell's submenu first");
+}
+
+/// A context menu of 14 items, open at the press point `C.at` (`Menu::at`).
+struct C {
+    at: rune::PointerPress,
+}
+
+fn context_view(s: &C, _cx: &mut Cx<C>) -> El {
+    let t = theme::tokens("termul", true);
+    let mut layer = Vec::new();
+    let mut menu = Menu::new("ctx").at(Some(s.at)).open(true).on_close(|_: &mut C| {});
+    for i in 0..14 {
+        menu = menu.item(MenuItem::new(format!("Item {i}")));
+    }
+    let menu = menu.build(t, &mut layer, el().key("row").w(200.0).h(28.0));
+    root(col().padding(20.0).child(menu), layer)
+}
+
+/// The menu's rect and its last item's.
+fn menu_rects(at: rune::PointerPress) -> ([f32; 4], [f32; 4]) {
+    let mut rt = Runtime::new(C { at }, context_view, (800.0, 600.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.frame(0.5);
+    let shown = rt.elements().into_iter().filter(|e| !e.exiting).collect::<Vec<_>>();
+    let menu = shown.iter().find(|e| e.key.as_deref() == Some("ctx-menu")).expect("the menu").rect;
+    let last = shown.iter().find(|e| e.label.as_deref() == Some("Item 13")).expect("the last item").rect;
+    (menu, last)
+}
+
+fn menu_rect(at: rune::PointerPress) -> [f32; 4] {
+    menu_rects(at).0
+}
+
+/// QA 2026-12-20: a chat row's context menu opened under the press and ran past the window's
+/// bottom edge (taller than the room under the press and over it). As Radix's ContextMenu, it
+/// sits right of the press and shifts to stay inside the window.
+#[test]
+fn a_context_menu_taller_than_the_room_on_either_side_stays_inside_the_window() {
+    let ([x, y, w, h], last) = menu_rects(rune::PointerPress { x: 100.0, y: 300.0 });
+    // The last item is in the window: reachable.
+    assert!(last[1] + last[3] <= 600.0 - 8.0, "the last item {last:?}");
+    assert!(h > 300.0, "taller than the room on either side of the press: {h}");
+    assert!(y >= 8.0 && y + h <= 600.0 - 8.0 + 0.5, "inside the window: y {y}, h {h}");
+    assert!((x - 100.0).abs() < 1.0, "starts at the press: x {x}, w {w}");
+
+    // Room under the press: it opens there, its top on the press.
+    let [x, y, ..] = menu_rect(rune::PointerPress { x: 100.0, y: 20.0 });
+    assert!((x - 100.0).abs() < 1.0 && (y - 20.0).abs() < 1.0, "at the press: {x}, {y}");
+
+    // At the right edge it flips to the press's left.
+    let [x, _, w, _] = menu_rect(rune::PointerPress { x: 780.0, y: 20.0 });
+    assert!(x + w <= 780.0 + 0.5, "left of the press: x {x}, w {w}");
+}
+
+/// Radix's `SubContent`: Left on a submenu's row closes that submenu (not the menu) and gives
+/// focus back to the row that opened it; Left on that row with its submenu open closes it too.
+#[test]
+fn left_closes_the_open_submenu_and_focus_returns_to_its_row() {
+    let mut rt = subs_runtime();
+    let left = || KeyEvent { key: Key::Left, mods: Mods::default() };
+    rt.update_if(|_, tx| {
+        tx.focus("project-item1", true);
+        true
+    });
+    rt.frame(0.016);
+    rt.key(KeyEvent { key: Key::Right, mods: Mods::default() });
+    rt.frame(0.016);
+    assert_eq!(open_subs(&rt), ["shell"]);
+    rt.update_if(|_, tx| {
+        tx.focus("shell-item0", true);
+        true
+    });
+    rt.frame(0.016);
+    rt.key(left());
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(open_subs(&rt).is_empty(), "Left in the submenu closes it");
+    assert!(rt.state.overlays.is_open("project"), "and leaves the menu open");
+    assert_eq!(rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key).as_deref(), Some("project-item1"), "focus is back on Default shell");
+    rt.key(KeyEvent { key: Key::Right, mods: Mods::default() });
+    rt.frame(0.016);
+    assert_eq!(open_subs(&rt), ["shell"]);
+    rt.key(left());
+    rt.frame(0.016);
+    assert!(open_subs(&rt).is_empty(), "Left on the open submenu's row closes it");
+    assert!(rt.state.overlays.is_open("project"));
+    rt.key(left());
+    rt.frame(0.016);
+    assert!(rt.state.overlays.is_open("project"), "Left with no submenu open leaves the menu alone");
+}
+
 /// The ✕ on a dialog and on a modal: a ghost button big enough to hit, in the Tab order.
 #[test]
 fn dialog_and_modal_close_buttons_are_focusable_and_big_enough_to_hit() {
@@ -571,4 +811,104 @@ fn dialog_and_modal_close_buttons_are_focusable_and_big_enough_to_hit() {
         rt.frame(0.032);
         assert_eq!(rt.state.closed, 1, "modal {modal}: a press closes");
     }
+}
+
+const TALL_ROWS: usize = 40;
+
+/// The composer's repo and Connectors menus: a trigger near the window's foot opening a list
+/// longer than the window.
+fn tall_menu_view(cap: &Option<f32>, _cx: &mut Cx<Option<f32>>) -> El {
+    let t = theme::tokens("termul", true);
+    let mut layer = Vec::new();
+    let opener = Button::new("Repository").build(t).key("opener");
+    let mut menu = Menu::new("tall").width(280.0).placement(Placement::TopStart).label("MCP servers · 3 on");
+    for i in 0..TALL_ROWS {
+        menu = menu.item(MenuItem::new(format!("gnoviawan/repo-{i} · Download on start")));
+    }
+    if let Some(h) = *cap {
+        menu = menu.max_height(h);
+    }
+    menu = menu.separator().item(MenuItem::new("Manage MCP servers")).open(true);
+    root(col().pt(340.0).pl(20.0).child(menu.build(t, &mut layer, opener)), layer)
+}
+
+/// A menu longer than the room above its trigger stays inside the window and scrolls, as
+/// React's `max-h-[--radix-dropdown-menu-content-available-height] overflow-y-auto` does,
+/// instead of running its rows over the composer and off the window's edge.
+#[test]
+fn a_menu_longer_than_the_window_stays_inside_it_and_scrolls() {
+    let (win_h, margin) = (400.0, 8.0);
+    let mut rt = Runtime::new(None, tall_menu_view, (800.0, win_h), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.frame(0.0);
+    let rect = |rt: &Runtime<Option<f32>>, key: &str| {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).rect
+    };
+    let menu = rt.elements().into_iter().find(|e| e.role == "menu" && !e.exiting).expect("the open menu").rect;
+    assert!(menu[1] >= margin - 0.5 && menu[1] + menu[3] <= win_h - margin + 0.5, "the menu stays inside the window: {menu:?}");
+    let first = rect(&rt, "tall-item1");
+    assert!(first[1] >= menu[1], "the list opens at its first row: {first:?} in {menu:?}");
+    assert_eq!(first[3], 32.0, "rows keep their height");
+
+    let last_key = format!("tall-item{}", TALL_ROWS + 2);
+    let last = rect(&rt, &last_key);
+    assert!(last[1] >= menu[1] + menu[3], "the last row starts below the fold: {last:?} in {menu:?}");
+    for _ in 0..40 {
+        rt.wheel(menu[0] + 40.0, menu[1] + 40.0, -400.0);
+        rt.frame(1.0 / 60.0);
+    }
+    rt.settle_all();
+    rt.frame(0.0);
+    let last = rect(&rt, &last_key);
+    assert!(last[1] + last[3] <= menu[1] + menu[3] + 0.5, "a wheel brings the last row into the menu: {last:?} in {menu:?}");
+}
+
+/// Given a cap, a long menu stops there even with room to spare, as the composer's Connectors
+/// (416) and repository (384) menus do on the web.
+#[test]
+fn a_capped_menu_stops_at_its_max_height() {
+    let mut rt = Runtime::new(Some(384.0), tall_menu_view, (800.0, 1400.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.settle_all();
+    rt.frame(0.0);
+    let menu = rt.elements().into_iter().find(|e| e.role == "menu" && !e.exiting).expect("the open menu").rect;
+    assert!(menu[3] <= 384.5 && menu[3] >= 380.0, "the menu stops at its cap: {menu:?}");
+}
+
+/// The widths, in points, of the borders drawn on the edge of the element keyed `key`.
+fn edges<S>(rt: &Runtime<S>, key: &str, scale: f32) -> Vec<f32> {
+    let rect = rt.presented(key).unwrap_or_else(|| panic!("{key} is drawn")).0.map(|v| v * scale);
+    rt.instances().iter().filter(|i| i.rect == rect && i.params[0] > 0.0 && i.border[3] > 0.0).map(|i| i.params[0] / scale).collect()
+}
+
+#[test]
+fn a_popover_has_one_thin_edge() {
+    let mut rt = Runtime::new(S::default(), view, (800.0, 600.0), Env::new(true, 2.0));
+    rt.frame(0.0);
+    tap(&mut rt, "opener");
+    rt.frame(1.0);
+    rt.frame(2.0);
+    assert_eq!(edges(&rt, "menu-menu", 2.0), [0.5]);
+    let line = |t: &Tokens| popover_shadow(t).iter().any(|s| s.blur == 0.0);
+    for (family, dark) in [("termul", true), ("termul", false), ("ayu", true)] {
+        assert!(!line(theme::tokens(family, dark)), "{family}: no second line in the shadow");
+    }
+    let light = popover_shadow(theme::tokens("termul", false));
+    assert!(light.iter().all(|s| s.color.a < 0.3), "a light theme keeps a light shadow: {light:?}");
+}
+
+#[test]
+fn a_field_and_a_select_show_the_field_edge_at_rest() {
+    fn form(edit: &rune::TextEdit, _: &mut Cx<rune::TextEdit>) -> El {
+        let t = theme::tokens("termul", true);
+        let mut layer = Vec::new();
+        let select = Select::new("select", &["One", "Two"]).build(t, &mut layer);
+        root(col().padding(20.0).child(crate::Input::new(edit).build(t).key("input")).child(select), layer)
+    }
+    let mut rt = Runtime::new(rune::TextEdit::new(""), form, (400.0, 300.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let edge = theme::tokens("termul", true).colors.field_border;
+    let edged: Vec<_> = rt.elements().into_iter().filter(|e| e.border_color == Some(edge)).map(|e| e.role).collect();
+    assert_eq!(edged.len(), 2, "both: {edged:?}");
 }

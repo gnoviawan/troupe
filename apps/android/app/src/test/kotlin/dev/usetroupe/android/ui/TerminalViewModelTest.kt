@@ -1,12 +1,12 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.core.data.domain.Project
+import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.design.PhoneClock
+import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.terminal.TerminalKey
 import dev.usetroupe.android.core.terminal.TerminalLinkState
 import dev.usetroupe.android.core.terminal.TerminalStatus
-import dev.usetroupe.android.core.data.domain.Project
-import dev.usetroupe.android.core.data.domain.ProjectsState
-import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.feature.projects.shell.HostEntry
@@ -48,9 +48,10 @@ class TerminalViewModelTest {
     private val notes = InMemoryTerminalNotes()
     private val workspace = FakeWorkspace()
     private val sessions = FakeSessions(workspace)
+    private var now = NOW
 
     private fun TestScope.vm(port: FakeTerminalPort = FakeTerminalPort(hub)): TerminalViewModel {
-        val vm = TerminalViewModel(sessions, port, notes, shell, clock = { NOW }, zone = ZoneOffset.UTC, locale = Locale.UK)
+        val vm = TerminalViewModel(sessions, port, notes, shell, clock = { now }, zone = ZoneOffset.UTC, locale = Locale.UK)
         backgroundScope.launch { vm.list.collect {} }
         backgroundScope.launch { vm.session.collect {} }
         backgroundScope.launch { vm.snapshots.collect {} }
@@ -397,7 +398,7 @@ class TerminalViewModelTest {
         val saved = vm.snapshots.value.snapshots.single()
         assertEquals("Before the migration", saved.name)
         assertEquals(listOf("dev server"), saved.terminalNames)
-        assertEquals("Today 12:00", saved.whenLabel)
+        assertEquals("now", saved.whenLabel)
         assertEquals(1, vm.snapshots.value.openTerminals)
         assertEquals(listOf("dev server"), vm.snapshots.value.runningNames)
 
@@ -416,11 +417,15 @@ class TerminalViewModelTest {
         val vm = vm()
         openedAndShown(vm).screen.value = screen("terminal-1", status = TerminalStatus.Exited(0, null))
         runCurrent()
-        assertEquals("12:00, Just now", vm.session.value?.exited?.whenLabel)
+        assertEquals("now", vm.session.value?.exited?.whenLabel)
+        now += 24 * 60 * 60 * 1000L // An end from yesterday shows its time of day.
         try {
             PhoneClock.set(hours24 = false)
             runCurrent()
-            assertEquals("12:00 pm, just now", vm.session.value?.exited?.whenLabel?.lowercase())
+            assertEquals("12:00 pm", vm.session.value?.exited?.whenLabel?.lowercase())
+            PhoneClock.set(hours24 = true)
+            runCurrent()
+            assertEquals("12:00", vm.session.value?.exited?.whenLabel)
         } finally {
             PhoneClock.set(hours24 = true)
         }

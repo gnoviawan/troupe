@@ -74,6 +74,9 @@ pub enum Reply {
     Bare(SchemaFn),
     /// Raw bytes in one of these content types.
     Bytes(&'static [&'static str]),
+    /// Raw bytes that can also be read in byte windows: `206` with `Content-Range`
+    /// for a window inside the file, `416` for one past its end.
+    ByteWindows(&'static [&'static str]),
     /// Always `401` with the envelope (a path that exists only to refuse).
     Refused,
     /// A `303` redirect (the OAuth authorization server's return leg).
@@ -113,9 +116,13 @@ pub struct ApiRoute {
     /// The JSON request body.
     pub body: Option<SchemaFn>,
     pub reply: Reply,
-    /// `(status, description)` of refusals answered with a bare `{ error }`
-    /// body instead of the envelope.
+    /// `(status, description)` answered outside the envelope. They use the
+    /// bare `{ error }` shape unless `error_schema` overrides it.
     pub errors: &'static [(&'static str, &'static str)],
+    /// A route-specific schema shared by every entry in `errors` when the
+    /// default bare `{ error }` shape is too narrow (for example a non-error
+    /// 409 that uses the operation's normal reply shape).
+    pub error_schema: Option<SchemaFn>,
     pub security: Security,
 }
 
@@ -139,6 +146,7 @@ impl ApiRoute {
             body: None,
             reply: Reply::IpcEmpty,
             errors: &[],
+            error_schema: None,
             security: Security::Automatic,
         }
     }
@@ -186,6 +194,13 @@ impl ApiRoute {
 
     pub const fn errors(mut self, errors: &'static [(&'static str, &'static str)]) -> Self {
         self.errors = errors;
+        self
+    }
+
+    /// Document every entry in `errors` with this reply-side schema instead
+    /// of the default bare `{ error }` object.
+    pub const fn error_schema<T: JsonSchema>(mut self) -> Self {
+        self.error_schema = Some(reference::<T>);
         self
     }
 

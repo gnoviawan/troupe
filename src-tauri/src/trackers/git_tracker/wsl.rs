@@ -84,3 +84,6 @@ fn wslenv_with_git_vars(existing: Option<&str>) -> String {
 #[cfg(test)]
 #[path = "wsl_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "wsl_props_tests.rs"]
+mod props_tests;

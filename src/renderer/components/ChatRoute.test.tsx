@@ -103,8 +103,11 @@ const {
   }
 })
 
+const chatRouteLoaded = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/chat-open-timing', () => ({ chatRouteLoaded }))
+
 vi.mock('@/lib/open-agent-chat', () => ({
-  openAgentChatInOwnProject: mockOpenInOwnProject
+  showAgentChatInOwnProject: mockOpenInOwnProject
 }))
 
 vi.mock('@/stores/acp-store', () => ({
@@ -248,6 +251,7 @@ function activeTabIdOf(root: PaneNode | null): string | null {
 
 describe('ChatRoute tab activation (multi-project perf)', () => {
   beforeEach(() => {
+    chatRouteLoaded.mockClear()
     mockAddAgentChatTab.mockClear()
     mockOpenHistorySession.mockReset()
     mockUseWorkspaceStore.mockClear()
@@ -267,6 +271,12 @@ describe('ChatRoute tab activation (multi-project perf)', () => {
     renderChatRoute('/c/s-live')
     expect(mockAddAgentChatTab).toHaveBeenCalledTimes(1)
     expect(mockAddAgentChatTab).toHaveBeenCalledWith('s-live')
+  })
+
+  it('times the chat that the page was opened on', () => {
+    seedLiveSession('s-live')
+    renderChatRoute('/c/s-live')
+    expect(chatRouteLoaded).toHaveBeenCalledWith('s-live')
   })
 
   it('delegates once per route entry (two mounts of the same session → two calls)', () => {

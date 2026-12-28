@@ -1,12 +1,16 @@
 package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.data.testing.PlatformTest
+import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ChatActivityDelta
+import dev.usetroupe.android.core.model.ChatActivityRecord
 import dev.usetroupe.android.core.model.ChatActivityState
+import dev.usetroupe.android.core.model.Empty
 import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsEventType
+import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.model.WsWatchName
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -113,5 +117,64 @@ class WorkAfterTurnTest : PlatformTest() {
         opened.hostBusy(false)
         runCurrent()
         assertTrue(opened.model.value.busy)
+    }
+
+    /** A chat of the list whose turn just ended, on an agent that is there. The list still says that it works. */
+    private suspend fun TestScope.turnEndedBeforeTheListSaysSo(): Pair<FakeHostLink, ChatActions> {
+        val link = FakeHostLink()
+        val domain = HostDomain(link, backgroundScope, "host-fixture")
+        runCurrent()
+        link.watchFlow(WsWatchName.ChatHistory).emit(WatchUpdate.ChatHistoryState(Fixtures.sessions(Fixtures.LIST_SESSIONS)))
+        link.busy(true)
+        domain.transcript.open(chat)
+        runCurrent()
+        val stream = link.stream(chat.value)
+        stream.event(Fixtures.at(Fixtures.USER_PROMPT))
+        stream.event(Fixtures.at(Fixtures.PROMPT_COMPLETE))
+        runCurrent()
+        return link to domain.actions
+    }
+
+    private suspend fun FakeHostLink.busy(busy: Boolean) = watchFlow(WsWatchName.ChatActivity).emit(
+        WatchUpdate.ChatActivity(ChatActivityState(if (busy) mapOf(chat.value to ChatActivityRecord(busy = true, needsYou = false, unread = false)) else emptyMap())),
+    )
+
+    @Test
+    fun `a message sent between the end of a turn and the list that says so goes out by itself`() = runTest(UnconfinedTestDispatcher()) {
+        val (link, actions) = turnEndedBeforeTheListSaysSo()
+        actions.submit(chat, AgentId(Fixtures.AGENT), "words under a request")
+        runCurrent()
+        assertEquals(emptyList<String?>(), link.sentPrompts.map { it.text })
+
+        link.busy(false)
+        runCurrent()
+        link.busy(false)
+        runCurrent()
+        assertEquals(listOf<String?>("words under a request"), link.sentPrompts.map { it.text })
+        assertEquals(emptyList<QueuedPrompt>(), actions.prompt(chat).value.queued)
+    }
+
+    @Test
+    fun `a message sent after the list said so goes out at once`() = runTest(UnconfinedTestDispatcher()) {
+        val (link, actions) = turnEndedBeforeTheListSaysSo()
+        link.busy(false)
+        actions.submit(chat, AgentId(Fixtures.AGENT), "words under a request")
+        runCurrent()
+        assertEquals(listOf<String?>("words under a request"), link.sentPrompts.map { it.text })
+    }
+
+    @Test
+    fun `a steer that came back between the two goes out by itself`() = runTest(UnconfinedTestDispatcher()) {
+        val (link, actions) = turnEndedBeforeTheListSaysSo()
+        link.respond(WsRequestType.CancelPrompt, Empty)
+        link.refuse(WsRequestType.SteerPrompt, "unsupported")
+        actions.steer(chat, AgentId(Fixtures.AGENT), "words under a request")
+        runCurrent()
+        assertEquals(emptyList<String?>(), link.sentPrompts.map { it.text }, "the turn it was for is stopped, as far as anybody knows")
+
+        link.busy(false)
+        runCurrent()
+        assertEquals(listOf<String?>("words under a request"), link.sentPrompts.map { it.text })
+        assertEquals(emptyList<SteeringPrompt>(), actions.prompt(chat).value.steering)
     }
 }

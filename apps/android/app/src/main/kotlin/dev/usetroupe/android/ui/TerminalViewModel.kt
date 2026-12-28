@@ -528,7 +528,7 @@ class TerminalViewModel(
                 sheet(null)
                 _nav.tryEmit(TerminalNav.NewChat(t.projectId, TerminalMapping.chatDraft(lines)))
             }
-            TerminalSessionEvent.ShowHistory -> sheet(SessionSheet.History(TerminalMapping.history(notesOf(t).history, clock())))
+            TerminalSessionEvent.ShowHistory -> sheet(SessionSheet.History(TerminalMapping.history(notesOf(t).history, clock(), zone, locale)))
             is TerminalSessionEvent.InsertHistory -> {
                 toLatest()
                 t.handle.input(event.command)

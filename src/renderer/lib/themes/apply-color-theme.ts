@@ -23,6 +23,7 @@ import { deriveSurfaces } from './derive-surfaces'
 import { resolveSyntaxColors } from './resolve-syntax'
 import { fillInkComponents, solidFillComponents } from './solid-fills'
 import { statusBarCssVars } from './status-bar-fills'
+import { syntaxCssVars } from './syntax-shiki'
 import { surfacesFromChrome } from './termul-dark-chrome'
 import {
   COLOR_THEME_CHANGED_EVENT,
@@ -102,16 +103,16 @@ const LIGHT_CANVAS_DARKEN = 0.025
 
 const SCROLLBAR_ALPHA = {
   light: {
-    '--scrollbar-thumb-alpha': '0.75',
-    '--scrollbar-thumb-hover-alpha': '0.85',
-    '--scrollbar-thumb-active-alpha': '0.9',
+    '--scrollbar-thumb-alpha': '0.28',
+    '--scrollbar-thumb-hover-alpha': '0.5',
+    '--scrollbar-thumb-active-alpha': '0.65',
     '--terminal-scrollbar-alpha': '0.25',
     '--terminal-scrollbar-hover-alpha': '0.4'
   },
   dark: {
-    '--scrollbar-thumb-alpha': '0.4',
-    '--scrollbar-thumb-hover-alpha': '0.65',
-    '--scrollbar-thumb-active-alpha': '0.8',
+    '--scrollbar-thumb-alpha': '0.22',
+    '--scrollbar-thumb-hover-alpha': '0.45',
+    '--scrollbar-thumb-active-alpha': '0.6',
     '--terminal-scrollbar-alpha': '0.15',
     '--terminal-scrollbar-hover-alpha': '0.25'
   }
@@ -229,11 +230,10 @@ function applyCssVariables(
     '--secondary': hexToOklchComponents(secondary),
     '--secondary-foreground': secondaryForeground,
     '--muted': hexToOklchComponents(muted),
-    '--disabled-foreground': readableUiComponents(mixHex(foregroundHex, tintedNeutral, 0.45), [
-      muted,
-      card,
-      secondary
-    ]),
+    '--disabled-foreground': readableUiComponents(
+      mixHex(foregroundHex, tintedNeutral, chrome?.disabledMix ?? 0.45),
+      [muted, card, secondary]
+    ),
     '--accent': accentFill,
     '--accent-foreground': accentForeground,
     '--destructive': readableTokens['--destructive'],
@@ -404,6 +404,9 @@ export function applyColorTheme(themeId: string): void {
 
   suppressTransitionsForThemeSwap()
   const backgroundHex = applyCssVariables(variant.palette, theme.appearance, variant.chrome)
+  for (const [name, hex] of Object.entries(syntaxCssVars(syntax))) {
+    document.documentElement.style.setProperty(name, hex)
+  }
   applyTerminalThemes(xtermTheme)
   syncThemeColorMeta(backgroundHex)
   lastAppliedThemeId = theme.id

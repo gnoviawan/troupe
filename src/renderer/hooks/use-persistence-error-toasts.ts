@@ -18,7 +18,8 @@ const KEY_LABELS: readonly [RegExp, string][] = [
   [/^settings\/recent-commands$/, 'the recent commands'],
   [/^settings\//, 'the settings'],
   [/^ssh\/profiles$/, 'the SSH profiles'],
-  [/^sessions\//, 'the session backup']
+  [/^sessions\//, 'the session backup'],
+  [/^sidebar\/layout$/, 'the sidebar layout']
 ]
 
 function labelFor(key: string): string {

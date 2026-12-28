@@ -16,6 +16,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.ListRow
+import dev.usetroupe.android.core.design.PageLoading
+import dev.usetroupe.android.core.design.PageNote
 import dev.usetroupe.android.core.design.SectionLabel
 import dev.usetroupe.android.core.design.TickBox
 import dev.usetroupe.android.core.design.TroupeTheme
@@ -25,13 +27,13 @@ import dev.usetroupe.android.core.design.travelItem
 @Composable
 internal fun ChangesList(changes: ChangesUiState, canWrite: Boolean, computer: String, onEvent: (FilesEvent) -> Unit) {
     when (val phase = changes.phase) {
-        LoadPhase.Loading -> FilesLoading()
-        LoadPhase.NoProject -> FilesEmpty("No project", "Pick a project to see its changes.")
-        is LoadPhase.Failed -> FilesFailed(phase.message, onRetry = { onEvent(FilesEvent.Refresh) })
+        LoadPhase.Loading -> PageLoading("Loading")
+        LoadPhase.NoProject -> PageNote("Pick a project to see its changes.", title = "No project")
+        is LoadPhase.Failed -> PageNote(phase.message, title = "Couldn't read this", action = "Try again", live = true) { onEvent(FilesEvent.Refresh) }
         LoadPhase.Ready -> when {
             changes.rows.isNotEmpty() -> ChangeRows(changes, canWrite && changes.busy == null, onEvent)
-            changes.action is GitAction.Push -> FilesEmpty("Everything is committed", "It is only on $computer until you push it.")
-            else -> FilesEmpty("No changes", "When an agent edits a file, it shows up here.")
+            changes.action is GitAction.Push -> PageNote("It is only on $computer until you push it.", title = "Everything is committed")
+            else -> PageNote("When an agent edits a file, it shows up here.", title = "No changes")
         }
     }
 }

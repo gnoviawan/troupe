@@ -15,11 +15,11 @@ use model::automations::run::{EdgeRun, Overlay};
 use model::automations::{
     Graph, Issue, Layout, NodeSpec, Port, RunTrigger, TRIGGER, Trigger, kinds,
 };
-use rune::{El, icon, text};
+use rune::{El, text};
 use theme::Tokens;
 use troupe_flow::canvas::{Card, Look, OutPort, Selection, Wire};
 use ui::automations::{CARD_H, CARD_W, Face, card, glyph, kind_icon, port_look};
-use ui::type_::sans;
+use ui::type_::TEXT_XS;
 
 use crate::State;
 
@@ -53,20 +53,21 @@ fn view_point(s: &State, p: [f32; 2]) -> [f32; 2] {
         .map_or(p, |e| e.flow.camera.to_view(p))
 }
 
-/// A round "+" (`Plus` 12) on a card fill with a field border.
+/// A round "+" (`Plus` 12) on a card fill with a field border: a ghost circle whose ink lights
+/// under the pointer (`text-muted-foreground hover:text-foreground`). `icon-sm` is never wrapped
+/// in a hit box, so the built element is exactly `size` square and the border lands on it.
 fn plus(t: &Tokens, size: f32, label: String, key: String) -> El {
     let c = &t.colors;
-    rune::row()
-        .key(key)
-        .role("button")
-        .label(label)
-        .size(size, size)
-        .center()
-        .radius(size / 2.0)
-        .border(1.0, c.field_border)
+    ui::Button::icon_only(glyph("Plus"), label, ui::ButtonSize::IconSm)
+        .variant(ui::ButtonVariant::Ghost)
+        .side(size)
+        .round()
+        .glyph(12.0)
         .fill(c.card)
-        .hover(c.muted)
-        .child(icon(glyph("Plus"), 12.0).color(c.muted_foreground))
+        .rest_ink(c.muted_foreground)
+        .build(t)
+        .border(1.0, c.field_border)
+        .key(key)
 }
 
 pub fn look(t: &Tokens) -> Look {
@@ -231,7 +232,7 @@ pub fn cards_and_wires(
                     add,
                     label: (*port == Port::Error).then(|| {
                         text("error")
-                            .font(sans(12.0, 400.0, 16.0))
+                            .font(TEXT_XS)
                             .color(c.destructive)
                             .a11y_hidden()
                     }),
@@ -347,9 +348,9 @@ pub fn cards_and_wires(
             let labelled = matches!(edge.port, Port::True | Port::False | Port::Item);
             let label = labelled.then(|| {
                 let (tone, _) = port_look(t, edge.port);
-                rune::row().px(4.0).radius(2.0).fill(c.background).child(
+                rune::row().px(4.0).radius(4.0).fill(c.background).child(
                     text(edge.port.as_str())
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(if run == Some(EdgeRun::NotTaken) {
                             tone.alpha(0.3)
                         } else {

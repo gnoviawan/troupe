@@ -135,10 +135,7 @@ impl State {
                 if self.restart_pending(id) {
                     return false;
                 }
-                let closed = self.session.chat.acp.sessions.get(id).is_some_and(|session| {
-                    session.status == model::acp::types::SessionStatus::Closed
-                });
-                self.session.chat.loaded.contains(id) && !(closed && !self.resumable_stop(id))
+                self.session.chat.loaded.contains(id) && !self.chat_waits_for_resume(id)
             }
         }
     }

@@ -265,3 +265,51 @@ fn each_caller_sees_whether_it_may_change_and_whether_it_is_on_this_computer() {
         "a reverse proxy forwards from loopback but the caller is elsewhere"
     );
 }
+
+#[test]
+fn a_change_lets_ai_approve_only_when_it_could_not_before() {
+    let current = |enabled: bool, allow_approvals: bool| crate::web::troupe_mcp::settings::McpSettings {
+        enabled,
+        allow_approvals,
+        ..Default::default()
+    };
+    let lets = |change: Value, enabled: bool, allow: bool| {
+        serde_json::from_value::<SettingsChange>(change)
+            .expect("change")
+            .lets_ai_approve(&current(enabled, allow))
+    };
+    assert!(lets(json!({ "allowApprovals": true }), true, false));
+    assert!(lets(json!({ "allowApprovals": true }), false, false));
+    assert!(lets(json!({ "enabled": true }), false, true));
+    assert!(!lets(json!({ "enabled": true }), false, false));
+    assert!(!lets(json!({ "enabled": true, "allowApprovals": false }), false, true));
+    assert!(!lets(json!({ "allowApprovals": false }), true, true));
+    assert!(!lets(json!({ "enabled": false }), true, true));
+    assert!(!lets(json!({ "port": 47822 }), true, true));
+}
+
+#[tokio::test]
+async fn a_device_that_may_not_approve_cannot_let_ai_approve() {
+    let post = |change: Value| async move {
+        let router = troupe_mcp_settings_router::<()>(McpRouteState {
+            token_gated: true,
+            write_flags: flags(true, false),
+            web_auth: None,
+        })
+        .layer(MockConnectInfo(LAN.parse::<SocketAddr>().expect("peer")));
+        let mut request = Request::builder()
+            .method(Method::POST)
+            .uri(SETTINGS_ROUTE)
+            .header("content-type", "application/json")
+            .body(Body::from(change.to_string()))
+            .expect("request");
+        request.extensions_mut().insert(BearerVerified);
+        request.extensions_mut().insert(crate::web::auth::approving_off::ApprovingOff);
+        let response = router.oneshot(request).await.expect("response");
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.expect("body");
+        serde_json::from_slice::<Value>(&bytes).expect("json")
+    };
+    assert_eq!(code(&post(json!({ "allowApprovals": true })).await), "APPROVE_NOT_ALLOWED");
+    // Admitted: the host is not installed in this test binary.
+    assert_eq!(code(&post(json!({ "allowApprovals": false })).await), "CAPABILITY_UNAVAILABLE");
+}

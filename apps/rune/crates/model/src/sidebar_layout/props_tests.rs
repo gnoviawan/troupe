@@ -224,3 +224,157 @@ proptest! {
         }
     }
 }
+
+proptest! {
+    /// From 77a056485 (#2957): folding or unfolding projects holds for each one named, in the
+    /// same op, even a project with no entry yet. It used to skip a project with no entry, so its
+    /// fold was lost. Every other project keeps its entry.
+    #[test]
+    fn a_fold_holds_for_every_named_project(
+        layout in layout(),
+        fold in ids(&PROJECTS),
+        collapsed in any::<bool>(),
+    ) {
+        let mut folded = layout.clone();
+        apply(&mut folded, &Op::FoldProjects { ids: fold.clone(), collapsed: Some(collapsed) });
+        for id in &fold {
+            prop_assert_eq!(folded.projects.get(id).and_then(|entry| entry.collapsed), Some(collapsed), "{}", id);
+        }
+        for id in PROJECTS.iter().filter(|id| !fold.iter().any(|f| f == *id)) {
+            prop_assert_eq!(folded.projects.get(*id), layout.projects.get(*id), "{}", id);
+        }
+    }
+
+    /// From 77a056485 (#2957): dropping the fold of projects leaves focus mode to decide, and
+    /// leaves no entry that holds nothing: a project with a place keeps it, any other loses its
+    /// entry. Every other project keeps its entry.
+    #[test]
+    fn dropping_a_fold_leaves_no_empty_entry(layout in layout(), fold in ids(&PROJECTS)) {
+        let mut dropped = layout.clone();
+        apply(&mut dropped, &Op::FoldProjects { ids: fold.clone(), collapsed: None });
+        for id in &fold {
+            let before = layout.projects.get(id);
+            let after = dropped.projects.get(id);
+            match before.and_then(|entry| entry.key.as_ref()) {
+                Some(key) => {
+                    let after = after.expect("a placed project keeps its entry");
+                    prop_assert_eq!(after.key.as_ref(), Some(key));
+                    prop_assert_eq!(&after.group_id, &before.expect("placed").group_id);
+                    prop_assert_eq!(after.collapsed, None);
+                }
+                None => prop_assert!(after.is_none(), "{} kept {:?}", id, after),
+            }
+        }
+        for id in PROJECTS.iter().filter(|id| !fold.iter().any(|f| f == *id)) {
+            prop_assert_eq!(dropped.projects.get(*id), layout.projects.get(*id), "{}", id);
+        }
+    }
+}
+
+/// A step a chat takes while it sits in a folder.
+#[derive(Clone, Debug)]
+enum InFolder {
+    /// Dropped elsewhere in the folder, between two keys or at an end.
+    Move(Option<&'static str>, Option<&'static str>),
+    /// Its place in the folder reset.
+    Reset,
+}
+
+fn in_folder() -> impl Strategy<Value = InFolder> {
+    let key = proptest::option::of(select(&["1", "5", "9", "V", "z"][..]));
+    prop_oneof![
+        (key.clone(), key).prop_map(|(lower, upper)| match (lower, upper) {
+            (Some(l), Some(u)) if l >= u => InFolder::Move(Some(u), Some(l)).normalized(),
+            (lower, upper) => InFolder::Move(lower, upper),
+        }),
+        Just(InFolder::Reset),
+    ]
+}
+
+impl InFolder {
+    /// Equal bounds become one open end: a drop between a key and itself names no gap.
+    fn normalized(self) -> Self {
+        match self {
+            InFolder::Move(Some(l), Some(u)) if l == u => InFolder::Move(Some(l), None),
+            other => other,
+        }
+    }
+}
+
+proptest! {
+    /// From 7795057ad (#2957): a chat's place in a folder (`folder_key`) is apart from its
+    /// place among the unpinned (`order_key`). Filing it into a folder, moving it or resetting
+    /// it there, then filing it out or removing the folder, puts it back where it was among
+    /// the unpinned. It used to take the folder place with it.
+    #[test]
+    fn a_trip_through_a_folder_keeps_the_chats_unpinned_place(
+        layout in layout(),
+        chat in id(&CHATS),
+        (folder, project) in (id(&FOLDERS), id(&PROJECTS)),
+        steps in proptest::collection::vec(in_folder(), 0..4),
+        remove_folder in any::<bool>(),
+    ) {
+        let mut tripped = layout.clone();
+        apply(&mut tripped, &Op::AddFolder { id: folder.clone(), project_id: project, name: "folder".into(), color: None, before: None, after: None });
+        let before = tripped.chats.get(&chat).and_then(|entry| entry.order_key.clone());
+        apply(&mut tripped, &Op::FileChat { id: chat.clone(), folder_id: Some(folder.clone()) });
+        for step in &steps {
+            let op = match step {
+                InFolder::Move(lower, upper) => Op::MoveChat {
+                    id: chat.clone(),
+                    to: ChatBlock::Recent,
+                    folder_id: Some(folder.clone()),
+                    lower: lower.map(str::to_owned),
+                    upper: upper.map(str::to_owned),
+                },
+                InFolder::Reset => Op::ResetChatPosition { id: chat.clone() },
+            };
+            apply(&mut tripped, &op);
+        }
+        if remove_folder {
+            apply(&mut tripped, &Op::RemoveFolder { id: folder.clone() });
+        } else {
+            apply(&mut tripped, &Op::FileChat { id: chat.clone(), folder_id: None });
+        }
+        let after = tripped.chats.get(&chat);
+        prop_assert_eq!(after.and_then(|entry| entry.folder_id.clone()), None);
+        prop_assert_eq!(after.and_then(|entry| entry.folder_key.clone()), None, "a chat out of its folder holds no place there");
+        prop_assert_eq!(after.and_then(|entry| entry.order_key.clone()), before, "after {:?}", steps);
+    }
+
+    /// From 7795057ad (#2957): resetting the place of a chat in a folder clears its place in the
+    /// folder and keeps its place among the unpinned; outside a folder it clears that one.
+    #[test]
+    fn a_reset_clears_the_place_the_chat_lists_by(layout in layout(), chat in id(&CHATS)) {
+        let before = layout.chats.get(&chat).cloned().unwrap_or_default();
+        let in_folder = before.folder_id.as_ref().is_some_and(|f| layout.folders.contains_key(f));
+        let mut reset = layout.clone();
+        apply(&mut reset, &Op::ResetChatPosition { id: chat.clone() });
+        let after = reset.chats.get(&chat).cloned().unwrap_or_default();
+        if in_folder {
+            prop_assert_eq!(after.folder_key, None);
+            prop_assert_eq!(after.order_key, before.order_key);
+        } else {
+            prop_assert_eq!(after.order_key, None);
+            prop_assert_eq!(after.folder_key, before.folder_key);
+        }
+        prop_assert_eq!(after.pin_key, before.pin_key);
+        prop_assert_eq!(after.folder_id, before.folder_id);
+    }
+
+    /// From 7795057ad (#2957): only ids are reserved. A group or folder named `__proto__` (a
+    /// name is display text) is added, and a rename to it holds.
+    #[test]
+    fn a_reserved_word_is_a_valid_name(layout in layout(), group in id(&GROUPS), (folder, project) in (id(&FOLDERS), id(&PROJECTS))) {
+        let mut named = layout.clone();
+        named.groups.remove(&group);
+        named.folders.remove(&folder);
+        apply(&mut named, &Op::AddGroup { id: group.clone(), name: RESERVED_ID.into(), color: None, before: None, after: None });
+        apply(&mut named, &Op::AddFolder { id: folder.clone(), project_id: project, name: RESERVED_ID.into(), color: Some(RESERVED_ID.into()), before: None, after: None });
+        prop_assert_eq!(named.groups.get(&group).map(|g| g.name.as_str()), Some(RESERVED_ID));
+        prop_assert_eq!(named.folders.get(&folder).map(|f| f.name.as_str()), Some(RESERVED_ID));
+        apply(&mut named, &Op::UpdateFolder { id: folder.clone(), name: Some("renamed".into()), color: None });
+        apply(&mut named, &Op::UpdateFolder { id: folder.clone(), name: Some(RESERVED_ID.into()), color: None });
+        prop_assert_eq!(named.folders.get(&folder).map(|f| f.name.as_str()), Some(RESERVED_ID));
+    }
+}

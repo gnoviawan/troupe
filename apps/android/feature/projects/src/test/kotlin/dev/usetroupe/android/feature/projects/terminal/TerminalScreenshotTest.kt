@@ -69,7 +69,8 @@ class TerminalScreenshotTest {
         state: TerminalSessionUiState,
         keysShown: Boolean = false,
         selection: TerminalSelection? = null,
-    ) = capture(name) {
+        dark: Boolean = true,
+    ) = capture(name, dark) {
         TerminalSessionContent(state = state, onEvent = {}, keysShown = keysShown, initialSelection = selection)
     }
 
@@ -143,6 +144,18 @@ class TerminalScreenshotTest {
         TerminalSamples.sessionReading(),
         selection = TerminalSamples.readingSelection(),
     )
+
+    @Test
+    fun sessionReadLight() = session("e_session_read_light", TerminalSamples.sessionReading(), dark = false)
+
+    @Test
+    fun exitedLight() = session("e_exited_light", TerminalSamples.exited(), dark = false)
+
+    @Test
+    fun actionsLight() = session("e_actions_light", TerminalSamples.actions(), dark = false)
+
+    @Test
+    fun closeQuestionDark() = session("e_close_dark", TerminalSamples.actions().copy(sheet = SessionSheet.ConfirmClose))
 
     @Test
     fun actionsDark() = session("e_actions_dark", TerminalSamples.actions())

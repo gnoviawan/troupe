@@ -43,6 +43,10 @@ impl ScriptedTickets {
     fn prompt_count(&self) -> usize {
         self.requests.lock().len()
     }
+
+    fn last_options(&self) -> &'static [ConsentOption] {
+        self.requests.lock().last().expect("a prompt").options
+    }
 }
 
 impl ComuTicketPort for ScriptedTickets {
@@ -393,6 +397,51 @@ async fn consent_caches_session_grant_and_persists_project_approval() {
         .await
         .unwrap();
     assert_eq!(proj_view.allowed_apps, vec!["com.apple.calculator"]);
+}
+
+/// #2978: every chat with no project has the same project id.
+#[tokio::test]
+async fn an_app_allowed_in_a_chat_with_no_project_is_asked_for_again_in_the_next() {
+    use crate::acp::session_persistence::UNASSIGNED_PROJECT_ID;
+    let dir = TempDir::new().unwrap();
+    // Saved before the fix, or by an answer that was not offered.
+    let saved = dir.path().join("projects");
+    std::fs::create_dir_all(&saved).unwrap();
+    std::fs::write(
+        saved.join("_5f_5funassigned_5f_5f.json"),
+        r#"{"version":1,"revision":1,"allowedApps":["com.apple.calculator"]}"#,
+    )
+    .unwrap();
+    let policy = Arc::new(ComuPolicyService::new(dir.path().to_path_buf(), vec![]));
+    let allow = || TicketOutcome::Answered(ConsentOption::AllowProject);
+    let tickets = ScriptedTickets::new([allow(), allow()]);
+    let backend = FakeComuBackend::new(sample_windows());
+    let host = DesktopComuHost::with_backend(
+        backend.clone(),
+        vec![],
+        tickets.clone(),
+        policy.clone(),
+        Arc::new(|_| UNASSIGNED_PROJECT_ID.to_string()),
+        OWN_PID,
+    );
+    let click = |chat: &'static str| {
+        let args = json!({ "window_id": 200, "x": 920.0, "y": 150.0 });
+        host.execute(chat, "a1", "comu_click", args)
+    };
+
+    assert!(click("chat-1").await.ok);
+    assert_eq!(tickets.prompt_count(), 1);
+    assert_eq!(tickets.last_options(), ConsentOption::ONCE_OR_DENY);
+    assert!(click("chat-1").await.ok);
+    assert_eq!(tickets.prompt_count(), 1, "allowed for the rest of this chat");
+    assert!(click("chat-2").await.ok);
+    assert_eq!(tickets.prompt_count(), 2, "another chat asks for itself");
+
+    let refused = policy
+        .project_view(&ComuCallerScope::App, UNASSIGNED_PROJECT_ID)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.reason(), "invalid_project_id");
 }
 
 #[tokio::test]

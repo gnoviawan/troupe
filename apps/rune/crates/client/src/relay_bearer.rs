@@ -34,7 +34,7 @@ impl fmt::Debug for RelayBearer {
 /// React's `connectIssuerOrigin`: `scheme://host[:port]`, with `ws(s):` read as `http(s):`, the
 /// default port dropped and the host lowercased. `None` with credentials, or unless `https:` or
 /// `http:` to a loopback address.
-fn issuer_origin(raw: &str) -> Option<String> {
+pub(crate) fn issuer_origin(raw: &str) -> Option<String> {
     let (scheme, rest) = raw.split_once("://")?;
     let scheme = match scheme.to_ascii_lowercase().as_str() {
         "https" | "wss" => "https",

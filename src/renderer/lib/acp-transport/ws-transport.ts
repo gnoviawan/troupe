@@ -1918,7 +1918,9 @@ export class WsAcpTransport implements AcpTransport {
       'create_session',
       {
         agentId,
-        ...(options?.kind === 'quick' ? { kind: 'quick' } : { cwd }),
+        // A new quick chat sends no cwd: the host mints its folder. An agent
+        // switch in a quick chat sends the chat's folder, which the host keeps.
+        ...(options?.kind === 'quick' ? { kind: 'quick', ...(cwd ? { cwd } : {}) } : { cwd }),
         mcpServers,
         ephemeral: options?.ephemeral ?? false,
         // Additive (story 8): sent only when set, so the wire shape is unchanged

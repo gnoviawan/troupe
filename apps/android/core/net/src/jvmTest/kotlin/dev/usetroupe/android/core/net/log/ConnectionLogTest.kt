@@ -70,7 +70,7 @@ class ConnectionLogTest {
         assertEquals("Relay refused (503 computer offline)", ConnectionText.reason(DisconnectReason.HttpRefused(503, null), via = "Relay"))
         assertEquals("Server refused (401)", ConnectionText.reason(DisconnectReason.HttpRefused(401, null)))
         assertEquals("Closed (1008 e2ee) · Relay", ConnectionText.reason(DisconnectReason.Closed(1008, "e2ee"), via = "Relay"))
-        assertEquals("Handshake failed: bad host signature", ConnectionText.reason(DisconnectReason.E2ee(E2eeFailure.InvalidSignature)))
+        assertEquals("Handshake failed: bad signature from the computer", ConnectionText.reason(DisconnectReason.E2ee(E2eeFailure.InvalidSignature)))
         assertEquals("Not paired and no Connect grant", ConnectionText.refusal(RefusalReason.NoCredential))
     }
 }

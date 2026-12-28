@@ -4,7 +4,7 @@ import {
   LegalPage,
   LegalSection,
 } from '../components/legal/LegalPage';
-import { LEGAL_LAST_UPDATED } from '../lib/legal';
+import { TERMS_LAST_UPDATED } from '../lib/legal';
 import { GITHUB_REPO_URL, ISSUES_URL, LICENSE_URL } from '../lib/links';
 
 export function TermsPage() {
@@ -13,7 +13,7 @@ export function TermsPage() {
       title="Terms"
       description="Terms for using the Troupe app and website: MIT license, no warranty, and testimonial submission terms."
       path="/terms/"
-      lastUpdated={LEGAL_LAST_UPDATED}
+      lastUpdated={TERMS_LAST_UPDATED}
     >
       <LegalSection title="The Troupe app">
         <p>

@@ -76,12 +76,7 @@ export function AgentChatTabInline({
   ) : null
 
   return (
-    <TabContextMenu
-      kind="agent-chat"
-      onClose={onClose}
-      reloadChatSessionId={tab.sessionId}
-      {...bulkMenu}
-    >
+    <TabContextMenu kind="agent-chat" onClose={onClose} chatSessionId={tab.sessionId} {...bulkMenu}>
       <TabChrome
         isActive={isActive}
         isDragging={isDragging}

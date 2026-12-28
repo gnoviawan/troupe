@@ -44,6 +44,8 @@ function leavesOf(node: FakePane): FakePane[] {
   return node.type === 'leaf' ? [node] : (node.children ?? []).flatMap(leavesOf)
 }
 
+const chatOpenAsked = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/chat-open-timing', () => ({ chatOpenAsked }))
 vi.mock('@/lib/active-project', () => ({ writeActiveProject: vi.fn() }))
 vi.mock('sonner', () => ({ toast: { info: mockToastInfo, error: mockToastError } }))
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn() }))
@@ -94,7 +96,11 @@ import { getTabFocusedSessionId, setTabFocusedSessionId } from '@/lib/web-tab-se
 import { useAgentChatLifetimeStore } from '@/stores/agent-chat-lifetime-store'
 import { useProjectStore } from '@/stores/project-store'
 import { useQuickChatStore } from '@/stores/quick-chat-store'
-import { openAgentChatInOwnProject, openAgentChatPlaced } from './open-agent-chat'
+import {
+  openAgentChatInOwnProject,
+  openAgentChatPlaced,
+  showAgentChatInOwnProject
+} from './open-agent-chat'
 
 describe('openAgentChatInOwnProject', () => {
   beforeEach(() => {
@@ -139,6 +145,16 @@ describe('openAgentChatInOwnProject', () => {
     expect(mockSelectProfile).not.toHaveBeenCalled()
     expect(sshRef.current.workspaceOpen).toBe(false)
     expect(mockAddAgentChatTab).toHaveBeenCalledWith('s-a')
+  })
+
+  it('times the opens the user pressed and that went through', () => {
+    acpRef.current.sessionIndex = [{ id: 's-quick', projectId: '__unassigned__', kind: 'quick' }]
+    showAgentChatInOwnProject('s-a', 'ChatRoute')
+    openAgentChatInOwnProject('s-b', 'test', { paneId: 'pane-1', zone: 'center' })
+    expect(chatOpenAsked).not.toHaveBeenCalled()
+
+    for (const chat of ['s-a', 's-quick', 's-b']) openAgentChatInOwnProject(chat, 'test')
+    expect(chatOpenAsked.mock.calls.map(([chat]) => chat)).toEqual(['s-a', 's-quick', 's-b'])
   })
 
   it('opens a chat of the active project in place', () => {

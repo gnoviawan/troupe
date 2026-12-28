@@ -1,5 +1,6 @@
 import type { PersistedModelCatalog } from '@shared/types/persistence.types'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { toast } from 'sonner'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/shallow'
 import type { PrepareChatError } from '@/lib/agents/acp-spawn-errors'
@@ -95,19 +96,139 @@ export function useKnownCatalogs(
   )
 }
 
-/** How long a tab stays open before its agent is started to read its models. */
+/** Wait for keyboard navigation to settle before starting an agent. */
 export const AUTO_LOAD_SETTLE_MS = 300
+
+/** A cached catalog older than this is re-read when its provider tab opens. */
+export const MODEL_CATALOG_STALE_MS = 5 * 60 * 1000
+
+const autoRefreshRequested = new Set<string>()
+
+/** Test seam: forget which catalogs already received one background refresh. */
+export function resetModelCatalogRefreshForTests(): void {
+  autoRefreshRequested.clear()
+  manualRefreshKeys.clear()
+}
+
+/**
+ * Force the warm prepare for `configId` to run again. The stale cached list
+ * stays in `agentOptionsCache`, so the picker keeps showing it while the
+ * replacement ephemeral session reads the provider. Cancelling only drops the
+ * warm slot; an active chat session is never closed or reused for this.
+ */
+function prepareCatalogFresh(
+  configId: string,
+  cwd: string,
+  projectId: string,
+  silent: boolean,
+  manual: boolean
+): void {
+  const key = prepareChatKey(configId, cwd, undefined)
+  const store = useAcpStore.getState()
+  if (store.preparingChatKeys?.[key]) return
+  store.cancelPreparedChat(key)
+  void logFrontendError({
+    level: 'info',
+    source: 'composer.selector.refreshModels',
+    message: `Refreshing ${configId} models in ${cwd}`
+  })
+  useAcpStore.getState().prepareChat(configId, cwd, undefined, projectId, { silent })
+  // Register the manual attempt only once the replacement prepare holds the
+  // warm key: the cancellation above publishes synchronously, and a key
+  // registered before it would settle away before the prepare even starts.
+  // Rune registers the same way in `selector_refresh_prepare`.
+  if (manual && useAcpStore.getState().preparingChatKeys?.[key]) {
+    manualRefreshKeys.add(key)
+    watchManualRefreshes()
+  }
+}
+
+/**
+ * Keys of manual refreshes still in flight. Tracked at module scope — not in
+ * the panel's hook — because the picker's close animation unmounts the hook
+ * while the warm prepare keeps running, and a non-spawn failure must still
+ * toast (`prepareChat` itself only toasts spawn failures). Rune parity: the
+ * same settle lives in the persistent app state (`settle_manual_catalog_refreshes`).
+ */
+const manualRefreshKeys = new Set<string>()
+let watchingManualRefreshes = false
+
+function watchManualRefreshes(): void {
+  if (watchingManualRefreshes) return
+  watchingManualRefreshes = true
+  useAcpStore.subscribe((s) => {
+    for (const key of [...manualRefreshKeys]) {
+      if (s.preparingChatKeys?.[key]) continue
+      manualRefreshKeys.delete(key)
+      const error = s.prepareChatErrors?.[key]
+      // A spawn failure already toasted in `prepareChat` for this non-silent manual run.
+      if (error && error.category !== 'spawn') {
+        toast.error(error.detail || error.label)
+      }
+    }
+  })
+}
+
+/**
+ * Refresh state for the provider tab on screen. A known stale list is shown
+ * immediately and re-read once in the background; `refresh` is the manual
+ * force. `waitForFocusToSettle` keeps arrow-key traversal from starting every
+ * provider it passes.
+ */
+export function useCatalogRefresh(
+  workspace: { cwd: string; projectId: string },
+  configId: string | null,
+  waitForFocusToSettle: boolean
+): { refresh: () => void; refreshing: boolean } {
+  const { cwd, projectId } = workspace
+  const ids = useMemo(() => (configId ? [configId] : []), [configId])
+  const [known] = useKnownCatalogs(cwd, ids)
+  const key = configId && cwd ? prepareChatKey(configId, cwd, undefined) : null
+  const refreshing = useAcpStore((s) => Boolean(key && s.preparingChatKeys?.[key]))
+  const error = useAcpStore((s) => (key ? (s.prepareChatErrors?.[key] ?? null) : null))
+  const cacheUpdatedAt = useAcpStore((s) =>
+    configId ? s.agentOptionsCache?.[configId]?.updatedAt : undefined
+  )
+  const saved = usePersistedCatalogs((s) => (configId ? s.byConfig[configId] : undefined))
+  const updatedAt = cacheUpdatedAt ?? saved?.updatedAt ?? null
+  const startRefresh = useCallback(
+    (isManual: boolean): void => {
+      if (!configId || !cwd || !key) return
+      prepareCatalogFresh(configId, cwd, projectId, !isManual, isManual)
+    },
+    [configId, cwd, projectId, key]
+  )
+  const refresh = useCallback(() => startRefresh(true), [startRefresh])
+
+  useEffect(() => {
+    if (configId) loadPersistedCatalog(configId)
+  }, [configId])
+
+  useEffect(() => {
+    if (!configId || !key || !known || refreshing || error) return
+    if (updatedAt != null && Date.now() - updatedAt < MODEL_CATALOG_STALE_MS) return
+    if (autoRefreshRequested.has(key)) return
+    const start = (): void => {
+      autoRefreshRequested.add(key)
+      startRefresh(false)
+    }
+    if (!waitForFocusToSettle) return start()
+    const timer = setTimeout(start, AUTO_LOAD_SETTLE_MS)
+    return () => clearTimeout(timer)
+  }, [configId, key, known, refreshing, error, updatedAt, waitForFocusToSettle, startRefresh])
+
+  return { refresh, refreshing }
+}
 
 /**
  * The model list for one other agent's tab. Uses memory, then the saved list.
- * When neither has a list and `autoLoad` is set, starts that agent silently
- * (`prepareChat`, the same warm prepare that arming a switch runs) once, after
- * the tab has stayed open for `AUTO_LOAD_SETTLE_MS`.
+ * A miss starts the agent silently once. Only focus-driven tab changes wait,
+ * so arrowing through the list does not start every agent along the way.
  */
 export function useOtherAgentCatalog(
   workspace: { cwd: string; projectId: string },
   configId: string | null,
-  autoLoad: boolean
+  waitForFocusToSettle: boolean
 ): {
   catalog: ModelCatalog | null
   loading: boolean
@@ -137,17 +258,17 @@ export function useOtherAgentCatalog(
     if (configId) loadPersistedCatalog(configId)
   }, [configId])
 
-  // Start the agent only once its tab stays open: arrowing across the tabs
-  // shows each one but must not spawn every agent passed over.
   useEffect(() => {
-    if (!autoLoad || !configId || known || !savedRead || loading || error) return
+    if (!configId || known || !savedRead || loading || error) return
     if (requested.current.has(configId)) return
-    const timer = setTimeout(() => {
+    const start = (): void => {
       requested.current.add(configId)
       prepare()
-    }, AUTO_LOAD_SETTLE_MS)
+    }
+    if (!waitForFocusToSettle) return start()
+    const timer = setTimeout(start, AUTO_LOAD_SETTLE_MS)
     return () => clearTimeout(timer)
-  }, [autoLoad, configId, known, savedRead, loading, error, prepare])
+  }, [waitForFocusToSettle, configId, known, savedRead, loading, error, prepare])
 
   useEffect(() => {
     if (!error || !configId) return

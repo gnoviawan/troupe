@@ -104,6 +104,6 @@ fn an_idle_turn_keeps_its_state_when_its_reply_arrives() {
 #[test]
 fn a_run_of_thoughts_alone_counts_each_thought_and_a_tool_run_counts_once() {
     let items = vec![Item::Thoughts(vec![0]), Item::Message(1), Item::Tool(0), Item::Thoughts(vec![2]), Item::Tool(1), Item::Message(3)];
-    let units = super::rows::units(&items, |_| false);
+    let units = super::rows::units(&items, |_| false, |_| false);
     assert_eq!(units.len(), 4, "thought, narration, one run, narration: {units:?}");
 }

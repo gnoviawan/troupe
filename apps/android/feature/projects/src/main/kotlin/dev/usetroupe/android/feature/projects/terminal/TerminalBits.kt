@@ -1,21 +1,14 @@
 package dev.usetroupe.android.feature.projects.terminal
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,26 +26,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.ToastMessage
-import dev.usetroupe.android.core.design.TroupeHairline
-import dev.usetroupe.android.core.design.TroupeIconButton
-import dev.usetroupe.android.core.design.TroupeIcons
-import dev.usetroupe.android.core.design.TroupeRadii
-import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.TroupeToast
 import dev.usetroupe.android.core.design.TroupeTypography
@@ -80,42 +65,6 @@ internal fun TerminalStatusUi.label(): StatusLabel = when (this) {
     is TerminalStatusUi.Ended -> StatusLabel("Ended", StatusTone.Destructive)
 }
 
-@Composable
-private fun toneColor(tone: StatusTone): Color {
-    val colors = TroupeTheme.colors
-    return when (tone) {
-        StatusTone.Muted -> colors.mutedForeground
-        StatusTone.Live -> colors.connection
-        StatusTone.Destructive -> colors.destructive
-    }
-}
-
-/** The dot (or muted spinner) before a status word. */
-@Composable
-internal fun StatusMark(label: StatusLabel, spinnerSize: Dp = 13.dp) {
-    val colors = TroupeTheme.colors
-    if (label.spinner) {
-        TroupeSpinner(size = spinnerSize, tint = colors.mutedForeground)
-    } else {
-        val dot = if (label.tone == StatusTone.Muted) colors.mutedForeground.copy(alpha = 0.6f) else toneColor(label.tone)
-        Box(Modifier.size(6.dp).background(dot, TroupeRadii.Full))
-    }
-}
-
-/** `.e-st` / `.word`: the mark and the word; the word is red only for a failure. */
-@Composable
-internal fun StatusWord(label: StatusLabel, modifier: Modifier = Modifier, style: TextStyle = ShellText.meta) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        StatusMark(label)
-        Text(
-            text = label.word,
-            style = style,
-            color = if (label.tone == StatusTone.Destructive) TroupeTheme.colors.destructive else TroupeTheme.colors.mutedForeground,
-            maxLines = 1,
-        )
-    }
-}
-
 /** The terminal screens' extra text roles, from the mockup's `e-*` rules. */
 internal object TerminalText {
     private val base = TroupeTypography.Default
@@ -128,59 +77,8 @@ internal object TerminalText {
     /** The last output line in a row, on the row's own second line. */
     val lastLine: TextStyle = base.command
     val intro: TextStyle = base.body.copy(fontSize = 14.sp, lineHeight = 20.sp)
-    val panelBody: TextStyle = base.body.copy(fontSize = 15.sp, lineHeight = 22.sp)
     val menuItem: TextStyle = base.row.copy(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
     val stepper: TextStyle = base.numeric.copy(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
-    val whoTitle: TextStyle = base.row.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
-}
-
-/**
- * A pushed screen's app bar (`.ab` with `.ttl`): Back, a title over a muted second line, and an
- * optional trailing action.
- */
-@Composable
-internal fun TerminalTopBar(
-    title: String,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
-    statusWord: String? = null,
-    trailing: (@Composable () -> Unit)? = null,
-    subtitle: @Composable RowScope.() -> Unit,
-) {
-    val colors = TroupeTheme.colors
-    Row(
-        modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        TroupeIconButton(icon = TroupeIcons.ArrowLeft, contentDescription = "Back", onClick = onBack, tint = colors.secondaryForeground)
-        Column(
-            Modifier
-                .weight(1f)
-                .padding(horizontal = 4.dp)
-                .semantics(mergeDescendants = true) {
-                    if (statusWord != null) stateDescription = statusWord
-                },
-        ) {
-            Text(
-                text = title,
-                style = ShellText.barTitle,
-                color = colors.foreground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                subtitle()
-            }
-        }
-        trailing?.invoke()
-    }
-}
-
-/** The muted middle dot between subtitle parts (`opacity: .5`). */
-@Composable
-internal fun SubtitleDot() {
-    Text(text = "·", style = ShellText.meta, color = TroupeTheme.colors.mutedForeground.copy(alpha = 0.5f))
 }
 
 /** `.e-lab`: a label over a sheet section. */
@@ -195,7 +93,7 @@ internal fun SheetLabel(text: String, modifier: Modifier = Modifier) {
 }
 
 /**
- * `.e-field`: a 48dp single-line field on the `secondary` fill with an edge ring. It owns its text
+ * `.e-field`: a 48dp single-line field on the `muted` fill. It owns its text
  * while shown ([value] only seeds it); Done runs [onDone]. [autoFocus] puts the caret at the end.
  */
 @Composable
@@ -210,7 +108,7 @@ internal fun TerminalTextField(
 ) {
     val colors = TroupeTheme.colors
     val style = TroupeTheme.typography.field.copy(color = colors.foreground)
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(14.dp)
     val focus = remember { FocusRequester() }
     var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     if (autoFocus) LaunchedEffect(Unit) { focus.requestFocus() }
@@ -218,8 +116,7 @@ internal fun TerminalTextField(
         modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .background(colors.secondary, shape)
-            .border(TroupeHairline.Thin, colors.popoverEdge, shape)
+            .background(colors.muted, shape)
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.CenterStart,
     ) {

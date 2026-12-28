@@ -4,7 +4,6 @@ import dev.usetroupe.android.core.data.composer.OutgoingPrompt
 import dev.usetroupe.android.core.data.composer.SentAttachment
 import dev.usetroupe.android.core.data.composer.editableAttachments
 import dev.usetroupe.android.core.data.composer.sentAttachments
-import dev.usetroupe.android.core.data.composer.wireBlocksToDisplay
 import dev.usetroupe.android.core.data.domain.CONFIG_NAMESPACE_PREFIX
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
@@ -12,10 +11,8 @@ import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.TranscriptItem
-import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.PersistedSessionStatus
 import dev.usetroupe.android.core.model.SessionId
-import dev.usetroupe.android.core.model.SteerPromptPayload
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.drafts.DraftKey
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
@@ -75,7 +72,7 @@ data class ChatStart(
     /** Where the words typed in it wait until it has started. */
     val draftKey: DraftKey.Start get() = DraftKey.Start(hostId, id, chat.projectId?.value)
 
-    /** Where its message waits while the computer is away. Not [draftKey], which the chat's own field shows. */
+    /** Where its message is until the computer has the chat. Not [draftKey], which the chat's own field shows. */
     val sentKey: DraftKey.Start get() = draftKey.copy(startId = "$id#sent")
 
     companion object {
@@ -119,18 +116,11 @@ fun OutgoingPrompt.pending(turnId: TurnId, restore: ComposerDraft, stage: Pendin
 
 /** This draft back in the composer, ahead of what was [typed] there since it was sent. */
 fun ComposerDraft.backBefore(typed: ComposerDraft): ComposerDraft =
-    if (typed.isBlank) this else appendBlock(typed).copy(attachments = attachments + typed.attachments)
+    if (typed.isBlank) this else appendBlock(typed).copy(attachments = attachments + typed.attachments, meant = meant || typed.meant)
 
 /** This draft with what [prompt] carried besides its words, so an edit or a refused retry loses nothing. */
 fun ComposerDraft.with(prompt: TranscriptItem.UserMessage): ComposerDraft =
     copy(attachments = editableAttachments(prompt.key, prompt.blocks), skillPaths = prompt.skillPaths)
-
-/** A steer that found no turn any more, back in the composer. */
-fun SteerPromptPayload.draft(): ComposerDraft {
-    val shown = wireBlocksToDisplay(content ?: listOf(ContentBlock.Text(text.orEmpty())))
-    return ComposerDraft.fromDisplay(shown.text)
-        .copy(attachments = editableAttachments(steerId.orEmpty(), shown.blocks), skillPaths = shown.skillPaths)
-}
 
 /** A queued prompt back in the composer. */
 fun QueuedPrompt.draft(): ComposerDraft =

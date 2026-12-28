@@ -1,12 +1,12 @@
 //! Scenes for the base components, as `design-system/src/previews/components.tsx` and the
 //! switch and emboss specimens of `tokens.tsx` draw them.
 
-use rune::{Color, El, col, el, icon, row, text};
+use rune::{Color, Drag, El, Phase, Tx, col, el, icon, row, text};
 use theme::icons as i;
 use ui::type_::{MONO_XS, TEXT_XS, mono, sans};
 use ui::*;
 
-use crate::kit::{caption, labelled, pad};
+use crate::kit::{caption, labelled, labelled_center, pad};
 use crate::{Ctx, State};
 
 const BRANCH: &str = "feature/very-long-branch-name-that-overflows-the-tab";
@@ -255,7 +255,7 @@ pub fn icon_actions(c: &Ctx) -> El {
     pad(
         16.0,
         vec![
-            labelled(
+            labelled_center(
                 t,
                 "group",
                 vec![icon_action_group(
@@ -268,7 +268,7 @@ pub fn icon_actions(c: &Ctx) -> El {
                     ],
                 )],
             ),
-            labelled(
+            labelled_center(
                 t,
                 "dense, sm",
                 vec![icon_action_group(
@@ -304,7 +304,6 @@ pub fn badges(c: &Ctx) -> El {
                     .flatten()
                     .collect(),
             ),
-            labelled(t, "Kbd", ["Ctrl+K", "Esc", "\u{2318} \u{21e7} P"].map(|k| kbd(t, k)).into()),
         ],
     )
 }
@@ -359,7 +358,8 @@ pub fn text_motion(c: &Ctx) -> El {
                         .px(9.0)
                         .radius(6.0)
                         .border(1.0, t.colors.border)
-                        .child(marquee_text(t, BRANCH, font, 316.4, 174.0, c.still)),
+                        .on_hover_change(|s: &mut State, on: bool, _: &mut Tx| s.marquee_paused = on)
+                        .child(marquee_text_paused(t, BRANCH, font, 316.4, 174.0, c.still, c.s.marquee_paused)),
                 ],
             ),
             labelled(
@@ -387,6 +387,7 @@ pub fn write_gates(c: &Ctx) -> El {
         vec![
             labelled(t, "gated", vec![write_gate(t, true, edit(true))]),
             labelled(t, "ungated", vec![write_gate(t, false, edit(false))]),
+            labelled(t, "in a menu row", vec![write_gate_with(t, true, false, edit(true))]),
             labelled(
                 t,
                 "reason",
@@ -562,6 +563,45 @@ pub fn scroll_area(c: &Ctx) -> El {
     )
 }
 
+/// `scroll_area_xy`: a log too wide and too long for its box scrolls both ways, with both bars.
+pub fn scroll_area_both(c: &Ctx) -> El {
+    let t = c.t;
+    let lines = col().padding(8.0).children((1..=16).map(|n| {
+        text(format!("{n:02}  2026-12-21T09:{n:02}:14Z  agent.run  tool=bash  cmd=\"cargo gc test -p ui -j 1 --lib base\"  exit=0"))
+            .font(MONO_XS)
+            .color(t.colors.muted_foreground)
+            .single_line()
+    }));
+    pad(
+        12.0,
+        vec![
+            col()
+                .w_full()
+                .h(140.0)
+                .radius(8.0)
+                .border(1.0, t.colors.border)
+                .clip_rounded(8.0)
+                .child(ui::scroll_area_xy(t, "log", lines)),
+        ],
+    )
+}
+
+/// The resizable scene's panes: the 560-wide card less its 12 px padding, and 192 tall.
+const PANES_W: f32 = 536.0;
+const PANES_H: f32 = 192.0;
+
+fn clamp_split(f: f32) -> f32 {
+    f.clamp(0.15, 0.85)
+}
+
+/// A drag moves the split by the pointer's travel over the panes' length, from where it began.
+fn drag_split(split: &mut f32, d: &mut Drag, travel: f32, length: f32) {
+    if d.phase == Phase::Down {
+        d.data = *split;
+    }
+    *split = clamp_split(d.data + travel / length);
+}
+
 pub fn resizable(c: &Ctx) -> El {
     let t = c.t;
     let k = &t.colors;
@@ -579,17 +619,29 @@ pub fn resizable(c: &Ctx) -> El {
     let right = col()
         .grow(1.0)
         .h_full()
-        .child(col().w_full().grow(0.6).child(cell("Editor", None, k.muted_foreground, false)))
-        .child(resizable_handle(t, ResizableDirection::Vertical, false))
-        .child(col().w_full().grow(0.4).child(cell("terminal", Some(k.terminal_bg), k.terminal_fg, true)));
+        .child(col().w_full().grow(c.s.split.1).child(cell("Editor", None, k.muted_foreground, false)))
+        .child(resizable_handle_with(
+            t,
+            ResizableDirection::Vertical,
+            false,
+            |s: &mut State, d: &mut Drag, _: &mut Tx| drag_split(&mut s.split.1, d, d.dy, PANES_H),
+            |s: &mut State, step: f32| s.split.1 = clamp_split(s.split.1 + step / PANES_H),
+        ))
+        .child(col().w_full().grow(1.0 - c.s.split.1).child(cell("terminal", Some(k.terminal_bg), k.terminal_fg, true)));
     let panes = row()
         .w_full()
         .h(192.0)
         .radius(8.0)
         .border(1.0, k.border)
         .clip_rounded(8.0)
-        .child(col().w_frac(0.35).h_full().child(cell("Explorer", Some(k.card), k.muted_foreground, false)))
-        .child(resizable_handle(t, ResizableDirection::Horizontal, true))
+        .child(col().w_frac(c.s.split.0).h_full().child(cell("Explorer", Some(k.card), k.muted_foreground, false)))
+        .child(resizable_handle_with(
+            t,
+            ResizableDirection::Horizontal,
+            true,
+            |s: &mut State, d: &mut Drag, _: &mut Tx| drag_split(&mut s.split.0, d, d.dx, PANES_W),
+            |s: &mut State, step: f32| s.split.0 = clamp_split(s.split.0 + step / PANES_W),
+        ))
         .child(right);
     pad(
         12.0,

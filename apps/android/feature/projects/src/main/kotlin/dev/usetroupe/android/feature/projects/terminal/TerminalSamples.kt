@@ -237,7 +237,7 @@ object TerminalSamples {
             exited = ExitedUi(
                 code = 1,
                 signal = null,
-                whenLabel = "9:38, 3m ago",
+                whenLabel = "3m",
                 lastError = "relation \"uploads\" already exists",
             ),
         )
@@ -247,8 +247,8 @@ object TerminalSamples {
     fun snapshots(): SnapshotsUiState = SnapshotsUiState(
         projectName = PROJECT,
         snapshots = listOf(
-            SnapshotUi("s-migration", "Before the migration", "Today 9:12", listOf("dev server", "tests", "migrate")),
-            SnapshotUi("s-smoke", "Release smoke test", "Yesterday 18:40", listOf("dev server", "tests")),
+            SnapshotUi("s-migration", "Before the migration", "2h", listOf("dev server", "tests", "migrate")),
+            SnapshotUi("s-smoke", "Release smoke test", "18:40", listOf("dev server", "tests")),
             SnapshotUi("s-clean", "Clean dev setup", "12 Dec", listOf("dev server")),
         ),
         expandedId = "s-migration",

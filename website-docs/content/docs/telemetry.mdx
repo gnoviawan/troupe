@@ -1,0 +1,201 @@
+---
+title: What Troupe sends
+description: The telemetry that the Troupe desktop app and troupe-server send, the full event list, what is never sent, and how to turn it off.
+---
+
+<Callout type="info">Telemetry is new. Builds made before it arrived send nothing. The changelog names the first version that sends these events.</Callout>
+
+Troupe sends a small amount of telemetry so that we can count installs, see which features people use, and fix crashes. This page lists every event. If an event is not in the tables below, Troupe does not send it.
+
+The desktop app and `troupe-server` send telemetry. The browser and phone clients do not send anything to us themselves. They report errors, and how long a chat takes to open, to the server that they connect to. That server applies its own settings and decides what to send.
+
+## The three tiers
+
+| Tier | Default | What it is for |
+| --- | --- | --- |
+| Anonymous ping | On, from the first start | Count installs, versions and platforms. |
+| Usage stats | On, after a one-time notice | See which features and agents people use, how much they use them, and how many people come back. |
+| Error reports | Off until you turn it on | Find and fix crashes, app errors and agent failures. |
+
+Each tier has its own switch. Turning off one tier does not change the others.
+
+### Anonymous ping
+
+From the first start, once a day, Troupe sends one `daily_ping` event. The ping does not wait for the notice. Each ping uses a new random ID, so two pings from the same computer cannot be linked.
+
+### Usage stats
+
+Usage stats are on by default. Troupe sends none until it has shown you a notice once: a step during setup, or a card on the first start after an update. You can turn usage stats off in that notice or at any time later.
+
+Setup also asks where you heard about Troupe. The question is optional. Your answer is sent once, as a usage event. After that, Troupe remembers that you answered, but not the answer.
+
+Usage stats are not anonymous. Every usage event carries an install ID. The install ID is a random value that Troupe makes on your computer. It is not your device name or the ID that Connect and paired devices see. **Reset ID** makes a new one.
+
+If a computer is linked to Troupe Connect, its install ID can be tied to your Connect account. Troupe sends at most one `install_owner_observed` event for each link. Computers that you linked before Troupe had this event are included. The event pairs the install ID with an owner hash, a code that Connect makes from your GitHub user ID with a secret key. The computer never gets the key, and the hash contains no user name, user ID or email address.
+
+This link is pseudonymous, not anonymous. The Troupe project runs Connect and holds the key, so it can work out which account a hash belongs to. We use the hash to count people instead of computers.
+
+The event follows the usage stats switch. If you have not seen the notice, or usage stats are off, Troupe sends no event. It sends the event later only if usage stats are on and the computer is still linked.
+
+#### Starts
+
+Each time Troupe starts, it sends one `app_started` event with the time that the start took. The event also says whether error reports are on, so that we can tell how many installs run without a crash.
+
+#### Chat open times
+
+After each day ends (UTC), Troupe sends one `chat_opens_daily` event for each app you opened a chat in that day: Troupe or Troupe Rune, on the desktop or in a browser. If the app was updated during the day, each version has an event of its own. The event contains the version, if Troupe knows it, and eight counts. Each count is the number of chats that took a certain time to show, for example 200 to 400 ms. It contains nothing about a single chat, such as when you opened it. A count stops at 1,000.
+
+An open counts when you press to open a chat: on its row in a chat list or in the rail, on a quick chat, on a "Needs you" mark, on a link to the chat, or on a notification. Opening it in a split counts too. Opening the chat's address in a browser counts as a link.
+
+Troupe does not count an open when you switch tabs, when it restores your tabs, when a new chat starts, or when you reload the page or use Back and Forward in a browser. It also leaves out an open that takes more than 60 seconds.
+
+If Troupe was not running when the day ended, it sends the event the next time it starts. It drops a day that is more than 28 days old. Until it sends the counts, Troupe keeps them in `telemetry/chat_opens.json` in its state folder. Turning off usage stats or using **Reset ID** deletes them.
+
+#### Turns and tokens
+
+After each day ends (UTC), Troupe sends one `agent_usage_daily` event for each agent and model used that day. If Troupe was not running at that time, it sends the event the next time it starts. It drops a day that is more than 28 days old.
+
+The event contains the number of turns. A turn counts when the agent finishes it. This includes turns in Troupe sub-agents and automations, not only your own prompts. A turn that ends in an error, at a plan limit or at a time limit does not count, and neither do its tokens. A turn that you stop can still count.
+
+If the agent reports its token counts, the event also contains the input, output and cache tokens. It contains thinking tokens only if the agent reports them separately.
+
+Some agents, such as Claude Code and Codex, also report which models ran in a turn. Troupe then adds the tokens to each of those models. The turn itself counts once, under the model that did the main work. A model that only helped, for example in a sub-agent inside Claude Code, can have 0 turns. If the agent does not report the models, the turn and its tokens count under the model selected in the chat. The tokens of sub-agents inside such an agent can then be missing.
+
+The token counts are a minimum. Tokens of sub-agents that Claude Code runs in the background, and of sub-agents inside Codex, are not in the counts, because the agent does not report them to Troupe.
+
+The agent and model names come from fixed lists of published names. Troupe sends any other model as `custom`, so the name of a private model or gateway never leaves your computer.
+
+Until it sends them, Troupe keeps the totals in `telemetry/agent_usage.json` in its state folder. Turning off usage stats or using **Reset ID** deletes them.
+
+### Error reports
+
+Error reports are off until you turn them on. When they are on, Troupe reports crashes, app errors (including errors in the app window and in the browser), agent failures, and failed saves or updates. Error reports carry the install ID too.
+
+If Troupe Rune closes because of a crash, it shows the crash the next time it starts. It reports the crash after you close that message, or at a later start if you quit Troupe first. Troupe never reports a crash from before you turned on error reports, or one that is more than 7 days old.
+
+A report contains an error message and a stack trace. Before a report leaves your computer, Troupe replaces your home folder, project paths, email addresses and tokens with placeholders, but a message can still contain text that Troupe does not recognise, such as a name, a key in an unknown format, or part of a file.
+
+When Troupe crashes on Linux or macOS, the report also contains Troupe's build ID and memory addresses, so that we can find the line of code that failed. The build ID is the same for everyone who runs that build. The addresses change each time Troupe starts.
+
+## Which version an event is about
+
+Error reports, `app_started` and `chat_opens_daily` contain `version`, `os` and `surface`, with the same values as the ping. They describe the program that failed or was measured, so that we can see which release has a problem.
+
+- **The desktop app or `troupe-server`:** its own version. A crash report keeps the version that crashed, also when a newer version sends it.
+- **Troupe Rune on a desktop:** the version and operating system of the Rune app, not of the server that it connects to.
+- **A page in a browser or on a phone:** the version and the type of the server, if that server sent the page since it last started. For any other page, such as one from the Troupe Connect web app, or one that Back or a restored tab took from the browser's own copy, Troupe leaves them out. In rare cases the browser shows an older saved page because the server did not answer in time, and the event then names the server's newer version. Troupe never sends the operating system of the browser.
+
+## Event list
+
+{/* telemetry-events:start */}
+
+| Event | Tier | Sent when | Properties |
+| --- | --- | --- | --- |
+| `$exception` | Error reports | When Troupe crashes or hits an error, including in the app window | `$debug_images` (build ID, memory address and size of the crashed program), `$exception_list` (error message and stack trace), `client` (`react-web`, `react-desktop`, `rune-web` or `rune-desktop`), `os` (`macos`, `windows`, `linux` or `other`), `surface` (`desktop` or `server`), `version` |
+| `acquisition_answered` | Usage stats | Once, if you answer "How did you hear about Troupe?" in onboarding | `source` (`github`, `x`, `youtube`, `friend`, `search`, `newsletter` or `other`) |
+| `active_day` | Usage stats | Once per day (UTC), when you send your first prompt that day | None |
+| `agent_failed` | Error reports | When an agent fails to start or stops unexpectedly | `agent` (one of 49 fixed values), `class` (`unavailable`, `start_failed`, `timeout`, `protocol`, `error` or `crashed`), `fingerprint`, `os` (`macos`, `windows`, `linux` or `other`), `stage` (`spawn`, `initialize`, `session_new` or `running`), `surface` (`desktop` or `server`), `version` |
+| `agent_usage_daily` | Usage stats | Once per day (UTC) for each agent and model used in a finished turn, after that day ends | `agent` (one of 49 fixed values), `cache_tokens`, `input_tokens`, `model` (one of 103 fixed values), `output_tokens`, `thought_tokens`, `tokens_reported`, `turns` |
+| `app_started` | Usage stats | Each time Troupe starts | `error_reports`, `os` (`macos`, `windows`, `linux` or `other`), `startup_ms`, `surface` (`desktop` or `server`), `version` |
+| `automation_run` | Usage stats | Each time an automation runs | None |
+| `chat_opens_daily` | Usage stats | Once per day (UTC) for each app and app version you opened a chat in, after that day ends | `client` (`react-web`, `react-desktop`, `rune-web` or `rune-desktop`), `opens_0_100ms`, `opens_100_200ms`, `opens_200_400ms`, `opens_400_700ms`, `opens_700_1000ms`, `opens_1000_2000ms`, `opens_2000_5000ms`, `opens_5000ms_up`, `os` (`macos`, `windows`, `linux` or `other`), `surface` (`desktop` or `server`), `version` |
+| `chat_started` | Usage stats | Each time you start a chat | `agent` (one of 49 fixed values) |
+| `connect_host_linked` | Troupe Connect account | Each time you link a computer to your Troupe Connect account | None |
+| `connect_linked` | Usage stats | Each time you link this computer to Troupe Connect | None |
+| `connect_relay_session_started` | Troupe Connect account | When you open a computer through the Troupe Connect relay, at most once every 30 minutes per computer | None |
+| `connect_signed_up` | Troupe Connect account | Once, when you first sign in to Troupe Connect | None |
+| `crew_member_hired` | Usage stats | Each time you hire a Crew member | None |
+| `daily_ping` | Anonymous ping | Once per day (UTC) | `arch` (`x86_64`, `aarch64` or `other`), `channel` (`stable` or `nightly`), `os` (`macos`, `windows`, `linux` or `other`), `surface` (`desktop` or `server`), `version` |
+| `device_paired` | Usage stats | Each time you pair a device | None |
+| `download_clicked` | Website visits | Each time you click a link to an app download on usetroupe.dev. Links to the releases page do not count | `channel` (`stable` or `nightly`), `os` (`macos`, `windows`, `linux` or `other`), `page` (`home`, `features`, `pricing`, `faq`, `compare`, `privacy`, `terms`, `testimonials` or `other`), `utm_campaign`, `utm_source` |
+| `first_chat` | Usage stats | Once, when you start your first chat | None |
+| `first_turn` | Usage stats | Once, when you send your first prompt | None |
+| `heartbeat` | Usage stats | Once a week | `agents_used`, `chats_7d`, `idle_rss_mb`, `subagents_7d`, `terminals_7d` |
+| `install_first_seen` | Usage stats | Once, the first time usage stats are on | `first_version` |
+| `install_owner_observed` | Usage stats | Once for each link of this computer to Troupe Connect | `owner_hash` |
+| `landing_viewed` | Website visits | Each page you open on usetroupe.dev, except the docs | `page` (`home`, `features`, `pricing`, `faq`, `compare`, `privacy`, `terms`, `testimonials` or `other`), `utm_campaign`, `utm_source` |
+| `mcp_installed` | Usage stats | Each time you install an MCP server from the catalog or from a chat | `source` (`registry` or `custom`) |
+| `onboarding_step` | Usage stats | Each time you leave an onboarding step forward | `outcome` (`completed` or `skipped`), `step` (`welcome`, `agents`, `privacy` or `project`) |
+| `telemetry_opted_out` | Usage stats | Each time you turn usage stats off after the notice | None |
+| `update_failed` | Error reports | When troupe-server fails to check for, download or install an update | `os` (`macos`, `windows`, `linux` or `other`), `stage` (`check`, `download` or `install`), `surface` (`desktop` or `server`), `version` |
+| `writer_unhealthy` | Error reports | When Troupe can no longer save a chat to disk | `os` (`macos`, `windows`, `linux` or `other`), `reason` (`disk_full`, `io` or `other`), `surface` (`desktop` or `server`), `version` |
+
+{/* telemetry-events:end */}
+
+Every event also carries an event ID and a timestamp. Usage events and error reports carry your install ID, and each ping carries a new random ID. Troupe Connect account events carry your owner hash instead. The telemetry service adds the country that the request comes from.
+
+Troupe adds an event to this table before a build sends it. The telemetry service accepts only the events and properties in this list and rejects all others.
+
+### Troupe Connect account events
+
+The Troupe Connect service sends the events in the **Troupe Connect account** tier, not the app. It sends them only for people who sign in to Connect. The switches and environment variables on this page do not turn them off, because they apply to the app and to `troupe-server`.
+
+Each of these events carries your owner hash and has no other properties. It contains no GitHub user name, user ID, email address, computer name or IP address. The country on these events can be the location of the Connect service instead of yours.
+
+## What the ping and usage stats never contain
+
+The anonymous ping and usage stats never contain:
+
+- your code or file contents
+- your prompts, agent replies, or terminal output
+- file paths, folder names, or repository names
+- host names or IP addresses
+- email addresses, user names, or account names
+- access tokens, passwords, or API keys
+
+## Where it goes
+
+Troupe sends events to `t.usetroupe.dev`, a small service that the Troupe project runs on Cloudflare. That service removes your IP address, adds your country, and passes the events to PostHog in the EU (PostHog Cloud EU). PostHog keeps the country only. It does not keep your IP address or your city.
+
+Cloudflare sees your IP address to deliver the request, as it does for any website. The service does not pass it on.
+
+PostHog keeps events for 12 months, then deletes them.
+
+## Delete your data
+
+**Reset ID** in **Settings** > **Privacy** stops new events linking to your old install ID, and deletes unsent events that carry it. A computer that is already tied to your Troupe Connect account is not tied to it again under the new ID until you link it again. If you then link the computer to Troupe Connect again, the old and the new install ID share an owner hash and can be tied together. To have events under an old install ID or your owner hash deleted, [open an issue](https://github.com/gnoviawan/troupe/issues) and ask to be contacted privately. A maintainer then deletes them in PostHog.
+
+## Turn it off
+
+### In the app
+
+1. Open app settings with `Ctrl+,` (`Cmd+,` on macOS).
+2. Select **Privacy**.
+3. Turn off the switches that you do not want: the anonymous ping, **Share usage stats**, or **Send error reports**.
+
+Each time you turn off usage stats after the notice, Troupe sends one `telemetry_opted_out` event and then stops sending usage stats. This lets us count how many people turn it off. Declining in the notice sends nothing.
+
+### With an environment variable
+
+Set either variable before Troupe or `troupe-server` starts. Each one turns off all three tiers.
+
+```bash
+export DO_NOT_TRACK=1
+export TROUPE_TELEMETRY=off
+```
+
+When one is set, the **Privacy** page names the variable that turned telemetry off, and its switches cannot be changed.
+
+On the desktop app, Troupe reads your shell profile before it sends anything, so a variable that you set there also works when you open Troupe from the Dock or Finder on macOS.
+
+### On a CI machine
+
+Troupe sends nothing when it runs in CI. It turns off all three tiers when any of these variables is set: `CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `CIRCLECI`, `BUILDKITE`, `JENKINS_URL`, `TEAMCITY_VERSION`.
+
+### On troupe-server
+
+The setup page and `troupe-server onboard` ask whether to share usage stats (default yes) and whether to send error reports (default no). They save your answers in `telemetry/state.json` in the server's state folder. A server that starts without the setup prints the notice in its log.
+
+To turn off all telemetry in the file, add this to `server-config.json`:
+
+```json
+{
+  "telemetry": { "enabled": false }
+}
+```
+
+## The website
+
+The two `Website visits` events in the list come from the usetroupe.dev pages, not from the app. They count page views and download clicks by page, operating system, release channel and the `utm_source` and `utm_campaign` of the link you followed, and the service adds your country. The site stores no cookie and nothing in browser storage for them, and each page load gets a new random ID that is kept only in memory. Nothing is sent when your browser has Global Privacy Control or Do Not Track turned on. The app never sends these events.
+
+For everything else the usetroupe.dev website collects, see the [privacy page](https://usetroupe.dev/privacy/).

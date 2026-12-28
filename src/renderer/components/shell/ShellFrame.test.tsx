@@ -359,6 +359,21 @@ describe('ShellFrame', () => {
       useShellLayoutStore.setState({ railExpanded: true })
     })
 
+    it('shows the right panel of a quick chat only on Notes', () => {
+      useQuickChatStore.setState({ view: { mode: 'chat', sessionId: 'quick-1' } })
+      useShellLayoutStore.setState({
+        sidePanelVisible: true,
+        lastColumnTabByProject: { p1: 'explorer' }
+      })
+      const { unmount } = renderFrame(withProject, '/c/quick-1')
+      expect(screen.queryByTestId('side-panel')).not.toBeInTheDocument()
+      unmount()
+      useShellLayoutStore.setState({ lastColumnTabByProject: { p1: 'notes' } })
+      renderFrame(withProject, '/c/quick-1')
+      expect(screen.getByTestId('side-panel')).toBeInTheDocument()
+      useQuickChatStore.setState({ view: { mode: 'closed' } })
+    })
+
     it('keeps the controls in the corner in panes mode, with no fallback bar', () => {
       renderFrame(withProject)
       expect(screen.queryByTestId('top-row-fallback-bar')).not.toBeInTheDocument()

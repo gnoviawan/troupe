@@ -77,6 +77,16 @@ const DIFF: &[Spec] = &[
     ("glow-green", "shadow-glow-green", false),
 ];
 
+/// The shell Rail (Sidebar V2). Each is a whole colour on the web (`var(--rail-*)`).
+const RAIL: &[Spec] = &[
+    ("rail-ground", "bg-rail-ground", true),
+    ("rail-fill", "bg-rail-fill", true),
+    ("rail-edge", "bg-rail-edge", true),
+    ("rail-segment-hover", "bg-rail-segment-hover", true),
+    ("rail-segment-active", "bg-rail-segment-active", true),
+    ("rail-keycap-fill", "Rail keycap fill", true),
+];
+
 const SIDEBAR: &[Spec] = &[
     ("sidebar-background", "bg-sidebar", false),
     ("sidebar-foreground", "text-sidebar-foreground", false),
@@ -182,6 +192,9 @@ pub fn line(c: &Ctx) -> El {
 }
 pub fn diff(c: &Ctx) -> El {
     tokens(c, DIFF)
+}
+pub fn rail(c: &Ctx) -> El {
+    tokens(c, RAIL)
 }
 pub fn sidebar(c: &Ctx) -> El {
     tokens(c, SIDEBAR)

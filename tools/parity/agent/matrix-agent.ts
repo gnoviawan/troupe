@@ -13,10 +13,16 @@
  * - `matrix subagent` announces two running subagents (`subagent_update`, the
  *   subagent panel); the first offers a stop. A `session/cancel` for a child
  *   ends it as cancelled, and the turn ends once no child runs.
+ * - `matrix subagent-detail` announces three subagents for the subagent detail: one running
+ *   (it offers a stop), one done and one failed with its error.
  * - `matrix tools` runs one call of each card shape (a file read, an edit
  *   with its diff, a command with output, a terminal, a failed call), then
  *   replies `TOOLS_REPLY`.
  * - `matrix error` fails the turn with `TURN_ERROR` (the error notice).
+ * - `matrix retry` reports an OpenCode retry (`session_info_update` with
+ *   `_meta["opencode/retry"]`, the provider error and no retry time, so the
+ *   line has no countdown), keeps the turn open for `HOLD_MS`, then clears it
+ *   and replies (#2951).
  * - `matrix form` asks a form elicitation (`elicitation/create`: a required
  *   whole number and an optional pick), then replies with the answer.
  * - `matrix suggest` replies, and after the turn's result predicts the next
@@ -69,16 +75,19 @@ export const MATRIX_PROMPTS = {
   hold: 'matrix hold',
   question: 'matrix question',
   subagent: 'matrix subagent',
+  subagentDetail: 'matrix subagent-detail',
   tools: 'matrix tools',
   error: 'matrix error',
   form: 'matrix form',
   media: 'matrix media',
   image: 'matrix image',
-  suggest: 'matrix suggest'
+  suggest: 'matrix suggest',
+  retry: 'matrix retry'
 } as const
 export const SUGGEST_REPLY = 'The router tests are written.'
 export const SUGGESTION = 'Run the router tests and fix what breaks'
-
+export const RETRY_ERROR = 'Rate limit exceeded'
+export const RETRY_LINE = `Retrying, attempt 1 \u00b7 ${RETRY_ERROR}`
 export const FORM_MESSAGE = 'How many test runs should I do?'
 export const TOOLS_REPLY = 'The tool calls are done.'
 export const TURN_ERROR = 'Stream closed: NGHTTP2_INTERNAL_ERROR'
@@ -107,6 +116,16 @@ export const SUBAGENTS = [
   { id: 'child-explore', title: 'Explore the router', stoppable: true },
   { id: 'child-tests', title: 'Write the router tests', stoppable: false }
 ]
+/** The subagent detail's three states: running (stoppable), done, and failed with its error. */
+export const DETAIL_SUBAGENTS = {
+  running: { id: 'child-detail-run', title: 'Port composer fold to Rune' },
+  done: { id: 'child-detail-done', title: 'Find dead picker code' },
+  failed: {
+    id: 'child-detail-failed',
+    title: 'Draft handoff doc',
+    error: 'the agent process exited before finishing'
+  }
+}
 const SUBAGENT_RUN_MS = 60_000
 const HOLD_MS = 25_000
 
@@ -208,6 +227,23 @@ function withSteering(line: string, initializeIds: Set<Id>): string {
   })
 }
 
+/** An OpenCode retry line while the turn waits, then the reply. */
+async function retry(sessionId: string): Promise<void> {
+  update(sessionId, {
+    sessionUpdate: 'session_info_update',
+    _meta: {
+      'opencode/retry': {
+        attempt: 1,
+        error: { type: 'provider.rate-limit', message: RETRY_ERROR, status: 429 }
+      }
+    }
+  })
+  const until = Date.now() + HOLD_MS
+  while (!cancelled && Date.now() < until) await sleep(100)
+  update(sessionId, { sessionUpdate: 'session_info_update', _meta: { 'opencode/retry': null } })
+  say(sessionId, 'Retried and answered.')
+}
+
 async function question(sessionId: string): Promise<void> {
   const reply = await request('_session/question', {
     sessionId,
@@ -242,6 +278,35 @@ async function subagent(sessionId: string): Promise<void> {
   for (const child of SUBAGENTS) {
     if (!running.delete(child.id)) continue
     subagentUpdate(sessionId, child.id, {
+      capabilities: { cancel: null },
+      state: { state: 'idle', stopReason: 'end_turn' }
+    })
+  }
+}
+
+async function subagentDetail(sessionId: string): Promise<void> {
+  const { running: run, done, failed } = DETAIL_SUBAGENTS
+  for (const child of [run, done, failed]) {
+    subagentUpdate(sessionId, child.id, {
+      title: child.title,
+      capabilities: child === run ? { cancel: {} } : {},
+      state: { state: 'running' }
+    })
+  }
+  running.add(run.id)
+  subagentUpdate(sessionId, done.id, {
+    capabilities: { cancel: null },
+    state: { state: 'idle', stopReason: 'end_turn', usage: { totalTokens: 21700 } }
+  })
+  subagentUpdate(sessionId, failed.id, {
+    capabilities: { cancel: null },
+    state: { state: 'idle', stopReason: 'error', error: { message: failed.error } }
+  })
+  say(sessionId, 'One subagent is still working on the composer.')
+  const until = Date.now() + SUBAGENT_RUN_MS
+  while (!cancelled && running.has(run.id) && Date.now() < until) await sleep(100)
+  if (running.delete(run.id)) {
+    subagentUpdate(sessionId, run.id, {
       capabilities: { cancel: null },
       state: { state: 'idle', stopReason: 'end_turn' }
     })
@@ -547,12 +612,14 @@ const HANDLERS: Record<string, (sessionId: string) => Promise<void>> = {
   [MATRIX_PROMPTS.hold]: hold,
   [MATRIX_PROMPTS.question]: question,
   [MATRIX_PROMPTS.subagent]: subagent,
+  [MATRIX_PROMPTS.subagentDetail]: subagentDetail,
   [MATRIX_PROMPTS.tools]: tools,
   [MATRIX_PROMPTS.error]: failTurn,
   [MATRIX_PROMPTS.form]: form,
   [MATRIX_PROMPTS.media]: media,
   [MATRIX_PROMPTS.image]: image,
-  [MATRIX_PROMPTS.suggest]: suggestReply
+  [MATRIX_PROMPTS.suggest]: suggestReply,
+  [MATRIX_PROMPTS.retry]: retry
 }
 
 async function answer(

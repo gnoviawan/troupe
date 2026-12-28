@@ -1,10 +1,15 @@
 //! `Textarea` (`components/ui/textarea.tsx`): the `Input` surface over several lines, 80 px
-//! tall at least, with a 6 px radius.
+//! tall at least and growing with its text, with the Input's 8 px radius. A caller that wants a
+//! ceiling caps it (`.max_h(..)`) on the returned element.
 
 use rune::{El, TextEdit};
 use theme::Tokens;
 
 use super::input::field;
+use crate::pointer;
+
+/// `min-h-[80px]`.
+pub const MIN_HEIGHT: f32 = 80.0;
 
 pub struct Textarea<'a> {
     edit: &'a TextEdit,
@@ -30,7 +35,8 @@ impl<'a> Textarea<'a> {
         self.placeholder = p.into();
         self
     }
-    /// The visible line count (`rows`); the box never drops below 80 px.
+    /// The fewest visible lines (`rows`); the box never drops below 80 px and grows past
+    /// `rows` with its text.
     pub fn rows(mut self, rows: u32) -> Self {
         self.rows = rows;
         self
@@ -39,6 +45,8 @@ impl<'a> Textarea<'a> {
         self.disabled = d;
         self
     }
+    /// 16 px text for a touch screen; a coarse window pointer ([`pointer::coarse`]) turns it on
+    /// as well.
     pub fn coarse(mut self, c: bool) -> Self {
         self.coarse = c;
         self
@@ -49,10 +57,11 @@ impl<'a> Textarea<'a> {
     }
 
     pub fn build(self, t: &Tokens) -> El {
-        let line = if self.coarse { 24.0 } else { 20.0 };
-        let h = (self.rows as f32 * line + 18.0).max(80.0);
-        field(t, self.edit, &self.placeholder, self.disabled, self.coarse, self.label, false)
-            .h(h)
-            .radius(6.0)
+        let coarse = self.coarse || pointer::coarse();
+        let line = if coarse { 24.0 } else { 20.0 };
+        let floor = (self.rows as f32 * line + 18.0).max(MIN_HEIGHT);
+        field(t, self.edit, &self.placeholder, self.disabled, coarse, self.label, false)
+            .min_h(floor)
+            .radius(8.0)
     }
 }

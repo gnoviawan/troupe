@@ -22,7 +22,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.composer.ChatComposer
 import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
@@ -31,7 +30,6 @@ import dev.usetroupe.android.feature.chat.composer.rememberComposerOpening
 import dev.usetroupe.android.feature.chat.transcript.ChatOfflineState
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
 import dev.usetroupe.android.feature.chat.transcript.OFFLINE_PLACEHOLDER
-import dev.usetroupe.android.feature.chat.transcript.TranscriptOverlayBox
 import dev.usetroupe.android.feature.chat.transcript.cards.CardHooks
 import dev.usetroupe.android.feature.chat.transcript.cards.LocalCardHooks
 import dev.usetroupe.android.feature.chat.transcript.markdown.AgentProse
@@ -40,6 +38,7 @@ import dev.usetroupe.android.feature.chat.work.ChatWorkScreen
 import dev.usetroupe.android.feature.chat.work.FileDiffEvent
 import dev.usetroupe.android.feature.chat.work.FileDiffScreen
 import dev.usetroupe.android.feature.chat.work.NarrationContent
+import dev.usetroupe.android.feature.chat.work.StopSubagentSheet
 import dev.usetroupe.android.feature.chat.work.SubagentBar
 import dev.usetroupe.android.feature.chat.work.TranscriptWorkRow
 import dev.usetroupe.android.feature.chat.work.WorkEvent
@@ -63,21 +62,18 @@ internal fun ChatScreenPane(app: NavScope) {
     val status by app.vms.chat.status.collectAsStateWithLifecycle()
     val branch by app.vms.chat.branch.collectAsStateWithLifecycle()
     val cover by app.vms.hosts.cover.collectAsStateWithLifecycle()
-    // The transcript's actions sheet draws over the top bar too.
-    TranscriptOverlayBox {
-        Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background).statusBarsPadding()) {
-            ChatTopBar(state = shell, onBack = app.nav::pop, onEvent = app.onShell, status = status, branch = branch)
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                val chat = app.vms.chat
-                val atFirst = remember(chat) { chat.transcript.value.rows.isNotEmpty() }
-                val hasMessages by remember(chat) { chat.transcript.map { it.rows.isNotEmpty() }.distinctUntilChanged() }
-                    .collectAsStateWithLifecycle(atFirst)
-                val offline = cover.unreachable()
-                if (offline != null && !hasMessages) {
-                    OfflineChatPane(chat, offline.hostName) { app.vms.hosts.onOffline(OfflineHostEvent.Retry) }
-                } else {
-                    ChatPane(chat, offline = offline != null)
-                }
+    Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background).statusBarsPadding()) {
+        ChatTopBar(state = shell, onBack = app.nav::pop, onEvent = app.onShell, status = status, branch = branch)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            val chat = app.vms.chat
+            val atFirst = remember(chat) { chat.transcript.value.rows.isNotEmpty() }
+            val hasMessages by remember(chat) { chat.transcript.map { it.rows.isNotEmpty() }.distinctUntilChanged() }
+                .collectAsStateWithLifecycle(atFirst)
+            val offline = cover.unreachable()
+            if (offline != null && !hasMessages) {
+                OfflineChatPane(chat, offline.hostName) { app.vms.hosts.onOffline(OfflineHostEvent.Retry) }
+            } else {
+                ChatPane(chat, offline = offline != null)
             }
         }
     }
@@ -212,18 +208,10 @@ internal fun SubagentPane(chat: ChatViewModel, route: ChatsRoute.Subagent, onBac
                 }
             }
         }
-        TroupePhoneModal(
-            visible = confirmStop,
-            onDismissRequest = { confirmStop = false },
-            title = "Stop agent?",
-            message = "Its work so far is kept.",
-            confirmLabel = "Stop",
-            destructive = true,
-            onConfirm = {
-                confirmStop = false
-                chat.onWork(WorkEvent.StopSubagent(route.toolCallId), route.toolCallId)
-            },
-        )
+        StopSubagentSheet(state?.title ?: "Subagent", onDismiss = { confirmStop = false }, visible = confirmStop) {
+            confirmStop = false
+            chat.onWork(WorkEvent.StopSubagent(route.toolCallId), route.toolCallId)
+        }
     }
 }
 

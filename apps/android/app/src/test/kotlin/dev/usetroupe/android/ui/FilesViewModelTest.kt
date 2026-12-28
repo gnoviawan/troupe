@@ -4,6 +4,8 @@ import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.data.workspace.WritePrecondition
+import dev.usetroupe.android.drafts.DraftKeeper
+import dev.usetroupe.android.drafts.FileDraftStore
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.FakeWorkspaceApi
@@ -30,6 +32,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,6 +42,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class FilesViewModelTest {
@@ -205,6 +210,64 @@ class FilesViewModelTest {
         h.vm.onFile(readme, FileViewEvent.DiscardAndClose)
         assertNull(file().editor)
         assertTrue(h.host.writes.isEmpty())
+    }
+
+    /** An editor with "changed" in it, and a save that is on its way until the answer is completed. */
+    private fun savingEditor(h: Harness): CompletableDeferred<Unit> {
+        val answer = CompletableDeferred<Unit>()
+        h.host.beforeWrite = { answer.await() }
+        h.vm.onFile(readme, FileViewEvent.Edit)
+        h.vm.onFile(readme, FileViewEvent.Draft("changed"))
+        h.vm.onFile(readme, FileViewEvent.Save)
+        return answer
+    }
+
+    @Test
+    fun backWhileASaveRunsLeavesWhenItHasLanded() = runTest(main.dispatcher) {
+        val h = harness()
+        val file = watch(h.vm.file(readme))
+        val answer = savingEditor(h)
+        h.vm.onFile(readme, FileViewEvent.CloseEditor)
+        assertEquals("changed", file().editor?.draft)
+
+        answer.complete(Unit)
+        assertNull(file().editor)
+        assertEquals("changed", h.host.disk.getValue("README.md"))
+    }
+
+    @Test
+    fun backWhileASaveRunsThatFailsKeepsTheTextAndSaysSo() = runTest(main.dispatcher) {
+        val h = harness()
+        val file = watch(h.vm.file(readme))
+        val answer = savingEditor(h)
+        h.vm.onFile(readme, FileViewEvent.CloseEditor)
+        h.host.readOnly = true
+        answer.complete(Unit)
+        assertEquals("changed", file().editor?.draft)
+        assertEquals("Couldn't save: read only", file().editor?.error)
+        assertFalse(file().editor!!.confirmLeave)
+    }
+
+    @Test
+    fun wordsTypedAfterBackStayOpenWhenTheSaveLands() = runTest(main.dispatcher) {
+        val h = harness()
+        val file = watch(h.vm.file(readme))
+        val answer = savingEditor(h)
+        h.vm.onFile(readme, FileViewEvent.CloseEditor)
+        h.vm.onFile(readme, FileViewEvent.Draft("changed again"))
+        answer.complete(Unit)
+        assertEquals("changed again", file().editor?.draft)
+        assertEquals(SaveState.Dirty, file().editor?.save)
+    }
+
+    @Test
+    fun aSecondBackWhileASaveRunsAsks() = runTest(main.dispatcher) {
+        val h = harness()
+        val file = watch(h.vm.file(readme))
+        savingEditor(h)
+        h.vm.onFile(readme, FileViewEvent.CloseEditor)
+        h.vm.onFile(readme, FileViewEvent.CloseEditor)
+        assertTrue(file().editor!!.confirmLeave)
     }
 
     private val Harness.ui get() = vm.state.value
@@ -774,5 +837,23 @@ class FilesViewModelTest {
         backgroundScope.launch { vm.state.collect {} }
         vm.open()
         assertEquals(LoadPhase.NoProject, vm.state.value.tree.phase)
+    }
+
+    @Test
+    fun aCommitMessageOutlivesTheApp() = runTest(main.dispatcher) {
+        val temp = TemporaryFolder().apply { create() }
+        val api = FakeWorkspaceApi()
+        fun open(): FilesViewModel {
+            val keeper = DraftKeeper(FileDraftStore(temp.root, clock = { 0L }, io = main.dispatcher), backgroundScope)
+            val vm = FilesViewModel(FakeSessions(FakeWorkspace(files = api)), clock = { 0L }, drafts = keeper)
+            backgroundScope.launch { vm.state.collect {} }
+            vm.open()
+            runCurrent()
+            return vm
+        }
+        open().onEvent(FilesEvent.Message("Edit the docs"))
+        advanceTimeBy(1_000)
+        assertEquals("Edit the docs", open().state.value.changes.message)
+        temp.delete()
     }
 }

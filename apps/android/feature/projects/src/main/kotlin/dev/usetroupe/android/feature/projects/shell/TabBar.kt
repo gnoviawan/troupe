@@ -31,15 +31,14 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.TroupeTouch
-import dev.usetroupe.android.core.design.hairlineTop
 import dev.usetroupe.android.core.design.keycap
 
 /** Each tab's glyph, shared by the tab bar and the stub tabs' empty states. */
 internal val Tab.icon: ImageVector
     get() = when (this) {
-        Tab.Chats -> TroupeIcons.MessageSquare
+        Tab.Chats -> TroupeIcons.Chat
         Tab.Terminal -> TroupeIcons.TerminalSquare
-        Tab.Files -> TroupeIcons.FolderGit2
+        Tab.Files -> TroupeIcons.Folder
         Tab.GitHub -> TroupeIcons.Github
     }
 
@@ -66,7 +65,6 @@ fun TroupeTabBar(
         modifier
             .fillMaxWidth()
             .background(colors.background)
-            .hairlineTop(colors.border)
             .navigationBarsPadding()
             .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 4.dp),
     ) {

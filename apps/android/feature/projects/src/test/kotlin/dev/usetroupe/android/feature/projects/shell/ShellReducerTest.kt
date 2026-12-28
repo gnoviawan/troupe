@@ -144,8 +144,7 @@ class ShellReducerTest {
     fun deleteAsksFirstAndTheConfirmClosesEitherWay() {
         val asking = state().reduce(ShellEvent.OpenChatMenu("open")).reduce(ShellEvent.RequestDeleteChat("open"))
         assertNull(asking.sheet)
-        assertEquals("Delete this chat?", asking.confirm?.title)
-        assertEquals("Delete chat", asking.confirm?.confirmLabel)
+        assertEquals("Delete “Review the shell”?", asking.confirm?.title)
         assertTrue(asking.confirm!!.message.endsWith("Files the agent changed stay."))
         assertNull(asking.reduce(ShellEvent.CancelDeleteChat).confirm)
         assertNull(asking.reduce(ShellEvent.ConfirmDeleteChat).confirm)

@@ -189,14 +189,14 @@ fn chats_chevron(rt: &Runtime<State>) -> rune::Pose {
 #[test]
 fn an_open_projects_chevron_turns_its_glyph_not_a_layer_the_web_canvas_cannot_draw() {
     let mut rt = with_chats(3);
-    // The chevron is mounted at rest; the row's hover group shows it.
+    // The chevron is mounted at rest; the icon toggle's hover group shows it.
     rt.frame(0.016);
     assert_eq!(listed(&rt), 3, "the project's chats are open");
     assert!(!chats_chevron(&rt).moving(), "its chevron rests pointing down");
     assert!(chats_chevron(&rt).rotation().abs() < 1e-6, "by turning its glyph, not a layer");
     crate::turn_motion_tests::assert_no_turned_layer(&rt);
     let (x, y) = rt.find("project-chats-toggle-p-a").expect("the toggle");
-    // The pointer on the row lights its hover group, which shows the toggle.
+    // The pointer on the icon lights the toggle's hover group, which shows the chevron.
     rt.pointer_move(x, y);
     rt.frame(0.016);
     rt.pointer_down(x, y);
@@ -390,36 +390,44 @@ fn a_focused_chat_row_shows_its_more_actions() {
     assert_eq!(glyph_opacity(hidden), 0.0, "a row with neither hover nor focus hides its More actions");
 }
 
-/// The project row's chevron and "More actions"/settings show with keyboard focus too, and
-/// the row keeps its "New chat" action.
+/// The project row's "More actions"/settings show with keyboard focus too, and the row keeps
+/// its "New chat" action. The icon stays an icon: only the toggle's own focus (or the pointer
+/// on it) turns it into the chevron.
 #[test]
-fn a_focused_project_row_shows_its_chats_toggle_and_actions() {
+fn a_focused_project_row_shows_its_actions_and_its_toggle_shows_the_chevron_on_its_own_focus() {
     let mut rt = with_chats(2);
+    let settle = |rt: &mut Runtime<State>| {
+        rt.frame(0.1);
+        rt.frame(0.1);
+        rt.settle_all();
+        rt.frame(0.0);
+    };
     rt.update_if(|_s, tx| {
         tx.focus("project-item-p-a", true);
         true
     });
-    rt.frame(0.1);
-    rt.frame(0.1);
-    rt.settle_all();
-    rt.frame(0.0);
+    settle(&mut rt);
     assert_eq!(rt.state.rail.focused_project.as_deref(), Some("p-a"));
-    let elements = rt.elements();
-    let toggle = elements
-        .iter()
-        .find(|e| e.key.as_deref() == Some("project-chats-toggle-p-a") && !e.exiting)
-        .expect("the chats toggle");
-    assert_eq!(toggle.opacity, 1.0, "the focused row shows its chats toggle");
-    let more = elements
-        .iter()
-        .find(|e| e.key.as_deref() == Some("project-more-p-a") && !e.exiting)
-        .expect("the project's More actions button");
-    assert_eq!(more.opacity, 1.0, "the focused row shows its More actions button");
-    let plus = elements
-        .iter()
-        .find(|e| e.key.as_deref() == Some("rail-new-chat-in-p-a") && !e.exiting)
-        .expect("the project's New chat action");
-    assert_eq!(plus.opacity, 1.0, "and its New chat action");
+    assert_eq!(element(&rt, "project-more-p-a").opacity, 1.0, "the focused row shows its More actions button");
+    assert_eq!(element(&rt, "rail-new-chat-in-p-a").opacity, 1.0, "and its New chat action");
+    assert_eq!(element(&rt, "project-icon-face-p-a").opacity, 1.0, "the row's focus leaves the icon");
+    assert_eq!(element(&rt, "project-chats-chevron-face-p-a").opacity, 0.0);
+    rt.update_if(|_s, tx| {
+        tx.focus("project-chats-toggle-p-a", true);
+        true
+    });
+    settle(&mut rt);
+    let toggle = element(&rt, "project-chats-toggle-p-a");
+    assert!(toggle.focusable && toggle.focused, "the icon toggle takes keyboard focus");
+    assert_eq!(toggle.expanded, Some(true));
+    assert_eq!(toggle.label.as_deref(), Some("Hide chats in alpha"));
+    assert_eq!(element(&rt, "project-icon-face-p-a").opacity, 0.0, "its focus swaps the icon...");
+    assert_eq!(element(&rt, "project-chats-chevron-face-p-a").opacity, 1.0, "...for the chevron");
+    // Space presses a focused button (Return does too where the client takes web focus).
+    rt.key(rune::KeyEvent { key: rune::Key::Text(" ".into()), mods: rune::Mods::default() });
+    settle(&mut rt);
+    assert_eq!(listed(&rt), 0, "Space on the toggle folds the chats");
+    assert_eq!(label(&rt, "project-chats-toggle-p-a").as_deref(), Some("Show chats in alpha"));
 }
 
 /// Shift+Tab from a chat row lands on the row above's "More actions" and stays there: the
@@ -480,6 +488,16 @@ fn a_chat_row_with_no_agent_icon_wears_bot_not_a_letter() {
     assert_eq!([glyphs[0][2], glyphs[0][3]], [12.0, 12.0], "the 12 px Bot glyph: {glyphs:?}");
 }
 
+/// A press on a project row's name, clear of the hover actions over the name box's end.
+fn tap_name(rt: &mut Runtime<State>, row: &str) {
+    let rect = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(row) && !e.exiting).unwrap_or_else(|| panic!("no row {row}")).rect;
+    let (x, y) = (rect[0] + 48.0, rect[1] + rect[3] / 2.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    rt.frame(0.032);
+}
+
 #[test]
 fn focus_mode_shows_only_the_open_projects_chats_and_a_folded_row_counts_them() {
     let beta = json!({ "sessionId": "chat-b", "projectId": "p-b", "title": "Beta chat", "lastActivityAt": 2000.0 });
@@ -487,10 +505,11 @@ fn focus_mode_shows_only_the_open_projects_chats_and_a_folded_row_counts_them() 
     assert!(rt.state.session.sidebar.shown().is_some_and(|l| l.focus_mode));
     assert_eq!(listed(&rt), 3, "alpha is the open project");
     assert!(!present(&rt, "rail-chat-chat-b"), "beta is not open: its chat is hidden");
-    tap(&mut rt, "project-item-p-b");
+    // On the name: the row's centre is under its hover actions, as in React.
+    tap_name(&mut rt, "project-item-p-b");
     assert!(present(&rt, "rail-chat-chat-b"), "beta is open now: its chat shows");
     assert_eq!(listed(&rt), 0, "alpha's chats hide when it is no longer open");
-    tap(&mut rt, "project-item-p-a");
+    tap_name(&mut rt, "project-item-p-a");
     assert!(!present(&rt, "rail-chat-chat-b"));
     assert_eq!(listed(&rt), 3);
     assert!(!present(&rt, "project-chats-count-p-a"));
@@ -516,27 +535,27 @@ fn show_more_is_kept_in_the_shared_layout() {
 }
 
 #[test]
-fn the_fold_menu_collapses_all_expands_all_and_turns_focus_mode_off() {
+fn the_view_menu_collapses_all_expands_all_and_turns_focus_mode_off() {
     let mut rt = with_shared_layout(3);
-    tap(&mut rt, "rail-fold-menu");
-    assert!(rt.state.overlays.is_open(crate::rail::FOLD_MENU));
+    tap(&mut rt, crate::rail_view_options::VIEW_TOGGLE);
+    assert!(rt.state.overlays.is_open(crate::rail_view_options::VIEW_MENU));
     tap_text(&mut rt, "Collapse all");
     assert_eq!(listed(&rt), 0);
     confirm(&mut rt);
-    tap(&mut rt, "rail-fold-menu");
+    tap(&mut rt, crate::rail_view_options::VIEW_TOGGLE);
     tap_text(&mut rt, "Expand all");
     assert_eq!(listed(&rt), 3);
     confirm(&mut rt);
-    tap(&mut rt, "rail-fold-menu");
+    tap(&mut rt, crate::rail_view_options::VIEW_TOGGLE);
     tap_text(&mut rt, "Focus mode");
     let (_, value) = layout_write(&rt.state).expect("focus mode is written");
     assert_eq!(value["data"]["focusMode"], json!(false));
 }
 
 #[test]
-fn without_the_shared_layout_the_fold_menu_is_not_offered() {
+fn without_the_shared_layout_the_view_menu_is_not_offered() {
     let rt = with_chats(3);
-    assert!(!present(&rt, "rail-fold-menu"));
+    assert!(!present(&rt, crate::rail_view_options::VIEW_TOGGLE));
 }
 
 
@@ -588,4 +607,164 @@ fn quick_chats_show_more_leaves_a_quick_chats_projects_shared_show_more_alone() 
     let (_, value) = layout_write(s).expect("the project's Show more is written");
     assert_eq!(value["data"]["sections"]["project:quick-chats"]["showAll"], json!(true));
     assert!(value["data"]["sections"].get("quick-chats").is_none());
+}
+
+/// The live element keyed `key`.
+fn element(rt: &Runtime<State>, key: &str) -> rune::ElementInfo {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("{key} is drawn"))
+}
+
+/// As React's `ProjectItem`: the hover actions sit on the name box's end with no backdrop of
+/// their own (a solid wash read as a patch on the rail), and the name fades out before them.
+#[test]
+fn project_row_actions_have_no_backdrop_and_the_name_fades_out_before_them() {
+    let mut rt = with_chats(2);
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.0);
+    assert_eq!(element(&rt, "rail-project-name-faded").opacity, 0.0, "at rest the name is whole");
+    assert_eq!(element(&rt, "rail-project-name").opacity, 1.0);
+    let (x, y) = rt.find("project-item-p-a").expect("the project row");
+    rt.pointer_move(x, y);
+    for _ in 0..3 {
+        rt.frame(0.016);
+    }
+    rt.settle_all();
+    rt.frame(0.0);
+    let actions = element(&rt, "project-row-actions-p-a");
+    assert_eq!(actions.fill.a, 0.0, "the actions draw no backdrop");
+    assert_eq!(element(&rt, "rail-project-name").opacity, 0.0, "hovered, the cut name gives way");
+    assert_eq!(element(&rt, "rail-project-name-faded").opacity, 1.0, "to the name faded before the actions");
+    let name_box = element(&rt, "rail-project-name-box").rect;
+    assert_eq!(actions.rect[0] + actions.rect[2], name_box[0] + name_box[2], "the actions end where the name box ends (`right-0`)");
+    assert_eq!(actions.rect[2], 44.0, "two 20 px actions 4 px apart");
+}
+
+/// Each 20 px row action takes a 24 x 28 hit area that lights as a whole, without moving
+/// anything: neighbours' hit areas meet across their 4 px gap and never overlap.
+#[test]
+fn project_row_actions_take_a_24_by_28_hit_area_without_moving() {
+    let rt = with_chats(2);
+    let more = element(&rt, "project-more-p-a").rect;
+    let settings = element(&rt, "project-settings-p-a").rect;
+    assert_eq!((more[2], more[3]), (24.0, 28.0), "the hit area: {more:?}");
+    assert_eq!(more[0] + more[2], settings[0], "the hit areas meet without overlapping: {more:?} {settings:?}");
+    let plus = element(&rt, "rail-new-chat-in-p-a").rect;
+    assert_eq!((plus[2], plus[3]), (24.0, 28.0));
+    assert_eq!(element(&rt, "rail-new-chat-in-p-a-slot").rect[2], 20.0, "the layout keeps 20 px");
+    let row = element(&rt, "project-item-p-a").rect;
+    assert!(more[1] >= row[1] && more[1] + more[3] <= row[1] + row[3], "inside the 30 px row: {more:?} {row:?}");
+}
+
+/// The centre of the live element keyed `key`, from its laid-out rect.
+fn centre(rt: &Runtime<State>, key: &str) -> (f32, f32) {
+    let r = element(rt, key).rect;
+    (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0)
+}
+
+/// Hovers `row`, then presses at the centre of `key`'s real rect, as a pointer would.
+fn press_in_row(rt: &mut Runtime<State>, row: &str, key: &str) {
+    let (x, y) = centre(rt, row);
+    rt.pointer_move(x, y);
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.0);
+    let (x, y) = centre(rt, key);
+    rt.pointer_move(x, y);
+    rt.frame(0.016);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    rt.frame(0.032);
+}
+
+/// QA: a press on a project row's "…" opened nothing (its handler sat on the wrapper, not on
+/// the button that takes the press). It opens the project menu under it; the gear opens the
+/// project's settings and "+" a new chat in it, none of them opening the row.
+#[test]
+fn a_press_on_a_project_rows_more_settings_and_plus_runs_each() {
+    let mut rt = with_chats(2);
+    press_in_row(&mut rt, "project-item-p-b", "project-more-p-b");
+    assert!(rt.state.overlays.is_open(crate::rail::PROJECT_MENU), "the \"…\" opens the project menu");
+    assert_eq!(rt.state.rail.project.as_deref(), Some("p-b"));
+    assert!(rt.state.rail.at.is_none(), "as a dropdown under the button, not at a point");
+    assert!(present(&rt, crate::rail::PROJECT_MENU_TRIGGER), "anchored on the button");
+    assert_eq!(rt.state.active_project().map(|p| p.id.as_str()), Some("p-a"), "the row did not open");
+
+    let mut rt = with_chats(2);
+    press_in_row(&mut rt, "project-item-p-b", "project-settings-p-b");
+    assert_eq!(rt.state.session.project_ui.target.as_deref(), Some("p-b"), "the gear opens beta's settings");
+
+    let mut rt = with_chats(2);
+    press_in_row(&mut rt, "project-item-p-b", "rail-new-chat-in-p-b");
+    assert_eq!(rt.state.new_chat.when_shown.as_deref(), Some("p-b"), "\"+\" starts a chat in beta");
+}
+
+/// The fold is on the project icon: the pointer on the 16 px icon crossfades it for the
+/// chevron in the same box (nothing moves), and a press there folds the chats without opening
+/// the project. A press elsewhere on the row only opens it. The row end keeps the count of a
+/// folded list and draws no chevron.
+#[test]
+fn the_project_icon_turns_into_the_fold_chevron_on_hover_and_folds_the_chats() {
+    let mut rt = with_chats(3);
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.0);
+    let toggle = element(&rt, "project-chats-toggle-p-a").rect;
+    let icon = element(&rt, "project-icon-face-p-a").rect;
+    let row = element(&rt, "project-item-p-a").rect;
+    assert_eq!([icon[2], icon[3]], [16.0, 16.0]);
+    assert_eq!(icon[0], row[0] + 12.0, "the icon keeps its column: {icon:?} {row:?}");
+    assert_eq!([toggle[2], toggle[3]], [24.0, 24.0], "a 24 px hit area: {toggle:?}");
+    assert_eq!([toggle[0] + 4.0, toggle[1] + 4.0], [icon[0], icon[1]], "centred on the icon");
+    assert_eq!(element(&rt, "project-chats-chevron-face-p-a").rect, icon, "the chevron takes the icon's box");
+    let name = element(&rt, "rail-project-name-box").rect;
+    assert!(toggle[0] + toggle[2] <= name[0], "the hit area stops before the name: {toggle:?} {name:?}");
+    assert_eq!(element(&rt, "project-chats-chevron-face-p-a").opacity, 0.0, "at rest the icon shows");
+    // The pointer on the row, off the icon, leaves the icon.
+    let (x, y) = centre(&rt, "rail-project-name-box");
+    rt.pointer_move(x - 20.0, y);
+    rt.frame(0.016);
+    rt.settle_all();
+    rt.frame(0.0);
+    assert_eq!(element(&rt, "project-icon-face-p-a").opacity, 1.0, "hovering the row is not hovering the icon");
+    let (x, y) = centre(&rt, "project-chats-toggle-p-a");
+    rt.pointer_move(x, y);
+    rt.frame(0.0);
+    rt.frame(0.05);
+    let mid = element(&rt, "project-chats-chevron-face-p-a").opacity;
+    assert!(mid > 0.0 && mid < 1.0, "the swap crossfades: {mid}");
+    rt.frame(0.2);
+    rt.settle_all();
+    rt.frame(0.0);
+    assert_eq!(element(&rt, "project-icon-face-p-a").opacity, 0.0, "hovered, the icon gives way");
+    assert_eq!(element(&rt, "project-chats-chevron-face-p-a").opacity, 1.0, "to the chevron");
+    assert_eq!(element(&rt, "project-chats-toggle-p-a").rect, toggle, "nothing moves");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    rt.frame(0.032);
+    assert_eq!(listed(&rt), 0, "a press on the icon folds the chats");
+    assert_eq!(rt.state.active_project().map(|p| p.id.as_str()), Some("p-a"));
+    assert_eq!(label(&rt, "project-chats-count-p-a"), None, "the count is not a control");
+    assert!(present(&rt, "project-chats-count-p-a"), "the folded row keeps its count at the end");
+    let count = element(&rt, "project-chats-count-p-a");
+    assert_eq!(count.text.as_deref(), Some("3"));
+    assert!(count.rect[0] > name[0] + name[2], "at the row's end");
+    // A press elsewhere on another row opens it and folds nothing.
+    tap_name(&mut rt, "project-item-p-b");
+    assert_eq!(rt.state.active_project().map(|p| p.id.as_str()), Some("p-b"));
+    assert_eq!(listed(&rt), 0);
+}
+
+/// Without chats the icon never turns: there is no toggle, and the collapsed rail keeps the
+/// plain icon (it peeks the chats on hover instead).
+#[test]
+fn a_project_without_chats_and_the_collapsed_rail_keep_the_plain_icon() {
+    let mut rt = with_chats(2);
+    assert!(!present(&rt, "project-chats-toggle-p-b"));
+    assert!(!present(&rt, "project-chats-chevron-face-p-b"));
+    collapse(&mut rt);
+    assert!(!present(&rt, "project-chats-toggle-p-a"), "no chevron on the collapsed rail");
+    assert!(!present(&rt, "project-chats-chevron-p-a"));
 }

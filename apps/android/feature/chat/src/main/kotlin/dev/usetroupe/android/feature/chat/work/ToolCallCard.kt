@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.ShimmerText
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
+import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.model.BackgroundCommandState
 import dev.usetroupe.android.core.model.ToolCallContent
@@ -139,7 +140,7 @@ fun ToolCallCard(call: WorkToolCall, modifier: Modifier = Modifier, initiallyOpe
                 )
             Row(summaryModifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (inBackground != null) {
-                    CometSpinner(size = 13.dp)
+                    TroupeSpinner(size = 13.dp)
                     Text(
                         text = buildAnnotatedString {
                             withStyle(SpanStyle(color = colors.mutedForeground)) { append("Running in background ") }
