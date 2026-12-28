@@ -36,6 +36,8 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -504,6 +506,27 @@ class LauncherChoicesTest {
         on(vm, LauncherEvent.OpenWorkspace, LauncherEvent.BannerActionTapped("Retry"))
         assertEquals(1, sent.filter { it.path == "/worktree/create" }.map { it.headers["x-command-id"] to it.bodyB64 }.distinct().size)
         assertEquals(1, ws.newChats.size)
+    }
+
+    @Test
+    fun retryKeepsThePickedBaseWhenTheBranchesWereNotThere() = runTest(main.dispatcher) {
+        val sessions = FakeSessions(ws)
+        val vm = launcher(sessions)
+        on(vm, LauncherEvent.OpenWorkspace, LauncherEvent.PickBase("next"), LauncherEvent.UseNewWorktree, type)
+        sessions.setLink(LinkState.Reconnecting(attempt = 1))
+        sessions.workspace.value = null
+        runCurrent()
+        sessions.workspace.value = ws
+        runCurrent()
+        assertNull(vm.state.value.workspace)
+        assertEquals("Fix the login", on(vm, LauncherEvent.Launch).draft.text)
+        assertTrue(sent.none { it.path == "/worktree/create" })
+
+        sessions.setLink(LinkState.Connected(write = true))
+        runCurrent()
+        on(vm, LauncherEvent.BannerActionTapped("Retry"))
+        val create = sent.single { it.path == "/worktree/create" }
+        assertEquals(JsonPrimitive("next"), Json.parseToJsonElement(String(Base64.getDecoder().decode(create.bodyB64))).jsonObject["startRef"])
     }
 
     @Test
