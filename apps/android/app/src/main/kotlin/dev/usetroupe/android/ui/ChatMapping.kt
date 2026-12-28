@@ -138,7 +138,7 @@ object ChatMapping {
             olderHistory = OlderHistory(phase = olderPhase, atHead = !model.canLoadOlder),
             hero = hero,
             notesEnabled = false,
-            // Paths in replies open the file viewer (`Route.FileView`), resolved against the chat's folder.
+            // Paths in replies open the file viewer (`FilesRoute.FileView`), resolved against the chat's folder.
             filePathLinks = true,
             editEnabled = writable,
             agent = agent,
