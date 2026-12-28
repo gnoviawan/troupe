@@ -157,6 +157,7 @@ impl State {
             || self.turn_answer(turn).is_some()
             || self.turn_remembered(turn)
             || self.turn_suggested(turn)
+            || self.turn_has_work(turn)
     }
 
     /// Answer a member's question through the way every chat's question is answered.
