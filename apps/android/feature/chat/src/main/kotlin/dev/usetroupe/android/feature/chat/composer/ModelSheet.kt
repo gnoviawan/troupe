@@ -53,11 +53,8 @@ import dev.usetroupe.android.core.design.sheet.SheetSearchField
 import dev.usetroupe.android.core.design.sheet.SheetSwitchRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 
-/** The agents that are not ready, and that list's title. */
+/** The agents that are not on the sheet itself. */
 const val MORE_AGENTS = "More agents"
-
-/** Under that list: where those agents get ready. */
-const val MORE_AGENTS_NOTE = "Set these up in Troupe on the computer."
 
 /** From here on a list of models has a search field, and starts short: what is under it stays in reach. */
 private const val SEARCH_FROM = 9
@@ -94,22 +91,32 @@ internal fun ModelSheet(picker: ModelPickerState, context: ContextMeter?, onEven
 @Composable
 private fun ModelPage(picker: ModelPickerState, context: ContextMeter?, onEvent: (ModelPickerEvent) -> Unit, onCompact: () -> Unit) {
     val (ready, more) = pickerAgents(picker)
-    AgentRail(picker, ready, more.isNotEmpty(), onEvent)
+    AgentRail(picker, ready, more, onEvent)
     val armed = picker.agents.firstOrNull { it.id == picker.armedId }
     if (armed != null) {
         RowNote("${armed.name} takes over with your next message and starts on its own model. Tap ${picker.agentName} to stay with it.")
         return
     }
     val hint = picker.agent?.let(::agentHint)
-    if (hint != null) RowNote(hint, Modifier.testTag("picker-agent-hint")) else Models(picker, onEvent)
+    if (hint == null) {
+        Models(picker, onEvent)
+    } else {
+        SheetRow(
+            title = "Set up ${picker.agentName}",
+            subtitle = hint,
+            chevron = true,
+            onClick = { onEvent(ModelPickerEvent.OpenAgents) },
+            modifier = Modifier.testTag("picker-agent-hint"),
+        )
+    }
     Settings(picker, onEvent)
     context?.let { ContextRow(it, picker.enabled, onCompact) }
-    picker.account?.let { AccountUseRow(it) }
+    picker.account?.let { AccountUseRow(it) { onEvent(ModelPickerEvent.OpenAccounts) } }
 }
 
-/** The agents that can start, with the name of the picked one. What is behind the plus is not ready. */
+/** The agents that can start, with the name of the picked one. The plus goes straight to the Agents page when nothing in [more] can. */
 @Composable
-private fun AgentRail(picker: ModelPickerState, agents: List<AgentChoice>, more: Boolean, onEvent: (ModelPickerEvent) -> Unit) {
+private fun AgentRail(picker: ModelPickerState, agents: List<AgentChoice>, more: List<AgentChoice>, onEvent: (ModelPickerEvent) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -124,11 +131,11 @@ private fun AgentRail(picker: ModelPickerState, agents: List<AgentChoice>, more:
             val picked = agent.id == picker.pickedId
             AgentTab(agent, picked, picker.enabled) { if (!picked) onEvent(ModelPickerEvent.PickAgent(agent.id)) }
         }
-        if (more) {
+        if (more.isNotEmpty()) {
             TroupeIconButton(
                 TroupeIcons.Plus,
                 contentDescription = MORE_AGENTS,
-                onClick = { onEvent(ModelPickerEvent.OpenMoreAgents) },
+                onClick = { onEvent(if (more.any { it.pickable }) ModelPickerEvent.OpenMoreAgents else ModelPickerEvent.OpenAgents) },
                 enabled = picker.enabled,
                 iconSize = 19.dp,
                 tint = TroupeTheme.colors.mutedForeground,
@@ -297,19 +304,21 @@ private fun OptionList(picker: ModelPickerState, optionId: String, onEvent: (Mod
 
 @Composable
 private fun MoreAgents(picker: ModelPickerState, onEvent: (ModelPickerEvent) -> Unit) {
-    pickerAgents(picker).more.groupBy { it.group }.forEach { (group, agents) ->
-        group.status?.let { SectionLabel(it, top = 14.dp) }
-        agents.forEach { agent ->
-            SheetRow(
-                title = agent.name,
-                leading = { Box(Modifier.alpha(0.45f)) { EntryGlyph(agent.name, agent.logo, size = 20.dp) } },
-                enabled = picker.enabled,
-                onClick = if (agent.pickable) ({ onEvent(ModelPickerEvent.PickAgent(agent.id)) }) else null,
-                modifier = Modifier.testTag("picker-agent-${agent.id}"),
-            )
-        }
+    pickerAgents(picker).more.filter { it.pickable }.forEach { agent ->
+        SheetRow(
+            title = agent.name,
+            leading = { EntryGlyph(agent.name, agent.logo, size = 20.dp) },
+            enabled = picker.enabled,
+            onClick = { onEvent(ModelPickerEvent.PickAgent(agent.id)) },
+            modifier = Modifier.testTag("picker-agent-${agent.id}"),
+        )
     }
-    RowNote(MORE_AGENTS_NOTE)
+    SheetRow(
+        title = "Install or sign in to an agent",
+        chevron = true,
+        onClick = { onEvent(ModelPickerEvent.OpenAgents) },
+        modifier = Modifier.testTag("picker-open-agents"),
+    )
 }
 
 internal fun ModelPickerState.choice(optionId: String): AgentOption.Choice? =

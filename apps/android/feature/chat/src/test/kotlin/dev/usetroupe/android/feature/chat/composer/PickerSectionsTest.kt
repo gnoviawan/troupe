@@ -84,6 +84,8 @@ class PickerSectionsTest {
         val more = picker.reduce(ModelPickerEvent.OpenMoreAgents)
         assertEquals(listOf<ModelSheetRoute>(ModelSheetRoute.MoreAgents), more.path)
         assertTrue(more.reduce(ModelPickerEvent.PickAgent("gemini")).path.isEmpty())
+        val left = more.copy(sheetOpen = true).reduce(ModelPickerEvent.OpenAgents)
+        assertTrue("another page is no place for the sheet", !left.sheetOpen && left.path.isEmpty())
     }
 
     @Test
@@ -95,14 +97,14 @@ class PickerSectionsTest {
     }
 
     @Test
-    fun anAgentThatCannotStartSaysWhereToSetItUp() {
+    fun anAgentThatCannotStartSaysWhy() {
         assertNull(agentHint(picker.agent!!))
         assertEquals(
-            "Devin isn't on this computer yet. Add it in Troupe on the computer.",
+            "It is not on this computer yet.",
             agentHint(PickerFakes.agentPickerInstall.picker.agent!!),
         )
         assertEquals(
-            "Gemini CLI needs setup. Finish it in Troupe on the computer.",
+            "It is on this computer and not set up yet.",
             agentHint(AgentChoice("gemini", "Gemini CLI", group = AgentGroup.Setup)),
         )
     }

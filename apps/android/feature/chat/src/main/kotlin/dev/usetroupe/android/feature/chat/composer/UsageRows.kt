@@ -60,9 +60,9 @@ internal fun ContextRow(meter: ContextMeter, enabled: Boolean, onCompact: () -> 
 }
 
 @Composable
-internal fun AccountUseRow(account: AccountUse) {
+internal fun AccountUseRow(account: AccountUse, onOpen: () -> Unit) {
     Column(Modifier.fillMaxWidth().testTag("picker-account")) {
-        SheetRow(title = account.name, subtitle = account.words)
+        SheetRow(title = account.name, subtitle = account.words, chevron = true, onClick = onOpen)
         account.used?.let { UsageBar(it, label = account.words, warn = account.near, modifier = Modifier.padding(start = 24.dp, top = 1.dp, end = 20.dp, bottom = 8.dp)) }
     }
 }

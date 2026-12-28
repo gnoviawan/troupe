@@ -29,6 +29,7 @@ import dev.usetroupe.android.feature.chat.composer.AgentChoice
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
 import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.AgentQuestion
+import dev.usetroupe.android.feature.chat.composer.BannerAction
 import dev.usetroupe.android.feature.chat.composer.ChangesRequest
 import dev.usetroupe.android.feature.chat.composer.ViewOnlyCard
 import dev.usetroupe.android.feature.hosts.ChangesRequestStatus
@@ -493,7 +494,7 @@ object ChatMapping {
         entry == null -> null
         entry.ready -> null
         entry.status == AgentStatus.InstallRequired ->
-            LauncherBanner.installRequired(entry.name).copy(body = "Install ${entry.name} in Troupe on your computer, then start the chat here.", actions = emptyList())
+            LauncherBanner.installRequired(entry.name).copy(body = "${entry.name} is not on this computer yet.", actions = listOf(BannerAction(OPEN_AGENTS)))
         entry.status == AgentStatus.NeedsRuntime ->
             LauncherBanner.runtimeRequired(entry.unavailableReason ?: "${entry.name} needs a runtime.", uv = entry.runtimeLauncher == "uvx")
                 .copy(actions = emptyList())

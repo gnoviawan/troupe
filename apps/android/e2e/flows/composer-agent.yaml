@@ -1,6 +1,6 @@
-# V11: the model sheet from the model chip. The user's own agents are on top and every other agent on
-# the host waits behind More agents; the models, the effort and the context of the current one are on
-# the same page, and a model closes it. The mode chip opens the modes.
+# V11: the model sheet from the model chip. The user's own agents are on top and the plus
+# leads to all others; the models, the effort and the context of the current one are on the same page,
+# and a model closes it. The mode chip opens the modes.
 # Then the mic, with the microphone revoked: refusing the system prompt shows the
 # warning banner with Allow. The chat runs in a `composer-row-e2e` folder, where the fake agent
 # offers two modes, a model and an effort option, and `[CONTROLS]` has the host hold the model and
@@ -36,16 +36,21 @@ appId: ${APP_ID}
 - assertVisible: "Sonnet 5.5"
 - assertVisible: "High"
 - takeScreenshot: b1-agent-sheet
-# The host's registry agents nobody saved a config for wait behind More agents, grouped.
+# The plus leads to the Agents page, where one is installed or signed in, and Back to the chat.
 - tapOn: "More agents"
 - extendedWaitUntil:
-    visible: "Needs setup"
-    timeout: 10000
+    visible: "(?s).*Programs that do the work\\..*"
+    timeout: 15000
+- waitForAnimationToEnd
 - takeScreenshot: b1-more-agents
-- pressKey: back
-- extendedWaitUntil:
-    visible: "Fake Second"
-    timeout: 5000
+- tapOn: "Back"
+- waitForAnimationToEnd
+- runFlow:
+    file: common/open-agent-sheet.yaml
+    env:
+      AGENT: "Fake Longrun"
+      TILE: "Fake Second"
+- waitForAnimationToEnd
 - tapOn: "High"
 - waitForAnimationToEnd
 - takeScreenshot: b1-effort-high

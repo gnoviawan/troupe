@@ -803,7 +803,7 @@ class FakeWorkspace(
     override fun switchState(chatId: SessionId): StateFlow<SwitchState> = switchFlow(chatId.value)
 
     override fun armSwitch(chatId: SessionId, target: SwitchTarget, gate: SwitchGateInputs): SwitchBlock? {
-        val block = gateOf(chatId, target, gate)?.takeUnless { it == SwitchBlock.TurnRunning }
+        val block = gateOf(chatId, target, gate)?.takeUnless { it.passes }
         switchFlow(chatId.value).value = if (block == null) SwitchState.Armed(target) else SwitchState.Idle
         return block
     }
@@ -821,7 +821,7 @@ class FakeWorkspace(
         switchSends += chatId.value to draft
         val block = gateOf(chatId, target, gate)
         if (block != null) {
-            if (block != SwitchBlock.TurnRunning) flow.value = SwitchState.Idle
+            if (!block.passes) flow.value = SwitchState.Idle
             switchOutcomes.tryEmit(SwitchOutcome.Refused(chatId, block))
             return
         }

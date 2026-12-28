@@ -16,11 +16,13 @@ data class AgentChoice(
     val pickable: Boolean = group == AgentGroup.Ready,
 )
 
-/** Provider groups, in this order (`selector-model.ts` `AGENT_GROUPS`); [status] is the row's subtitle. */
-enum class AgentGroup(val status: String?) {
-    Ready(null),
-    Setup("Needs setup"),
-    Install("Not installed"),
+/** Provider groups, in this order (`selector-model.ts` `AGENT_GROUPS`). */
+enum class AgentGroup {
+    Ready,
+
+    /** On the computer, and nobody saved it there yet. */
+    Setup,
+    Install,
 }
 
 @Immutable
@@ -96,7 +98,7 @@ sealed interface ModelSheetRoute {
         override val key = "mode"
     }
 
-    /** The agents that cannot start yet: those to set up, then those to install (desktop "More"). */
+    /** The agents that could run a new chat although nobody saved them yet, and the way to all others. */
     data object MoreAgents : ModelSheetRoute {
         override val key = "more-agents"
     }
@@ -242,7 +244,7 @@ sealed interface ComposerNotice {
         val text: String,
         /** The way on, beside "Other agent"; null while there is none. */
         val way: LimitWay? = null,
-        /** The chat restarts for something else, so no way on is open now. */
+        /** The chat restarts, or moves to another agent, so no way on is open now. */
         val busy: Boolean = false,
     ) : ComposerNotice
 
@@ -272,6 +274,9 @@ sealed interface LimitWay {
 
     /** The same message again: the limit is over, or nobody can say when it is. */
     data object Retry : LimitWay
+
+    /** The account to go on with is signed out. */
+    data object SignIn : LimitWay
 
     /** The chat is on its new account already, and only its agent has to open it again. */
     data object Reopen : LimitWay

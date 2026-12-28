@@ -73,7 +73,7 @@ class PickerScreenshotTest {
     @Test fun agentPickerConfirm() = composer("c-agent-picker-confirm", PickerFakes.agentPickerConfirm)
 
     // Chat spec v2: flow B (agent sheet), the chips, flow H (voice).
-    @Test fun b1MoreAgents() = composer("b1-more-agents", PickerFakes.agentPickerMore)
+    @Test fun b1MoreAgents() = launcher("b1-more-agents", PickerFakes.agentPickerMore)
 
     @Test fun modes() = composer("c-mode", PickerFakes.agentPickerModes)
     @Test fun modesLight() = composer("c-mode-light", PickerFakes.agentPickerModes, dark = false)

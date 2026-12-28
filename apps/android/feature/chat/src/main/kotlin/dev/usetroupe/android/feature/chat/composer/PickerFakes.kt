@@ -125,14 +125,20 @@ object PickerFakes {
     /** New chat's own sheet before Send: the agents, and the default model note. */
     val agentPickerBeforeStart = newChat.copy(picker = beforeStart.copy(sheetOpen = true))
 
-    /** Devin picked but not installed: `Not installed` on its row and the hint under the list. */
+    /** Devin picked but not installed: the way to the Agents page stands in place of the models. */
     val agentPickerInstall = newChat.copy(
         agentReady = false,
         picker = beforeStart.copy(agentId = "devin", agentName = "Devin", agentLogo = null, sheetOpen = true),
     )
 
-    /** The agents that cannot start yet, behind "More agents". */
-    val agentPickerMore = agentPicker.copy(picker = chat.copy(sheetOpen = true, path = listOf(ModelSheetRoute.MoreAgents)))
+    /** New chat, on a computer with two agents nobody saved yet: behind the plus, where a chat can start on them all the same. */
+    val agentPickerMore = newChat.copy(
+        picker = beforeStart.copy(
+            sheetOpen = true,
+            path = listOf(ModelSheetRoute.MoreAgents),
+            agents = agents + listOf("cline" to "Cline", "goose" to "Goose").map { (id, name) -> AgentChoice(id, name, AgentGroup.Setup, pickable = true) },
+        ),
+    )
 
     /** A switch to Codex armed for the next message (S2 sets it). */
     val armed = ComposerUiState(picker = chat.copy(label = "\u2192 Codex", note = "next message", agentLogo = AgentLogoSpec(templateId = "codex-acp")), agentName = "Claude Code")

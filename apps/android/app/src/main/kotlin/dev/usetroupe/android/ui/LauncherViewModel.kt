@@ -92,6 +92,11 @@ sealed interface LauncherNav {
 
     /** A recent chat was tapped: show it in place of the launcher. */
     data class OpenChat(val chatId: String) : LauncherNav
+
+    /** The Settings pages for agents and accounts; Back comes back here. */
+    data object Agents : LauncherNav
+
+    data object Accounts : LauncherNav
 }
 
 private data class LauncherLocal(
@@ -389,7 +394,10 @@ class LauncherViewModel(
                     askIfUnknown()
                     AccountProvider.forConfig(current.picker.agentId)?.let(::loadAccounts)
                 }
-                ModelPickerEvent.OpenMode, is ModelPickerEvent.ListAction -> askIfUnknown()
+                ModelPickerEvent.OpenAgents -> _nav.tryEmit(LauncherNav.Agents)
+                ModelPickerEvent.OpenAccounts -> _nav.tryEmit(LauncherNav.Accounts)
+                is ModelPickerEvent.ListAction -> if (e.label == OPEN_AGENTS) onEvent(LauncherEvent.Picker(ModelPickerEvent.OpenAgents)) else askIfUnknown()
+                ModelPickerEvent.OpenMode -> askIfUnknown()
                 else -> Unit
             }
             LauncherEvent.Launch -> if (current.canLaunch) {
@@ -401,6 +409,7 @@ class LauncherViewModel(
             }
             // A chat that did not start left its message in the field, so that is what Retry sends.
             is LauncherEvent.BannerActionTapped -> when {
+                event.label == OPEN_AGENTS -> _nav.tryEmit(LauncherNav.Agents)
                 event.label != "Retry" -> Unit
                 local.value.error != null && current.canLaunch -> onEvent(LauncherEvent.Launch)
                 else -> viewModelScope.launch { sessions.workspace.value?.refresh() }

@@ -231,9 +231,10 @@ internal class SignInModel(private val scope: CoroutineScope, private val onSign
     private suspend fun signedIn(target: SignInTarget) {
         val provider = target.provider
         if (provider != null) {
-            target.ws.accounts?.load(provider, fresh = true)
+            target.ws.accounts?.signedIn(provider)
             _state.value = null
         } else {
+            target.ws.agentSetup?.signedIn(target.configId)
             step { SignInStep.Done(target.say(SignInCopy.SIGNED_IN)) }
         }
         onSignedIn(target)

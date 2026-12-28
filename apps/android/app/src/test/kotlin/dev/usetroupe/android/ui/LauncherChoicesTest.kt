@@ -320,12 +320,25 @@ class LauncherChoicesTest {
         ws.askResult = AskResult.Failed("spawn_failed", "npx not found")
         val vm = launcher()
         val state = on(vm, pick(ModelPickerEvent.Open))
-        assertEquals(ModelListState.Failed("Claude Code did not list its models", "npx not found"), state.picker.models)
+        assertEquals(ModelListState.Failed("Claude Code did not list its models", "npx not found", listOf("Try again", "Open Agents")), state.picker.models)
         assertEquals("Default model", state.modelLabel)
         assertTrue("it can still start", on(vm, type).canLaunch)
 
         ws.askResult = AskResult.Offered(Fixtures.controls)
         assertEquals("Sonnet 5.5", on(vm, pick(ModelPickerEvent.ListAction("Try again"))).modelLabel)
+    }
+
+    @Test
+    fun theSheetLeadsToTheAgentsAndTheAccounts() = runTest(main.dispatcher) {
+        val vm = launcher()
+        val navs = mutableListOf<LauncherNav>()
+        backgroundScope.launch { vm.nav.collect { navs += it } }
+        on(vm, pick(ModelPickerEvent.Open))
+        assertFalse(on(vm, pick(ModelPickerEvent.OpenAgents)).picker.sheetOpen)
+        on(vm, pick(ModelPickerEvent.Open), pick(ModelPickerEvent.OpenAccounts))
+        on(vm, pick(ModelPickerEvent.Open), pick(ModelPickerEvent.ListAction("Open Agents")))
+        assertEquals(listOf(LauncherNav.Agents, LauncherNav.Accounts, LauncherNav.Agents), navs)
+        assertFalse(vm.state.value.picker.sheetOpen)
     }
 
     @Test

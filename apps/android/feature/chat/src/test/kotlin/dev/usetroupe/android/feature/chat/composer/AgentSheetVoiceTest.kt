@@ -40,14 +40,14 @@ class AgentSheetVoiceTest {
     private fun tap(tag: String) = composeRule.onNodeWithTag(tag, useUnmergedTree = true).performSemanticsAction(SemanticsActions.OnClick)
 
     @Test
-    fun readyAgentsAreOnTheRootAndTheMissingOneIsBehindMore() {
+    fun readyAgentsAreOnTheRootAndThePlusLeadsToTheAgentsPage() {
         show(PickerFakes.agentPicker)
         PickerFakes.agents.filter { it.group == AgentGroup.Ready }.forEach {
             composeRule.onNodeWithTag("picker-agent-${it.id}", useUnmergedTree = true).assertExists()
         }
         composeRule.onNodeWithTag("picker-agent-devin", useUnmergedTree = true).assertDoesNotExist()
         tap("picker-more-agents")
-        assertEquals(listOf<ComposerEvent>(ComposerEvent.Picker(ModelPickerEvent.OpenMoreAgents)), events)
+        assertEquals(listOf<ComposerEvent>(ComposerEvent.Picker(ModelPickerEvent.OpenAgents)), events)
     }
 
     @Test
@@ -59,10 +59,26 @@ class AgentSheetVoiceTest {
     }
 
     @Test
-    fun theMoreListShowsTheMissingAgentUnderItsGroup() {
-        show(PickerFakes.agentPickerMore)
-        composeRule.onNodeWithTag("picker-agent-devin", useUnmergedTree = true).assertExists()
-        composeRule.onAllNodesWithText("Not installed", useUnmergedTree = true).assertCountEquals(1)
+    fun beforeAChatThePlusHasTheAgentsThatCanStartAndTheWayToTheOthers() {
+        show(ComposerUiState(picker = PickerFakes.agentPickerMore.picker))
+        composeRule.onNodeWithTag("picker-agent-devin", useUnmergedTree = true).assertDoesNotExist()
+        tap("picker-agent-cline")
+        tap("picker-open-agents")
+        assertEquals(listOf<ComposerEvent>(ComposerEvent.Picker(ModelPickerEvent.PickAgent("cline")), ComposerEvent.Picker(ModelPickerEvent.OpenAgents)), events)
+    }
+
+    @Test
+    fun theAccountRowOpensTheAccounts() {
+        show(PickerFakes.agentPicker)
+        composeRule.onNodeWithText("Work account").performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(listOf<ComposerEvent>(ComposerEvent.Picker(ModelPickerEvent.OpenAccounts)), events)
+    }
+
+    @Test
+    fun anAgentThatCannotStartOffersItsSetup() {
+        show(ComposerUiState(picker = PickerFakes.agentPickerInstall.picker))
+        tap("picker-agent-hint")
+        assertEquals(listOf<ComposerEvent>(ComposerEvent.Picker(ModelPickerEvent.OpenAgents)), events)
     }
 
     @Test

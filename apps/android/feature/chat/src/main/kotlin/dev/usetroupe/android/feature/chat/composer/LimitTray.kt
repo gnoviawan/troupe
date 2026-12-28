@@ -108,6 +108,7 @@ private fun LimitWay.label(name: (String) -> String): String = when (this) {
     is LimitWay.Moving -> "Moving to ${name(this.name)}…"
     LimitWay.Retry -> "Try again"
     LimitWay.Reopen -> "Open again"
+    LimitWay.SignIn -> "Sign in"
 }
 
 /** An account can be named by a long email: its start and its domain tell it apart. */
@@ -118,4 +119,5 @@ private val LimitWay.event: ComposerEvent
         is LimitWay.Account, is LimitWay.Moving -> ComposerEvent.GoOn
         LimitWay.Retry -> ComposerEvent.RetryTurn
         LimitWay.Reopen -> ComposerEvent.ResumeChat
+        LimitWay.SignIn -> ComposerEvent.Picker(ModelPickerEvent.OpenAccounts)
     }

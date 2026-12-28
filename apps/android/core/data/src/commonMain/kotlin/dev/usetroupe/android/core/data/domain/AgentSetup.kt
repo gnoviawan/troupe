@@ -145,6 +145,9 @@ class AgentSetup(
     suspend fun signIn(agent: AgentId, methodId: String): SetupResult<Unit> =
         link.command(AgentSetupMethods.Authenticate, AuthenticateAgentPayload(agent, methodId), CommandId(idFactory())).toSetup("authenticate_agent") {}
 
+    /** The login of [configId]'s agent is new. The ones that run now keep the old one, so no new chat joins them. */
+    fun signedIn(configId: String) = agents.retire(configId) { true }
+
     /**
      * Gives [agent] the address its sign-in page ended on, which only the computer can open. Done with
      * false: the agent's listener refused it.

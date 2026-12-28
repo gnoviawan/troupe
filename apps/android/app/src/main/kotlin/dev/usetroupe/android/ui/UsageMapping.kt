@@ -30,6 +30,8 @@ internal data class LimitAnswer(
     val text: String?,
     /** In place of the way on the accounts offer; null keeps that one. */
     val way: LimitWay? = null,
+    /** The last way on: when no account is left to offer. */
+    val otherwise: LimitWay? = null,
 ) {
     override fun toString(): String = "LimitAnswer(way=$way)"
 }
@@ -51,7 +53,7 @@ internal class UsageWords(
         val window = account.fullest(nowMs)
         val name = account.name.let { if ('@' in it || it.endsWith("account", ignoreCase = true)) it else "$it account" }
         return when {
-            account.signIn == SignInState.SignedOut || account.signIn == SignInState.Expired -> AccountUse(name, "Signed out. Sign in again on the computer.")
+            account.signIn == SignInState.SignedOut || account.signIn == SignInState.Expired -> AccountUse(name, "Signed out. Sign in again.")
             window != null -> AccountUse(name, use(window), (window.percentUsed / 100).toFloat(), near = window.level != UsageLevel.Normal)
             account.windows.isNotEmpty() -> AccountUse(name, "Started again. Nothing is used yet.")
             account.usage == AccountUsageStatus.Unavailable -> AccountUse(name, "This login has no limit to show.")
@@ -75,7 +77,7 @@ internal class UsageWords(
         return ComposerNotice.Limit(
             title = "${limit.provider?.label ?: agentName} limit reached",
             text = said?.text ?: sentence(limit),
-            way = movingTo?.let(LimitWay::Moving) ?: said?.way ?: wayOn(limit, tried = said != null),
+            way = movingTo?.let(LimitWay::Moving) ?: said?.way ?: wayOn(limit, tried = said != null) ?: said?.otherwise,
             busy = busy,
         )
     }
@@ -106,7 +108,7 @@ internal class UsageWords(
         is MoveResult.MovedElsewhere ->
             LimitAnswer(limit.prompt, "This chat is on ${result.account?.name ?: "another account"} already. Open it again there to go on.", LimitWay.Reopen)
         MoveResult.ViewOnly -> LimitAnswer(limit.prompt, "This phone may only look, so it cannot move the chat.")
-        is MoveResult.SignedOut -> LimitAnswer(limit.prompt, "${to.name} is signed out. Sign it in on the computer, then try again.")
+        is MoveResult.SignedOut -> LimitAnswer(limit.prompt, "${to.name} was signed out. Sign in to it, then go on.", otherwise = LimitWay.SignIn)
         is MoveResult.Failed -> LimitAnswer(limit.prompt, "The move to ${to.name} stopped half way. ${result.message ?: "You can try again."}")
     }
 

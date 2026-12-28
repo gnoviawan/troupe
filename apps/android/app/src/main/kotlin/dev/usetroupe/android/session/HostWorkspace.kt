@@ -318,10 +318,10 @@ interface HostWorkspace {
     }
 
     /** The chats on their way to another account, and which one. */
-    val movingChats: Flow<Map<SessionId, AccountId>> get() = accountMoves?.moving ?: flowOf(emptyMap())
+    val movingChats: StateFlow<Map<SessionId, AccountId>> get() = accountMoves?.moving ?: NO_MOVES
 
     /** The chats that restart for new connectors. One of these cannot move, and one that moves cannot restart. */
-    val restartingChats: Flow<Set<SessionId>> get() = connectors?.chats?.restarting ?: flowOf(emptySet())
+    val restartingChats: StateFlow<Set<SessionId>> get() = connectors?.chats?.restarting ?: NO_RESTARTS
 
     /** Puts [chatId] on [to], one of the [ChatLimit.alternatives] of [limit], and has its agent go on. */
     suspend fun goOn(chatId: SessionId, limit: ChatLimit, to: AccountId): MoveResult =
@@ -339,6 +339,8 @@ interface HostWorkspace {
 
 private val NO_CATALOGS: StateFlow<Map<String, SessionControls>> = MutableStateFlow(emptyMap())
 private val Known: StateFlow<Boolean> = MutableStateFlow(true)
+private val NO_MOVES: StateFlow<Map<SessionId, AccountId>> = MutableStateFlow(emptyMap())
+private val NO_RESTARTS: StateFlow<Set<SessionId>> = MutableStateFlow(emptySet())
 
 /** What `stop_subagent` answered. */
 sealed interface SubagentStopResult {

@@ -5,6 +5,10 @@ import dev.usetroupe.android.core.data.domain.AccountsState
 import dev.usetroupe.android.core.data.domain.ChatLimit
 import dev.usetroupe.android.core.data.domain.MoveResult
 import dev.usetroupe.android.core.data.domain.ProviderAccounts
+import dev.usetroupe.android.core.data.domain.SwitchAttempt
+import dev.usetroupe.android.core.data.domain.SwitchState
+import dev.usetroupe.android.core.data.domain.SwitchStep
+import dev.usetroupe.android.core.data.domain.SwitchTarget
 import dev.usetroupe.android.core.data.domain.TranscriptError
 import dev.usetroupe.android.core.model.AccountEntry
 import dev.usetroupe.android.core.model.AccountId
@@ -13,8 +17,10 @@ import dev.usetroupe.android.core.model.AccountUsageEntry
 import dev.usetroupe.android.core.model.AccountUsageStatus
 import dev.usetroupe.android.core.model.AccountUsageWindow
 import dev.usetroupe.android.core.model.AccountsSnapshot
+import dev.usetroupe.android.core.model.CommandId
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
@@ -87,7 +93,7 @@ class UsageMappingTest {
         assertEquals("How much is left is not known yet.", row(accounts()).words)
         assertEquals("How much is left could not be read.", row(accounts(AccountUsageEntry(work, AccountUsageStatus.Error))).words)
         assertEquals("This login has no limit to show.", row(accounts(AccountUsageEntry(work, AccountUsageStatus.Unavailable))).words)
-        assertEquals("Signed out. Sign in again on the computer.", row(accounts(signedIn = false)).words)
+        assertEquals("Signed out. Sign in again.", row(accounts(signedIn = false)).words)
         assertEquals("Started again. Nothing is used yet.", row(accounts(session(90.0, "2026-12-24T13:00:00Z"))).words)
         assertNull(row(accounts()).used)
     }
@@ -177,7 +183,11 @@ class UsageMappingTest {
         assertEquals("The move to Personal stopped half way. The agent did not start.", half.text)
         assertEquals(LimitWay.Account("Personal"), half.way)
         assertEquals("The move to Personal stopped half way. You can try again.", after(MoveResult.Failed(null)).text)
-        assertEquals("Personal is signed out. Sign it in on the computer, then try again.", after(MoveResult.SignedOut("me@example.com is signed out")).text)
+        val signedOut = MoveResult.SignedOut("me@example.com is signed out")
+        assertEquals("Personal was signed out. Sign in to it, then go on.", after(signedOut).text)
+        assertEquals("the account list may still offer it", LimitWay.Account("Personal"), after(signedOut).way)
+        val nobodyLeft = limit.copy(alternatives = emptyList())
+        assertEquals(LimitWay.SignIn, card(nobodyLeft, answer = words.answer(signedOut, limit, both.find(personal)!!))?.way)
         assertEquals("This phone may only look, so it cannot move the chat.", after(MoveResult.ViewOnly).text)
 
         val next = card(limit.copy(prompt = "m2"), answer = words.answer(MoveResult.Failed(null), limit, both.find(personal)!!))!!
@@ -247,6 +257,22 @@ class UsageMappingTest {
     }
 
     @Test
+    fun aChatOnItsWayToAnotherAgentCannotMove() = runTest(main.dispatcher) {
+        val ws = stopped()
+        val vm = open(ws)
+        ws.switchFlow("c1").value = SwitchState.Running(
+            SwitchTarget("codex", "Codex"),
+            SwitchAttempt(CommandId("1"), CommandId("2"), CommandId("3"), CommandId("4"), TurnId("5")),
+            SwitchStep.Spawning,
+        )
+        runCurrent()
+        assertEquals(true, vm.limit?.busy)
+        vm.onComposer(ComposerEvent.GoOn)
+        runCurrent()
+        assertTrue(ws.moves.isEmpty())
+    }
+
+    @Test
     fun theCardSaysWhenTheResetPasses() = runTest(main.dispatcher) {
         var time = Fixtures.NOW
         val vm = open(stopped(), clock = { time })
@@ -271,5 +297,13 @@ class UsageMappingTest {
         runCurrent()
         assertEquals("Work account", vm.composer.value.picker.account?.name)
         assertEquals("Studio", vm.composer.value.picker.computer)
+
+        val navs = mutableListOf<ChatNav>()
+        backgroundScope.launch { vm.nav.collect { navs += it } }
+        vm.onComposer(ComposerEvent.Picker(ModelPickerEvent.OpenAccounts))
+        vm.onComposer(ComposerEvent.Picker(ModelPickerEvent.OpenAgents))
+        runCurrent()
+        assertEquals(listOf(ChatNav.Accounts, ChatNav.Agents), navs)
+        assertEquals(false, vm.composer.value.picker.sheetOpen)
     }
 }

@@ -11,6 +11,12 @@ sealed interface ModelPickerEvent {
     data object Back : ModelPickerEvent
 
     data object OpenMoreAgents : ModelPickerEvent
+
+    /** The Agents page, where one is installed or signed in. */
+    data object OpenAgents : ModelPickerEvent
+
+    /** The page with the accounts and what is left of each. */
+    data object OpenAccounts : ModelPickerEvent
     data class OpenOption(val optionId: String) : ModelPickerEvent
 
     /** The mode chip: the mode sheet. */
@@ -149,7 +155,7 @@ fun ComposerUiState.reduce(event: ComposerEvent): ComposerUiState = when (event)
 
 fun ModelPickerState.reduce(event: ModelPickerEvent): ModelPickerState = when (event) {
     ModelPickerEvent.Open -> if (enabled) copy(sheetOpen = true, path = emptyList(), query = "") else this
-    ModelPickerEvent.Close -> copy(sheetOpen = false, path = emptyList())
+    ModelPickerEvent.Close, ModelPickerEvent.OpenAgents, ModelPickerEvent.OpenAccounts -> copy(sheetOpen = false, path = emptyList())
     ModelPickerEvent.Back -> copy(path = path.dropLast(1))
     ModelPickerEvent.OpenMoreAgents -> copy(path = path + ModelSheetRoute.MoreAgents)
     is ModelPickerEvent.OpenOption -> copy(path = path + ModelSheetRoute.Option(event.optionId))

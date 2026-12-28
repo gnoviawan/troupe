@@ -171,6 +171,11 @@ sealed interface ChatNav {
 
     /** "Open in Git" on the Work sheet's Changes tab: the Files tab and its git changes. */
     data object OpenGit : ChatNav
+
+    /** The Settings pages for agents and accounts; Back comes back to the chat. */
+    data object Agents : ChatNav
+
+    data object Accounts : ChatNav
 }
 
 /**
@@ -221,6 +226,8 @@ private data class ComposerLocal(
     val assist: AssistLocal = AssistLocal(),
     /** What came of going on with another account. */
     val limitAnswer: LimitAnswer? = null,
+    /** A restart found work in the background that the page did not show yet, so it asks first. */
+    val restartAsks: Boolean = false,
     /** The chat's own draft while a sent message is back in [draft] for Edit and resend (v2 G2). */
     val setAside: ComposerDraft? = null,
     /** Whose draft [own] is on disk; null until that one has been read. */
@@ -1246,7 +1253,7 @@ class ChatViewModel(
     /** The newest limit, not the one drawn: after a move that stopped half way it names that move's account first. */
     private suspend fun goOn(ws: HostWorkspace, id: SessionId) {
         val usage = inputs.first { it.id == id.value }.usage
-        if (usage.restarting) return
+        if (usage.restarting || ws.switchState(id).value is SwitchState.Running) return
         val limit = usage.limit ?: return
         val to = limit.alternatives.firstOrNull() ?: return
         local.update { it.copy(limitAnswer = null) }
@@ -1258,6 +1265,10 @@ class ChatViewModel(
         if (event is ModelPickerEvent.PickAgent) return onPickAgent(event.agentId)
         if (event == ModelPickerEvent.Open) {
             AccountProvider.forConfig(chatOf(ws, id)?.agentConfigId)?.let { viewModelScope.launch { ws.loadAccounts(it) } }
+            return
+        }
+        if (event == ModelPickerEvent.OpenAgents || event == ModelPickerEvent.OpenAccounts) {
+            _nav.tryEmit(if (event == ModelPickerEvent.OpenAgents) ChatNav.Agents else ChatNav.Accounts)
             return
         }
         val agent = ws.agentFor(id) ?: return
@@ -1279,9 +1290,9 @@ class ChatViewModel(
 
     /**
      * A tap on an agent of the open chat's sheet. Another Ready agent arms a switch for the next send;
-     * the chat's own agent cancels an armed switch. A block other than a running turn refuses with the
-     * PWA's reason (`armAgentSwitch`), on the page, so the sheet closes; a running turn blocks the send
-     * instead, because it is the one block that clears on its own.
+     * the chat's own agent cancels an armed switch. A block refuses with the PWA's reason
+     * (`armAgentSwitch`), on the page, so the sheet closes; one that clears on its own, like a running
+     * turn, blocks the send instead.
      */
     fun onPickAgent(agentId: String) {
         val ws = sessions.workspace.value ?: return
@@ -1310,14 +1321,21 @@ class ChatViewModel(
             question = model?.pendingQuestions?.isNotEmpty() == true,
             backgroundSubagents = subagents?.any { it.status == SubagentStatus.Running } == true,
             backgroundCommands = commands?.any { it.state == BackgroundCommandState.Running } == true,
+            moving = id in ws.movingChats.value,
+            restarting = id in ws.restartingChats.value,
+            switching = ws.switchState(id).value is SwitchState.Running,
         )
     }
 
     private fun onConnectors(event: ConnectorEvent) {
-        if (event != ConnectorEvent.RestartChat) return connectors?.onEvent(event) ?: Unit
+        if (event !is ConnectorEvent.RestartChat) return connectors?.onEvent(event) ?: Unit
         val ws = sessions.workspace.value ?: return
         val chat = chatId.value?.let { chatOf(ws, SessionId(it)) } ?: return
-        connectors?.restart(ws, chat, gateInputs(ws, chat.id), transcriptAgent(ws, chat.agentConfigId)?.name ?: "This agent")
+        val agentName = transcriptAgent(ws, chat.agentConfigId)?.name ?: "This agent"
+        local.update { it.copy(restartAsks = false) }
+        connectors?.restart(ws, chat, gateInputs(ws, chat.id), agentName, event.mayStopWork) {
+            if (chatId.value == chat.id.value) local.update { it.copy(restartAsks = true) }
+        }
     }
 
     /** A switch send or cancel came back. Its message moves to the session the chat continues in, or comes back. */
@@ -1446,7 +1464,12 @@ class ChatViewModel(
         if (id.value == chatId.value && opening.value == ChatMapping.Opening.Open) {
             gateInputs(ws, id)
         } else {
-            sent.copy(turnRunning = isBusy(ws, id), queued = ws.prompt(id).value.queued.isNotEmpty() || id.value in reads.rows.value)
+            sent.copy(
+                turnRunning = isBusy(ws, id),
+                queued = ws.prompt(id).value.queued.isNotEmpty() || id.value in reads.rows.value,
+                moving = id in ws.movingChats.value,
+                restarting = id in ws.restartingChats.value,
+            )
         }
 
     private fun isBusy(ws: HostWorkspace, id: SessionId): Boolean = ws.prompt(id).value.running || chatOf(ws, id)?.busy == true
@@ -1578,7 +1601,7 @@ class ChatViewModel(
             error = model?.lastError?.takeIf { model.runState == RunState.Failed },
             agentName = agentName,
             movingTo = usage.movingTo?.let { to -> (usage.accounts as? AccountsState.Loaded)?.value?.find(to)?.name ?: "the other account" },
-            busy = usage.restarting,
+            busy = usage.restarting || i.switch is SwitchState.Running,
             answer = l.limitAnswer,
         )
     }
@@ -1653,13 +1676,15 @@ class ChatViewModel(
                 commands = i.model?.commands.orEmpty(),
                 local = l.assist,
             ).with(menus).let { assist ->
-                if (chat == null || i.workspace == null) assist else assist.copy(connectors = assist.connectors?.restartable { if (i.usage.movingTo != null) RestartCheck.Blocked(RestartBlock.Moving) else restartCheck(i.workspace, chat) })
+                if (chat == null || i.workspace == null) assist else assist.copy(connectors = assist.connectors?.restartable { restartCheck(i.workspace, chat, l.restartAsks) })
             },
         )
     }
 
-    private fun restartCheck(ws: HostWorkspace, chat: ChatSummary): RestartCheck =
-        ws.composerConnectors?.check(chat, gateInputs(ws, chat.id)) ?: RestartCheck.Blocked(RestartBlock.NotOpen)
+    private fun restartCheck(ws: HostWorkspace, chat: ChatSummary, asks: Boolean): RestartCheck {
+        val now = ws.composerConnectors?.check(chat, gateInputs(ws, chat.id)) ?: RestartCheck.Blocked(RestartBlock.NotOpen)
+        return if (asks && now is RestartCheck.Ready) RestartCheck.Ready(stopsBackgroundWork = true) else now
+    }
 
     /** Says in the chat what its agent started without. */
     private fun startedWith(ws: HostWorkspace, configId: String?, launch: LaunchConnectors) {

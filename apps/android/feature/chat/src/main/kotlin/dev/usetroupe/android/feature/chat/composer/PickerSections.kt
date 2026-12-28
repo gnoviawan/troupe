@@ -37,7 +37,7 @@ sealed interface SettingRow {
 data class PickerAgents(
     /** On the sheet itself: the agents that can start, A to Z, with the current one even when it cannot. */
     val ready: List<AgentChoice>,
-    /** Behind "More agents": those to set up, then those to install, each A to Z. */
+    /** Behind the plus: those to set up, then those to install, each A to Z. */
     val more: List<AgentChoice>,
 )
 
@@ -53,11 +53,11 @@ fun pickerAgents(picker: ModelPickerState): PickerAgents {
     return PickerAgents(ready, more)
 }
 
-/** In place of the models of an agent that cannot start: why, and where to change it. */
+/** In place of the models of an agent that cannot start: why. */
 fun agentHint(agent: AgentChoice): String? = when (agent.group) {
     AgentGroup.Ready -> null
-    AgentGroup.Install -> "${agent.name} isn't on this computer yet. Add it in Troupe on the computer."
-    AgentGroup.Setup -> "${agent.name} needs setup. Finish it in Troupe on the computer."
+    AgentGroup.Install -> "It is not on this computer yet."
+    AgentGroup.Setup -> "It is on this computer and not set up yet."
 }
 
 /** Effort-like choices, then switches. The mode has its own sheet. */
