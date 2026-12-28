@@ -64,20 +64,25 @@ function randomCase(): string | undefined {
   const [cols, rows] = size()
   const scrollback = pick([2, 5, 100])
   const term: any = new Terminal({ ...OPTIONS, cols, rows, scrollback, logLevel: 'off' })
-  const steps: (string | [number, number])[] = []
-  for (let left = 4 + below(16); left > 0; left--) {
-    if (below(5) === 0) {
-      if (hasTextBelowCursor(term)) return undefined
-      const next = size()
-      term.resize(...next)
-      steps.push(next)
-    } else {
-      const text = piece()
-      term._core.writeSync(text)
-      steps.push(text)
+  try {
+    const steps: (string | [number, number])[] = []
+    for (let left = 4 + below(16); left > 0; left--) {
+      if (below(5) === 0) {
+        if (hasTextBelowCursor(term)) return undefined
+        const next = size()
+        term.resize(...next)
+        steps.push(next)
+      } else {
+        const text = piece()
+        term._core.writeSync(text)
+        steps.push(text)
+      }
     }
+    return JSON.stringify({ cols, rows, scrollback, steps, want: dump(term, 0) })
+  } finally {
+    // Its queued clean-up would hold on to the buffers.
+    term.dispose()
   }
-  return JSON.stringify({ cols, rows, scrollback, steps, want: dump(term, 0) })
 }
 
 const cases: string[] = []

@@ -230,7 +230,6 @@ impl Buffer {
         self.cap = cap;
         self.x = self.x.min(cols - 1);
         self.y = self.y.min(rows - 1) + add_to_y;
-        self.saved.x = self.saved.x.min(cols - 1);
         self.top = 0;
         self.bottom = rows - 1;
         // The screen is the last `rows` lines; a buffer shorter than that grows at the bottom.
@@ -238,6 +237,7 @@ impl Buffer {
         if let Some(mark) = wraps {
             self.reflow(old_cols, cols, rows, mark);
         }
+        self.saved.x = self.saved.x.min(cols - 1);
         if cols < old_cols {
             for line in &mut self.lines {
                 line.resize(cols, fill);

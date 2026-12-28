@@ -20,8 +20,10 @@ impl Buffer {
         }
         let base = self.base(rows);
         let cursor = base + self.y;
+        // A prompt that left the scrollback has no line any more.
+        *mark = mark.filter(|&mark| mark >= self.dropped);
         // The lines that move along: the cursor's, the saved cursor's and the prompt's.
-        let old = [cursor, self.saved.y, mark.map_or(0, |mark| mark.saturating_sub(self.dropped))];
+        let old = [cursor, self.saved.y, mark.map_or(0, |mark| mark - self.dropped)];
         let mut new = old;
         let (len, mut start) = (self.lines.len(), 0);
         let mut lines = std::mem::take(&mut self.lines).into_iter().peekable();
@@ -32,13 +34,19 @@ impl Buffer {
             }
             let end = start + group.len();
             let fits = if cols > old_cols { group.len() == 1 } else { group.len() == 1 && group[0].text_width() <= cols };
+            // The saved cursor stays at its character, also when that moves to another line.
+            let mut saved = (start..end).contains(&old[1]).then(|| (old[1] - start, self.saved.x));
             if !fits && !(start..end).contains(&cursor) {
-                group = rewrap(group, old_cols, cols);
+                group = rewrap(group, old_cols, cols, &mut saved);
             }
             for (old, new) in old.iter().zip(&mut new) {
                 if (start..end).contains(old) {
                     *new = self.lines.len() + (old - start).min(group.len() - 1);
                 }
+            }
+            if let Some((row, col)) = saved {
+                new[1] = self.lines.len() + row.min(group.len() - 1);
+                self.saved.x = col;
             }
             self.lines.extend(group);
             start = end;
@@ -63,10 +71,17 @@ impl Buffer {
     }
 }
 
-/// The lines of one wrapped line, wrapped at `cols` instead of `old_cols`.
-fn rewrap(old: Vec<Line>, old_cols: usize, cols: usize) -> Vec<Line> {
+/// The lines of one wrapped line, wrapped at `cols` instead of `old_cols`. `place` is a row and
+/// a column in them.
+fn rewrap(old: Vec<Line>, old_cols: usize, cols: usize, place: &mut Option<(usize, usize)>) -> Vec<Line> {
     let mut cells = Vec::with_capacity(old.len() * old_cols);
+    let mut placed = None;
     for (at, line) in old.iter().enumerate() {
+        if let Some((row, col)) = *place
+            && row == at
+        {
+            placed = Some(cells.len() + col);
+        }
         cells.extend_from_slice(&line.cells[..wrapped_width(line, old.get(at + 1), old_cols)]);
     }
     // The cursor's line isn't wrapped again, so its edge may have cut a wide character in two.
@@ -74,6 +89,14 @@ fn rewrap(old: Vec<Line>, old_cols: usize, cols: usize) -> Vec<Line> {
         cells.push(Cell::spacer(Style::default()));
     }
     let lengths = wrap(&cells, cols);
+    if let Some(mut col) = placed {
+        let mut row = 0;
+        while row + 1 < lengths.len() && col >= lengths[row] {
+            col -= lengths[row];
+            row += 1;
+        }
+        *place = Some((row, col));
+    }
     let (mut old, mut lines) = (VecDeque::from(old), Vec::with_capacity(lengths.len().max(1)));
     let mut from = 0;
     for length in lengths {

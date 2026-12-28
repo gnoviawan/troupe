@@ -130,6 +130,32 @@ fn text(term: &Term) -> Vec<String> {
 }
 
 #[test]
+fn the_saved_cursor_stays_at_its_character() {
+    let widths = [2, 3, 20, 4];
+    for (at, ch) in "abcdefgh".chars().enumerate() {
+        for steps in 1..=widths.len() {
+            let mut term = Term::new(4, 8);
+            term.advance(format!("abcdefgh\x1b[{};{}H\x1b7\x1b[3;1H$", at / 4 + 1, at % 4 + 1).as_bytes());
+            for &cols in &widths[..steps] {
+                term.resize(cols, 8);
+            }
+            term.advance(b"\x1b8");
+            let (row, col) = (term.screen_start() + term.cursor().row, term.cursor().col);
+            assert_eq!(term.lines()[row].cells[col].ch, ch, "after {:?}", &widths[..steps]);
+        }
+    }
+}
+
+#[test]
+fn a_prompt_that_left_the_scrollback_gets_no_status() {
+    let mut term = Term::with_scrollback(6, 2, 0);
+    term.advance(b"\x1b]133;A;termul\x07$ cmd\r\none\r\ntwo");
+    term.resize(5, 2);
+    term.advance(b"\x1b]133;D;2;termul\x07");
+    assert!(term.lines().iter().all(|line| line.status.is_none()), "{:?}", text(&term));
+}
+
+#[test]
 fn a_command_gets_its_status_after_its_prompt_moved() {
     let mut term = Term::new(10, 4);
     term.advance(b"a long line of output\r\n\x1b]133;A;termul\x07$ make\r\nand more of it");
