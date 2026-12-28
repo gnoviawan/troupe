@@ -29,6 +29,7 @@ import dev.usetroupe.android.core.net.ws.HostConnection
 import dev.usetroupe.android.core.net.ws.SocketFactory
 import dev.usetroupe.android.core.net.ws.SocketListener
 import dev.usetroupe.android.fakes.FakeSignIn
+import dev.usetroupe.android.fakes.NoSnapshots
 import dev.usetroupe.android.feature.hosts.HostsLogic.AddHostInput
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.session.AppSessions
@@ -193,7 +194,7 @@ class FirstPairingTest {
             dispatcher = main.dispatcher,
         )
 
-        val sessions = AppSessions(manager, cacheFor = { null }, scope = appScope)
+        val sessions = AppSessions(manager, cacheFor = { null }, snapshots = NoSnapshots, scope = appScope)
 
         private val controller = HostsController(
             repository = repository,

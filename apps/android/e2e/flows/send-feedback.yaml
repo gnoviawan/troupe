@@ -62,9 +62,14 @@ onFlowComplete:
     index: 1
 
 # Home asks an agent it does not know yet what it offers, which starts it. That happens here, before
-# the agents are stopped, so that the message is what starts the next one.
+# the agents are stopped, so that the message is what starts the next one. The keyboard goes first:
+# its own key is called Back too.
+- hideKeyboard
 - runFlow: common/home.yaml
-- tapOn: "alpha-app, \\d+ chats?"
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: alpha-app
 - runFlow: common/home-agent.yaml
 - runFlow:
     file: common/restart-agents.yaml
