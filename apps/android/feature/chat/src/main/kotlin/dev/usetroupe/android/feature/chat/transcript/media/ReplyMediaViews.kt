@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -129,25 +130,27 @@ private fun ImageGridView(images: List<ReplyMediaItem>, onOpen: (Int) -> Unit) {
         ) {
             ImageTile(images[0], rememberMediaImage(images[0].url, TILE_IMAGE_PX), Modifier.weight(2f).fillMaxHeight()) { onOpen(0) }
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(GridGap)) {
-                ImageTile(images[1], rememberMediaImage(images[1].url, TILE_IMAGE_PX), Modifier.weight(1f).fillMaxWidth()) { onOpen(1) }
-                ImageTile(images[2], rememberMediaImage(images[2].url, TILE_IMAGE_PX), Modifier.weight(1f).fillMaxWidth(), more = grid.hidden) { onOpen(2) }
+                ImageTile(images[1], rememberMediaImage(images[1].url, TILE_IMAGE_PX), Modifier.weight(1f).fillMaxWidth(), small = true) { onOpen(1) }
+                ImageTile(images[2], rememberMediaImage(images[2].url, TILE_IMAGE_PX), Modifier.weight(1f).fillMaxWidth(), more = grid.hidden, small = true) { onOpen(2) }
             }
         }
     }
 }
 
 private const val CHIP_NAME = 48
+private const val TIGHT_CHIP_NAME = 16
 
-/** Why [name] is not shown. The reason ends the sentence, so a long name is cut and the lines are not. */
+/** Why [name] is not shown. The reason ends the sentence, so a long name is cut and the lines are not, [tight] where few fit. */
 @Composable
-internal fun MediaFailedChip(name: String, why: MediaFailure, modifier: Modifier = Modifier, plays: Boolean = false) {
-    val short = if (name.length <= CHIP_NAME) name else name.take(CHIP_NAME - 1).trimEnd() + "…"
+internal fun MediaFailedChip(name: String, why: MediaFailure, modifier: Modifier = Modifier, plays: Boolean = false, tight: Boolean = false) {
+    val room = if (tight) TIGHT_CHIP_NAME else CHIP_NAME
+    val short = if (name.length <= room) name else name.take(room - 1).trimEnd() + "…"
     MediaAltChip(mediaFailureText(short, why, plays), modifier, description = mediaFailureText(name, why, plays), maxLines = Int.MAX_VALUE)
 }
 
 /** A crop-filled tile on `muted`: a picture glyph until the pixels arrive, the reason when they never do. */
 @Composable
-private fun ImageTile(item: ReplyMediaItem, state: MediaImageState, modifier: Modifier, more: Int = 0, onClick: () -> Unit) {
+private fun ImageTile(item: ReplyMediaItem, state: MediaImageState, modifier: Modifier, more: Int = 0, small: Boolean = false, onClick: () -> Unit) {
     val colors = TroupeTheme.colors
     val label = (state as? MediaImageState.Failed)?.let { mediaFailureText(item.name, it.why) } ?: item.alt.ifEmpty { "image" }
     Box(
@@ -160,7 +163,7 @@ private fun ImageTile(item: ReplyMediaItem, state: MediaImageState, modifier: Mo
         when (state) {
             is MediaImageState.Ready -> Image(state.bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             is MediaImageState.Loading -> Icon(TroupeIcons.ImageIcon, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(20.dp))
-            is MediaImageState.Failed -> MediaFailedChip(item.name, state.why, Modifier.clearAndSetSemantics {}.padding(8.dp))
+            is MediaImageState.Failed -> MediaFailedChip(item.name, state.why, Modifier.clearAndSetSemantics {}.padding(8.dp), tight = small || LocalDensity.current.fontScale > 1.3f)
         }
         if (more > 0) {
             Box(Modifier.fillMaxSize().background(colors.background.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {

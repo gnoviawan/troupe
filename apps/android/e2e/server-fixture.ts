@@ -65,7 +65,7 @@
  *                          touch screen, so `/device?touches=1` draws it in a recording
  *   POST /repo/write?path=docs/guide.md   an agent's edit in alpha-app: one more line at the end of that file
  *   POST /repo/picture?path=charts/sales.jpg   an agent's picture in alpha-app: `media/c1-photo.jpg`, or
- *                          `media/c2-run.mp4` for a path that ends in .mp4. git does not see it
+ *                          `media/c2-run.mp4` for .mp4, or 1.4 MB of stripes for .bmp. git does not see it
  *   POST /repo/check?committed=README.md&left=docs/guide.md&title=T   what is on disk in alpha-app: the files
  *                          of the last commit, those still changed, and its title; 409 when they differ
  *   POST /github/mode?mode=connected|signed_out|cli_missing   what the server's `gh` reports:
@@ -167,6 +167,25 @@ interface SidebarRecord {
     [field: string]: unknown
   }
   [field: string]: unknown
+}
+
+/** A 24-bit BMP of a red, a green and a blue stripe. Its rows run from the bottom up, so red is the end of the file. */
+function stripes(width: number, height: number): Buffer {
+  const row = Math.ceil((width * 3) / 4) * 4
+  const bmp = Buffer.alloc(54 + row * height)
+  bmp.write('BM', 0, 'latin1')
+  bmp.writeUInt32LE(bmp.length, 2)
+  bmp.writeUInt32LE(54, 10)
+  bmp.writeUInt32LE(40, 14)
+  bmp.writeInt32LE(width, 18)
+  bmp.writeInt32LE(height, 22)
+  bmp.writeUInt16LE(1, 26)
+  bmp.writeUInt16LE(24, 28)
+  for (let y = 0; y < height; y++) {
+    const channel = Math.floor((y * 3) / height)
+    for (let x = 0; x < width; x++) bmp[54 + y * row + x * 3 + channel] = 200
+  }
+  return bmp
 }
 
 /**
@@ -1383,12 +1402,16 @@ async function main(): Promise<void> {
           }
           case 'POST /repo/picture': {
             const path = url.searchParams.get('path') ?? ''
-            if (!/^[\w-]+(\/[\w-]+)*\.(jpg|mp4)$/.test(path))
-              return json({ error: 'path is a .jpg or .mp4 file' }, 400)
+            if (!/^[\w-]+(\/[\w-]+)*\.(jpg|mp4|bmp)$/.test(path))
+              return json({ error: 'path is a .jpg, .mp4 or .bmp file' }, 400)
             const dir = join(fixture.workspace, SEED.projects[0].dir)
-            const media = path.endsWith('.mp4') ? 'c2-run.mp4' : 'c1-photo.jpg'
             await appendFile(join(dir, '.git/info/exclude'), `/${path}\n`)
             await mkdir(dirname(join(dir, path)), { recursive: true })
+            if (path.endsWith('.bmp')) {
+              await writeFile(join(dir, path), stripes(800, 600))
+              return json({ path })
+            }
+            const media = path.endsWith('.mp4') ? 'c2-run.mp4' : 'c1-photo.jpg'
             await copyFile(
               join(dirname(fileURLToPath(import.meta.url)), 'media', media),
               join(dir, path)

@@ -233,7 +233,10 @@ internal fun TableGrid(table: MdTable, minWidth: Dp, cellPadding: PaddingValues,
             allRows.forEachIndexed { rowIndex, row ->
                 for (col in 0 until columns) {
                     val cell = row.getOrNull(col) ?: emptyList()
-                    val inlines = remember(cell) { cell.filterNot { it is MdImage && it.url.isNotBlank() } }
+                    val inlines = remember(cell) {
+                        val words = cell.filterNot { it is MdImage && it.url.isNotBlank() }
+                        if (words.size == cell.size) cell else trimmed(words)
+                    }
                     val shown = pictures[rowIndex].getOrNull(col).orEmpty()
                     val header = rowIndex == 0
                     val prose = remember(inlines, colors, actions) { buildProse(inlines, colors, actions) }
@@ -249,7 +252,7 @@ internal fun TableGrid(table: MdTable, minWidth: Dp, cellPadding: PaddingValues,
                                 actions.onMedia(lightboxItems(gallery), lightboxItems(gallery.take(gallery.indexOfFirst { it === item })).size)
                             }
                         }
-                        if (shown.isEmpty() || inlines.any { it !is MdText || it.text.isNotBlank() }) ProseText(
+                        if (shown.isEmpty() || inlines.isNotEmpty()) ProseText(
                             prose,
                             TroupeTheme.typography.body.copy(
                                 fontSize = 14.sp,

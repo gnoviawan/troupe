@@ -115,6 +115,8 @@ class AgentPictureTest {
         open(listOf(task, run.copy(content = run.content + ToolCallContent.Content(shot)), answer), "/src/troupe-web/shots/settings.png")
         composeRule.onNodeWithText("Worked", substring = true).performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Ran 1 command", substring = true).performClick()
+        composeRule.waitForIdle()
         composeRule.onNode(hasContentDescription("bun test", substring = true) and hasClickAction()).performClick()
         drawn("/src/troupe-web/shots/settings.png", "V57-app-step-dark")
         composeRule.onNodeWithContentDescription("settings.png").assertIsDisplayed()

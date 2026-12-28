@@ -3,6 +3,8 @@
 # (pictures-missing.png); once they are, both show without leaving the chat (pictures.png); a tap
 # opens the picture full screen with Save (picture-open.png); the video plays in the same viewer
 # (video-plays.png); and after leaving and reopening the chat both are there (pictures-reopened.png).
+# A picture of 1.4 MB comes in three parts of the file (picture-large.png): a red, a green and a blue
+# stripe, the red one from the file's last part.
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
@@ -81,3 +83,23 @@ appId: ${APP_ID}
     timeout: 20000
 - waitForAnimationToEnd
 - takeScreenshot: pictures-reopened
+
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /repo/picture?path=charts/stripes.bmp
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[REPLY:20] Large ![Three stripes](charts/stripes.bmp)"
+- extendedWaitUntil:
+    visible: "Three stripes"
+    timeout: 30000
+- hideKeyboard
+- waitForAnimationToEnd
+- tapOn: "Three stripes"
+- extendedWaitUntil:
+    visible: "Save"
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: picture-large

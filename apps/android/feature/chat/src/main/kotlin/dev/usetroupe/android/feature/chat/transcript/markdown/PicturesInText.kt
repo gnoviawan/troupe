@@ -44,7 +44,7 @@ internal fun partsAtPictures(inlines: List<MdInline>): List<TextPart>? {
 private const val JOINTS = ".,;:!?)(|/→-–—"
 
 /** [words] without the space around them; none when only a full stop or an arrow stood beside the picture. */
-private fun trimmed(words: List<MdInline>): List<MdInline> {
+internal fun trimmed(words: List<MdInline>): List<MdInline> {
     if (words.all { it is MdText && it.text.all { c -> c.isWhitespace() || c in JOINTS } || it == MdHardBreak }) return emptyList()
     val blank = { node: MdInline -> node == MdHardBreak || node is MdText && node.text.isBlank() }
     val kept = words.dropWhile(blank).dropLastWhile(blank).toMutableList()

@@ -47,6 +47,7 @@ import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
 import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaKind
 import dev.usetroupe.android.feature.chat.transcript.media.TILE_IMAGE_PX
 import dev.usetroupe.android.feature.chat.transcript.media.mediaAddress
+import dev.usetroupe.android.feature.chat.transcript.media.mediaFailureText
 import dev.usetroupe.android.feature.chat.transcript.media.rememberMediaImage
 
 /** Pictures, and what the reader turns over or opens to read, in the tool list. */
@@ -74,10 +75,12 @@ internal fun Picture(written: String, alt: String, ratio: Double?, radius: Dp, w
     val actions = LocalMarkdownActions.current
     val place = LocalMediaPlace.current
     val src = remember(written, place) { mediaAddress(written, place) }
-    val image = (rememberMediaImage(src, TILE_IMAGE_PX) as? MediaImageState.Ready)?.bitmap
+    val state = rememberMediaImage(src, TILE_IMAGE_PX)
+    val image = (state as? MediaImageState.Ready)?.bitmap
     val own = image?.takeIf { it.width > 0 && it.height > 0 }?.let { it.width.toDouble() / it.height }
     val shape = RoundedCornerShape(radius)
     val name = alt.ifEmpty { "Image" }
+    val words = (state as? MediaImageState.Failed)?.let { mediaFailureText(name, it.why) } ?: name
     val open = onOpen ?: { actions.onMedia(listOf(ReplyMediaItem(ReplyMediaKind.Image, src, alt)), 0) }
     Box(
         Modifier
@@ -92,7 +95,7 @@ internal fun Picture(written: String, alt: String, ratio: Double?, radius: Dp, w
                     Modifier
                 },
             )
-            .semantics(mergeDescendants = true) { contentDescription = name },
+            .semantics(mergeDescendants = true) { contentDescription = if (onOpen == null) words else name },
         contentAlignment = Alignment.Center,
     ) {
         if (image != null) {
@@ -100,7 +103,7 @@ internal fun Picture(written: String, alt: String, ratio: Double?, radius: Dp, w
         } else if (onOpen == null) {
             Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(TroupeIcons.ImageIcon, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(20.dp))
-                CardWords(name, TroupeTheme.typography.caption.copy(textAlign = TextAlign.Center), colors.mutedForeground, maxLines = 2)
+                CardWords(words, TroupeTheme.typography.caption.copy(textAlign = TextAlign.Center), colors.mutedForeground, maxLines = 3)
             }
         }
     }

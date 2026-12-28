@@ -3,6 +3,7 @@ package dev.usetroupe.android.feature.chat.transcript.cards
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
@@ -28,17 +29,16 @@ class CardPicturesTest : CardsTestBase() {
         val asked = mutableSetOf<String?>()
         place = MediaPlace("host-a", "/work/alpha")
         loader = object : MediaLoader {
-            override suspend fun image(url: String, maxPx: Int): ImageBitmap? = null
-
             override suspend fun videoInfo(url: String): VideoInfo? = null
 
-            override fun shown(url: String, maxPx: Int): ImageBitmap {
+            override suspend fun image(url: String, maxPx: Int): ImageBitmap {
                 asked += ComputerFile.of(url)?.path
                 return Bitmap.createBitmap(320, 200, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF3F8F6F.toInt()) }.asImageBitmap()
             }
         }
         show("```openui\nroot = Stack([ImageBlock(\"charts/sales.png\", \"Sales chart\")])\n```")
-        rule.onNodeWithContentDescription("Sales chart", useUnmergedTree = true).assertIsDisplayed()
+        // Only a picture that is drawn can be opened.
+        rule.onNodeWithContentDescription("Sales chart", useUnmergedTree = true).assertIsDisplayed().assertHasClickAction()
         assertEquals(setOf<String?>("/work/alpha/charts/sales.png"), asked)
         rule.onRoot().captureRoboImage("build/outputs/roborazzi/V57-card-dark.png")
     }
