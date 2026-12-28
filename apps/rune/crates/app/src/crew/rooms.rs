@@ -547,7 +547,7 @@ impl State {
     }
 
     /// What Send would send: the text and who it names.
-    pub(super) fn group_message(&self, group: &CrewGroupView) -> (String, Vec<String>) {
+    pub(crate) fn group_message(&self, group: &CrewGroupView) -> (String, Vec<String>) {
         let Some(room) = self.crew_ui.rooms.group(&group.id) else { return Default::default() };
         let picked: Vec<_> = room.draft.pills().map(|(range, id)| (range, id.to_owned())).collect();
         crew_mentions::message(&room.draft.text, &picked, &self.group_people(group))
