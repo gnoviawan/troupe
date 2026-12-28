@@ -67,3 +67,7 @@ fn talks_of(metadata: &SessionMetadata, records: &[PersistedEventRecord]) -> Vec
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "talks_tests.rs"]
+mod tests;

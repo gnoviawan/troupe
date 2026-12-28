@@ -1,2 +1,158 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! What a member finds of its own earlier work, and what it does not.
+//! What of the transcripts a member finds, and where a turn says it looked.
+
+use super::*;
+use crate::crew::rooms::model::{End, Target};
+use crate::crew::rooms::store::DB_FILE_NAME;
+
+const GROUP: &str = "launch";
+
+fn store() -> (RoomStore, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = RoomStore::open(&dir.path().join(DB_FILE_NAME)).unwrap();
+    (store, dir)
+}
+
+fn target(member: &str) -> Target {
+    Target {
+        member_id: member.to_string(),
+        name: member.to_uppercase(),
+        hire: 1,
+    }
+}
+
+/// The user asks `member` for `text` at `at`, and it works on that in `chat`.
+fn runs(store: &RoomStore, text: &str, member: &str, chat: &str, at: i64) -> Turn {
+    let entries = store.post(GROUP, text, &[], vec![target(member)], None, at);
+    let id = entries.unwrap()[1].id().to_string();
+    store.claim(&id, at).unwrap().unwrap();
+    store.accepted(&id, chat).unwrap().unwrap()
+}
+
+fn answered(store: &RoomStore, text: &str, member: &str, at: i64) -> Turn {
+    let turn = runs(store, text, member, "a-chat", at);
+    let end = End::Done(Some(format!("{text} Yes.")));
+    let done = store.finish(&turn.id, TurnState::Running, end, at);
+    done.unwrap().unwrap()
+}
+
+/// Ana, from `chat`, which is for `group`.
+fn ana<'a>(chat: &'a str, group: Option<&'a str>) -> Look<'a> {
+    Look {
+        member: "ana",
+        hire: 1,
+        chat,
+        group,
+    }
+}
+
+fn found(store: &RoomStore, look: Look<'_>) -> Vec<Piece> {
+    let mut found = Vec::new();
+    let reached = store.look_back(
+        look,
+        i64::MAX,
+        |_| true,
+        |piece| {
+            found.push(piece);
+            ControlFlow::Continue(())
+        },
+    );
+    assert_eq!(reached.unwrap(), None);
+    found
+}
+
+#[test]
+fn a_member_finds_its_own_turns_and_in_a_group_what_was_posted() {
+    let (store, _dir) = store();
+    answered(&store, "One?", "ana", 10);
+    answered(&store, "Two?", "ben", 20);
+    let now = runs(&store, "Three?", "ana", "ana-launch", 30);
+
+    let own = found(&store, ana("ana-home", None));
+    let texts: Vec<_> = own.iter().map(|piece| piece.text.as_deref()).collect();
+    assert_eq!(texts, [None, Some("One? Yes.")]);
+    assert_eq!(own[0].state, TurnState::Running);
+    assert_eq!(own[1].asked, AskedBy::User("One?".to_string()));
+    assert_eq!(own[1].at, 10);
+    assert!(own.iter().all(|piece| piece.by == By::Itself));
+
+    // The turn that looks is not what it looks for.
+    let here = found(&store, ana("ana-launch", Some(GROUP)));
+    assert!(here.iter().all(|piece| piece.id != PieceId::Entry(now.seq)));
+    let by = |by: &By| here.iter().filter(|piece| piece.by == *by).count();
+    assert_eq!(by(&By::User), 3);
+    assert_eq!(by(&By::Itself), 1);
+    assert_eq!(by(&By::Teammate("BEN".to_string())), 1);
+}
+
+#[test]
+fn a_look_can_break_off_and_go_on_from_there() {
+    let (store, _dir) = store();
+    for at in 1..=5 {
+        answered(&store, "Go", "ana", at);
+    }
+    let look = ana("ana-home", None);
+    let mut seen = Vec::new();
+    let mut take_two = |before: i64| {
+        let mut left = 2;
+        let mut add = |piece: Piece| {
+            seen.push(piece.at);
+            left -= 1;
+            if left == 0 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        };
+        store.look_back(look, before, |_| true, &mut add).unwrap()
+    };
+    assert_eq!(take_two(i64::MAX), Some(4));
+    assert_eq!(take_two(4), Some(2));
+    assert_eq!(take_two(2), None);
+    assert_eq!(seen, [5, 4, 3, 2, 1]);
+}
+
+#[test]
+fn a_piece_is_asked_for_by_its_number() {
+    for (text, id) in [
+        ("812", PieceId::Entry(812)),
+        (" [turn 812] ", PieceId::Entry(812)),
+        ("c34", PieceId::Talk('c', 34)),
+        ("turn t5", PieceId::Talk('t', 5)),
+    ] {
+        assert_eq!(PieceId::parse(text), Some(id), "{text}");
+        assert_eq!(PieceId::parse(&id.to_string()), Some(id));
+    }
+    for nothing in ["", "turn", "c", "x9", "é", "c-1"] {
+        assert_eq!(PieceId::parse(nothing), None, "{nothing}");
+    }
+}
+
+#[test]
+fn a_turn_keeps_each_place_it_looked_in_once() {
+    let (store, dir) = store();
+    let turn = runs(&store, "One?", "ana", "ana-launch", 1);
+    let ads = Place::Group {
+        id: "ads".to_string(),
+    };
+    let first = store.looked(&turn.id, std::slice::from_ref(&ads));
+    let first = first.unwrap().unwrap();
+    assert_eq!(first.looked_in, std::slice::from_ref(&ads));
+    assert!(first.rev > turn.rev, "clients hear of it");
+    let both = [ads.clone(), Place::Personal];
+    let second = store.looked(&turn.id, &both).unwrap().unwrap();
+    assert_eq!(second.looked_in, both);
+    assert_eq!(store.looked(&turn.id, &both).unwrap(), None);
+    assert!(store.looked("nobody", &both).is_err());
+
+    // A place that only a newer host knows hides neither the turn nor the rest.
+    let db = Connection::open(dir.path().join(DB_FILE_NAME)).unwrap();
+    db.execute(
+        "UPDATE entry SET looked_json = '[{\"kind\":\"moon\"},{\"kind\":\"personal\"}]'
+         WHERE id = ?1",
+        [&turn.id],
+    )
+    .unwrap();
+    let read = store.turn(&turn.id).unwrap().unwrap();
+    assert_eq!(read.looked_in, [Place::Personal]);
+}

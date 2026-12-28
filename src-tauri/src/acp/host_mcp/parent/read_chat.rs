@@ -1,6 +1,6 @@
 //! `ReadChat` frames: any chat on this host, in any project, rendered by
-//! `host_mcp::chat_reader`. A crew member reads no other chat of the crew. Logs carry redacted ids and counts, never titles
-//! or message text.
+//! `host_mcp::chat_reader`. A crew member reads no other chat of the crew. Logs
+//! carry redacted ids and counts, never titles or message text.
 
 use serde_json::Value;
 

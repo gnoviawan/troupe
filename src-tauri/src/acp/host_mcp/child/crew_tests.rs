@@ -1,4 +1,4 @@
-//! `crew_hand_off` as an agent calls it: an MCP client on the child's stdio
+//! `crew_hand_off` and `crew_look_back` as an agent calls them: an MCP client on the child's stdio
 //! transport, through the real parent.
 
 use serde_json::{json, Value};
@@ -9,12 +9,22 @@ use crate::acp::host_mcp::gateway_harness::Harness;
 
 /// `(is_error, reply)` of one call.
 async fn hand_off(config: ChildConfig) -> (bool, Value) {
+    let arguments = json!({
+        "to": "ben", "title": "Check the stock", "message": "How many are left?"
+    });
+    call(config, "crew_hand_off", arguments).await
+}
+
+async fn look_back(config: ChildConfig) -> (bool, Value) {
+    call(config, "crew_look_back", json!({ "query": "stock" })).await
+}
+
+async fn call(config: ChildConfig, tool: &'static str, arguments: Value) -> (bool, Value) {
     let (tx, rx) = tokio::sync::oneshot::channel();
     with_mcp_session(config, |mut writer, mut reader| async move {
         let request = json!({
             "jsonrpc": "2.0", "id": 100, "method": "tools/call",
-            "params": { "name": "crew_hand_off", "arguments": {
-                "to": "ben", "title": "Check the stock", "message": "How many are left?" } },
+            "params": { "name": tool, "arguments": arguments },
         });
         send_line(&mut writer, &request.to_string()).await;
         let _ = tx.send(read_json_id(&mut reader, 100).await);
@@ -52,4 +62,33 @@ fn a_member_hands_off_in_its_own_chat_and_nowhere_else() {
     assert!(refused, "{reply}");
     assert_eq!(reply["code"], "CREW_ROOMS_UNAVAILABLE");
     assert!(!reply["message"].as_str().unwrap().is_empty());
+}
+
+#[test]
+fn only_a_member_looks_back_and_only_from_the_chat_that_is_at_work() {
+    let crew = crate::crew::installed_for_test();
+    let member = crate::crew::test_member("mcp-look-back");
+    let view = crew.upsert_member(member, None).unwrap();
+    let hire = view.state.member("mcp-look-back").unwrap().created_at;
+    let member = crate::crew::MemberId::parse("mcp-look-back").unwrap();
+    crew.set_member_chat(&member, hire, Some("mcp-look-back-chat"))
+        .unwrap();
+    let (harness, configs) = Harness::new(&[
+        ("mcp-look-back-chat", None),
+        ("mcp-looks-at-nobody", Some("proj-1")),
+    ]);
+
+    let look = |at: usize| harness.runtime.block_on(look_back(configs[at].clone()));
+    let (refused, reply) = look(1);
+    assert!(refused, "{reply}");
+    assert_eq!(reply["code"], "not_a_member_chat");
+    // No transcripts are installed here, so a member's call gets that far.
+    let (_, reply) = look(0);
+    assert_eq!(reply["code"], "CREW_ROOMS_UNAVAILABLE");
+    // A second chat of the same agent at work: nobody knows which one asks.
+    let agent = &configs[0].agent_id;
+    harness.server().begin_turn(agent, "mcp-look-back-group");
+    let (refused, reply) = look(0);
+    assert!(refused, "{reply}");
+    assert_eq!(reply["code"], "no_turn");
 }
