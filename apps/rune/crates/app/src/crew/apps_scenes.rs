@@ -9,7 +9,7 @@ use model::settings::mcp_install::{Filling, Flow, Probe, Target};
 use rune::TextEdit;
 use serde_json::{Value, json};
 
-use super::apps::{SettingsPage, Tab};
+use super::apps::{Asking, SettingsPage, Tab};
 use crate::State;
 use crate::mcp_install::{For, INSTALL};
 
@@ -147,6 +147,17 @@ pub fn sheet_scene(s: &mut State) {
     s.crew_apps.sheet = Some("gmail".into());
 }
 
+/// What Remove asks, and what Sign out asks: both name who loses the app.
+pub fn remove_scene(s: &mut State) {
+    sheet_scene(s);
+    s.crew_apps.asking = Some(Asking::Remove);
+}
+
+pub fn sign_out_scene(s: &mut State) {
+    sheet_scene(s);
+    s.crew_apps.asking = Some(Asking::SignOut);
+}
+
 /// A sign-in that did not work, with the technical reason open under Details.
 pub fn sheet_refused_scene(s: &mut State) {
     sign_in_scene(s);
@@ -194,6 +205,14 @@ pub fn who_scene(s: &mut State) {
     s.mcp_ui.install.who = For::Crew;
     s.mcp_ui.install.flow = Flow::Done { target, server: Value::Object(app), probe: Probe::Connected(6) };
     s.overlays.open(INSTALL);
+}
+
+/// The same with two on "Without asking": Bima, who is on, and Leo, who is not.
+pub fn who_free_scene(s: &mut State) {
+    who_scene(s);
+    for m in s.crew.members.iter_mut().filter(|m| m.id == "bima" || m.id == "leo") {
+        m.rest.insert("approvals".into(), json!("allowAll"));
+    }
 }
 
 /// The same with nobody on: Done waits, and "Do it later" does not.

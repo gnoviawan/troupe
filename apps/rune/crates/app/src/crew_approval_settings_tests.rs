@@ -427,3 +427,68 @@ fn the_rail_has_crews_pages_first_and_says_which_ones_leave() {
     tap(&mut rt, "crew-settings-nav-general");
     assert!(rt.state.settings_window().is_some());
 }
+
+#[test]
+fn everyone_on_without_asking_is_named_without_a_rule() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = State::default();
+        crew::approval_settings_free_scene(&mut s);
+        let mut rt = runtime_with(s, size);
+        assert!(present(&rt, "crew-free-leo") && present(&rt, "crew-free-group-shop"));
+        assert!(!present(&rt, "crew-rules-empty"), "somebody does act without asking");
+        assert!(!present(&rt, "crew-free-mia"), "who asks first is not named");
+        assert!(texts(&rt).iter().any(|w| w == "2"), "the count is of what the card shows");
+        rt.update_if(|s, _| {
+            s.crew.groups[0].archived = true;
+            s.crew_ui.approval_settings.rules_support = Support::No;
+            true
+        });
+        rt.frame(0.016);
+        assert!(!present(&rt, "crew-free-group-shop"), "nobody works in an archived group");
+        assert!(present(&rt, "crew-free-leo") && present(&rt, "crew-rules-older"), "known without the rules");
+    }
+}
+
+#[test]
+fn a_teammate_on_without_asking_has_a_way_to_brain_and_a_group_to_its_page() {
+    let mut s = State::default();
+    crew::approval_settings_free_scene(&mut s);
+    let mut rt = runtime_with(s, DESKTOP);
+    tap(&mut rt, "crew-free-open-leo");
+    assert_eq!(rt.state.about_member_id().as_deref(), Some("leo"));
+    assert_eq!(rt.state.crew_ui.about_tab, crate::crew::about_state::AboutTab::Brain);
+    let mut s = State::default();
+    crew::approval_settings_free_scene(&mut s);
+    let mut rt = runtime_with(s, DESKTOP);
+    tap(&mut rt, "crew-free-group-open-shop");
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Group { id: "shop".into() });
+    assert_eq!(rt.state.crew_ui.groups.about.as_deref(), Some("shop"));
+}
+
+/// The host holds only what an AI sends a request for, so no place may promise more.
+#[test]
+fn what_always_asks_is_said_the_same_way_in_all_three_places() {
+    let places: [fn(&mut State); 3] = [crew::approval_settings_scene, crew::apps_connect_scene, crew::about_brain_scene];
+    for size in [DESKTOP, PHONE] {
+        for place in places {
+            let mut s = State::default();
+            place(&mut s);
+            let words = texts(&runtime_with(s, size));
+            assert!(words.iter().any(|w| w.contains(crew::approval_settings::ALWAYS_ASKS)), "{words:?}");
+            assert!(!words.iter().any(|w| w.contains("always set to ask") || w.contains("ask you every time")));
+        }
+    }
+}
+
+#[test]
+fn a_device_is_said_to_approve_or_not_and_never_to_only_watch() {
+    let rt = runtime_with(scene(), DESKTOP);
+    let words = texts(&rt);
+    assert!(words.iter().any(|w| w == "Can't approve") && words.iter().any(|w| w == "Can approve"));
+    assert!(!words.iter().any(|w| w == "Watch only" || w.contains("until you allow them")), "it still writes");
+    assert!(words.iter().any(|w| w.starts_with("Every device with full control can approve until you turn that off here.")));
+    let mut s = scene();
+    s.crew_ui.approval_settings.approve_support = Support::No;
+    let words = texts(&runtime_with(s, DESKTOP));
+    assert!(!words.iter().any(|w| w.contains("turn that off here")), "an older computer has no such switch");
+}

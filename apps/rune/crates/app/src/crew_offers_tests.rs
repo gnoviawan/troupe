@@ -450,9 +450,9 @@ fn keep_asking_and_settings_say_where_a_member_on_just_do_it_still_asks() {
     tap(&mut rt, "crew-offer-keep-a");
     update(&mut rt, |s| answer(s, ANSWER, Ok(json!({}))));
     assert_eq!(outcome(&rt, "a"), "Leo asks only in groups that ask first.");
-    let words = "Leo is set to \"Without asking\" for everything, and asks only in groups that ask first.";
+    let words = "A teammate on \"Without asking\" then asks only in groups that ask first.";
     update(&mut rt, State::open_crew_approvals);
-    assert!(says(&rt, words));
+    assert!(says(&rt, words) && says(&rt, "Acts without asking, except in groups that ask first"));
     update(&mut rt, |s| s.crew.members.iter_mut().for_each(|m| drop(m.rest.remove("approvals"))));
     assert!(!says(&rt, words) && says(&rt, "that teammate asks again next time"));
 }

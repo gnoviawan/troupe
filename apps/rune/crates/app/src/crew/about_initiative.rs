@@ -19,9 +19,10 @@ use ui::settings::{Stepper, card, stepper};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
 
-use super::rows::{always_asks, blank, button, detail, leads, older, part, says, shell, title};
+use super::rows::{blank, button, detail, leads, older, part, says, shell, title};
 use crate::State;
 use crate::crew::about_state::AboutTab;
+use crate::crew::approval_settings::ALWAYS_ASKS;
 use crate::crew::form_rows::{FADE, choices, error, line, picker, pressed, under, value};
 use crate::crew::initiative_settings::{FROM, HoursEdit, Spot, TO, edit_from, edit_to};
 use crate::crew::local_time;
@@ -86,7 +87,7 @@ pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone:
 
 fn alone(t: &Tokens, m: &CrewMemberView, phone: bool, content: Vec<El>) -> El {
     let name = &m.name;
-    part(t, phone, "crew-initiative", &format!("How much {name} does alone"), "", &always_asks(name), content)
+    part(t, phone, "crew-initiative", &format!("How much {name} does alone"), "", ALWAYS_ASKS, content)
 }
 
 /// What stands in for the settings until the host has sent them.

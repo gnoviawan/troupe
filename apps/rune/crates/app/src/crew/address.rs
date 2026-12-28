@@ -274,6 +274,7 @@ impl State {
             || ui.routines.delete.take().is_some()
             || ui.let_go.take().is_some()
             || std::mem::take(&mut ui.pause_all)
+            || self.crew_apps.asking.take().is_some()
             || ui.routines.menu.take().is_some()
             || ideas.settings.menu.take().is_some()
             || today && ideas.menu.take().is_some()

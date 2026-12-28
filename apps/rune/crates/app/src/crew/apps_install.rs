@@ -16,9 +16,10 @@ use ui::settings::{Tone, card, toned_notice, toned_notice_with};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
-use super::app_sheet::{details, problem, refused_words};
+use super::app_sheet::{details, problem};
+use super::approval_settings::ALWAYS_ASKS;
 use super::apps::Step;
-use super::apps_view::{button, host_of, member_card, member_row, quiet, tile, waiting, words};
+use super::apps_view::{SIGN_IN_FAILED, button, host_of, member_card, member_row, quiet, tile, waiting, words};
 use crate::State;
 use crate::mcp_catalog::CatalogStatus;
 use crate::mcp_install::For;
@@ -26,8 +27,6 @@ use crate::mcp_install_view::{FormKey, KEY, install_form, review, scroller};
 
 /// The dialog's width in the design.
 const WIDTH: f32 = 520.0;
-/// The host's always-asks list covers these in every app, whatever a teammate may do alone.
-const ALWAYS_ASKS: &str = "Paying, deleting and messaging many people are always set to ask you.";
 const PICK_ONE: &str = "Pick at least one, or do it later.";
 
 /// One step of the dialog.
@@ -268,7 +267,7 @@ fn done(s: &State, t: &'static Tokens, target: &Target, server: &Value, probe: O
         Some(Probe::SignInRequired) if signed_in => (format!("{app} is connected"), vec![toned_notice(t, "probe", Tone::Success, "Signed in.")]),
         Some(probe @ Probe::SignInRequired) => {
             let connecting = s.mcp_flag(&acp.mcp_oauth_connecting, id);
-            (format!("Sign in to {app}"), sign_in(s, t, id, app, connecting, &probe_words(probe, app, who), phone))
+            (format!("Sign in to {app}"), sign_in(s, t, id, connecting, &probe_words(probe, app, who), phone))
         }
         Some(probe @ Probe::Connected(_)) => {
             (format!("{app} is connected"), vec![toned_notice(t, "probe", Tone::Success, &probe_words(probe, app, who))])
@@ -306,7 +305,7 @@ fn done(s: &State, t: &'static Tokens, target: &Target, server: &Value, probe: O
 }
 
 /// The sign-in of a new app: waiting on the browser, failed, or not started.
-fn sign_in(s: &State, t: &'static Tokens, id: &str, app: &str, connecting: bool, needed: &str, phone: bool) -> Vec<El> {
+fn sign_in(s: &State, t: &'static Tokens, id: &str, connecting: bool, needed: &str, phone: bool) -> Vec<El> {
     if connecting {
         return vec![row().key("sign-in-row").w_full().gap(8.0).items_center().child(waiting(t, phone))];
     }
@@ -316,7 +315,7 @@ fn sign_in(s: &State, t: &'static Tokens, id: &str, app: &str, connecting: bool,
     let Some(raw) = error else { return vec![toned_notice_with(t, "probe", Tone::Info, needed, Some(button))] };
     let raw = quiet(t, phone, raw.as_str()).wrap_anywhere().key("crew-app-raw");
     vec![
-        toned_notice_with(t, "probe", Tone::Danger, &refused_words(app), Some(button)),
+        toned_notice_with(t, "probe", Tone::Danger, SIGN_IN_FAILED, Some(button)),
         details(s, t, &format!("problem {id}"), "Details", false, raw, phone),
     ]
 }

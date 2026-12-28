@@ -297,6 +297,19 @@ pub fn approval_settings_empty_scene(s: &mut State) {
     s.device_trust.list.current_device_id = Some("kasir".into());
 }
 
+/// Leo is on "Without asking" and so is a group, and there is no rule.
+pub fn approval_settings_free_scene(s: &mut State) {
+    approval_settings_scene(s);
+    s.crew_ui.approval_settings.rules.clear();
+    for m in s.crew.members.iter_mut().filter(|m| m.id == "leo") {
+        m.rest.insert("approvals".into(), json!("allowAll"));
+    }
+    let members = vec!["mia".to_owned(), "raka".to_owned()];
+    let mut group = model::crew_groups::CrewGroupView::new("shop".into(), "Shop team".into(), members);
+    group.approvals = Some("allowAll".into());
+    s.crew.groups = vec![group];
+}
+
 /// The sheet of one rule.
 pub fn approval_rule_scene(s: &mut State) {
     approval_settings_scene(s);

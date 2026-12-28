@@ -371,7 +371,7 @@ fn mode_card(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, lay
     };
     let mut rows = vec![first];
     if allow {
-        let words = format!("{name} starts at once, also on things that can't be undone. {}", super::rows::always_asks(name));
+        let words = format!("{name} starts at once, also on things that can't be undone. {}", crate::crew::approval_settings::ALWAYS_ASKS);
         let warn = &t.colors.warning;
         rows.push(
             shell("crew-brain-allow-warning", phone)

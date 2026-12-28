@@ -58,6 +58,13 @@ pub(crate) enum Step {
     Refused,
 }
 
+/// What an app's sheet asks before it does it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Asking {
+    Remove,
+    SignOut,
+}
+
 /// A new app to switch on for the member it was added for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Grant {
@@ -74,6 +81,8 @@ pub(crate) struct Ui {
     pub member: Option<String>,
     /// The server id whose side sheet is open.
     pub sheet: Option<String>,
+    /// The question over that sheet.
+    pub asking: Option<Asking>,
     /// Oldest first; one member change is on the wire at a time.
     pub grants: Vec<Grant>,
     pub shelf: Shelf,
@@ -109,7 +118,7 @@ impl State {
         self.crew_apps.page = SettingsPage::Apps;
         self.crew_apps.tab = if member.is_some() { Tab::All } else { Tab::Installed };
         self.crew_apps.member = member.map(str::to_owned);
-        self.crew_apps.sheet = None;
+        self.close_app_sheet();
         self.crew_apps.shelf.opened();
         self.open_crew_page(CrewPage::Settings);
         self.mcp_ui.catalog.query = TextEdit::new("");
@@ -164,8 +173,14 @@ impl State {
         self.crew_apps.page = SettingsPage::default();
         self.crew_apps.tab = Tab::default();
         self.crew_apps.member = None;
-        self.crew_apps.sheet = None;
+        self.close_app_sheet();
         self.crew_ui.approval_settings.sheet = None;
+    }
+
+    /// Closes an app's sheet, and a question over it.
+    pub(super) fn close_app_sheet(&mut self) {
+        self.crew_apps.sheet = None;
+        self.crew_apps.asking = None;
     }
 
     /// Back to the Abilities the page was opened from.

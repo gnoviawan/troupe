@@ -11,11 +11,6 @@ use ui::{Button, ButtonSize, ButtonVariant};
 use super::super::form_rows::{FADE, pressed};
 use crate::State;
 
-/// What always reaches the person, whatever else is allowed.
-pub(super) fn always_asks(name: &str) -> String {
-    format!("Paying, deleting, messaging more than 10 people at once and using apps {name} wasn't given always ask.")
-}
-
 /// A part of the page: its title and note beside its card, over it where there is no room. A
 /// phone reads them at 15 px. `meta` is a quiet count after the title.
 pub(in crate::crew) fn part(t: &Tokens, phone: bool, key: &str, title: &str, meta: &str, note: &str, content: Vec<El>) -> El {
