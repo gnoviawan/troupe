@@ -417,10 +417,10 @@ class Outbox internal constructor(
     /** False while the computer has not said of every message whether it has it. */
     private suspend fun lookUp(ws: HostWorkspace): Boolean {
         val answered = _held.value.values.flatten().filter { it.wait != Wait.Computer }.mapTo(HashSet()) { it.id }
-        val sent = drafts.sentTo(ws.hostId)
+        val records = drafts.sentTo(ws.hostId)
         // The app ended while a message moved to another name of its chat: the older record says the same as the newer one.
-        val newest = sent.associateBy { it.messageId }
-        sent.forEach { if (newest[it.messageId] != it) drafts.changed(it, ComposerDraft()) }
+        val newest = records.associateBy { it.messageId }
+        records.forEach { if (newest[it.messageId] != it) drafts.changed(it, ComposerDraft()) }
         val left = newest.values.filter { it.messageId !in mine && it.messageId !in answered && it.messageId !in gone }.groupBy { it.chatId }
         val asked = left.mapValues { (chat, sent) -> asked(ws, chat, sent) }
         // Which chats go on under which name, and which are gone, only the computer knows.

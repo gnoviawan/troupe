@@ -275,7 +275,7 @@ class HostSessionManager(
         // A connector's secrets stay off the disk. Such a command is still re-sent after a reconnect,
         // from the connection's own journal, only not after the app's process ended.
         val json = if ((payload as? MayHoldSecrets)?.holdsSecrets == true) null else TroupeJson.encodeToString(method.payloadSerializer, payload)
-        return scope.async {
+        return scope.async<WsResult<R>> {
             val host = hosts[hostId] ?: return@async WsResult.Failed(RequestFailure.NotConnected)
             // Before the row is there: [drop] must not take it for one that nobody sends.
             sending += hostId to commandId.value

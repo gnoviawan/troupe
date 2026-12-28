@@ -471,7 +471,7 @@ class NothingLostTest {
         before.on(ComposerEvent.Send)
         before.passes()
         before.then { before.ws.echo("c2", "are you there") }
-        before.then { before.ws.promptFlow("c2").value = PromptState() }
+        before.then { before.ws.promptFlow("c2").run { value = value.copy(running = false, turnId = null) } }
         before.passes()
         before.disk.full = false
         before.on(ComposerEvent.DraftChanged(ComposerDraft("one more thing")))

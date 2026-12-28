@@ -333,7 +333,7 @@ class HostSessionManagerTest {
     }
 
     @Test
-    fun aMessageIsHeldForTheComputerUntilItAnswers() = runTest {
+    fun aMessageThatTheNextStartSendsAgainIsOnItsWay() = runTest {
         val world = SessionWorld(this).apply { standardHost() }
         world.host.handlers["steer_prompt"] = { _, _ -> }
         val first = world.manager()
@@ -346,7 +346,6 @@ class HostSessionManagerTest {
         world.settle(100)
 
         val second = world.manager()
-        world.host.handlers["steer_prompt"] = { _, _ -> }
         second.start(hostId)
         world.settle(1_000)
         assertFalse(second.drop(hostId, "s1"), "nobody else may take it for lost")
