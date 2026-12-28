@@ -202,4 +202,13 @@ class AgentPicturesTest {
         assertEquals(listOf(listOf("Screenshot") to 0), opened)
         assertEquals("/work/alpha/shot.png", ComputerFile.of(asked.first())?.path)
     }
+
+    @Test
+    fun `a picture file linked in a sent message`() {
+        composeRule.setContent {
+            Page { SentAttachments(listOf(SentAttachment.Image("sales.png", SentMedia.url("file:///work/alpha/sales.png"))), onOpen = {}, onLongPress = null) }
+        }
+        capture("V57-sent-dark")
+        assertEquals(setOf<String?>("/work/alpha/sales.png"), asked.map { ComputerFile.of(it)?.path }.toSet())
+    }
 }
