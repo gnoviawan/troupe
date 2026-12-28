@@ -128,8 +128,8 @@ private fun ChatPane(chat: ChatViewModel, offline: Boolean) {
     val composer by chat.composer.collectAsStateWithLifecycle()
     val work by chat.work.collectAsStateWithLifecycle()
     val cards by chat.cards.collectAsStateWithLifecycle()
-    // The strip steps aside while the keyboard is up or the link is reconnecting (`ChatStatusChips.tsx`).
     val opening = rememberComposerOpening()
+    // The strip steps aside while the keyboard is up or the link is reconnecting (`ChatStatusChips.tsx`).
     // The header says why.
     val stripHidden = WindowInsets.isImeVisible || drop != null
     Column(Modifier.fillMaxSize()) {
