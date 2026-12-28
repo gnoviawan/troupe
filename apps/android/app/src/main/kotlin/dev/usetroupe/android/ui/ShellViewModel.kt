@@ -8,10 +8,12 @@ import dev.usetroupe.android.core.data.domain.DeleteResult
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.RenameResult
 import dev.usetroupe.android.core.data.domain.SetDefaultResult
+import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
 import dev.usetroupe.android.feature.projects.shell.HomeModel
+import dev.usetroupe.android.feature.projects.shell.HostLink
 import dev.usetroupe.android.feature.projects.shell.SearchModel
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.projects.shell.ShellReducer
@@ -33,9 +35,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -117,6 +123,31 @@ class ShellViewModel(
 
     private val link = combine(sessions.links, sessions.activeHostId) { links, id -> id?.let { links[it] } }
 
+    private val headerLink: Flow<HostLink> = combine(sessions.shownLink, sessions.activeHostId, hosts.hosts) { shown, id, saved ->
+        shown.inHeader(saved?.firstOrNull { it.hostId == id }, clock())
+    }
+
+    /**
+     * The active project's branch, asked again when the link comes back, a turn starts or ends, and
+     * Home shows. The last answer stays while the computer is away.
+     */
+    private val branch: Flow<String?> = sessions.workspace
+        .flatMapLatest { ws ->
+            ws?.projects?.map { all -> all.projects.firstOrNull { it.id == all.activeProjectId }?.path?.let { ws to it } } ?: flowOf(null)
+        }
+        .distinctUntilChanged()
+        .flatMapLatest { target ->
+            val (ws, folder) = target ?: return@flatMapLatest flowOf(null)
+            combine(link.map { it is LinkState.Connected }, ws.chats.map { all -> all.count { it.busy } }, ticks, ::Triple)
+                .distinctUntilChanged()
+                .filter { (connected) -> connected }
+                .mapLatest { ws.files.commitContext(folder) }
+                .filter { it !is WorkspaceResult.Failed }
+                .map { ChatViewModel.folderBranch(it) }
+                .onStart { emit(null) }
+        }
+        .distinctUntilChanged()
+
     private val hostRows = combine(hosts.hosts, hosts.fleet, sessions.links, sessions.activeHostId) { saved, fleet, links, active ->
         saved.orEmpty().filter { !it.archived }.map { ShellMapping.hostRow(it, links[it.hostId], fleet, active, clock()) }
     }
@@ -125,7 +156,7 @@ class ShellViewModel(
     private val shown = combine(onScreen, starts) { id, all -> id to id?.let { all.startOf(it) }?.chat }.distinctUntilChanged()
 
     private val base: Flow<ShellUiState> =
-        combine(data, hostRows, presentation, shown, link) { data, rows, ui, (chatId, starting), link ->
+        combine(data, hostRows, presentation, shown, combine(link, headerLink, branch, ::Triple)) { data, rows, ui, (chatId, starting), (link, said, branch) ->
             val projects = data?.projects ?: ProjectsState()
             val chats = data?.chats.orEmpty()
             val entries = data?.entries.orEmpty()
@@ -146,7 +177,9 @@ class ShellViewModel(
                 canNewChat = data != null,
                 chatOnScreen = chatId,
                 project = projectEntries.firstOrNull { it.isCurrent },
+                branch = branch,
                 host = hostEntries.firstOrNull { it.isActive },
+                link = said,
                 projects = projectEntries,
                 hosts = hostEntries,
                 chats = ShellMapping.homeChats(chats, projects, entries, chatId, ShellMapping.canWrite(link)),

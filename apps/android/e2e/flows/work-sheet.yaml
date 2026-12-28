@@ -16,8 +16,8 @@
 #   to settle (C4.md), so the turn-bound steps come first and the turn outlasts them with room:
 #   when it ends the dock goes and the rows under a pending tap move.
 # Waits, not asserts, after every tap: the same slow settling applies to what a tap opens.
-# The legacy dispatches can still read running once the turn ends on a fresh fixture (shards.py
-# RUNS_AFTER), so the Subagents segment is matched with or without ", running".
+# The legacy dispatches still read running once the turn ends (see dead-ui), so the Subagents
+# segment is matched with or without ", running".
 # The background turn goes first: a new turn hides the earlier turn's settled subagents.
 appId: ${APP_ID}
 ---

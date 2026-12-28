@@ -86,9 +86,11 @@ import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
 import dev.usetroupe.android.session.SubagentStopResult
+import dev.usetroupe.android.ui.followLink
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -444,6 +446,7 @@ class FakeSignIn : SignInPort {
 class FakeSessions(workspace: HostWorkspace? = null, link: LinkState = LinkState.Connected(write = true)) : SessionPort {
     override val links = MutableStateFlow(if (workspace != null) mapOf(workspace.hostId to link) else emptyMap())
     override val activeHostId = MutableStateFlow(workspace?.hostId)
+    override val shownLink = followLink(links, activeHostId, onScreen = flowOf(true)) { Fixtures.NOW }
     override val workspace = MutableStateFlow(workspace)
     val visible = mutableListOf<Pair<String, List<SessionId>>>()
 

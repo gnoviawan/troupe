@@ -155,5 +155,5 @@ appId: ${APP_ID}
 
 - tapOn: "Chats.*"
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 10000
