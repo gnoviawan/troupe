@@ -127,9 +127,10 @@ data class PromptState(
 
 /**
  * A refused prompt: the wire code (`rate_limited`, `agent_auth_required`, ...) and its message. [unsure]: nobody
- * refused it. The connection gave up on it, and the computer can have it all the same.
+ * refused it. The connection gave up on it, and the computer can have it all the same. [queued]: the message
+ * waits in the queue, so there is nothing to send again.
  */
-data class PromptError(val code: String?, val message: String, val unsure: Boolean = false)
+data class PromptError(val code: String?, val message: String, val unsure: Boolean = false, val queued: Boolean = false)
 
 /** The result of [ChatActions.submit]. */
 sealed interface SubmitResult {
@@ -478,7 +479,7 @@ internal class PromptQueue(
             scope.launch {
                 // A model or a mode picked just now counts for this message too.
                 val refusal = if (picksPending(id)) pickRefusal(id) else null
-                if (refusal == null) sendSteer(agentId, item) else refuse(item, PromptError(null, refusal))
+                if (refusal == null) sendSteer(agentId, item) else refuse(item, PromptError(null, refusal, queued = true))
             }
         }
 
@@ -508,12 +509,12 @@ internal class PromptQueue(
                     if (stopped == StopResult.Idle || !busy) {
                         flush()
                     } else if (stopped is StopResult.Failed) {
-                        state.update { it.copy(lastError = PromptError(null, "$NOT_STEERED ${stopped.message.orEmpty()}".trim())) }
+                        state.update { it.copy(lastError = PromptError(null, "$NOT_STEERED ${stopped.message.orEmpty()}".trim(), queued = true)) }
                     }
                 }
                 error == null || error.code.value in UNCERTAIN -> settle(item.id, SteerStage.Unconfirmed)
                 TranscriptFold.steerKey(item.id) in steerLanded(id, item.id)?.keys.orEmpty() -> settle(item.id, null)
-                else -> refuse(item, PromptError(error.code.value, error.message))
+                else -> refuse(item, PromptError(error.code.value, error.message, queued = true))
             }
         }
 
@@ -538,7 +539,7 @@ internal class PromptQueue(
             val refusal = pickRefusal(id) ?: return flushIfItWaits()
             flushWaits = false
             state.update {
-                it.copy(route = if (it.route is PromptRoute.Open) PromptRoute.Paused else it.route, lastError = PromptError(null, refusal))
+                it.copy(route = if (it.route is PromptRoute.Open) PromptRoute.Paused else it.route, lastError = PromptError(null, refusal, queued = true))
             }
         }
 

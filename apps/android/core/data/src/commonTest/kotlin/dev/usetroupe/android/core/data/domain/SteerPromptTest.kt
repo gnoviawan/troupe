@@ -283,7 +283,7 @@ class SteerPromptTest : PlatformTest() {
         runCurrent()
 
         assertEquals(listOf("refused", "waits"), actions.queue())
-        assertEquals(PromptError("not_found", "That chat has no live agent."), actions.prompt(chat).value.lastError)
+        assertEquals(PromptError("not_found", "That chat has no live agent.", queued = true), actions.prompt(chat).value.lastError)
         assertEquals(emptyList(), actions.steers())
     }
 

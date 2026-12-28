@@ -364,7 +364,8 @@ object ChatMapping {
         }
         // What nobody refused is asked about ([Outbox]), and its row says so.
         val sendError = prompt.lastError?.takeUnless { it.unsure } ?: return null
-        return ComposerNotice.TurnError(message = sendError.message, code = sendError.code)
+        val notice = ComposerNotice.TurnError(message = sendError.message, code = sendError.code)
+        return if (sendError.queued) notice.copy(title = ChatViewModel.SEND_FAILED, canRetry = false) else notice
     }
 
     /** The queue of [prompt] between what is [held] because it is not on its way and the messages whose named chats are still being read. */
