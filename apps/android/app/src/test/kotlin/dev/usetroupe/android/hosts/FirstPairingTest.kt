@@ -17,6 +17,8 @@ import dev.usetroupe.android.core.data.session.RoomSessionStore
 import dev.usetroupe.android.core.data.session.asHostDirectory
 import dev.usetroupe.android.core.model.DeviceId
 import dev.usetroupe.android.core.net.connect.ConnectClient
+import dev.usetroupe.android.core.net.connect.ConnectRoute
+import dev.usetroupe.android.core.net.connect.ConnectRouteKind
 import dev.usetroupe.android.core.net.connect.OkHttpTransport
 import dev.usetroupe.android.core.net.crypto.DeviceSigner
 import dev.usetroupe.android.core.net.crypto.HostFingerprint
@@ -116,6 +118,21 @@ class FirstPairingTest {
         assertEquals(listOf("ABCD-1234"), phone.host.codes)
     }
 
+    @Test
+    fun aNewCodeIsNotSpentByTheRefusalFromBeforeIt() {
+        phone.finish(phone.pairUntilSaved())
+        phone.openWithoutACode()
+        assertEquals(LinkState.NeedsPairing(rejected = false), phone.sessions.links.value[OTHER])
+
+        // The first computer stops before the other one can, and says so while its socket still closes.
+        phone.manager.stop(HOST)
+        phone.pairAgain("WXYZ-5678")
+        waitFor { phone.sessions.links.value[OTHER] is LinkState.Connected }
+
+        assertEquals(listOf("WXYZ-5678"), phone.other.codes)
+        assertEquals(LinkState.Connected(write = true), phone.sessions.links.value[OTHER])
+    }
+
     /** Runs what is due on the main thread, and gives the database's own threads the time to answer. */
     private fun runMain(rounds: Int, done: () -> Boolean = { false }): Boolean {
         repeat(rounds) {
@@ -141,7 +158,8 @@ class FirstPairingTest {
     }
 
     private inner class Phone {
-        val host = PairingHost(appScope)
+        val host = PairingHost(HOST, appScope)
+        val other = PairingHost(OTHER, appScope).apply { answers.complete(Unit) }
         val db = TroupeDb.inMemory(RuntimeEnvironment.getApplication())
         private val keys = SoftwareHostKeys()
         private val repository = HostRepository(db, PlainCipher, keys)
@@ -160,7 +178,7 @@ class FirstPairingTest {
                     identity = DeviceIdentity(keys.signer(pin.hostId), DeviceId("install-1"), "client-1", name = "Pixel 9"),
                     credentials = store,
                     enrollment = enrollment,
-                    sockets = host,
+                    sockets = if (pin.hostId == OTHER) other else host,
                     dispatcher = StandardTestDispatcher(this@FirstPairingTest.sockets),
                 )
             },
@@ -223,6 +241,18 @@ class FirstPairingTest {
             waitFor { sessions.links.value[HOST] is LinkState.Connected }
             return pairing.getCompleted()
         }
+
+        /** A second computer, saved and started with nothing to sign in with. */
+        fun openWithoutACode() {
+            runBlocking { repository.saveHost(OTHER, "Attic", other.spki, routes = listOf(ConnectRoute(OTHER_URL, ConnectRouteKind.LAN))) }
+            manager.start(OTHER)
+            waitFor { sessions.links.value[OTHER] is LinkState.NeedsPairing }
+        }
+
+        /** The whole pairing, before the main thread runs anything it asks for. */
+        fun pairAgain(code: String) = runBlocking {
+            controller.pair(AddHostInput.PairingLink(OTHER_URL, code, OTHER, HostFingerprint.of(other.spki)))
+        }
     }
 
     /** Runs one piece of a coroutine at a time, when asked. */
@@ -238,10 +268,10 @@ class FirstPairingTest {
         fun next() = checkNotNull(queue.poll(5, TimeUnit.SECONDS)) { "the pairing waits for something that never comes" }.run()
     }
 
-    /** The computer: its sockets open once [answers] completes, and a pairing code gets a credential. */
-    private class PairingHost(private val scope: CoroutineScope) : SocketFactory {
+    /** A computer: its sockets open once [answers] completes, and a pairing code gets a credential. */
+    private class PairingHost(private val id: String, private val scope: CoroutineScope) : SocketFactory {
         val spki = SoftwareDeviceSigner.generate().publicSpki
-        val challenge = """{"sid":null,"seq":0,"type":"authChallenge","payload":{"version":2,"hostId":"$HOST","publicSpki":"$spki",""" +
+        val challenge = """{"sid":null,"seq":0,"type":"authChallenge","payload":{"version":2,"hostId":"$id","publicSpki":"$spki",""" +
             """"nonce":"bm9uY2Utbm9uY2Utbm9uY2Utbm9uY2Utbm9uY2U","expiresAt":30000,"carrier":"ws"}}"""
         val answers = CompletableDeferred<Unit>()
         var opened = 0
@@ -263,7 +293,7 @@ class FirstPairingTest {
                     if (request["type"]?.jsonPrimitive?.content != "authenticate") return !closed
                     codes += request.getValue("payload").jsonObject["pairingCode"]?.jsonPrimitive?.content
                     val reply = """{"id":${request["id"]},"ok":true,"payload":{"version":2,""" +
-                        """"host":{"id":"$HOST","displayName":"Studio","publicSpki":"$spki","generation":1},""" +
+                        """"host":{"id":"$id","displayName":"Studio","publicSpki":"$spki","generation":1},""" +
                         """"device":{"id":"device-1","approval":"approved","access":"full-control"},"credential":"cred-1",""" +
                         """"capabilities":{"write":true,"hostLocal":false},"protocolVersion":7}}"""
                     later { if (!closed) listener.onText(reply) }
@@ -318,5 +348,7 @@ class FirstPairingTest {
 
     private companion object {
         const val HOST = "host-a"
+        const val OTHER = "host-b"
+        const val OTHER_URL = "http://10.0.2.3:8188"
     }
 }
