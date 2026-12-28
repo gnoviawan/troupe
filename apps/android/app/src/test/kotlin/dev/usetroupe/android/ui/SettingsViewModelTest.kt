@@ -11,6 +11,7 @@ import dev.usetroupe.android.feature.hosts.ChangesRefusal
 import dev.usetroupe.android.feature.hosts.ChangesRequestStatus
 import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
 import dev.usetroupe.android.feature.settings.BugReportStage
+import dev.usetroupe.android.feature.settings.BugReportUi
 import dev.usetroupe.android.feature.settings.ComputerStatus
 import dev.usetroupe.android.feature.settings.SettingsComputer
 import dev.usetroupe.android.feature.settings.SettingsCopy
@@ -22,6 +23,7 @@ import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -93,6 +95,54 @@ class SettingsViewModelTest {
         vm.onOpened()
         runCurrent()
         assertFalse("another visit", vm.state.value.cardsNotSaved)
+    }
+
+    @Test
+    fun aCardsSettingThatWasSavedTakesTheRefusalOfTheTapBeforeAway() = runTest(main.dispatcher) {
+        val answers = Channel<Boolean>()
+        val fake = FakeWorkspace()
+        val vm = vm(workspace = object : HostWorkspace by fake { override suspend fun setCards(on: Boolean) = answers.receive() })
+        runCurrent()
+        vm.onEvent(SettingsEvent.SetCards(true))
+        vm.onEvent(SettingsEvent.SetCards(true))
+        runCurrent()
+        answers.send(false)
+        runCurrent()
+        assertTrue(vm.state.value.cardsNotSaved)
+        answers.send(true)
+        runCurrent()
+        assertFalse(vm.state.value.cardsNotSaved)
+    }
+
+    @Test
+    fun aReportThatWasNotSentIsStillThereTheNextTimeAndASentOneIsNot() = runTest(main.dispatcher) {
+        val vm = vm(workspace = FakeWorkspace())
+        runCurrent()
+        fun report() = vm.state.value.bugReport
+
+        vm.onEvent(SettingsEvent.OpenBugReport)
+        vm.onEvent(SettingsEvent.BugDescriptionChange("After a long turn"))
+        vm.onEvent(SettingsEvent.SubmitBugReport)
+        vm.onEvent(SettingsEvent.CloseBugReport)
+        runCurrent()
+        assertNull(report())
+        vm.onEvent(SettingsEvent.OpenBugReport)
+        runCurrent()
+        assertEquals(BugReportUi(title = "", description = "After a long turn"), report())
+
+        vm.onEvent(SettingsEvent.BugTitleChange("Chat froze"))
+        vm.onEvent(SettingsEvent.CloseBugReport)
+        vm.onEvent(SettingsEvent.OpenBugReport)
+        runCurrent()
+        assertEquals(BugReportUi(title = "Chat froze", description = "After a long turn"), report())
+
+        vm.onEvent(SettingsEvent.SubmitBugReport)
+        runCurrent()
+        assertEquals(BugReportStage.CopiedInstead(null), report()?.stage)
+        vm.onEvent(SettingsEvent.CloseBugReport)
+        vm.onEvent(SettingsEvent.OpenBugReport)
+        runCurrent()
+        assertEquals(BugReportUi(), report())
     }
 
     @Test

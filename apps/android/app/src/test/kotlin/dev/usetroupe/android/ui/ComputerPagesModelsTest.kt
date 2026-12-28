@@ -15,7 +15,9 @@ import dev.usetroupe.android.feature.settings.projects.ProjectsEvent
 import dev.usetroupe.android.feature.settings.projects.SettingsProject
 import dev.usetroupe.android.feature.settings.skills.SkillsEvent
 import dev.usetroupe.android.feature.settings.skills.SkillsList
+import dev.usetroupe.android.session.HostWorkspace
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -74,6 +76,103 @@ class ComputerPagesModelsTest {
         runCurrent()
         assertNull(rename())
         assertEquals(listOf("p-api" to "billing", "p-api" to "billing"), ws.projectRenames)
+    }
+
+    /** The computer's answers to a rename or a new default, given one at a time. */
+    private class SlowComputer(private val fake: FakeWorkspace = FakeWorkspace()) : HostWorkspace by fake {
+        val renames = Channel<RenameProjectResult>()
+        val defaults = Channel<SetDefaultResult>()
+
+        override suspend fun renameProject(projectId: ProjectId, name: String) = renames.receive()
+
+        override suspend fun setDefaultProject(projectId: ProjectId) = defaults.receive()
+    }
+
+    @Test
+    fun anAnswerToARenameTheSheetOfWhichIsClosedLeavesTheNextSheetAlone() = runTest(main.dispatcher) {
+        val ws = SlowComputer()
+        val vm = ProjectsViewModel(MutableStateFlow(ws), studio)
+        runCurrent()
+        fun saveThenOpenAgain(name: String) {
+            vm.onEvent(ProjectsEvent.StartRename("p-api"))
+            vm.onEvent(ProjectsEvent.NameChange(name))
+            vm.onEvent(ProjectsEvent.SaveRename)
+            runCurrent()
+            vm.onEvent(ProjectsEvent.CancelRename)
+            vm.onEvent(ProjectsEvent.StartRename("p-api"))
+            vm.onEvent(ProjectsEvent.NameChange("second"))
+            runCurrent()
+        }
+
+        saveThenOpenAgain("first")
+        ws.renames.send(RenameProjectResult.Renamed)
+        runCurrent()
+        assertEquals("second", vm.state.value.rename?.value)
+
+        vm.onEvent(ProjectsEvent.CancelRename)
+        saveThenOpenAgain("first")
+        ws.renames.send(RenameProjectResult.Failed("project not found"))
+        runCurrent()
+        assertEquals("second", vm.state.value.rename?.value)
+        assertNull(vm.state.value.rename?.error)
+        assertEquals("said on the page", "project not found", vm.state.value.defaultError)
+    }
+
+    @Test
+    fun aDefaultThatWasSavedTakesTheRefusalOfTheTapBeforeAway() = runTest(main.dispatcher) {
+        val ws = SlowComputer()
+        val vm = ProjectsViewModel(MutableStateFlow(ws), studio)
+        runCurrent()
+        repeat(2) { vm.onEvent(ProjectsEvent.MakeDefault("p-api")) }
+        runCurrent()
+        ws.defaults.send(SetDefaultResult.Failed("not_found", null))
+        runCurrent()
+        assertEquals("The computer did not save this. Try again.", vm.state.value.defaultError)
+        ws.defaults.send(SetDefaultResult.Set)
+        runCurrent()
+        assertNull(vm.state.value.defaultError)
+    }
+
+    @Test
+    fun aRefusalIsNotShownOnTheNextProjectNorOnAnotherComputer() = runTest(main.dispatcher) {
+        val ws = SlowComputer()
+        val workspace = MutableStateFlow<HostWorkspace?>(ws)
+        val vm = ProjectsViewModel(workspace, studio)
+        runCurrent()
+        vm.onEvent(ProjectsEvent.MakeDefault("p-api"))
+        runCurrent()
+        vm.onOpened()
+        ws.defaults.send(SetDefaultResult.Failed("not_found", null))
+        runCurrent()
+        assertNull("another project's page", vm.state.value.defaultError)
+
+        vm.onEvent(ProjectsEvent.MakeDefault("p-api"))
+        runCurrent()
+        ws.defaults.send(SetDefaultResult.Failed("not_found", null))
+        runCurrent()
+        workspace.value = FakeWorkspace(hostId = Fixtures.HOST_B)
+        runCurrent()
+        assertNull("another computer", vm.state.value.defaultError)
+    }
+
+    @Test
+    fun theSkillsOfTheLastComputerAreGoneBeforeTheNextOneHasSentItsProjects() = runTest(main.dispatcher) {
+        val files = FakeWorkspaceApi().apply { skillList = listOf(AgentSkill("dataviz", "Charts", "global", "/s/dataviz/SKILL.md")) }
+        val workspace = MutableStateFlow<HostWorkspace?>(FakeWorkspace(files = files))
+        val computer = MutableStateFlow(SettingsComputer(Fixtures.HOST_A, "Studio", ComputerStatus.Online, inUse = true))
+        val vm = SkillsViewModel(workspace, computer)
+        val seen = mutableListOf<Pair<String?, SkillsList>>()
+        backgroundScope.launch { vm.state.collect { seen += it.computer?.name to it.list } }
+        runCurrent()
+        assertTrue(vm.state.value.list is SkillsList.Ready)
+
+        seen.clear()
+        computer.value = SettingsComputer(Fixtures.HOST_B, "Laptop", ComputerStatus.Offline, inUse = true)
+        runCurrent()
+        workspace.value = FakeWorkspace(hostId = Fixtures.HOST_B, projects = ProjectsState())
+        runCurrent()
+        assertEquals(SkillsList.Loading, vm.state.value.list)
+        assertTrue("never the skills of Studio under Laptop: $seen", seen.none { (name, list) -> name == "Laptop" && list is SkillsList.Ready })
     }
 
     @Test

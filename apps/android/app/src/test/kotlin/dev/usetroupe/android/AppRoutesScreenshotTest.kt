@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.data.domain.NewChatResult
+import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.session.InMemoryAppearanceSettings
 import dev.usetroupe.android.core.data.session.InMemoryConnectionSettings
@@ -163,6 +164,26 @@ class AppRoutesScreenshotTest {
         composeRule.onNodeWithText("Rename project").assertExists()
         composeRule.onNodeWithText(SettingsCopy.SAVE).assertExists()
         composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/app_08_settings_restored_dark.png")
+    }
+
+    /** Android brings the app back on a project's page before the computer has sent its projects. */
+    @Test
+    fun aProjectsPageHasItsFrameBeforeTheProjectsAreThere() {
+        val ws = FakeWorkspace()
+        val app = App(FakeHostsPort(saved = savedHosts(), signedIn = true), FakeSessions(ws))
+        show(app, "08b_project_not_there_yet_dark") {
+            app.vms.shell.onEvent(ShellEvent.OpenSettings)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Projects").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("/src/troupe-web").performClick()
+            composeRule.waitForIdle()
+            ws.projects.value = ProjectsState()
+        }
+        composeRule.onNodeWithText("Folder").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Projects").assertExists()
     }
 
     @Test
