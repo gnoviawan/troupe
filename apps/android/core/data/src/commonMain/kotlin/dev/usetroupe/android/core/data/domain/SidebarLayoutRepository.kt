@@ -67,8 +67,7 @@ class SidebarLayoutRepository(
 
     /** The layout with this device's unconfirmed changes on top. */
     val layout: StateFlow<SidebarLayout> = combine(stored, pending, kept) { value, ops, kept ->
-        if (value == null) return@combine kept
-        val record = StoredLayout.record(value) ?: return@combine SidebarLayout()
+        val record = (if (value == null) kept.toRecord() else StoredLayout.record(value)) ?: return@combine SidebarLayout()
         SidebarLayout.read(ops.fold(record) { acc, op -> op.applyTo(acc) })
     }.stateIn(scope, SharingStarted.Eagerly, SidebarLayout())
 
@@ -137,10 +136,16 @@ class SidebarLayoutRepository(
 
     /** What the host holds now; `JsonNull` when it has no layout. */
     private suspend fun read(): WsResult<StoreReadReply> {
+        val seen = stored.value
         val reply = link.request(WsMethods.StoreRead, StoreReadPayload(SIDEBAR_LAYOUT_STORE_KEY))
-        val value = reply.okOrNull()?.value
-        if (value != null) stored.value = value else DataLog.warn("store_read $SIDEBAR_LAYOUT_STORE_KEY failed: ${reply.failureLabel()}")
-        return reply
+        val read = reply.okOrNull()
+        if (read == null) {
+            DataLog.warn("store_read $SIDEBAR_LAYOUT_STORE_KEY failed: ${reply.failureLabel()}")
+            return reply
+        }
+        // A watch frame that came meanwhile stays: the host may have made the layout after it answered this.
+        if (stored.compareAndSet(seen, read.value) || read.value !is JsonNull) return reply
+        return WsResult.Ok(read.copy(value = stored.value ?: JsonNull))
     }
 
     private fun WsResult<StoreReadReply>.unread() = PlaceResult.Failed(errOrNull()?.code?.value, failureText())

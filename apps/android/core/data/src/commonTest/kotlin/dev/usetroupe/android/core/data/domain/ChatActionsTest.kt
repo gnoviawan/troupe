@@ -928,6 +928,40 @@ class ChatActionsTest : PlatformTest() {
     }
 
     @Test
+    fun `a chat closed while its agent starts closes on that agent`() = runTest(UnconfinedTestDispatcher()) {
+        val link = startingHost(startedAgent)
+        link.respond(WsRequestType.CloseSession, Empty)
+        val actions = actions(link)
+        val started = link.hold(WsRequestType.SpawnAgent)
+        val opened = async { actions.openChat(chatRow(), entry) }
+        val closed = async { actions.close(chat) }
+        runCurrent()
+        assertTrue(link.callsOf(WsRequestType.CloseSession).isEmpty(), "the start has the chat")
+        started.complete(Unit)
+
+        assertEquals(ReopenResult.Reopened(agent, ReopenMethod.Load), opened.await())
+        assertEquals(CloseResult.Closed, closed.await())
+        assertEquals(AgentSessionPayload(agent, chat), link.callsOf(WsRequestType.CloseSession).single().payload)
+    }
+
+    @Test
+    fun `a chat deleted while its agent starts is deleted after the start`() = runTest(UnconfinedTestDispatcher()) {
+        val link = startingHost(startedAgent)
+        link.respond(WsRequestType.DeleteSession, DeleteSessionReply(deleted = true))
+        val actions = actions(link)
+        val started = link.hold(WsRequestType.SpawnAgent)
+        val opened = async { actions.openChat(chatRow(), entry) }
+        val deleted = async { actions.delete(chat) }
+        runCurrent()
+        assertTrue(link.callsOf(WsRequestType.DeleteSession).isEmpty(), "the start has the chat")
+        started.complete(Unit)
+
+        opened.await()
+        assertEquals(DeleteResult.Deleted, deleted.await())
+        assertEquals(DeleteSessionPayload(chat), link.callsOf(WsRequestType.DeleteSession).single().payload)
+    }
+
+    @Test
     fun `setting the host default asks the host and waits for the projects watch`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         link.respond(WsRequestType.SetDefaultProject, Empty)
