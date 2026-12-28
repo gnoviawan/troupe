@@ -40,7 +40,7 @@ pub(super) fn sections(
         "crew-brain-runs",
         "Thinks with",
         "",
-        &format!("The AI that does {name}'s thinking. Switch any time: {name} keeps the job, apps and memory."),
+        &counts_from(s, m),
         vec![thinks_with(s, t, m, phone, layer)],
     )];
     if let Some(account) = account_section(s, t, m, phone, layer) {
@@ -64,6 +64,25 @@ pub(super) fn sections(
         vec![mode_card(s, t, m, phone, layer)],
     ));
     out
+}
+
+/// When a change to a teammate counts: said once under what it is said of.
+pub(super) fn counts_everywhere(name: &str) -> String {
+    format!("Counts from {name}'s next answer, in every chat.")
+}
+
+/// The same for the AI. The teammate's own chat goes on with the one it began with.
+fn counts_from(s: &State, m: &CrewMemberView) -> String {
+    let name = &m.name;
+    let id = member_chat_id(s, m).and_then(|chat| s.chat_config_id(&chat));
+    let stays = s.session.composer.agents.iter().find(|a| Some(&a.id) == id.as_ref() && a.id != brain_agent(m));
+    stays.map_or_else(
+        || counts_everywhere(name),
+        |agent| {
+            let ai = model::setup::agents::crew_name(&agent.id, &agent.name);
+            format!("Groups use this one from {name}'s next answer. {name}'s own chat stays with {ai}.")
+        },
+    )
 }
 
 fn brain(m: &CrewMemberView) -> &Value {

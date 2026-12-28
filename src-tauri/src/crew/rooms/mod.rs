@@ -15,9 +15,9 @@
 //! written ([`live`]).
 //!
 //! Clients read and change it over `/ws` (`crew_group_messages`,
-//! `crew_group_send`, `crew_message_take_back`, `crew_turn_stop`,
-//! `crew_turn_retry`, `crew_turn_continue`, `crew_handoffs`; see
-//! `web::ws::crew_rooms`) and follow it on the `groups` and `group:<id>`
+//! `crew_group_send`, `crew_group_mark_read`, `crew_message_take_back`,
+//! `crew_turn_stop`, `crew_turn_retry`, `crew_turn_continue`,
+//! `crew_handoffs`; see `web::ws::crew_rooms`) and follow it on the `groups` and `group:<id>`
 //! scopes of the `crew` watch ([`watch`]).
 
 pub mod engine;
@@ -28,6 +28,7 @@ pub mod steps;
 pub mod store;
 pub mod text;
 pub mod watch;
+pub(crate) mod who_first;
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -39,7 +40,8 @@ pub use sink::RoomsSink;
 pub(crate) use engine::{
     asks_first, at_work_in, began_alone, cannot_tell_work, chat_turn_of, helper_works,
     installed_work_for, is_for_a_group, member_turn_of, news_for, open_work_asks_for, own_work_in,
-    reported_in, reports_to, shown_in, turn_asks_for, wakes_for, work_turn, AsksFor, News, WorkFor,
+    place_for, place_for_turn_in, reported_in, reports_to, shown_in, turn_asks_for, wakes_for,
+    work_turn, AsksFor, News, Taken, WorkFor,
 };
 
 use crate::acp::AcpManager;

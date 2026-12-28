@@ -9,7 +9,7 @@ use super::initiative::{hire, send_idea, IdeaHost};
 use super::model::CrewState;
 use super::place::Place;
 use super::post::{is_paused, StartError};
-use super::rooms;
+use super::rooms::{self, Taken};
 use crate::automation::engine::LookRule;
 use crate::automation::initiative::{Hire, Idea, KeptIdea, StartOutcome};
 use crate::web::prompt_turn::{complete_prompt_turn, RunningPrompt, TurnOrigin};
@@ -37,7 +37,8 @@ pub(super) fn rules(crew: &CrewState, whose: &Hire) -> Vec<LookRule> {
 }
 
 /// Has `whose` start the first of `ideas` that its rules cover. An idea the
-/// chat cannot take now stays a suggestion: nothing tries it again. Answers
+/// chat cannot take now stays a suggestion: nothing tries it again. So does one
+/// that would take the last place from what a person asks for. Answers
 /// once the member's agent has the turn.
 pub(super) async fn start_one(host: IdeaHost, whose: Hire, ideas: Vec<KeptIdea>) {
     let crew = host.crew.state();
@@ -60,19 +61,27 @@ pub(super) async fn start_one(host: IdeaHost, whose: Hire, ideas: Vec<KeptIdea>)
         log::info!("[crew-act] idea {id} stays a suggestion: the member is held");
         return;
     }
+    // Before the claim: an idea that finds no place stays what it was.
+    let Ok(taken) = rooms::place_for(&whose.member, &Place::Initiative) else {
+        log::info!("[crew-act] idea {id} stays a suggestion: others are at work");
+        return;
+    };
     match host.service.claim_act(id) {
-        Ok(Some(claimed)) => begin(host, claimed).await,
+        Ok(Some(claimed)) => begin(host, claimed, taken).await,
         Ok(None) => log::info!("[crew-act] idea {id} stays a suggestion: not allowed now"),
         Err(error) => log::warn!("[crew-act] idea {id} not claimed: {error:?}"),
     }
 }
 
-/// Goes on when the caller stops waiting.
-async fn begin(host: IdeaHost, idea: Idea) {
+/// Goes on when the caller stops waiting. Holds the place `taken` until the
+/// member's chat has the turn.
+async fn begin(host: IdeaHost, idea: Idea, taken: Option<Taken>) {
     let (service, id) = (host.service.clone(), idea.id.clone());
     let started = tokio::spawn(async move {
         let (whose, turn) = (idea.hire.clone(), idea.turn_id());
-        match send_idea(&host, idea, TurnOrigin::Host).await {
+        let sent = send_idea(&host, idea, TurnOrigin::Host).await;
+        drop(taken);
+        match sent {
             Ok((chat, Some(running))) => {
                 tokio::spawn(follow(host, whose, chat, turn, running));
             }

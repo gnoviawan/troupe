@@ -99,6 +99,7 @@ fn view_only_connection_keeps_reads_ping_and_subscribe() {
         ("list_persisted_sessions", json!({})),
         ("crew_turn_steps", json!({ "turnId": "missing" })),
         ("crew_group_messages", json!({ "groupId": "launch" })),
+        ("crew_group_mark_read", json!({ "groupId": "launch", "rev": 1 })),
         ("crew_handoffs", json!({})),
         ("watch", json!({ "watch": "crew", "scope": "group:launch" })),
         ("store_read", json!({ "key": "settings/theme" })),

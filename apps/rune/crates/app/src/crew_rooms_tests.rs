@@ -88,6 +88,28 @@ pub(crate) fn update(rt: &mut Runtime<State>, change: impl FnOnce(&mut State)) {
     rt.frame(0.1);
 }
 
+/// Time for what moves to land. `settle_all` would also take a talk that is read further up back to
+/// its end.
+pub(crate) fn rest(rt: &mut Runtime<State>) {
+    for _ in 0..30 {
+        rt.frame(0.1);
+    }
+}
+
+/// [`update`] for a talk that is read further up, or that has to follow its end by itself.
+pub(crate) fn update_in_place(rt: &mut Runtime<State>, change: impl FnOnce(&mut State)) {
+    rt.update_if(|s, _| {
+        change(s);
+        true
+    });
+    rest(rt);
+}
+
+/// Whether the talk of the group is at its end.
+pub(crate) fn at_end(rt: &Runtime<State>) -> bool {
+    rt.scroll_at_bottom(&ui::chat::scroll_key(&model::crew_rooms::scope("shop-team"))).expect("a talk that scrolls")
+}
+
 fn press(rt: &mut Runtime<State>, key: Key) {
     rt.key(KeyEvent { key, mods: Mods::default() });
     rt.frame(0.016);
@@ -318,7 +340,7 @@ fn stop_ends_the_whole_request_and_a_turn_stops_alone() {
 #[test]
 fn a_failed_turn_says_why_and_is_tried_again_once() {
     let mut rt = runtime_with(scene(crew::group_failed_scene), DESKTOP);
-    assert!(says(&rt, "Troupe stopped while Raka was working. Check Raka's chat before you try again."));
+    assert!(says(&rt, "Troupe stopped while Raka was working. Check Raka's work before you try again."));
     tap(&mut rt, "crew-group-retry-t-raka");
     assert_eq!(calls(&rt.state, "crew_turn_retry")[0].1, json!({"turnId": "t-raka"}));
     let again = turn("t-new", 9, &json!({"retryOf": "t-raka"}));
@@ -481,9 +503,7 @@ fn older_page(rt: &mut Runtime<State>, value: Value) {
         answer(s, "crew_group_messages", Ok(value));
         s.crew_rooms_keep(tx);
     });
-    rt.settle_all();
-    rt.frame(0.1);
-    rt.frame(0.1);
+    rest(rt);
 }
 
 #[test]
@@ -496,10 +516,8 @@ fn an_older_page_goes_in_above_and_what_is_read_stays_put() {
     let mut first = 201;
     for reads in 1..=2 {
         scroll_to_older(&mut rt, reads);
-        rt.settle_all();
-        for _ in 0..30 {
-            rt.frame(0.1);
-        }
+        rest(&mut rt);
+        assert!(!at_end(&rt), "it is read further up");
         let read = format!("crew-group-message-m-{first}");
         let before = rect(&rt, &read)[1];
         older_page(&mut rt, page(first - 50, first - 1));
@@ -520,17 +538,15 @@ fn a_row_that_grows_above_does_not_move_what_is_read() {
         rt.wheel(800.0, 400.0, 120.0);
         rt.frame(0.016);
     }
-    rt.settle_all();
-    for _ in 0..30 {
-        rt.frame(0.1);
-    }
+    rest(&mut rt);
+    assert!(!at_end(&rt), "it is read further up");
     let top = rect(&rt, "crew-group-transcript")[1];
     let seen = (201..=250).map(|n| format!("crew-group-message-m-{n}")).find(|key| rect(&rt, key)[1] > top).expect("a message in view");
     let before = rect(&rt, &seen)[1];
     let mut long = page(201, 201)["entries"][0].clone();
     long["rev"] = json!(900);
     long["text"] = json!("One more line.\n".repeat(12));
-    update(&mut rt, |s| s.apply(room_delta(&json!([long]))));
+    update_in_place(&mut rt, |s| s.apply(room_delta(&json!([long]))));
     let after = rect(&rt, &seen)[1];
     assert!((after - before).abs() <= 1.0, "{before} then {after}");
 }
@@ -666,6 +682,23 @@ fn every_scene_draws_on_a_desktop_and_a_phone() {
             let rt = runtime_with(scene(draw), size);
             assert!(present(&rt, key), "{key} at {size:?}");
         }
+    }
+}
+
+#[test]
+fn each_waiting_row_says_what_it_waits_for() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = runtime_with(scene(crew::group_waiting_scene), size);
+        for why in ["Waiting, Raka is working in Launch.", "Waiting, Mia is working in another chat.", "Waiting for a free place, 6 are working."] {
+            assert!(says(&rt, why), "{why} at {size:?}");
+        }
+        update(&mut rt, |s| {
+            let raka = s.crew.members.iter_mut().find(|m| m.id == "raka").expect("Raka");
+            raka.paused = true;
+            let paused = json!({"state": "queued", "waiting": "paused", "startedAt": null});
+            s.apply(room_delta(&json!([turn("t-raka", 90, &paused)])));
+        });
+        assert!(says(&rt, "Waiting, Raka is paused."), "{size:?}");
     }
 }
 

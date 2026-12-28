@@ -54,12 +54,16 @@ pub(super) struct Crew {
 impl Crew {
     pub(super) async fn start() -> Option<Self> {
         let host = Host::start(&[("default", 10.0)], "default").await?;
+        Some(Self::on(host))
+    }
+
+    pub(super) fn on(host: Host) -> Self {
         let log = host.state().join("requests.jsonl");
-        Some(Self {
+        Self {
             host,
             store: installed_for_test(),
             log,
-        })
+        }
     }
 
     pub(super) fn set(&self, id: &str, edit: impl FnOnce(&mut CrewMember)) {
@@ -253,7 +257,7 @@ impl Crew {
         assert!(matches!(moved, Ok(Relaunch::Done(new)) if new != old));
     }
 
-    fn requests(&self) -> Vec<(String, Value)> {
+    pub(super) fn requests(&self) -> Vec<(String, Value)> {
         let log = std::fs::read_to_string(&self.log).unwrap_or_default();
         let lines = log.lines().map(|line| {
             let mut request: Value = serde_json::from_str(line).unwrap();

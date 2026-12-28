@@ -100,9 +100,14 @@ fn words(e: &ElementInfo) -> String {
     [&e.accessible_name, &e.label, &e.text].into_iter().flatten().cloned().collect::<Vec<_>>().join(" ")
 }
 
-/// Presses what is at `path`. False when it is not there.
-fn press(rt: &mut Runtime<State>, path: &str) -> bool {
-    let Some(e) = controls(rt).into_iter().find(|e| e.path == path) else { return false };
+/// Where a control is. The panes get new ids in every runtime.
+fn place(e: &ElementInfo) -> String {
+    e.path.split('/').map(|part| if part.starts_with("pane-") { "pane" } else { part }).collect::<Vec<_>>().join("/")
+}
+
+/// Presses what is at `at`, a [`place`]. False when it is not there.
+fn press(rt: &mut Runtime<State>, at: &str) -> bool {
+    let Some(e) = controls(rt).into_iter().find(|e| place(e) == at) else { return false };
     let [x, y, w, h] = e.visible;
     let (x, y) = (x + w / 2.0, y + h / 2.0);
     rt.pointer_down(x, y);
@@ -132,17 +137,17 @@ fn walk(size: (f32, f32)) -> BTreeSet<String> {
     for start in Start::all() {
         let name = start.name();
         let first = controls(&start.runtime(size));
-        let known: BTreeSet<String> = first.iter().map(|e| e.path.clone()).collect();
+        let known: BTreeSet<String> = first.iter().map(place).collect();
         let page: Vec<_> = first.into_iter().filter(|e| size == PHONE || on_page(e)).collect();
         assert!(!page.is_empty(), "{name} has controls");
         for e in page {
             // What stands over every tab of About is pressed once.
-            if !pressed.insert(e.path.clone()) {
+            if !pressed.insert(place(&e)) {
                 continue;
             }
             let mut rt = start.runtime(size);
             let front = rt.state.code_crew_in_front().map(|shown| format!("{shown:?}"));
-            assert!(press(&mut rt, &e.path), "{} on {name}", e.path);
+            assert!(press(&mut rt, &place(&e)), "{} on {name}", e.path);
             if !stayed(&rt, &words(&e), &name) {
                 left.insert(e.key.clone().unwrap_or_default());
                 continue;
@@ -151,13 +156,13 @@ fn walk(size: (f32, f32)) -> BTreeSet<String> {
             if size == PHONE || moved {
                 continue;
             }
-            for then in controls(&rt).into_iter().filter(|then| !known.contains(&then.path)) {
-                if !pressed.insert(then.path.clone()) {
+            for then in controls(&rt).into_iter().filter(|then| !known.contains(&place(then))) {
+                if !pressed.insert(place(&then)) {
                     continue;
                 }
                 let mut rt = start.runtime(size);
-                press(&mut rt, &e.path);
-                if press(&mut rt, &then.path) && !stayed(&rt, &words(&then), &name) {
+                press(&mut rt, &place(&e));
+                if press(&mut rt, &place(&then)) && !stayed(&rt, &words(&then), &name) {
                     left.insert(then.key.clone().unwrap_or_default());
                 }
             }

@@ -33,11 +33,13 @@ impl RoomStore {
     }
 
     /// What the member said in the turn `id`, which ended without its words.
+    /// They are posted now, so a chat that was told of the turn in between is
+    /// told of them too.
     pub fn add_text(&self, id: &str, text: &str) -> Result<Option<Turn>> {
         let kept = cut(text, MAX_REPLY_BYTES);
         self.change(
             id,
-            "text = ?3, truncated = ?4",
+            "text = ?3, truncated = ?4, posted_rev = ?2",
             "state = 'done' AND text IS NULL",
             &[&kept, &(kept != text)],
         )

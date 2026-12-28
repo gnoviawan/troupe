@@ -30,8 +30,11 @@ pub use late::Late;
 mod look_back;
 pub use look_back::{By, Look, Piece, PieceId};
 mod outside;
+mod read_mark;
+pub use read_mark::ReadMark;
 mod take_back;
 pub use take_back::TakeBack;
+mod waits;
 
 use super::model::{
     chat_turn_id, Cause, End, Entry, Message, NewTurn, Target, Turn, TurnState, Wait,
@@ -148,6 +151,24 @@ ALTER TABLE entry ADD COLUMN waits_for TEXT;
     r#"
 ALTER TABLE entry ADD COLUMN looked_json TEXT;
 "#,
+    // How far each group was read ([`read_mark`]). What is there already counts
+    // as read. `posted_rev` is on failed turns too from here on.
+    r#"
+CREATE TABLE group_read (
+    group_id TEXT PRIMARY KEY,
+    read_rev INTEGER NOT NULL
+);
+INSERT INTO group_read (group_id, read_rev)
+    SELECT DISTINCT group_id, (SELECT value FROM room_rev) FROM entry WHERE group_id IS NOT NULL;
+"#,
+    // Where the member of a busy turn works, `null` for a place that is not
+    // named, and how many work on a full host. They stay when the turn no
+    // longer waits: only a waiting one is read with them. `waits_for` keeps its
+    // one word, because an older host cannot read another.
+    r#"
+ALTER TABLE entry ADD COLUMN waits_in_json TEXT;
+ALTER TABLE entry ADD COLUMN working INTEGER;
+"#,
 ];
 
 /// The `reason` of a turn that did not fail but began a new chat, see
@@ -248,6 +269,7 @@ impl RoomStore {
                 command
             ],
         )?;
+        read_mark::wrote(&tx, group, &id)?;
         let mut ids = vec![id.clone()];
         for target in targets {
             ids.push(insert_turn(
@@ -329,14 +351,12 @@ impl RoomStore {
             .optional()
     }
 
-    /// Every queued turn in the order they should start: a person's first,
-    /// then the oldest.
+    /// Every queued turn, the oldest first. Who of them goes first is in
+    /// [`super::who_first`].
     pub fn queued(&self) -> Result<Vec<Turn>> {
         let db = self.db.lock();
-        let mut query = db.prepare_cached(
-            "SELECT * FROM entry WHERE state = 'queued'
-             ORDER BY cause NOT IN ('message', 'continue'), seq",
-        )?;
+        let mut query =
+            db.prepare_cached("SELECT * FROM entry WHERE state = 'queued' ORDER BY seq")?;
         let turns = query.query_map([], read_turn_row)?.collect();
         turns
     }
@@ -438,26 +458,16 @@ impl RoomStore {
         let wait = wait.into();
         self.change_and(
             id,
-            "state = 'queued', waiting = ?3, waits_for = ?4, started_at = NULL",
+            "state = 'queued', waiting = ?3, waits_for = ?4, waits_in_json = ?5, working = ?6,
+             started_at = NULL",
             "state = 'running'",
             &[
                 &wire_name(&wait.waiting),
-                &wait.waits_for.as_ref().map(wire_name),
+                &waits::host(&wait),
+                &waits::place(&wait),
+                &wait.working,
             ],
             |tx, turn| hand_offs::give_back(tx, turn, now),
-        )
-    }
-
-    pub fn set_waiting(&self, id: &str, wait: impl Into<Wait>) -> Result<Option<Turn>> {
-        let wait = wait.into();
-        self.change(
-            id,
-            "waiting = ?3, waits_for = ?4",
-            "state = 'queued' AND (waiting IS NOT ?3 OR waits_for IS NOT ?4)",
-            &[
-                &wire_name(&wait.waiting),
-                &wait.waits_for.as_ref().map(wire_name),
-            ],
         )
     }
 
@@ -485,7 +495,7 @@ impl RoomStore {
             id,
             "state = ?3, text = ?4, truncated = ?5, reason = COALESCE(?6, reason), finished_at = ?7,
              waiting = NULL, waits_for = NULL, question_json = NULL,
-             posted_rev = CASE ?3 WHEN 'done' THEN ?2 END",
+             posted_rev = CASE WHEN ?3 IN ('done', 'failed') THEN ?2 END",
             "state = ?8",
             &[
                 &wire_name(&state),
@@ -506,6 +516,7 @@ impl RoomStore {
     pub fn delete_group(&self, group: &str) -> Result<usize> {
         let db = self.db.lock();
         db.execute("DELETE FROM request WHERE group_id = ?1", params![group])?;
+        read_mark::forget(&db, group)?;
         db.execute("DELETE FROM entry WHERE group_id = ?1", params![group])
     }
 
@@ -703,7 +714,8 @@ fn prune(tx: &Transaction<'_>, group: Option<&str>) -> Result<()> {
 }
 
 fn read_ids(db: &Connection, ids: &[String]) -> Result<Vec<Entry>> {
-    let mut query = db.prepare_cached("SELECT * FROM entry WHERE id = ?1 AND kind IN ('message', 'turn')")?;
+    let mut query =
+        db.prepare_cached("SELECT * FROM entry WHERE id = ?1 AND kind IN ('message', 'turn')")?;
     let mut entries = Vec::with_capacity(ids.len());
     for id in ids {
         entries.extend(query.query_row(params![id], read_entry).optional()?);
@@ -760,6 +772,7 @@ fn read_entry(row: &Row<'_>) -> Result<Entry> {
 }
 
 fn read_turn_row(row: &Row<'_>) -> Result<Turn> {
+    let wait = waits::read(row)?;
     Ok(Turn {
         id: row.get("id")?,
         seq: row.get("seq")?,
@@ -779,14 +792,16 @@ fn read_turn_row(row: &Row<'_>) -> Result<Turn> {
         text: row.get("text")?,
         truncated: row.get("truncated")?,
         state: word(row, "state")?.unwrap_or(TurnState::Failed),
-        waiting: word(row, "waiting")?,
-        waits_for: word(row, "waits_for")?,
+        waiting: wait.as_ref().map(|wait| wait.waiting),
+        working: wait.as_ref().and_then(|wait| wait.working),
+        waits_for: wait.and_then(|wait| wait.waits_for),
         reason: row.get("reason")?,
         question: parse(row, "question_json")?,
         can_continue: row.get("can_continue")?,
         retry_of: row.get("retry_of")?,
         follows: row.get("follows")?,
         looked_in: look_back::looked_in(row)?,
+        said_rev: read_mark::said_rev(row)?,
         chat_id: row.get("chat_id")?,
         chat_turn_id: row.get("chat_turn_id")?,
         from_chat_turn_id: row.get("from_chat_turn_id")?,

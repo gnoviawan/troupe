@@ -211,6 +211,13 @@ impl CrewStore {
         (member.created_at == hire).then(|| member.clone())
     }
 
+    /// Whose chat `chat` is and what for, also one that takes no new turn any
+    /// more; `None` once the hire that had it is over.
+    pub(super) fn member_and_place(&self, chat: &str) -> Option<(MemberId, Place)> {
+        let seat = self.seat(chat)?;
+        matches!(seat.holder, Holder::Hired { .. }).then_some((seat.member, seat.place))
+    }
+
     /// Whether a turn for `member` may begin in `chat`: it is the member's,
     /// who is on the crew, and it takes new turns.
     pub(super) fn takes_turns_of(&self, chat: &str, member: &MemberId) -> bool {

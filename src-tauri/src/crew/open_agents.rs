@@ -7,11 +7,14 @@
 //! ready, one after a move to another account, an edited draft, or the news
 //! of its sub-agents.
 //!
-//! One that is at work but gives no sign of life for [`SILENT_AFTER`] keeps its
-//! work and lends its place: it waits for the user's answer, left a server
-//! running, or hangs. The limit is there because of what working agents take,
-//! and one that nobody answers would hold up every group for a day. More than
-//! [`MOST_TIMES`] the limit are never open.
+//! One at work whose turn does not go on now keeps its work and lends its
+//! place ([`lends`]): it waits for the user's answer, left a server running, or
+//! hangs. The limit is there because of what working agents take, and one that
+//! nobody answers would hold up every group for a day. No more than
+//! [`MOST_LENT`] places are lent at a time.
+//!
+//! How many of these agents may have a turn at once is a smaller number, and
+//! what a turn waits for first ([`super::rooms::who_first`]).
 //!
 //! The personal chats do not count and are never closed for this. Nor does a
 //! person wait: a chat a client opens on its own agent counts, and the host
@@ -32,7 +35,7 @@ use super::place::Place;
 use super::seats::Stand;
 use super::store::CrewStore;
 use crate::acp::config::AgentId;
-use crate::acp::AcpManager;
+use crate::acp::{AcpManager, AgentActivity};
 use crate::web::agent_reaper::close_if_idle;
 
 /// How long an agent of these chats may be idle.
@@ -42,11 +45,13 @@ pub(crate) const IDLE_WINDOW: Duration = Duration::from_secs(5 * 60);
 /// hangs must not hold up every group.
 const ANSWER_LIMIT: Duration = Duration::from_secs(2);
 
-/// After how long without a sign of life an agent at work lends its place.
-const SILENT_AFTER: Duration = Duration::from_secs(10 * 60);
+/// After how long without a sign of life an agent in a turn hangs. As long as a
+/// transcript waits for a turn.
+const HANGS_AFTER: Duration = Duration::from_secs(2 * 60 * 60);
 
-/// How many times the limit may be open when the silent ones lend theirs.
-const MOST_TIMES: usize = 2;
+/// How many places are lent at a time: six that nobody answers stop no one, and
+/// the memory of the machine still sets an end.
+const MOST_LENT: usize = 6;
 
 const GIB: u64 = 1 << 30;
 
@@ -142,8 +147,22 @@ struct OpenAgent {
 #[derive(Default)]
 struct Made {
     closed: usize,
-    /// Those at work that lend their place, see [`SILENT_AFTER`].
-    silent: usize,
+    /// Those at work that lend their place.
+    lent: usize,
+}
+
+/// Whether an agent that is not idle lends its place. What ends by itself, a
+/// turn or a sub-agent, keeps it.
+fn lends(activity: &AgentActivity, now: Instant) -> bool {
+    let asks =
+        activity.pending_permissions + activity.pending_questions + activity.pending_elicitations;
+    let works = activity.active_turns
+        + activity.unprompted_sessions
+        + activity.running_subagents
+        + activity.running_orchestrated_runs
+        + activity.reopens_in_flight;
+    let silent_for = now.saturating_duration_since(activity.last_active_at);
+    asks > 0 || works == 0 || silent_for >= HANGS_AFTER
 }
 
 /// The agents that are open for members' chats.
@@ -178,8 +197,7 @@ impl CrewStore {
             let taken = open.agents.len() + starting;
             let over = (taken + 1).saturating_sub(agents.limit);
             let made = self.close_idle(acp, &open.agents, &held, over).await;
-            let is_open = taken - made.closed < agents.limit.saturating_mul(MOST_TIMES);
-            if !(is_open && over <= made.closed + made.silent) {
+            if over > made.closed + made.lent.min(MOST_LENT) {
                 log::info!(
                     "[crew] {member} waits for a free place: {taken} agents are open or start"
                 );
@@ -260,9 +278,7 @@ impl CrewStore {
                     let loses_its_chats = !acp.can_reopen_chats(&agent.id);
                     idle.push((loses_its_chats, activity.last_active_at, &agent.id));
                 }
-                Some(activity) if activity.last_active_at.elapsed() >= SILENT_AFTER => {
-                    made.silent += 1;
-                }
+                Some(activity) if lends(&activity, Instant::now()) => made.lent += 1,
                 _ => {}
             }
         }

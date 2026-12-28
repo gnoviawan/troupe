@@ -145,7 +145,7 @@ fn read_again(s: &mut State, rev: i64, turns: Vec<Value>) {
 fn still_there(turns: Vec<Value>) -> bool {
     let mut s = scene(crew::chat_hand_offs_detailed_scene);
     read_again(&mut s, 2, turns);
-    present(&runtime_with(s, TALL), "crew-group-asked-t-bima")
+    present(&runtime_with(s, TALL), "crew-group-row-t-bima")
 }
 
 #[test]

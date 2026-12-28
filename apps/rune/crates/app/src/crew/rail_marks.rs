@@ -56,8 +56,8 @@ impl Marks {
         }
     }
 
-    /// The host keeps no "read up to here" for a group, so a group is never called unread. The dot
-    /// has its place in [`Marks::trail`] for when it does.
+    /// The same for a group. An older host does not say how far one was read, and then it is never
+    /// called unread.
     pub fn of_group(s: &State, group: &CrewGroupView) -> Marks {
         let rooms = &s.crew_ui.rooms;
         Marks {
@@ -65,7 +65,7 @@ impl Marks {
             name: group.name.clone(),
             waiting: s.group_waiting(&group.id),
             working: rooms.running(&group.id) > 0,
-            unread: false,
+            unread: s.group_unread(&group.id),
             paused: false,
             fresh: false,
             at: rooms.last_at(&group.id),

@@ -1,5 +1,7 @@
 //! What a group's turns read as, in plain words. A value this app does not know has words too.
 
+use troupe_protocol::ws::CrewPlace;
+
 use crate::crew_rooms::{Cause, Turn, TurnState, Waiting, WaitsFor};
 
 /// The word at the end of a plan card's row. `needs` says the turn waits for the user. Once a turn is
@@ -32,18 +34,38 @@ pub fn below_words(asked: &Turn, turn: &Turn, needs: bool) -> String {
     }
 }
 
-/// Why a queued turn has not started, and what starts it.
+/// Why a queued turn has not started. `group` is the name of the group with an id, None for one that
+/// is gone, and `member_paused` says that the member is paused, not only the crew.
 #[must_use]
-pub fn waiting_words(turn: &Turn) -> String {
+pub fn waiting_words<'a>(turn: &Turn, group: impl Fn(&str) -> Option<&'a str>, member_paused: bool) -> String {
     let name = &turn.member_name;
-    if turn.waits_for == Some(WaitsFor::Host) {
-        return "Waiting for a free place. Starts when another teammate is done.".to_owned();
+    match (&turn.waiting, &turn.waits_for) {
+        (Some(Waiting::Paused), _) if member_paused => format!("Waiting, {name} is paused."),
+        (Some(Waiting::Paused), _) => "Waiting, the crew is paused.".to_owned(),
+        (_, Some(WaitsFor::Host)) => match turn.working {
+            Some(1) => "Waiting for a free place, 1 is working.".to_owned(),
+            Some(working) => format!("Waiting for a free place, {working} are working."),
+            None => "Waiting for a free place. Starts when another teammate is done.".to_owned(),
+        },
+        (_, Some(WaitsFor::Place(place))) => {
+            let works = place.as_ref().and_then(|place| works_in(turn, place, group));
+            format!("Waiting, {name} is {}.", works.unwrap_or_else(|| "working in another chat".to_owned()))
+        }
+        // An older host does not say where.
+        (Some(Waiting::Busy), None) => format!("{name} is with another task. Starts after that."),
+        (Some(Waiting::Other) | None, None) => format!("{name} is next."),
     }
-    match turn.waiting {
-        Some(Waiting::Busy) => format!("{name} is with another task. Starts after that."),
-        Some(Waiting::Paused) => "Waiting, the crew is paused.".to_owned(),
-        Some(Waiting::Other) | None => format!("{name} is next."),
-    }
+}
+
+/// What the member of `turn` is on in `place`; None for a group that is gone.
+fn works_in<'a>(turn: &Turn, place: &CrewPlace, group: impl Fn(&str) -> Option<&'a str>) -> Option<String> {
+    Some(match place {
+        CrewPlace::Group { id } if turn.group_id.as_ref() == Some(id) => "still on something here".to_owned(),
+        CrewPlace::Group { id } => format!("working in {}", group(id)?),
+        CrewPlace::Personal => "working in the chat with you".to_owned(),
+        CrewPlace::Teammates => "working for a teammate".to_owned(),
+        CrewPlace::Initiative => "working on an idea".to_owned(),
+    })
 }
 
 /// "Raka needs you", at the turn that waits, with [`state_word`]'s care for one that is done.

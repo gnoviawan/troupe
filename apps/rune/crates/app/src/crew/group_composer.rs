@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use model::crew::CrewMemberView;
 use model::crew_box_words as words;
 use model::crew_groups::CrewGroupView;
+use model::crew_places::Seat;
 use model::crew_rooms::{self, MAX_MENTIONS, TurnState};
 use rune::{El, Key, KeyEvent, Mods, col, el, row, text, text_input};
 use theme::Tokens;
@@ -26,6 +27,9 @@ use super::rooms::GroupRoom;
 use super::take_back::{self, LastMessage};
 use super::talk::COLUMN;
 use crate::State;
+
+/// How many chats besides their own a teammate works in at once (`who_first` on the host).
+const MOST_AT_ONCE: usize = 2;
 
 /// The @ menu at the caret.
 struct Menu<'a> {
@@ -177,8 +181,7 @@ fn strip(s: &State, group: &CrewGroupView, room: &GroupRoom, message: &str, ment
     let lead = s.group_lead(group);
     let who: Vec<&CrewMemberView> = if named.is_empty() { lead.into_iter().collect() } else { named.clone() };
     let works = |m: &CrewMemberView| {
-        m.chat_id.as_deref().is_some_and(|chat| s.chat_turn_busy(chat))
-            || room.room.turns().any(|turn| turn.state == TurnState::Running && turn.member_id == m.id)
+        room.room.turns().any(|turn| turn.state == TurnState::Running && turn.member_id == m.id) || takes_no_more(s, m)
     };
     let names = |of: &[&CrewMemberView]| of.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
     let busy: Vec<&CrewMemberView> = who.iter().copied().filter(|m| works(m)).collect();
@@ -190,6 +193,17 @@ fn strip(s: &State, group: &CrewGroupView, room: &GroupRoom, message: &str, ment
         faces: who.iter().take(3).map(|m| super::member_view::avatar(s, m, 16.0, ui::crew_face::Motion::Still)).collect(),
         ..line(words::group(&named, lead.map(|m| m.name.as_str()), &busy, paused), false)
     }
+}
+
+/// Whether the host lets `m` start nothing more in a group now. Their own chat holds that up only
+/// for who does one thing at a time, and so does a chat that waits for the user.
+fn takes_no_more(s: &State, m: &CrewMemberView) -> bool {
+    let one = m.one_at_a_time() == Some(true);
+    let works = |seat: &Seat<'_>| {
+        s.chat_turn_busy(seat.chat) && (one || !(seat.is_personal() || s.chat_needs_you(seat.chat, false)))
+    };
+    let its = s.crew.seats().filter(|seat| seat.member.is_some_and(|member| member.id == m.id));
+    its.filter(works).count() >= if one { 1 } else { MOST_AT_ONCE }
 }
 
 /// "+" is where it is in a teammate's box. The host takes no files for a group, so a press says so.

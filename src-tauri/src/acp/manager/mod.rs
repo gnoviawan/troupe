@@ -86,10 +86,12 @@ mod history;
 mod import_session_history;
 mod late_record;
 mod launch;
+mod member_apps;
 pub use ask_rules::{AskRules, BackgroundWork};
 pub(crate) use ask_rules::{NoAskRules, ACP_SESSION_WORKING};
 pub use chat_mcp::ChatMcpError;
 pub use launch::{AgentLaunch, LaunchRecipe};
+pub(crate) use member_apps::AppsNow;
 mod import_steps;
 mod native_subagent_messages;
 mod native_subagents;
@@ -802,6 +804,8 @@ pub struct AcpManager {
     /// The mode and options of the chats that were reopened to ask about
     /// something else (`ask_rules`), until they are set again.
     lost_in_reopen: Mutex<HashMap<SessionId, ask_rules::Lost>>,
+    /// The apps the live chats of crew members were opened with (`member_apps`).
+    opened_apps: Mutex<HashMap<(AgentId, SessionId), member_apps::OpenedApps>>,
     claude_limit: std::sync::OnceLock<crate::acp::claude_limit::ClaudeLimitHandle>,
     codex_limit: std::sync::OnceLock<crate::acp::codex_limit::CodexLimitHandle>,
     antigravity_limit: std::sync::OnceLock<crate::acp::antigravity_limit::AntigravityLimitHandle>,
@@ -865,6 +869,7 @@ impl AcpManager {
             late_records: Arc::default(),
             kept_recipes: Mutex::new(std::collections::HashSet::new()),
             lost_in_reopen: Mutex::default(),
+            opened_apps: Mutex::default(),
             claude_limit: std::sync::OnceLock::new(),
             codex_limit: std::sync::OnceLock::new(),
             antigravity_limit: std::sync::OnceLock::new(),
@@ -935,6 +940,7 @@ impl AcpManager {
             late_records: Arc::default(),
             kept_recipes: Mutex::new(std::collections::HashSet::new()),
             lost_in_reopen: Mutex::default(),
+            opened_apps: Mutex::default(),
             claude_limit: std::sync::OnceLock::new(),
             codex_limit: std::sync::OnceLock::new(),
             antigravity_limit: std::sync::OnceLock::new(),
@@ -2077,10 +2083,16 @@ impl AcpManager {
         // switch, reopen on send) passes the saved list itself, else the
         // recipe's list or a fallback, and only a client's list replaces the
         // saved one.
-        let client_list = mcp_servers.is_some() && moving.is_none();
-        let mcp_servers = match mcp_servers {
-            Some(list) => Some(list),
-            None => self.mcp_servers_for_chat(&session_key, Some(agent_id)).await,
+        // The chat of a crew member has the apps of the member, whatever list a
+        // client still knows.
+        let apps = self.member_apps(&session_key);
+        let client_list = mcp_servers.is_some() && moving.is_none() && apps.is_none();
+        let mcp_servers = match (&apps, mcp_servers) {
+            (Some(apps), _) => {
+                Some(self.servers_of_apps(&session_key, apps, Some(agent_id)).await)
+            }
+            (None, Some(list)) => Some(list),
+            (None, None) => self.mcp_servers_for_chat(&session_key, Some(agent_id)).await,
         };
         let recipe = (cwd.clone(), mcp_servers.clone(), additional_directories);
         let ask_rules = crate::crew::asking::ask_rules_of(&session_key);
@@ -2092,6 +2104,7 @@ impl AcpManager {
             .await?;
         let saved = self.saved_options(&session_key).await;
         let restoring = (!saved.is_empty()).then(|| self.begin_restoring(agent_id, &session_id));
+        let opening = self.begin_opening(agent_id, &session_id, apps);
         let mut outcome = send_command(&tx, |reply| AcpCommand::LoadSession {
             session_id: session_id.clone(),
             cwd,
@@ -2105,6 +2118,7 @@ impl AcpManager {
         })
         .await;
         self.settle_reopen_plan_token(&session_key, plan_token.as_deref(), reached_agent(&outcome));
+        self.end_opening(agent_id, &session_id, opening, &outcome);
         // An agent may build a session that it loads anew from its history.
         crate::crew::told::forget(&session_key);
         if let Ok(reopen) = &mut outcome {
@@ -2271,10 +2285,16 @@ impl AcpManager {
         // switch, reopen on send) passes the saved list itself, else the
         // recipe's list or a fallback, and only a client's list replaces the
         // saved one.
-        let client_list = mcp_servers.is_some() && moving.is_none();
-        let mcp_servers = match mcp_servers {
-            Some(list) => Some(list),
-            None => self.mcp_servers_for_chat(&session_key, Some(agent_id)).await,
+        // The chat of a crew member has the apps of the member, whatever list a
+        // client still knows.
+        let apps = self.member_apps(&session_key);
+        let client_list = mcp_servers.is_some() && moving.is_none() && apps.is_none();
+        let mcp_servers = match (&apps, mcp_servers) {
+            (Some(apps), _) => {
+                Some(self.servers_of_apps(&session_key, apps, Some(agent_id)).await)
+            }
+            (None, Some(list)) => Some(list),
+            (None, None) => self.mcp_servers_for_chat(&session_key, Some(agent_id)).await,
         };
         let recipe = (cwd.clone(), mcp_servers.clone(), additional_directories);
         let ask_rules = crate::crew::asking::ask_rules_of(&session_key);
@@ -2286,6 +2306,7 @@ impl AcpManager {
             .await?;
         let saved = self.saved_options(&session_key).await;
         let restoring = (!saved.is_empty()).then(|| self.begin_restoring(agent_id, &session_id));
+        let opening = self.begin_opening(agent_id, &session_id, apps);
         let mut outcome = send_command(&tx, |reply| AcpCommand::ResumeSession {
             session_id: session_id.clone(),
             cwd,
@@ -2297,6 +2318,7 @@ impl AcpManager {
         })
         .await;
         self.settle_reopen_plan_token(&session_key, plan_token.as_deref(), reached_agent(&outcome));
+        self.end_opening(agent_id, &session_id, opening, &outcome);
         if let Ok(reopen) = &mut outcome {
             if let Some(restoring) = restoring {
                 restoring.opened();

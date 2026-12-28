@@ -6,8 +6,8 @@
 //! first when there is none.
 
 use super::*;
-use troupe_protocol::ws::CrewRememberedSetPayload;
 use crate::crew::{CrewError, CrewGroupEdit, CrewMember, CrewStore, CrewView};
+use troupe_protocol::ws::CrewRememberedSetPayload;
 
 fn no_crew(id: String) -> WsReply {
     WsReply::err(
@@ -79,7 +79,7 @@ pub(super) struct MemberUpsertPayload {
 pub(super) async fn handle_crew_member_upsert(
     id: String,
     payload: &Value,
-    acp: &AcpManager,
+    acp: &Arc<AcpManager>,
     refusal: Option<WsReply>,
 ) -> WsReply {
     let parsed: MemberUpsertPayload =
@@ -101,9 +101,7 @@ pub(super) async fn handle_crew_member_upsert(
     let member = store.state().member(&member_id).cloned();
     if result.is_ok() {
         if let Some(member) = member {
-            if let Some(chat) = member.chat_id.as_deref() {
-                crate::crew::chat::save_member_apps(acp, &member, chat).await;
-            }
+            crate::crew::picks::member_changed(acp, &store, &member).await;
         }
     }
     view_reply(id, result, "crew_member_upsert")
@@ -298,13 +296,18 @@ pub(super) async fn handle_crew_remembered_set(id: String, payload: &Value) -> W
             Ok(parsed) => parsed,
             Err(reply) => return *reply,
         };
-    let Some(store) = crate::crew::installed() else { return no_crew(id); };
+    let Some(store) = crate::crew::installed() else {
+        return no_crew(id);
+    };
     let CrewRememberedSetPayload { change_id, undone } = parsed;
     let set = tokio::task::spawn_blocking(move || store.set_remembered(&change_id, undone)).await;
     match set.unwrap_or_else(|_| Err(CrewError::Io("the change did not finish".into()))) {
         Ok(change) => WsReply::ok(id, Some(json!(change))),
         Err(error) => {
-            info!("[crew] a change of the notes was not taken back ({})", error.code());
+            info!(
+                "[crew] a change of the notes was not taken back ({})",
+                error.code()
+            );
             WsReply::err_with_code(id, error.code(), error.to_string())
         }
     }

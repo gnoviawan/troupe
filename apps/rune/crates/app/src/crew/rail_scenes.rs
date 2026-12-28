@@ -10,7 +10,9 @@ use crate::State;
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
 
-/// Shop team has Raka's request, Month-end works, and only Leo is left in the third group.
+/// Shop team has Raka's request, Month-end works, only Leo is left in the third group, and in the
+/// last one somebody answered while you were away. The first two are unread too, and say what
+/// matters more.
 fn groups(s: &mut State) {
     super::group_approval_scene(s);
     let mut groups = super::group_scenes::groups();
@@ -20,11 +22,17 @@ fn groups(s: &mut State) {
         json!({"id": "suppliers", "name": "Suppliers and deliveries in December", "members": ["leo"], "lead": "leo",
                "brief": "", "hopCap": 3, "approvals": "ask", "archived": false}),
     );
+    list.insert(
+        3,
+        json!({"id": "market", "name": "Market stall", "members": ["nina", "mia"], "lead": "nina",
+               "brief": "", "hopCap": 3, "approvals": "ask", "archived": false}),
+    );
     s.crew.groups = serde_json::from_value(groups).expect("scene groups");
     s.crew_rooms_activity(&json!({"groups": [
-        {"groupId": "shop-team", "running": 2, "lastAt": today(9 * HOUR)},
-        {"groupId": "month-end", "running": 1, "lastAt": today(8 * HOUR)},
-        {"groupId": "suppliers", "running": 0, "lastAt": today(14 * HOUR) - 3 * DAY},
+        {"groupId": "shop-team", "running": 2, "lastAt": today(9 * HOUR), "unread": true, "readRev": 1, "saidRev": 3},
+        {"groupId": "month-end", "running": 1, "lastAt": today(8 * HOUR), "unread": true, "readRev": 7, "saidRev": 9},
+        {"groupId": "suppliers", "running": 0, "lastAt": today(14 * HOUR) - 3 * DAY, "unread": false, "readRev": 5, "saidRev": 5},
+        {"groupId": "market", "running": 0, "lastAt": today(7 * HOUR), "unread": true, "readRev": 11, "saidRev": 14},
     ], "handoffsRev": 1}));
 }
 

@@ -2,8 +2,10 @@
 //! finger reaches them.
 
 use rune::{ElementInfo, Runtime};
+use serde_json::json;
 
 use crate::crew::about_state::AboutTab;
+use crate::crew_about_tests::{about, upserts};
 use crate::crew_initiative_tests::{rect, text_of};
 use crate::tests::{present, runtime_with, tap, tap_settled};
 use crate::{State, crew};
@@ -13,11 +15,12 @@ type Scene = fn(&mut State);
 const DESKTOP: (f32, f32) = (1440.0, 1600.0);
 const PHONE: (f32, f32) = (390.0, 1600.0);
 
-const PAGES: [(Scene, &str); 15] = [
+const PAGES: [(Scene, &str); 16] = [
     (crew::about_scene, "job"),
     (crew::about_job_full_scene, "a full job"),
     (crew::about_brain_scene, "brain"),
     (crew::about_brain_none_scene, "no AI"),
+    (crew::about_brain_other_ai_scene, "another AI"),
     (crew::about_abilities_scene, "abilities"),
     (crew::about_abilities_empty_scene, "no apps"),
     (crew::about_memory_scene, "memory"),
@@ -93,6 +96,19 @@ fn the_brain_names_the_ai_its_model_and_the_sign_in() {
         assert!(says(&rt, "Thinks with"));
         assert!(says(&rt, "Assistant · its usual model (Large)"));
         assert!(!present(&rt, "crew-brain-signed-out"), "nothing is known about the sign-in of this one");
+    }
+}
+
+#[test]
+fn the_brain_and_the_apps_say_from_when_a_change_counts() {
+    let everywhere = "Counts from Mia's next answer, in every chat.";
+    for size in [DESKTOP, PHONE] {
+        for scene in [crew::about_brain_scene as Scene, crew::about_abilities_scene] {
+            assert!(says(&show(scene, size), everywhere), "at {size:?}");
+        }
+        let rt = show(crew::about_brain_other_ai_scene, size);
+        assert!(!says(&rt, everywhere));
+        assert!(says(&rt, "Groups use this one from Mia's next answer. Mia's own chat stays with Second assistant."), "at {size:?}");
     }
 }
 
@@ -214,4 +230,37 @@ fn a_phone_stacks_the_ways_out_of_letting_go() {
     let (card, pause) = (rect(&rt, "crew-let-go-pause-card"), rect(&rt, "crew-let-go-pause"));
     assert!(pause[2] >= card[2] - 30.0, "the pause is as wide as its card: {} of {}", pause[2], card[2]);
     assert!(pause[3] >= 43.5 && rect(&rt, "crew-let-go-confirm")[3] >= 43.5);
+}
+
+/// Mia's Abilities on a host that says this about one thing at a time.
+fn abilities(one_at_a_time: &serde_json::Value) -> State {
+    let mut mia = json!({"id": "mia", "name": "Mia", "title": "Care", "brain": {"agentId": "assistant"}, "mcpServers": ["email"]});
+    if !one_at_a_time.is_null() {
+        mia["oneAtATime"] = one_at_a_time.clone();
+    }
+    let mut s = about();
+    s.crew.apply_watch(json!({ "members": [mia] })).expect("a crew view");
+    s.select_about_tab(AboutTab::Abilities);
+    s
+}
+
+#[test]
+fn one_thing_at_a_time_is_switched_with_all_else_kept() {
+    for size in [DESKTOP, PHONE] {
+        for on in [false, true] {
+            let mut rt = runtime_with(abilities(&json!(on)), size);
+            assert!(says(&rt, "What you write in Mia's own chat never waits."));
+            tap(&mut rt, "crew-about-one-thing-switch");
+            let sent = upserts(&rt.state);
+            assert_eq!(sent.len(), 1, "{size:?}");
+            assert_eq!(sent[0]["member"]["oneAtATime"], json!(!on));
+            assert_eq!(sent[0]["member"]["mcpServers"], json!(["email"]));
+        }
+    }
+}
+
+#[test]
+fn a_computer_that_cannot_keep_one_thing_at_a_time_has_no_switch_for_it() {
+    let rt = runtime_with(abilities(&json!(null)), DESKTOP);
+    assert!(present(&rt, "crew-about-page") && !present(&rt, "crew-about-one-thing"));
 }

@@ -19,15 +19,17 @@
 //! content.
 //!
 //! Every turn, whoever starts it, passes here, so this is where a paused crew
-//! member refuses the host's turns (see [`crate::crew::turns`]), and where its
-//! chat is put in the mode its setting stands for (see
-//! [`crate::crew::asking`]). That may take a while: until the agent has the
-//! prompt, [`super::starting_turns`] lets a Stop end it and tells a resend how
-//! it went. Then the session is told what it does not hold yet of the member's
-//! role, notes and place (see [`crate::crew::told`]). Last, a turn in a
-//! member's own chat gets what the member did in its other chats (see
-//! [`crate::crew::rooms`]). From there to its end the notes of the member are
-//! watched (see [`crate::crew::remembered`]).
+//! member refuses the host's turns (see [`crate::crew::turns`]), where one that
+//! would take the last place from a person's is refused as busy (see
+//! [`crate::crew::rooms::who_first`]), and where its chat gets what was changed
+//! for the member (see [`crate::crew::picks`]) and is put in the mode its
+//! setting stands for (see [`crate::crew::asking`]). That may take a while:
+//! until the agent has the prompt, [`super::starting_turns`] lets a Stop end it
+//! and tells a resend how it went. Then the session is told what it does not
+//! hold yet of the member's role, notes and place (see [`crate::crew::told`]).
+//! Last, a turn in a member's own chat gets what the member did in its other
+//! chats (see [`crate::crew::rooms`]). From there to its end the notes of the
+//! member are watched (see [`crate::crew::remembered`]).
 
 use std::sync::Arc;
 
@@ -95,7 +97,8 @@ pub enum TurnOrigin {
 pub enum PromptTurnError {
     /// The session does not belong to the supplied live agent.
     NotOwned,
-    /// A different turn is running for this session.
+    /// A different turn is running for this session, or it is a crew member's
+    /// and the host has no place for a turn of its own now.
     Busy { session_id: String },
     /// A host turn to a crew member's chat while the member or the crew is
     /// paused.
@@ -245,16 +248,17 @@ impl Drop for PromptClaim {
     }
 }
 
-/// A prompt the driver accepted and is running.
+/// A prompt the driver accepted and is running. Most are no crew member's, so
+/// what such a turn tells is boxed.
 pub struct RunningPrompt {
     started: StartedPrompt,
     claim: PromptClaim,
     /// What the turn tells a crew member of its role, notes and place.
-    telling: Option<Telling>,
+    telling: Option<Box<Telling>>,
     /// What the turn tells a crew member of its other chats.
-    news: Option<News>,
+    news: Option<Box<News>>,
     /// Finds what a crew member wrote into its notes.
-    remembering: Option<Remembering>,
+    remembering: Option<Box<Remembering>>,
 }
 
 pub enum PromptAdmission {
@@ -323,6 +327,17 @@ pub(crate) async fn accept_turn_while(
     if let Some(crew) = crate::crew::installed() {
         crew.admit_turn_at(&session_id.0, origin, super::store::unix_ms())?;
     }
+    // Held until the chat has the turn. A chat of a member that works elsewhere
+    // is busy for the host, and whoever starts this tries it again.
+    let _place = match origin {
+        TurnOrigin::User => None,
+        TurnOrigin::Host => {
+            let place = crate::crew::rooms::place_for_turn_in(&session_id.0);
+            place.map_err(|_| PromptTurnError::Busy {
+                session_id: session_id.0.clone(),
+            })?
+        }
+    };
 
     // After a host restart the completed turns exist only on disk: restore
     // them before claiming, or a resend of a completed turn would run again.
@@ -472,6 +487,7 @@ async fn start_claimed_prompt(
             .await
             .map_err(PromptTurnError::Failed)?;
         let turn = turn_id.as_deref();
+        crate::crew::picks::before_turn(acp, &agent_id, &session_id, turn, origin).await?;
         crate::crew::asking::before_turn(acp, &agent_id, &session_id, turn, origin)
             .await
             .map_err(PromptTurnError::CannotAsk)
@@ -599,9 +615,9 @@ async fn start_claimed_prompt(
     Ok(RunningPrompt {
         started,
         claim,
-        telling,
-        news,
-        remembering,
+        telling: telling.map(Box::new),
+        news: news.map(Box::new),
+        remembering: remembering.map(Box::new),
     })
 }
 
@@ -627,6 +643,7 @@ pub async fn complete_prompt_turn(
         remembering,
     } = running;
     let release_session = claim.turn_id.is_none().then(|| claim.session_id.clone());
+    let chat = claim.session_id.clone();
     let result = acp.wait_prompt(started).await;
     // Before the claim goes: the next turn is not told the same.
     if let (Ok(_), Some(news)) = (&result, news) {
@@ -647,6 +664,7 @@ pub async fn complete_prompt_turn(
             sink.note_turn_claim_released(&sid);
         }
     }
+    crate::crew::picks::close_for_apps(acp, &chat);
     result
 }
 

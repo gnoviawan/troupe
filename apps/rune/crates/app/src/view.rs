@@ -85,6 +85,20 @@ fn banded(screen: El, caption: Caption) -> El {
     col().w_full().h_full().child(titlebar_band()).child(screen.grow(1.0).min_h(0.0))
 }
 
+/// The desktop frame's `parts` in `root`. Beside a rail without room for the window's buttons
+/// ([`Caption::above`]) the frame goes under the drag band, and nothing in it steps aside. The
+/// parts keep their place in the tree when the rail folds, so what is open in them stays.
+fn framed(s: &State, root: El, caption: Caption, parts: impl FnOnce(Caption) -> Vec<El>) -> El {
+    if !caption.titlebar || caption.lights <= 0.0 {
+        return root.children(parts(caption));
+    }
+    let rail = if s.layout.record.rail_expanded { s.width(Edge::Rail) as f32 } else { COLLAPSED_RAIL };
+    let above = caption.above(rail);
+    let lights = if above { 0.0 } else { caption.lights };
+    let frame = row().key("window-frame").w_full().grow(1.0).min_h(0.0).children(parts(Caption { lights, ..caption }));
+    root.child(col().w_full().h_full().children(above.then(titlebar_band)).child(frame))
+}
+
 thread_local! {
     /// How many of this frame's layer entries are floating non-modal panels (a rail hover
     /// panel, the chat selection button): they don't cover the workspace.
@@ -219,7 +233,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
             if !s.layout.record.rail_expanded {
                 hide_traffic_lights(cx);
             }
-            root.children(crate::crew::desktop_frame(s, t, window.0, caption, layer))
+            framed(s, root, caption, |caption| crate::crew::desktop_frame(s, t, window.0, caption, layer))
         }
     } else if phone {
         let main = if s.route == Route::Snapshots { crate::snapshots_view::page(s, t, true, 0.0) } else { crate::screen_swap::land_phone(s, workspace_main(s, t, layer)) };
@@ -228,7 +242,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         if !s.layout.record.rail_expanded {
             hide_traffic_lights(cx);
         }
-        root.children(desktop_frame(s, t, cx, caption, glass, layer))
+        framed(s, root, caption, |caption| desktop_frame(s, t, cx, caption, glass, layer))
     };
     if !s.in_crew() {
         crate::crew::code_layer(s, t, phone.then_some(window), layer);

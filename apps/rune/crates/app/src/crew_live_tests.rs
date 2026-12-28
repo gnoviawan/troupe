@@ -7,7 +7,7 @@ use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsWatchName;
 
-use crate::crew_rooms_tests::{rect, room_delta, says, scene, turn, update};
+use crate::crew_rooms_tests::{at_end, rect, rest, room_delta, says, scene, turn, update, update_in_place};
 use crate::tests::{present, runtime_with};
 use crate::{State, crew};
 
@@ -157,24 +157,23 @@ fn what_is_read_further_up_does_not_move_and_the_end_is_followed() {
         let [_, y, _, height] = rect(rt, key);
         y + height
     };
-    update(&mut rt, |s| s.apply(words("t-1", 0, &long)));
-    assert!(end(&rt, TURN) <= end(&rt, "crew-group-transcript") + 1.0, "the end is followed");
+    update_in_place(&mut rt, |s| s.apply(words("t-1", 0, &long)));
+    assert!(at_end(&rt) && end(&rt, TURN) <= end(&rt, "crew-group-transcript") + 1.0, "the end is followed");
 
+    // Over the words that are being written.
     for _ in 0..16 {
         rt.wheel(800.0, 400.0, 120.0);
         rt.frame(0.016);
     }
-    rt.settle_all();
-    for _ in 0..30 {
-        rt.frame(0.1);
-    }
+    rest(&mut rt);
+    assert!(!at_end(&rt), "it is read further up");
     let top = rect(&rt, "crew-group-transcript")[1];
     let seen = (1..=50).map(|n| format!("crew-group-message-m-{n}")).find(|key| rect(&rt, key)[1] > top).expect("a message in view");
     let before = rect(&rt, &seen)[1];
-    update(&mut rt, |s| s.apply(words("t-1", long.len(), &long)));
+    update_in_place(&mut rt, |s| s.apply(words("t-1", long.len(), &long)));
     assert!((rect(&rt, &seen)[1] - before).abs() <= 1.0, "while it grows");
     let whole = long.repeat(2);
-    update(&mut rt, |s| s.apply(ended(&json!({"state": "done", "text": whole.trim()}))));
+    update_in_place(&mut rt, |s| s.apply(ended(&json!({"state": "done", "text": whole.trim()}))));
     assert!((rect(&rt, &seen)[1] - before).abs() <= 1.0, "when it is stored");
 }
 
