@@ -66,23 +66,37 @@ pub(super) fn sections(
     out
 }
 
-/// When a change to a teammate counts: said once under what it is said of.
-pub(super) fn counts_everywhere(name: &str) -> String {
-    format!("Counts from {name}'s next answer, in every chat.")
+/// Whether this computer's Troupe gives every chat of a teammate what is picked here, and not only
+/// the ones that start later. It came with the switch for one thing at a time.
+fn reaches_every_chat(m: &CrewMemberView) -> bool {
+    m.one_at_a_time().is_some()
+}
+
+/// When a change to a teammate counts: said once under what it is said of. None on an older host.
+pub(super) fn counts_everywhere(m: &CrewMemberView) -> Option<String> {
+    reaches_every_chat(m).then(|| format!("What you change here counts from {}'s next answer, in every chat.", m.name))
 }
 
 /// The same for the AI. The teammate's own chat goes on with the one it began with.
 fn counts_from(s: &State, m: &CrewMemberView) -> String {
     let name = &m.name;
-    let id = member_chat_id(s, m).and_then(|chat| s.chat_config_id(&chat));
-    let stays = s.session.composer.agents.iter().find(|a| Some(&a.id) == id.as_ref() && a.id != brain_agent(m));
-    stays.map_or_else(
-        || counts_everywhere(name),
-        |agent| {
+    let Some(everywhere) = counts_everywhere(m) else {
+        return format!("The AI that does {name}'s thinking. Switch any time: {name} keeps the job, apps and memory.");
+    };
+    // A first chat starts with what is picked.
+    let Some(chat) = member_chat_id(s, m) else { return everywhere };
+    let id = s.chat_config_id(&chat);
+    if id.as_deref() == Some(brain_agent(m)) {
+        return everywhere;
+    }
+    match s.session.composer.agents.iter().find(|agent| Some(&agent.id) == id.as_ref()) {
+        Some(agent) => {
             let ai = model::setup::agents::crew_name(&agent.id, &agent.name);
             format!("Groups use this one from {name}'s next answer. {name}'s own chat stays with {ai}.")
-        },
-    )
+        }
+        // The own chat can be on another AI, and nobody knows which.
+        None => format!("What you change here counts from {name}'s next answer."),
+    }
 }
 
 fn brain(m: &CrewMemberView) -> &Value {

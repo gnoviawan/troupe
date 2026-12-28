@@ -199,9 +199,10 @@ fn strip(s: &State, group: &CrewGroupView, room: &GroupRoom, message: &str, ment
 }
 
 /// Whether the host lets `m` start nothing more in a group now. Their own chat holds that up only
-/// for who does one thing at a time, and so does a chat that waits for the user.
+/// for who does one thing at a time, and so does a chat that waits for the user. On an older host
+/// that is everybody.
 fn takes_no_more(s: &State, m: &CrewMemberView) -> bool {
-    let one = m.one_at_a_time() == Some(true);
+    let one = m.one_at_a_time() != Some(false);
     let works = |seat: &Seat<'_>| {
         s.chat_turn_busy(seat.chat) && (one || !(seat.is_personal() || s.chat_needs_you(seat.chat, false)))
     };

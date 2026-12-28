@@ -184,12 +184,14 @@ fn a_groups_line_follows_the_draft() {
 }
 
 /// What the line says when Raka is named while these of Raka's chats work.
-fn named_while_at_work(one_at_a_time: bool, chats: &[&str]) -> String {
+fn named_while_at_work(one_at_a_time: Option<bool>, chats: &[&str]) -> String {
     let mut s = scene(crew::group_empty_scene);
     let mut view = json!({"members": s.crew.members, "groups": s.crew.groups});
     for member in view["members"].as_array_mut().expect("members") {
         if member["id"] == "raka" {
-            member["oneAtATime"] = json!(one_at_a_time);
+            if let Some(one) = one_at_a_time {
+                member["oneAtATime"] = json!(one);
+            }
             member["chats"] = json!([
                 {"chatId": "launch-raka", "place": {"kind": "group", "id": "launch"}, "ended": false},
                 {"chatId": "asked-raka", "place": {"kind": "teammates"}, "ended": false},
@@ -212,11 +214,15 @@ fn named_while_at_work(one_at_a_time: bool, chats: &[&str]) -> String {
 #[test]
 fn a_message_waits_only_for_who_takes_no_more_work() {
     let waits = "Goes to Raka. Raka is busy and gets to it after that.";
-    assert_eq!(named_while_at_work(false, &["crew-raka"]), "Goes to Raka", "the own chat holds nothing up");
-    assert_eq!(named_while_at_work(false, &["crew-raka", "launch-raka"]), "Goes to Raka");
-    assert_eq!(named_while_at_work(false, &["launch-raka", "asked-raka"]), waits);
-    assert_eq!(named_while_at_work(true, &[]), "Goes to Raka");
-    assert_eq!(named_while_at_work(true, &["crew-raka"]), waits);
+    assert_eq!(named_while_at_work(Some(false), &["crew-raka"]), "Goes to Raka", "the own chat holds nothing up");
+    assert_eq!(named_while_at_work(Some(false), &["crew-raka", "launch-raka"]), "Goes to Raka");
+    assert_eq!(named_while_at_work(Some(false), &["launch-raka", "asked-raka"]), waits);
+    assert_eq!(named_while_at_work(Some(true), &[]), "Goes to Raka");
+    assert_eq!(named_while_at_work(Some(true), &["crew-raka"]), waits);
+    // An older host runs one turn of a teammate at a time.
+    assert_eq!(named_while_at_work(None, &[]), "Goes to Raka");
+    assert_eq!(named_while_at_work(None, &["crew-raka"]), waits);
+    assert_eq!(named_while_at_work(None, &["launch-raka"]), waits);
 }
 
 #[test]
