@@ -1,0 +1,38 @@
+# On Home: opens the composer in troupe-web with Claude Code picked, as in the mockup.
+appId: ${APP_ID}
+---
+- tapOn: "Start a task"
+- extendedWaitUntil:
+    visible: "(?s)(Default model|.+)\\. (Claude Code|Codex|Gemini CLI)"
+    timeout: 30000
+- runFlow:
+    when:
+      notVisible: "Project troupe-web, change"
+    commands:
+      - tapOn: "Project .*, change|Quick chat.*, change"
+      - extendedWaitUntil:
+          visible: "No project, just a question"
+          timeout: 15000
+      - tapOn:
+          text: "troupe-web"
+          below: "Start in"
+      - extendedWaitUntil:
+          visible: "Project troupe-web, change"
+          timeout: 15000
+- runFlow:
+    when:
+      notVisible: "(?s).+\\. Claude Code"
+    commands:
+      - tapOn: "(?s).+\\. (Codex|Gemini CLI)|Default model\\. .*"
+      - extendedWaitUntil:
+          visible: "More agents"
+          timeout: 15000
+      - waitForAnimationToEnd
+      - tapOn: "Claude Code"
+      - pressKey: back
+      - extendedWaitUntil:
+          notVisible: "More agents"
+          timeout: 5000
+- extendedWaitUntil:
+    visible: "Branch main, .*"
+    timeout: 15000

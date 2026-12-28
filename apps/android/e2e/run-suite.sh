@@ -4,8 +4,8 @@
 #   apps/android/e2e/run-suite.sh [flow ...]
 #
 # Needs: adb with one device, maestro on PATH, bun, TROUPE_SERVER_BIN, APK (the staging APK).
-# With no arguments it runs every flow in flows/*.yaml, lanes in plan order (the files in
-# flows/common are subflows). Writes everything under E2E_OUT (default android-e2e-out):
+# With no arguments it runs every flow in flows/*.yaml but the picture tour (tour-*), lanes in plan
+# order (the files in flows/common are subflows). Writes everything under E2E_OUT (default android-e2e-out):
 #   <flow>/*.png          the flow's screenshots (takeScreenshot)
 #   <flow>/logcat.txt     adb logcat -s TroupeConn during the flow
 #   <flow>/maestro/       Maestro's own output (commands, failure screenshot, hierarchy)
@@ -32,6 +32,7 @@ if [ ${#flows[@]} -eq 0 ] || [ -z "${flows[*]// /}" ]; then
   flows=(pair shell host-select chat-open send stop permission switch-project resume reconnect cleartext-off)
   for file in "$HERE"/flows/*.yaml; do
     name="$(basename "$file" .yaml)"
+    [[ "$name" == tour-* ]] && continue # by name only, see shards.py
     [[ " ${flows[*]} " == *" $name "* ]] || flows+=("$name")
   done
 else

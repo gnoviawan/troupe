@@ -1,0 +1,142 @@
+# Settings > Connectors and its pages, in THEME (dark or light).
+appId: ${APP_ID}
+---
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=${THEME}
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /tour/connectors
+- runFlow:
+    label: s-conns s-conn
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - tapOn: "Settings"
+      - extendedWaitUntil:
+          visible: "This phone"
+          timeout: 15000
+      - tapOn: "(?s)Connectors.*"
+      - extendedWaitUntil:
+          visible: "Design files"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: s-conns-${THEME}
+      - tapOn: "Linear"
+      - extendedWaitUntil:
+          visible: "Address and keys"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: s-conn-${THEME}
+- runFlow:
+    label: s-catalog s-review
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - tapOn: "Settings"
+      - extendedWaitUntil:
+          visible: "This phone"
+          timeout: 15000
+      - tapOn: "(?s)Connectors.*"
+      - extendedWaitUntil:
+          visible: "Design files"
+          timeout: 15000
+      - tapOn: "Add a connector"
+      - extendedWaitUntil:
+          visible: "Popular"
+          timeout: 90000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: s-catalog-${THEME}
+      - tapOn: "Add Figma.*"
+      - extendedWaitUntil:
+          visible: "Who can use it"
+          timeout: 30000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: s-review-${THEME}
+- runFlow:
+    label: s-addlink
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - tapOn: "Settings"
+      - extendedWaitUntil:
+          visible: "This phone"
+          timeout: 15000
+      - tapOn: "(?s)Connectors.*"
+      - extendedWaitUntil:
+          visible: "Design files"
+          timeout: 15000
+      - tapOn: "Add a connector"
+      - tapOn: "Add with a link"
+      - tapOn: "Address"
+      - inputText: "https://mcp.example.com/mcp"
+      - runFlow:
+          file: hide-keyboard.yaml
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: s-addlink-${THEME}
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /connectors/seed
+- runFlow:
+    label: s-none
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - tapOn: "Settings"
+      - extendedWaitUntil:
+          visible: "This phone"
+          timeout: 15000
+      - tapOn: "(?s)Connectors.*"
+      - extendedWaitUntil:
+          visible: "No connectors yet"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: s-none-${THEME}
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /connectors/seed?servers=sign-in
+- runFlow:
+    label: s-conn2 s-signin
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - tapOn: "Settings"
+      - extendedWaitUntil:
+          visible: "This phone"
+          timeout: 15000
+      - tapOn: "(?s)Connectors.*"
+      - extendedWaitUntil:
+          visible: "(?s)Locked.*"
+          timeout: 15000
+      - tapOn: "(?s)Locked.*"
+      - extendedWaitUntil:
+          visible: "Locked wants you to sign in\\.|(?s).*is too old to check this connector.*"
+          timeout: 30000
+      # A server from before #3684 has no sign-in for a phone, so these two pictures are missing then.
+      - runFlow:
+          when:
+            visible: "Locked wants you to sign in\\."
+          commands:
+            - waitForAnimationToEnd:
+                timeout: 3000
+            - takeScreenshot: s-conn2-${THEME}
+            - tapOn: "Sign in to Locked"
+            - runFlow:
+                file: provider-page.yaml
+            - waitForAnimationToEnd:
+                timeout: 3000
+            - takeScreenshot: s-signin-${THEME}
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /tour/connectors

@@ -2,7 +2,7 @@
 
 The split lives in `shards.txt`, one flow per line: `<flow> <shard> <seconds>`. A shard runs
 its flows in file order. A flow in `flows/` that the file does not list still runs, on the
-shard with the fewest listed seconds, so a new flow is never skipped.
+shard with the fewest listed seconds, so a new flow is never skipped. Only `tour-*` stays out.
 
     python3 -I shards.py plan [flow ...]      the job matrix as JSON; flows given = one job
     python3 -I shards.py balance results.tsv... [--shards N]   (default 3)
@@ -30,6 +30,9 @@ RUNS_FIRST = {"chat-open"}
 # Two flows that may not share a server, and why. `plan` stops when one job would run both.
 APART = {("files-git", "launch-worktree"): "a new worktree leaves a .gitignore in alpha-app, and files-git counts the changed files there"}
 
+# The picture tour (`tour-home`, ...) replaces the data of the other flows, so it runs by name only.
+BY_NAME = "tour-"
+
 HEADER = """\
 # Which emulator job of android-e2e.yml runs each Maestro flow: <flow> <shard> <seconds>.
 # Seconds are the flow's last measured CI time. A shard runs its flows in this order.
@@ -55,7 +58,9 @@ def read_shards() -> list[tuple[str, int, int]]:
 
 
 def all_flows() -> list[str]:
-    return sorted(p.stem for p in (HERE / "flows").glob("*.yaml"))
+    """The flows of a full round."""
+    names = (p.stem for p in (HERE / "flows").glob("*.yaml"))
+    return sorted(name for name in names if not name.startswith(BY_NAME))
 
 
 def keep_apart(job: str, flows: list[str]) -> None:
@@ -108,7 +113,7 @@ def balance(paths: list[str], count: int) -> str:
     for path in paths:
         for line in Path(path).read_text().splitlines()[1:]:
             parts = line.split("\t")
-            if len(parts) >= 3 and parts[2].isdigit() and parts[0] not in OUTSIDE:
+            if len(parts) >= 3 and parts[2].isdigit() and parts[0] not in OUTSIDE and not parts[0].startswith(BY_NAME):
                 seconds[parts[0]] = int(parts[2])
     for flow, _, old in read_shards():
         seconds.setdefault(flow, old)

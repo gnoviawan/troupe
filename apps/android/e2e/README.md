@@ -54,10 +54,25 @@ The workflow runs on every pull request to `feat/android` that touches `apps/and
 To run it on any branch:
 
 ```sh
-gh workflow run android-e2e.yml --ref <branch>                          # every flow
+gh workflow run android-e2e.yml --ref <branch>                          # every flow but the picture tour
 gh workflow run android-e2e.yml --ref <branch> -f flows="send stop"    # some flows
 gh run list --workflow android-e2e.yml --branch <branch> -L 3
 gh run download <run-id> -n android-e2e-screenshots -D evidence/
+```
+
+### The picture tour
+
+The `tour-*` flows take the screens of the design in dark and light, each as `<screen>-dark.png` and `<screen>-light.png`, with data like the
+design's (`tour-world.ts`). They replace the data of the other flows, so a full round leaves them out. Run them alone and by name, in four runs: their emulator jobs took 10 to 25 minutes, a job
+has 30, and a slow runner can lose half of them before the first flow. A job that is cut uploads nothing: `tour-chats` and `tour-tabs` never share a run.
+`tour-connectors` is the last of its run: it leaves the app without a computer. It also needs the internet, for the catalog.
+A server from before #3684 cannot sign a phone in to a connector: `s-conn2` and `s-signin` are missing then, and the flow still passes.
+
+```sh
+gh workflow run android-e2e.yml --ref <branch> -f flows="tour-home tour-decisions"
+gh workflow run android-e2e.yml --ref <branch> -f flows="tour-composer tour-settings tour-connectors"
+gh workflow run android-e2e.yml --ref <branch> -f flows="tour-chats"
+gh workflow run android-e2e.yml --ref <branch> -f flows="tour-tabs"
 ```
 
 ## Artifacts
@@ -80,7 +95,7 @@ runs first on its shard, before any flow sends into the seeded chat (`RUNS_FIRST
 failed or left no results.
 
 - A flow that `shards.txt` does not list still runs, on the shard with the fewest listed
-  seconds, and the plan job warns about it.
+  seconds, and the plan job warns about it. Only the picture tour does not (`BY_NAME` in `shards.py`).
 - To rebalance after adding flows, download the logs artifact of a green run and run
   `python3 -I apps/android/e2e/shards.py balance shard-*/results.tsv > apps/android/e2e/shards.txt`.
 - A dispatch with `-f flows=<names>` runs only those flows, in one job.

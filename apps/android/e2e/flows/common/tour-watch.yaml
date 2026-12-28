@@ -1,0 +1,66 @@
+# Connectors on a phone that may only watch, in dark and light. It pairs again, and leaves the app without a computer.
+appId: ${APP_ID}
+---
+- runFlow:
+    file: launch-fresh.yaml
+- runFlow:
+    file: enable-cleartext.yaml
+- tapOn: "Pair with a code instead"
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /pair?access=view-only
+      OUTPUT: pair
+- tapOn: "Paste a link or code"
+- inputText: ${output.pair.link}
+- hideKeyboard
+- tapOn: "Connect"
+- extendedWaitUntil:
+    visible: "(?s).*is connected.*"
+    timeout: 60000
+- tapOn: "Open chats"
+- extendedWaitUntil:
+    visible: "Search chats"
+    timeout: 30000
+- runFlow:
+    file: open-settings.yaml
+- runFlow:
+    file: pick-theme.yaml
+    env:
+      THEME: System
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=dark
+- runFlow:
+    file: tour-restart.yaml
+- tapOn: "Settings"
+- extendedWaitUntil:
+    visible: "This phone"
+    timeout: 15000
+- tapOn: "(?s)Connectors.*"
+- extendedWaitUntil:
+    visible: "Design files"
+    timeout: 15000
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: s-watch-dark
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=light
+- runFlow:
+    file: tour-restart.yaml
+- tapOn: "Settings"
+- extendedWaitUntil:
+    visible: "This phone"
+    timeout: 15000
+- tapOn: "(?s)Connectors.*"
+- extendedWaitUntil:
+    visible: "Design files"
+    timeout: 15000
+- waitForAnimationToEnd:
+    timeout: 3000
+- takeScreenshot: s-watch-light
+- runFlow:
+    file: launch-fresh.yaml

@@ -1,0 +1,76 @@
+# Files and GitHub of troupe-web, in THEME (dark or light).
+appId: ${APP_ID}
+---
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=${THEME}
+- runFlow:
+    label: t-files
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: show.yaml
+          env:
+            WHAT: troupe-web
+      - tapOn: "Files"
+      - extendedWaitUntil:
+          visible: "6 of 6 in the commit"
+          timeout: 30000
+      - tapOn: "old-theme.css in the commit"
+      - extendedWaitUntil:
+          visible: "5 of 6 in the commit"
+          timeout: 15000
+      # The app keeps the words, so the second theme finds them. Erasing them would leave what stands behind the tap.
+      - runFlow:
+          when:
+            notVisible: "Add dark mode to settings"
+          commands:
+            - tapOn: "Commit message"
+            - inputText: "Add dark mode to settings"
+            - runFlow:
+                file: hide-keyboard.yaml
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: t-files-${THEME}
+- runFlow:
+    label: t-files2
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: show.yaml
+          env:
+            WHAT: troupe-web
+      - tapOn: "Files"
+      - extendedWaitUntil:
+          visible: "\\d+ of 6 in the commit"
+          timeout: 30000
+      - tapOn: "All files"
+      - extendedWaitUntil:
+          visible: "README.md, file.*"
+          timeout: 30000
+      - tapOn: "More for files"
+      - extendedWaitUntil:
+          visible: "Git history"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: t-files2-${THEME}
+- runFlow:
+    label: t-git
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: show.yaml
+          env:
+            WHAT: troupe-web
+      - tapOn: "GitHub"
+      - extendedWaitUntil:
+          visible: "(?s)Add dark mode to settings.*"
+          timeout: 30000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: t-git-${THEME}

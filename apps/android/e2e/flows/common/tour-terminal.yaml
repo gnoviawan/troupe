@@ -1,0 +1,37 @@
+# On the Terminal tab: one more terminal called NAME, whose last line is LINE.
+appId: ${APP_ID}
+---
+- tapOn: "New terminal"
+- extendedWaitUntil:
+    visible: "Open terminal"
+    timeout: 15000
+- tapOn: "Open terminal"
+- extendedWaitUntil:
+    visible: "Terminal output"
+    timeout: 60000
+- tapOn: "Terminal output"
+- extendedWaitUntil:
+    visible: "Ctrl"
+    timeout: 15000
+- inputText: "clear; echo ${LINE}; sleep 9999"
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: "(?s).*${LINE} *(\\n.*)?"
+    timeout: 15000
+- runFlow:
+    file: hide-keyboard.yaml
+- tapOn: "Terminal actions"
+- tapOn: "Rename.*"
+- extendedWaitUntil:
+    visible: "Rename terminal"
+    timeout: 15000
+- eraseText: 90
+- inputText: "${NAME}"
+- tapOn: "Save"
+- extendedWaitUntil:
+    notVisible: "Rename terminal"
+    timeout: 10000
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "New terminal"
+    timeout: 15000

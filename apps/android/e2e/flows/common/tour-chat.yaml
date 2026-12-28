@@ -1,0 +1,21 @@
+# On Home: opens the chat called TITLE, and waits for its text SAYS. Home folds a long group behind "2 more".
+appId: ${APP_ID}
+---
+- extendedWaitUntil:
+    visible: "(?s).*${TITLE}, .*|\\d+ more"
+    timeout: 30000
+- runFlow:
+    when:
+      notVisible: "(?s).*${TITLE}, .*"
+    commands:
+      - tapOn: "\\d+ more"
+- extendedWaitUntil:
+    visible: "(?s).*${TITLE}, .*"
+    timeout: 30000
+- tapOn: "(?s).*${TITLE}, .*"
+- extendedWaitUntil:
+    visible: "Chat menu"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: "(?s).*${SAYS}.*"
+    timeout: 15000

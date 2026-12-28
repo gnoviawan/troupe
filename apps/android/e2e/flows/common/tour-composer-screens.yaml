@@ -1,0 +1,109 @@
+# The composer on Home, its sheets and the plus menu, in THEME (dark or light).
+appId: ${APP_ID}
+---
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=${THEME}
+- runFlow:
+    label: c1-open c-branch c-mode
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: tour-compose.yaml
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: c1-open-${THEME}
+      - tapOn: "Branch main, .*"
+      - extendedWaitUntil:
+          visible: "main, in the project folder"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: c-branch-${THEME}
+      - pressKey: back
+      - extendedWaitUntil:
+          notVisible: "main, in the project folder"
+          timeout: 10000
+      - tapOn: "Mode: .*"
+      - extendedWaitUntil:
+          visible: "How much can it do alone\\?"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: c-mode-${THEME}
+- runFlow:
+    label: c1-text
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: tour-compose.yaml
+      - runFlow:
+          file: attach-recent-photo.yaml
+      - tapOn: "Start a task"
+      - inputText: "Make the header stick on small screens, like in @settings"
+      - extendedWaitUntil:
+          visible: "Mention src/pages/settings.tsx"
+          timeout: 15000
+      - tapOn: "Mention src/pages/settings.tsx"
+      - extendedWaitUntil:
+          notVisible: "Mention src/pages/settings.tsx"
+          timeout: 10000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: c1-text-${THEME}
+      - eraseText: 90
+      - tapOn: "Remove .*photo.*"
+- runFlow:
+    label: p-add p-tools
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: tour-compose.yaml
+      - tapOn: "Add to chat"
+      - extendedWaitUntil:
+          visible: "Recent photo 1"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: p-add-${THEME}
+      - tapOn: "Troupe tools"
+      - extendedWaitUntil:
+          visible: "For the next message only."
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: p-tools-${THEME}
+- runFlow:
+    label: p-mention
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: tour-compose.yaml
+      - tapOn: "Add to chat"
+      - tapOn: "(?s)Files and chats on .*"
+      - extendedWaitUntil:
+          visible: "(?s).*settings.*"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: p-mention-${THEME}
+- runFlow:
+    label: p-conns
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: tour-compose.yaml
+      - tapOn: "Add to chat"
+      - tapOn: "Connectors"
+      - extendedWaitUntil:
+          visible: "Linear"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: p-conns-${THEME}
