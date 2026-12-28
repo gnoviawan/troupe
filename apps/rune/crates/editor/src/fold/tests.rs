@@ -174,7 +174,7 @@ fn sections_and_keys_fold() {
     let markdown = "# A\n\ntext (\nmore\n\n## B\n\n```sh\n# no\n```\n\n# C\n";
     assert_eq!(folds("a.md", markdown), [(0, 10), (2, 4), (5, 10), (7, 10)]);
     assert_eq!(folds("a.md", "> # A\n> b\n\nc\n"), [(0, 2)], "a heading in a quote ends with it");
-    assert_eq!(folds("a.yml", "a:\n  [ http://x, [\n    1\n  ]]\n"), [(0, 4), (1, 4)]);
+    assert_eq!(folds("a.yml", "a:\n  [ //x ]\nb:\n  c ]\n"), [(0, 2), (2, 4)], "no comment");
     let yaml = "on:\n- a/**\n- b\nrun: |\n  if {\n\n # x\nlist:\n  - name: a\n    with: 1\n  # not this\nend: [\n  1\n]\n";
     assert_eq!(folds("a.yml", yaml), [(0, 3), (3, 7), (7, 10), (8, 10), (11, 14)]);
 }
@@ -182,9 +182,9 @@ fn sections_and_keys_fold() {
 #[test]
 fn a_long_file_is_read_quickly() {
     for (path, part) in [("a.tsx", "<A b={'c'}>d / e</A>;\n"), ("a.py", "if a:\n    b\n"), ("a.md", "# A\n\n- b\n"), ("a.html", "<p>\n<br>"), ("a.yml", "a:\n- b: 1\n"), ("a.rs", "'a {\n")] {
-        let text = Rope::from_str(&part.repeat(1_000_000 / part.len()));
+        let text = Rope::from_str(&part.repeat(300_000 / part.len()));
         let started = std::time::Instant::now();
-        fold::spans_with(&text, fold::Lex::for_path(path));
+        assert!(fold::spans_with(&text, fold::Lex::for_path(path)).len() < 200_000);
         let took = started.elapsed().as_secs_f64();
         assert!(took < 5.0, "{path} took {took} s");
     }

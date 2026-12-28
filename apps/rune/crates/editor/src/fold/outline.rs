@@ -45,7 +45,7 @@ pub(super) fn markdown(text: &str) -> Vec<Span> {
 }
 
 /// A key or a list item folds the lines that belong to it.
-pub(super) fn yaml(lines: &[String]) -> Vec<Span> {
+pub(super) fn yaml(text: &str) -> Vec<Span> {
     let indent = |line: &str| line.chars().take_while(|c| *c == ' ').count();
     let is_item = |line: &str| line == "-" || line.starts_with("- ");
     let mut out: Vec<Span> = Vec::new();
@@ -62,7 +62,7 @@ pub(super) fn yaml(lines: &[String]) -> Vec<Span> {
             }
         }
     };
-    for (i, line) in lines.iter().enumerate() {
+    for (i, line) in text.split('\n').enumerate() {
         flow.push('\n');
         let (depth, text) = (indent(line), line.trim());
         if text.is_empty() {

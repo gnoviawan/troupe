@@ -14,7 +14,7 @@ mod recorded_tests;
 mod tests;
 
 use crate::highlight::language_for_path;
-use crate::{Rope, line_len};
+use crate::Rope;
 
 /// How a language is read while scanning folds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,15 +83,7 @@ pub fn spans(text: &Rope) -> Vec<Span> {
 pub fn spans_with(text: &Rope, lex: Lex) -> Vec<Span> {
     let mut out = match lex {
         Lex::Markdown => outline::markdown(&text.to_string()),
-        Lex::Yaml => {
-            let lines: Vec<String> = (0..text.len_lines())
-                .map(|i| {
-                    let start = text.line_to_char(i);
-                    text.slice(start..start + line_len(text, i)).to_string()
-                })
-                .collect();
-            outline::yaml(&lines)
-        }
+        Lex::Yaml => outline::yaml(&text.to_string()),
         Lex::Html => markup::html(&text.chars().collect::<Vec<_>>()),
         _ => code::scan(&text.chars().collect::<Vec<_>>(), lex, 0),
     };
