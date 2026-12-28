@@ -1,6 +1,6 @@
 //! Picking what to check in one of a member's apps: it takes a member and a source and gives a
 //! source back, and knows nothing of what the check is for. The host says what can be checked and
-//! what is there now; the rows on screen are in `app_source_view`.
+//! what is there now: `app_source_calls` asks it. The rows on screen are in `app_source_view`.
 
 use model::crew_app_source::{
     self as source, AppSource, AppStatus, CheckableApp, CheckableTool, Details, ITEM, MAX_LISTED, NamedTemplate, RESULT,
@@ -9,25 +9,27 @@ use model::crew_app_source::{
 use model::automations::tool_arguments::{ArgumentField, ArgumentKind};
 use rune::TextEdit;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use troupe_protocol::ws::WsError;
 
 use super::about_state::{MemoryStatus, memory_failure};
-use super::members::Call;
+use super::app_source_words::plain_name;
 use crate::State;
-use crate::sync::{CLOSED, Pending};
+use crate::sync::CLOSED;
 
 /// Shown on a host that cannot list what its members' apps offer.
-pub(super) const UNSUPPORTED: &str = "From an app needs a newer Troupe server";
+pub(super) const UNSUPPORTED: &str = "Your computer has an older Troupe. Update it to use apps here.";
 const DROPPED: &str = "The connection dropped before the app answered. Try again.";
 /// Said on a device that may not start an app to look into it.
 pub(super) const WATCHES: &str = "This device can only watch, so it can't look into apps.";
 
-/// The surface a picker is on: where the state keeps it, and how to leave for another page.
+/// The surface a picker is on: where the state keeps it, how to leave for another page, and how
+/// to go on with a save that waited for a look.
 #[derive(Clone, Copy)]
 pub(crate) struct Host {
     pub get: fn(&mut State) -> Option<&mut Picker>,
     pub leave: fn(&mut State),
+    pub save: fn(&mut State),
 }
 
 /// A read of the host's.
@@ -42,9 +44,11 @@ pub(crate) enum Read {
 pub(crate) enum Part {
     App,
     Tool,
+    /// The details that are asked for beside what to check.
     Details,
     Look,
-    Advanced,
+    /// Something folded under More: the other details, or a path into the answer.
+    More,
 }
 
 pub(crate) type Fault = (Part, String);
@@ -103,7 +107,7 @@ impl Detail {
     }
 }
 
-/// A path of "Advanced".
+/// A path into what the app answers, under More.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
     List,
@@ -177,9 +181,10 @@ pub(crate) struct Picker {
     /// The source the host has. It worked once, so it is never asked for again unchanged.
     saved: Option<AppSource>,
     pub(super) error: Option<Fault>,
-    /// The details the tool does not require are unfolded.
+    /// The form's More is unfolded.
     pub(super) more: bool,
-    pub(super) advanced: bool,
+    /// A save waits for the look on the wire.
+    pub(super) saves: bool,
     /// The detail whose choices are open.
     pub(super) choosing: usize,
 }
@@ -199,7 +204,7 @@ impl Picker {
             saved: None,
             error: None,
             more: false,
-            advanced: false,
+            saves: false,
             choosing: 0,
         }
     }
@@ -266,6 +271,7 @@ impl Picker {
         }
         if matches!(self.look, Look::Asking(_)) {
             self.look = Look::Not;
+            self.saves = false;
             self.error = Some((Part::Look, DROPPED.to_owned()));
         }
     }
@@ -339,9 +345,8 @@ impl Picker {
     fn start(&mut self, tool: Option<String>) {
         self.tool = tool;
         self.look = Look::Not;
+        self.saves = false;
         self.error = None;
-        self.more = false;
-        self.advanced = false;
         let stored = self.stored_here().cloned();
         self.paths = stored.as_ref().map(Paths::of).unwrap_or_default();
         self.details = stored
@@ -359,6 +364,18 @@ impl Picker {
         }
     }
 
+    /// The fields asked for beside what to check: the app needs them, and their names say what
+    /// they are. Every other detail waits under More.
+    pub(super) fn first_fields(&self) -> Vec<ArgumentField> {
+        self.fields().into_iter().filter(asked_first).collect()
+    }
+
+    /// What is given to the tool under More: "Limit: 20".
+    pub(super) fn other_details(&self) -> Vec<NamedTemplate> {
+        let first = self.first_fields();
+        self.arguments().into_iter().filter(|given| !first.iter().any(|field| field.name == given.name)).collect()
+    }
+
     /// A line for every field the tool names. A stored one keeps its place and its value.
     fn fill_details(&mut self, fresh: bool) {
         for field in self.fields() {
@@ -368,13 +385,13 @@ impl Picker {
                 let off = fresh && field.required && field.kind == ArgumentKind::Boolean;
                 self.details.push(Detail::new(&field.name, if off { "false" } else { "" }));
             }
-            self.more |= !field.required && at.is_some_and(|at| !self.details[at].value.text.is_empty());
         }
     }
 
     /// A choice of an app, a tool or a detail changed what the app would answer.
     pub(super) fn changed(&mut self) {
         self.look = Look::Not;
+        self.saves = false;
         self.error = None;
         if !self.paths.own {
             self.paths = Paths::default();
@@ -495,25 +512,37 @@ impl Picker {
         self.current().as_ref() == Some(source)
     }
 
-    fn detail_fault(&self) -> Option<String> {
+    fn detail_fault(&self) -> Option<Fault> {
         if self.details.iter().any(|d| d.name.text.trim().is_empty() && !d.value.text.trim().is_empty()) {
-            return Some("Give every detail a name.".to_owned());
+            return Some((Part::More, "Give every detail a name.".to_owned()));
         }
         self.fields().iter().find_map(|field| {
             let detail = self.details.iter().find(|detail| detail.name.text == field.name);
-            detail_error(field, detail.map_or("", |detail| detail.value.text.as_str()))
+            let why = detail_error(field, detail.map_or("", |detail| detail.value.text.as_str()))?;
+            Some((if asked_first(field) { Part::Details } else { Part::More }, why))
         })
     }
 
+    /// Where the host's words about the details belong: under More when they name one that is
+    /// there, or when all of them are.
+    fn details_part(&self, said: &str) -> Part {
+        let first = self.first_fields();
+        let mut named = said.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
+        let folded = |word: &str| {
+            self.details.iter().any(|detail| detail.name.text == word) && !first.iter().any(|field| field.name == word)
+        };
+        if first.is_empty() || named.any(folded) { Part::More } else { Part::Details }
+    }
+
     /// The app, the tool and its details, ready to ask with.
-    fn asked(&self) -> Result<AppSource, Fault> {
+    pub(super) fn asked(&self) -> Result<AppSource, Fault> {
         if self.app.is_none() {
-            let why = if self.checks == Checks::Unsupported { format!("{UNSUPPORTED}.") } else { "Pick an app.".to_owned() };
+            let why = if self.checks == Checks::Unsupported { UNSUPPORTED.to_owned() } else { "Pick an app.".to_owned() };
             return Err((Part::App, why));
         }
         let source = self.current().ok_or_else(|| (Part::Tool, "Pick what to check.".to_owned()))?;
         match self.detail_fault() {
-            Some(why) => Err((Part::Details, why)),
+            Some(fault) => Err(fault),
             None => Ok(source),
         }
     }
@@ -530,21 +559,27 @@ impl Picker {
             return Ok(source);
         }
         let why = match &self.look {
-            Look::Not => "Press Look now first, so Troupe knows what is there already.".to_owned(),
+            Look::Not => "Not connected. Troupe has to see what is there first. Try again once the connection is back.".to_owned(),
             Look::Asking(_) => format!("{} is still answering. Wait a moment.", self.app_words()),
             Look::Found(lists) if lists.iter().any(|list| list.reads(&source)) => return Ok(source),
             Look::Found(_) => match self.found() {
-                Some(list) if list.count == 0 => "Look again when something is there.".to_owned(),
+                Some(list) if list.count == 0 => "Troupe needs at least one thing there to start from.".to_owned(),
                 Some(list) if !list.keys.is_empty() => {
-                    return Err((Part::Advanced, "Look again to check what you changed here.".to_owned()));
+                    return Err((Part::More, "Look again to check what you changed here.".to_owned()));
                 }
                 None if self.paths.own => {
-                    return Err((Part::Advanced, "Look again to check what you changed here.".to_owned()));
+                    return Err((Part::More, "Look again to check what you changed here.".to_owned()));
                 }
                 _ => "Troupe can't use what it found. Pick something else to check.".to_owned(),
             },
         };
         Err((Part::Look, why))
+    }
+
+    /// Only a look is missing before this source can be used. That one is needed is not for the
+    /// person to know: a save looks first.
+    pub(super) fn needs_look(&self) -> bool {
+        matches!(self.look, Look::Not | Look::Asking(_)) && matches!(self.source(), Err((Part::Look, _)))
     }
 
     /// The list on screen, among what the app answered.
@@ -567,7 +602,7 @@ impl Picker {
             0 => format!("Nothing there yet. Ask {member} to set it up in chat, or try again when something is there."),
             n if n > MAX_LISTED => format!("{n} there now, which is more than Troupe can keep track of. Narrow it down."),
             _ if list.keys.is_empty() => {
-                "Troupe can't tell these apart. Say how under Advanced, or pick something else to check.".to_owned()
+                "Troupe can't tell these apart. Say how under More, or pick something else to check.".to_owned()
             }
             n => format!("{n} there now. Only new ones count."),
         })
@@ -578,10 +613,9 @@ impl Picker {
     /// apps tells them apart.
     pub fn refuse(&mut self, (part, why): Fault) {
         match part {
-            Part::Details => self.more = true,
-            Part::Advanced => self.advanced = true,
+            Part::More => self.more = true,
             Part::App if self.app.is_some() && self.checks == Checks::Ready => self.checks = Checks::Wanted,
-            Part::App | Part::Tool | Part::Look => {}
+            Part::App | Part::Tool | Part::Details | Part::Look => {}
         }
         self.error = Some((part, why));
     }
@@ -604,32 +638,32 @@ impl Picker {
             "mcp_tool_not_read_only" => {
                 (Part::Tool, format!("Troupe can't check this in {app} safely. Pick something else."))
             }
-            "invalid_mcp_arguments" => (Part::Details, format!("{app} needs other details: {said}")),
+            "invalid_mcp_arguments" => (self.details_part(&issue.message), format!("{app} needs other details: {said}")),
             "invalid_template" => match said.split(['.', ':']).next().unwrap_or("").trim() {
-                "arguments" => (Part::Details, format!("Troupe can't use this detail: {said}")),
-                "key" => (Part::Advanced, "Troupe can't tell items apart by this. Pick another field.".to_owned()),
-                "time" => (Part::Advanced, "Troupe can't read a time there. Pick another field.".to_owned()),
-                "items" => (Part::Advanced, "Troupe can't find a list there. Pick another one.".to_owned()),
+                "arguments" => (self.details_part(&issue.message), format!("Troupe can't use this detail: {said}")),
+                "key" => (Part::More, "Troupe can't tell items apart by this. Pick another field.".to_owned()),
+                "time" => (Part::More, "Troupe can't read a time there. Pick another field.".to_owned()),
+                "items" => (Part::More, "Troupe can't find a list there. Pick another one.".to_owned()),
                 // Whoever uses the source has templates of its own.
                 _ => return None,
             },
             // The host has one code for this and for paths that do not fit; the way out differs.
             "app_items_invalid" if issue.message.ends_with(troupe_protocol::ASK_FOR_FEWER) => (
-                Part::Details,
+                self.details_part(""),
                 format!("{app} answered with more than {MAX_LISTED} items, which is more than Troupe can keep track of. Narrow it down here."),
             ),
             "app_items_invalid" if self.paths.own => {
-                (Part::Advanced, format!("What {app} answered doesn't fit this. Look for other lists."))
+                (Part::More, format!("What {app} answered doesn't fit this. Look for other lists."))
             }
             "app_check_failed" | "app_items_invalid" => {
-                (Part::Details, format!("Troupe couldn't read what {app} answered. Check the details."))
+                (self.details_part(""), format!("Troupe couldn't read what {app} answered. Check the details."))
             }
             _ => return None,
         })
     }
 
     /// Whether the answer to `call` is this picker's to take.
-    fn waits_for(&self, read: Read, call: u64) -> bool {
+    pub(super) fn waits_for(&self, read: Read, call: u64) -> bool {
         match read {
             Read::Checks => self.checks == Checks::Asking(call),
             Read::Sample => self.look == Look::Asking(call),
@@ -670,7 +704,7 @@ impl Picker {
                         if let Some(list) = source::best(&lists) {
                             self.paths.take(list);
                             // There is something to pick from, and only a person can say what.
-                            self.advanced |= list.keys.is_empty() && (1..=MAX_LISTED).contains(&list.count);
+                            self.more |= list.keys.is_empty() && (1..=MAX_LISTED).contains(&list.count);
                         }
                     }
                 }
@@ -684,6 +718,11 @@ impl Picker {
             }
         }
     }
+}
+
+/// Whether a detail is asked for beside what to check.
+fn asked_first(field: &ArgumentField) -> bool {
+    field.required && field.kind != ArgumentKind::Json && plain_name(&field.name)
 }
 
 /// The host does not know this request.
@@ -705,81 +744,6 @@ pub(super) fn edit(s: &mut State, host: Host, slot: Slot) -> &mut TextEdit {
         return &mut s.crew_ui.source_scratch;
     }
     (host.get)(s).and_then(|picker| picker.slot(slot)).expect("it was there a line ago")
-}
-
-impl State {
-    /// Ask for the apps of a picker on screen, once per link. Never at boot, and never from a
-    /// device that may only look: the host would have to start the apps for it.
-    pub(crate) fn crew_source_tick(&mut self) -> bool {
-        if self.session.status != client::link::Status::Live || self.crew_apps_view_only().is_some() {
-            return false;
-        }
-        let mut changed = false;
-        for host in super::SOURCE_HOSTS {
-            let wanted = (host.get)(self).filter(|picker| picker.checks == Checks::Wanted);
-            let Some(member) = wanted.map(|picker| picker.member.clone()) else { continue };
-            log::info!("[crew.source] asking what {member}'s apps offer");
-            let call = self.raw_call_with("crew_app_checks", json!({ "memberId": member }), |call| {
-                Pending::Crew(Call::Source(Read::Checks, call))
-            });
-            if let Some(picker) = (host.get)(self) {
-                picker.checks = Checks::Asking(call);
-            }
-            changed = true;
-        }
-        changed
-    }
-
-    /// "Look now": ask the app what is there. Nothing is kept or marked as seen.
-    pub(super) fn look_into_app(&mut self, host: Host) {
-        if self.session.status != client::link::Status::Live || self.crew_apps_view_only().is_some() {
-            return;
-        }
-        let Some(picker) = (host.get)(self).filter(|picker| !matches!(picker.look, Look::Asking(_))) else { return };
-        picker.error = None;
-        let source = match picker.asked() {
-            Ok(source) => source,
-            Err(fault) => return picker.refuse(fault),
-        };
-        let mut payload = json!({
-            "memberId": picker.member,
-            "serverId": source.server_id,
-            "tool": source.tool,
-            "arguments": source.arguments,
-        });
-        if picker.paths.own && !source.items.is_empty() {
-            payload["items"] = json!(source.items);
-            if !source.key.is_empty() {
-                payload["key"] = json!(source.key);
-            }
-            if let Some(time) = source.time {
-                payload["time"] = json!(time);
-            }
-        }
-        log::info!("[crew.source] looking into {} with {}", source.server_id, source.tool);
-        let call = self.raw_call_with("crew_app_sample", payload, |call| Pending::Crew(Call::Source(Read::Sample, call)));
-        if let Some(picker) = (host.get)(self) {
-            picker.look = Look::Asking(call);
-        }
-    }
-
-    /// An answer goes to the picker that still waits for it. After another choice, or with its
-    /// surface closed, nobody does.
-    pub(crate) fn crew_source_reply(&mut self, read: Read, call: u64, result: Result<Option<Value>, WsError>) {
-        if let Err(e) = &result {
-            log::warn!("[crew.source] {read:?} refused: {}", e.code);
-        }
-        for host in super::SOURCE_HOSTS {
-            let Some(picker) = (host.get)(self).filter(|picker| picker.waits_for(read, call)) else { continue };
-            let result = result.map(|value| value.unwrap_or(Value::Null));
-            match read {
-                Read::Checks => picker.checks_read(result),
-                Read::Sample => picker.sample_read(result),
-            }
-            return;
-        }
-        log::info!("[crew.source] {read:?} answered after its question was gone");
-    }
 }
 
 #[cfg(test)]

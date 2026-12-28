@@ -15,7 +15,9 @@ pub use apps_scenes::{
 mod apps_view;
 pub(crate) use apps_view::layer as apps_layer;
 pub(crate) mod app_source;
+mod app_source_calls;
 mod app_source_view;
+mod app_source_words;
 pub(crate) mod approvals;
 mod approval_card;
 mod approval_scenes;
