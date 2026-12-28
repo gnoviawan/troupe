@@ -560,12 +560,12 @@ class LauncherViewModel(
         }
     }
 
-    /** The field takes the words while it still has the draft they were spoken for, else that draft does on the disk. */
+    /** The field takes the words at its cursor while it still has the draft they were spoken for, else that draft does on the disk, at its end. */
     private fun onSpoken(event: LauncherEvent.Spoken) {
         val stay = event.stay as? DraftStay
         val key = stay?.key
         if (stay == null || key == null || stay === local.value.stay) {
-            local.update { it.showing(it.draft.dictatedBehind(event.words)) }
+            local.update { it.showing(it.draft.insertDictation(event.words)) }
         } else {
             drafts?.spoken(key, event.words, stay.host)
         }

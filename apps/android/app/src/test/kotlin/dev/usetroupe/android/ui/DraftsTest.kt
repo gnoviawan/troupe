@@ -89,7 +89,9 @@ class DraftsTest {
 
         fun home(project: String?) = then { launcher.open(project) }
 
-        fun typeHome(text: String) = then { launcher.onEvent(LauncherEvent.DraftChanged(ComposerDraft(text))) }
+        fun typeHome(text: String) = typeHome(ComposerDraft(text))
+
+        fun typeHome(draft: ComposerDraft) = then { launcher.onEvent(LauncherEvent.DraftChanged(draft)) }
 
         /** Sends [text] as a new chat of [project] whose agent starts once [up] is done, and returns the chat's id until then. */
         fun startChat(project: String?, text: String, up: CompletableDeferred<Unit>): String {
@@ -276,6 +278,23 @@ class DraftsTest {
         val after = App(this)
         after.open("c1")
         assertEquals("look at the footer", after.field.text)
+    }
+
+    /** The page stops and comes back, as when the phone is turned: the words are where a tap on Use puts them. */
+    @Test
+    fun wordsForADraftThatIsStillOnScreenGoInAtTheCursor() = runTest(main.dispatcher) {
+        val app = App(this)
+        app.open("c1")
+        app.type(ComposerDraft("look the footer", selectionStart = 4))
+        app.spoken("at", app.chatStay)
+        assertEquals("look at the footer", app.field.text)
+        app.spoken("again", app.chatStay)
+        assertEquals("the cursor is behind them", "look at again the footer", app.field.text)
+
+        app.home("p-web")
+        app.typeHome(ComposerDraft("look the footer", selectionStart = 4))
+        app.spokenHome("at", app.homeStay)
+        assertEquals("look at the footer", app.homeField)
     }
 
     /** Dictation goes on while the chat gets another agent, and its words follow the chat. */

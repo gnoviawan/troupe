@@ -1225,13 +1225,13 @@ class ChatViewModel(
         }
     }
 
-    /** The field takes the words while it still has the draft they were spoken for, else that draft does on the disk. */
+    /** The field takes the words at its cursor while it still has the draft they were spoken for, else that draft does on the disk, at its end. */
     private fun onSpoken(event: ComposerEvent.Spoken) {
         val now = local.value
         val stay = event.stay as? DraftStay ?: now.stay
         val key = stay.key
         if (stay === now.stay && (key == null || now.draftOf != null)) {
-            local.update { it.showing(it.draft.dictatedBehind(event.words)) }
+            local.update { it.showing(it.draft.insertDictation(event.words)) }
             keepOwn()
         } else if (key != null) {
             drafts?.spoken(key, event.words, stay.host)
