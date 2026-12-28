@@ -30,6 +30,8 @@ internal class ComposerCardParts(
     val context: @Composable () -> Unit,
     /** Open only: the picked photos and files. */
     val files: @Composable () -> Unit,
+    /** Open only: why the last pick is not one of them. */
+    val refusal: @Composable () -> Unit,
     /** The draft. */
     val text: @Composable () -> Unit,
     /** Under the text: why dictation stopped. */
@@ -38,6 +40,8 @@ internal class ComposerCardParts(
     val add: @Composable () -> Unit,
     /** How many files the draft has, for when [files] is not on the screen. */
     val count: @Composable () -> Unit,
+    /** In the place of [count], for when [refusal] is not on the screen. */
+    val refused: @Composable () -> Unit,
     /** Open only: the model and the mode, or the waveform. */
     val chips: @Composable () -> Unit,
     /** Left of the microphone: Steer or Stop, when Send has the last place. */
@@ -53,7 +57,7 @@ internal class ComposerCardParts(
  * for Send, when Send is not there yet ([sendInLine] is false). The draft's line rises from beside `+`
  * to a row of its own.
  *
- * On a short screen the context and the files leave first, then the draft scrolls down to one line, and
+ * On a short screen the context and the files leave first, then the refusal, then the draft scrolls down to one line, and
  * with no room for the draft and the tools under each other the open card is the line. The band gives way
  * inside then, down to its least height, and leaves last.
  */
@@ -62,7 +66,7 @@ internal fun ComposerCardLayout(parts: ComposerCardParts, style: TextStyle, prog
     Layout(
         contents = listOf(
             parts.band, parts.context, parts.files, parts.text, parts.note,
-            parts.add, parts.chips, parts.more, parts.microphone, parts.send, parts.count,
+            parts.add, parts.chips, parts.more, parts.microphone, parts.send, parts.count, parts.refusal, parts.refused,
         ),
         modifier = modifier,
         measurePolicy = CardPolicy(style, progress, sendInLine),
@@ -92,7 +96,7 @@ private class CardPolicy(private val style: TextStyle, private val progress: () 
         val full = Constraints(maxWidth = width)
         val (bands, contexts, files, texts, notes) = measurables
         val (adds, chips, mores, microphones, sends) = measurables.drop(5)
-        val counts = measurables[COUNT]
+        val (counts, refusals, refused) = measurables.drop(COUNT)
 
         val room = constraints.maxHeight.coerceAtMost(MAX_ROOM) - row
         val forBand = room - (notes.firstOrNull()?.minIntrinsicHeight(width) ?: 0)
@@ -104,6 +108,7 @@ private class CardPolicy(private val style: TextStyle, private val progress: () 
         val p = if (opens) progress() else 0f
 
         fun Placeable.orNothing() = takeIf { it.height <= spare }?.also { spare -= it.height }
+        val refusal = refusals.firstOrNull()?.measure(full)?.orNothing()
         val file = files.firstOrNull()?.measure(full)?.orNothing()
         val context = contexts.firstOrNull()?.measure(full)?.orNothing()
 
@@ -118,10 +123,11 @@ private class CardPolicy(private val style: TextStyle, private val progress: () 
         val microphoneX = width - edge - slot - (microphone?.width ?: -gap)
         val moreX = microphoneX - if (more == null) 0 else more.width + gap
         val tools = edge + add.width + gap
-        val count = counts.firstOrNull()?.measure(Constraints(maxWidth = (moreX - gap - tools).coerceAtLeast(0)))
+        val unsaid = refused.firstOrNull()?.takeIf { refusal == null && progress() > 0f }
+        val count = (unsaid ?: counts.firstOrNull())?.measure(Constraints(maxWidth = (moreX - gap - tools).coerceAtLeast(0)))
         // The strip and the count say the same, so one takes over from the other.
-        val counted = if (file == null || p == 0f) 1f else 1f - p
-        val chipX = tools + if (file == null && count != null) count.width + gap else 0
+        val counted = if (file == null || unsaid != null || p == 0f) 1f else 1f - p
+        val chipX = tools + if ((file == null || unsaid != null) && count != null) count.width + gap else 0
         val chip = if (p == 0f) null else chips.firstOrNull()?.measure(Constraints(maxWidth = (moreX - gap - chipX).coerceAtLeast(0)))
 
         // Two wraps, not one for each frame: beside the tools in the line, the card's width in every other state.
@@ -133,7 +139,7 @@ private class CardPolicy(private val style: TextStyle, private val progress: () 
         val tall = if (p == 0f) line else lerp(line, texts.single().maxIntrinsicHeight(wide).coerceIn(line, most), p)
         val text = texts.single().measure(Constraints(minWidth = textWidth, maxWidth = textWidth, maxHeight = tall))
 
-        val over = (context?.height ?: 0) + (file?.height ?: 0) + top
+        val over = (context?.height ?: 0) + (file?.height ?: 0) + (refusal?.height ?: 0) + top
         val height = fixed + (p * (over + text.height)).roundToInt()
         return layout(width, height) {
             val start = band?.height ?: 0
@@ -141,6 +147,7 @@ private class CardPolicy(private val style: TextStyle, private val progress: () 
             if (p > 0f) {
                 context?.placeRelative(0, start)
                 file?.placeRelative(0, start + (context?.height ?: 0))
+                refusal?.placeRelative(0, start + over - top - refusal.height)
             }
             val textX = lerp(lineX, inset, p)
             val textY = start + lerp((row - text.height) / 2, over, p)

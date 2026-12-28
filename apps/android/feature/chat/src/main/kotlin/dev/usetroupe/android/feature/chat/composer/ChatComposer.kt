@@ -59,6 +59,7 @@ fun ChatComposer(
     opening: ComposerOpening = rememberComposerOpening(),
     dock: WorkDock? = null,
 ) {
+    ClosesOnBack(opening, shown = state.viewOnly == null)
     Box(modifier.fillMaxWidth().composerRoot(top = 6.dp)) {
         val viewOnly = state.viewOnly
         if (viewOnly != null) {
