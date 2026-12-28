@@ -2545,6 +2545,10 @@ draws the card: the host remembers for good that somebody did, and offers from t
 - **Time:** `workedMs` is time at work. While `workingSince` is there, add the time since then.
   Time in which the round waited for a place or for the person does not count. `why: "limit"`
   with `rounds` below `roundsMax` means that the 3 hours are used up.
+- **`roundTurns`** are the turns of the chat that were rounds, the oldest first. A round is in it
+  before its message is in the chat, where that message has the id `turn:<turn id>`. A round done
+  again after an error is a turn of its own. One that was still waiting when a person's message went
+  first is taken out again.
 - **`words`** are the person's own words that started the work without a press.
 - **A paused member or crew** starts no round. The work stays `working` or `waiting`; the Crew view
   says who is paused. One that waits takes no `look_now` until then, and keeps its `nextAt`.
