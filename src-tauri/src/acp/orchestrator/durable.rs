@@ -170,7 +170,7 @@ impl OrchestratorEngine {
     /// The parent read the outcome `read` with a tool: no wake reports it. A
     /// run that was resumed since has another end, which still wakes.
     pub(super) fn outcome_read(&self, root: &str, read: &RunSummary) {
-        {
+        let work = {
             let ledger = self.ledger.lock();
             let is_newest = ledger.runs.get(&read.run).is_none_or(|entry| {
                 entry.summary(self.durable.on_disk()).ended_at == read.ended_at
@@ -178,6 +178,13 @@ impl OrchestratorEngine {
             if is_newest {
                 self.wake.acknowledge(root, &read.run);
             }
+            let entry = ledger.runs.get(&read.run);
+            let of_chat = entry.filter(|entry| entry.parent_session_id == root);
+            of_chat.and_then(|entry| entry.work.get())
+        };
+        // The chat may go on with it in a turn that is for something else.
+        if let Some(turn) = work {
+            crate::crew::rooms::reports_to(root, &turn);
         }
         self.forget_owed(|entry, owed| {
             entry.run_id == read.run.0 && read.ended_at == Some(owed.ended_at)

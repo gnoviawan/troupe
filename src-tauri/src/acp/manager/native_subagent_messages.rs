@@ -62,7 +62,8 @@ pub(super) fn rfd_message(
     })])
 }
 
-/// Whose work a child does that a message goes to. Either view tells, and the
+/// Whose work the one does that a message goes to, when the host does not know
+/// that one anybody inside the agent. Either view tells, and the
 /// sender's own one comes first. One that Codex sends later, only to link the
 /// two, names no recipient: that is the session it comes on.
 fn note_sender(state: &mut DriverState, view: &str, update: &Map<String, Value>) {
@@ -70,8 +71,9 @@ fn note_sender(state: &mut DriverState, view: &str, update: &Map<String, Value>)
         return;
     };
     let named = bounded_id(update.get("recipientSessionId"));
-    if let Some(recipient) = named.or_else(|| (view != sender).then_some(view)) {
-        state.subagent_hears_from(recipient, sender, true);
+    let recipient = named.or_else(|| (view != sender).then_some(view));
+    if recipient.is_some_and(|recipient| !state.subagent_message(recipient, sender, true)) {
+        state.subagent_message_to_someone(sender);
     }
 }
 
@@ -95,11 +97,11 @@ pub(super) fn note_message_call(
         let is_link = block.get("type").and_then(Value::as_str) == Some("session");
         bounded_id(block.get("sessionId").filter(|_| is_link))
     });
-    let linked: Vec<&str> = linked.collect();
-    if linked.is_empty() {
-        state.a_subagent_hears_from(sender);
+    let mut is_known = false;
+    for to in linked {
+        is_known |= state.subagent_message(to, sender, false);
     }
-    for child in linked {
-        state.subagent_hears_from(child, sender, false);
+    if !is_known {
+        state.subagent_message_to_someone(sender);
     }
 }

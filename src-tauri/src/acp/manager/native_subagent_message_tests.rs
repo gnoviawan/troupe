@@ -10,7 +10,7 @@ use super::native_subagent_work_tests::{
 use super::native_subagents::{route_session_update, SessionRoute};
 use super::DriverState;
 use crate::acp::work_turn::WorkTurn;
-use crate::crew::rooms::at_work_in;
+use crate::crew::rooms::{asks_first, at_work_in, began_alone};
 
 const SIBLING: &str = "sess-sibling";
 
@@ -44,7 +44,7 @@ fn writes(driver: &Mutex<DriverState>, from: &str, to: &str) {
 
 /// A chat with a sub-agent that has one of its own, both in the turn `began`.
 fn both_run(member: &Member, began: &str) -> Mutex<DriverState> {
-    member.takes(began);
+    member.begins(began);
     let driver = Mutex::new(DriverState::new());
     tells(&driver, CHAT, CHILD, Some("running"));
     tells(&driver, CHILD, NESTED, Some("running"));
@@ -81,8 +81,11 @@ async fn a_sub_agent_at_work_takes_the_stricter_work_when_the_chat_writes_to_it(
             // The groups hear of it too.
             let mut at_work = at_work_in(CHAT);
             at_work.sort();
-            let mut expected = [of_chat, then, began].map(str::to_string);
-            expected.sort();
+            let mut expected = vec![of_chat, then, began];
+            // It may do either, and how strictly a group is may change.
+            let either = [began, of_chat].into_iter();
+            expected.extend(either.filter(|turn| *turn != then && !turn.starts_with("own-")));
+            expected.sort_unstable();
             assert_eq!(at_work, expected, "{said}");
 
             // It stays that when the chat goes on.
@@ -129,7 +132,7 @@ async fn a_sub_agent_that_was_done_counts_for_the_sender_it_runs_again_for() {
         ("own-1", one, ALONE, one, ALONE),
         (one, two, ALONE, two, ALONE),
         (one, free, two, one, two),
-        (ALONE, free, one, ALONE, one),
+        (ALONE, free, "own-1", ALONE, ALONE),
         (free, one, "own-1", one, free),
     ] {
         for to in [CHILD, NESTED] {
@@ -221,30 +224,34 @@ async fn a_view_that_only_links_the_sender_tells_who_wrote() {
     assert_eq!(work_of(&driver, CHILD), free);
 }
 
+/// A call that Claude's adapter shows, which names the session `linked`.
+fn call(tool: &str, status: &str, linked: Option<&str>) -> Value {
+    let mut content = vec![json!({
+        "type": "content", "content": { "type": "text", "text": "Queued" }
+    })];
+    content.extend(linked.map(|id| json!({ "type": "session", "sessionId": id })));
+    json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "toolu_send",
+        "title": tool,
+        "status": status,
+        "content": content,
+        "_meta": { "claudeCode": { "toolName": tool } },
+    })
+}
+
 /// Claude's adapter shows the call of a message to one at work instead. It
 /// links the sub-agent only when the call names it by its id.
 #[tokio::test]
 async fn a_shown_message_call_counts_for_whom_it_may_have_reached() {
     let member = Member::new();
     let [one, _, free] = member.turns();
-    let call = |tool: &str, status: &str, linked: Option<&str>| {
-        let mut content = vec![json!({
-            "type": "content", "content": { "type": "text", "text": "Queued" }
-        })];
-        content.extend(linked.map(|id| json!({ "type": "session", "sessionId": id })));
-        json!({
-            "sessionUpdate": "tool_call",
-            "toolCallId": "toolu_send",
-            "title": tool,
-            "status": status,
-            "content": content,
-            "_meta": { "claudeCode": { "toolName": tool } },
-        })
-    };
     for (tool, status, linked, of_child, of_nested) in [
         ("SendMessage", "completed", Some(NESTED), free, one),
         ("SendMessage", "completed", Some(CHILD), one, free),
         ("SendMessage", "completed", None, one, one),
+        // One that the host does not know may be any.
+        ("SendMessage", "completed", Some("sess-dropped"), one, one),
         ("SendMessage", "failed", Some(NESTED), free, free),
         ("SendMessage", "failed", None, free, free),
         ("TaskStop", "completed", Some(NESTED), free, free),
@@ -276,4 +283,101 @@ async fn the_sub_agent_of_a_run_keeps_its_work_when_the_run_writes_to_it() {
     writes(&driver, CHAT, CHILD);
     assert_eq!(work_of(&driver, CHILD), free);
     assert_eq!(work_of(&driver, RUN), free);
+}
+
+/// The host does not know the one it went to, or lost sight of one that runs.
+#[tokio::test]
+async fn a_message_to_one_the_host_does_not_know_counts_for_all_that_may_run() {
+    let member = Member::new();
+    let [one, _, free] = member.turns();
+    let driver = both_run(&member, free);
+    tells(&driver, CHILD, NESTED, Some("unknown"));
+    tells(&driver, CHAT, SIBLING, Some("running"));
+    tells(&driver, CHAT, SIBLING, Some("idle"));
+    member.takes(one);
+    sees(&driver, CHAT, Some(CHAT), "sess-dropped");
+    assert_eq!(work_of(&driver, CHILD), one);
+    assert_eq!(work_of(&driver, NESTED), one);
+    assert_eq!(work_of(&driver, SIBLING), free, "it is done");
+}
+
+/// Whether a request of `session` asks, and whether it counts as begun alone.
+fn judged(driver: &Mutex<DriverState>, session: &str) -> (bool, bool) {
+    let beside = driver.lock().works_beside(session);
+    let any = |judge: fn(&str) -> bool| beside.iter().any(|turn| judge(turn));
+    (any(asks_first), any(began_alone))
+}
+
+/// The member began an idea with a sub-agent, and the user writes to it. In
+/// that turn the sub-agent reports, and the chat goes on with what it did.
+#[tokio::test]
+async fn the_chat_asks_once_a_sub_agent_reported_work_that_asks() {
+    let member = Member::new();
+    let [one, _, free] = member.turns();
+    let by_message = |driver: &Mutex<DriverState>| writes(driver, CHILD, CHAT);
+    let by_end = |driver: &Mutex<DriverState>| tells(driver, CHAT, CHILD, Some("idle"));
+    let lost = |driver: &Mutex<DriverState>| tells(driver, CHAT, CHILD, Some("unknown"));
+    let by_call = |driver: &Mutex<DriverState>| {
+        update(driver, CHILD, call("SendMessage", "completed", None));
+    };
+    let of_nested = |driver: &Mutex<DriverState>| {
+        tells(driver, CHAT, CHILD, Some("idle"));
+        tells(driver, CHILD, NESTED, Some("idle"));
+    };
+    let ways: [fn(&Mutex<DriverState>); 5] = [by_message, by_end, lost, by_call, of_nested];
+    for (began, then) in [
+        (ALONE, (true, true)),
+        (one, (true, false)),
+        (free, (false, false)),
+        ("own-1", (false, false)),
+    ] {
+        for (how, reports) in ways.iter().enumerate() {
+            let driver = both_run(&member, began);
+            assert_eq!(judged(&driver, CHAT), (false, false), "{began} {how}");
+            member.takes("own-2");
+            assert_eq!(judged(&driver, CHAT), (false, false), "{began} {how}");
+            reports(&driver);
+            assert_eq!(judged(&driver, CHAT), then, "{began} {how}");
+            // What it starts now may be for that too.
+            tells(&driver, CHAT, SIBLING, Some("running"));
+            assert_eq!(judged(&driver, SIBLING), then, "{began} {how}");
+            // The agent may hear of the end only in the next turn.
+            member.takes("own-3");
+            assert_eq!(judged(&driver, CHAT), then, "{began} {how}");
+            member.takes("own-4");
+            assert_eq!(judged(&driver, CHAT), (false, false), "{began} {how}");
+        }
+    }
+}
+
+/// What the chat does anyway needs no second word, so nothing is left of a
+/// sub-agent that did its part of the turn.
+#[tokio::test]
+async fn a_sub_agent_that_ends_in_its_own_turn_leaves_nothing() {
+    let member = Member::new();
+    let [one, _, _] = member.turns();
+    for began in [ALONE, one] {
+        let driver = both_run(&member, began);
+        tells(&driver, CHILD, NESTED, Some("idle"));
+        tells(&driver, CHAT, CHILD, Some("idle"));
+        assert_eq!(judged(&driver, CHAT), (false, false), "{began}");
+        member.takes("own-2");
+        assert_eq!(judged(&driver, CHAT), (false, false), "{began}");
+    }
+}
+
+/// It does the work of two groups that ask, and the first one stops asking.
+#[tokio::test]
+async fn each_work_a_sub_agent_may_do_is_judged_when_it_asks() {
+    let member = Member::new();
+    let [one, two, _] = member.turns();
+    let driver = both_run(&member, one);
+    member.takes(two);
+    writes(&driver, CHAT, CHILD);
+    member.begins("own-1");
+    assert_eq!(work_of(&driver, CHILD), one);
+    member.sets("one", "allowAll");
+    assert_eq!(judged(&driver, CHILD), (true, false));
+    member.sets("two", "allowAll");
+    assert_eq!(judged(&driver, CHILD), (false, false));
 }

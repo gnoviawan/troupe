@@ -327,6 +327,25 @@ async fn all_work_keeps_the_rule_of_the_turn_that_began_it() {
     assert_eq!(told, asks(&of_group));
     let native = room.uses("native", "own-5", user).await;
     assert_eq!(native, asks(&of_group));
+    // It ends while the user talks to the member, which may go on with what it
+    // did for the group.
+    let ended = room.uses("native-ends", "own-6", user).await;
+    assert_eq!(ended, asks("own-6"));
+    let theirs = "idea-loop-3-self";
+    assert_eq!(room.uses("native", theirs, host).await, asks(theirs));
+    // The same for an idea, also when the agent goes on after the turn and in
+    // the next one. Then it is over.
+    let running = room.begin("native-late", "own-7", user).await;
+    room.end(running).await;
+    room.go();
+    let agent = room.member.agent.clone();
+    assert_eq!(room.next(&agent).await, asks("own-7"));
+    assert_eq!(room.acts("own-8", user).await, asks("own-8"));
+    assert_eq!(room.acts("own-9", user).await, acts_alone("own-9"));
+    // Who never had such work done hears no question.
+    let brief = room.uses("brief", "own-10", user).await;
+    assert_eq!(brief, acts_alone("own-10"));
+    assert_eq!(room.acts("own-11", user).await, acts_alone("own-11"));
 
     room.set_approvals(SubagentApprovals::AllowAll);
     let open = room.group_turn();

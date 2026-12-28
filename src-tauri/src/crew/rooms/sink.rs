@@ -132,7 +132,17 @@ struct Chats {
     /// The wake turn about to start in a chat, and the turn whose sub-agent
     /// it is for.
     wakes: HashMap<String, (String, String)>,
+    /// What sub-agents told the members' chats.
+    reports: HashMap<String, Vec<Report>>,
     ended: Vec<EndedWork>,
+}
+
+/// A sub-agent told a chat what it did for `turn`.
+struct Report {
+    turn: String,
+    /// The chat began a turn since. The agent may hear of the end of a
+    /// sub-agent only then.
+    in_turn: bool,
 }
 
 impl Chats {
@@ -142,6 +152,16 @@ impl Chats {
             .get_mut(chat)
             .and_then(|work| work.end(chat, how));
         self.ended.extend(ended);
+    }
+
+    /// The turn that `chat` ran is over, and does not go on elsewhere.
+    fn drop_reports(&mut self, chat: &str) {
+        if let Some(reports) = self.reports.get_mut(chat) {
+            reports.retain(|report| !report.in_turn);
+            if reports.is_empty() {
+                self.reports.remove(chat);
+            }
+        }
     }
 
     /// The turn whose sub-agent the turn `wake` of `chat` is for.
@@ -251,6 +271,28 @@ impl RoomsSink {
         let helpers = self.helpers.lock();
         let works = helpers.get(chat).into_iter().flatten();
         works.filter_map(|work| work.upgrade()?.get()).collect()
+    }
+
+    /// A sub-agent told the member's chat `chat` what it did for `turn`.
+    pub(super) fn reported(&self, chat: &str, turn: &str) {
+        let mut chats = self.chats.lock();
+        if !chats.works.contains_key(chat) {
+            return;
+        }
+        let reports = chats.reports.entry(chat.to_string()).or_default();
+        reports.retain(|report| report.turn != turn);
+        let turn = turn.to_string();
+        reports.push(Report {
+            turn,
+            in_turn: false,
+        });
+    }
+
+    /// The turns of [`Self::reported`] that `chat` may still go on with.
+    pub(super) fn reported_in(&self, chat: &str) -> Vec<String> {
+        let chats = self.chats.lock();
+        let reports = chats.reports.get(chat).into_iter().flatten();
+        reports.map(|report| report.turn.clone()).collect()
     }
 
     /// The first turn of what `chat` works on now, also while it is moved.
@@ -392,6 +434,7 @@ impl RoomsSink {
             let runs = |work: &&mut Work| work.stage == Stage::Runs;
             if !moves {
                 chats.end(chat, how);
+                chats.drop_reports(chat);
             } else if let Some(work) = chats.works.get_mut(chat).filter(runs) {
                 work.stage = Stage::Moves;
                 cut_off = Some(work.turn.clone());
@@ -419,12 +462,19 @@ impl RoomsSink {
         chats
             .running
             .insert(chat.to_string(), turn.map(str::to_string));
+        let goes_on_with = turn.filter(|id| origin == TurnOrigin::Host && goes_on(id));
+        if goes_on_with.is_none() {
+            // Nothing said that the turn before it was over.
+            chats.drop_reports(chat);
+        }
+        let reports = chats.reports.get_mut(chat).into_iter().flatten();
+        reports.for_each(|report| report.in_turn = true);
         // Another turn may get in before the wake that was announced.
         let woken_for = turn.and_then(|id| chats.wakes_for(chat, id));
         if woken_for.is_some() {
             chats.wakes.remove(chat);
         }
-        if let Some(id) = turn.filter(|id| origin == TurnOrigin::Host && goes_on(id)) {
+        if let Some(id) = goes_on_with {
             let work = chats
                 .works
                 .entry(chat.to_string())
@@ -490,6 +540,7 @@ impl EventSink for RoomsSink {
                 .insert(session_id.to_string(), turn_id.map(str::to_string));
             chats.end_replaced(session_id);
             chats.works.remove(session_id);
+            chats.reports.remove(session_id);
             return;
         }
         let to_stop = self.began(session_id, turn_id, origin);

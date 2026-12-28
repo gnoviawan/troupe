@@ -2061,9 +2061,9 @@ Members hand work to each other:
   - a sub-agent of an agent that does not report its sub-agents (recent Claude and Codex
     adapters do), when it calls the tool while the user talks to the member about something
     else;
-  - the member's own agent, when it goes on by itself, in a later turn that is not the
+  - the member's own agent, when it goes on, by itself or in a turn that is not the
     group's, with what a finished sub-agent or a background command of the group's turn
-    brought.
+    brought. Such a hand-off counts for the turn the chat runs.
 - **Limit:** a call refused with `hop_cap` or `request_cap` ends the queued hand-offs and
   replies of the request as `stopped`. Turns that run go on. Then one `cap` turn goes to
   the group's lead, or to the member with the request's first turn. It tells the user what
@@ -2333,7 +2333,12 @@ Not covered:
 - A member or a sub-agent whose session names no modes still runs, and the host cannot tell whether it asks.
 - The host goes by what the agent reports before it answers a switch. A switch with no report, or with a late one, counts as done, and a false report can keep a member in the asking mode or hide one that asks less.
 - Without the store of the groups the host cannot tell what a member's chat works for. A turn that goes on with earlier work then asks, also when that work was the member's own, and a device that may not approve cannot loosen the mode of any member's chat.
-- Work the member's agent goes on with by itself after its turn, such as after a background command, gives a native sub-agent more to do like the turn did. Only there a request of that sub-agent that comes before the message is judged by its earlier work.
+- What the member's agent does by itself after its turn, such as after a background command, counts for that turn. The host notices it only when the agent shows text or a tool call. A request of a native sub-agent that comes before that, and before the message that gave it the work, is judged by its earlier work.
+- What a background command of a turn brings has no turn of its own. The member's agent may go on with it in a later turn, and that work is judged by the later turn.
+- When a sub-agent [reported other work](#act), the member's own requests ask. The mode of the running turn stays as it is, and the next turn takes the member's own mode. In a mode that does something unasked, such as Claude `acceptEdits`, the agent sends the host no request for that, so there is nothing to ask about.
+- A request of the chat itself that reaches the host before the report is judged by the turn alone.
+- A report counts until the end of the next turn. What the agent still does with it after that is judged by the turn that runs then.
+- A report that the agent does not show counts only once the sub-agent ends, or not at all when the agent does not report its sub-agents. For a sub-agent started with `subagent_start` it counts when the member's chat reads the result, or gets a wake for it; not when only a sub-agent of the chat reads it.
 - A wake for a sub-agent whose chat turn is not known, such as one an older host started before an update, asks, whatever the chat did since.
 
 A client tells two of these next to the group's setting: "Ask me first" does not hold back a sub-agent whose own definition sets a mode, nor an agent that names no modes.
@@ -2461,8 +2466,10 @@ in the group. It stays that turn:
     (`busy`).
   - A native one takes any work. The host learns who gave it from the message the agent
     reports: the chat, or another sub-agent, also one that did not start it.
-    - One that still runs may do both, so the stricter work counts from then on: work begun
-      alone or that the host cannot place, then a group that asks, then the rest.
+    - One that still runs may do both, so it asks while any of its works asks. Each is judged
+      when a request comes, so a change of a group's `approvals` counts at once. `turnId` is
+      that of the stricter work when the message came: work begun alone or that the host cannot
+      place, then a group that asks, then the rest.
     - One that runs again after it was done counts for the work of the sender, unless it would
       then no longer ask.
     - When the agent names no sender, the host goes by the chat and by the sub-agent that
@@ -2470,7 +2477,8 @@ in the group. It stays that turn:
       sight of while it worked, together with what it did until then. So it may ask once too
       often.
     - Claude does not report a message to a sub-agent that still runs, but shows the call that
-      sent it. When that names no sub-agent by its id, it counts for each one that runs.
+      sent it. When that names no sub-agent by its id, or one that the host does not know, it
+      counts for each one that is not known to be done, and for the chat.
     - One that a `subagent_start` one started counts for the work of that one.
     - None of this changes whom the sender works for.
   - A `subagent_start` one that was done counts for the turn that gives it more, whatever that
@@ -2481,6 +2489,15 @@ A request of a native sub-agent can reach the host before the message that gave 
 So it also asks while the chat runs a turn that asks, or while another native sub-agent of the
 chat works in one, whatever its own work is. Work begun alone is judged as such there too. The
 `turnId` stays that of its own work.
+
+A sub-agent of the chat may report work that is not for the turn the chat runs, and the chat
+may go on with it. So the chat's own requests ask too, from such a report on, while any work
+that was reported asks. A report is a message to the chat, the end of a native sub-agent, also
+one whose end the host only assumes, or the result of a `subagent_start` one that the chat
+reads. This holds for the rest of that turn, for what the agent does by itself after it, and
+for the next turn, because the agent may hear of an end only then. The `turnId` stays that of
+the chat's turn. What the chat gives a sub-agent meanwhile is judged in the same way. A report
+of the member's own work, or of a group on "Just do it", adds no question.
 
 `permission_request` keeps the id of the turn the chat runs. When the host restarted since
 the work began, `turnId` names the turn that goes on with it, which is no group's.

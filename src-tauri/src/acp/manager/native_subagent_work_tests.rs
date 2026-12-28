@@ -24,6 +24,7 @@ pub(super) const ALONE: &str = "idea-1-self";
 
 /// A member in three groups, with a turn of each.
 pub(super) struct Member {
+    crew: Arc<CrewStore>,
     sink: Arc<RoomsSink>,
     one: String,
     two: String,
@@ -39,17 +40,14 @@ impl Member {
         let crew = Arc::new(CrewStore::open(dir.path()));
         let (engine, sink) = rooms_of(&crew, dir.path(), CHAT);
         for (id, approvals) in [("one", "ask"), ("two", "ask"), ("free", "allowAll")] {
-            let group = json!({
-                "id": id, "name": id, "members": ["ana"], "approvals": approvals
-            });
-            let group: CrewGroup = serde_json::from_value(group).unwrap();
-            crew.upsert_group(group).unwrap();
+            set_approvals(&crew, id, approvals);
         }
         Self {
             sink,
             one: turn_of(&crew, &engine, "one"),
             two: turn_of(&crew, &engine, "two"),
             free: turn_of(&crew, &engine, "free"),
+            crew,
             _installed: test_install::install(engine),
             _dir: dir,
         }
@@ -59,11 +57,31 @@ impl Member {
         [&self.one, &self.two, &self.free].map(String::as_str)
     }
 
+    /// The group `id` has `approvals` from here on.
+    pub(super) fn sets(&self, id: &str, approvals: &str) {
+        set_approvals(&self.crew, id, approvals);
+    }
+
+    /// The member's chat starts `turn`, and nothing from before counts for it.
+    pub(super) fn begins(&self, turn: &str) {
+        for turn in ["own-before-1", "own-before-2", turn] {
+            self.takes(turn);
+        }
+    }
+
     /// The member's chat starts `turn`.
     pub(super) fn takes(&self, turn: &str) {
         self.sink
             .note_prompt_accepted(CHAT, Some(turn), TurnOrigin::Host);
     }
+}
+
+fn set_approvals(crew: &CrewStore, id: &str, approvals: &str) {
+    let group = json!({
+        "id": id, "name": id, "members": ["ana"], "approvals": approvals
+    });
+    let group: CrewGroup = serde_json::from_value(group).unwrap();
+    crew.upsert_group(group).unwrap();
 }
 
 /// `parent` tells of its sub-agent `child`, which is new or in `state` now.
@@ -109,7 +127,7 @@ async fn a_run_keeps_its_work_when_its_own_sub_agent_starts_or_runs_again() {
         (free, one),
         ("own-1", one),
     ] {
-        member.takes(began);
+        member.begins(began);
         let run = WorkTurn::of_chat(CHAT);
         let driver = Mutex::new(DriverState::new());
         driver.lock().seed_child_route(&run_of(run.clone()), RUN);
@@ -133,19 +151,19 @@ async fn a_run_keeps_its_work_when_its_own_sub_agent_starts_or_runs_again() {
 
 /// The parent was done, its own sub-agent was not. That one counts for the new
 /// work once the parent has more for it too. Between two groups the one that
-/// asks wins.
+/// asks wins. Once it is done the parent goes on with what it did.
 #[tokio::test]
 async fn a_nested_sub_agent_that_still_runs_keeps_its_work_when_its_parent_gets_more() {
     let member = Member::new();
     let [one, two, free] = member.turns();
-    for (began, more, then) in [
-        (free, one, one),
-        (one, free, one),
-        (one, two, two),
-        (ALONE, one, one),
-        ("own-1", free, free),
+    for (began, more, then, last) in [
+        (free, one, one, one),
+        (one, free, one, one),
+        (one, two, two, two),
+        (ALONE, one, one, ALONE),
+        ("own-1", free, free, free),
     ] {
-        member.takes(began);
+        member.begins(began);
         let driver = Mutex::new(DriverState::new());
         tells(&driver, CHAT, CHILD, Some("running"));
         tells(&driver, CHILD, NESTED, Some("running"));
@@ -158,8 +176,8 @@ async fn a_nested_sub_agent_that_still_runs_keeps_its_work_when_its_parent_gets_
 
         tells(&driver, CHILD, NESTED, Some("idle"));
         tells(&driver, CHILD, NESTED, Some("running"));
-        assert_eq!(work_of(&driver, NESTED), then, "{said}");
-        assert_eq!(work_of(&driver, CHILD), then, "{said}");
+        assert_eq!(work_of(&driver, NESTED), last, "{said}");
+        assert_eq!(work_of(&driver, CHILD), last, "{said}");
     }
 }
 
@@ -182,7 +200,7 @@ async fn a_nested_sub_agent_that_gets_more_counts_for_the_stricter_work() {
         (free, "own-1", free),
     ] {
         for parent_is in ["idle", "running", "gone"] {
-            member.takes(of_parent);
+            member.begins(of_parent);
             let driver = Mutex::new(DriverState::new());
             tells(&driver, CHAT, CHILD, Some("running"));
             tells(&driver, CHILD, NESTED, Some("running"));
@@ -226,7 +244,7 @@ async fn a_sub_agent_that_was_not_done_counts_for_the_stricter_work_when_seen_ag
         (one, two, one),
         ("own-1", free, "own-1"),
     ] {
-        member.takes(began);
+        member.begins(began);
         let driver = Mutex::new(DriverState::new());
         tells(&driver, CHAT, CHILD, None);
         member.takes(by_then);
@@ -235,15 +253,17 @@ async fn a_sub_agent_that_was_not_done_counts_for_the_stricter_work_when_seen_ag
             let said = format!("{began}, then {by_then}: {state}");
             assert_eq!(work_of(&driver, CHILD), seen, "{said}");
         }
-        // Done first and lost after that, it did get more.
+        // Done first and lost after that, it did get more. The chat may go
+        // on with what it began alone.
         for state in ["idle", "unknown", "running"] {
             tells(&driver, CHAT, CHILD, Some(state));
         }
-        assert_eq!(work_of(&driver, CHILD), by_then);
+        let then = if began == ALONE { ALONE } else { by_then };
+        assert_eq!(work_of(&driver, CHILD), then);
     }
 
     // Its parent may have given it more too, and the chat went on since.
-    member.takes(free);
+    member.begins(free);
     let driver = Mutex::new(DriverState::new());
     tells(&driver, CHAT, CHILD, Some("running"));
     tells(&driver, CHILD, NESTED, Some("running"));

@@ -26,7 +26,10 @@ mod crew_rooms_loop_tests;
 /// asks, and ends its turn without an answer once that file is there. A close
 /// or a delete waits for it too, and so does the mode `acts-at-once`, in which
 /// it first asks for a tool. With `native` its own sub-agent asks, which goes on
-/// from turn to turn, and with `native-told` once the chat wrote to it.
+/// from turn to turn, and with `native-told` once the chat wrote to it. With
+/// `native-ends` that one is done, and the member itself asks. `native-late` is
+/// the same, and asks like `late`. The sub-agent of `brief` starts and ends
+/// first.
 const MOCK_MEMBER: &str = r#"
 import json, os, sys, time
 
@@ -109,7 +112,12 @@ for line in sys.stdin:
             wait(session)
             send(ended)
             continue
-        if tool == "late":
+        for state in {"native-ends": ["idle"], "native-late": ["idle"],
+                      "brief": ["running", "idle"]}.get(tool, []):
+            of = "-brief" if tool == "brief" else "-native"
+            tells(session, {"sessionUpdate": "subagent_update", "sessionId": session + of,
+                            "title": "Helper", "state": {"state": state}})
+        if tool in ("late", "native-late"):
             send(ended)
             wait(session)
         chat = session
@@ -122,7 +130,7 @@ for line in sys.stdin:
                          "senderSessionId": chat, "recipientSessionId": session,
                          "content": [{"type": "text", "text": "Do this too"}]})
         ask(session, calls.get(tool, calls["edit"]))
-        pending_prompt = None if tool in ("late", "leaves") else rid
+        pending_prompt = None if tool in ("late", "leaves", "native-late") else rid
         if tool == "leaves":
             wait(session)
             send(ended)
