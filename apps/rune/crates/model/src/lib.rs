@@ -47,6 +47,7 @@ pub mod crew_places;
 pub mod crew_posts;
 pub mod crew_profile;
 pub mod crew_request_words;
+pub mod crew_remembered;
 pub mod crew_requests;
 pub mod crew_room_words;
 pub mod crew_rooms;

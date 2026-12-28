@@ -65,6 +65,7 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     parts.extend(copied.filter(|_| is_last).map(|said| talk::copy(p.s, p.look(), said)));
     // Copy takes this place, so that the words do not move when it comes.
     parts.extend(writing.filter(|_| is_last).map(|_| rune::el().key("copy-place").h(talk::COPY_PHONE)));
+    parts.extend(super::remembered::in_group(p, turn));
     let face = p.face(&turn.member_id, &turn.member_name, FACE);
     let mut line = name(p, turn, copy);
     if writing.is_some() && !needs {

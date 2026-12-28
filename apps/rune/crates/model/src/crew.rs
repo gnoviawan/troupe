@@ -669,6 +669,8 @@ pub struct MemoryNote {
     pub id: String,
     pub text: String,
     pub added_at: Option<f64>,
+    /// Who wrote it as it is now, and where. None when the host did not see that, or is older.
+    pub from: Option<CrewNoteFrom>,
 }
 
 /// The memory list a host memory command returns.
@@ -677,6 +679,8 @@ pub struct MemoryView {
     pub notes: Vec<MemoryNote>,
     pub file: String,
     pub truncated: bool,
+    /// What `crew_remembered_set` takes to undo the change this answers. An older host has none.
+    pub change_id: Option<String>,
 }
 
 /// `text` as a single memory note, or why the host would refuse it.
@@ -725,6 +729,7 @@ pub fn parse_memory(value: &Value) -> Result<MemoryView, String> {
                     .get("addedAt")
                     .and_then(Value::as_f64)
                     .map(|seconds| seconds * 1000.0),
+                from: note.get("from").and_then(|from| serde_json::from_value(from.clone()).ok()),
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -739,6 +744,7 @@ pub fn parse_memory(value: &Value) -> Result<MemoryView, String> {
             .get("truncated")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        change_id: object.get("changeId").and_then(Value::as_str).map(str::to_owned),
     })
 }
 

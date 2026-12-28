@@ -10,6 +10,7 @@ code-crew-approval
 code-crew-approval-own-answers
 code-crew-chat-group
 code-crew-chat-knows
+code-crew-chat-remembered
 code-crew-collapsed
 code-crew-expanded
 code-crew-first-chat
@@ -39,6 +40,7 @@ crew-about-job-full
 crew-about-memory
 crew-about-memory-detailed
 crew-about-memory-empty
+crew-about-memory-from
 crew-about-older
 crew-about-routines 390x844
 crew-activity
@@ -97,6 +99,8 @@ crew-chat-knows
 crew-chat-knows-text
 crew-chat-opening
 crew-chat-paused
+crew-chat-remembered
+crew-chat-remembered-undone
 crew-chat-routine
 crew-done-alone
 crew-done-alone-menu
@@ -151,6 +155,7 @@ crew-group-only-words
 crew-group-panel-closed
 crew-group-paused
 crew-group-read-already
+crew-group-remembered
 crew-group-send-failed
 crew-group-stray
 crew-group-take-back
@@ -286,5 +291,6 @@ crew-welcome-off
 crew-work
 crew-work-asked
 crew-work-question
+crew-work-remembered
 crew-work-waiting
 crew-zero

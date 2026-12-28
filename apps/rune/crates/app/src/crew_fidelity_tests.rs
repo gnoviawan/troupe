@@ -321,10 +321,11 @@ fn truncated_memory_says_the_newest_end_is_shown_and_disables_writes() {
         notes: vec![model::crew::MemoryNote {
             id: "note-1".into(),
             text: "The newest note".into(),
-            added_at: None,
+            ..Default::default()
         }],
         file: "MEMORY.md".into(),
         truncated: true,
+        ..Default::default()
     });
     s.crew_ui.memory.stale = false;
     let rt = runtime_with(s, (1440.0, 900.0));

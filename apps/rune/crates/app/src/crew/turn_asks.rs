@@ -149,12 +149,13 @@ impl State {
             || self.turn_blocked(turn)
     }
 
-    /// Whether a turn has something of the user's to show: what it waits for, or what was answered
-    /// here, which stays where it was.
+    /// Whether a turn has something of the user's to show: what it waits for, what was answered
+    /// here, which stays where it was, or a note it left.
     pub(super) fn turn_shows(&self, turn: &Turn) -> bool {
         self.turn_needs(turn)
             || self.turn_requests(turn).next().is_some()
             || self.turn_answer(turn).is_some()
+            || self.turn_remembered(turn)
     }
 
     /// Answer a member's question through the way every chat's question is answered.
