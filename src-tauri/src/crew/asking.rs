@@ -233,39 +233,10 @@ impl Asking {
         AsksView {
             members: members.collect(),
             agents: agents.collect(),
-            groups: self.groups(state),
+            groups: groups_ask(&seen, state),
             own_mode_not_set: not_set.collect(),
             hooks_still_off,
         }
-    }
-
-    fn groups(&self, state: &CrewState) -> BTreeMap<String, BTreeMap<String, Asks>> {
-        let seen = self.seen.lock();
-        let asking = state.groups.iter();
-        let asking = asking.filter(|group| group.approvals != SubagentApprovals::AllowAll);
-        let in_group = |group: &CrewGroup| -> BTreeMap<String, Asks> {
-            let place = Place::Group {
-                id: group.id.clone(),
-            };
-            let members = group.members.iter().filter_map(|id| state.member(id));
-            let asks = members.filter_map(|member| {
-                // Until it has a chat for the group, it works in its own.
-                let chat = state.chat_in(member, &place);
-                let turns = chat.or(member.chat_id.as_deref());
-                let turns = turns.and_then(|chat| seen.get(chat));
-                let seen = turns.and_then(|turns| turns.for_group.as_ref());
-                let mut asks = asks_of(member, seen, asks_first)?;
-                // A group counts on what its members get done, so here the word
-                // of the agent is enough to warn that this one only answers.
-                let rating = rating(registry_id(&member.brain.agent_id), &asks.mode);
-                asks.read_only = rating.is_some_and(|rating| rating.read_only);
-                Some((member.id.clone(), asks))
-            });
-            asks.collect()
-        };
-        asking
-            .map(|group| (group.id.clone(), in_group(group)))
-            .collect()
     }
 
     fn note(&self, chat: &str, for_group: bool, seen: Seen) {
@@ -304,6 +275,38 @@ impl Asking {
         self.hooks_still_off.lock().remove(chat);
         self.opened.lock().remove(chat);
     }
+}
+
+/// How much the members of each group that asks do so there.
+fn groups_ask(
+    seen: &HashMap<String, SeenTurns>,
+    state: &CrewState,
+) -> BTreeMap<String, BTreeMap<String, Asks>> {
+    let asking = state.groups.iter();
+    let asking = asking.filter(|group| group.approvals != SubagentApprovals::AllowAll);
+    let in_group = |group: &CrewGroup| -> BTreeMap<String, Asks> {
+        let place = Place::Group {
+            id: group.id.clone(),
+        };
+        let members = group.members.iter().filter_map(|id| state.member(id));
+        let asks = members.filter_map(|member| {
+            // Until it has a chat for the group, it works in its own.
+            let chat = state.chat_in(member, &place);
+            let turns = chat.or(member.chat_id.as_deref());
+            let turns = turns.and_then(|chat| seen.get(chat));
+            let seen = turns.and_then(|turns| turns.for_group.as_ref());
+            let mut asks = asks_of(member, seen, asks_first)?;
+            // A group counts on what its members get done, so here the word
+            // of the agent is enough to warn that this one only answers.
+            let rating = rating(registry_id(&member.brain.agent_id), &asks.mode);
+            asks.read_only = rating.is_some_and(|rating| rating.read_only);
+            Some((member.id.clone(), asks))
+        });
+        asks.collect()
+    };
+    asking
+        .map(|group| (group.id.clone(), in_group(group)))
+        .collect()
 }
 
 /// How much `member` asks: as the last turn of its chat showed, or as its
