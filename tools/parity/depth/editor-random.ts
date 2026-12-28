@@ -1,11 +1,12 @@
 /**
- * Runs random carets, moves and deletes in the real CodeMirror and writes the text and the
- * selection after each, for `apps/rune/crates/editor/tests/codemirror.rs`.
+ * Runs random keys in the real CodeMirror and writes the text and the selection after each, for `apps/rune/crates/editor/tests/codemirror.rs`.
  *
  *   bun tools/parity/depth/editor-random.ts <seed> <cases> apps/rune/crates/editor/tests/fixtures/codemirror.jsonl
  *   bun tools/parity/depth/editor-random.ts extending apps/rune/crates/editor/src/extending_table.rs
  *
  * The second form writes the code points that CodeMirror counts to the character before them.
+ *
+ * Keys that Rune answers differently on purpose are left out where they would: see `differs`.
  *
  * Offsets count code points, as the Rune editor's do. Moves by row are left out: jsdom has no
  * layout to measure them in.
@@ -94,8 +95,23 @@ const KEYS = {
   SelectLeft: commands.selectCharLeft,
   SelectRight: commands.selectCharRight,
   SelectWordLeft: commands.selectGroupLeft,
-  SelectWordRight: commands.selectGroupRight
+  SelectWordRight: commands.selectGroupRight,
+  DocEnd: commands.cursorDocEnd,
+  Newline: commands.insertNewlineAndIndent,
+  InsertBlankLine: commands.insertBlankLine,
+  Indent: commands.indentMore,
+  Outdent: commands.indentLess,
+  MoveLineUp: commands.moveLineUp,
+  MoveLineDown: commands.moveLineDown,
+  CopyLineDown: commands.copyLineDown,
+  Undo: commands.undo,
+  Redo: commands.redo
 }
+const INSERTS = ['x', ' ', '中', 'pasted', '1\n  2']
+
+/** The time in CodeMirror's transactions, which joins edits to one undo step. */
+let clock = 0
+Date.now = () => clock
 
 function characterStarts(text: string): number[] {
   const starts = [0]
@@ -107,6 +123,24 @@ function characterStarts(text: string): number[] {
 
 const points = (text: string, at: number): number => [...text.slice(0, at)].length
 
+/**
+ * Whether Rune does more here than CodeMirror: it keeps tabs, indents after a bracket in a file
+ * without a language, and clears the spaces before the caret on every line, not on the first only.
+ */
+function differs(key: string, state: InstanceType<typeof EditorState>): boolean {
+  const { from, to } = state.selection.main
+  const [first, last] = [state.doc.lineAt(from), state.doc.lineAt(to)]
+  if (key === 'Outdent') return state.doc.sliceString(first.from, last.to).includes('\t')
+  if (key === 'InsertBlankLine')
+    return /\t|[{([]\s*$/.test(last.text) || first.number !== last.number
+  // Ctrl+End at the end moves nothing, but ends the undo step in CodeMirror.
+  if (key === 'DocEnd') return from === state.doc.length
+  if (key !== 'Newline') return false
+  const before = first.text.slice(0, from - first.from)
+  const cleared = /^\s+$/.test(before) && first.number > 1 && /\S/.test(first.text)
+  return from === 0 || first.text.includes('\t') || /[{([]\s*$/.test(before) || cleared
+}
+
 function randomCase(): string {
   const doc = Array.from({ length: 1 + below(12) }, () => pick(PARTS)).join('')
   const starts = characterStarts(doc)
@@ -117,21 +151,38 @@ function randomCase(): string {
     state: EditorState.create({
       doc,
       selection: { anchor, head },
-      extensions: EditorView.lineWrapping
+      extensions: [EditorView.lineWrapping, commands.history()]
     })
   })
-  const steps = Array.from({ length: 1 + below(5) }, () => {
-    const key = pick(Object.keys(KEYS) as (keyof typeof KEYS)[])
-    KEYS[key](view)
+  const steps: { key: string; [field: string]: unknown }[] = []
+  for (let left = 1 + below(7); left > 0; left--) {
+    clock += pick([10, 200, 499, 500, 2000])
+    const redo = steps[steps.length - 1]?.key === 'Undo' && below(2) === 0
+    const insert = !redo && below(4) === 0 ? pick(INSERTS) : undefined
+    const key = redo ? 'Redo' : insert ? 'Insert' : pick(Object.keys(KEYS) as (keyof typeof KEYS)[])
+    if (differs(key, view.state)) continue
+    if (insert) {
+      const userEvent = insert.length === 1 ? 'input.type' : 'input.paste'
+      view.dispatch(view.state.replaceSelection(insert), { userEvent })
+    } else {
+      KEYS[key as keyof typeof KEYS](view)
+    }
     const text = view.state.doc.toString()
     const { main } = view.state.selection
-    return { key, text, selection: [points(text, main.anchor), points(text, main.head)] }
-  })
+    const selection = [points(text, main.anchor), points(text, main.head)]
+    steps.push({ key, insert, at: clock / 1000, text, selection })
+    // CodeMirror guesses what was selected after an edit when it redoes it; Rune knows.
+    if (key === 'Redo') break
+  }
   view.destroy()
   return JSON.stringify({ doc, selection: [points(doc, anchor), points(doc, head)], steps })
 }
 
-const cases = Array.from({ length: Number(casesArg) }, randomCase)
+const cases: string[] = []
+while (cases.length < Number(casesArg)) {
+  const next = randomCase()
+  if (!next.includes('"steps":[]')) cases.push(next)
+}
 writeFileSync(target, `${cases.join('\n')}\n`)
 console.log(`${target}: ${cases.length} cases`)
 process.exit(0)
