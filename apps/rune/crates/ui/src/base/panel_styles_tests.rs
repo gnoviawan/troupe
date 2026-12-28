@@ -241,8 +241,26 @@ mod hit {
     }
 }
 
-/// A field built disabled has the disabled look from the start (`ElementInfo` doesn't report
-/// the hover edge, so that it carries none is down to the builder, which never sets one).
+/// At rest a field has the edge of every other field, and the pointer does not change it.
+#[test]
+fn a_panel_field_rests_on_the_field_border() {
+    fn view(s: &TextEdit, _: &mut rune::Cx<TextEdit>) -> rune::El {
+        let t = theme::tokens("termul", true);
+        rune::col().padding(20.0).child(panel_field(t, s, "Host", false).key("f").w(200.0))
+    }
+    let t = theme::tokens("termul", true);
+    let mut rt = Runtime::new(TextEdit::new(""), view, (300.0, 100.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let edge = |rt: &Runtime<TextEdit>| {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some("f")).expect("the field").border_color
+    };
+    assert_eq!(edge(&rt), Some(t.colors.field_border));
+    rt.pointer_move(40.0, 30.0);
+    rt.frame(0.5);
+    assert_eq!(edge(&rt), Some(t.colors.field_border));
+}
+
+/// A field built disabled has the disabled look from the start.
 #[test]
 fn a_panel_field_built_disabled_has_the_disabled_look() {
     struct S {

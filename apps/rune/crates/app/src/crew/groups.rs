@@ -24,13 +24,17 @@ const CONFLICT: &str = "REVISION_CONFLICT";
 const CANNOT_CHANGE: &str = "This device can't change groups";
 const CANNOT_ALLOW: &str = "This device can't turn that on";
 const NOT_ANSWERED: &str = "The connection dropped before this finished. Try again.";
-const TOO_FEW: &str = "A group needs at least 2 members.";
+const TOO_FEW: &str = "A group needs at least 2 teammates.";
+pub(super) const FULL: &str = "A group can have 32 teammates.";
 
 /// Overlay keys of the menus on the group surfaces.
 pub(super) const NEW_ANSWERS: &str = "crew-group-new-answers";
 pub(super) const NEW_HOPS: &str = "crew-group-new-hops";
 pub(super) const ANSWERS: &str = "crew-group-answers";
+pub(super) const HOPS: &str = "crew-group-hops";
 pub(super) const ADD: &str = "crew-group-add";
+/// A phone's menu in the header of the conversation.
+pub(super) const MENU: &str = "crew-group-menu";
 
 /// Who answers a message that mentions nobody, as the form has it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -39,13 +43,15 @@ pub(crate) enum Answers {
     #[default]
     First,
     Member(String),
-    /// Only a member who is mentioned.
+    /// Only a teammate who is mentioned.
     Nobody,
 }
 
 /// The new group form.
 pub(crate) struct Draft {
     pub name: TextEdit,
+    /// Words in the search over a long crew.
+    pub find: TextEdit,
     /// Member ids in the order they were picked.
     pub picked: Vec<String>,
     pub answers: Answers,
@@ -62,6 +68,7 @@ impl Draft {
     fn new() -> Self {
         Self {
             name: TextEdit::new(""),
+            find: TextEdit::new(""),
             picked: Vec::new(),
             answers: Answers::First,
             hops: DEFAULT_HOPS,
@@ -80,8 +87,14 @@ impl Draft {
         }
     }
 
-    pub fn ready(&self) -> bool {
-        name_ok(&self.name.text) && (NEW_GROUP_MEMBERS..=MAX_MEMBERS).contains(&self.picked.len())
+    /// What the group still needs before it can be made.
+    pub fn missing(&self) -> Option<&'static str> {
+        match (name_ok(&self.name.text), self.picked.len() >= NEW_GROUP_MEMBERS) {
+            (true, true) => None,
+            (false, true) => Some("Give the group a name."),
+            (true, false) => Some("Pick 2 teammates or more."),
+            (false, false) => Some("Give the group a name and pick 2 teammates or more."),
+        }
     }
 
     pub fn toggle(&mut self, id: &str) {
@@ -90,6 +103,8 @@ impl Draft {
             self.picked.remove(at);
         } else if self.picked.len() < MAX_MEMBERS {
             self.picked.push(id.to_owned());
+        } else {
+            self.error = Some(FULL.to_owned());
         }
     }
 }
@@ -148,6 +163,8 @@ pub(crate) struct GroupsUi {
     pub draft: Option<Draft>,
     /// The group whose page shows About.
     pub about: Option<String>,
+    /// "Why?" is open under "Before anyone acts".
+    pub why: bool,
     /// The group's name while it is being edited.
     pub name: Option<TextEdit>,
     /// The member row whose menu is open.
@@ -211,7 +228,7 @@ fn words(error: &WsError) -> String {
         CLOSED => NOT_ANSWERED.to_owned(),
         "APPROVE_NOT_ALLOWED" => CANNOT_ALLOW.to_owned(),
         "forbidden" => CANNOT_CHANGE.to_owned(),
-        code if error.message.is_empty() => code.to_owned(),
+        _ if error.message.is_empty() => "It wasn't saved. Try again.".to_owned(),
         _ => error.message.clone(),
     }
 }
@@ -273,7 +290,11 @@ impl State {
         }
         let approvals = self.group_approvals_offered();
         let Some(draft) = &mut self.crew_ui.groups.draft else { return };
-        if draft.saving || !draft.ready() {
+        if draft.saving {
+            return;
+        }
+        if let Some(missing) = draft.missing() {
+            draft.error = Some(missing.to_owned());
             return;
         }
         let name = draft.name.text.trim().to_owned();
@@ -506,9 +527,31 @@ impl State {
         ui.name = None;
         ui.menu = None;
         ui.delete = None;
-        for menu in [ANSWERS, ADD, super::group_side::ACTS, super::group_side::HOPS] {
+        ui.why = false;
+        for menu in [ANSWERS, HOPS, ADD, MENU].into_iter().chain(super::group_parts::PICK_AI) {
             self.close(menu);
         }
+    }
+
+    /// Show or hide "About this group" beside the conversation. It stays so on this device.
+    pub(crate) fn show_group_panel(&mut self, open: bool) {
+        self.close(ANSWERS);
+        self.close(ADD);
+        self.crew.group_panel_closed = !open;
+        self.persist_crew();
+    }
+
+    /// Open the Brain tab of a teammate, where their AI is picked, in the workspace on screen.
+    pub(crate) fn pick_another_ai(&mut self, id: &str) {
+        self.close_group_about();
+        self.open_about_here(id);
+        self.select_about_tab(super::about_state::AboutTab::Brain);
+    }
+
+    /// "Check again", on a computer whose Troupe did not know groups: ask it for this one anew.
+    pub(crate) fn check_groups_again(&mut self, id: &str) {
+        self.crew_ui.rooms.unsupported = false;
+        self.reload_room(id);
     }
 
     pub(crate) fn save_group_name(&mut self, id: &str) {

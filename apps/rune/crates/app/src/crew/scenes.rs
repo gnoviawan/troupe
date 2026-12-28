@@ -187,19 +187,6 @@ pub fn faces_done_scene(s: &mut State) {
     faces_scene(s, FaceState::Done);
 }
 
-pub fn stopped_scene(s: &mut State) {
-    simple_scene(s);
-    let mut session = serde_json::from_value::<model::acp::types::Session>(json!({"id":"crew-mia","agentId":"assistant","status":"closed","title":null,"activeTurn":false,"openTurnId":null})).expect("scene session");
-    session.status = model::acp::types::SessionStatus::Closed;
-    session.last_error = Some(Some(
-        "Resume failed: AcpTransportError: Resource not found".into(),
-    ));
-    s.session
-        .chat
-        .acp
-        .sessions
-        .insert("crew-mia".into(), session);
-}
 pub fn pause_scene(s: &mut State) {
     members_scene(s);
     s.crew_ui.pause_all = true;
@@ -298,4 +285,20 @@ pub fn approval_settings_scene(s: &mut State) {
     ui.asked = true;
     ui.devices_asked = true;
     s.crew.open_page(CrewPage::Settings);
+}
+
+/// Nobody acts without asking, and the page is open in one of the devices of the list.
+pub fn approval_settings_empty_scene(s: &mut State) {
+    approval_settings_scene(s);
+    s.crew_ui.approval_settings.rules.clear();
+    let devices = &mut s.device_trust.list.devices;
+    devices[1].name = "Rune on Linux".into();
+    devices[1].platform = "Linux".into();
+    s.device_trust.list.current_device_id = Some("kasir".into());
+}
+
+/// The sheet of one rule.
+pub fn approval_rule_scene(s: &mut State) {
+    approval_settings_scene(s);
+    s.crew_ui.approval_settings.sheet = Some("r-mia".into());
 }

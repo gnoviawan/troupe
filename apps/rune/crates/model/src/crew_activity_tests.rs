@@ -26,18 +26,8 @@ fn run(id: &str, member: &str, status: &str, at: i64) -> RoutineRun {
     .expect("a run")
 }
 
-fn id<'a>(row: &Row<'a>) -> &'a str {
-    match row.what {
-        What::Waiting(r) | What::Auto(r) | What::Answered(r) | What::Expired(r) => &r.request_id,
-        What::Failed(run) | What::Done(run) => &run.run_id,
-        What::Handed(handed) => &handed.first().id,
-        What::Capped(capped) => &capped.turn.id,
-        What::NotDone(turn) => &turn.id,
-    }
-}
-
 fn ids<'a>(rows: &[Row<'a>]) -> Vec<&'a str> {
-    rows.iter().map(id).collect()
+    rows.iter().map(Row::id).collect()
 }
 
 fn both() -> (Vec<ApprovalRequest>, Vec<RoutineRun>) {
@@ -135,7 +125,7 @@ fn a_long_feed_shows_its_newest_200_rows() {
     let runs: Vec<RoutineRun> = (0..250).map(|n| run(&format!("r{n}"), "mia", "succeeded", NOW - n)).collect();
     let rows = all(&[], &runs, None);
     let listed = shown(&rows, Filter::All);
-    assert_eq!((listed.len(), id(&listed[0]), id(&listed[199])), (MAX_ROWS, "r0", "r199"));
+    assert_eq!((listed.len(), listed[0].id(), listed[199].id()), (MAX_ROWS, "r0", "r199"));
 }
 
 #[test]
@@ -151,11 +141,11 @@ fn a_row_says_who_did_what() {
     r.title = "Pak Budi asked why the order is late.".into();
     assert_eq!(What::Waiting(&r).title("Leo"), "Leo asks: Pak Budi asked why the order is late.");
     let failed = run("f", "leo", "failed", NOW);
-    assert_eq!(What::Failed(&failed).title("Leo"), "Morning sweep didn't finish");
+    assert_eq!(What::Failed(&failed).title("Leo"), "“Morning sweep” didn't finish");
     assert_eq!(What::Expired(&r).title("Leo"), "Leo's request ran out: Pak Budi asked why the order is late.");
     r.title = "Send the reply".into();
     assert_eq!(What::Expired(&r).title("Leo"), "Leo's request to send the reply ran out");
-    assert_eq!(What::Done(&failed).title("Leo"), "Leo · Morning sweep");
+    assert_eq!(What::Done(&failed).title("Leo"), "Leo finished “Morning sweep”");
 }
 
 #[test]
@@ -182,4 +172,72 @@ fn hand_offs_are_rows_of_who_asked_and_of_who_did_it() {
     assert_eq!(ids(&shown(&rows(None), Filter::Failed)), ["raka"]);
     let old = HandOffs::of(&turns[3..], |_| None);
     assert!(feed(&[], &[], &old, NOW, None, |_| None).is_empty(), "older than the feed");
+}
+
+#[test]
+fn a_routine_without_a_name_still_reads_as_a_sentence() {
+    let mut nameless = run("n", "leo", "failed", NOW);
+    nameless.routine_name = "  ".into();
+    assert_eq!(What::Failed(&nameless).title("Leo"), "A routine didn't finish");
+    assert_eq!(What::Done(&nameless).title("Leo"), "Leo finished a routine");
+}
+
+#[test]
+fn a_search_finds_all_its_words_in_any_of_the_texts() {
+    let texts = ["Leo finished “Morning sweep”", "42 emails, 1 needs you"];
+    assert!(matches("MORNING emails", &texts));
+    assert!(matches("  leo ", &texts) && matches("", &texts));
+    assert!(!matches("morning invoices", &texts), "one word is nowhere");
+}
+
+const DAY: i64 = 24 * HOUR;
+
+fn by_day<'a>(rows: &[Row<'a>]) -> Vec<(i64, Vec<Vec<&'a str>>)> {
+    let days = days(rows, |at| at.div_euclid(DAY) * DAY);
+    days.iter().map(|day| ((day.start - NOW) / DAY, day.lines.iter().map(|line| ids(line.rows())).collect())).collect()
+}
+
+#[test]
+fn rows_stand_under_their_day() {
+    let runs = [
+        run("a", "mia", "succeeded", NOW + 9 * HOUR),
+        run("b", "mia", "failed", NOW),
+        run("c", "mia", "failed", NOW - 1),
+        run("d", "mia", "succeeded", NOW - 3 * DAY),
+    ];
+    let rows = all(&[], &runs, None);
+    assert_eq!(by_day(&rows), [(0, vec![vec!["a"], vec!["b"]]), (-1, vec![vec!["c"]]), (-3, vec![vec!["d"]])]);
+}
+
+#[test]
+fn equal_rows_of_one_hour_are_one_line_also_with_others_between() {
+    let at = NOW + 9 * HOUR;
+    let mut other = run("other", "mia", "succeeded", at - 2);
+    other.routine_id = "invoices".into();
+    let runs = [
+        run("5", "mia", "succeeded", at),
+        run("4", "mia", "succeeded", at - 1),
+        other,
+        run("leos", "leo", "succeeded", at - 3),
+        run("failed", "mia", "failed", at - 4),
+        run("3", "mia", "succeeded", at - HOUR + 1),
+        run("2", "mia", "succeeded", at - HOUR),
+    ];
+    let rows = all(&[], &runs, None);
+    let expected = vec![vec!["5", "4", "3"], vec!["other"], vec!["leos"], vec!["failed"], vec!["2"]];
+    assert_eq!(by_day(&rows), [(0, expected)]);
+    let one_day = days(&rows, |_| 0);
+    let line = &one_day[0].lines[0];
+    assert_eq!((line.newest().id(), line.id()), ("5", "3"), "the oldest one names it");
+}
+
+#[test]
+fn what_a_person_decided_is_never_only_a_count() {
+    let at = NOW + 9 * HOUR;
+    let requests = ["pending", "pending", "answered", "answered", "auto_allowed", "auto_allowed"];
+    let requests: Vec<ApprovalRequest> =
+        requests.iter().enumerate().map(|(n, state)| request(&format!("{state}{n}"), "leo", state, at - n as i64)).collect();
+    let rows = all(&requests, &[], None);
+    let lines: Vec<usize> = days(&rows, |_| 0)[0].lines.iter().map(|line| line.rows().len()).collect();
+    assert_eq!(lines, [1, 1, 1, 1, 2]);
 }

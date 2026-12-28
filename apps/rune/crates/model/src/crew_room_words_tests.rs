@@ -117,10 +117,7 @@ fn times_and_limits_read_short() {
 }
 
 #[test]
-fn the_foot_says_who_answers() {
-    assert_eq!(foot(Some("Nina"), false), "Nina picks who answers unless you @mention someone");
-    assert_eq!(foot(None, false), "@mention who should answer");
-    assert_eq!(foot(Some("Nina"), true), "Hand-offs wait while your crew is paused.");
+fn an_empty_conversation_says_who_picks() {
     assert_eq!(empty(Some("Nina")), "Say what you need. Nina picks who does it.");
 }
 

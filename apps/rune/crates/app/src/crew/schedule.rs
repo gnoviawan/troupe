@@ -1,30 +1,37 @@
-//! The Schedule page (mockup 33): what the crew does by itself this week, or every routine by
-//! member, under the box that asks for another.
+//! The Schedule page (mockup 33): what the crew does every day and what else it does this week, or
+//! every routine by member, under the box that asks for another.
 
 use model::crew::CrewMemberView;
-use model::crew_routine_when::When;
+use model::crew_routine_when::{Repeat, WEEKDAYS, When};
 use model::crew_routines::{CrewRoutine, RUNS_LISTED, RoutineRun, RunStatus, Status, runs_cut};
 use model::crew_schedule::{self as schedule, Day, Slot, Went};
-use rune::{El, col, el, row, text};
+use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
+use theme::icons as i;
 use ui::ThinBar as _;
-use ui::settings::{card, empty_state};
+use ui::settings::card;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
 
 use super::about::routines::routine_row;
 use super::local_time;
 use super::page::Page;
-use super::routine_ask::{AskNote, ask};
-use super::routine_parts::{FADE, choices, held, picker, runs_failed, time, try_again};
+use super::routine_app::Fix;
+use super::routine_ask::{AskNote, ask, first_words};
+use super::routine_parts::{FADE, choices, held, runs_failed, time, when_words};
 use super::routines::RunsOf;
+use super::schedule_daily::daily_row;
 use crate::State;
 use crate::ids::{day_start, now_ms};
 
 /// Overlay key of the menu that picks who gets the sentence.
 const WHOM: &str = "crew-schedule-whom";
-/// Shown in place of the week on a host without routines.
-const UNSUPPORTED: &str = "Schedule needs a newer Troupe server";
+/// Sentences that show what the box takes. A press puts one in it.
+const EXAMPLES: [&str; 3] = [
+    "Every day at 08:00, tell me what came in overnight",
+    "Every Monday at 09:00, list the invoices that are late",
+    "On the 1st of the month, remind me to pay the rent",
+];
 /// The design's column and its space from the rail, shared with Activity.
 const COLUMN: f32 = 860.0;
 const PAD: f32 = 72.0;
@@ -32,31 +39,24 @@ const PAD: f32 = 72.0;
 pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Page {
     let list = &s.crew_ui.routines.list;
     let ready = list.status == Status::Ready;
-    let views = ready.then(|| views(s, t));
+    let nothing_yet = ready && list.all().is_empty();
+    let views = (ready && !nothing_yet).then(|| views(s, t, phone));
     let mut body = Vec::new();
     match &list.status {
-        Status::Unsupported => body.push(empty_state(
-            t,
-            "crew-schedule-unsupported",
-            "CalendarClock",
-            UNSUPPORTED,
-            "Update the server this client connects to, then try again.",
-            Some(try_again(t)),
-        )),
-        Status::Error(message) => body.push(empty_state(
-            t,
-            "crew-schedule-error",
-            "AlertTriangle",
-            "Could not read the routines",
-            message,
-            Some(try_again(t)),
-        )),
+        Status::Unsupported => {
+            body.push(older(t, "crew-schedule-unsupported", "Update it to give your crew work on a clock.", phone));
+        }
+        Status::Error(message) => {
+            let again = check_again(t, "Try again", phone);
+            body.push(nothing(t, "crew-schedule-error", "Could not read the routines", message, vec![again], phone));
+        }
         Status::Loading => body.push(quiet(t, "crew-schedule-loading", "Loading the routines…", phone)),
         Status::Ready => {
-            body.push(hero(s, t, phone));
-            body.extend(s.schedule_ask_member().map(|m| ask(s, t, m, phone, whom(s, t, m, phone, layer))));
-            if list.all().is_empty() {
-                body.push(quiet(t, "crew-schedule-empty", "Nothing scheduled yet.", phone));
+            body.push(if nothing_yet { heading(t, "Your crew can work on a clock.").key("crew-schedule-empty") } else { hero(s, t, phone) });
+            let asked = s.schedule_ask_member();
+            body.extend(asked.map(|m| ask(s, t, m, phone, Some(whom(s, t, m, phone, layer)))));
+            if nothing_yet {
+                body.extend(asked.filter(|_| !s.routines_locked()).map(|_| examples(t, phone)));
             } else if s.crew_ui.feeds.all_routines {
                 body.push(all_routines(s, t, phone));
             } else {
@@ -93,13 +93,58 @@ pub(super) fn frame(t: &'static Tokens, key: &'static str, title: &str, side: Op
     )
 }
 
-fn views(s: &State, t: &'static Tokens) -> El {
-    ui::Segmented::new("Show", &["Week", "All routines"], usize::from(s.crew_ui.feeds.all_routines)).page(&[]).build(
-        t,
-        "crew-schedule-view",
-        false,
-        |s: &mut State, n| s.crew_ui.feeds.all_routines = n == 1,
-    )
+fn views(s: &State, t: &'static Tokens, phone: bool) -> El {
+    let picked = usize::from(s.crew_ui.feeds.all_routines);
+    let out = ui::Segmented::new("Show", &["Week", "All routines"], picked).page(&[]);
+    let out = if phone { out.touch(sans(15.0, 500.0, 20.0)) } else { out };
+    out.build(t, "crew-schedule-view", false, |s: &mut State, n| s.crew_ui.feeds.all_routines = n == 1)
+}
+
+/// A page with nothing to list, in the middle of its column: why, and what to do about it.
+pub(super) fn nothing(t: &Tokens, key: &str, title: &str, words: &str, actions: Vec<El>, phone: bool) -> El {
+    let c = &t.colors;
+    let title = (!title.is_empty()).then(|| {
+        text(title.to_owned())
+            .font(sans(if phone { 17.0 } else { 16.0 }, 500.0, 24.0))
+            .color(c.foreground)
+            .role("heading")
+            .wrap()
+            .align(rune::Align::Center)
+    });
+    let words = text(words.to_owned())
+        .role("status")
+        .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
+        .color(c.muted_foreground)
+        .wrap()
+        .max_w(420.0)
+        .align(rune::Align::Center);
+    let actions = (!actions.is_empty()).then(|| row().pt(8.0).gap(8.0).children(actions));
+    col()
+        .key(key.to_owned())
+        .w_full()
+        .py(48.0)
+        .gap(6.0)
+        .items_center()
+        .children(title)
+        .child(words)
+        .children(actions)
+}
+
+/// In place of a page that this computer's Troupe does not have yet.
+pub(super) fn older(t: &'static Tokens, key: &str, words: &str, phone: bool) -> El {
+    nothing(t, key, "Your computer has an older Troupe.", words, vec![check_again(t, "Check again", phone)], phone)
+}
+
+/// Asks for the routines once more.
+pub(super) fn check_again(t: &'static Tokens, label: &str, phone: bool) -> El {
+    small(t, label, ButtonVariant::Secondary, phone)
+        .key("crew-routines-retry")
+        .on_press(|s: &mut State| s.retry_routines())
+}
+
+/// A button in a row or a foot: small for a pointer, as tall as a finger needs on a phone.
+pub(super) fn small(t: &Tokens, label: &str, variant: ButtonVariant, phone: bool) -> El {
+    Button::new(label).variant(variant).size(if phone { ButtonSize::Touch } else { ButtonSize::Xs }).build(t)
 }
 
 /// Said where runs may be missing.
@@ -125,7 +170,7 @@ fn runs(s: &State) -> &[RoutineRun] {
 }
 
 /// Whether runs of yesterday or today may be missing.
-fn cut(s: &State) -> bool {
+pub(super) fn cut(s: &State) -> bool {
     runs_cut(runs(s), midnight(midnight(now_ms() as i64) - 1))
 }
 
@@ -138,7 +183,7 @@ fn hero(s: &State, t: &Tokens, phone: bool) -> El {
     let summary = (!list.all().is_empty()).then(|| {
         text(schedule::summary(list, runs(s), now, today, midnight(today - 1), cut(s)))
             .key("crew-schedule-summary")
-            .font(sans(if phone { 13.0 } else { 12.0 }, 400.0, 16.0))
+            .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 16.0))
             .color(t.colors.muted_foreground)
             .wrap()
     });
@@ -147,38 +192,125 @@ fn hero(s: &State, t: &Tokens, phone: bool) -> El {
         .gap(10.0)
         .items_baseline()
         .flex_wrap()
-        .child(text(title).font(sans(22.0, 500.0, 28.0)).color(t.colors.foreground).role("heading"))
+        .child(heading(t, title))
         .children(summary)
 }
 
-/// Who gets the sentence, in front of the field. In a crew of one it is only their name.
-fn whom(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, layer: &mut Vec<El>) -> Option<El> {
+fn heading(t: &Tokens, words: &str) -> El {
+    text(words.to_owned()).font(sans(22.0, 500.0, 28.0)).color(t.colors.foreground).role("heading").wrap()
+}
+
+/// Under the box while there is no routine: what a person could say in it.
+fn examples(t: &'static Tokens, phone: bool) -> El {
+    let c = &t.colors;
+    let rows = EXAMPLES.into_iter().enumerate().map(|(n, words)| {
+        row()
+            .key(format!("crew-schedule-example-{n}"))
+            .role("button")
+            .label(format!("Use this sentence: {words}"))
+            .w_full()
+            .min_h(if phone { 44.0 } else { 36.0 })
+            .px(10.0)
+            .py(6.0)
+            .gap(10.0)
+            .items_center()
+            .radius(8.0)
+            .focusable(true)
+            .focus_ring(2.0, 0.0, c.focus_ring)
+            .hover(c.row_hover)
+            .child(icon(&i::CLOCK, 14.0).color(c.muted_foreground).a11y_hidden())
+            .child(
+                text(words)
+                    .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
+                    .color(c.foreground)
+                    .wrap()
+                    .grow(1.0)
+                    .min_w(0.0),
+            )
+            .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                let ui = &mut s.crew_ui.routines;
+                if ui.ask_note != Some(AskNote::Sending) {
+                    ui.ask.replace_text(words);
+                    ui.ask_note = None;
+                    tx.focus("crew-routine-ask", true);
+                }
+            })
+    });
+    let title = text("For example")
+        .font(sans(if phone { 15.0 } else { 12.0 }, 500.0, 18.0))
+        .color(c.muted_foreground)
+        .px(10.0)
+        .pb(4.0);
+    col().key("crew-schedule-examples").w_full().child(title).children(rows)
+}
+
+/// The start of the box's foot: who sets it up, and the way to pick another. While the foot tells
+/// how a sentence went, it is only their name.
+fn whom(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, layer: &mut Vec<El>) -> El {
+    let c = &t.colors;
+    let note = &s.crew_ui.routines.ask_note;
+    let words = if note.is_some() { m.name.clone() } else { first_words(m) };
+    let label = format!("Who gets this: {}", m.name);
+    let out = row()
+        .gap(8.0)
+        .items_center()
+        .shrink()
+        .min_w(0.0)
+        .min_h(if phone { 44.0 } else { 28.0 })
+        .child(super::member_view::avatar(s, m, if phone { 20.0 } else { 16.0 }, ui::crew_face::Motion::Still))
+        .child(
+            text(words)
+                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0))
+                .color(c.muted_foreground)
+                .single_line()
+                .truncate_fade_width(FADE)
+                .shrink()
+                .min_w(0.0),
+        );
     if s.crew.members.len() < 2 {
-        let size = if phone { 15.0 } else { 12.0 };
-        return Some(text(m.name.clone()).font(sans(size, 500.0, 16.0)).color(t.colors.foreground).single_line());
+        return out;
     }
     let key = "crew-schedule-ask-member";
-    let locked = s.routines_locked() || s.crew_ui.routines.ask_note == Some(AskNote::Sending);
     let ids: Vec<String> = s.crew.members.iter().map(|m| m.id.clone()).collect();
     let names: Vec<&str> = s.crew.members.iter().map(|m| m.name.as_str()).collect();
     let picked = ids.iter().position(|id| *id == m.id);
     choices(s, t, WHOM, key, "Who gets this", &names, picked, layer, move |s, n| s.ask_someone_else(&ids[n]));
-    Some(
-        picker(t, key, "Who gets this", &m.name, s.overlays.is_open(WHOM), locked, phone, |s| s.overlays.open(WHOM))
-            .max_w(140.0),
-    )
+    let open = s.overlays.is_open(WHOM);
+    let out = out
+        .key(key)
+        .role("combobox")
+        .label(label)
+        .expanded(open)
+        .px(6.0)
+        .ml(-6.0)
+        .radius(6.0)
+        .fill(c.foreground.alpha(if open { 0.06 } else { 0.0 }))
+        .child(icon(&i::CHEVRONS_UP_DOWN, 14.0).color(c.muted_foreground).a11y_hidden());
+    if s.routines_locked() || *note == Some(AskNote::Sending) {
+        return out.disabled(true).opacity(0.6);
+    }
+    out.focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .hover(c.foreground.alpha(0.04))
+        .on_press(|s: &mut State| s.overlays.open(WHOM))
 }
 
 fn week(s: &State, t: &'static Tokens, phone: bool) -> El {
     let list = &s.crew_ui.routines.list;
     let now = now_ms() as i64;
     let failed = s.crew_ui.routines.runs(&RunsOf::Week).is_some_and(|runs| runs.failed);
-    let days = schedule::week(list, runs(s), now, midnight, |member, at| held(s, member, at));
-    let quiet_week = days.is_empty();
+    let hold = |member: &str, at: i64| held(s, member, at);
+    let daily = schedule::daily(list, runs(s), now, midnight, hold);
+    let days = schedule::week(list, runs(s), now, midnight, hold);
+    let quiet_week = daily.is_empty() && days.is_empty();
     let mut groups = Vec::new();
     let waiting: Vec<El> = schedule::proposals(list).into_iter().filter_map(|r| proposal_row(s, t, r, phone)).collect();
     if !waiting.is_empty() {
         groups.push(("To check".to_owned(), None, waiting));
+    }
+    let daily: Vec<El> = daily.iter().filter_map(|d| daily_row(s, t, d, now, phone)).collect();
+    if !daily.is_empty() {
+        groups.push(("Every day".to_owned(), None, daily));
     }
     for day in days {
         let (name, date) = day_words(day.start, now);
@@ -239,8 +371,8 @@ fn day_rows(s: &State, t: &'static Tokens, day: &Day, now: i64, phone: bool) -> 
 }
 
 /// A row's last words, after a dot that says how it went.
-fn word(t: &Tokens, words: String, mark: Option<El>, phone: bool) -> El {
-    row().gap(6.0).items_center().children(mark).child(
+pub(super) fn word(t: &Tokens, words: String, mark: Option<El>, phone: bool) -> El {
+    row().shrink_by(0.0).gap(6.0).items_center().children(mark).child(
         text(words)
             .font(sans(if phone { 13.0 } else { 12.0 }, 400.0, 16.0))
             .color(t.colors.muted_foreground)
@@ -248,7 +380,7 @@ fn word(t: &Tokens, words: String, mark: Option<El>, phone: bool) -> El {
     )
 }
 
-fn run_words(t: &Tokens, run: &RoutineRun) -> (&'static str, Option<El>) {
+pub(super) fn run_words(t: &Tokens, run: &RoutineRun) -> (&'static str, Option<El>) {
     let c = &t.colors;
     let (words, ink) = match run.status {
         RunStatus::Running => {
@@ -256,12 +388,35 @@ fn run_words(t: &Tokens, run: &RoutineRun) -> (&'static str, Option<El>) {
             return ("Working on it", Some(spinner));
         }
         RunStatus::Succeeded => ("Done", c.success),
-        RunStatus::Cancelled => ("You stopped it", c.destructive),
+        // The person did this: nothing went wrong.
+        RunStatus::Cancelled => ("Stopped by you", c.muted_foreground),
         RunStatus::Failed => ("Failed", c.destructive),
         RunStatus::Skipped => ("Skipped", c.muted_foreground),
         RunStatus::Unknown => ("Ended", c.muted_foreground),
     };
-    (words, Some(el().size(6.0, 6.0).radius(3.0).fill(ink).a11y_hidden()))
+    (words, Some(dot(ink)))
+}
+
+pub(super) fn dot(ink: rune::Color) -> El {
+    el().size(6.0, 6.0).radius(3.0).fill(ink).a11y_hidden()
+}
+
+/// The button that puts a failed run's app right, if one can.
+pub(super) fn fix_button(s: &State, t: &Tokens, run: &RoutineRun, name: &str, phone: bool) -> Option<El> {
+    let fix = Fix::of(s, run)?;
+    let label = fix.words(s);
+    Some(
+        small(t, &label, ButtonVariant::Secondary, phone)
+            .label(format!("{label}: {name}"))
+            .key(format!("crew-schedule-do-{}", run.run_id))
+            .on_press(move |s: &mut State| fix.run(s)),
+    )
+}
+
+/// What stands at the right edge of a row: on a phone one under the other.
+pub(super) fn end(parts: impl IntoIterator<Item = El>, phone: bool) -> El {
+    let out = if phone { col().items_end().gap(2.0) } else { row().items_center().gap(8.0) };
+    out.shrink_by(0.0).children(parts)
 }
 
 /// With `cut` some of today's runs may be missing.
@@ -308,11 +463,21 @@ fn slot_row(s: &State, t: &'static Tokens, slot: &Slot, day: i64, today: bool, p
         Went::AllDay { .. } => "All day".to_owned(),
         _ => local_time::clock(slot.at),
     };
-    let label = format!("{at}, {} · {}, {words}", m.name, slot.name);
-    let out = line(s, t, m, slot.name, at, false, phone)
+    let fix = match slot.went {
+        Went::Run(run) => fix_button(s, t, run, slot.name, phone),
+        _ => None,
+    };
+    let label = format!("{at}, {}, {}, {words}", slot.name, m.name);
+    let who = routine.map_or_else(|| m.name.clone(), |routine| who(m, routine, true, phone));
+    // A phone's row says when it runs under its name, so only today's have a time at the right, and
+    // a later day's have words there only when it will not run.
+    let held = matches!(slot.went, Went::Held | Went::Often { held: true, .. });
+    let how = (!phone || today || held).then(|| word(t, words, mark, phone));
+    let time = (phone && today).then(|| time(t, at.clone(), true));
+    let out = line(s, t, m, slot.name, at, who, false, phone)
         .key(format!("crew-schedule-{key}"))
         .label(label)
-        .child(word(t, words, mark, phone));
+        .child(end(time.into_iter().chain(how).chain(fix), phone));
     if let Some(routine) = routine {
         let id = routine.id.clone();
         return Some(pressable(out, t).on_press(move |s: &mut State| s.open_routine(&id)));
@@ -327,30 +492,56 @@ fn slot_row(s: &State, t: &'static Tokens, slot: &Slot, day: i64, today: bool, p
     })
 }
 
-fn pressable(line: El, t: &Tokens) -> El {
+pub(super) fn pressable(line: El, t: &Tokens) -> El {
     line.role("button").focusable(true).focus_ring(2.0, 0.0, t.colors.focus_ring).hover(t.colors.row_hover)
 }
 
-/// The time, the face and "Leo · Morning inbox sweep". The caller adds what stands on the right.
-fn line(s: &State, t: &Tokens, m: &CrewMemberView, name: &str, at: String, muted: bool, phone: bool) -> El {
+/// Who runs it. A phone's row has no time in front, so there it also says when: "Leo, every day at
+/// 08:00". `dated` is for a row that stands under its day.
+pub(super) fn who(m: &CrewMemberView, routine: &CrewRoutine, dated: bool, phone: bool) -> String {
+    if !phone {
+        return m.name.clone();
+    }
+    let when = match When::parse(&routine.when) {
+        When { repeat: Repeat::Once, at, .. } if dated => format!("once at {}", local_time::clock(at)),
+        _ => inside(&when_words(routine)),
+    };
+    format!("{}, {when}", m.name)
+}
+
+/// A schedule's words inside a sentence: "every day at 08:00", but "Mondays at 08:00".
+fn inside(words: &str) -> String {
+    let mut rest = words.chars();
+    match rest.next() {
+        Some(first) if !WEEKDAYS.iter().any(|day| words.starts_with(day)) => first.to_lowercase().chain(rest).collect(),
+        _ => words.to_owned(),
+    }
+}
+
+/// The time, the face, the routine's name and who runs it, or on a phone the face and the two under
+/// each other. The caller adds what stands on the right.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn line(s: &State, t: &Tokens, m: &CrewMemberView, name: &str, at: String, who: String, muted: bool, phone: bool) -> El {
     let c = &t.colors;
-    row()
-        .w_full()
-        .min_h(if phone { 44.0 } else { 36.0 })
-        .gap(10.0)
-        .items_center()
-        .radius(8.0)
-        .child(time(t, at, phone).w(60.0))
-        .child(super::member_view::avatar(s, m, 20.0, ui::crew_face::Motion::Still))
-        .child(
-            text(format!("{} · {name}", m.name))
-                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 16.0))
-                .color(if muted { c.muted_foreground } else { c.secondary_foreground })
-                .single_line()
-                .truncate_fade_width(FADE)
-                .grow(1.0)
-                .min_w(0.0),
-        )
+    let ink = if muted { c.muted_foreground } else { c.foreground };
+    let name = |size: f32| {
+        text(name.to_owned())
+            .font(sans(size, 400.0, 20.0))
+            .color(ink)
+            .single_line()
+            .truncate_fade_width(FADE)
+            .shrink()
+            .min_w(0.0)
+    };
+    let who = text(who).font(sans(if phone { 13.0 } else { 12.0 }, 400.0, 16.0)).color(c.muted_foreground).single_line();
+    let face = |side: f32| super::member_view::avatar(s, m, side, ui::crew_face::Motion::Still);
+    let out = row().w_full().gap(10.0).items_center().radius(8.0);
+    if phone {
+        let words = col().grow(1.0).min_w(0.0).child(name(15.0)).child(who.truncate_fade_width(FADE).min_w(0.0));
+        return out.min_h(56.0).py(6.0).child(face(24.0)).child(words);
+    }
+    let words = row().grow(1.0).min_w(0.0).gap(8.0).items_baseline().child(name(14.0)).child(who.shrink_by(0.0));
+    out.min_h(36.0).child(time(t, at, false).w(60.0).min_w(60.0)).child(face(20.0)).child(words)
 }
 
 /// Which days, for a row with no slot of its own.
@@ -361,17 +552,14 @@ fn brief(routine: &CrewRoutine) -> String {
 fn proposal_row(s: &State, t: &'static Tokens, routine: &CrewRoutine, phone: bool) -> Option<El> {
     let m = s.crew.members.iter().find(|m| m.id == routine.member_id)?;
     let (open, look) = (routine.id.clone(), routine.id.clone());
-    let out = line(s, t, m, &routine.name, brief(routine), false, phone)
+    let out = line(s, t, m, &routine.name, brief(routine), who(m, routine, false, phone), false, phone)
         .key(format!("crew-schedule-proposal-{}", routine.id))
-        .label(format!("Check {} · {}", m.name, routine.name));
+        .label(format!("Check {}, {}", routine.name, m.name));
     Some(
         pressable(out, t).on_press(move |s: &mut State| s.open_routine(&open)).child(
-            Button::new("Look")
-                .variant(ButtonVariant::Secondary)
-                .size(ButtonSize::Xs)
-                .build(t)
+            small(t, "Look", ButtonVariant::Secondary, phone)
+                .label(format!("Look: {}", routine.name))
                 .key(format!("crew-schedule-look-{}", routine.id))
-                .min_h(if phone { 44.0 } else { 28.0 })
                 .on_press(move |s: &mut State| s.open_routine(&look)),
         ),
     )
@@ -390,9 +578,9 @@ fn paused_row(s: &State, t: &'static Tokens, routine: &CrewRoutine, phone: bool)
         .build(t)
         .key(format!("crew-schedule-switch-{id}"));
     let toggle = if locked { toggle } else { toggle.on_press(move |s: &mut State| s.set_routine_enabled(&id, !on)) };
-    let out = line(s, t, m, &routine.name, brief(routine), true, phone)
+    let out = line(s, t, m, &routine.name, brief(routine), who(m, routine, false, phone), true, phone)
         .key(format!("crew-schedule-paused-{}", routine.id))
-        .label(format!("Open {} · {}", m.name, routine.name));
+        .label(format!("Open {}, {}", routine.name, m.name));
     Some(pressable(out, t).on_press(move |s: &mut State| s.open_routine(&open)).child(toggle))
 }
 

@@ -196,12 +196,12 @@ impl CrewGroupView {
         lead.into_iter().chain(self.members.iter().map(String::as_str).filter(move |id| Some(*id) != lead))
     }
 
-    /// "4 members · Nina leads".
+    /// "4 teammates · Nina leads".
     #[must_use]
     pub fn summary(&self, members: &[CrewMemberView]) -> String {
         let count = match self.members.len() {
-            1 => "1 member".to_owned(),
-            n => format!("{n} members"),
+            1 => "1 teammate".to_owned(),
+            n => format!("{n} teammates"),
         };
         match self.lead_name(members) {
             Some(lead) => format!("{count} · {lead} leads"),
@@ -244,13 +244,6 @@ pub fn group_id(name: &str, groups: &[CrewGroupView]) -> String {
         })
         .find(|id| !taken(id))
         .expect("a free number")
-}
-
-/// Whether the member's agent never asks, whatever Troupe is set to. False when the crew does
-/// not say so.
-#[must_use]
-pub fn never_asks(member: &CrewMemberView) -> bool {
-    crate::crew_asks::member_asks(member) == crate::crew_asks::Asks::Never
 }
 
 /// What letting a member go does to each group they are in.

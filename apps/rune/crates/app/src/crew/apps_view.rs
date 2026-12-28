@@ -1,20 +1,22 @@
-//! Crew Settings → Apps (mockup 44): a search, Installed or All, and one card per app; and the
-//! side sheet of an installed app. The row pieces are shared with About's Abilities tab and with
-//! the install dialog's last step.
+//! Crew Settings → Apps (mockup 44): a search, Installed or All, the shelf, and one card per app.
+//! The row pieces are shared with the app sheet, with About's Abilities tab and with the install
+//! dialog's last step.
 
 use model::crew::CrewMemberView;
+use model::crew_apps::{self, ShelfApp, hidden_line, plain_name};
 use model::settings::mcp::{self as servers, Object, Tone};
 use model::settings::mcp_catalog::{self as catalog, Block, More, Row, Search};
 use rune::{El, TextEdit, col, el, icon, row, text, text_input};
-use serde_json::Value;
 use theme::Tokens;
 use ui::ThinBar as _;
-use ui::overlay::{FieldMenu as _, Sheet};
-use ui::settings::{StatusTone, card, empty_state, letter_tile, status_word};
+use ui::overlay::FieldMenu as _;
+use ui::settings::{StatusTone, card, empty_state, status_word};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Spinner, Switch, SwitchSize};
 
+use super::app_shelf::listing_of;
 use super::apps::{AppState, Tab};
+use super::form_rows::pressed;
 use super::page::Page;
 use crate::State;
 use crate::mcp_catalog::CatalogStatus;
@@ -22,7 +24,8 @@ use crate::settings_mcp::id_of;
 
 const GAP: f32 = 8.0;
 const COLUMN: f32 = 960.0;
-const SHEET: f32 = 420.0;
+const CARD_PAD: f32 = 12.0;
+const NOBODY_HERE: &str = "Nobody works here yet. Hire someone, then come back to this app.";
 
 /// 12 px words on a wide window, 15 px on a phone.
 pub(super) fn words(phone: bool, weight: f32) -> rune::TextStyle {
@@ -38,25 +41,42 @@ pub(super) fn tone_of(tone: Tone) -> StatusTone {
     }
 }
 
-/// An app's logo, the icon its server gives, or its letter.
+/// An app's logo, the icon its server gives, or its letter in the app's colour. `id` is the
+/// server's, or the listing's name for an app that is not in yet.
 pub(super) fn tile(s: &State, t: &Tokens, name: &str, id: Option<&str>, side: f32) -> El {
     let image = id.and_then(|id| s.mcp_icon_image(id));
-    ui::composer::connectors::server_logo(t, name, image.as_ref(), side).unwrap_or_else(|| letter_tile(t, name, side))
+    ui::composer::connectors::server_logo(t, name, image.as_ref(), side).unwrap_or_else(|| {
+        let tint = crew_apps::tint(name);
+        let fill = ui::shell::project_avatar_fill(t, tint);
+        let ink = if fill.is_some() { t.colors.project_avatar_foreground } else { t.colors.primary_foreground };
+        let letter = name.trim().chars().next().map_or_else(|| "?".to_owned(), |ch| ch.to_uppercase().collect());
+        row()
+            .key("tile")
+            .size(side, side)
+            .center()
+            .radius(6.0)
+            .fill(fill.unwrap_or(t.colors.primary_fill))
+            .shrink_by(0.0)
+            .a11y_hidden()
+            .child(text(letter).font(sans(if side >= 32.0 { 14.0 } else { 12.0 }, 600.0, 20.0)).color(ink))
+    })
 }
 
-fn quiet(t: &Tokens, phone: bool, line: impl Into<String>) -> El {
+pub(super) fn quiet(t: &Tokens, phone: bool, line: impl Into<String>) -> El {
     let line: String = line.into();
     text(line).font(words(phone, 400.0)).color(t.colors.muted_foreground)
 }
 
-fn button(t: &Tokens, key: &str, label: &str, variant: ButtonVariant, disabled: bool, phone: bool) -> El {
-    Button::new(label)
+/// 28 px on a wide window. On a phone it is a finger tall, and never narrower than a word needs.
+pub(super) fn button(t: &Tokens, key: &str, label: &str, variant: ButtonVariant, disabled: bool, phone: bool) -> El {
+    let out = Button::new(label)
         .variant(variant)
-        .size(ButtonSize::Xs)
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
         .disabled(disabled)
         .build(t)
         .key(key.to_owned())
-        .min_h(if phone { 44.0 } else { 28.0 })
+        .shrink_by(0.0);
+    if phone { out.min_w(72.0) } else { out }
 }
 
 /// "Finish in your browser", while the sign-in page is open there.
@@ -85,10 +105,10 @@ pub(super) fn cancel_sign_in(t: &Tokens, id: &str, phone: bool) -> El {
         .on_press(move |s: &mut State| s.acp_step(model::acp::Event::CancelMcpOAuth(target.clone())))
 }
 
-/// Why the last sign-in failed.
+/// That the last sign-in failed. The app's sheet says more, and has the server's own words.
 pub(super) fn sign_in_error(s: &State, t: &Tokens, id: &str, phone: bool) -> Option<El> {
-    let reason = s.mcp_ui.sign_in_errors.get(id)?;
-    Some(text(reason.clone()).key("sign-in-error").role("alert").font(words(phone, 400.0)).color(t.colors.destructive).wrap())
+    s.mcp_ui.sign_in_errors.get(id)?;
+    Some(text("Sign-in didn't finish.").key("sign-in-error").role("alert").font(words(phone, 400.0)).color(t.colors.destructive).wrap())
 }
 
 /// A switch per member that edits their `mcpServers`.
@@ -96,9 +116,18 @@ pub(super) fn who_can_use(s: &State, t: &'static Tokens, app: &str, app_name: &s
     let locked = s.crew_apps_locked();
     let still = locked.is_some() || s.crew_ui.mutation_pending;
     let using: Vec<&str> = s.app_users(app).iter().map(|m| m.id.as_str()).collect();
-    let mut rows: Vec<El> = s.crew.members.iter().map(|m| member_row(s, t, m, (app, app_name), using.contains(&m.id.as_str()), still, phone)).collect();
+    let rows = s.crew.members.iter().map(|m| {
+        let on = using.contains(&m.id.as_str());
+        let (member, target) = (m.id.clone(), app.to_owned());
+        member_row(s, t, m, app_name, (on, still), phone, move |s| s.toggle_member_list(&member, "mcpServers", &target, !on))
+    });
+    member_card(t, rows.collect(), locked, phone)
+}
+
+/// The rows of [`who_can_use`] in their card, or why there are none.
+pub(super) fn member_card(t: &'static Tokens, mut rows: Vec<El>, locked: Option<String>, phone: bool) -> El {
     if rows.is_empty() && locked.is_none() {
-        rows.push(row().key("crew-app-no-members").px(14.0).py(12.0).child(quiet(t, phone, "Nobody works here yet. Hire someone, then give them this app.").wrap().grow(1.0).min_w(0.0)));
+        rows.push(row().key("crew-app-no-members").w_full().px(14.0).py(12.0).child(quiet(t, phone, NOBODY_HERE).wrap().grow(1.0).min_w(0.0)));
     }
     let mut out = col().key("crew-app-members").w_full().gap(8.0);
     if !rows.is_empty() {
@@ -107,8 +136,16 @@ pub(super) fn who_can_use(s: &State, t: &'static Tokens, app: &str, app_name: &s
     out.children(locked.map(|reason| quiet(t, phone, reason).wrap().key("crew-app-members-locked")))
 }
 
-fn member_row(s: &State, t: &'static Tokens, m: &CrewMemberView, (app, app_name): (&str, &str), on: bool, still: bool, phone: bool) -> El {
-    let (member, target) = (m.id.clone(), app.to_owned());
+/// A teammate with a switch, `on` or off, that `still` holds.
+pub(super) fn member_row(
+    s: &State,
+    t: &'static Tokens,
+    m: &CrewMemberView,
+    app_name: &str,
+    (on, still): (bool, bool),
+    phone: bool,
+    press: impl Fn(&mut State) + 'static,
+) -> El {
     row()
         .key(format!("crew-app-member-{}", m.id))
         .w_full()
@@ -133,15 +170,18 @@ fn member_row(s: &State, t: &'static Tokens, m: &CrewMemberView, (app, app_name)
                 .disabled(still)
                 .build(t)
                 .key(format!("crew-app-member-{}-switch", m.id))
-                .on_press(move |s: &mut State| s.toggle_member_list(&member, "mcpServers", &target, !on)),
+                .on_press(move |s: &mut State| press(s)),
         )
 }
 
-/// The one line under an installed app's name: the catalog's, else where it runs.
-fn line_of(s: &State, server: &Object) -> String {
-    let listing = server.get("catalog").and_then(|c| c.get("name")).and_then(Value::as_str);
-    let from_catalog = listing.and_then(|name| s.mcp_ui.catalog.listed.get(name)).map(|r| r.description.clone()).filter(|d| !d.is_empty());
-    from_catalog.unwrap_or_else(|| if servers::is_remote(server) { format!("Connects to {}", host_of(servers::target(server))) } else { "Runs on this computer".into() })
+/// The one line under an installed app's name: the shelf's, the catalog's, else where it runs.
+pub(super) fn line_of(s: &State, server: &Object) -> String {
+    let listing = listing_of(server);
+    if let Some(app) = crew_apps::on_shelf(listing) {
+        return app.line.to_owned();
+    }
+    let from_catalog = s.mcp_ui.catalog.listed.get(listing).map(|r| r.description.clone()).filter(|d| !d.is_empty());
+    from_catalog.unwrap_or_else(|| if servers::is_remote(server) { format!("Connects to {}", host_of(servers::target(server))) } else { "Runs on your computer".into() })
 }
 
 /// The host of a server URL, without the scheme, a login or the path.
@@ -156,15 +196,33 @@ fn state_word(state: AppState) -> (StatusTone, &'static str) {
         AppState::On => (StatusTone::Success, "On"),
         AppState::Off => (StatusTone::Muted, "Off"),
         AppState::Checking => (StatusTone::Muted, "Checking…"),
-        AppState::Unreachable => (StatusTone::Danger, "Unreachable"),
+        AppState::Unreachable => (StatusTone::Danger, "Not answering"),
         AppState::SignIn => (StatusTone::Warning, "Needs sign-in"),
         AppState::Waiting => (StatusTone::Muted, "Finish in your browser"),
     }
 }
 
-fn state_mark(t: &Tokens, state: AppState) -> El {
+pub(super) fn state_mark(t: &Tokens, state: AppState, phone: bool) -> El {
+    let c = &t.colors;
     let (tone, word) = state_word(state);
-    status_word(t, "state", tone, word, state == AppState::Checking)
+    if !phone {
+        return status_word(t, "state", tone, word, state == AppState::Checking);
+    }
+    let (dot, ink) = match tone {
+        StatusTone::Success => (c.success, c.muted_foreground),
+        StatusTone::Warning => (c.warning, c.warning),
+        StatusTone::Danger => (c.destructive, c.destructive),
+        StatusTone::Muted => (c.muted_foreground.alpha(0.6), c.muted_foreground),
+    };
+    row()
+        .key("state")
+        .role("status")
+        .label(word)
+        .gap(6.0)
+        .items_center()
+        .shrink_by(0.0)
+        .child(el().size(6.0, 6.0).radius(3.0).fill(dot).a11y_hidden())
+        .child(text(word).font(words(true, 400.0)).color(ink).single_line())
 }
 
 /// The card both lists draw: a tile, the words, and the state or its button at the right.
@@ -175,7 +233,7 @@ fn app_card(t: &Tokens, key: String, label: String, tile: El, lines: Vec<El>, ri
         .role("group")
         .label(label)
         .min_h(80.0)
-        .padding(12.0)
+        .padding(CARD_PAD)
         .gap(12.0)
         .items_start()
         .radius(12.0)
@@ -190,7 +248,7 @@ fn app_card(t: &Tokens, key: String, label: String, tile: El, lines: Vec<El>, ri
 fn installed_card(s: &State, t: &'static Tokens, server: &Object, line: String, phone: bool) -> El {
     let c = &t.colors;
     let id = id_of(server).to_owned();
-    let name = s.app_name(server).to_owned();
+    let name = s.app_title(server);
     let state = s.app_state(server);
     let users: Vec<&str> = s.app_users(&id).iter().map(|m| m.name.as_str()).collect();
     let users = if users.is_empty() { "Nobody uses it yet".to_owned() } else { users.join(", ") };
@@ -215,7 +273,7 @@ fn installed_card(s: &State, t: &'static Tokens, server: &Object, line: String, 
     let right = match state {
         AppState::SignIn => Some(sign_in(s, t, &id, phone)),
         AppState::Waiting => None,
-        state => Some(state_mark(t, state)),
+        state => Some(state_mark(t, state, phone)),
     };
     let label = format!("{name}, {}, {users}", state_word(state).1);
     app_card(t, format!("crew-app-{id}"), label, tile(s, t, &name, Some(&id), 28.0), lines, right)
@@ -223,23 +281,50 @@ fn installed_card(s: &State, t: &'static Tokens, server: &Object, line: String, 
         .on_press(move |s: &mut State| s.crew_apps.sheet = Some(open.clone()))
 }
 
-/// An app of the catalog that is not in yet.
-fn catalog_card(s: &State, t: &'static Tokens, r: &Row, blocked: bool, phone: bool) -> El {
-    let name = r.display_name().to_owned();
-    let reason = r.reason.as_ref().map(catalog::reason_text).filter(|w| !w.is_empty());
-    let line = reason.unwrap_or_else(|| r.description.clone());
+/// An app that is not in yet: its name, what it does, and Add.
+fn offer(s: &State, t: &'static Tokens, listing: &str, name: &str, line: String, blocked: bool, phone: bool) -> El {
     let lines = vec![
-        text(name.clone()).key("name").font(words(phone, 500.0)).color(t.colors.foreground).single_line().truncate(),
+        text(name.to_owned()).key("name").font(words(phone, 500.0)).color(t.colors.foreground).single_line().truncate(),
         quiet(t, phone, line).wrap().max_lines(2),
     ];
-    let listed = r.name.clone();
-    let add = button(t, &format!("crew-app-add-{}", r.name), "Add", ButtonVariant::Secondary, blocked || r.state != "installable", phone)
-        .label(format!("Add {name}"))
-        .on_press(move |s: &mut State| {
-            let who = s.crew_apps_for();
-            s.install_start_for(&listed, who);
-        });
-    app_card(t, format!("crew-app-catalog-{}", r.name), name.clone(), tile(s, t, &name, None, 28.0), lines, Some(add))
+    let listed = listing.to_owned();
+    let add = button(t, &format!("crew-app-add-{listing}"), "Add", ButtonVariant::Secondary, blocked, phone).label(format!("Add {name}"));
+    let add = pressed(add, blocked, move |s| {
+        let who = s.crew_apps_for();
+        s.install_start_for(&listed, who);
+    });
+    app_card(t, format!("crew-app-catalog-{listing}"), name.to_owned(), tile(s, t, name, Some(listing), 28.0), lines, Some(add))
+}
+
+fn catalog_card(s: &State, t: &'static Tokens, r: &Row, blocked: bool, phone: bool) -> El {
+    offer(s, t, &r.name, &plain_name(r.title.as_deref(), &r.name), r.description.clone(), blocked, phone)
+}
+
+fn shelf_card(s: &State, t: &'static Tokens, app: &ShelfApp, blocked: bool, phone: bool) -> El {
+    offer(s, t, app.listing, app.title, app.line.to_owned(), blocked, phone)
+}
+
+fn part_title(t: &Tokens, words_: &str, phone: bool) -> El {
+    let font = if phone { sans(16.0, 500.0, 24.0) } else { sans(14.0, 500.0, 20.0) };
+    text(words_.to_owned()).font(font).color(t.colors.foreground).role("heading")
+}
+
+/// "Works well with your crew", or the name of the teammate the page is for.
+fn shelf(s: &State, t: &'static Tokens, apps: &[(&'static ShelfApp, &Row)], per_row: usize, phone: bool) -> Option<El> {
+    if apps.is_empty() {
+        return None;
+    }
+    let whom = page_member(s).map_or("your crew", |m| m.name.as_str());
+    let blocked = s.catalog_block().is_some();
+    let cards = apps.iter().map(|(app, _)| shelf_card(s, t, app, blocked, phone)).collect();
+    Some(
+        col()
+            .key("crew-apps-shelf")
+            .w_full()
+            .gap(10.0)
+            .child(part_title(t, &format!("Works well with {whom}"), phone))
+            .child(grid("crew-apps-shelf-grid", cards, per_row)),
+    )
 }
 
 fn grid(key: &str, cards: Vec<El>, per_row: usize) -> El {
@@ -248,7 +333,9 @@ fn grid(key: &str, cards: Vec<El>, per_row: usize) -> El {
     let mut line = 0;
     while cards.peek().is_some() {
         let mut cells: Vec<El> = cards.by_ref().take(per_row).collect();
-        cells.resize_with(per_row, el);
+        // An empty cell takes the space a card does around its words, or the last line's cards
+        // would be wider than the ones above.
+        cells.resize_with(per_row, || el().padding(CARD_PAD));
         out = out.child(
             row()
                 .key(format!("line-{line}"))
@@ -264,11 +351,12 @@ fn grid(key: &str, cards: Vec<El>, per_row: usize) -> El {
 
 /// A box with one line and maybe a button, where the cards would be.
 fn note(t: &Tokens, key: &str, line: String, spinner: bool, action: Option<El>, phone: bool) -> El {
-    let mut out = row().key(key.to_owned()).role("status").w_full().px(16.0).py(12.0).gap(12.0).items_center().radius(12.0).fill(t.colors.card).border(1.0, t.colors.border);
+    let mut out = row().key(key.to_owned()).role("status").w_full().px(16.0).py(12.0).gap(12.0).items_center().flex_wrap().radius(12.0).fill(t.colors.card).border(1.0, t.colors.border);
     if spinner {
         out = out.child(Spinner::new().size(13.0).decorative().build(t.colors.muted_foreground, false));
     }
-    out.child(quiet(t, phone, line).wrap().grow(1.0).min_w(0.0)).children(action)
+    // On a phone the button goes under the words when both do not fit.
+    out.child(quiet(t, phone, line).wrap().flex_basis(if phone { 180.0 } else { 0.0 }).grow(1.0).min_w(0.0)).children(action)
 }
 
 fn clear_query(s: &mut State) {
@@ -286,14 +374,15 @@ fn installed_list(s: &State, t: &'static Tokens, per_row: usize, phone: bool) ->
     }
     let all = |label: &str| button(t, "crew-apps-browse", label, ButtonVariant::Secondary, false, phone).on_press(|s: &mut State| s.crew_apps.tab = Tab::All);
     if acp.mcp_servers.is_empty() {
-        return empty_state(t, "crew-apps-empty", "Plug", "No apps yet", "Add one from the catalog, then choose who can use it.", Some(all("Browse all apps")));
+        let empty = empty_state(t, "crew-apps-empty", "Plug", "No apps yet", "Add one, then choose who can use it.", Some(all("See all apps")));
+        return col().w_full().gap(24.0).child(empty).children(shelf(s, t, &s.crew_shelf(""), per_row, phone));
     }
     let query = s.mcp_ui.catalog.query.text.trim().to_lowercase();
     let cards: Vec<El> = acp
         .mcp_servers
         .iter()
         .map(|server| (server, line_of(s, server)))
-        .filter(|(server, line)| s.app_name(server).to_lowercase().contains(&query) || line.to_lowercase().contains(&query))
+        .filter(|(server, line)| s.app_title(server).to_lowercase().contains(&query) || line.to_lowercase().contains(&query))
         .map(|(server, line)| installed_card(s, t, server, line, phone))
         .collect();
     if cards.is_empty() {
@@ -307,44 +396,64 @@ fn all_list(s: &State, t: &'static Tokens, per_row: usize, phone: bool) -> Vec<E
     let results = match (search, search.shown()) {
         (Search::Failed, _) => {
             let again = button(t, "crew-apps-catalog-retry", "Try again", ButtonVariant::Secondary, false, phone).on_press(|s: &mut State| s.catalog_search());
-            return vec![note(t, "crew-apps-catalog-failed", "Could not load the app catalog.".into(), false, Some(again), phone)];
+            return vec![note(t, "crew-apps-catalog-failed", "Could not load the list of apps.".into(), false, Some(again), phone)];
         }
         (Search::TooManyTerms, _) => {
             return vec![note(t, "crew-apps-too-many", format!("Search with {} words or fewer.", catalog::MAX_QUERY_TERMS), false, None, phone)];
         }
-        (_, None) => return vec![note(t, "crew-apps-catalog-loading", "Loading the app catalog…".into(), true, None, phone)],
+        (_, None) => return vec![note(t, "crew-apps-catalog-loading", "Loading the apps…".into(), true, None, phone)],
         (_, Some(results)) => results,
     };
     if results.updated_at.is_none() {
-        return vec![note(t, "crew-apps-no-catalog", "The app catalog is not on this computer yet.".into(), false, Some(catalog_settings(t, phone)), phone)];
-    }
-    if results.rows.is_empty() {
-        let clear = button(t, "crew-apps-clear", "Clear search", ButtonVariant::Secondary, false, phone).on_press(|s: &mut State| clear_query(s));
-        return vec![note(t, "crew-apps-nothing", format!("No apps match \"{}\".", results.query), false, Some(clear), phone)];
+        return vec![note(t, "crew-apps-no-catalog", "The list of apps is not on your computer yet.".into(), false, full_list(s, t, phone), phone)];
     }
     let mut out = Vec::new();
     let block = s.catalog_block();
     // A device that can only watch is told above the list, for every control on the page.
-    if let Some(block) = block.filter(|b| *b != Block::ViewOnly) {
-        let reason = if block == Block::Loading { "You can add apps once yours have loaded." } else { block.text() };
-        out.push(quiet(t, phone, reason).wrap().key("crew-apps-block"));
+    if block == Some(Block::Loading) {
+        out.push(quiet(t, phone, "You can add apps once yours have loaded.").wrap().key("crew-apps-block"));
     }
-    let cards = results
-        .rows
-        .iter()
-        .map(|r| {
-            let is_this = |server: &&Object| server.get("catalog").and_then(|c| c.get("name")).and_then(Value::as_str) == Some(r.name.as_str());
-            match s.mcp_servers().iter().find(is_this) {
-                Some(server) => installed_card(s, t, server, line_of(s, server), phone),
-                None => catalog_card(s, t, r, block.is_some(), phone),
-            }
-        })
-        .collect();
+    let query = results.query.as_str();
+    let on_shelf = s.crew_shelf(query);
+    let server_of = |r: &Row| s.mcp_servers().iter().find(|server| listing_of(server) == r.name);
+    // What can't be installed here is one line at the end, not a card with a dead button.
+    let fits_here: Vec<&Row> = results.rows.iter().filter(|r| r.state == "installable" || server_of(r).is_some()).collect();
+    let hidden_here = results.rows.len() - fits_here.len();
+    let more_pages = search.more_cursor().is_some();
+    // Without a search the catalog has what can be installed first, so the rest is all hidden.
+    let end_of_list = query.is_empty() && hidden_here > 0;
+    let hidden = if end_of_list { results.total.saturating_sub(fits_here.len() as u64) } else { hidden_here as u64 };
+
+    let rows = fits_here.into_iter().filter(|r| !on_shelf.iter().any(|(app, _)| app.listing == r.name));
+    let rows = rows.map(|r| match server_of(r) {
+        Some(server) => installed_card(s, t, server, line_of(s, server), phone),
+        None => catalog_card(s, t, r, block.is_some(), phone),
+    });
+    let mut cards: Vec<El> = Vec::new();
+    if query.is_empty() {
+        out.extend(shelf(s, t, &on_shelf, per_row, phone));
+        if !on_shelf.is_empty() {
+            out.push(part_title(t, "All apps", phone).mt(8.0));
+        }
+    } else {
+        // The shelf's words find what an app reaches: "gmail" finds the app that reads Gmail.
+        cards.extend(on_shelf.iter().map(|(app, _)| shelf_card(s, t, app, block.is_some(), phone)));
+    }
+    cards.extend(rows);
     // The key names the search it answers, so the live drive can tell new results from old ones.
-    out.push(grid(&format!("crew-apps-results-{}", results.query), cards, per_row));
-    if let Search::Ready { more, .. } = search
-        && search.more_cursor().is_some()
-    {
+    let key = format!("crew-apps-results-{query}");
+    let nothing = cards.is_empty();
+    if nothing && query.is_empty() {
+        out.push(note(t, &key, "No app here runs on your computer yet.".into(), false, None, phone));
+    } else if nothing && !more_pages {
+        let off = link_off(s);
+        let link = button(t, "crew-apps-nothing-link", "Add by link", ButtonVariant::Secondary, off, phone);
+        let link = pressed(link, off, |s| s.open_mcp_add_for(s.crew_apps_for()));
+        out.push(note(t, "crew-apps-nothing", format!("Nothing called \"{query}\" yet."), false, Some(link), phone));
+    } else {
+        out.push(grid(&key, cards, per_row));
+    }
+    if more_pages && !end_of_list && let Search::Ready { more, .. } = search {
         out.push(match more {
             More::Loading => note(t, "crew-apps-more-loading", "Loading more…".into(), true, None, phone),
             _ => button(t, "crew-apps-more", if *more == More::Failed { "Could not load more. Try again" } else { "Show more" }, ButtonVariant::Ghost, false, phone)
@@ -352,21 +461,34 @@ fn all_list(s: &State, t: &'static Tokens, per_row: usize, phone: bool) -> Vec<E
                 .on_press(|s: &mut State| s.catalog_more()),
         });
     }
+    if hidden > 0 {
+        out.push(quiet(t, phone, hidden_line(hidden, more_pages && !end_of_list)).wrap().key("crew-apps-hidden"));
+    }
     out.extend(sync_line(s, t, phone));
     out
 }
 
-/// The host still downloads the catalog, or shows only the sample it came with.
+/// The list is still on its way, or only the sample that comes with Troupe is here.
 fn sync_line(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     let CatalogStatus::Ready { catalog: status, .. } = &s.mcp_ui.catalog.status else { return None };
-    let syncing = catalog::sync_state(status) == "syncing";
-    let line = if syncing { catalog::sync_text(status, "") } else { catalog::sample_text(status) }?;
-    Some(note(t, "crew-apps-sync", line, syncing, Some(catalog_settings(t, phone)), phone))
+    if catalog::sync_state(status) == "syncing" {
+        return Some(note(t, "crew-apps-sync", "Getting more apps…".into(), true, None, phone));
+    }
+    catalog::sample_text(status)?;
+    let get = full_list(s, t, phone);
+    let line = if get.is_some() { "These are only a few apps." } else { "These are only a few apps. The full list is on its way." };
+    Some(note(t, "crew-apps-sync", line.into(), false, get, phone))
 }
 
-fn catalog_settings(t: &Tokens, phone: bool) -> El {
-    button(t, "crew-apps-settings", "Catalog settings", ButtonVariant::Ghost, false, phone)
-        .on_press(|s: &mut State| s.open_settings(Some(crate::settings_mcp::PAGE)))
+/// Turns the download of the whole list on, where someone turned it off.
+fn full_list(s: &State, t: &Tokens, phone: bool) -> Option<El> {
+    let CatalogStatus::Ready { catalog: status, requested } = &s.mcp_ui.catalog.status else { return None };
+    let off = catalog::sync_state(status) == "disabled" && *requested != Some(true);
+    off.then(|| {
+        let watches = s.crew_apps_view_only().is_some();
+        let get = button(t, "crew-apps-full-list", "Get the full list", ButtonVariant::Secondary, watches, phone);
+        pressed(get, watches, |s| s.catalog_set_sync(true))
+    })
 }
 
 /// The design's search: 36 px, no border, the glyph a spinner while the catalog searches.
@@ -433,6 +555,12 @@ fn back_link(t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
         .on_press(|s: &mut State| s.crew_apps_back())
 }
 
+/// The teammate whose Abilities opened the page.
+fn page_member(s: &State) -> Option<&CrewMemberView> {
+    let id = s.crew_apps.member.as_ref()?;
+    s.crew.members.iter().find(|m| &m.id == id)
+}
+
 pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
     let c = &t.colors;
     let pad = if phone { 16.0 } else { 56.0 };
@@ -444,7 +572,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
     } else {
         1
     };
-    let member = s.crew_apps.member.as_ref().and_then(|id| s.crew.members.iter().find(|m| &m.id == id));
+    let member = page_member(s);
     let mut page = col().w_full().max_w(COLUMN).gap(16.0);
     if !phone {
         let mut head = col().gap(4.0).child(text("Apps").font(sans(22.0, 500.0, 28.0).tracking(-0.2)).color(c.foreground).role("heading"));
@@ -455,7 +583,9 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
     }
     let loaded = s.session.chat.acp.mcp_servers_loaded;
     let counts = [loaded.then(|| s.mcp_servers().len().to_string()), None];
-    let tabs = ui::Segmented::new("Show", &["Installed", "All"], usize::from(s.crew_apps.tab == Tab::All)).page(&counts).build(
+    let tabs = ui::Segmented::new("Show", &["Installed", "All"], usize::from(s.crew_apps.tab == Tab::All)).page(&counts);
+    let tabs = if phone { tabs.touch(sans(15.0, 500.0, 20.0)) } else { tabs };
+    let tabs = tabs.build(
         t,
         "crew-apps-tab",
         false,
@@ -481,7 +611,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
         .w_full()
         .min_h(0.0)
         .px(pad)
-        .pt(if phone { 12.0 } else { 0.0 })
+        .pt(if phone { 12.0 } else { 24.0 })
         .pb(40.0)
         .child(page)
         .scroll(rune::ScrollSpec { stick_bottom: false })
@@ -490,24 +620,33 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
     if phone {
         return page;
     }
-    let bar = row().w_full().h(ui::shell::TOP_ROW).px(pad).items_center().children(member.map(|m| back_link(t, m, phone)));
-    page.bar(bar.child(el().grow(1.0).h_full().window_drag()))
+    page.bar(match member {
+        Some(m) => {
+            let bar = row().key("crew-top").w_full().h(ui::shell::TOP_ROW).px(16.0).items_center().border_sides([0.0, 0.0, 1.0, 0.0], c.border);
+            bar.child(back_link(t, m, phone)).child(el().grow(1.0).h_full().window_drag())
+        }
+        None => super::settings_rail::top_bar(t),
+    })
 }
 
 fn for_member(t: &Tokens, m: &CrewMemberView, phone: bool) -> El {
     quiet(t, phone, format!("Apps you add from here are switched on for {}.", m.name)).wrap()
 }
 
-/// "Add one by link or JSON": the add form of Settings.
+fn link_off(s: &State) -> bool {
+    s.crew_apps_view_only().is_some() || !s.session.chat.acp.mcp_servers_loaded
+}
+
+/// "Add one by link": the add form of Settings, which takes JSON too and says so.
 fn by_link(s: &State, t: &'static Tokens, phone: bool) -> El {
     let c = &t.colors;
-    let off = s.crew_apps_view_only().is_some() || !s.session.chat.acp.mcp_servers_loaded;
-    let title = text("Add one by link or JSON").font(words(phone, 400.0)).color(c.secondary_foreground);
-    let hint = quiet(t, phone, "For apps not in the catalog");
+    let off = link_off(s);
+    let title = text("Add one by link").font(words(phone, 400.0)).color(c.secondary_foreground);
+    let hint = quiet(t, phone, "For an app that is not in the list");
     let mut out = row()
         .key("crew-apps-by-link")
         .role("button")
-        .label("Add one by link or JSON")
+        .label("Add one by link")
         .focus_ring(2.0, 0.0, c.focus_ring)
         .min_h(if phone { 44.0 } else { 24.0 })
         .gap(4.0)
@@ -522,97 +661,4 @@ fn by_link(s: &State, t: &'static Tokens, phone: bool) -> El {
     };
     out = if off { out.disabled(true).opacity(0.5) } else { out.focusable(true).on_press(|s: &mut State| s.open_mcp_add_for(s.crew_apps_for())) };
     row().w_full().child(out)
-}
-
-/// The app sheet over Crew, and the MCP dialogs wherever Settings is not drawing them: a dialog
-/// opened in Crew stays on screen when a shortcut switches to Code.
-pub(crate) fn layer(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), layer: &mut Vec<El>) {
-    if s.overlays.is_open(crate::settings_view::APP) {
-        return;
-    }
-    if s.crew_apps_open()
-        && let Some(server) = s.crew_apps.sheet.as_deref().and_then(|id| s.mcp_servers().iter().find(|server| id_of(server) == id))
-    {
-        sheet(s, t, server, phone.then_some(window.0), layer);
-    }
-    crate::settings_mcp_dialog::server_dialog(s, t, phone, window.1, layer);
-    crate::settings_mcp_dialog::paste_dialog(s, t, layer);
-    crate::mcp_install_view::install_dialog(s, t, phone, window.1, layer);
-}
-
-fn sheet_section(t: &Tokens, key: &str) -> El {
-    col().key(key.to_owned()).w_full().px(20.0).py(16.0).gap(12.0).border_sides([0.0, 0.0, 0.5, 0.0], t.colors.border)
-}
-
-/// An installed app: its state, its sign-in, and who can use it.
-fn sheet(s: &State, t: &'static Tokens, server: &Object, phone: Option<f32>, layer: &mut Vec<El>) {
-    let c = &t.colors;
-    let touch = phone.is_some();
-    let id = id_of(server);
-    let name = s.app_name(server);
-    let rail = if s.layout.record.rail_expanded { s.layout.record.rail_width as f32 } else { ui::shell::COLLAPSED_RAIL };
-    let head = row().w_full().gap(12.0).items_center().child(tile(s, t, name, Some(id), 32.0)).child(
-        col()
-            .grow(1.0)
-            .min_w(0.0)
-            .child(text(name.to_owned()).font(sans(if touch { 16.0 } else { 14.0 }, 500.0, 20.0)).color(c.foreground).wrap().role("heading"))
-            .child(quiet(t, touch, line_of(s, server)).wrap()),
-    );
-    let who = sheet_section(t, "crew-app-sheet-who")
-        .child(text("Who can use it").font(words(touch, 500.0)).color(c.foreground).role("heading"))
-        .child(who_can_use(s, t, id, name, touch));
-    let more = button(t, "crew-app-sheet-settings", "More in Settings", ButtonVariant::Ghost, false, touch)
-        .on_press(|s: &mut State| s.open_settings(Some(crate::settings_mcp::PAGE)));
-    Sheet::new("crew-app-sheet", "App")
-        .pane(phone.unwrap_or(SHEET))
-        .page(if touch { 0.0 } else { rail }, ui::shell::TOP_ROW)
-        .child(sheet_section(t, "crew-app-sheet-about").child(head).child(status_line(s, t, server, touch)).children(trouble(s, t, server, touch)))
-        .child(who)
-        .footer(more)
-        .open(true)
-        .on_close(|s: &mut State| s.crew_apps.sheet = None)
-        .build(t, layer);
-}
-
-/// The state in words, and the one thing to do about it.
-fn status_line(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> El {
-    let id = id_of(server).to_owned();
-    let acp = &s.session.chat.acp;
-    let state = s.app_state(server);
-    let off = s.crew_apps_view_only().is_some();
-    let mut out = row().key("crew-app-sheet-status").w_full().min_h(28.0).gap(8.0).items_center();
-    if state == AppState::Waiting {
-        return out.child(waiting(t, phone)).child(el().grow(1.0)).child(cancel_sign_in(t, &id, phone));
-    }
-    out = out.child(state_mark(t, state));
-    if state == AppState::On
-        && let Some(tools) = acp.mcp_tools.get(&id).and_then(Value::as_array)
-    {
-        out = out.child(quiet(t, phone, servers::tool_count(tools.len())));
-    }
-    out = out.child(el().grow(1.0));
-    match state {
-        AppState::SignIn => out.child(sign_in(s, t, &id, phone)),
-        AppState::Off => out.child(button(t, "crew-app-turn-on", "Turn on", ButtonVariant::Secondary, off, phone).on_press(move |s: &mut State| s.toggle_mcp_server(&id, true))),
-        AppState::Unreachable => {
-            out.child(button(t, "crew-app-check", "Try again", ButtonVariant::Secondary, off, phone).on_press(move |s: &mut State| s.acp_step(model::acp::Event::ProbeMcpServer(id.clone()))))
-        }
-        _ if s.mcp_flag(&acp.mcp_oauth_connected, &id) => {
-            out.child(button(t, "crew-app-sign-out", "Sign out", ButtonVariant::Secondary, off, phone).on_press(move |s: &mut State| s.disconnect_mcp(&id)))
-        }
-        _ => out,
-    }
-}
-
-/// What the host says is wrong: a failed sign-in, or why the server does not answer.
-fn trouble(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> Option<El> {
-    let id = id_of(server);
-    match s.app_state(server) {
-        AppState::SignIn => sign_in_error(s, t, id, phone),
-        AppState::Unreachable => {
-            let error = s.session.chat.acp.mcp_probe_error.get(id).and_then(Value::as_str).filter(|e| !e.is_empty())?;
-            Some(quiet(t, phone, error).wrap_anywhere().key("crew-app-probe-error"))
-        }
-        _ => None,
-    }
 }

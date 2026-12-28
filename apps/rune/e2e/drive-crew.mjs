@@ -764,14 +764,22 @@ async function run() {
     const today = await snapSettled('today-coming-up')
     // A routine turned off has no slot either, so the week comes before the switch too.
     await clickKey('crew-nav-Schedule')
-    await poll('the routine in the week', { keyPrefix: 'crew-schedule-slot-' }, 15_000)
+    await poll('the routine under Every day', { keyPrefix: 'crew-schedule-daily-' }, 15_000)
     const week = await snapSettled('schedule-week')
     await clickKey('crew-nav-Activity')
     // Schedule shows the same words, so the page has to be there first.
     await poll('the Activity list', { key: 'crew-activity-list' }, 15_000)
-    await poll("the routine's run in Activity", { text: 'Ana · Say good morning' }, 15_000)
+    await poll("the routine's run in Activity", { text: 'Ana finished “Say good morning”' }, 15_000)
     const feed = await snapSettled('activity-feed')
-    await clickKey('crew-member-ana')
+    // The row opens Ana's chat at that run.
+    await clickElement(
+      await poll(
+        'the row of the run',
+        { keyPrefix: 'crew-activity-open-', contains: 'Say good morning' },
+        10_000
+      )
+    )
+    await poll('the run in the chat', { keyPrefix: 'crew-routine-marker-' }, 15_000)
     await waitForComposerReady()
     await clickKey('crew-member-about')
     await clickKey('crew-about-tab-routines')
@@ -808,23 +816,23 @@ async function run() {
     await clickKey('crew-group-create')
     await pollGone('the new group form', { key: 'crew-group-form-dialog' }, 15_000)
     await poll('Shop team in the rail', { key: 'crew-rail-group-shop-team' }, 10_000)
-    await poll("the group's page", { text: '2 members · Ana leads' }, 10_000)
+    await poll("the group's page", { text: '2 teammates · Ana leads' }, 10_000)
     return `${form}, ${await snapSettled('group-page')}`
   })
 
-  await step('set its hand-offs to 1 on About this group', async () => {
+  await step('have it ask after 1 time on About this group', async () => {
+    const once = { key: 'crew-group-hops-pick', contains: '1 time' }
     await clickKey('crew-group-about')
     await poll('About this group', { key: 'crew-group-about-page' }, 10_000)
     const about = await snapSettled('group-about')
-    await clickKey('crew-group-hops-dec')
-    await poll('2 hand-offs', { key: 'crew-group-hops-value', text: '2' }, 10_000)
-    await clickKey('crew-group-hops-dec')
-    await poll('1 hand-off', { key: 'crew-group-hops-value', text: '1' }, 10_000)
+    await openMenu('crew-group-hops-pick', 'crew-group-hops-menu')
+    await clickKey('crew-group-hops-item0')
+    await poll('1 time', once, 10_000)
     // The number outlives the page. It can still be on its way to the host.
     await clickKey('crew-nav-Today')
     await clickKey('crew-rail-group-shop-team')
     await clickKey('crew-group-about')
-    await poll('the same hand-off', { key: 'crew-group-hops-value', text: '1' }, 10_000)
+    await poll('the same number', once, 10_000)
     return about
   })
 
@@ -871,8 +879,8 @@ async function run() {
     await clickKey('crew-rail-group-shop-team')
     await poll('the conversation again', { keyPrefix: 'crew-group-turn-' }, 15_000)
     await clickKey('crew-mode/1')
-    // Detailed takes the whole page: the panel beside the conversation leaves.
-    await pollGone('About this group beside the conversation', { key: 'crew-group-side' }, 10_000)
+    // Reading more takes nothing away: the panel stays beside the conversation.
+    await poll('About this group beside the conversation', { key: 'crew-group-side' }, 10_000)
     // The whole page fades here, and the software renderer needs longer than one settle.
     await sleep(1500)
     const shot = await snapSettled('group-detailed')
@@ -957,7 +965,7 @@ async function run() {
     await clickKey('crew-nav-Activity')
     const row = { keyPrefix: 'crew-activity-open-', contains: 'Ana handed 1 job to Bo' }
     await poll('the hand-off row', row, 20_000)
-    await poll('the limit', { contains: 'stopped a hand-off loop in Shop team' }, 10_000)
+    await poll('the limit', { contains: 'stopped the back and forth in Shop team' }, 10_000)
     const feed = await snapSettled('activity-handoffs')
     await clickKey('crew-nav-Today')
     const done = { keyPrefix: 'crew-today-done-', contains: 'E2E hand-off' }
@@ -1102,7 +1110,6 @@ async function run() {
     await poll('the routine dialog', { key: 'crew-routine-dialog' }, 10_000)
     await sleep(500)
     await typeInto('crew-routine-message', 'Tell me about the new order')
-    await clickKey('crew-routine-when')
     await clickKey('crew-routine-start/1')
     await openMenu('crew-source-app-pick', 'crew-source-app-menu')
     await clickKey('crew-source-app-item0')
@@ -1286,7 +1293,11 @@ async function run() {
     await pollGone('the phone drawer', { key: 'crew-drawer' }, 10_000)
     await poll('the Approvals page', { key: 'crew-approvals-page' }, 10_000)
     await poll('the always-asks list', { key: 'crew-always-payments' }, 15_000)
-    const line = await poll('the empty rules line', { contains: 'it shows up here' }, 10_000)
+    const line = await poll(
+      'the empty rules line',
+      { contains: 'Nobody acts without asking yet' },
+      10_000
+    )
     const card = await poll('the rules card', { key: 'crew-rules-card' }, 10_000)
     const over = line.rect[0] + line.rect[2] - (card.rect[0] + card.rect[2])
     if (over > 0 || line.rect[3] < 40)
@@ -1319,7 +1330,7 @@ async function run() {
       // Both name the search they answer, so the list from before it cannot pass.
       const answers = [
         { key: 'crew-apps-results-notion' },
-        { contains: 'No apps match "notion"' },
+        { contains: 'Nothing called "notion" yet' },
         none
       ]
       await pollAny('the search results', answers, 15_000)

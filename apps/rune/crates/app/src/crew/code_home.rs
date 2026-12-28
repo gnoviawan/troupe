@@ -49,6 +49,27 @@ impl State {
         self.open_code_page(CrewTab::Hire);
     }
 
+    /// The host has the new teammate: open their first chat, which starts with one hello. A user
+    /// who has left Code's form meanwhile stays where they are and is told.
+    pub(super) fn hire_landed(&mut self, id: &str) {
+        let in_code = self.crew.mode == WorkspaceMode::Code;
+        // Crew's own form is not on screen in Code either.
+        let left = in_code && !(self.code_hire_form() && self.code_hire_on());
+        super::editor::close_editor(self);
+        if left {
+            let name = self.crew.members.iter().find(|m| m.id == id).map_or(id, |m| m.name.as_str());
+            let words = format!("{name} joined your crew");
+            self.toasts.push(self.now, ui::overlay::ToastKind::Success, words, None);
+            return;
+        }
+        if in_code {
+            self.show_code_crew_member(id);
+        } else {
+            self.show_crew_member(id);
+        }
+        self.greet_new_hire(id);
+    }
+
     /// The user moved on while Code's hire was on its way, so its form is not on screen.
     pub(super) fn left_code_hire(&self) -> bool {
         self.crew.mode == WorkspaceMode::Code && self.code_hire_form() && !self.code_hire_on()

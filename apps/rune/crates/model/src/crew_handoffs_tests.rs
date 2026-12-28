@@ -49,9 +49,9 @@ fn what_never_went_out_and_what_was_tried_again_are_not_counted() {
     assert_eq!(rows.handed[0].title(), "Nina handed 1 job to Bima");
     assert!(rows.failed.is_empty(), "the newer one speaks for it");
     let alone = HandOffs::of(&turns[1..], shop);
-    assert_eq!(alone.failed.iter().map(|turn| failed_words(turn)).collect::<Vec<_>>(), ["Job a didn't finish"]);
+    assert_eq!(alone.failed.iter().map(|turn| failed_words(turn)).collect::<Vec<_>>(), ["“Job a” didn't finish"]);
     let never = Turn { started_at: None, ..turns[2].clone() };
-    assert_eq!(failed_words(&never), "Job a didn't start");
+    assert_eq!(failed_words(&never), "“Job a” didn't start");
     assert!(HandOffs::of(&turns[1..2], shop).handed.is_empty(), "a hand-off the host turned down is no job");
 }
 
@@ -59,9 +59,9 @@ fn what_never_went_out_and_what_was_tried_again_are_not_counted() {
 fn a_limit_says_after_how_many() {
     let other = Turn { request_id: "r2".into(), ..hand_off("x", "Leo", "t9", 3) };
     let turns = [cap("cap", "r1", 9), other, hand_off("b", "Raka", "a", 2), hand_off("a", "Bima", "t1", 1)];
-    assert_eq!(HandOffs::of(&turns, shop).capped[0].title(), "Nina stopped a hand-off loop in Shop team after 2");
-    assert_eq!(HandOffs::of(&turns, |_| None).capped[0].title(), "Nina stopped a hand-off loop after 2");
-    assert_eq!(HandOffs::of(&turns[..1], shop).capped[0].title(), "Nina stopped a hand-off loop in Shop team");
+    assert_eq!(HandOffs::of(&turns, shop).capped[0].title(), "Nina stopped the back and forth in Shop team after 2 jobs");
+    assert_eq!(HandOffs::of(&turns, |_| None).capped[0].title(), "Nina stopped the back and forth after 2 jobs");
+    assert_eq!(HandOffs::of(&turns[..1], shop).capped[0].title(), "Nina stopped the back and forth in Shop team");
 }
 
 #[test]
@@ -69,9 +69,9 @@ fn a_full_list_does_not_say_a_number_it_cannot_know() {
     let mut turns = vec![cap("cap", "r1", 900)];
     let later = |n: i64| Turn { hop: 2, ..hand_off(&format!("h{n}"), "Raka", "a", 500 - n) };
     turns.extend((0..99).map(later));
-    assert_eq!(HandOffs::of(&turns, shop).capped[0].title(), "Nina stopped a hand-off loop in Shop team", "the first ones may be missing");
+    assert_eq!(HandOffs::of(&turns, shop).capped[0].title(), "Nina stopped the back and forth in Shop team", "the first ones may be missing");
     turns.pop();
-    assert_eq!(HandOffs::of(&turns, shop).capped[0].title(), "Nina stopped a hand-off loop in Shop team after 98");
+    assert_eq!(HandOffs::of(&turns, shop).capped[0].title(), "Nina stopped the back and forth in Shop team after 98 jobs");
 }
 
 #[test]

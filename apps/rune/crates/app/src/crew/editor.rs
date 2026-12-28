@@ -222,7 +222,7 @@ pub(super) fn model_control(s: &State, t: &'static Tokens, phone: bool) -> Optio
 
 /// Preview | Markdown, over [`role_body`].
 pub(super) fn role_switch(s: &State, t: &'static Tokens) -> El {
-    ui::Segmented::new("Role view", &["Preview", "Markdown"], usize::from(!open_editor(s).preview)).build(
+    ui::Segmented::new("Role view", &["Preview", "Markdown"], usize::from(!open_editor(s).preview)).page(&[]).build(
         t,
         "crew-hire-role-view",
         false,

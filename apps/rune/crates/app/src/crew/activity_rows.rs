@@ -1,0 +1,370 @@
+//! The rows of the Activity feed, by day: who it was, what happened, and the way to the place in a
+//! chat or a group that a row is about.
+
+use model::crew::CrewMemberView;
+use model::crew_activity::{self as activity, Line, PAST, Row, What};
+use model::crew_handoffs::placed;
+use model::crew_offers::plain_label;
+use model::crew_requests::ApprovalRequest;
+use model::crew_room_words;
+use model::crew_rooms::Turn;
+use model::crew_routines::RoutineRun;
+use rune::{Color, El, Icon, col, icon, row, text};
+use theme::Tokens;
+use theme::icons as i;
+use ui::ButtonVariant;
+use ui::type_::sans;
+
+use super::local_time;
+use super::routine_app::Fix;
+use super::routine_parts::time;
+use super::schedule::small;
+use crate::State;
+
+const FACE: f32 = 24.0;
+
+/// The feed's rows under "Today", "Yesterday" and "Thu 24 Dec".
+pub(super) fn list(s: &State, t: &'static Tokens, rows: &[Row], phone: bool) -> El {
+    let now = crate::ids::now_ms() as i64;
+    let days = activity::days(rows, |at| crate::ids::day_start(at as f64) as i64);
+    let days = days.iter().map(|day| {
+        let name = match local_time::days_from(day.start, now) {
+            0 => "Today".to_owned(),
+            -1 => "Yesterday".to_owned(),
+            _ => local_time::weekday_date(day.start),
+        };
+        let heading = text(name.clone())
+            .font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0))
+            .color(t.colors.foreground)
+            .role("heading")
+            .pb(4.0);
+        let lines = day.lines.iter().enumerate().map(|(n, line)| self::line(s, t, line, n > 0, phone));
+        col().key(format!("crew-activity-day-{}", day.start)).role("group").label(name).w_full().child(heading).children(lines)
+    });
+    col().key("crew-activity-list").role("list").w_full().gap(20.0).children(days)
+}
+
+/// Whether a search for `query` finds this row: in what it says, or in a job it is about.
+pub(super) fn matches(s: &State, entry: &Row, query: &str) -> bool {
+    let name = name(s, entry);
+    let (title, (detail, _)) = (entry.what.title(&name), detail(s, entry, &name));
+    // One line can stand for several jobs, and it names the first.
+    let jobs: Vec<String> = match entry.what {
+        What::Handed(handed) => handed.turns.iter().map(|turn| crew_room_words::title(turn)).collect(),
+        _ => Vec::new(),
+    };
+    let texts = [name.as_str(), title.as_str(), detail.as_str()].into_iter().chain(jobs.iter().map(String::as_str));
+    activity::matches(query, &texts.collect::<Vec<_>>())
+}
+
+/// Where a row leads.
+enum Go {
+    /// The chat of a teammate, at one of its turns.
+    Member(String, Option<String>),
+    /// A chat with no teammate behind it.
+    Chat(String),
+    Routine(String),
+    /// A group, at one of its turns.
+    Group(String, String),
+}
+
+impl Go {
+    fn of(s: &State, entry: &Row) -> Option<Go> {
+        match entry.what {
+            What::Waiting(r) | What::Auto(r) | What::Answered(r) | What::Expired(r) => match s.crew_approval_member(r) {
+                Some(m) => Some(Go::Member(m.id.clone(), r.turn_id.clone())),
+                None if r.is_pending() && !r.session_id.is_empty() => Some(Go::Chat(r.session_id.clone())),
+                None => None,
+            },
+            What::Failed(run) | What::Done(run) => {
+                let m = member(s, run)?;
+                if run.chat_id.is_some() {
+                    return Some(Go::Member(m.id.clone(), Some(format!("routine-{}", run.run_id))));
+                }
+                // It never reached the chat; its routine says how its other runs went.
+                s.crew_ui.routines.list.get(&run.routine_id).map(|r| Go::Routine(r.id.clone()))
+            }
+            What::Handed(handed) => Go::hand_off(s, handed.first()),
+            What::Capped(capped) => Go::hand_off(s, capped.turn),
+            What::NotDone(turn) => Go::hand_off(s, turn),
+        }
+    }
+
+    /// Where a hand-off was made: its group, or the chat of who asked.
+    fn hand_off(s: &State, turn: &Turn) -> Option<Go> {
+        if let Some(id) = &turn.group_id {
+            return s.group_named(id).map(|group| Go::Group(group.id.clone(), turn.id.clone()));
+        }
+        // A limit was told to the user by the one it names, in a turn of their own.
+        let (asker, at) = match &turn.from_member_id {
+            Some(asker) => (asker, turn.from_chat_turn_id.as_ref()),
+            None => (&turn.member_id, turn.chat_turn_id.as_ref()),
+        };
+        s.crew.members.iter().find(|m| m.id == *asker).map(|m| Go::Member(m.id.clone(), at.cloned()))
+    }
+
+    fn run(&self, s: &mut State) {
+        match self {
+            Go::Member(id, turn) => {
+                s.open_member_here(id);
+                s.jump_to_turn(turn.clone());
+            }
+            Go::Chat(id) => s.open_chat_here(id),
+            Go::Routine(id) => s.open_routine(id),
+            Go::Group(id, turn) => {
+                s.open_group_here(id);
+                s.jump_to_turn(Some(turn.clone()));
+            }
+        }
+    }
+}
+
+/// A row, or equal rows of one hour in one that opens.
+fn line(s: &State, t: &'static Tokens, line: &Line, border: bool, phone: bool) -> El {
+    let sides = [if border { 0.5 } else { 0.0 }, 0.0, 0.0, 0.0];
+    if let [entry] = line.rows() {
+        return single(s, t, entry, phone).border_sides(sides, t.colors.border);
+    }
+    let id = line.id().to_owned();
+    let open = s.crew_ui.feeds.activity.open.contains(&id);
+    let entry = line.newest();
+    let times = format!("{} times", line.rows().len());
+    let title = entry.what.title(&name(s, entry));
+    let chevron = if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT };
+    let count = row()
+        .gap(4.0)
+        .items_center()
+        .child(time(t, times.clone(), phone))
+        .child(icon(chevron, 14.0).color(t.colors.muted_foreground).a11y_hidden());
+    let out = shape(s, t, entry, Some(count), phone)
+        .key(format!("crew-activity-times-{id}"))
+        .label(format!("{title}, {times}"))
+        .expanded(open);
+    let out = pressable(out, t).on_press(move |s: &mut State| {
+        let lines = &mut s.crew_ui.feeds.activity.open;
+        if !lines.remove(&id) {
+            lines.insert(id.clone());
+        }
+    });
+    let each = open.then(|| {
+        col().w_full().pl(FACE + 12.0).pb(6.0).children(line.rows().iter().map(|entry| part(s, t, entry, phone)))
+    });
+    col()
+        .key(format!("crew-activity-line-{}", line.id()))
+        .role("listitem")
+        .w_full()
+        .border_sides(sides, t.colors.border)
+        .child(out)
+        .children(each)
+}
+
+fn single(s: &State, t: &'static Tokens, entry: &Row, phone: bool) -> El {
+    opens(s, t, entry, shape(s, t, entry, None, phone))
+}
+
+/// One of the rows an opened line stands for: they read the same, so it says what each one did.
+fn part(s: &State, t: &'static Tokens, entry: &Row, phone: bool) -> El {
+    let name = name(s, entry);
+    let (detail, bad) = detail(s, entry, &name);
+    let words = if detail.is_empty() { entry.what.title(&name) } else { detail };
+    let c = &t.colors;
+    let line = row()
+        .w_full()
+        .min_h(if phone { 44.0 } else { 28.0 })
+        .py(4.0)
+        .gap(8.0)
+        .items_center()
+        .child(second(words, if bad { c.destructive } else { c.muted_foreground }, phone).grow(1.0).min_w(0.0))
+        .child(clock(t, entry, phone));
+    opens(s, t, entry, line)
+}
+
+/// What the keys of a row end with. A job that failed has a row for that beside the one for being
+/// handed out, and both are about the same turn.
+fn key(entry: &Row) -> String {
+    match entry.what {
+        What::NotDone(turn) => format!("{}-failed", turn.id),
+        _ => entry.id().to_owned(),
+    }
+}
+
+/// `line` as the list item of `entry`. All of it opens the place it is about, if there is one.
+fn opens(s: &State, t: &'static Tokens, entry: &Row, line: El) -> El {
+    let title = entry.what.title(&name(s, entry));
+    let out = col().key(format!("crew-activity-{}", key(entry))).role("listitem").w_full();
+    let Some(go) = Go::of(s, entry) else { return out.label(title).child(line) };
+    let line = line.key(format!("crew-activity-open-{}", key(entry))).label(format!("Open: {title}"));
+    out.child(pressable(line, t).on_press(move |s: &mut State| go.run(s)))
+}
+
+fn pressable(line: El, t: &Tokens) -> El {
+    line.role("button").focusable(true).focus_ring(2.0, -2.0, t.colors.focus_ring).hover(t.colors.row_hover)
+}
+
+/// The face, what happened, and the time at the right with the row's button left of it. A phone
+/// has the button under the time. `count` is how many rows this one stands for.
+fn shape(s: &State, t: &'static Tokens, entry: &Row, count: Option<El>, phone: bool) -> El {
+    let c = &t.colors;
+    let name = name(s, entry);
+    let title = entry.what.title(&name);
+    let (detail, bad) = detail(s, entry, &name);
+    let button = button(s, t, entry, &title, phone);
+    let words = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(2.0)
+        .child(
+            text(title)
+                .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
+                .color(c.foreground)
+                .wrap()
+                .max_lines(2),
+        )
+        .children((!detail.is_empty()).then(|| {
+            let ink = if bad { c.destructive } else { c.muted_foreground };
+            second(detail, ink, phone).key(format!("crew-activity-detail-{}", key(entry)))
+        }));
+    let out = row().w_full().py(10.0).gap(12.0).items_start().child(face(s, t, entry));
+    if phone {
+        let end = col().items_end().gap(4.0).pt(2.0).child(clock(t, entry, true)).children(button);
+        return out.child(words.children(count)).child(end);
+    }
+    let end = row().gap(8.0).items_center().self_center().children(count).children(button).child(clock(t, entry, false));
+    out.child(words).child(end)
+}
+
+fn second(words: String, ink: Color, phone: bool) -> El {
+    let (size, height) = if phone { (15.0, 20.0) } else { (12.0, 16.0) };
+    text(words).font(sans(size, 400.0, height)).color(ink).wrap().max_lines(2)
+}
+
+/// The time of day, in a column of its own at the right edge.
+fn clock(t: &Tokens, entry: &Row, phone: bool) -> El {
+    col().w(48.0).min_w(48.0).items_end().child(time(t, local_time::clock(entry.at), phone))
+}
+
+/// What a row can put right or answer, beside the place it opens.
+fn button(s: &State, t: &'static Tokens, entry: &Row, title: &str, phone: bool) -> Option<El> {
+    let build = |label: &str| {
+        small(t, label, ButtonVariant::Secondary, phone)
+            .label(format!("{label}: {title}"))
+            .key(format!("crew-activity-do-{}", key(entry)))
+    };
+    match entry.what {
+        What::Waiting(_) => {
+            let go = Go::of(s, entry)?;
+            Some(build("Look").on_press(move |s: &mut State| go.run(s)))
+        }
+        What::Failed(run) => {
+            member(s, run)?;
+            let fix = Fix::of(s, run)?;
+            Some(build(&fix.words(s)).on_press(move |s: &mut State| fix.run(s)))
+        }
+        _ => None,
+    }
+}
+
+/// Who it was, with what it was at the corner. Someone who left has no face any more.
+fn face(s: &State, t: &'static Tokens, entry: &Row) -> El {
+    let c = &t.colors;
+    let (glyph, ink) = glyph(t, entry);
+    let Some(m) = who(s, entry) else {
+        return row()
+            .size(FACE, FACE)
+            .min_w(FACE)
+            .center()
+            .radius(FACE / 2.0)
+            .fill(c.muted)
+            .child(icon(glyph, 12.0).color(ink).a11y_hidden());
+    };
+    let kind = row()
+        .size(16.0, 16.0)
+        .center()
+        .radius(8.0)
+        .fill(c.background)
+        .pin(None, None, Some(-5.0), Some(-4.0))
+        .a11y_hidden()
+        .child(icon(glyph, 12.0).color(ink));
+    row()
+        .size(FACE, FACE)
+        .min_w(FACE)
+        .child(super::member_view::avatar(s, m, FACE, ui::crew_face::Motion::Still))
+        .child(kind)
+}
+
+fn glyph(t: &Tokens, entry: &Row) -> (&'static Icon, Color) {
+    let c = &t.colors;
+    match entry.what {
+        What::Waiting(_) => (&i::HAND, c.warning),
+        What::Auto(_) => (&i::SEND, c.muted_foreground),
+        What::Answered(r) if r.allowed() => (&i::CIRCLE_CHECK, c.muted_foreground),
+        What::Answered(_) => (&i::CIRCLE_MINUS, c.muted_foreground),
+        What::Expired(_) => (&i::CLOCK, c.muted_foreground),
+        What::Failed(_) | What::NotDone(_) => (&i::XCIRCLE, c.destructive),
+        What::Done(_) => (&i::CIRCLE_CHECK, c.muted_foreground),
+        What::Handed(_) | What::Capped(_) => (&i::ARROW_RIGHT_LEFT, c.muted_foreground),
+    }
+}
+
+fn member<'a>(s: &'a State, run: &RoutineRun) -> Option<&'a CrewMemberView> {
+    s.crew.members.iter().find(|m| m.id == run.member_id)
+}
+
+/// The teammate a row is about, while they are on the crew.
+fn who<'a>(s: &'a State, entry: &Row) -> Option<&'a CrewMemberView> {
+    let named = |id: &str| s.crew.members.iter().find(|m| m.id == id);
+    match entry.what {
+        What::Waiting(r) | What::Auto(r) | What::Answered(r) | What::Expired(r) => s.crew_approval_member(r),
+        What::Failed(run) | What::Done(run) => member(s, run),
+        What::Handed(handed) => handed.first().from_member_id.as_deref().and_then(named),
+        What::Capped(capped) => named(&capped.turn.member_id),
+        What::NotDone(turn) => named(&turn.member_id),
+    }
+}
+
+fn name(s: &State, entry: &Row) -> String {
+    match entry.what {
+        // Requests and runs outlive the member who had them.
+        What::Waiting(_) | What::Auto(_) | What::Answered(_) | What::Expired(_) | What::Failed(_) | What::Done(_) => {
+            who(s, entry).map_or_else(|| PAST.to_owned(), |m| m.name.clone())
+        }
+        // A turn has the names of its own time, and its title says them.
+        What::Handed(handed) => handed.first().from_member_name.clone().unwrap_or_default(),
+        What::Capped(capped) => capped.turn.member_name.clone(),
+        What::NotDone(turn) => turn.member_name.clone(),
+    }
+}
+
+/// The row's second line, and whether it tells of something that went wrong.
+fn detail(s: &State, entry: &Row, name: &str) -> (String, bool) {
+    let approvals = &s.crew_ui.approvals;
+    match entry.what {
+        What::Waiting(r) => (r.source().or_else(|| job(s, r)).unwrap_or_default(), false),
+        What::Auto(r) => {
+            let rule = approvals.rule_behind(r).filter(|rule| !rule.label.is_empty());
+            (rule.map_or_else(|| "Without asking".to_owned(), |rule| format!("Under your rule {}", plain_label(&rule.label))), false)
+        }
+        What::Answered(r) => {
+            if let Some(why) = approvals.failure(r, name) {
+                return (why, true);
+            }
+            let device = r.answer.as_ref().and_then(|a| a.device_name.as_deref()).filter(|d| !d.is_empty());
+            let from = device.map(|device| format!("from {device}"));
+            (r.source().into_iter().chain(from).collect::<Vec<_>>().join(" · "), false)
+        }
+        What::Expired(r) => (r.source().unwrap_or_default(), false),
+        What::Failed(run) => (run.line(name, local_time::clock), false),
+        What::Done(run) => (run.with_items(run.result(name, local_time::clock)), false),
+        What::Handed(handed) => (handed.about(), false),
+        What::Capped(_) => (String::new(), false),
+        What::NotDone(turn) => {
+            let group = turn.group_id.as_deref().and_then(|id| s.group_named(id));
+            let why = s.failure_words(turn);
+            (placed(group.map(|group| group.name.as_str()), why.trim_end_matches('.')), false)
+        }
+    }
+}
+
+fn job(s: &State, r: &ApprovalRequest) -> Option<String> {
+    s.crew_approval_member(r).map(|m| m.job.clone()).filter(|job| !job.is_empty())
+}
