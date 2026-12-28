@@ -54,11 +54,47 @@ The workflow runs on every pull request to `feat/android` that touches `apps/and
 To run it on any branch:
 
 ```sh
-gh workflow run android-e2e.yml --ref <branch>                          # every flow
+gh workflow run android-e2e.yml --ref <branch>                          # every flow but the picture tour
 gh workflow run android-e2e.yml --ref <branch> -f flows="send stop"    # some flows
 gh run list --workflow android-e2e.yml --branch <branch> -L 3
 gh run download <run-id> -n android-e2e-screenshots -D evidence/
 ```
+
+### The picture tour
+
+The `tour-*` flows photograph 57 of the design's 65 screens in dark and light, each as `<screen>-dark.png` and `<screen>-light.png`, with
+data like the design's (`tour-world.ts`). They replace the data of the other flows, so a full round leaves them out. Run them by name and
+only with each other, in any order: each starts with a fresh app that pairs again. `tour-connectors` needs the internet, for the catalog.
+
+Keep a run under about 1350 s of flows. The job has 40 minutes, and before the first flow a slow package server can take 12 of them.
+Measured: `tour-home` 582 s, `tour-decisions` 615, `tour-composer` 524, `tour-settings` 319, `tour-connectors` 481, `tour-chats` 872 and
+`tour-tabs` 460. The last two together are at the limit, so each has its own run:
+
+```sh
+gh workflow run android-e2e.yml --ref <branch> -f flows="tour-home tour-decisions"
+gh workflow run android-e2e.yml --ref <branch> -f flows="tour-composer tour-settings tour-connectors"
+gh workflow run android-e2e.yml --ref <branch> -f flows="tour-chats"
+gh workflow run android-e2e.yml --ref <branch> -f flows="tour-tabs"
+```
+
+The eight screens without a picture:
+
+| Screen | Why |
+| --- | --- |
+| `home-a`, `home-long` | The question and the step in a row of Home need a server with #3682 |
+| `s-conn2`, `s-signin` | The flow takes them, but only from a server with #3684, which can sign a phone in to a connector |
+| `p-conns2` | The state of each connector in the composer needs a server with #3684 too |
+| `c-voice` | The emulator has no voice |
+| `s-lock` | The lock screen is not a screen of the app; `notifications` photographs it |
+| `d-bug` | It shows a fault of the old app |
+
+When #3684 is in:
+
+- Take away the condition around `s-conn2` and `s-signin` (`flows/common/tour-connectors-screens.yaml`). With it, an app that wrongly
+  calls the server too old stays green.
+- The pages with connectors then try each one that is on, and the tour's have the real addresses of their services, since the pages show
+  them (`CONNECTORS` in `tour-world.ts`). A loopback address would change the pictures. So the server has to answer for these services
+  itself, or CI calls them. `s-conns` and `s-conn` also have to wait for the answer.
 
 ## Artifacts
 
@@ -80,7 +116,7 @@ runs first on its shard, before any flow sends into the seeded chat (`RUNS_FIRST
 failed or left no results.
 
 - A flow that `shards.txt` does not list still runs, on the shard with the fewest listed
-  seconds, and the plan job warns about it.
+  seconds, and the plan job warns about it. Only the picture tour does not (`BY_NAME` in `shards.py`).
 - To rebalance after adding flows, download the logs artifact of a green run and run
   `python3 -I apps/android/e2e/shards.py balance shard-*/results.tsv > apps/android/e2e/shards.txt`.
 - A dispatch with `-f flows=<names>` runs only those flows, in one job.

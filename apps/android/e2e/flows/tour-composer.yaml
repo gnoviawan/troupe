@@ -1,0 +1,26 @@
+# Pictures of the composer on Home and the plus menu. See tour-home.yaml.
+appId: ${APP_ID}
+onFlowComplete:
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /server/start
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /phone?do=dark
+---
+- addMedia:
+    - "../media/c1-photo.jpg"
+- runFlow:
+    file: common/tour-setup.yaml
+    env:
+      STAGE: full
+- runFlow:
+    file: common/tour-composer-screens.yaml
+    env:
+      THEME: dark
+- runFlow:
+    file: common/tour-composer-screens.yaml
+    env:
+      THEME: light

@@ -1,0 +1,156 @@
+# A chat that ended, one that works and one at its limit, in THEME (dark or light).
+appId: ${APP_ID}
+---
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=${THEME}
+- runFlow:
+    label: c-chat c-chat-open c-model
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: tour-chat.yaml
+          env:
+            TITLE: Add dark mode to settings
+            SAYS: Settings has a theme switch
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: c-chat-${THEME}
+      - tapOn: "Message"
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: c-chat-open-${THEME}
+      - tapOn: "(?s).+\\. Claude Code"
+      - extendedWaitUntil:
+          visible: "More agents"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: c-model-${THEME}
+- runFlow:
+    label: p-skills
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: tour-chat.yaml
+          env:
+            TITLE: Add dark mode to settings
+            SAYS: Settings has a theme switch
+      - tapOn: "Add to chat"
+      - tapOn: "Skills and commands.*"
+      - extendedWaitUntil:
+          visible: "/review"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: p-skills-${THEME}
+- runFlow:
+    label: c-work t-work
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: tour-chat.yaml
+          env:
+            TITLE: Rate limit the upload route
+            SAYS: The route has no user
+      - extendedWaitUntil:
+          visible: "Step 3 of 6.*"
+          timeout: 20000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: c-work-${THEME}
+      - tapOn: "Step 3 of 6.*"
+      # It opens on Subagents while some run.
+      - extendedWaitUntil:
+          visible: "Changes\\s+\\d+"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - tapOn: "Changes\\s+\\d+"
+      - extendedWaitUntil:
+          visible: "Open files"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: t-work-${THEME}
+- runFlow:
+    label: c-steer c-queue
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: tour-chat.yaml
+          env:
+            TITLE: Rate limit the upload route
+            SAYS: The route has no user
+      - tapOn: "Message"
+      - inputText: "Use 429, not 503"
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: c-steer-${THEME}
+      - tapOn: "Queue message"
+      - extendedWaitUntil:
+          visible: "Edit: Use 429, not 503"
+          timeout: 20000
+      - tapOn: "Message"
+      - inputText: "Add a test for a burst of 50"
+      - tapOn: "Queue message"
+      - tapOn: "Message"
+      - inputText: "Then write one line in the changelog"
+      - tapOn: "Queue message"
+      - tapOn: "Message"
+      - inputText: "Tell me what it costs"
+      - tapOn: "Queue message"
+      - tapOn: "Message"
+      - inputText: "Check the old clients too"
+      - tapOn: "Queue message"
+      - extendedWaitUntil:
+          visible: "2 more"
+          timeout: 15000
+      - runFlow:
+          file: hide-keyboard.yaml
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: c-queue-${THEME}
+- runFlow:
+    label: c-queue, empty again
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: tour-chat.yaml
+          env:
+            TITLE: Rate limit the upload route
+            SAYS: The route has no user
+      - extendedWaitUntil:
+          visible: "Remove from queue: .*"
+          timeout: 20000
+      - repeat:
+          times: 6
+          while:
+            visible: "Remove from queue: .*"
+          commands:
+            - tapOn: "Remove from queue: .*"
+            - waitForAnimationToEnd:
+                timeout: 1000
+      - assertNotVisible: "Remove from queue: .*"
+- runFlow:
+    label: c-limit
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: tour-chat.yaml
+          env:
+            TITLE: Billing webhook retries
+            SAYS: The timeout starts a retry
+      - extendedWaitUntil:
+          visible: "Other agent"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: c-limit-${THEME}

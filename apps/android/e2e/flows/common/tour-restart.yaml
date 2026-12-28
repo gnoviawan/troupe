@@ -1,0 +1,10 @@
+# Opens the app again on Home, connected, in the phone's theme: where each screen of the tour starts.
+appId: ${APP_ID}
+---
+- launchApp:
+    appId: ${APP_ID}
+    stopApp: true
+- runFlow: home.yaml
+- extendedWaitUntil:
+    visible: "(?s).*\\. (?!.* is offline)[^,]*(, branch .*)?\\. Change"
+    timeout: 30000

@@ -55,7 +55,8 @@
  *   POST /phone?do=kill|lock|lock-hidden|wake|unlock|shade|shade-close   `kill` ends the app's process and leaves
  *                          the app installed and not stopped, as the system does when it needs memory:
  *                          press Home first. `lock` turns the screen off, `wake` shows the lock screen.
- *                          `lock-hidden` locks with a PIN and hides content; `unlock` undoes both
+ *                          `lock-hidden` locks with a PIN and hides content; `unlock` undoes both.
+ *                          `dark` and `light` set the phone's theme, which an app on System follows, `clock24` its clock
  *   POST /agent/start?delayMs=5000&fail=1   how the fake agents answer their next `initialize`:
  *                          after delayMs, and with an error when fail=1. No parameters: at once.
  *                          steer=1: they take a message into a running turn.
@@ -71,6 +72,11 @@
  *                          (`github/service.rs` INVENTORY_TTL): {mode, restarted}
  *   POST /github/reset     the GitHub data as seeded and mode `connected`; restarts a running
  *                          server so its 30 s read cache is dropped: {mode, restarted}
+ *   POST /tour/seed?stage=empty|quiet|full   replaces projects, agents, connectors and chats with the
+ *                          design's (`tour.ts`), in the background. Only the `tour-*` flows do this
+ *   POST /tour/chat?id=links|form|plan|issues   one more chat of the design, in the background
+ *   POST /tour/connectors?without=Linear   the design's connectors, all or without that one: {names}
+ *   POST /tour/state       {busy, error}
  *
  * alpha-app is seeded as a git repository with one commit (README.md, docs/guide.md, src/main.ts)
  * and an `origin` of https://github.com/troupe-e2e/alpha-app.git; beta-service is no repository.
@@ -119,9 +125,10 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { WS_PROTOCOL_VERSION } from '../../../src/shared/types/generated/protocol'
 import { seededServerArgs } from '../../../tests/e2e/seeded-server-args'
-import { freshState, type Mode } from './fake-gh/scenario'
+import { freshState, type Mode, type State } from './fake-gh/scenario'
 import { FakeProvider } from './fake-provider'
 import { SecondDevice } from './second-device'
+import { STAGES, type Stage, Tour } from './tour'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..')
 const SERVER_BIN = resolve(REPO_ROOT, required('TROUPE_SERVER_BIN'))
@@ -229,6 +236,11 @@ class FakeGh {
     await writeFile(this.statePath, JSON.stringify(freshState(), null, 1))
     await this.writeLauncher(true)
     this.mode = 'connected'
+  }
+
+  /** Another repository than the seeded one, until the next reset. */
+  async show(state: State): Promise<void> {
+    await writeFile(this.statePath, JSON.stringify(state, null, 1))
   }
 
   async setMode(mode: GithubMode): Promise<void> {
@@ -489,6 +501,14 @@ class Fixture {
       )
     }
     note('server runs the fake gh')
+  }
+
+  connect(): Promise<Ws> {
+    return Ws.open()
+  }
+
+  async github(state: State): Promise<void> {
+    await this.gh?.show(state)
   }
 
   /** A restart drops what the host cached from gh (its auth answer, its reads). */
@@ -1070,7 +1090,10 @@ const PHONE: Record<string, string> = {
   wake: 'input keyevent WAKEUP',
   unlock: `settings put secure lock_screen_allow_private_notifications 1; locksettings clear --old ${PIN}; input keyevent WAKEUP; wm dismiss-keyguard; locksettings set-disabled true`,
   shade: 'cmd statusbar expand-notifications',
-  'shade-close': 'cmd statusbar collapse'
+  'shade-close': 'cmd statusbar collapse',
+  dark: 'cmd uimode night yes',
+  light: 'cmd uimode night no',
+  clock24: 'settings put system time_12_24 24'
 }
 
 /** The process as root, because `am kill` spares an app that was on screen a moment ago. */
@@ -1148,6 +1171,7 @@ async function main(): Promise<void> {
   if (!existsSync(SERVER_BIN)) throw new Error(`troupe-server binary missing at ${SERVER_BIN}`)
   const fixture = new Fixture()
   await fixture.setup()
+  const tour = new Tour(fixture, note)
   let restarting: Promise<void> | null = null
 
   const json = (body: unknown, status = 200) =>
@@ -1366,6 +1390,19 @@ async function main(): Promise<void> {
             note(`github reset${restarted ? ' (server restarted)' : ''}`)
             return json({ mode: fixture.gh!.mode, restarted })
           }
+          case 'POST /tour/seed': {
+            const stage = url.searchParams.get('stage') ?? 'full'
+            if (!STAGES.includes(stage)) return json({ error: `unknown stage ${stage}` }, 400)
+            tour.seed(stage as Stage)
+            return json(tour.state())
+          }
+          case 'POST /tour/chat':
+            tour.chat(url.searchParams.get('id') ?? '')
+            return json(tour.state())
+          case 'POST /tour/connectors':
+            return json(await tour.connectors(url.searchParams.get('without')))
+          case 'POST /tour/state':
+            return json(tour.state())
           case 'POST /mark': {
             const mark = {
               flow: url.searchParams.get('flow'),
