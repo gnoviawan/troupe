@@ -37,7 +37,10 @@ pub mod works;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-pub use engine::{HandOffError, LookBack, LookBackError, Received, RoomsEngine, Upload};
+pub use engine::{
+    Answered, HandOffError, LookBack, LookBackError, Quote, Received, RoomsEngine, UntilDone,
+    UntilDoneError, UntilDonePart, Upload,
+};
 pub(crate) use sink::goes_on;
 pub use sink::RoomsSink;
 

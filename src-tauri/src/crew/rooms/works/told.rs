@@ -17,6 +17,8 @@ pub struct Told {
     /// The chat of the call and the turn that runs there.
     pub chat: String,
     pub turn: String,
+    /// When that turn began (epoch ms).
+    pub began_at: u64,
     pub by: TurnBy,
     pub goal: String,
     pub total: Option<u32>,
@@ -88,6 +90,38 @@ impl WorkRefused {
             Self::Secret => "looks_like_a_secret",
         }
     }
+
+    /// What the member reads.
+    #[must_use]
+    pub const fn advice(self) -> &'static str {
+        match self {
+            Self::OneAtATime => {
+                "Another job goes on in this chat, and a chat has one at a time. If the user just \
+                 changed or ended that job, call again with their exact words in user_said. If \
+                 not, finish your reply without this call."
+            }
+            Self::NeedsWords => {
+                "Only the user can stop the job or change how many there must be, in a message. \
+                 Put the exact words of that message in user_said. If the user did not say it, \
+                 call again with the same total and without user_stopped."
+            }
+            Self::NothingOpen => {
+                "No part is open, so there is nothing to go on with. Finish your reply without \
+                 this call."
+            }
+            Self::Over => {
+                "This job is over: the user stopped it, or it reached its end. Do nothing more \
+                 for it and finish your reply."
+            }
+            Self::TooMuch => {
+                "Too long. At most 20 parts and a total of 1 to 20; 120 characters for the goal, \
+                 200 for a part and for why, 500 for a proof and for user_said."
+            }
+            Self::Secret => {
+                "One of the texts looks like a password or a key. Call again without it."
+            }
+        }
+    }
 }
 
 impl Told {
@@ -135,9 +169,9 @@ pub(super) fn hear(
     now: u64,
 ) -> Result<(usize, Vec<String>), WorkRefused> {
     told.check()?;
-    let is_same_goal = |work: &Work| key(&work.goal) == key(&told.goal);
     let is_for = |work: &Work| {
-        work.is_running() || (work.is_asking() && (told.words().is_some() || is_same_goal(work)))
+        work.is_running()
+            || (work.is_asking() && (told.words().is_some() || work.is_about(&told.goal)))
     };
     if let Some(at) = works.iter().position(is_for) {
         let left_out = works[at].hear(told, now)?;
@@ -161,6 +195,7 @@ pub(super) fn hear(
         member_id: seat.member_id.clone(),
         hire: seat.hire,
         turn_id: told.turn,
+        began_at: told.began_at,
         goal: told.goal,
         total: told.total,
         parts: Vec::new(),
@@ -214,12 +249,17 @@ pub(super) fn hear(
 }
 
 impl Work {
+    /// Whether `goal` names this job.
+    pub fn is_about(&self, goal: &str) -> bool {
+        key(&self.goal) == key(goal)
+    }
+
     /// A call about this job. Without the person's words it can neither end nor
     /// get smaller.
     fn hear(&mut self, told: Told, now: u64) -> Result<Vec<String>, WorkRefused> {
         let has_words = told.words().is_some();
         let is_allowed = match told.by {
-            TurnBy::Person { .. } => has_words || key(&self.goal) == key(&told.goal),
+            TurnBy::Person { .. } => has_words || self.is_about(&told.goal),
             TurnBy::Host => false,
             TurnBy::Round if self.open_round.as_ref() == Some(&told.turn) => true,
             TurnBy::Round => return Err(WorkRefused::Over),
@@ -289,7 +329,7 @@ impl Work {
 }
 
 /// The part named `text`, whatever its case and spaces.
-pub(super) fn find<'a>(parts: &'a [CrewWorkPart], text: &str) -> Option<&'a CrewWorkPart> {
+pub fn find<'a>(parts: &'a [CrewWorkPart], text: &str) -> Option<&'a CrewWorkPart> {
     let text = key(text);
     parts.iter().find(|part| key(&part.text) == text)
 }

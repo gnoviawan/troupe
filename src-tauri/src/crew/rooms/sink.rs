@@ -20,10 +20,12 @@ use tokio::sync::oneshot;
 use super::engine::RoomsEngine;
 use super::live::Live;
 use super::model::{is_engine_turn, turn_of_chat_turn};
+use super::works::Opened;
 use crate::acp::events;
 use crate::acp::limit_runtime::is_notice_turn;
 use crate::acp::orchestrator::WAKE_TURN_PREFIX;
 use crate::acp::work_turn::WorkTurn;
+use crate::crew::store::now_ms;
 use crate::web::prompt_turn::TurnOrigin;
 use crate::web::sink::{AcpEvent, EventSink};
 
@@ -95,6 +97,9 @@ struct Work {
     /// The turn that began it. The id of one that goes on with earlier work
     /// when the host does not know what: it restarted since.
     root: String,
+    /// When that was (epoch ms).
+    began_at: u64,
+    origin: TurnOrigin,
     /// The turn whose group says whether the member asks first, when that is
     /// not `root`: the host woke the chat for a sub-agent of that turn.
     asks_as: Option<String>,
@@ -116,9 +121,11 @@ struct Work {
 }
 
 impl Work {
-    fn begin(root: &str) -> Self {
+    fn begin(root: &str, origin: TurnOrigin) -> Self {
         Self {
             root: root.to_string(),
+            began_at: now_ms(),
+            origin,
             asks_as: None,
             turn: root.to_string(),
             stage: Stage::Runs,
@@ -183,6 +190,10 @@ pub(super) struct Running {
     /// The turn it goes on with, or itself. `None` when the host does not
     /// know it: it restarted since.
     pub(super) root: Option<String>,
+    /// When that began (epoch ms).
+    pub(super) began_at: u64,
+    /// Whether a person began it, with a message or a button.
+    pub(super) is_by_person: bool,
     /// It is being cancelled.
     pub(super) stopping: bool,
 }
@@ -272,6 +283,8 @@ pub struct RoomsSink {
     helpers: Mutex<HashMap<String, Vec<Weak<WorkTurn>>>>,
     /// What the members say in their groups now.
     pub(super) live: Live,
+    /// The addresses that the members' tools opened.
+    pub(super) opened: Opened,
 }
 
 impl RoomsSink {
@@ -317,6 +330,8 @@ impl RoomsSink {
             root: work
                 .map(|work| work.root.clone())
                 .filter(|root| !goes_on(root)),
+            began_at: work.map_or_else(now_ms, |work| work.began_at),
+            is_by_person: work.is_some_and(|work| work.origin == TurnOrigin::User),
             stopping: work.is_some_and(|work| work.stopping),
             turn,
         })
@@ -652,7 +667,7 @@ impl RoomsSink {
             let work = chats
                 .works
                 .entry(chat.to_string())
-                .or_insert_with(|| Work::begin(id));
+                .or_insert_with(|| Work::begin(id, origin));
             // A stop is for the work it found open, not for what comes later.
             work.stopping &= work.is_open();
             if is_groups && was_over {
@@ -669,7 +684,7 @@ impl RoomsSink {
         chats.end_replaced(chat);
         match turn {
             Some(turn) => {
-                let mut work = Work::begin(turn);
+                let mut work = Work::begin(turn, origin);
                 // A draft that the user edited, for example.
                 work.late = (is_groups && !is_engine_turn(turn)).then(Late::default);
                 chats.works.insert(chat.to_string(), work)
@@ -780,6 +795,10 @@ impl EventSink for RoomsSink {
         };
         crate::crew::told::hears(chat, event);
         crate::crew::remembered::hears(chat, event, || self.newest_turn(chat));
+        self.opened.hears(chat, event, || {
+            let engine = self.engine();
+            engine.is_some_and(|engine| engine.is_member_chat(chat))
+        });
         match event.type_ {
             events::EVENT_PROMPT_COMPLETE => {
                 let text = |key: &str| event.payload.get(key).and_then(Value::as_str);

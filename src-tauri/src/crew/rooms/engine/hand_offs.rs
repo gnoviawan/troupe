@@ -308,7 +308,7 @@ impl RoomsEngine {
 
     /// The row of the turn `root` of `chat`: one of the engine's, or one that
     /// began in the member's own chat and handed work off.
-    fn turn_of(&self, chat: &str, root: &str) -> rusqlite::Result<Option<Turn>> {
+    pub(super) fn turn_of(&self, chat: &str, root: &str) -> rusqlite::Result<Option<Turn>> {
         if let Some(id) = turn_of_chat_turn(root) {
             if let Some(turn) = self.store.turn(id)? {
                 return Ok(Some(turn));
