@@ -108,7 +108,7 @@ launch-worktree 9 90
 agents-accounts 6 60
 
 # shard 7 (V15)
-connectors-composer 7 95
+connectors-composer 7 130
 
 # shard 9 (V17)
 install-request 9 110

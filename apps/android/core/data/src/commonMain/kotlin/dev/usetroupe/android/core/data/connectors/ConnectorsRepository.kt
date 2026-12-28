@@ -26,12 +26,19 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -115,6 +122,11 @@ class ConnectorsRepository(
     private val given = mutableMapOf<SessionId, Pair<AgentId, List<String>>>()
 
     val state: StateFlow<ConnectorsState> = _state.asStateFlow()
+
+    private val waits = MutableStateFlow(0)
+
+    /** A chat has waited a while to start for a list nobody knows yet, so its screen says that. */
+    val holdsStart: Flow<Boolean> = waits.map { it > 0 }.distinctUntilChanged()
 
     init {
         scope.launch {
@@ -206,8 +218,22 @@ class ConnectorsRepository(
      * not hold a start for longer than [KNOWN_LIST_WAIT].
      */
     suspend fun forLaunch(capabilities: AgentCapabilities?): LaunchConnectors {
-        if (host == null) refresh() else withTimeoutOrNull(KNOWN_LIST_WAIT) { refresh() }
+        if (host == null) firstRead() else withTimeoutOrNull(KNOWN_LIST_WAIT) { refresh() }
         return shown()?.let { selectConnectors(it.connectors, capabilities) } ?: LaunchConnectors.Unread
+    }
+
+    private suspend fun firstRead() = coroutineScope {
+        val late = launch {
+            delay(UNKNOWN_LIST_QUIET)
+            waits.update { it + 1 }
+            try {
+                awaitCancellation()
+            } finally {
+                waits.update { it - 1 }
+            }
+        }
+        refresh()
+        late.cancel()
     }
 
     /** [chat] started or opened again on [agent] with [launch]. */
@@ -320,6 +346,9 @@ class ConnectorsRepository(
 
     private companion object {
         val KNOWN_LIST_WAIT = 5.seconds
+
+        /** How long a start waits for a list before it says so. */
+        val UNKNOWN_LIST_QUIET = 4.seconds
 
         /** Each round needs another device to have written within one round trip. */
         const val ATTEMPTS = 5

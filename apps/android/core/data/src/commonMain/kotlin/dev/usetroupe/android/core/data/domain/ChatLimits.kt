@@ -13,9 +13,11 @@ import dev.usetroupe.android.core.model.StopReason
 import dev.usetroupe.android.core.model.TroupeJson
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterIsInstance
@@ -125,9 +127,17 @@ class ChatLimits(
     private fun withAccounts(stop: Stop, provider: AccountProvider): Flow<ChatLimit> = channelFlow {
         val usageIsNew = MutableStateFlow(false)
         launch { usageIsNew.value = readAccounts(stop, provider) }
-        combine(accounts.state(provider), ranOut.map { it[stop.at] }, usageIsNew) { state, out, new ->
-            limitOf(stop, (state as? AccountsState.Loaded)?.value, out, new)
-        }.collect { send(it) }
+        combine(accounts.state(provider), ranOut.map { it[stop.at] }, usageIsNew, ::Triple).collectLatest { (state, out, new) ->
+            val loaded = (state as? AccountsState.Loaded)?.value
+            var now = clock()
+            send(limitOf(stop, loaded, out, new))
+            // An account that is full now can be gone on with once its window starts again.
+            for (reset in loaded?.accounts.orEmpty().flatMap { it.windows }.mapNotNull { it.resetsAt }.filter { it > now }.distinct().sorted()) {
+                delay(reset - now)
+                now = reset
+                send(limitOf(stop, loaded, out, new))
+            }
+        }
     }
 
     private data class Stop(

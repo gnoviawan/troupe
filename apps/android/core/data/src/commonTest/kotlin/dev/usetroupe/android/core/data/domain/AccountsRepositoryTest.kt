@@ -13,6 +13,7 @@ import dev.usetroupe.android.core.model.ProjectAccountPayload
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WatchUpdate
+import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.model.WsWatchName
 import dev.usetroupe.android.core.net.ws.RequestFailure
 import kotlin.test.Test
@@ -233,7 +234,8 @@ class AccountsRepositoryTest : PlatformTest() {
         }
         h.accounts.load(claude)
 
-        h.link.watchFlow(WsWatchName.Agents).emit(WatchUpdate.AgentsState(Fixtures.agents(agentRow("agent-of-project-a", "sess-new", claude))))
+        h.link.respond(WsRequestType.ListAgents, Fixtures.agents(agentRow("agent-of-project-a", "sess-new", claude)))
+        h.link.watchFlow(WsWatchName.Agents).emit(WatchUpdate.AgentsState(Fixtures.agents(agentRow("agent-of-project-a", "", claude))))
         runCurrent()
 
         assertEquals("agent-of-project-a", h.agents.agentFor(SessionId("sess-new"))?.id?.value)
