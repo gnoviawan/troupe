@@ -10,7 +10,11 @@ import dev.usetroupe.android.core.model.SendPromptPayload
 import dev.usetroupe.android.core.model.SendPromptReply
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.MayHoldSecrets
+import dev.usetroupe.android.core.model.SteerOutcome
+import dev.usetroupe.android.core.model.SteerPromptPayload
+import dev.usetroupe.android.core.model.SteerPromptReply
 import dev.usetroupe.android.core.model.TroupeJson
+import dev.usetroupe.android.core.model.WsErrorCode
 import dev.usetroupe.android.core.model.WsMethod
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.connect.ConnectRouteKind
@@ -73,6 +77,9 @@ data class SessionManagerConfig(
 
 /** The final answer to a journaled command, including one re-sent after a restart. */
 data class CommandSettled(val hostId: String, val commandId: CommandId, val type: String, val result: WsResult<*>)
+
+/** A steer of an earlier process that found no turn when it was sent again: its message is in no chat. */
+data class ReturnedSteer(val hostId: String, val steer: SteerPromptPayload)
 
 /**
  * Owns one live [HostConnection] per started host and keeps it connected without the user.
@@ -148,6 +155,11 @@ class HostSessionManager(
 
     /** Final answers of journaled commands, re-sent ones included: reconcile optimistic UI here. */
     val settledCommands: SharedFlow<CommandSettled> = _settled.asSharedFlow()
+
+    private val _returnedSteers = MutableSharedFlow<ReturnedSteer>(extraBufferCapacity = 64)
+    val returnedSteers: SharedFlow<ReturnedSteer> = _returnedSteers.asSharedFlow()
+
+    private val startedAtMs = wallClock()
 
     init {
         scope.launch {
@@ -759,7 +771,13 @@ class HostSessionManager(
             }
             @Suppress("UNCHECKED_CAST")
             val typed = method as WsMethod<Any?, Any?>
-            scope.launch { runCommand(host, typed, payload, CommandId(entry.commandId)) }
+            scope.launch {
+                val result = runCommand(host, typed, payload, CommandId(entry.commandId))
+                // A steer of this process is still followed by its chat's queue.
+                if (payload is SteerPromptPayload && entry.createdAtMs < startedAtMs && foundNoTurn(result)) {
+                    _returnedSteers.tryEmit(ReturnedSteer(host.hostId, payload))
+                }
+            }
         }
     }
 
@@ -839,6 +857,7 @@ class HostSessionManager(
         /** Requests whose journal entries can be re-sent after a restart: the ledgered mutations (protocol.md §4.4). */
         val JOURNALED: Map<String, WsMethod<*, *>> = listOf(
             WsMethods.SendPrompt,
+            WsMethods.SteerPrompt,
             WsMethods.RespondPermission,
             WsMethods.AnswerQuestion,
             WsMethods.CancelPrompt,
@@ -850,6 +869,13 @@ class HostSessionManager(
             WsMethods.SetMode,
             WsMethods.SetConfigOption,
         ).associateBy { it.type.value }
+
+        /** `promptRequired`, or `not_found` because the chat has no agent any more (`src-tauri/src/web/ws/steer.rs`). */
+        fun foundNoTurn(result: WsResult<*>): Boolean = when (result) {
+            is WsResult.Ok -> (result.value as? SteerPromptReply)?.outcome == SteerOutcome.PromptRequired
+            is WsResult.Err -> result.error.code == WsErrorCode.NotFound
+            is WsResult.Failed -> false
+        }
 
         fun sessionIdOf(json: String): String? =
             ((TroupeJson.parseToJsonElement(json) as? JsonObject)?.get("sessionId") as? JsonPrimitive)

@@ -66,6 +66,11 @@ data class AssistLocal(
     val notice: String? = null,
     /** The id of the attachment open in its preview. */
     val openAttachment: String? = null,
+    /**
+     * The draft came by itself (a kept draft, a message that did not go out), so its `@` or `/` opens
+     * no menu until the user types in the field or moves the caret.
+     */
+    val untouched: Boolean = false,
 )
 
 /**
@@ -113,6 +118,7 @@ data class ComposerAssist(
      * option values (Effort, Mode, ...) to the `/` menu.
      */
     fun inlineMenu(draft: ComposerDraft, picker: ModelPickerState): InlineMenu? {
+        if (local.untouched) return null
         val caret = draft.caret ?: return null
         val text = draft.triggerText
         findMentionTrigger(text, caret)?.let { trigger ->
@@ -380,7 +386,7 @@ internal const val ONE_COMMAND = "This message already has a command."
  * attach refusal goes away.
  */
 fun ComposerAssist.afterEdit(draft: ComposerDraft): AssistLocal {
-    val dismissed = local.dismissedAt ?: return local.copy(notice = null)
+    val dismissed = local.dismissedAt ?: return local.copy(notice = null, untouched = false)
     val stillThere = draft.triggerText.getOrNull(dismissed).let { it == '@' || it == '/' }
-    return local.copy(notice = null, dismissedAt = dismissed.takeIf { stillThere })
+    return local.copy(notice = null, dismissedAt = dismissed.takeIf { stillThere }, untouched = false)
 }

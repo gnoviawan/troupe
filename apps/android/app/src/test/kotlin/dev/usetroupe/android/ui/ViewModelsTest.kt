@@ -1240,15 +1240,16 @@ class ViewModelsTest {
     }
 
     @Test
-    fun homesComposerKeepsItsDraftAcrossTargetsAndSaysWhyAStartFailed() = runTest(main.dispatcher) {
+    fun homesComposerTakesItsDraftToThePickedProjectAndSaysWhyAStartFailed() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { newChatResult = NewChatResult.Failed("spawn_failed", "npx not found") }
         val vm = LauncherViewModel(FakeSessions(ws))
         backgroundScope.launch { vm.state.collect {} }
         vm.open("p-web")
         vm.onEvent(LauncherEvent.DraftChanged(ComposerDraft("Fix the login test")))
-        vm.open("p-api")
         runCurrent()
-        assertEquals("the draft follows the chip", "Fix the login test", vm.state.value.draft.text)
+        vm.onEvent(LauncherEvent.PickProject("p-api"))
+        runCurrent()
+        assertEquals("the draft follows the pick", "Fix the login test", vm.state.value.draft.text)
         assertEquals("billing-api", vm.state.value.projectName)
         assertEquals("Claude Code", vm.state.value.picker.agentName)
         assertTrue(vm.state.value.canLaunch)

@@ -10,6 +10,7 @@ import dev.usetroupe.android.core.data.session.InMemoryAppearanceSettings
 import dev.usetroupe.android.core.data.session.InMemoryDictationSettings
 import dev.usetroupe.android.core.data.session.InMemoryLaunchPicksStore
 import dev.usetroupe.android.core.data.session.LaunchPicksStore
+import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.hosts.HostsPort
 import dev.usetroupe.android.nav.LastPlaceStore
 import dev.usetroupe.android.session.SessionPort
@@ -41,6 +42,9 @@ interface AppGraph {
 
     /** Terminal names, typed commands and snapshots kept on this phone. */
     val terminalNotes: TerminalNotes get() = InMemoryTerminalNotes()
+
+    /** Keeps unsent messages while the app is closed; the benchmark graphs keep none. */
+    val drafts: DraftKeeper? get() = null
 
     /** Light or dark, from Preferences. */
     val appearance: AppearanceSettings get() = DefaultAppearance

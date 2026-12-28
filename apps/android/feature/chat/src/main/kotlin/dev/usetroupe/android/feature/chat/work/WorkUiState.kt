@@ -21,6 +21,8 @@ data class ChatWorkUiState(
     val plan: List<PlanItem> = emptyList(),
     /** What the strip says about the turn. */
     val status: StripStatus = StripStatus.Idle,
+    /** The running turn in one line; null while nothing runs. */
+    val working: WorkingLine? = null,
     /** The current turn's subagents, in launch order (`useCurrentTurnSubagents`). */
     val subagents: List<SubagentRowState> = emptyList(),
     /** Each subagent's agent logo by dispatch tool call id; a missing one draws the generic Bot. */
