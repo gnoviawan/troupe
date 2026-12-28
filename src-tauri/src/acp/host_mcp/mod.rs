@@ -36,6 +36,7 @@ pub mod mcp_install;
 pub mod parent;
 pub mod presence;
 pub mod read_chat;
+pub mod skill_tools;
 pub mod subagent_tools;
 pub mod worker_chats;
 
@@ -86,6 +87,8 @@ pub const ENV_SESSION_ID: &str = "TERMUL_PLAN_SESSION_ID";
 pub const ENV_AGENT_ID: &str = "TERMUL_PLAN_AGENT_ID";
 /// Set to `1` when the chat may write cards (`cards_guide`).
 pub const ENV_CARDS: &str = "TERMUL_PLAN_CARDS";
+/// Set to `1` when the chat runs in a crew member's home (`skill_tools`).
+pub const ENV_SKILLS: &str = "TERMUL_PLAN_SKILLS";
 
 /// Opens the session `instructions`: names the host tools an agent should
 /// reach for. Claude Code defers MCP tools behind tool search and shows only
@@ -239,6 +242,8 @@ pub enum FrameKind {
     Crew,
     /// `crew_look_back`: a crew member looks up its own earlier work.
     CrewLookBack,
+    /// `crew_skill_read` or `crew_skill_save`: a crew member and its skills.
+    CrewSkill,
     /// A `subagent_*` tool call, answered by the host orchestrator engine
     /// for the calling chat.
     Subagent,
@@ -465,6 +470,9 @@ pub struct FrameRequest {
     /// What a `CrewLookBack` frame looks for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crew_look_back: Option<crew_tools::LookBackInput>,
+    /// The call a `CrewSkill` frame carries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crew_skill: Option<skill_tools::SkillCall>,
     /// The tool a `Subagent` frame serves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent_tool: Option<subagent_tools::SubagentTool>,
