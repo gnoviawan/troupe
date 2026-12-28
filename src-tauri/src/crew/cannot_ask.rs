@@ -28,6 +28,9 @@ pub enum CannotAskWhy {
     /// The chat is in a mode that never asks. It offers others, but the host
     /// cannot tell whether they ask.
     UnclearModes,
+    /// No mode the chat can be put in is known to ask about everything. Only
+    /// work the member began by itself needs one.
+    NotKnownToAsk,
     /// This option of the chat turns every question off.
     OptionNeverAsks(String),
     /// The same, and the option is saved for the member: turned off only in
@@ -84,6 +87,9 @@ impl CannotAsk {
                 "A sub-agent of {member} still works, and Troupe cannot tell whether it has to \
                  ask first, so this was not sent"
             ),
+            Some(AsksFor::Alone) => {
+                format!("{member} asks first in work it starts by itself, so this was not sent")
+            }
             Some(AsksFor::Unknown) => format!(
                 "Troupe cannot tell which work this goes on with, so {member} has to ask first, \
                  and this was not sent"
@@ -101,6 +107,10 @@ impl CannotAsk {
             CannotAskWhy::UnclearModes => format!(
                 "{member}'s chat is in a mode that never asks. Pick another mode there, or \
                  {instead}."
+            ),
+            CannotAskWhy::NotKnownToAsk => format!(
+                "Troupe does not know a mode of {member}'s agent that asks about everything. \
+                 Give {member} another agent, or {instead}."
             ),
             CannotAskWhy::OptionNeverAsks(option) => format!(
                 "the option {option} lets {member}'s agent act without asking. Turn it off in \
@@ -144,7 +154,7 @@ impl CannotAsk {
             }
             Some(AsksFor::Group(group)) => format!("set the group {group} to \"Just do it\""),
             Some(AsksFor::Helper(_)) => "wait until that sub-agent is done".to_string(),
-            Some(AsksFor::Unknown) => format!("send {member} a new message"),
+            Some(AsksFor::Alone | AsksFor::Unknown) => format!("send {member} a new message"),
         }
     }
 }

@@ -58,6 +58,12 @@ impl ApprovalRule {
         self.enabled && request.member_id.as_deref() == Some(&self.member_id) && self.matcher.covers(request)
             && !(self.offered && request.beyond_offer)
     }
+
+    /// Whether it may allow something in work the member began by itself.
+    pub(super) fn counts_alone(&self) -> bool {
+        let tool_name = self.matcher.tool_name.as_deref().unwrap_or_default();
+        known_tool(self.matcher.kind.as_deref(), tool_name, &BTreeSet::new()).is_some()
+    }
 }
 
 pub fn always_asks() -> Value {
@@ -88,6 +94,10 @@ pub struct GuardContext {
     /// The call is for one of the host's own tools that never ask
     /// ([`never_asks`](super::host_tools::never_asks)).
     pub own_tool: bool,
+    /// The member began this work by itself, or nobody knows who did
+    /// ([`began_alone`](super::rooms::began_alone)): only a rule counts, and
+    /// only for what the host recognises as harmless.
+    pub began_alone: bool,
     /// Every file the call names is in the folder of the chat, and none can
     /// allow commands or steer the member (`acp::session::tool_policy`).
     pub in_own_folder: bool,
@@ -485,8 +495,10 @@ impl CrewStore {
 
     /// None means ask the user. Persistence failure also fails closed.
     /// `asks_first` is the group's word on the turn (`rooms::asks_first`): it
-    /// takes the member's `AllowAll` away, not its rules. One of the host's own
-    /// tools is allowed without a ledger entry and leaves the request pending.
+    /// takes the member's `AllowAll` away, not its rules. Work the member began
+    /// alone does so too, and there all asks that is not harmless. One of the
+    /// host's own tools is allowed without a ledger entry and leaves the
+    /// request pending.
     pub fn approve_request(&self, request: &mut ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry], asks_first: bool) -> Result<Option<String>, CrewError> {
         let _writer = self.writer.lock();
         let Some(member) = request.member_id.as_deref().and_then(|id| self.state().member(id).cloned()) else { return Ok(None); };
@@ -499,9 +511,9 @@ impl CrewStore {
         request.beyond_offer = context.names_action || !context.is_harmless(request);
         // Before `writable`, so a read-only crew still names the guard.
         request.always_asks = fired_guard(&member, request, context, registry).map(str::to_string);
-        if request.always_asks.is_some() { return Ok(None); }
+        if request.always_asks.is_some() || (context.began_alone && !context.is_harmless(request)) { return Ok(None); }
         self.writable()?;
-        let allow_all = member.approvals == SubagentApprovals::AllowAll && !asks_first;
+        let allow_all = member.approvals == SubagentApprovals::AllowAll && !asks_first && !context.began_alone;
         // `other` says nothing about what the tool does: only a rule made for
         // that exact kind, or AllowAll, covers it.
         let other = request.kind.as_deref() == Some("other");

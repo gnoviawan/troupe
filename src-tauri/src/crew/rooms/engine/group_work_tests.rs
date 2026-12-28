@@ -5,6 +5,9 @@ use super::*;
 use crate::acp::session::DriverState;
 use crate::crew::rooms::test_install;
 
+#[path = "began_alone_tests.rs"]
+mod began_alone_tests;
+
 const REFUSED: &str = "group_work";
 
 /// Ana, who may ask Ben anywhere, with turns that run until released.
