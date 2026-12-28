@@ -15,6 +15,7 @@ import dev.usetroupe.android.feature.hosts.ReconnectEscalation.Stage
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
 import dev.usetroupe.android.feature.projects.shell.chatPlace
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -119,6 +120,20 @@ class ChatHeaderTest {
         ws.chats.value = ws.chats.value.map { if (it.id.value == "c1") it.copy(turnEnd = ChatTurnEnd(seq = 9, logEpoch = "e1")) else it }
         runCurrent()
         assertEquals("feature/dark-mode", vm.branch.value)
+    }
+
+    @Test
+    fun backInAChatItsBranchIsThereBeforeTheComputerAnswers() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val vm = branchOf(ws)
+        vm.show(Fixtures.chats[3].id.value)
+        runCurrent()
+        assertNull("a quick chat has none", vm.branch.value)
+
+        ws.files.branchGate = CompletableDeferred()
+        vm.show("c1")
+        runCurrent()
+        assertEquals("main", vm.branch.value)
     }
 
     @Test

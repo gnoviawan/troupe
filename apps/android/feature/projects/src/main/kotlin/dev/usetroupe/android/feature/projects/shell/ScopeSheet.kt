@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.projects.shell
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,12 +24,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -62,6 +67,9 @@ private const val RENAME_VIEW = "rename"
  * pick closes it, but for the layout. Only Chats can show all chats or the quick ones; the other
  * tabs always have a project. A long press on a project opens its actions.
  *
+ * The computers stand still over the projects. With more than one of them the sheet is as tall as it
+ * can be, so it is the same one for a computer with two projects and for one with forty.
+ *
  * @param changes the uncommitted lines of each project, by its id; asked only while the list shows
  */
 @Composable
@@ -71,6 +79,8 @@ fun ScopeSheet(
     onEvent: (ShellEvent) -> Unit,
     changes: @Composable () -> Map<String, DiffStat>,
 ) {
+    // Kept while it is open: what arrives in it then does not make it shorter.
+    val tall = rememberSaveable { state.hosts.size > 1 || !state.loaded }
     val project = sheet.actionsFor?.let { id -> state.projects.firstOrNull { it.id == id } }
     TroupeMobileSheet(
         visible = true,
@@ -84,6 +94,8 @@ fun ScopeSheet(
         onBack = { onEvent(ShellEvent.ScopeBack) },
         bodyPadding = PaddingValues(0.dp),
         bodySpacing = 0.dp,
+        tall = { route -> tall && route == null },
+        pinned = { route -> if (route == null) Computers(state, onEvent) },
         actions = {
             if (sheet.actionsFor == null) {
                 HeaderAction(TroupeIcons.Settings, "Manage computers", onClick = { onEvent(ShellEvent.OpenManageComputers) })
@@ -93,12 +105,11 @@ fun ScopeSheet(
         when (route) {
             ACTIONS_VIEW -> ProjectActions(project, state.canWrite, onEvent)
             RENAME_VIEW -> RenameProject(sheet.renameDraft.orEmpty(), onEvent)
-            else -> {
-                Computers(state, onEvent)
-                if (state.loaded) {
-                    Choices(sheet.tab == Tab.Chats, state, changes(), onEvent)
-                    if (sheet.tab == Tab.Chats && state.homeViews.size > 1) HomeViews(state, onEvent)
-                }
+            else -> if (state.loaded) {
+                Choices(sheet.tab == Tab.Chats, state, changes(), onEvent)
+                if (sheet.tab == Tab.Chats && state.homeViews.size > 1) HomeViews(state, onEvent)
+            } else {
+                RowsToCome()
             }
         }
     }
@@ -153,7 +164,8 @@ private fun ComputerChip(host: HostEntry, link: ScopeLink, onClick: () -> Unit) 
             .pressFill()
             .semantics { contentDescription = computerLabel(host, link) }
             .heightIn(min = TroupeTouch.Floor)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 12.dp)
+            .neverNarrower(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -167,6 +179,17 @@ private fun ComputerChip(host: HostEntry, link: ScopeLink, onClick: () -> Unit) 
             modifier = Modifier.widthIn(max = 160.dp),
         )
         link.word?.let { Text(it, style = style.copy(fontWeight = FontWeight.Normal), color = colors.mutedForeground, maxLines = 1) }
+    }
+}
+
+/** Keeps the room of the words it had, so a computer that connects does not pull the ones after it along. */
+@Composable
+private fun Modifier.neverNarrower(): Modifier {
+    val widest = remember { intArrayOf(0) }
+    return layout { measurable, constraints ->
+        val body = measurable.measure(constraints)
+        widest[0] = maxOf(widest[0], body.width)
+        layout(widest[0], body.height) { body.placeRelative(0, 0) }
     }
 }
 
@@ -192,6 +215,22 @@ private val ScopeLink.word: String?
         ScopeLink.NotAllowed -> "remote access is off"
         ScopeLink.NeedsYou -> "needs you"
     }
+
+/** Where the projects will be, while nothing is known of them. */
+@Composable
+private fun RowsToCome() = Column(Modifier.clearAndSetSemantics { contentDescription = "Loading projects" }) {
+    val fill = TroupeTheme.colors.muted
+    listOf(0.34f, 0.46f, 0.28f, 0.4f).forEach { width ->
+        Row(
+            Modifier.fillMaxWidth().height(TroupeLayout.SheetRow).padding(start = TroupeLayout.SheetInset, end = TroupeLayout.RowEnd),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RowTile {}
+            Box(Modifier.fillMaxWidth(width).height(12.dp).background(fill, TroupeRadii.Full))
+        }
+    }
+}
 
 @Composable
 private fun Choices(onChats: Boolean, state: ShellUiState, changes: Map<String, DiffStat>, onEvent: (ShellEvent) -> Unit) {

@@ -143,6 +143,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
@@ -576,6 +577,7 @@ class ChatViewModel(
     /**
      * The top bar's branch (`describeProjectSubtitle`): a worktree chat's own, else the project
      * folder's from `/git/commit-context`, asked again after each turn ends. Null shows the project alone.
+     * Until the computer answers it is what that folder was on last, so the status after it stays where it is.
      */
     val branch: StateFlow<String?> = inputs
         .map { i -> i.workspace?.let { ws -> branchSource(i.chat)?.let { ws to it } } }
@@ -587,10 +589,13 @@ class ChatViewModel(
                 is BranchSource.Folder -> inputs.map { it.chat?.turnEnd }
                     .distinctUntilChanged()
                     .mapLatest { folderBranch(ws.files.commitContext(source.cwd)) }
-                    .onStart { emit(null) }
+                    .onEach { lastBranch[ws.hostId to source.cwd] = it }
+                    .onStart { emit(lastBranch[ws.hostId to source.cwd]) }
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    private val lastBranch = mutableMapOf<Pair<String, String>, String?>()
 
     /** The clock the work rows read: ticks every second while the turn or a subagent runs. */
     private val ticks: Flow<Long> = inputs
