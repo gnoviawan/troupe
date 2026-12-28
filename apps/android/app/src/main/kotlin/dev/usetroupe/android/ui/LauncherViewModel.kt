@@ -518,11 +518,13 @@ class LauncherViewModel(
             LaunchPlace.Folder -> WorkspaceResult.Ok(null)
             is LaunchPlace.Existing -> WorkspaceResult.Ok(place.worktree)
             LaunchPlace.New -> {
-                val base = shown?.baseBranch
                 val api = ws.worktrees
+                // A message sent while the computer was away can go out before anybody saw the branches.
+                val at = shown ?: path?.let { (api?.load(it) as? WorkspaceResult.Ok)?.value }?.let { workspaceOf(it, pick, ws.chats.value, canChange = true) }
+                val base = at?.baseBranch
                 // Never the project's folder instead: the user asked for a separate copy.
                 if (path == null || api == null || base == null) return WorkspaceResult.Failed(WorkspaceCodes.UNREACHABLE, "The computer did not list its branches.")
-                api.create(path, shown.newBranch, base, pick.createId)
+                api.create(path, at.newBranch, base, pick.createId)
             }
         }
     }
