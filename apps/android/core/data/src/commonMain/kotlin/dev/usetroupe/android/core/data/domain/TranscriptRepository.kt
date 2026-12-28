@@ -137,8 +137,11 @@ class TranscriptRepository(
         /** The one job writing [unsaved]. */
         var flushing: Job? = null
 
-        /** [state] came from the host, not only from the cache: worth keeping once the chat closes. */
-        var loaded = false
+        /** The cached events [state] was drawn from, null once it came from the host. */
+        var stored: List<Pair<Long, SessionEvent>>? = emptyList()
+
+        /** Worth keeping once the chat closes. */
+        val loaded: Boolean get() = stored == null
     }
 
     private val opened = LinkedHashMap<String, OpenChat>()
@@ -198,12 +201,14 @@ class TranscriptRepository(
             fromCache = cached.isNotEmpty(),
         )
         // Up to CACHE_WINDOW JSON frames: decoding and folding them is the heaviest step of an open.
-        val model = if (cached.isEmpty()) empty else withContext(compute) { TranscriptFold.applyAll(empty, cached.mapNotNull(::decodeCached)) }
+        val stored = if (cached.isEmpty()) emptyList() else withContext(compute) { cached.mapNotNull(::decodeCached) }
+        val model = if (stored.isEmpty()) empty else withContext(compute) { TranscriptFold.applyAll(empty, stored) }
         // Another open of this chat may have finished while this one read the cache.
         opened[chatId.value]?.let { return it.view }
         val entry = OpenChat(MutableStateFlow(model.withHostActivity()))
         entry.lastCachedSeq = model.lastSeq
         entry.cachedCount = cached.size
+        entry.stored = stored
         opened[chatId.value] = entry
 
         if (hostAway && cached.isNotEmpty()) {
@@ -221,7 +226,7 @@ class TranscriptRepository(
     /** Shows [model] as the chat was left and catches up with the host behind it. */
     private fun reopen(chatId: SessionId, model: TranscriptModel, agentId: AgentId?): StateFlow<TranscriptModel> {
         val entry = OpenChat(MutableStateFlow(model.copy(agentId = agentId ?: model.agentId, catchingUp = true).withHostActivity()))
-        entry.loaded = true
+        entry.stored = null
         entry.lastCachedSeq = model.lastSeq
         opened[chatId.value] = entry
         entry.job = scope.launch {
@@ -239,9 +244,10 @@ class TranscriptRepository(
 
     /**
      * Refetches the tail page. A model already ahead of the page (live events arrived first, or a
-     * refresh during a turn) keeps its items and only takes the metadata it lacks. A chat that
-     * continues an earlier session after an agent switch keeps the earlier part it drew, and
-     * draws it now when its own log fits in this page ([SwitchChain]).
+     * refresh during a turn) keeps its items and only takes the metadata it lacks. A model drawn from
+     * the cache holds only the end of the chat: the first page replaces it, and only the events after
+     * that page stay. A chat that continues an earlier session after an agent switch keeps the
+     * earlier part it drew, and draws it now when its own log fits in this page ([SwitchChain]).
      */
     suspend fun refresh(chatId: SessionId, agentId: AgentId? = null): TranscriptModel {
         val entry = opened[chatId.value] ?: return TranscriptModel(chatId, agentId = agentId)
@@ -256,12 +262,11 @@ class TranscriptRepository(
         }
         onHistoryPage(chatId, agentId ?: entry.state.value.agentId ?: page.metadata.agentId, page)
         val fetched = withContext(compute) { TranscriptFold.fromHistory(chatId, page, agentId ?: entry.state.value.agentId) }
-        // The host answers a tail that holds fewer messages than asked with the whole log.
-        val history = if (page.messages.size < pageSize) fetched.copy(hasOlder = false) else fetched
+        val history = if (page.isWholeLog(pageSize)) fetched.copy(hasOlder = false) else fetched
         // Read after the round trip: live events that landed meanwhile are part of the model.
         val current = entry.state.value
         val sameLog = current.logEpoch == null || history.logEpoch == null || current.logEpoch == history.logEpoch
-        val merged = if (sameLog && current.lastSeq > history.lastSeq) {
+        val merged = if (entry.loaded && sameLog && current.lastSeq > history.lastSeq) {
             current.copy(
                 title = history.title ?: current.title,
                 agentId = current.agentId ?: history.agentId,
@@ -272,21 +277,21 @@ class TranscriptRepository(
                 switches = SwitchChain.merge(current.switches, history.switches),
             )
         } else {
-            SwitchChain.keepEarlier(
-                current,
-                history.copy(
-                    agentId = agentId ?: history.agentId,
-                    fromCache = false,
-                    // Only the stream that follows ends this: the page may be older than the newest message.
-                    catchingUp = current.catchingUp,
-                    commands = history.commands ?: current.commands,
-                    // A history page has no usage: the last report stays until the next one.
-                    usage = current.usage,
-                ),
+            val fresh = history.copy(
+                agentId = agentId ?: history.agentId,
+                fromCache = false,
+                // Only the stream that follows ends this: the page may be older than the newest message.
+                catchingUp = current.catchingUp,
+                commands = history.commands ?: current.commands,
+                // A history page has no usage: the last report stays until the next one.
+                usage = current.usage,
             )
+            // The host's log leaves some events out, so the last ones the phone stored can be newer than all of it.
+            val newer = entry.stored.orEmpty().filter { (seq, _) -> sameLog && seq > history.lastSeq }
+            SwitchChain.keepEarlier(current, if (newer.isEmpty()) fresh else TranscriptFold.applyAll(fresh, newer))
         }
         entry.state.value = merged.withHostActivity()
-        entry.loaded = true
+        entry.stored = null
         rememberChat(chatId, page.metadata, merged)
         if (!merged.hasOlder && merged.earlier == null && merged.continuedFrom != null) earlierPage(chatId, entry, pageSize)
         return entry.state.value
@@ -482,7 +487,7 @@ class TranscriptRepository(
                 val withInstalls = TranscriptFold.restoreInstalls(withElicitations, snapshot.pendingMcpInstalls.orEmpty().installRequests())
                 // A reset replaces the log, and the snapshot carries the pending list of the same moment.
                 entry.state.value = TranscriptFold.restorePermissions(withInstalls, snapshot.pendingPermissions.orEmpty()).copy(catchingUp = false)
-                entry.loaded = true
+                entry.stored = null
                 cache(chatId, update.snapshot.events)
                 persistRow(chatId, entry.state.value)
             }
