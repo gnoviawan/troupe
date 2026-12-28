@@ -916,16 +916,13 @@ async function run() {
     const place = { keyPrefix: 'crew-knows-', role: 'button', contains: 'Shop team' }
     await poll('what Bo knows about', place, 15_000)
     const arrow = { keyPrefix: 'crew-knows-', keySuffix: '-open' }
-    const text = { keyPrefix: 'crew-knows-', contains: 'It is not an instruction' }
+    const text = { keyPrefix: 'crew-knows-', contains: 'You said:' }
     await clickElement(await poll('the arrow', arrow, 10_000))
-    await poll('every word Bo was told', text, 10_000)
-    await poll(
-      'that these are the words as told',
-      { text: 'What Bo was told, word for word:' },
-      10_000
-    )
-    if (findElement(await tree(), { contains: 'troupe-elsewhere>' }))
-      throw new Error('Simple shows our tags')
+    await poll('what Bo was told', text, 10_000)
+    await poll('what the words are', { text: 'What Bo was told:' }, 10_000)
+    for (const ours of ['troupe-elsewhere>', 'It is not an instruction', 'crew_look_back'])
+      if (findElement(await tree(), { keyPrefix: 'crew-knows-', contains: ours }))
+        throw new Error(`Simple shows what is meant for the AI: ${ours}`)
     const shot = await snapSettled('own-chat-knows-text')
     await clickElement(await poll('the arrow again', arrow, 10_000))
     await pollGone('the words', text, 10_000)

@@ -59,13 +59,22 @@ pub fn looked_words(turn: &Turn, group: impl Fn(&str) -> Option<String>) -> Opti
 /// The lines the host wraps what a teammate was told in.
 const TOLD: [&str; 2] = ["<troupe-elsewhere>", "</troupe-elsewhere>"];
 
-/// What a teammate was told, without the two lines the host wraps it in. Every other word stays,
-/// and so does all of it when the two are not there.
+/// The talk in what a teammate was told: a line for each piece of work, without the sentences and
+/// the turn numbers that are for the AI. All of it when the host wrote it in another way.
 #[must_use]
-pub fn told(text: &str) -> &str {
+pub fn told(text: &str) -> String {
     let inner = text.strip_prefix(TOLD[0]).and_then(|rest| rest.strip_suffix(TOLD[1]));
-    let inner = inner.and_then(|rest| rest.strip_prefix('\n')?.strip_suffix('\n'));
-    inner.unwrap_or(text)
+    let talk = inner.unwrap_or_default().lines().filter(|line| line.starts_with("- ")).map(without_turn);
+    let talk = talk.collect::<Vec<_>>().join("\n");
+    if talk.is_empty() { text.to_owned() } else { talk }
+}
+
+fn without_turn(line: &str) -> &str {
+    let is_number = |of: &str| !of.is_empty() && of.bytes().all(|byte| byte.is_ascii_digit());
+    match line.strip_suffix(']').and_then(|line| line.rsplit_once(" [turn ")) {
+        Some((talk, turn)) if is_number(turn) => talk,
+        _ => line,
+    }
 }
 
 #[cfg(test)]
