@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.triStateToggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
@@ -42,6 +43,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -112,7 +114,8 @@ private val TickShape = RoundedCornerShape(6.dp)
 
 /**
  * Picks one of many, like the files of a commit: 20dp in neutral ink, 48dp to touch. A pick-one list
- * never gets one. [label] says what it picks ("settings.tsx in the commit").
+ * never gets one. [label] says what it picks ("settings.tsx in the commit"). [partial] is ticked for a
+ * part only and draws a dash.
  */
 @Composable
 fun TickBox(
@@ -121,18 +124,19 @@ fun TickBox(
     label: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    partial: Boolean = false,
 ) {
     val colors = TroupeTheme.colors
     Box(
         modifier
             .size(TroupeTouch.Target)
-            .toggleable(
-                value = checked,
+            .triStateToggleable(
+                state = if (partial) ToggleableState.Indeterminate else ToggleableState(checked),
                 interactionSource = null,
                 indication = null,
                 enabled = enabled,
                 role = Role.Checkbox,
-                onValueChange = onCheckedChange,
+                onClick = { onCheckedChange(!checked) },
             )
             .semantics { contentDescription = label }
             .alpha(if (enabled) 1f else 0.5f),
@@ -146,7 +150,7 @@ fun TickBox(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            if (checked) Icon(TroupeIcons.Check, contentDescription = null, tint = colors.background, modifier = Modifier.size(14.dp))
+            if (checked) Icon(if (partial) TroupeIcons.Minus else TroupeIcons.Check, contentDescription = null, tint = colors.background, modifier = Modifier.size(14.dp))
         }
     }
 }
