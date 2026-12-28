@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
@@ -374,7 +375,7 @@ class ComposerOpeningTest {
         assertTrue(!isOpen())
     }
 
-    /** On a short screen the files leave first, and then the words why one was refused leave a short word behind. */
+    /** On a short screen the files leave first, and then the words why one was refused leave a few words behind. */
     @Test
     fun aRefusalOutlivesTheStripOfFiles() {
         val files = MenuFakes.attachments.draft.attachments.filterNot { it.mimeType.startsWith("image/") }.take(1)
@@ -393,14 +394,26 @@ class ComposerOpeningTest {
 
         composeRule.runOnIdle { height = 100 }
         composeRule.onNodeWithTag("composer-attach-notice").assertIsNotDisplayed()
-        composeRule.onNodeWithText("Not attached", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription(why).assertIsDisplayed()
+        composeRule.onNodeWithText("1 file, 1 not added", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("composer-refused-one", useUnmergedTree = true).assertContentDescriptionEquals("$why 1 file attached")
+        composeRule.onNodeWithTag("composer-refused", useUnmergedTree = true).assertIsNotDisplayed()
         composeRule.onNodeWithTag("composer-send").assertIsDisplayed()
+
+        composeRule.runOnIdle { fontScale = 1.5f }
+        composeRule.onNodeWithTag("composer-refused-one", useUnmergedTree = true).assertIsNotDisplayed()
+        composeRule.onNodeWithText("Not added", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("composer-refused", useUnmergedTree = true).assertContentDescriptionEquals("$why 1 file attached")
+        composeRule.runOnIdle { fontScale = 1f }
+
+        composeRule.runOnIdle { state = state.copy(draft = state.draft.copy(attachments = emptyList())) }
+        composeRule.onNodeWithTag("composer-refused", useUnmergedTree = true).assertIsDisplayed().assertContentDescriptionEquals(why)
+        composeRule.runOnIdle { state = state.copy(draft = state.draft.copy(attachments = files)) }
 
         composeRule.runOnIdle { height = 915 }
         composeRule.onNodeWithTag("composer-attachments").assertIsDisplayed()
         composeRule.onNodeWithText(why, useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("composer-refused").assertIsNotDisplayed()
+        composeRule.onNodeWithTag("composer-refused", useUnmergedTree = true).assertIsNotDisplayed()
+        composeRule.onNodeWithTag("composer-refused-one", useUnmergedTree = true).assertIsNotDisplayed()
     }
 
     @Test

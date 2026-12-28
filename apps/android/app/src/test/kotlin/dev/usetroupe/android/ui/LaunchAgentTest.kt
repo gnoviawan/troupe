@@ -14,6 +14,7 @@ import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.session.LinkState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -212,9 +213,17 @@ class LaunchAgentTest {
         runCurrent()
         assertEquals("Could not read the agents on Studio.", vm.state.value.banner?.title)
         assertEquals("Try again", vm.state.value.banner?.action?.label)
+        val answer = CompletableDeferred<Unit>()
+        ws.agentReads = answer
+        vm.onEvent(LauncherEvent.BannerActionTapped(BannerAction.TryAgain))
         vm.onEvent(LauncherEvent.BannerActionTapped(BannerAction.TryAgain))
         runCurrent()
-        assertEquals(1, ws.agentRefreshes)
+        assertEquals("a second tap asks nothing more", 1, ws.agentRefreshes)
+        assertEquals("Reading the agents on Studio…", vm.state.value.banner?.title)
+        assertNull("it works on it", vm.state.value.banner?.action)
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals("Could not read the agents on Studio.", vm.state.value.banner?.title)
 
         sessions.setLink(LinkState.Reconnecting(attempt = 1))
         runCurrent()

@@ -127,6 +127,8 @@ private data class LauncherLocal(
     val savedIn: List<String> = emptyList(),
     /** Home without a project got the words of a project that is gone. */
     val fromGone: Boolean = false,
+    /** The computer whose agents Try again reads now. */
+    val readsAgentsOf: String? = null,
     val assist: AssistLocal = AssistLocal(),
 ) {
     /** The picks made on [agentId]. A computer without that agent shows another one, which takes none of them. */
@@ -534,9 +536,21 @@ class LauncherViewModel(
             is LauncherEvent.BannerActionTapped -> when {
                 event.action == BannerAction.OpenAgents -> _nav.tryEmit(LauncherNav.Agents)
                 local.value.error != null && current.canLaunch -> onEvent(LauncherEvent.Launch)
-                else -> viewModelScope.launch { sessions.workspace.value?.let { if (it.agentsUnread.value) it.refreshAgents() else it.refresh() } }
+                else -> sessions.workspace.value?.let { ws -> if (ws.agentsUnread.value) readAgents(ws) else viewModelScope.launch { ws.refresh() } }
             }
             else -> Unit
+        }
+    }
+
+    private fun readAgents(ws: HostWorkspace) {
+        if (local.value.readsAgentsOf == ws.hostId) return
+        local.update { it.copy(readsAgentsOf = ws.hostId) }
+        viewModelScope.launch {
+            try {
+                ws.refreshAgents()
+            } finally {
+                local.update { if (it.readsAgentsOf == ws.hostId) it.copy(readsAgentsOf = null) else it }
+            }
         }
     }
 
@@ -763,7 +777,7 @@ class LauncherViewModel(
         val banner = l.error?.let { LauncherBanner.setupFailed(entry?.name ?: "Agent", "Could not start", it) }
             ?: LauncherBanner.FromGone.takeIf { l.fromGone && l.projectId == null }
             ?: l.savedIn.takeIf { it.isNotEmpty() }?.let { LauncherBanner.savedIn(it) }
-            ?: LauncherBanner.agentsUnread(facts.computer).takeIf { entry == null && d.unread }
+            ?: LauncherBanner.agentsUnread(facts.computer, reading = l.readsAgentsOf == d.hostId).takeIf { entry == null && d.unread }
             ?: ChatMapping.banner(entry)
         return LauncherUiState(
             projectName = project?.name,

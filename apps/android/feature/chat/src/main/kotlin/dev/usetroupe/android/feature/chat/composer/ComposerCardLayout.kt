@@ -40,7 +40,7 @@ internal class ComposerCardParts(
     val add: @Composable () -> Unit,
     /** How many files the draft has, for when [files] is not on the screen. */
     val count: @Composable () -> Unit,
-    /** In the place of [count], for when [refusal] is not on the screen. */
+    /** In the place of [count], for when [refusal] is not on the screen. The last one is the shortest, for a narrow line. */
     val refused: @Composable () -> Unit,
     /** Open only: the model and the mode, or the waveform. */
     val chips: @Composable () -> Unit,
@@ -123,11 +123,14 @@ private class CardPolicy(private val style: TextStyle, private val progress: () 
         val microphoneX = width - edge - slot - (microphone?.width ?: -gap)
         val moreX = microphoneX - if (more == null) 0 else more.width + gap
         val tools = edge + add.width + gap
-        val unsaid = refused.firstOrNull()?.takeIf { refusal == null && progress() > 0f }
-        val count = (unsaid ?: counts.firstOrNull())?.measure(Constraints(maxWidth = (moreX - gap - tools).coerceAtLeast(0)))
+        val unsaid = refused.takeIf { refusal == null && progress() > 0f }.orEmpty()
+        val left = (moreX - gap - tools).coerceAtLeast(0)
+        val whole = unsaid.dropLast(1).firstOrNull()?.measure(Constraints())?.takeIf { it.width <= left - LEAST_BESIDE.roundToPx() }
+        val brief = (unsaid.lastOrNull() ?: counts.firstOrNull())?.measure(Constraints(maxWidth = left))
+        val count = whole ?: brief
         // The strip and the count say the same, so one takes over from the other.
-        val counted = if (file == null || unsaid != null || p == 0f) 1f else 1f - p
-        val chipX = tools + if ((file == null || unsaid != null) && count != null) count.width + gap else 0
+        val counted = if (file == null || unsaid.isNotEmpty() || p == 0f) 1f else 1f - p
+        val chipX = tools + if ((file == null || unsaid.isNotEmpty()) && count != null) count.width + gap else 0
         val chip = if (p == 0f) null else chips.firstOrNull()?.measure(Constraints(maxWidth = (moreX - gap - chipX).coerceAtLeast(0)))
 
         // Two wraps, not one for each frame: beside the tools in the line, the card's width in every other state.
@@ -180,6 +183,9 @@ private class CardPolicy(private val style: TextStyle, private val progress: () 
         const val BAND = 0
         const val NOTE = 4
         const val COUNT = 10
+
+        /** What the model or the draft keeps beside the count. */
+        val LEAST_BESIDE = 80.dp
     }
 }
 

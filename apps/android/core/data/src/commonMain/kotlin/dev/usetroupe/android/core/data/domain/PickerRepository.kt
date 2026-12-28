@@ -118,9 +118,14 @@ data class SessionControls(
     }
 }
 
-/** Whether this list did not come. A connection that went away says so itself, and a computer without a stored list has none. */
+private val NO_LIST = setOf("not_found", "not_implemented")
+
+/**
+ * Whether this list did not come. A connection that went away says so itself, and a computer without a stored
+ * list, or too old to have one, has said all it will.
+ */
 private val WsResult<*>.unread: Boolean
-    get() = okOrNull() == null && errOrNull()?.code?.value != "not_found" &&
+    get() = okOrNull() == null && errOrNull()?.code?.value !in NO_LIST &&
         requestFailureOrNull().let { it != RequestFailure.Closed && it != RequestFailure.NotConnected }
 
 /** The chat whose controls [event] changes; null when it changes none. */
@@ -164,7 +169,7 @@ class PickerRepository(
 
     private val _unread = MutableStateFlow(false)
 
-    /** The last [refresh] did not get one of the two lists, though the connection held. False again once the next one starts. */
+    /** The last [refresh] that ended did not get one of the two lists, though the connection held. */
     val unread: StateFlow<Boolean> = _unread.asStateFlow()
 
     private val controls = ConcurrentMap<String, Held>()
@@ -206,7 +211,6 @@ class PickerRepository(
 
     /** Reloads the stored configs and the host catalog, then reprojects. */
     suspend fun refresh() {
-        _unread.value = false
         val store = link.request(WsMethods.StoreRead, StoreReadPayload(ACP_AGENTS_STORE_KEY))
         val storedReply = store.okOrNull()
         if (storedReply != null) {

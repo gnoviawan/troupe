@@ -543,8 +543,12 @@ class FakeWorkspace(
     override val agentsUnread = MutableStateFlow(false)
     var agentRefreshes = 0
 
+    /** Set to have the computer send its agents only when it completes. */
+    var agentReads: CompletableDeferred<Unit>? = null
+
     override suspend fun refreshAgents() {
         agentRefreshes++
+        agentReads?.await()
     }
 
     override val cards = MutableStateFlow(false)

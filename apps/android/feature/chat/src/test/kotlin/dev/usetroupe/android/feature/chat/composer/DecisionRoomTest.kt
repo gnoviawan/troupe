@@ -158,10 +158,13 @@ class DecisionRoomTest {
         assertEquals("${problems.size} problems in ${rooms.size * asks.size} layouts\n${problems.take(40).joinToString("\n")}\n", 0, problems.size)
     }
 
-    /** A request without room is not there at all, so nobody answers what they cannot read. The composer is whole all the same. */
+    /**
+     * In a room lower than [LOWEST_WITH_A_REQUEST] a request may be not there at all, so nobody answers what they
+     * cannot read. The composer is whole all the same.
+     */
     private fun lowProblems(): List<String> {
         val some = placed().any { node -> ask.buttons.any { node.words().startsWith(it) } }
-        return problems(if (some) ask else ask.copy(buttons = emptyList(), shows = emptyList(), question = null))
+        return problems(if (some || room.height >= LOWEST_WITH_A_REQUEST) ask else ask.copy(buttons = emptyList(), shows = emptyList(), question = null))
     }
 
     private fun placed() = composeRule.onAllNodes(SemanticsMatcher("any") { true }).fetchSemanticsNodes().filter { it.layoutInfo.isPlaced }
@@ -434,5 +437,8 @@ class DecisionRoomTest {
     private companion object {
         const val RUN = "Run this command?"
         const val KEYBOARD = 280
+
+        /** The header and the line of the composer take 126, a question with its buttons about 110. */
+        const val LOWEST_WITH_A_REQUEST = 260
     }
 }
