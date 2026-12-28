@@ -174,6 +174,14 @@ class ConnectorPagesTest {
     }
 
     @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    fun onANarrowPhoneTheRepairIsOnThePageAndTheRowSaysWhatIsWrong() {
+        list(ui(broken))
+        composeRule.onNodeWithContentDescription("Try Supabase again").assertDoesNotExist()
+        says("Needs sign-in", "Unreachable")
+    }
+
+    @Test
     @Config(qualifiers = "w360dp-h800dp-xhdpi")
     fun theListAtTwiceTheTextOnASmallPhone() {
         list(ui(broken), textScale = 2f)

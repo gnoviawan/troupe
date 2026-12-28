@@ -65,6 +65,7 @@ import dev.usetroupe.android.core.design.fadeEnd
 import dev.usetroupe.android.core.design.largeText
 import dev.usetroupe.android.core.design.mirrorInRtl
 import dev.usetroupe.android.core.design.pressFill
+import dev.usetroupe.android.core.design.sizeOf
 import dev.usetroupe.android.core.design.troupeShadow
 
 /** Where a row's top hairline starts: at the text, 14dp, or 44dp past an 18dp icon. */
@@ -350,7 +351,6 @@ private fun RowBody(
     }
     val hasLeading = leading != null || icon != null
     val under = !inGroup && largeText()
-    val valueUnder = under && value != null
     BoxWithConstraints(
         modifier
             .layoutId(if (hasLeading) DividerAfterIcon else DividerPlain)
@@ -360,6 +360,7 @@ private fun RowBody(
         contentAlignment = Alignment.CenterStart,
     ) {
         val valueMax = maxWidth * 0.45f
+        val valueUnder = value != null && !inGroup && (under || !fitsBeside(title, value, valueMax, maxWidth, hasLeading, chevron, sizes))
         Row(
             Modifier
                 .fillMaxWidth()
@@ -407,6 +408,14 @@ private fun RowBody(
             }
         }
     }
+}
+
+/** A row is known by its title, so on a narrow phone the value makes room for it. */
+@Composable
+private fun fitsBeside(title: String, value: CharSequence, valueMax: Dp, width: Dp, leading: Boolean, chevron: Boolean, sizes: RowSizes): Boolean {
+    val ends = sizes.start + if (chevron) sizes.chevronEnd + sizes.chevron + sizes.gap else sizes.end
+    val words = width - ends - if (leading) sizes.icon + sizes.gap else 0.dp
+    return sizeOf(title, sizes.title).width + sizes.gap + minOf(sizeOf(value.toString(), sizes.value).width, valueMax) <= words
 }
 
 @Composable
