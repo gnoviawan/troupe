@@ -2,7 +2,7 @@
 //! A message is taken back whole or it stays, whatever its turns are at.
 
 use super::*;
-use crate::crew::rooms::model::{End, Entry, Target, Waiting};
+use crate::crew::rooms::model::{End, Entry, NewTurn, Target, Waiting};
 use crate::crew::rooms::store::DB_FILE_NAME;
 
 const GROUP: &str = "launch";
@@ -163,6 +163,39 @@ fn a_turn_the_chat_gave_back_has_not_read_it() {
     let back = room.store.requeue(&ids[1], Waiting::Busy, 3);
     assert_eq!(back.unwrap().unwrap().state, TurnState::Queued);
     assert!(matches!(room.take_back(&ids[0]), TakeBack::Gone(_)));
+}
+
+/// "Try again" queues a second turn on the message.
+#[test]
+fn a_teammate_who_tries_again_has_read_it() {
+    let failed = || End::Failed("turn_failed");
+    let room = Room::new();
+    let again = |ids: &[String]| {
+        let tried = room.store.turn(&ids[1]).unwrap().unwrap();
+        let ana = Target {
+            member_id: "ana".to_string(),
+            name: "ANA".to_string(),
+            hire: 1,
+        };
+        let again = NewTurn::again(&tried, ana, None);
+        room.store.queue(&again, 4).unwrap();
+    };
+    let ids = room.post("Send the offer", &["ana"], None);
+    room.run(&ids[1]);
+    let ended = room.store.finish(&ids[1], TurnState::Running, failed(), 3);
+    ended.unwrap().unwrap();
+    again(&ids);
+    let before = room.shown();
+    assert_eq!(room.read_by(&ids[0]), ["ANA"]);
+    assert_eq!(room.shown(), before);
+
+    // No agent of hers ever got a place for this one.
+    let ids = room.post("Oops", &["ana"], None);
+    room.store.take(&ids[1], 2).unwrap().unwrap();
+    let ended = room.store.finish(&ids[1], TurnState::Running, failed(), 3);
+    assert_eq!(ended.unwrap().unwrap().started_at, None);
+    again(&ids);
+    assert!(matches!(room.take_back(&ids[0]), TakeBack::Gone(turns) if turns.len() == 2));
 }
 
 #[test]

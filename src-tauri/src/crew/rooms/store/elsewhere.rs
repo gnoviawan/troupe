@@ -122,7 +122,8 @@ impl RoomStore {
         }
 
         let mut query = db.prepare_cached(&format!(
-            "SELECT {COLUMNS} FROM entry AS tried WHERE {ELSEWHERE} AND (state = 'running'
+            "SELECT {COLUMNS} FROM entry AS tried WHERE {ELSEWHERE}
+             AND ((state = 'running' AND started_at IS NOT NULL)
                  OR (state = 'failed' AND finished_at >= ?4 AND NOT EXISTS (
                      SELECT 1 FROM entry AS again WHERE again.request_id = tried.request_id
                      AND again.retry_of = tried.id)))

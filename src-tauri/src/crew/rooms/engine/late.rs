@@ -2,7 +2,7 @@
 //! sub-agent reported, the user sent an edited draft, the turn took longer than
 //! the group waits, or the agent woke up by itself. The words would only be in
 //! a chat that no list shows, so they get an entry of their own at the end of
-//! the group ([`Turn::follows`]).
+//! the group (`Turn::follows`).
 //!
 //! The entry is made with the first words, approval or question. A wake that
 //! ends without any leaves nothing in the group.
@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use super::{hire, log_turn, now, Outcome, RoomsEngine, Tried};
 use crate::crew::rooms::installed;
-use crate::crew::rooms::model::{turn_of_chat_turn, End, Target, Turn};
+use crate::crew::rooms::model::{turn_of_chat_turn, End, Target};
 use crate::crew::rooms::sink::{EndedLate, How, LateWork};
 use crate::crew::rooms::store::{Late, Scope};
 

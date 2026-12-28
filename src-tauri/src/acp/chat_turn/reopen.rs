@@ -20,7 +20,6 @@ use crate::automation::agents::{AgentRegistry, FILE_NAME};
 use crate::logging::redact_session_id;
 
 const NOT_RESTORED: &str = "the agent could not restore the saved session";
-const SETTINGS_NOT_RESTORED: &str = "the saved model or mode could not be restored";
 
 /// The step of a reopen that failed, for the caller-safe reason.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,7 +67,7 @@ pub(crate) fn caller_safe_reason(detail: &str, step: ReopenStep) -> &'static str
     match step {
         ReopenStep::Spawn => "agent failed to start",
         ReopenStep::Restore => NOT_RESTORED,
-        ReopenStep::Settings => SETTINGS_NOT_RESTORED,
+        ReopenStep::Settings => "the saved model or mode could not be restored",
     }
 }
 
@@ -79,23 +78,21 @@ pub(crate) enum RecoverError {
     SessionGone,
     /// It waits: as many agents are open as may be ([`crate::crew::room_to_reopen`]).
     NoRoom,
-    /// The agent runs and did not open the session, or not with its model and
-    /// mode. It may at the next try, or it has lost the session and does not
-    /// say so in words the host knows.
-    NotRestored(&'static str),
-    /// Any other reason, a sign-in or a full disk for example. It says nothing
-    /// about the session.
+    /// The agent runs and did not open the session. It may at the next try, or
+    /// it has lost the session and does not say so in words the host knows.
+    NotRestored,
+    /// Any other reason, a sign-in, an agent that ended or a full disk for
+    /// example. It says nothing about the session.
     Failed(String),
 }
 
 impl std::fmt::Display for RecoverError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::SessionGone => f.write_str(NOT_RESTORED),
+            Self::SessionGone | Self::NotRestored => f.write_str(NOT_RESTORED),
             Self::NoRoom => {
                 f.write_str("too many agents are open; the chat waits for a free place")
             }
-            Self::NotRestored(reason) => f.write_str(reason),
             Self::Failed(reason) => f.write_str(reason),
         }
     }
@@ -148,17 +145,13 @@ pub(crate) async fn owner_for_send(
 }
 
 /// Log the raw failure (masked) and return the caller-safe reason.
-fn refuse(chat: &SessionId, step: ReopenStep, detail: &str) -> RecoverError {
-    let reason = caller_safe_reason(detail, step);
+fn refuse(chat: &SessionId, step: ReopenStep, detail: &str) -> &'static str {
     log::warn!(
         "[chat-send] chat {} reopen failed at {step:?}: {}",
         redact_session_id(&chat.0),
         redact_line(&crate::acp::limit_runtime::scrub(detail, chat))
     );
-    match reason {
-        NOT_RESTORED | SETTINGS_NOT_RESTORED => RecoverError::NotRestored(reason),
-        _ => RecoverError::Failed(reason.to_string()),
-    }
+    caller_safe_reason(detail, step)
 }
 
 /// Log a persistence failure and return the caller-safe reason.
@@ -318,9 +311,8 @@ async fn reopen_on_new_agent(
         };
         if let Some(crew) = &crew {
             // About the member, not the session.
-            crew.verify().map_err(|detail| {
-                RecoverError::Failed(refuse(chat, ReopenStep::Restore, &detail).to_string())
-            })?;
+            crew.verify()
+                .map_err(|detail| refuse(chat, ReopenStep::Restore, &detail))?;
         }
         crate::acp::limit_runtime::reopen(acp, moving, &agent, chat, &recipe, "chat-send")
             .await
@@ -328,8 +320,10 @@ async fn reopen_on_new_agent(
                 let reason = refuse(chat, ReopenStep::Restore, &failure.to_string());
                 if failure.session_is_gone() {
                     RecoverError::SessionGone
+                } else if reason == NOT_RESTORED && failure.is_unexplained() {
+                    RecoverError::NotRestored
                 } else {
-                    reason
+                    reason.into()
                 }
             })?;
         let settings = async {
@@ -345,7 +339,7 @@ async fn reopen_on_new_agent(
             persistence
                 .restore_session_model(&chat.0, saved_model.0.clone(), saved_model.1.clone())
                 .await;
-            return Err(refuse(chat, ReopenStep::Settings, &detail));
+            return Err(refuse(chat, ReopenStep::Settings, &detail).into());
         }
         writer_ready(persistence, chat, &agent)
             .await

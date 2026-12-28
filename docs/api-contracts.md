@@ -2022,6 +2022,8 @@ How it runs:
 - **Lost chat:** when the member's chat for a group does not open any more, the turn goes on
   in a new chat and has `reason` `new_chat`. This happens at once when the agent says that it
   does not have the session, and otherwise after 3 failures in a row over at least 30 minutes.
+  Only a refusal of the agent counts: one that ran out of time, ended, asks for a sign-in or is
+  at a limit says nothing about the session.
   The old chat stays to be read. The member's own chat is never replaced.
 - **Account change:** when the host cuts a turn off to move the chat to another account, the
   turn stays `running` while the chat goes on in a new turn. That turn's end and reply count.
@@ -2174,16 +2176,18 @@ It ends in one of two ways, however often and from however many devices it is as
 
 - `{ "takenBack": true, "readBy": [] }`: nobody has read it. The message and the turns
   that waited on it are out of the conversation, and no member is ever told about it. The
-  `command_id` that sent the message posts nothing any more, also after a host restart:
-  `crew_group_send` then answers `{ "entries": [] }`.
+  `command_id` that sent the message posts nothing any more, also after a host restart.
+  `crew_group_send` with it answers `{ "entries": [] }`, or its first reply again while the
+  host still has that one, so ignore entries that are known to be gone.
 - `{ "takenBack": false, "readBy": [{ "memberId": "ben", "memberName": "Ben" }] }`: these
   members were given it, with a turn of its own or with what is new in the group. Nothing
   changes. `crew_turn_stop` with the message's id as `requestId` stops the work on it, and
   the message stays.
 
 A member who had a turn that started after the message was posted has read it, also when that
-turn failed or was stopped. One who still has the message to answer has not. An id that is no
-message of the group is `not_found`.
+turn failed or was stopped. One who still has the message to answer for the first time has not,
+and a turn that ended before it had a `startedAt` told nobody anything. An id that is no message
+of the group is `not_found`.
 
 The delta of the `group:<groupId>` scope then has `removed`, the ids of the entries that are
 gone; drop them and take no older copy of them. Its `entries` are the same turns as `stopped`,
@@ -2260,7 +2264,7 @@ A member can have several chats. Each is for one place, and the place of a chat 
 - A chat for a place opens with the account that was picked for the member's own chat, and with the model, thinking and mode the member has then. A later change reaches the chats that are opened after it.
 - When the group of a chat is deleted, the reply does not wait for the chat. The host stops its agent, or ends only this chat on an agent that has others too, and deletes it in the background. It goes on with that after a restart. Until then the chat is in no `chats` or `retainedChats` list, and what its agent still asks for goes to the user. A group made later with the same id starts with new chats.
 - While a chat is opened, moved, ended or deleted the host knows it as the member's, so the member's approval policy holds from its first tool call. In a chat of a member who was let go every request goes to the user, also one of a sub-agent whose own profile approves by itself. That does not end with later turns in the member's old personal chat: the host cannot tell there whether a sub-agent is for a new message or goes on with the member's work, so it rather asks too often. A new quick chat follows the profile.
-- An older host does not know these chats. When it writes `crew.json` it drops `placeChats` and what `retainedChats` says beyond the folder, so such a chat stands among the quick chats from then on, also after the host is updated again, and the member gets a new chat for the place.
+- An older host does not know these chats. When it writes `crew.json` it drops `placeChats` and what `retainedChats` says beyond the folder, so such a chat stands among the quick chats from then on, also after the host is updated again, and the member gets a new chat for the place. An older host also runs the turns of a group in the member's own chat again, and takes what the chat for the group was told as known there. So the member does not know what the group said in the meantime; the group still shows it.
 
 ### Members that ask first
 
@@ -2496,7 +2500,9 @@ uses this redacted title. `preview` is empty without an input, else JSON with th
 shape of it and never a word: for an object a list of `{fieldBytes, value}`, where
 a text reads `[text: N bytes]`, then `{"…": "N more fields"}` for those that did not
 fit, then `{"hidden": N}` for the fields left out because their name sounds like a
-credential. Hosts older than that last entry leave those out and say nothing, so
+credential. It counts the fields of the input itself: inside a field, one with such a name is
+left out without a word, so say that everything is shown only when every field is text.
+Hosts older than that last entry leave those out and say nothing, so
 without it a client must not claim that it shows everything. Device identity comes from the authenticated principal and
 name from the host registry. Answers without device identity remain supported.
 The list contains pending entries first, then at most 50 resolved entries,

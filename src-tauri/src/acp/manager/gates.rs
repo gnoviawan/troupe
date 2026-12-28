@@ -192,6 +192,15 @@ pub(crate) fn is_reopen_unsupported(error: &str) -> bool {
     error.starts_with(REOPEN_UNSUPPORTED_PREFIX)
 }
 
+/// Whether `error`, of a call to an agent, only says that no answer came: the
+/// agent ended, or the time ran out.
+pub(crate) fn is_unanswered(error: &str) -> bool {
+    error == "Incoming transport closed"
+        || error.starts_with("agent thread ")
+        || error.starts_with("unknown agent: ")
+        || error.contains(" timed out after ")
+}
+
 /// Capability gate for `session/load`: requires the agent's `loadSession`
 /// capability. Returns a typed error (without contacting the agent) when it is
 /// absent. Extracted so the real gate can be unit-tested without an AppHandle.

@@ -168,17 +168,15 @@ fn says_session_is_lost(error: &agent_client_protocol::Error, session_id: &str) 
         format!("invalid session identifier \"{id}\""),
     ];
     let data = extract_error_data_text(error.data.as_ref());
-    [Some(error.message.as_str()), data.as_deref()]
-        .into_iter()
-        .flatten()
-        .map(str::to_ascii_lowercase)
-        .any(|text| {
-            named.iter().any(|words| text.contains(words))
-                || matches!(
-                    text.trim().trim_end_matches('.'),
-                    "session not found" | "no previous sessions found for this project"
-                )
-        })
+    let says_so = |text: &str| {
+        let text = text.to_ascii_lowercase();
+        named.iter().any(|words| text.contains(words))
+            || matches!(
+                text.trim().trim_end_matches('.'),
+                "session not found" | "no previous sessions found for this project"
+            )
+    };
+    says_so(&error.message) || data.as_deref().is_some_and(says_so)
 }
 
 /// [`acp_err_wire_string`] for a refused `session/load` or `session/resume`: a

@@ -151,6 +151,17 @@ fn what_runs_or_failed_within_a_day_goes_on_and_leaves_the_mark() {
 }
 
 #[test]
+fn a_turn_without_a_place_for_its_agent_does_not_go_on_yet() {
+    let (store, _dir) = store();
+    let entries = store.post(GROUP, "Go", &[], vec![target("ana")], None, NOW);
+    let turn = entries.unwrap()[1].id().to_string();
+    store.take(&turn, NOW).unwrap().unwrap();
+    assert_eq!(news(&store), Elsewhere::default());
+    store.begin(&turn, NOW).unwrap().unwrap();
+    assert_eq!(ids(&news(&store).now), [turn.as_str()]);
+}
+
+#[test]
 fn work_says_who_asked_for_it() {
     let (store, _dir) = store();
     // Nobody asks ana, who has ben count.
