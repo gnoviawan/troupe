@@ -89,8 +89,6 @@ internal fun FilesPage(app: NavScope, route: FilesRoute) {
 internal fun FilesTab(app: NavScope, shell: ShellUiState, tabBar: @Composable () -> Unit) {
     LaunchedEffect(Unit) { app.vms.files.open() }
     val files by app.vms.files.state.collectAsStateWithLifecycle()
-    // A branch picked here is the header's too.
-    LaunchedEffect(files.changes.branch) { app.vms.shell.tick() }
     FilesScreen(state = files, scope = shell.scope(Tab.Files), onEvent = app.vms.files::onEvent, tabBar = tabBar)
 }
 
@@ -104,6 +102,7 @@ internal fun CoroutineScope.collectFiles(app: NavScope) {
                 is FilesNav.OpenChange -> app.nav.openOn(Tab.Files, FilesRoute.GitDiff(nav.path, nav.staged))
                 is FilesNav.OpenCommit -> app.nav.openOn(Tab.Files, FilesRoute.Commit(nav.hash))
                 is FilesNav.OpenCommitDiff -> app.nav.openOn(Tab.Files, FilesRoute.CommitDiff(nav.hash, nav.path))
+                FilesNav.BranchChanged -> app.vms.shell.tick()
                 FilesNav.OpenProjects -> app.vms.shell.onEvent(ShellEvent.OpenScope(Tab.Files))
                 FilesNav.Back -> app.nav.editTab(Tab.Files, BackStack::pop)
                 is FilesNav.Mention -> {
