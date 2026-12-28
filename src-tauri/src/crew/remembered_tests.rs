@@ -1,7 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+use super::row::WAY_BACK_MS;
 use super::*;
 use crate::crew::memory::MemoryChange;
 use crate::crew::test_member;
+use troupe_protocol::ws::CrewRememberedKind;
 
 const FRIDAY: &str = "- Invoices go out on Fridays <!-- crew-note:inv added:1 -->\n";
 const MONDAY: &str = "- Invoices go out on Mondays <!-- crew-note:inv added:2 -->\n";
@@ -379,4 +381,35 @@ async fn work_that_nobody_hears_of_does_not_count_for_ever() {
     shop.end().await;
     let turns = [None, Some("crew-2".to_string())];
     assert_eq!(ana.turns(), turns);
+}
+
+#[tokio::test]
+async fn the_words_of_a_note_a_person_took_out_are_gone_after_a_day() {
+    let ana = ana();
+    ana.writes("- Goes by bike\n");
+    let turn = ana.begins("own", "1").await;
+    ana.writes(&format!("- Goes by bike\n{FRIDAY}{MONDAY}"));
+    turn.end().await;
+    let friday = ana.changes()[0].id.clone();
+    let bike = ana.store.member_memory("ana").unwrap().notes[0].id.clone();
+    let removed = ana.store.change_memory("ana", MemoryChange::Remove(&bike));
+    let removed = removed.unwrap().change_id.unwrap();
+    ana.store.set_remembered(&friday, true).unwrap();
+
+    // Until then both come back, and what is back stays.
+    ana.store.drop_past(now_ms() + WAY_BACK_MS - 60_000);
+    ana.store.set_remembered(&removed, true).unwrap();
+    ana.store.set_remembered(&friday, false).unwrap();
+    ana.store.drop_past(now_ms() + WAY_BACK_MS);
+    assert_eq!(ana.changes().len(), 3);
+    ana.store.set_remembered(&removed, false).unwrap();
+    ana.store.set_remembered(&friday, true).unwrap();
+
+    ana.store.drop_past(now_ms() + WAY_BACK_MS);
+    // What the member wrote and nobody took out stays.
+    let left = ana.only_change();
+    assert_eq!(left.text.as_deref(), Some("Invoices go out on Mondays"));
+    let saved = std::fs::read_to_string(ana.dir.path().join(FILE_NAME)).unwrap();
+    assert!(!saved.contains("bike") && !saved.contains("Fridays"));
+    assert!(ana.store.set_remembered(&removed, true).is_err());
 }

@@ -19,7 +19,8 @@
 //!
 //! The changes are in `crew-remembered.json`, next to the crew record, because
 //! the words of a note that is gone are only there. Those of a note that looks
-//! like a secret are not saved. No words go into a log.
+//! like a secret are not saved, and those a person took out go after
+//! [`row::WAY_BACK_MS`]. No words go into a log.
 //!
 //! Locks: the writer of the crew, then the one in here. The second is never
 //! held while a watcher is told. A reading holds the writer, also in [`hears`]:
@@ -36,7 +37,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::time::Instant;
-use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewRemembered, CrewRememberedKind};
+use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewRemembered};
 
 use super::memory::fits;
 use super::model::{CrewError, CrewState, MemberId};
@@ -47,7 +48,9 @@ use crate::acp::{atomic_file, events};
 use crate::web::sink::AcpEvent;
 
 mod lines;
+mod row;
 use lines::{changes, digest, swapped, Change, Line};
+use row::Row;
 
 /// The watch scope, next to `""` and `"requests"`.
 pub const REMEMBERED_SCOPE: &str = "remembered";
@@ -63,95 +66,11 @@ const MAX_SENT: usize = 300;
 const MAX_AT_ONCE: usize = 100;
 /// The bytes of saved lines. The oldest changes go first.
 const MAX_SAVED: usize = 2 * 1024 * 1024;
+
 /// Work without a turn ends when its agent said nothing for
 /// [`UNPROMPTED_STALE`], and that is told. A chat that is silent for longer
 /// than that and a bit does not work, whatever was told of it.
 const SILENT_FOR: Duration = Duration::from_secs(UNPROMPTED_STALE.as_secs() + 60);
-
-/// One change of one note.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Row {
-    id: String,
-    rev: u64,
-    member_id: String,
-    /// The member's `createdAt`: which hire of the id has the notes.
-    hire: u64,
-    from: CrewNoteFrom,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    before: Option<Line>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    after: Option<Line>,
-    /// See [`Change::below`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    below: Option<String>,
-    secret: bool,
-    undone: bool,
-}
-
-impl Row {
-    fn kind(&self) -> CrewRememberedKind {
-        match (&self.before, &self.after) {
-            (None, _) => CrewRememberedKind::Added,
-            (Some(_), Some(_)) => CrewRememberedKind::Changed,
-            (Some(_), None) => CrewRememberedKind::Removed,
-        }
-    }
-
-    /// What is in the file as this left it, and what the next press puts there.
-    fn swap(&self) -> (Option<&Line>, Option<&Line>) {
-        let (before, after) = (self.before.as_ref(), self.after.as_ref());
-        if self.undone {
-            (before, after)
-        } else {
-            (after, before)
-        }
-    }
-
-    fn bytes(&self) -> usize {
-        let raw = |line: &Option<Line>| line.as_ref()?.raw.as_ref().map(String::len);
-        raw(&self.before).unwrap_or(0) + raw(&self.after).unwrap_or(0)
-    }
-
-    fn view(&self) -> CrewRemembered {
-        let said = |line: &Option<Line>| line.as_ref().filter(|_| !self.secret)?.said();
-        let kind = self.kind();
-        let removed = kind == CrewRememberedKind::Removed;
-        let (_, to) = self.swap();
-        CrewRemembered {
-            id: self.id.clone(),
-            rev: self.rev,
-            member_id: self.member_id.clone(),
-            kind,
-            text: said(if removed { &self.before } else { &self.after }),
-            before: said(&self.before).filter(|_| kind == CrewRememberedKind::Changed),
-            secret: self.secret,
-            from: self.from.clone(),
-            undone: self.undone,
-            can_undo: to.is_none_or(|to| to.raw.is_some()),
-        }
-    }
-
-    /// The row as it is saved.
-    fn on_disk(&self) -> Self {
-        let mut row = self.clone();
-        if row.secret {
-            for line in row.before.iter_mut().chain(row.after.iter_mut()) {
-                line.raw = None;
-            }
-            // The one that is not in the file can no longer be put there.
-            let gone = if row.undone {
-                &mut row.after
-            } else {
-                &mut row.before
-            };
-            if let Some(line) = gone {
-                line.digest.clear();
-            }
-        }
-        row
-    }
-}
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Saved {
@@ -258,6 +177,7 @@ impl Held {
                 below: change.below,
                 secret,
                 undone: false,
+                taken_out_at: None,
             });
             ids.push(id);
         }
@@ -399,6 +319,12 @@ impl Remembered {
             work.is_some_and(|work| work.alone.is_some())
         });
         watched.map(|(hire, _)| hire.clone()).collect()
+    }
+
+    /// Whether words are here that go by now.
+    pub(super) fn has_past(&self, now: u64) -> bool {
+        let held = self.held.lock();
+        held.saved.changes.iter().any(|row| row.is_past(now))
     }
 
     /// Drops the changes of members who are no longer on the crew, and what
@@ -647,6 +573,19 @@ impl CrewStore {
         self.remembered.publish(&found);
     }
 
+    /// Drops the changes whose words a person took out a day before `now`. No
+    /// watcher is told: there is nothing to show instead.
+    pub(super) fn drop_past(&self, now: u64) {
+        let _writer = self.writer.lock();
+        if self.writable().is_err() || !self.remembered.has_past(now) {
+            return;
+        }
+        let mut held = self.remembered.held.lock();
+        held.saved.changes.retain(|row| !row.is_past(now));
+        drop(held);
+        self.remembered.save();
+    }
+
     /// The hire of `member` that is on the crew.
     pub(super) fn hire_of(&self, member: &MemberId) -> Option<Hire> {
         let state = self.state();
@@ -725,6 +664,7 @@ impl CrewStore {
             if let Some(row) = held.saved.changes.iter_mut().find(|row| row.id == id) {
                 row.undone = undone;
                 row.rev = rev;
+                row.taken_out_at = to.is_none().then(now_ms);
             }
         }
         log::info!(
