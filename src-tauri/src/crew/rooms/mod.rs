@@ -14,6 +14,8 @@
 //! While a turn runs, those who watch its group read the answer as it is
 //! written ([`live`]).
 //!
+//! A member can go on with a job round after round until it is done ([`works`]).
+//!
 //! Clients read and change it over `/ws` (`crew_group_messages`,
 //! `crew_group_file`, `crew_group_send`, `crew_group_mark_read`,
 //! `crew_message_take_back`, `crew_turn_stop`, `crew_turn_retry`, `crew_turn_continue`,
@@ -30,6 +32,7 @@ pub mod store;
 pub mod text;
 pub mod watch;
 pub(crate) mod who_first;
+pub mod works;
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};

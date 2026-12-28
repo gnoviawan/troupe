@@ -39,6 +39,8 @@ pub use read_mark::ReadMark;
 mod take_back;
 pub use take_back::TakeBack;
 mod waits;
+mod works;
+pub use works::Works;
 
 use super::files::{RoomFile, RoomFiles};
 use super::model::{
@@ -199,6 +201,29 @@ CREATE TABLE file_copy (
 );
 CREATE INDEX idx_file_copy_member ON file_copy(member_id);
 "#,
+    // Jobs that go on until they are done ([`works`]). `work_json` is the whole
+    // job; the columns are what it is looked up by. A chat has one that goes
+    // on. `work_id` marks a turn that is a round of one. `work_shown` has a row
+    // once a screen that draws the card was connected.
+    r#"
+CREATE TABLE work (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    rev INTEGER NOT NULL,
+    chat_id TEXT NOT NULL,
+    group_id TEXT,
+    state TEXT NOT NULL,
+    work_json TEXT NOT NULL
+);
+CREATE UNIQUE INDEX idx_work_running ON work(chat_id) WHERE state IN ('working', 'waiting');
+CREATE INDEX idx_work_chat ON work(chat_id);
+CREATE INDEX idx_work_state ON work(state, rev);
+CREATE TABLE work_shown (
+    id INTEGER PRIMARY KEY CHECK (id = 0),
+    at INTEGER NOT NULL
+);
+ALTER TABLE entry ADD COLUMN work_id TEXT;
+"#,
 ];
 
 /// The `reason` of a turn that did not fail but began a new chat, see
@@ -277,6 +302,7 @@ impl RoomStore {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         migrate(&db)?;
         fill_posted_rev(&db)?;
+        works::host_started(&db)?;
         log::info!("[crew-rooms] store opened");
         Ok(Self {
             db: Mutex::new(db),
@@ -845,6 +871,7 @@ fn read_turn_row(row: &Row<'_>) -> Result<Turn> {
         finished_at: row.get("finished_at")?,
         hire: row.get("hire")?,
         start_rev: row.get("start_rev")?,
+        work_id: row.get("work_id")?,
     })
 }
 

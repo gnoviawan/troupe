@@ -1,0 +1,324 @@
+//! Work until it is done: a job that a member goes on with, round after round,
+//! until all its parts are there. The store keeps each job as one [`Work`],
+//! and its card is an entry of the `works` scope of the `crew` watch.
+//!
+//! Three things change a job, and each has one way in:
+//! - the member offers it or says how far it is: `RoomsEngine::tell_work`,
+//! - a turn of its chat ended, a round or a person's: `RoomsEngine::work_turn_over`,
+//! - a person presses a button of the card: `RoomsEngine::answer_work`.
+//!
+//! What follows a turn is in `decide` and nowhere else. A round is counted
+//! with [`Work::begin_round`], and the time at work goes by [`Work::is_in`].
+//! No round starts here yet.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use troupe_protocol::ws::{
+    CrewWork, CrewWorkAnswer, CrewWorkPart, CrewWorkPhase, CrewWorkState, CrewWorkWhy,
+    CrewWorksWatchDelta, CrewWorksWatchState,
+};
+
+mod changes;
+mod decide;
+mod told;
+pub use changes::{Press, WorkError};
+pub use decide::{counts_after, decide, Step, TurnEnd};
+pub use told::{Heard, Seat, Told, TurnBy, WorkRefused};
+
+use super::store::RoomStore;
+use crate::web::watch::WatchKind;
+use crate::web::WsRelaySink;
+
+/// Every job that is not over and the newest ones that are.
+pub const WORKS_SCOPE: &str = "works";
+/// The rounds of a job when the person picked no number.
+pub const ROUNDS: u32 = 10;
+/// The numbers of rounds a person can pick.
+const ROUNDS_TO_PICK: [u32; 3] = [5, 10, 25];
+/// Time at work that one yes allows.
+const WORK_MS: u64 = 3 * 60 * 60 * 1000;
+/// How long a job that needs an answer waits for it.
+const UNANSWERED_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+
+/// What the member said with its last call in a turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wish {
+    GoOn,
+    Done,
+    /// It asked the person something in its reply.
+    AskUser,
+    /// It waits for something outside, for [`Work::wait_ms`].
+    Wait,
+    Cannot,
+    /// The person told it to stop.
+    UserStopped,
+    /// The word of a newer host.
+    #[serde(other)]
+    Unknown,
+}
+
+/// The round in which the member checks once more what it calls done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LastLook {
+    #[default]
+    No,
+    /// The round that comes next or runs is the last look.
+    Due,
+    Made,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Counts {
+    /// Rounds in a row without a newly done part.
+    pub since_new: u32,
+    /// Times the member wanted to wait since the last newly done part.
+    pub looks: u32,
+    /// Rounds in a row that ended with an error.
+    pub failed: u32,
+}
+
+/// A job as the store keeps it. A new field needs `#[serde(default)]`: the rows
+/// are JSON, so they need no migration for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Work {
+    pub id: String,
+    pub rev: u64,
+    pub chat_id: String,
+    pub group_id: Option<String>,
+    pub member_id: String,
+    pub hire: i64,
+    /// The turn of the chat whose answer the card stands under.
+    pub turn_id: String,
+    pub goal: String,
+    pub total: Option<u32>,
+    pub parts: Vec<CrewWorkPart>,
+    /// The parts as they were when the last turn ended. Every call of a turn is
+    /// compared with them, so a second one replaces the first.
+    pub before: Vec<CrewWorkPart>,
+    pub state: CrewWorkState,
+    pub phase: Option<CrewWorkPhase>,
+    pub why: Option<CrewWorkWhy>,
+    pub said: Option<String>,
+    pub words: Option<String>,
+    /// `None` until the member calls in the turn that runs.
+    pub wish: Option<Wish>,
+    pub wait_ms: Option<u64>,
+    pub rounds: u32,
+    pub rounds_max: u32,
+    pub round_turns: Vec<String>,
+    /// The turn of the chat that is the running round.
+    pub open_round: Option<String>,
+    /// The turn of the chat that was the last to count, so none counts twice.
+    pub ended_turn: Option<String>,
+    pub worked_ms: u64,
+    pub worked_max_ms: u64,
+    pub working_since: Option<u64>,
+    pub counts: Counts,
+    pub last_look: LastLook,
+    pub next_at: Option<u64>,
+    /// The command of the last press.
+    pub command_id: Option<String>,
+    pub created_at: u64,
+    pub changed_at: u64,
+    pub ended_at: Option<u64>,
+}
+
+impl Work {
+    /// Rounds follow each other or are to go on by themselves. A chat has one
+    /// such job.
+    #[must_use]
+    pub const fn is_running(&self) -> bool {
+        matches!(self.state, CrewWorkState::Working | CrewWorkState::Waiting)
+    }
+
+    /// The member asked the person something, who answers with a message.
+    #[must_use]
+    pub fn is_asking(&self) -> bool {
+        self.state == CrewWorkState::Halted && self.why == Some(CrewWorkWhy::Asks)
+    }
+
+    /// Time at work until `now`.
+    #[must_use]
+    pub fn worked(&self, now: u64) -> u64 {
+        let running = self.working_since.map(|since| now.saturating_sub(since));
+        self.worked_ms.saturating_add(running.unwrap_or(0))
+    }
+
+    /// The presses it takes now. The card shows these and the host takes no
+    /// other.
+    #[must_use]
+    pub fn answers(&self) -> &'static [CrewWorkAnswer] {
+        use CrewWorkAnswer::{GoOn, LookNow, No, Stop};
+        match (self.state, self.why) {
+            (CrewWorkState::Offered, _) => &[GoOn, No],
+            (CrewWorkState::Working, _)
+            | (CrewWorkState::Waiting, Some(CrewWorkWhy::AiLimit))
+            | (CrewWorkState::Halted, Some(CrewWorkWhy::Asks | CrewWorkWhy::HandOffs)) => &[Stop],
+            (CrewWorkState::Waiting, _) => &[LookNow, Stop],
+            (CrewWorkState::Halted | CrewWorkState::Unknown, _) => &[GoOn, Stop],
+            (CrewWorkState::Ended, Some(CrewWorkWhy::Stopped | CrewWorkWhy::Declined)) => &[GoOn],
+            (CrewWorkState::Ended, _) => &[],
+        }
+    }
+
+    /// `turn` of the chat is the next round. It is counted, unless it does a
+    /// failed one again.
+    pub fn begin_round(&mut self, turn: &str) {
+        if self.counts.failed == 0 || self.rounds == 0 {
+            self.rounds += 1;
+        }
+        self.state = CrewWorkState::Working;
+        self.why = None;
+        self.next_at = None;
+        self.round_turns.push(turn.to_string());
+        self.open_round = Some(turn.to_string());
+    }
+
+    /// What it does from `now` on. Time counts as work only while the member is
+    /// at it.
+    pub fn is_in(&mut self, phase: Option<CrewWorkPhase>, now: u64) {
+        self.phase = phase;
+        if matches!(phase, Some(CrewWorkPhase::Round | CrewWorkPhase::LastLook)) {
+            self.working_since.get_or_insert(now);
+        } else {
+            self.worked_ms = self.worked(now);
+            self.working_since = None;
+        }
+    }
+
+    /// A turn of the chat ended as `how`: what [`decide`] says happens.
+    pub fn turn_over(&mut self, how: TurnEnd, now: u64) {
+        let step = decide(self, how, now);
+        if step == Step::Stay {
+            return;
+        }
+        self.counts = counts_after(self, how);
+        if self.last_look == LastLook::Due && !matches!(step, Step::Again { .. } | Step::LastLook) {
+            let was_made = self.open_round.is_some() && self.wish.is_some();
+            self.last_look = if was_made {
+                LastLook::Made
+            } else {
+                LastLook::No
+            };
+        }
+        self.before = self.parts.clone();
+        let said = self.said.take();
+        self.rest(CrewWorkState::Working, None, now);
+        match step {
+            Step::Stay | Step::Round => {}
+            Step::LastLook => self.last_look = LastLook::Due,
+            Step::Again { at } => self.next_at = Some(at),
+            Step::Wait { until, why } => {
+                (self.state, self.why) = (CrewWorkState::Waiting, why);
+                self.next_at = Some(until);
+                self.said = said;
+            }
+            Step::Halt(why) => {
+                (self.state, self.why) = (CrewWorkState::Halted, Some(why));
+                self.said = said;
+            }
+            Step::End(why) => self.end(why, now),
+        }
+    }
+
+    pub fn end(&mut self, why: CrewWorkWhy, now: u64) {
+        self.rest(CrewWorkState::Ended, Some(why), now);
+        self.ended_at = Some(now);
+    }
+
+    /// Nothing of it runs from `now` on, and nothing is left of the last turn.
+    fn rest(&mut self, state: CrewWorkState, why: Option<CrewWorkWhy>, now: u64) {
+        self.is_in(None, now);
+        (self.state, self.why) = (state, why);
+        self.open_round = None;
+        (self.wish, self.wait_ms, self.next_at) = (None, None, None);
+    }
+
+    /// The person said yes, to `rounds` more or to what is left.
+    fn start(&mut self, rounds: Option<u32>, now: u64) {
+        if let Some(rounds) = rounds.or((self.rounds >= self.rounds_max).then_some(ROUNDS)) {
+            self.rounds_max = self.rounds.saturating_add(rounds);
+        }
+        self.rest(CrewWorkState::Working, None, now);
+        self.worked_max_ms = self.worked_ms.saturating_add(WORK_MS);
+        self.counts = Counts::default();
+        self.said = None;
+        self.ended_at = None;
+    }
+
+    /// The person does not want to wait for `next_at`.
+    fn look_now(&mut self, now: u64) {
+        self.rest(CrewWorkState::Working, None, now);
+        self.said = None;
+    }
+
+    /// The job as clients read it.
+    #[must_use]
+    pub fn card(&self) -> CrewWork {
+        CrewWork {
+            id: self.id.clone(),
+            rev: self.rev,
+            member_id: self.member_id.clone(),
+            chat_id: self.chat_id.clone(),
+            group_id: self.group_id.clone(),
+            turn_id: self.turn_id.clone(),
+            goal: self.goal.clone(),
+            total: self.total,
+            parts: self.parts.clone(),
+            state: self.state,
+            phase: self.phase,
+            why: self.why,
+            said: self.said.clone(),
+            words: self.words.clone(),
+            rounds: self.rounds,
+            rounds_max: self.rounds_max,
+            round_turns: self.round_turns.clone(),
+            worked_ms: self.worked_ms,
+            working_since: self.working_since,
+            next_at: self.next_at,
+            answers: self.answers().to_vec(),
+            created_at: self.created_at,
+            ended_at: self.ended_at,
+        }
+    }
+}
+
+/// The state of the `works` scope.
+pub fn works_value(store: &RoomStore) -> rusqlite::Result<Value> {
+    let works = store.works()?.iter().map(Work::card).collect();
+    Ok(json!(CrewWorksWatchState { works }))
+}
+
+/// Sends the jobs `changed` as they are now, and that `removed` are gone. The
+/// rows are read as the delta goes out, so a later delta never carries an older
+/// row.
+pub(super) fn send_works(
+    relay: &WsRelaySink,
+    store: &RoomStore,
+    changed: &[String],
+    removed: Vec<String>,
+) {
+    if changed.is_empty() && removed.is_empty() {
+        return;
+    }
+    relay.watches().publish(WatchKind::Crew, WORKS_SCOPE, || {
+        let works = changed.iter().filter_map(|id| {
+            store.work(id).unwrap_or_else(|error| {
+                log::warn!("[crew-rooms] a change of work {id} was not sent: {error}");
+                None
+            })
+        });
+        json!(CrewWorksWatchDelta {
+            works: works.map(|work| work.card()).collect(),
+            removed,
+        })
+    });
+}
+
+#[cfg(test)]
+#[path = "works_tests.rs"]
+pub(crate) mod tests;
