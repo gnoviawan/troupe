@@ -1,6 +1,7 @@
 import { UNASSIGNED_PROJECT_ID } from '@shared/types/web-projects.types'
 import { toast } from 'sonner'
 import { UNTITLED_HOST_TITLE } from '@/lib/acp-history-persistence'
+import { chatOpenAsked } from '@/lib/chat-open-timing'
 import { focusComposerWhenReady } from '@/lib/focus-composer'
 import { logFrontendError } from '@/lib/log-api'
 import { navigateToChatSession, navigateToWorkspaceRoot } from '@/lib/router-navigate'
@@ -17,8 +18,9 @@ import {
 import { leaveSshWorkspaceIfOpen } from '@/stores/ssh-store'
 
 /**
- * A chat with no project: `quick` (ADR-0006) or `older` (a legacy
- * unassigned session, read-only). Neither lives in a project pane tree.
+ * A chat with no project: `quick` (ADR-0006, or a crew member's home chat,
+ * which opens the same way) or `older` (a legacy unassigned session,
+ * read-only). Neither lives in a project pane tree.
  */
 export type NoProjectChat = 'quick' | 'older'
 
@@ -29,7 +31,7 @@ export function noProjectChatKind(
 ): NoProjectChat | null {
   const session = state.sessions[sessionId]
   const entry = state.sessionIndex.find((item) => item.id === sessionId)
-  if ((session?.kind ?? entry?.kind) === 'quick') return 'quick'
+  if (session?.kind ?? entry?.kind) return 'quick'
   const projectId = session?.projectId || entry?.projectId
   return projectId === UNASSIGNED_PROJECT_ID ? 'older' : null
 }
@@ -103,6 +105,7 @@ export function openNoProjectHistoryChat(
   kind: NoProjectChat,
   source: string
 ): void {
+  chatOpenAsked(sessionId)
   showNoProjectChat(sessionId, kind, source)
   void useAcpStore
     .getState()

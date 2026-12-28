@@ -11,7 +11,7 @@ use model::workspace::Tab;
 use rune::{El, PointerPress, Tx, col, el, icon, row, text, text_input};
 use theme::Tokens;
 use ui::overlay::Modal;
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_SM, TEXT_SM_SEMIBOLD, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -68,10 +68,11 @@ pub fn rail_section(s: &State, t: &'static Tokens) -> Option<El> {
             .items_center()
             .radius(6.0)
             .hover(c.row_hover)
+            .press(c.foreground.alpha(0.06))
             .focusable(true)
             .focus_ring(2.0, 0.0, c.focus_ring)
             .child(icon(glyph("Server"), 14.0).color(c.muted_foreground).a11y_hidden())
-            .child(text(profile.name.clone()).font(sans(13.0, 500.0, 18.0)).color(c.foreground).single_line().truncate().min_w(0.0).grow(1.0))
+            .child(text(profile.name.clone()).font(TEXT_XS_MEDIUM).color(c.foreground).single_line().truncate().min_w(0.0).grow(1.0))
             .on_press(move |s: &mut State| s.ssh.model.select_profile(Some(&id)))
             .on_secondary_press(move |s: &mut State, at: PointerPress, _tx: &mut Tx| s.ssh_open_host_menu(&menu_id, Some(at), true));
         if active {
@@ -83,7 +84,7 @@ pub fn rail_section(s: &State, t: &'static Tokens) -> Option<El> {
         list = list.child(line);
     }
     if s.ssh.model.profiles.is_empty() && s.ssh.model.is_loaded {
-        list = list.child(text("No hosts yet").font(sans(12.0, 400.0, 18.0)).color(c.muted_foreground).px(8.0).py(4.0));
+        list = list.child(text("No hosts yet").font(TEXT_XS).color(c.muted_foreground).px(8.0).py(4.0));
     }
     Some(col().w_full().child(el().h(12.0)).child(ui::shell::section_header(t, "SSH", Some(add))).child(el().h(2.0)).child(list))
 }
@@ -136,6 +137,7 @@ fn tab_chip(t: &Tokens, id: &str, label: &str, active: bool, status: Option<rune
         .items_center()
         .radius(6.0)
         .hover(c.row_hover)
+        .press(c.foreground.alpha(0.06))
         // Every tab stays in the tab order. Delete closes only a session tab.
         .focusable(true)
         .on_press(move |s: &mut State| s.ssh.model.set_active_tab(&tab))
@@ -153,7 +155,7 @@ fn tab_chip(t: &Tokens, id: &str, label: &str, active: bool, status: Option<rune
     if let Some(color) = status {
         chip = chip.child(dot(color));
     }
-    chip = chip.child(text(label.to_owned()).font(sans(12.0, 500.0, 18.0)).color(if active { c.foreground } else { c.muted_foreground }).single_line());
+    chip = chip.child(text(label.to_owned()).font(TEXT_XS_MEDIUM).color(if active { c.foreground } else { c.muted_foreground }).single_line());
     if closable {
         let tab = id.to_owned();
         chip = chip.child(
@@ -204,7 +206,7 @@ fn session_view(s: &State, t: &'static Tokens, session: &Session) -> El {
         .gap(8.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
-        .child(text(address_label(&profile)).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).grow(1.0).single_line().truncate())
+        .child(text(address_label(&profile)).font(MONO_XS).color(c.muted_foreground).grow(1.0).single_line().truncate())
         .child(files);
     let mut main = col().grow(1.0).min_w(0.0).h_full();
     if let Some(panel) = panel {
@@ -225,7 +227,7 @@ fn session_view(s: &State, t: &'static Tokens, session: &Session) -> El {
 fn connection_panel(s: &State, t: &'static Tokens, session: &Session, profile: &Profile) -> El {
     let c = &t.colors;
     let tab = session.id.clone();
-    let card = col().key("ssh-connection-panel").w_full().max_w(520.0).padding(20.0).gap(16.0).radius(10.0).border(1.0, c.border).fill(c.card);
+    let card = col().key("ssh-connection-panel").w_full().max_w(520.0).padding(20.0).gap(16.0).radius(12.0).border(1.0, c.border).fill(c.card);
     let card = if let Some(prompt) = &session.host_key_prompt {
         card.child(crate::ssh_files_view::host_key_question(t, &tab, prompt))
     } else if let Some(prompt) = &session.credential_prompt {
@@ -234,7 +236,7 @@ fn connection_panel(s: &State, t: &'static Tokens, session: &Session, profile: &
             SecretKind::Passphrase => "Key passphrase",
         };
         let (submit, cancel) = (tab.clone(), tab.clone());
-        let field = text_input(&s.ssh.secret, sans(14.0, 400.0, 20.0))
+        let field = text_input(&s.ssh.secret, TEXT_SM)
             .single_line()
             .align_y(rune::Align::Center)
             .secure()
@@ -259,8 +261,8 @@ fn connection_panel(s: &State, t: &'static Tokens, session: &Session, profile: &
             .build(t)
             .key("ssh-save-secret")
             .on_press(|s: &mut State| s.ssh.save_secret = !s.ssh.save_secret);
-        card.child(text(error.as_ref().map_or_else(|| format!("{kind} needed"), |e| e.title.clone())).font(sans(14.0, 600.0, 20.0)).color(c.foreground).role("heading"))
-            .children(error.map(|e| text(e.body).font(sans(13.0, 400.0, 20.0)).color(c.muted_foreground)))
+        card.child(text(error.as_ref().map_or_else(|| format!("{kind} needed"), |e| e.title.clone())).font(TEXT_SM_SEMIBOLD).color(c.foreground).role("heading"))
+            .children(error.map(|e| text(e.body).font(TEXT_SM).color(c.muted_foreground)))
             .child(field)
             .child(
                 row()
@@ -286,10 +288,10 @@ fn connection_panel(s: &State, t: &'static Tokens, session: &Session, profile: &
                 std::cmp::Ordering::Greater => ("ChevronRight", c.muted_foreground),
             };
             stages = stages.child(
-                row().gap(8.0).items_center().child(icon(glyph(name), 14.0).color(ink)).child(text(messages::stage_label(stage, profile)).font(sans(13.0, 400.0, 20.0)).color(ink)),
+                row().gap(8.0).items_center().child(icon(glyph(name), 14.0).color(ink)).child(text(messages::stage_label(stage, profile)).font(TEXT_SM).color(ink)),
             );
         }
-        card.child(text(format!("Connecting to {}", profile.name)).font(sans(14.0, 600.0, 20.0)).color(c.foreground).role("heading"))
+        card.child(text(format!("Connecting to {}", profile.name)).font(TEXT_SM_SEMIBOLD).color(c.foreground).role("heading"))
             .child(stages)
             .child(row().w_full().justify_end().child(Button::new("Cancel").variant(ButtonVariant::Ghost).size(ButtonSize::Sm).build(t).key("ssh-cancel").on_press(move |s: &mut State| s.ssh_cancel(&tab))))
     } else {
@@ -307,9 +309,9 @@ fn connection_panel(s: &State, t: &'static Tokens, session: &Session, profile: &
         actions = actions.child(
             Button::new(if session.ended.is_some() { "Reconnect" } else { "Try again" }).size(ButtonSize::Sm).build(t).key("ssh-retry").on_press(move |s: &mut State| s.ssh_retry(&retry)),
         );
-        card.child(text(message.title).font(sans(14.0, 600.0, 20.0)).color(c.foreground).role("heading"))
-            .child(text(message.body).font(sans(13.0, 400.0, 20.0)).color(c.muted_foreground))
-            .children(detail.map(|d| text(d).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).selectable(true)))
+        card.child(text(message.title).font(TEXT_SM_SEMIBOLD).color(c.foreground).role("heading"))
+            .child(text(message.body).font(TEXT_SM).color(c.muted_foreground))
+            .children(detail.map(|d| text(d).font(MONO_XS).color(c.muted_foreground).selectable(true)))
             .child(actions)
     };
     col().w_full().padding(24.0).items_center().child(card)
@@ -326,7 +328,7 @@ pub fn dialogs(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
 
 pub(crate) fn field(t: &Tokens, label: &str, edit: &rune::TextEdit, key: &str, on_edit: fn(&mut State) -> &mut rune::TextEdit, secret: bool, placeholder: &str) -> El {
     let c = &t.colors;
-    let mut input = text_input(edit, sans(14.0, 400.0, 20.0))
+    let mut input = text_input(edit, TEXT_SM)
         .single_line()
         .align_y(rune::Align::Center)
         .key(key.to_owned())
@@ -346,7 +348,7 @@ pub(crate) fn field(t: &Tokens, label: &str, edit: &rune::TextEdit, key: &str, o
     if secret {
         input = input.secure();
     }
-    col().w_full().gap(4.0).child(text(label.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground)).child(input)
+    col().w_full().gap(4.0).child(text(label.to_owned()).font(TEXT_XS_MEDIUM).color(c.muted_foreground)).child(input)
 }
 
 fn editor_group(t: &Tokens, title: &str, body: El) -> El {
@@ -355,7 +357,7 @@ fn editor_group(t: &Tokens, title: &str, body: El) -> El {
         .gap(8.0)
         .role("group")
         .label(title.to_owned())
-        .child(text(title.to_owned()).font(sans(13.0, 600.0, 18.0)).color(t.colors.foreground))
+        .child(text(title.to_owned()).font(TEXT_SM_SEMIBOLD).color(t.colors.foreground))
         .child(body)
 }
 
@@ -386,13 +388,13 @@ fn host_editor(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let mut sign_in = col()
         .w_full()
         .gap(12.0)
-        .child(col().gap(4.0).child(text("Sign in with").font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground)).child(methods));
+        .child(col().gap(4.0).child(text("Sign in with").font(TEXT_XS_MEDIUM).color(c.muted_foreground)).child(methods));
     sign_in = match form.auth.as_str() {
         "key" => crate::ssh_keys_view::key_fields(s, t, layer).into_iter().fold(sign_in, |col, e| col.child(e)),
         "password" => sign_in.child(crate::ssh_keys_view::password_field(s, t)),
         _ => sign_in.child(
             text("Uses the keys loaded in your SSH agent (ssh-agent, Pageant or the Windows OpenSSH agent). Nothing secret is stored by Troupe.")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .wrap(),
         ),
@@ -401,7 +403,7 @@ fn host_editor(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .w_full()
         .gap(12.0)
         .child(field(t, "Label", &form.name, "ssh-form-name", |s| &mut s.ssh.form.name, false, ""))
-        .child(text("Shown in the host list and on session tabs. Defaults to the address.").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+        .child(text("Shown in the host list and on session tabs. Defaults to the address.").font(TEXT_XS).color(c.muted_foreground))
         .child(
             row()
                 .w_full()
@@ -409,7 +411,7 @@ fn host_editor(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                 .child(field(t, "Group", &form.group, "ssh-form-group", |s| &mut s.ssh.form.group, false, "None").grow(1.0))
                 .child(field(t, "Tags", &form.tags, "ssh-form-tags", |s| &mut s.ssh.form.tags, false, "prod, web").grow(1.0)),
         )
-        .child(text("Separate tags with commas.").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+        .child(text("Separate tags with commas.").font(TEXT_XS).color(c.muted_foreground));
     let mut body = col()
         .w_full()
         .gap(16.0)
@@ -417,7 +419,7 @@ fn host_editor(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .child(editor_group(t, "Sign-in", sign_in))
         .child(editor_group(t, "Organize", organize));
     if let Some(error) = &form.error {
-        body = body.child(text(error.clone()).font(sans(13.0, 400.0, 20.0)).color(c.destructive).role("alert"));
+        body = body.child(text(error.clone()).font(TEXT_SM).color(c.destructive).role("alert"));
     }
     let footer = row()
         .w_full()
@@ -458,7 +460,7 @@ pub(crate) fn confirm(t: &'static Tokens, spec: Confirm<'_>, layer: &mut Vec<El>
                 .key("confirm")
                 .on_press(move |s: &mut State| on_confirm(s)),
         );
-    let body = col().w_full().gap(16.0).child(text(message).font(sans(14.0, 400.0, 20.0)).color(c.muted_foreground)).child(footer);
+    let body = col().w_full().gap(16.0).child(text(message).font(TEXT_SM).color(c.muted_foreground)).child(footer);
     Modal::new(key, title).width(440.0).child(body).open(true).on_close(move |s: &mut State| on_cancel(s)).build(t, layer);
 }
 

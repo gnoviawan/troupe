@@ -613,3 +613,50 @@ async fn subscribe_lists_a_pending_mcp_install_until_it_resolves() {
     let payload = subscribe_reply(&relay, json!({"sessionId": SID})).await;
     assert_eq!(payload["pendingMcpInstalls"], json!([]));
 }
+
+#[tokio::test]
+async fn subscribe_lists_the_open_consents_apart_from_the_approvals() {
+    use crate::acp::host_ticket::{ComuConsentAction, ComuTicketRequest, HostTickets};
+    use crate::browser_automation::core::ports::{ConsentOption, TicketId};
+
+    let relay = Arc::new(WsRelaySink::new());
+    relay.seed_session_for_test(SID);
+    let rendezvous = Arc::new(PermissionRendezvous::default());
+    relay.set_rendezvous(Arc::clone(&rendezvous));
+    let payload = subscribe_reply(&relay, json!({"sessionId": SID})).await;
+    assert_eq!(
+        payload["pendingConsents"],
+        json!([]),
+        "a host that raised none says so"
+    );
+
+    let sink: Arc<dyn EventSink> = Arc::clone(&relay) as Arc<dyn EventSink>;
+    let tickets = rendezvous
+        .host_tickets_or_attach(|| Arc::new(HostTickets::new(vec![sink], Box::new(|_| true))));
+    let id = TicketId::mint();
+    let request_id = id.as_str().to_string();
+    let waiting = tickets.request_comu(
+        ComuTicketRequest {
+            id,
+            session_id: SID.into(),
+            project_id: "p1".into(),
+            app_name: "Notes".into(),
+            app_id: "com.example.notes".into(),
+            action: ComuConsentAction::DriveApp,
+            tool_name: "click".into(),
+            options: &ConsentOption::ALL,
+        },
+        std::time::Duration::from_secs(5),
+    );
+    let payload = subscribe_reply(&relay, json!({"sessionId": SID})).await;
+    assert_eq!(payload["pendingConsents"][0]["requestId"], request_id);
+    assert_eq!(
+        payload["pendingConsents"][0]["_meta"]["termul"]["comu"]["appName"],
+        "Notes"
+    );
+    assert_eq!(payload["pendingPermissions"], json!([]));
+
+    drop(waiting);
+    let payload = subscribe_reply(&relay, json!({"sessionId": SID})).await;
+    assert_eq!(payload["pendingConsents"], json!([]));
+}

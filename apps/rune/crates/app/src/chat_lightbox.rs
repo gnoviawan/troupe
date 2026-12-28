@@ -188,15 +188,28 @@ pub(crate) fn opener() -> ui::chat::attachments::OnImageOpen<State> {
 }
 
 /// The viewer, when it is open.
-pub fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
+pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let Some(viewer) = s.session.chat.lightbox.as_ref().filter(|_| s.overlays.is_open(LIGHTBOX)) else { return };
     let picture = s.session.chat.images.as_ref().and_then(|store| store.get(viewer.current().source.key()));
     let actions = lightbox::Actions::<State> {
         close: Rc::new(State::close_lightbox),
-        step: Rc::new(State::lightbox_step),
+        lens: |s: &mut State| s.session.chat.lightbox.as_mut(),
+        zoom_key: Rc::new(|s: &State, key: &rune::KeyEvent| zoom_shortcut(s, key)),
         download: Rc::new(State::download_chat_image),
     };
-    lightbox::view(t, viewer, picture, actions, layer);
+    lightbox::view(t, viewer, picture, phone, actions, layer);
+}
+
+/// The whole-UI zoom shortcut `key` is bound to, which zooms the picture while the viewer is
+/// open: the user's own bindings, or the defaults (`Ctrl+=` on desktop, `Alt+=` on web).
+pub(crate) fn zoom_shortcut(s: &State, key: &rune::KeyEvent) -> Option<lightbox::ZoomKey> {
+    let chord = crate::keys::chord(key, s.shortcuts.platform)?;
+    match model::shortcuts::find_match(&s.shortcuts, &chord)?.id.as_str() {
+        "zoomIn" => Some(lightbox::ZoomKey::In),
+        "zoomOut" => Some(lightbox::ZoomKey::Out),
+        "zoomReset" => Some(lightbox::ZoomKey::Fit),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

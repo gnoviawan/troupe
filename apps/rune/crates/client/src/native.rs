@@ -22,7 +22,7 @@ use tungstenite::protocol::WebSocketConfig;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
 
-use crate::http::{COMMAND_ID_HEADER, HttpError, HttpRequest, Method, parse_body};
+use crate::http::{COMMAND_ID_HEADER, HttpError, HttpRequest, Method, RawWindow, parse_body, raw_body, raw_window};
 use crate::machine::{Config, Effect, Event, Machine, SocketEvent};
 
 /// How long a socket thread blocks on a read before it checks for frames to
@@ -640,9 +640,22 @@ pub fn http_get_bytes_with(
 ) -> Result<Vec<u8>, HttpError> {
     // `/health` is public, and a probe must not wait on a session exchange.
     if path == "/health" {
-        return bytes_once(config, path, extra, None);
+        return bytes_once(config, path, extra, None).and_then(|(status, body)| raw_body(status, body));
     }
-    with_session(config, extra, |session| bytes_once(config, path, extra, session.as_deref()))
+    with_session(config, extra, |session| {
+        bytes_once(config, path, extra, session.as_deref()).and_then(|(status, body)| raw_body(status, body))
+    })
+}
+
+/// `GET` one `/fs/raw` byte window (`path` carries its `offset` and `length`).
+pub fn http_get_window_with(
+    config: &Config,
+    path: &str,
+    extra: &[(String, String)],
+) -> Result<RawWindow, HttpError> {
+    with_session(config, extra, |session| {
+        bytes_once(config, path, extra, session.as_deref()).and_then(|(status, body)| raw_window(status, body))
+    })
 }
 
 fn bytes_once(
@@ -650,7 +663,7 @@ fn bytes_once(
     path: &str,
     extra: &[(String, String)],
     session: Option<&str>,
-) -> Result<Vec<u8>, HttpError> {
+) -> Result<(u16, Vec<u8>), HttpError> {
     let agent = http_agent();
     let url = format!("{}{}", config.base_url.trim_end_matches('/'), path);
     let network = |e: ureq::Error| HttpError::Network(e.to_string());
@@ -668,10 +681,7 @@ fn bytes_once(
     let mut response = builder.call().map_err(network)?;
     let status = response.status().as_u16();
     let bytes = response.body_mut().with_config().limit(MAX_RAW_BYTES + 1).read_to_vec().map_err(network)?;
-    if (200..300).contains(&status) {
-        return Ok(bytes);
-    }
-    parse_body(status, &bytes).and(Err(HttpError::Network(format!("HTTP {status}"))))
+    Ok((status, bytes))
 }
 
 /// The largest picture [`http_get_image`] reads: the host's image limit (`MEDIA_MAX_BYTES.image`).

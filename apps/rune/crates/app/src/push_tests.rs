@@ -710,6 +710,7 @@ fn launch_deep_link_opens_the_target_chat_in_workspace() {
         ..Default::default()
     }));
     assert_eq!(s.session.chat_route.pending.as_deref(), Some("s1"));
+    assert!(s.session.chat.opens.is_waiting_for("s1"), "a press on a notification is timed");
     assert!(s.chat_route_tick(), "tick opens the deep-linked chat");
     let opened = model::workspace::leaves(s.session.workspace.root())
         .into_iter()

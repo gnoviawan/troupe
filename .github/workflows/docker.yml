@@ -88,6 +88,10 @@ jobs:
             "$BASE_URL/fs/mkdir" | jq -e '.success == true'
           test -d workspace/created-by-ci
 
+          touch workspace/created-by-ci/needle.txt
+          curl -fsS -H "$auth" "$BASE_URL/search/file-names?root=/workspace&query=needle" \
+            | jq -e '.data.files | any(.path == "created-by-ci/needle.txt")'
+
           if docker compose logs termul-server | grep -qF "$token"; then
             echo "The server printed the auth token." >&2
             exit 1

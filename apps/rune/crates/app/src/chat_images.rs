@@ -19,6 +19,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use model::chat_media::ImageSource;
+use model::picture_bytes::picture_bytes;
 use rune::{Image, ImageCache, Waker};
 
 /// What the store keeps before it lets the least recently used pictures go: decoded pixels
@@ -79,7 +80,7 @@ impl ChatImages {
         }
         let image = match ImageSource::from_key(src) {
             Some(ImageSource::Data(url)) => {
-                data_url_bytes(&url).map(|bytes| self.cache.load(bytes))
+                data_url_bytes(&url).map(|bytes| self.cache.load(picture_bytes(&bytes)))
             }
             Some(ImageSource::File(_)) => return self.want(src),
             // On the web the host fetches through `/chat/image`, not the browser's `fetch`:
@@ -205,7 +206,9 @@ impl ChatImages {
             self.bytes
                 .borrow_mut()
                 .insert(key.to_owned(), shared.clone());
-            self.cache.load(shared)
+            let picture = picture_bytes(&shared);
+            // The usual file is all picture, and then the decoder shares these bytes.
+            if picture.len() == shared.len() { self.cache.load(shared) } else { self.cache.load(picture) }
         });
         self.seen.borrow_mut().insert(key.to_owned(), image);
         true
@@ -288,6 +291,9 @@ fn base64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+#[cfg(test)]
+#[path = "chat_images_props_tests.rs"]
+mod props_tests;
 #[cfg(test)]
 #[path = "chat_images_tests.rs"]
 mod tests;

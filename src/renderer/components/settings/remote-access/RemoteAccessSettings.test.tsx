@@ -374,9 +374,7 @@ describe('Remote access page', () => {
     requestRemoteAccessPageIntent({ kind: 'add-device' })
     render(<RemoteAccessSettings />)
     const dialog = screen.getByRole('dialog', { name: 'Add a device' })
-    expect(
-      within(dialog).getByText('Turn on Reachable through Troupe Connect first.')
-    ).toBeInTheDocument()
+    expect(within(dialog).getByText('Turn on Share this computer first.')).toBeInTheDocument()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Change' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Set up' })).toHaveFocus())
   })

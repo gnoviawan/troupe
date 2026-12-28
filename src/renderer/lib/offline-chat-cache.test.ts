@@ -94,6 +94,17 @@ it('deletes durable data after a transient write failure enters memory fallback'
   expect(await createOfflineChatCache(async () => store, 100).get('A', 'c1')).toBeNull()
 })
 
+it('a failed eviction leaves the durable cache in use', async () => {
+  const { rows, store } = backend()
+  const cache = createOfflineChatCache(async () => store, 100)
+  await cache.put('A', 'crew', 'copy')
+  vi.spyOn(store, 'delete').mockRejectedValueOnce(new Error('busy'))
+  expect(await cache.evict('A', 'crew')).toBe(false)
+  expect(await cache.put('A', 'c1', 'aaaa')).toBe(true)
+  expect(await cache.evict('A', 'crew')).toBe(true)
+  expect([...rows.keys()]).toEqual(['A/c1'])
+})
+
 it('touch uses the same increasing recency clock as writes', async () => {
   const { store } = backend()
   const touched: number[] = []

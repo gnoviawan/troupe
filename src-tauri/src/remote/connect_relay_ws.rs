@@ -1,5 +1,6 @@
 //! Outbound WebSocket dialing (plain or rustls) for the Connect relay.
 
+use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
@@ -62,9 +63,76 @@ fn tls_connector() -> &'static tokio_rustls::TlsConnector {
     })
 }
 
+/// Shared by the lookup of a host and all its addresses.
+const TCP_DIAL_LIMIT: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IpFamily {
+    V4,
+    V6,
+}
+
+impl IpFamily {
+    fn of(addr: &SocketAddr) -> Self {
+        if addr.is_ipv4() {
+            Self::V4
+        } else {
+            Self::V6
+        }
+    }
+}
+
+impl std::fmt::Display for IpFamily {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::V4 => "IPv4",
+            Self::V6 => "IPv6",
+        })
+    }
+}
+
+/// The IP family of one connection. A network path can stop for one family while the other one works, and the
+/// resolver gives the same order every time. So the dial after a loss needs to know what the lost connection used.
+#[derive(Default)]
+pub(crate) struct DialRoute {
+    /// Dialed last.
+    pub(crate) avoid: Option<IpFamily>,
+    /// Set once TCP is connected, even if TLS or the upgrade fails after that.
+    pub(crate) used: OnceLock<IpFamily>,
+}
+
+impl DialRoute {
+    /// What the next dial avoids after this connection failed or was lost.
+    pub(crate) fn lost_on(&self) -> Option<IpFamily> {
+        self.used.get().copied().or(self.avoid)
+    }
+}
+
+/// Connects to the first address that answers. Each address gets an equal share of the time that is left, so one
+/// that never answers leaves time for the others.
+async fn dial(
+    mut addrs: Vec<SocketAddr>,
+    avoid: Option<IpFamily>,
+    limit: Duration,
+) -> Result<(TcpStream, IpFamily), String> {
+    addrs.sort_by_key(|addr| Some(IpFamily::of(addr)) == avoid);
+    let end = tokio::time::Instant::now() + limit;
+    let mut failure = "ws host has no address".to_string();
+    for (at, addr) in addrs.iter().enumerate() {
+        let left = end.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(left / (addrs.len() - at) as u32, TcpStream::connect(addr)).await {
+            Ok(Ok(tcp)) => return Ok((tcp, IpFamily::of(addr))),
+            Ok(Err(e)) => failure = format!("ws tcp connect failed: {e}"),
+            Err(_) => failure = "ws tcp connect timed out".to_string(),
+        }
+    }
+    Err(failure)
+}
+
 pub(crate) async fn connect_ws(
     ws_url: &str,
     extra_headers: &[(&'static str, &str)],
+    route: &DialRoute,
 ) -> Result<WebSocketStream<MaybeTls>, String> {
     let parsed = url::Url::parse(ws_url).map_err(|e| format!("invalid ws url: {e}"))?;
     let raw_host = parsed.host_str().ok_or_else(|| "missing host in ws url".to_string())?;
@@ -80,10 +148,15 @@ pub(crate) async fn connect_ws(
     };
     let port = parsed.port().unwrap_or(if is_tls { 443 } else { 80 });
 
-    let tcp = tokio::time::timeout(Duration::from_secs(10), TcpStream::connect((dial_host.as_str(), port)))
+    let started = tokio::time::Instant::now();
+    let addrs = tokio::time::timeout(TCP_DIAL_LIMIT, tokio::net::lookup_host((dial_host.as_str(), port)))
         .await
-        .map_err(|_| "ws tcp connect timed out".to_string())?
-        .map_err(|e| format!("ws tcp connect failed: {e}"))?;
+        .map_err(|_| "ws host lookup timed out".to_string())?
+        .map_err(|e| format!("ws host lookup failed: {e}"))?
+        .collect();
+    let left = TCP_DIAL_LIMIT.saturating_sub(started.elapsed());
+    let (tcp, family) = dial(addrs, route.avoid, left).await?;
+    let _ = route.used.set(family);
     let _ = tcp.set_nodelay(true);
 
     let stream = if is_tls {
@@ -110,3 +183,7 @@ pub(crate) async fn connect_ws(
         .map_err(|e| format!("ws upgrade failed: {e}"))?;
     Ok(ws)
 }
+
+#[cfg(test)]
+#[path = "connect_relay_ws_tests.rs"]
+mod tests;

@@ -5,7 +5,7 @@
 use rune::{El, Icon, TextEdit, col, icon, row, text};
 use theme::Tokens;
 
-use crate::type_::{MICRO, mono, sans};
+use crate::type_::{MONO_XS, TEXT_TOUCH, TEXT_XS, TEXT_XS_MEDIUM};
 
 pub mod hunk;
 
@@ -51,13 +51,20 @@ pub fn status_mark(t: &Tokens, status: &str) -> El {
         .role("img")
         .label(label)
         .help(label)
-        .child(text(letter).font(mono(MICRO, 400.0, 16.0)).color(ink))
+        .child(text(letter).font(MONO_XS).color(ink))
 }
 
-/// A row or section action: a quiet 24 px icon button, red on hover when `danger`.
+/// A row or section action (`actionButtonClass`): the quiet 24 px icon button, red on hover
+/// when `danger` (`hover:bg-destructive/10 hover:text-destructive`), 40 % when disabled.
+/// `IconActionButton` is not used: it fixes a 14 px glyph (these are 12, 13 and 16), has no
+/// destructive wash, and on a coarse pointer its 44 px hit box would overlap the neighbour 2 px
+/// away in the row's action strip.
 pub fn action(t: &Tokens, name: &str, label: &str, size: f32, disabled: bool, danger: bool) -> El {
     let c = &t.colors;
-    let mut b = row()
+    if !danger && !disabled {
+        return crate::base::panel_styles::quiet_icon_button(t, glyph(name), label.to_owned(), 24.0, size).help(label.to_owned());
+    }
+    let b = row()
         .role("button")
         .label(label.to_owned())
         .help(label.to_owned())
@@ -71,12 +78,11 @@ pub fn action(t: &Tokens, name: &str, label: &str, size: f32, disabled: bool, da
     if disabled {
         return b.opacity(0.4).child(ink);
     }
-    b = if danger {
-        b.hover(c.destructive.alpha(0.1)).hover_group().child(ink.group_color(c.destructive))
-    } else {
-        b.hover(c.foreground.alpha(0.03)).hover_group().child(ink.group_color(c.foreground))
-    };
-    b
+    b.hover(c.destructive.alpha(0.1))
+        // `active:bg-foreground/[0.08]`, stacked on the red wash.
+        .press(c.foreground.alpha(crate::base::panel_styles::QUIET_PRESS - 0.03))
+        .hover_group()
+        .child(ink.group_color(c.destructive))
 }
 
 /// How a file row is lit: the open diff's row, a multi-selected row, or neither.
@@ -96,12 +102,11 @@ pub fn file_row(t: &Tokens, path: &str, status: &str, state: RowState, touch: bo
         .min_w(0.0)
         .gap(8.0)
         .items_center()
-        .child(text(name.to_owned()).font(sans(12.0, 400.0, 16.0)).color(ink(t, state)).single_line().truncate());
+        .child(text(name.to_owned()).font(if touch { TEXT_TOUCH } else { TEXT_XS }).color(ink(t, state)).single_line().truncate());
     if !dir.is_empty() {
-        let size = if touch { 12.0 } else { MICRO };
         names = names.child(
             text(dir.to_owned())
-                .font(sans(size, 400.0, 16.0))
+                .font(if touch { TEXT_TOUCH } else { TEXT_XS })
                 .color(c.muted_foreground)
                 .single_line()
                 .truncate()
@@ -128,7 +133,7 @@ pub fn file_row(t: &Tokens, path: &str, status: &str, state: RowState, touch: bo
     r = if touch { r.min_h(44.0).py(4.0) } else { r.h(28.0) };
     match state {
         RowState::Active => r.fill(c.row_hover_solid),
-        RowState::Selected => r.fill(c.foreground.alpha(0.06)),
+        RowState::Selected => r.fill(c.foreground.alpha(0.1)),
         RowState::Idle => r.hover(c.foreground.alpha(0.03)),
     }
 }
@@ -151,10 +156,10 @@ pub fn section_header(t: &Tokens, label: &str, count: usize, selected: usize, ac
         .gap(6.0)
         .items_center()
         .child(icon(glyph("ChevronDown"), 11.0).color(c.muted_foreground))
-        .child(text(label.to_owned()).font(sans(MICRO, 500.0, 16.0)).color(c.muted_foreground).single_line())
-        .child(text(count.to_string()).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground));
+        .child(text(label.to_owned()).font(TEXT_XS_MEDIUM).color(c.muted_foreground).single_line())
+        .child(text(count.to_string()).font(TEXT_XS).color(c.muted_foreground));
     if selected > 1 {
-        r = r.child(text(format!("\u{b7} {selected} selected")).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground));
+        r = r.child(text(format!("\u{b7} {selected} selected")).font(TEXT_XS).color(c.muted_foreground));
     }
     r.child(row().grow(1.0)).child(row().gap(2.0).items_center().children(actions))
 }
@@ -197,13 +202,13 @@ pub fn empty_changes(t: &Tokens, status_error: Option<&str>) -> El {
         .px(16.0)
         .py(32.0)
         .items_center()
-        .child(text(line).font(sans(12.0, 400.0, 16.0)).color(ink).wrap().w_full().align(rune::Align::Center))
+        .child(text(line).font(TEXT_XS).color(ink).wrap().w_full().align(rune::Align::Center))
 }
 
 /// The native checkbox the commit box and the stash dialog use (`size-3.5 accent-foreground`).
 pub fn checkbox(t: &Tokens, checked: bool, disabled: bool) -> El {
     let c = &t.colors;
-    let mut b = row().w(14.0).h(14.0).radius(3.0).center();
+    let mut b = row().w(14.0).h(14.0).radius(4.0).center();
     b = if checked {
         b.fill(c.foreground).child(icon(glyph("Check"), 11.0).color(c.background))
     } else {

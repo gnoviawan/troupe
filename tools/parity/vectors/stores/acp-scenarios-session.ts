@@ -197,7 +197,7 @@ export const sessionScenarios: Scenario[] = [
     steps: [watermark(4), closed()]
   },
   {
-    name: 'session_closed_in_error_drops_the_transcript_an_open_tab_shows',
+    name: 'session_closed_in_error_keeps_the_transcript_an_open_tab_shows',
     context: { openChatTabs: [S] },
     initial: twoSessions({ status: 'error', lastError: 'crashed' }),
     steps: [closed()]
@@ -337,5 +337,29 @@ export const sessionScenarios: Scenario[] = [
       lastError: 'Codex signed out. Sign in again to continue this chat.'
     }),
     steps: [ev('markResumeFailed', S, 'boom')]
+  }
+]
+
+/** Last in the run: the recorder's `seq` runs on, so an insert renumbers every later vector. */
+export const queuedFileScenarios: Scenario[] = [
+  {
+    name: 'session_closed_keeps_the_files_a_queued_prompt_links',
+    context: { openChatTabs: [S] },
+    initial: {
+      ...twoSessions({ status: 'error', lastError: 'crashed' }),
+      promptQueues: {
+        [S]: [
+          {
+            id: 'q1',
+            createdAt: 1,
+            blocks: [
+              { type: 'text', text: 'look' },
+              { type: 'resource_link', name: 'a b.png', uri: 'file:///tmp/a%20b.png' }
+            ]
+          }
+        ]
+      }
+    },
+    steps: [closed()]
   }
 ]

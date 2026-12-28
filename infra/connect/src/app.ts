@@ -32,8 +32,10 @@ import {
   handleGithubOAuthStart,
   handleGithubPollConfirm
 } from './oauth'
+import { ownerHashFor } from './owner-hash'
 import { NULL_BODY_STATUSES, type RelayRoomHub } from './relay-room'
 import type { ConnectStore } from './store-core'
+import { upsertSignedInUser } from './telemetry'
 import type { TunnelProvider } from './tunnels'
 import {
   type AdvertisedRouteRecord,
@@ -60,6 +62,8 @@ export interface ConnectRuntime {
   isHostRelayOnline?: (hostId: string, expectedPublicSpki?: string) => Promise<boolean> | boolean
   now?: () => number
   fetchImpl?: typeof fetch
+  /** Keeps background work such as telemetry alive past the response. */
+  waitUntil?: (work: Promise<unknown>) => void
 }
 
 async function isMatchingIssuerKeyPair(privatePkcs8: string, publicSpki: string): Promise<boolean> {
@@ -80,6 +84,7 @@ export async function createConnectRuntime(input: {
   isHostRelayOnline?: (hostId: string, expectedPublicSpki?: string) => Promise<boolean> | boolean
   now?: () => number
   fetchImpl?: typeof fetch
+  waitUntil?: (work: Promise<unknown>) => void
 }): Promise<ConnectRuntime> {
   const configuredSecret = input.config.tokenEncryptionSecret?.trim()
   let atRestSecret: string
@@ -380,7 +385,7 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
         body.githubToken,
         atRestSecretMaterial(rt)
       )
-      const user = rt.store.upsertUser({
+      const user = upsertSignedInUser(rt, {
         githubUserId: ghUser.id,
         githubLogin: ghUser.login,
         avatarUrl: ghUser.avatar_url ?? null,
@@ -415,7 +420,7 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
         `dev_tok_${login}`,
         atRestSecretMaterial(rt)
       )
-      const user = rt.store.upsertUser({
+      const user = upsertSignedInUser(rt, {
         githubUserId: userId,
         githubLogin: login,
         avatarUrl: null,
@@ -467,7 +472,8 @@ export async function handleConnectHttp(rt: ConnectRuntime, request: Request): P
       },
       entitlement,
       activeHosts: hosts.length,
-      issuerPublicSpki: rt.issuerPublicSpki
+      issuerPublicSpki: rt.issuerPublicSpki,
+      ownerHash: await ownerHashFor(rt.config, user.githubUserId)
     })
   }
 

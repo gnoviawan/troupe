@@ -59,6 +59,21 @@ pub enum Import {
     },
 }
 
+/// How many catalog servers the stored list `next` has that `previous` had not:
+/// what a client just installed. A server added by hand has no `catalog`.
+#[must_use]
+pub fn catalog_installs(previous: Option<&Value>, next: &Value) -> usize {
+    let entries = |list: &Value| list.get("data").and_then(Value::as_array).cloned();
+    let known: Vec<Value> = previous.and_then(entries).unwrap_or_default();
+    entries(next).map_or(0, |servers| {
+        servers
+            .iter()
+            .filter(|server| server.get("catalog").is_some_and(Value::is_object))
+            .filter(|server| !known.iter().any(|kept| kept["id"] == server["id"]))
+            .count()
+    })
+}
+
 /// Import the legacy list of every registered, non-archived project.
 pub fn import_registered_project_files(
     store: &WebStore,

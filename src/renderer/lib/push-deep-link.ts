@@ -1,5 +1,6 @@
 import { getAcpTransport } from './acp-transport'
 import { isSamePageOrigin, resolveSelectedSavedHost } from './active-host-route'
+import { chatOpenAsked } from './chat-open-timing'
 import { getActiveHostId } from './host-context'
 import { logFrontendError } from './log-api'
 import { offlineChatCache } from './offline-chat-cache'
@@ -428,6 +429,7 @@ export function createBrowserPushDeepLinkDeps(
       }
     },
     navigateToChat: (chatId: string) => {
+      chatOpenAsked(chatId)
       navigateToChatSession(chatId)
     },
     openHostHome: () => {

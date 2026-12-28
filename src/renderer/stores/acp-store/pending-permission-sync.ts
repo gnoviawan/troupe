@@ -17,24 +17,89 @@ import type { PendingPromptKind, PendingPrompts } from '@/lib/acp-transport/pend
 import { logFrontendError } from '@/lib/log-api'
 import type { AcpState } from './types'
 
+/** Browser and Computer Use requests have a list and stores of their own. */
+type AnsweringKind = PendingPromptKind | 'consents'
+
 /**
  * Per kind, the ids whose answer is on its way to the host. The store drops a
  * request optimistically when it is answered; a pending list taken before the
  * host processed that answer must not bring it back.
  */
-const answering: Record<PendingPromptKind, Set<string>> = {
+const answering: Record<AnsweringKind, Set<string>> = {
   permissions: new Set(),
   questions: new Set(),
   elicitations: new Set(),
-  mcpInstalls: new Set()
+  mcpInstalls: new Set(),
+  consents: new Set()
 }
 
-export function noteAnswering(kind: PendingPromptKind, id: string): void {
+/** Requests the host closed while their answer was on its way. */
+const closedMeanwhile = new Set<string>()
+/**
+ * Requests the host closed, newest last. Its close can overtake a list it was
+ * still in, and an id is never used again.
+ */
+const closedRequests = new Set<string>()
+const MAX_CLOSED_REQUESTS = 512
+/** The session of each request whose answer is on its way. */
+const answeringSession: Record<AnsweringKind, Map<string, SessionId>> = {
+  permissions: new Map(),
+  questions: new Map(),
+  elicitations: new Map(),
+  mcpInstalls: new Map(),
+  consents: new Map()
+}
+
+export function isAnswering(kind: AnsweringKind, id: string): boolean {
+  return answering[kind].has(id)
+}
+
+export function isRequestClosed(id: string): boolean {
+  return closedRequests.has(id)
+}
+
+export function resetClosedRequestsForTesting(): void {
+  closedRequests.clear()
+}
+
+export function noteAnswering(kind: AnsweringKind, id: string, sessionId?: SessionId): void {
   answering[kind].add(id)
+  if (sessionId !== undefined) answeringSession[kind].set(id, sessionId)
 }
 
-export function forgetAnswering(kind: PendingPromptKind, id: string): void {
+export function forgetAnswering(kind: AnsweringKind, id: string): void {
   answering[kind].delete(id)
+  answeringSession[kind].delete(id)
+  closedMeanwhile.delete(id)
+}
+
+/** The host no longer waits for a request: an answer that fails leaves it gone. */
+export function noteRequestClosed(kind: AnsweringKind, id: string): void {
+  closedRequests.delete(id)
+  closedRequests.add(id)
+  if (closedRequests.size > MAX_CLOSED_REQUESTS) {
+    for (const oldest of closedRequests) {
+      closedRequests.delete(oldest)
+      break
+    }
+  }
+  if (answering[kind].has(id)) closedMeanwhile.add(id)
+}
+
+/** The host's list leaves these out: an answer that fails brings none back. */
+export function noteUnlistedClosed(
+  kind: AnsweringKind,
+  sessionId: SessionId,
+  listed: ReadonlySet<string>
+): void {
+  for (const [id, session] of answeringSession[kind]) {
+    if (session === sessionId && !listed.has(id)) noteRequestClosed(kind, id)
+  }
+}
+
+/** Whether the host closed this request while its answer was on its way. */
+export function closedWhileAnswering(id: string): boolean {
+  return closedMeanwhile.has(id)
 }
 
 type StoreGet = () => AcpState
@@ -88,9 +153,11 @@ function syncKind<T>(
   idOf: (request: T) => string,
   install: (request: T) => void
 ): void {
-  dropUnlisted(set, sessionId, kind, new Set(requests.map(idOf)))
+  const listed = new Set(requests.map(idOf))
+  dropUnlisted(set, sessionId, kind, listed)
+  noteUnlistedClosed(kind, sessionId, listed)
   for (const request of requests) {
-    if (answering[kind].has(idOf(request))) continue
+    if (answering[kind].has(idOf(request)) || isRequestClosed(idOf(request))) continue
     // No event seq: the host list is current, so the history watermark must
     // not read it as already covered. An existing entry is kept as is.
     install(request)

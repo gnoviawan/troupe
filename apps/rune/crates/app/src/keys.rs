@@ -4,6 +4,7 @@
 //! `settings/keyboard-shortcuts` record, so a rebinding survives a reload and reaches the React
 //! client too.
 
+use ui::ThinBar as _;
 use ui::overlay::ModalSurface;
 use model::shortcuts::{
     self, Event, KeyEvent as Chord, Platform, Shortcuts, find_conflicting_shortcut,
@@ -12,7 +13,7 @@ use model::shortcuts::{
 use rune::{El, Key, KeyEvent, Tx, col, icon, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_SM_SEMIBOLD, TEXT_XS, TEXT_XS_MEDIUM};
 
 use crate::State;
 use crate::sync::Shared;
@@ -133,10 +134,18 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
     if matches!(key.key, Key::Escape) && s.close_terminal_assist() {
         return true;
     }
+    if matches!(key.key, Key::Escape) && s.collapse_focused_tray(tx) {
+        return true;
+    }
     if s.question_key(key, tx) {
         return true;
     }
+    let back_to = s.subagent_return_focus().filter(|_| matches!(key.key, Key::Escape));
     if s.subagent_key(key, tx.focused()) {
+        // Escape from the chat's own surface leaves the detail for the row it ended on.
+        if let Some(target) = back_to {
+            tx.focus_when_shown(target, tx.focus_visible());
+        }
         return true;
     }
     if matches!(key.key, Key::Escape) {
@@ -147,12 +156,14 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.fire(&id, tx);
         return true;
     }
-    if crate::keys_route::project_digit(s, key) {
+    // A thread window hides the workspace: its projects and browser tabs take no key.
+    let workspace = !matches!(s.route, crate::Route::ThreadWindow(_));
+    if workspace && crate::keys_route::project_digit(s, key) {
         return true;
     }
     // Cmd/Ctrl+L focuses the address bar when the active tab is a browser tab
     // (`BrowserControls`). A chat selection keeps the key on every other tab.
-    if s.browser_address_key(key, tx) {
+    if workspace && s.browser_address_key(key, tx) {
         return true;
     }
     // Cmd+L (Ctrl+L) adds a transcript selection to the chat's composer, when no app
@@ -247,15 +258,21 @@ impl State {
         if let Some(fixed) = QUICK.iter().chain(OTHER.iter()).find(|q| **q == id) {
             self.keys.fired.push(fixed);
         }
+        if matches!(self.route, crate::Route::ThreadWindow(_)) {
+            return self.thread_window_shortcut(id, tx);
+        }
         if self.ssh_workspace_shortcut(id) {
             return Dispatch::Handled;
         }
         match id {
+            // A shortcut moves the shell at once; only a pointer toggle animates.
             "sidebarToggle" => {
+                tx.instant();
                 let expanded = self.layout.record.rail_expanded;
                 self.layout_step(Layout::SetRailExpanded(json!(!expanded)));
             }
             "toggleFileExplorer" => {
+                tx.instant();
                 let visible = self.layout.record.side_panel_visible;
                 self.layout_step(Layout::SetSidePanelVisible(json!(!visible)));
             }
@@ -355,14 +372,14 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
                         .child(icon(keyboard, 15.0).color(c.foreground).a11y_hidden())
                         .child(
                             text("Shortcut menu")
-                                .font(sans(14.0, 600.0, 20.0))
+                                .font(TEXT_SM_SEMIBOLD)
                                 .color(c.foreground)
                                 .role("heading"),
                         ),
                 )
                 .child(
                     text("View and edit common workspace shortcuts.")
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground)
                         .mt(4.0),
                 ),
@@ -430,19 +447,19 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
         cell = if unbound {
             cell.child(
                 text("Not set")
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground),
             )
         } else if recording && conflict.is_none() {
             cell.child(
                 text("Press keys…")
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground),
             )
         } else {
             cell.child(
                 text(shown)
-                    .font(mono(11.0, 400.0, 16.0))
+                    .font(MONO_XS)
                     .color(if customized { c.primary } else { c.foreground }),
             )
         };
@@ -457,13 +474,13 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
                 .min_w(0.0)
                 .child(
                     text(sc.label.clone())
-                        .font(sans(12.0, 500.0, 16.0))
+                        .font(TEXT_XS_MEDIUM)
                         .color(c.secondary_foreground)
                         .truncate(),
                 )
                 .child(
                     text(sc.description.clone())
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground)
                         .truncate(),
                 ),
@@ -471,13 +488,12 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
         if customized {
             let reset_id = (*id).to_owned();
             line = line.child(
-                row()
+                ui::Button::icon_only(reset, format!("Reset {} shortcut to default", sc.label), ui::ButtonSize::IconXs)
+                    .variant(ui::ButtonVariant::Ghost)
+                    .rest_ink(c.muted_foreground)
+                    .glyph(13.0)
+                    .build(t)
                     .key(format!("reset-{id}"))
-                    .role("button")
-                    .label(format!("Reset {} shortcut to default", sc.label))
-                    .padding(4.0)
-                    .radius(4.0)
-                    .child(icon(reset, 13.0).color(c.muted_foreground))
                     .on_press(move |s: &mut State| s.reset_shortcut(&reset_id)),
             );
         }
@@ -496,7 +512,7 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
                     .gap(4.0)
                     .child(
                         text(format!("Conflicts with \"{holder}\"."))
-                            .font(sans(11.0, 400.0, 16.0))
+                            .font(TEXT_XS)
                             .color(c.destructive),
                     )
                     .child(
@@ -504,7 +520,7 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
                             "Use anyway",
                             vec![rune::Span::new(0, 10).underline(c.destructive)],
                         )
-                        .font(sans(11.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.destructive)
                         .role("button")
                         .label("Use anyway")
@@ -532,30 +548,12 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
                 .child(list)
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
-                }),
+                }).thin_bar(t),
         )
         .modal_surface(true, |s: &mut State| s.close(MENU));
-    layer.push(
-        rune::el()
-            .key("shortcut-menu-scrim")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .fill(c.overlay.alpha(0.4))
-            .backdrop_blur(4.0)
-            .a11y_hidden(),
-    );
-    layer.push(
-        col()
-            .key("shortcut-menu-layer")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .items_center()
-            .px(16.0)
-            .pt((height * 0.07).max(16.0))
-            .child(ui::paint::shadows(card, &t.shadows.elevation_2xl)),
-    );
+    layer.push(ui::overlay::top_scrim("shortcut-menu-scrim", t));
+    let card = ui::paint::shadows(card, &t.shadows.elevation_2xl);
+    layer.push(ui::overlay::top_layer("shortcut-menu-layer", (height * 0.07).max(16.0), card, t));
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@ use theme::Tokens;
 use super::{TOOL_STRIP, TOP_ROW};
 use crate::CountBadge;
 use crate::skeleton::skeleton;
-use crate::type_::sans;
+use crate::type_::{TEXT_XS_MEDIUM, sans};
 
 /// The Troupe brand mark (`TermulMark`), its 569x507 artwork centred in a square box.
 pub static TROUPE_MARK: Icon = Icon {
@@ -48,7 +48,7 @@ pub fn panel_header(t: &Tokens, title: &str, actions: Vec<El>) -> El {
 /// [`panel_header`] with a count beside the title (`SidePanelHeader`'s `badge`, the Notes view).
 pub fn panel_header_badge(t: &Tokens, title: &str, badge: Option<El>, actions: Vec<El>) -> El {
     let heading = text(title.to_owned())
-        .font(sans(12.0, 500.0, 18.0))
+        .font(TEXT_XS_MEDIUM)
         .color(t.colors.foreground)
         .role("heading")
         .single_line()

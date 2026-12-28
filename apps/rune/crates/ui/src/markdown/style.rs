@@ -6,7 +6,7 @@ use rune_kit::MarkdownStyle;
 use rune_kit::syntax::{Syntax, SyntaxTheme};
 use theme::Tokens;
 
-use crate::type_::{mono, sans};
+use crate::type_::{MONO_SM, TEXT_SM, TITLE_LG, sans};
 
 /// The colour the web client's Shiki theme (`lib/themes/syntax-shiki.ts`) gives the TextMate
 /// scopes each rune-highlights token kind stands for. The record of this choice is in
@@ -72,14 +72,14 @@ pub fn markdown_style(t: &Tokens) -> MarkdownStyle {
         .body_font(sans(14.0, 400.0, 22.75))
         .heading_font(1, sans(24.0, 600.0, 32.0))
         .heading_font(2, sans(20.0, 600.0, 28.0))
-        .heading_font(3, sans(18.0, 600.0, 28.0))
+        .heading_font(3, TITLE_LG)
         .strong_weight(600.0)
         .inline_code_bg(c.muted)
         .inline_code_font(0.88, 400.0)
         .inline_code_pad(3.7)
         .code_block(Color::TRANSPARENT, Color::TRANSPARENT)
         .code_block_padding(16.0, 16.0)
-        .code_block_font(mono(14.0, 400.0, 20.0))
+        .code_block_font(MONO_SM)
         .code_block_text(c.foreground)
         .code_margin(0.0, 0.0)
         .syntax_theme(syntax_theme(t))
@@ -100,5 +100,5 @@ pub fn markdown_style(t: &Tokens) -> MarkdownStyle {
         .table_full_width(true)
         .table_tabular_figures(false)
         .table_margin(0.0, 0.0)
-        .table_font(sans(14.0, 400.0, 20.0))
+        .table_font(TEXT_SM)
 }

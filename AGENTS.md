@@ -45,8 +45,9 @@ Some programs land on a long-lived integration branch and reach `dev` only when 
 | --- | --- | --- |
 | `feat/android` | The native Android app in `apps/android/` and the iOS spike | `apps/android/AGENTS.md` on that branch |
 | `feat/crew` | Crew, built in Rune first | None beyond this file |
+| `feat/composer-v3` | Composer redesign, Rune only; React keeps its composer until it is removed | The 1:1 parity rule and the parity matrix do not apply to the composer |
 
-Every other rule in this file applies on these branches too.
+Every rule in this file that the table does not exempt applies on these branches too.
 
 ## Rune migration
 

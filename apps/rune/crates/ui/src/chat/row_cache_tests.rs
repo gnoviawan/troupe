@@ -131,6 +131,21 @@ fn no_stale_rows() {
     assert_eq!(rune::memo::region_warnings(), Vec::<String>::new());
 }
 
+/// `no_stale_rows` proves nothing while Rune's region check is off (`apps/rune/.cargo/config.toml`).
+#[test]
+fn a_region_that_misses_a_change_is_reported() {
+    fn view(s: &Cell<u32>, _: &mut Cx<Cell<u32>>) -> El {
+        let shown = s.get();
+        rune::col().child(rune::memo::region("stale", || rune::text(shown.to_string())))
+    }
+    let mut rt = Runtime::new(Cell::new(1), view, (100.0, 100.0), Env::new(true, 1.0));
+    rt.frame(1.0 / 60.0);
+    rt.update(|s, _| s.set(2));
+    rt.frame(1.0 / 60.0);
+    let warnings = rune::memo::region_warnings();
+    assert!(warnings.iter().any(|w| w.contains("\"stale\"")), "{warnings:?}");
+}
+
 #[test]
 fn a_commit_that_changes_nothing_a_row_shows_builds_no_row() {
     let mut rt = chat(S::default());

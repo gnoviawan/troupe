@@ -1,11 +1,12 @@
 //! The per-root-chat sub-agent task graph: dependency validation and state
 //! transitions only. The engine owns every start, stop and wake side effect.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::acp::orchestrator::run::{CallerRef, RunId, StartRequest};
 use crate::acp::subagents::SubagentWorkspaceMode;
+use crate::acp::work_turn::WorkTurn;
 
 /// Unsettled graph tasks one chat may hold at once.
 pub(crate) const MAX_UNSETTLED_TASKS: usize = 32;
@@ -108,6 +109,7 @@ pub struct TaskSnapshot {
 /// Everything the engine needs for one start attempt.
 pub(crate) struct PlannedTask {
     pub(crate) caller: CallerRef,
+    pub(crate) work: WorkTurn,
     pub(crate) request: StartRequest,
 }
 
@@ -194,6 +196,8 @@ impl std::fmt::Display for TaskGraphError {
 struct GraphTask {
     spec: TaskSpec,
     caller: CallerRef,
+    /// The chat turn that created it.
+    work: WorkTurn,
     depends_on: Vec<TaskId>,
     state: TaskState,
     run: Option<RunId>,
@@ -326,6 +330,7 @@ impl TaskGraph {
                 id.clone(),
                 GraphTask {
                     spec,
+                    work: WorkTurn::of_chat(&owner.session.0),
                     caller: owner,
                     depends_on,
                     state: if dead_dependency {
@@ -344,8 +349,8 @@ impl TaskGraph {
     }
 
     /// Promote waiting tasks whose dependencies all succeeded, then claim
-    /// every unclaimed queued task for a start attempt. Claimed tasks are not
-    /// returned again unless the engine requeues them after a capacity refusal.
+    /// every unclaimed queued task for a start attempt. Claimed tasks stay
+    /// parked until [`release_parked`](Self::release_parked) runs on a settle.
     pub(crate) fn ready(&mut self) -> Vec<TaskEffect> {
         let order = self.order.clone();
         for id in &order {
@@ -381,6 +386,7 @@ impl TaskGraph {
         let task = self.tasks.get(task_id)?;
         (task.state == TaskState::Queued).then(|| PlannedTask {
             caller: task.caller.clone(),
+            work: task.work.clone(),
             request: StartRequest {
                 agent: task.spec.agent.clone(),
                 task: self.prompt_for(task),
@@ -430,18 +436,20 @@ impl TaskGraph {
         true
     }
 
-    /// Put a task back after a capacity refusal. No child consumed a slot in
-    /// that case, so the pre-minted run id is discarded. The task stays
-    /// claimed (parked) until a settle frees capacity: see
-    /// [`release_parked`](Self::release_parked).
-    pub(crate) fn requeue(&mut self, task_id: &TaskId) {
-        if let Some(task) = self.tasks.get_mut(task_id) {
-            if task.state == TaskState::Running {
-                task.state = TaskState::Queued;
-                task.run = None;
-                task.start_claimed = true;
-            }
+    /// Mark a still-queued task failed when pre-launch checks refuse it before
+    /// a capacity reservation is taken, blocking its dependents in order.
+    pub(crate) fn fail_queued(&mut self, task_id: &TaskId, at_ms: u64) {
+        let Some(task) = self.tasks.get_mut(task_id) else {
+            return;
+        };
+        if task.state != TaskState::Queued {
+            return;
         }
+        task.state = TaskState::Failed;
+        task.ended_at = Some(at_ms);
+        task.start_claimed = false;
+        let mut blocked = Vec::new();
+        self.block_dependents(task_id, at_ms, &mut blocked);
     }
 
     /// A run settled and freed capacity: make parked queued tasks claimable.
@@ -532,6 +540,32 @@ impl TaskGraph {
             run,
             blocked,
         })
+    }
+
+    /// Cancel every task the callers in `sessions` created that has no run
+    /// yet. Returns how many.
+    pub(crate) fn cancel_unstarted_of(&mut self, sessions: &HashSet<String>, at_ms: u64) -> usize {
+        let unstarted: Vec<TaskId> = self
+            .tasks
+            .iter()
+            .filter(|(_, task)| {
+                matches!(task.state, TaskState::Waiting | TaskState::Queued)
+                    && sessions.contains(&task.caller.session.0)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        // All at once: cancelling one by one would report the rest blocked.
+        for id in &unstarted {
+            if let Some(task) = self.tasks.get_mut(id) {
+                task.state = TaskState::Cancelled;
+                task.ended_at = Some(at_ms);
+                task.start_claimed = false;
+            }
+        }
+        for id in &unstarted {
+            self.block_dependents(id, at_ms, &mut Vec::new());
+        }
+        unstarted.len()
     }
 
     fn block_dependents(&mut self, root: &TaskId, at_ms: u64, blocked: &mut Vec<TaskEffect>) {

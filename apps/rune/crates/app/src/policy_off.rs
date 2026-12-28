@@ -22,14 +22,16 @@ impl State {
     }
 
     /// A live link the host halted for `REMOTE_POLICY_OFF` brings the gate up
-    /// (`flagDeviceTrustRefusal`). Called from the first-run tick.
-    pub(crate) fn policy_off_halted(&mut self) {
+    /// (`flagDeviceTrustRefusal`). Called from the first-run tick; whether it did.
+    pub(crate) fn policy_off_halted(&mut self) -> bool {
         if self.first_run.gate != Gate::Off
             && matches!(self.first_run.auth, AuthGate::Ok | AuthGate::NetworkError)
             && matches!(&self.session.status, client::link::Status::Halted { code, .. } if code == policy_off::CODE)
         {
             self.policy_off_flag("the link");
+            return true;
         }
+        false
     }
 
     /// Try again (`handleRetry`): a gated route is probed once more. Nothing happens while a

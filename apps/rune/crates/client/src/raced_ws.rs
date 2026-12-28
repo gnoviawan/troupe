@@ -864,3 +864,7 @@ fn millis(now: f64) -> u64 {
 #[cfg(test)]
 #[path = "raced_ws_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "raced_ws_props_tests.rs"]
+mod props_tests;

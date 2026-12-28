@@ -71,3 +71,7 @@ pub fn matches(query: &str, project: &FilterProject) -> Option<FilterHit> {
         project.folders.iter().filter(|folder| has(Some(&folder.name))).map(|folder| folder.id.clone()).collect();
     (all || !chat_ids.is_empty() || !folder_ids.is_empty()).then_some(FilterHit { all, chat_ids, folder_ids })
 }
+
+#[cfg(test)]
+#[path = "filter_props_tests.rs"]
+mod props_tests;

@@ -302,6 +302,7 @@ fn a_resubscribe_restores_the_computer_use_strip() {
             pending_questions: None,
             pending_elicitations: None,
             pending_mcp_installs: None,
+            pending_consents: None,
             comu_state: Some(json!({ "active": true, "stopped": false, "seq": 3 })),
         }));
     });

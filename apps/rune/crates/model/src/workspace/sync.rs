@@ -1,7 +1,7 @@
 //! Terminal and editor sync, reset and remap. Port of
 //! `workspace-store/slices/sync.ts`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::tree::{
     create_leaf, find_leaf, last_tab_id, leaves, normalize_pane_tree, resolve_fullscreen_pane_id,
@@ -161,7 +161,8 @@ pub fn load_project_workspace(
 }
 
 /// Put exactly these editor tabs, deduplicated, in the active pane, after its
-/// terminal tabs and its other tabs.
+/// terminal tabs and its other tabs. The first pane takes them when the active
+/// one is gone.
 pub fn sync_editor_tabs(
     state: &mut State,
     paths: &[String],
@@ -211,8 +212,8 @@ pub fn sync_editor_tabs(
             });
         }
     }
-    let active_pane = state.tree.active_pane_id.clone();
-    root = update_leaf(&root, &active_pane, &mut |leaf| {
+    let target = resolve_leaf_id(&state.tree.root, Some(&state.tree.active_pane_id));
+    root = update_leaf(&root, &target, &mut |leaf| {
         let terminals = leaf
             .tabs
             .iter()
@@ -233,6 +234,7 @@ pub fn sync_editor_tabs(
             tabs,
         }
     });
+    state.tree.active_pane_id = target;
     set_normalized(state, &root, ids);
 }
 
@@ -267,25 +269,33 @@ fn remap_node(node: &PaneNode, mapped: &BTreeMap<&str, &str>) -> PaneNode {
         }
         PaneNode::Leaf(leaf) => leaf,
     };
+    // The new terminal of a tab that moves to another id.
+    let destination = |tab: &Tab| {
+        let Tab::Terminal { id, terminal_id } = tab else {
+            return None;
+        };
+        let new = mapped.get(terminal_id.as_str())?;
+        (ids::terminal(new) != *id).then(|| (*new).to_owned())
+    };
+    // One tab per id: a tab that stays keeps its id, then the first to move
+    // there takes it. A tab that moves away frees its own (#2004).
+    let mut taken: BTreeSet<String> = leaf
+        .tabs
+        .iter()
+        .filter(|tab| destination(tab).is_none())
+        .map(|tab| tab.id().to_owned())
+        .collect();
     let tabs: Vec<Tab> = leaf
         .tabs
         .iter()
         .filter_map(|tab| {
-            let Tab::Terminal { terminal_id, .. } = tab else {
+            let Some(terminal_id) = destination(tab) else {
                 return Some(tab.clone());
             };
-            let Some(new_terminal) = mapped.get(terminal_id.as_str()) else {
-                return Some(tab.clone());
-            };
-            let new_id = ids::terminal(new_terminal);
-            // The destination tab is already in this leaf: drop the source.
-            let present = leaf.tabs.iter().any(|existing| {
-                matches!(existing, Tab::Terminal { id, terminal_id } if *id == new_id && terminal_id == new_terminal)
-            });
-            (!present).then(|| Tab::Terminal {
-                id: new_id,
-                terminal_id: (*new_terminal).to_owned(),
-            })
+            let id = ids::terminal(&terminal_id);
+            taken
+                .insert(id.clone())
+                .then_some(Tab::Terminal { id, terminal_id })
         })
         .collect();
     let mut active = leaf.active_tab_id.clone();

@@ -55,6 +55,15 @@ impl Answer {
             Answer::Elicitation { pending, .. } => &pending.agent_id,
         }
     }
+
+    /// The request it answers, and its chat.
+    pub fn request(&self) -> (&str, &str) {
+        match self {
+            Answer::Permission { pending, .. } => (&pending.request_id, &pending.session_id),
+            Answer::Question { pending, .. } => (&pending.question_id, &pending.session_id),
+            Answer::Elicitation { pending, .. } => (&pending.request_id, &pending.session_id),
+        }
+    }
 }
 
 impl State {
@@ -107,6 +116,10 @@ impl State {
         fx: &mut Vec<Effect>,
     ) {
         let resolved = code == Some(ALREADY_RESOLVED);
+        // Closed while the answer was out: nothing is left to answer.
+        if self.closed_consents.iter().any(|id| id == answer.request().0) {
+            return;
+        }
         match answer {
             Answer::Permission { .. } | Answer::Question { .. } if resolved => {}
             Answer::Permission { pending, .. } => {

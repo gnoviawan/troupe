@@ -33,6 +33,8 @@ use crate::mcp_catalog::{
 
 /// One install waiting on the card.
 pub(super) struct OpenMcpInstall {
+    /// The agent whose call it is.
+    pub agent_id: String,
     /// The session whose turn the call belongs to.
     pub session_id: String,
     /// The session the card shows on and is answered from: the chat of an
@@ -143,6 +145,7 @@ impl HostPlanServer {
         self.pending_installs.lock().insert(
             request_id.clone(),
             OpenMcpInstall {
+                agent_id: agent_id.to_string(),
                 session_id: session_id.to_string(),
                 card_session_id: card_session_id.to_string(),
                 sender: tx,

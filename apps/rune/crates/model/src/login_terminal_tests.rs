@@ -30,18 +30,15 @@ fn a_sign_in_is_recorded_by_agent_then_by_pty_and_a_second_press_opens_nothing()
 }
 
 #[test]
-fn exit_zero_authenticates_with_the_method_and_stays_busy_until_it_settles() {
+fn exit_zero_signs_in_without_authenticate_and_frees_the_agent() {
+    // ACP terminal auth: the client reconnects instead of sending the method to `authenticate`
+    // (#2951), so the record ends at the exit.
     let mut signs = begun();
     signs.attach("agent-live", "pty-1", None);
-    assert_eq!(signs.exited("agent-live", "pty-1", Some(0)), Step::Authenticate { method_id: "terminal-login".into() });
-    assert!(!signs.begin("agent-live", "terminal-login", "Devin"), "a press while authenticate runs opens nothing");
-    assert!(!signs.abandon("agent-live"), "an authenticate in flight is not abandoned");
-    assert_eq!(signs.exited("agent-live", "pty-1", Some(0)), Step::Wait, "the exit is handled once");
-
-    let done = signs.settled("agent-live").expect("the record comes back to re-prepare the agent");
-    assert_eq!((done.agent_id.as_str(), done.method_id.as_str()), ("agent-live", "terminal-login"));
+    assert_eq!(signs.exited("agent-live", "pty-1", Some(0)), Step::SignedIn);
     assert_eq!(signs.get("agent-live"), None);
-    assert_eq!(signs.settled("agent-live"), None, "settled once");
+    assert_eq!(signs.exited("agent-live", "pty-1", Some(0)), Step::Wait, "the exit is handled once");
+    assert!(!signs.abandon("agent-live"), "nothing left to abandon");
     assert!(signs.begin("agent-live", "terminal-login", "Devin"), "a new sign-in can start");
 }
 
@@ -65,8 +62,8 @@ fn an_exit_without_a_code_is_a_failure_too() {
 fn an_exit_that_landed_before_attach_is_handled_by_attach() {
     let mut signs = begun();
     assert_eq!(signs.exited("agent-live", "pty-1", Some(0)), Step::Wait, "no PTY is named yet");
-    assert_eq!(signs.attach("agent-live", "pty-1", Some(Some(0))), Step::Authenticate { method_id: "terminal-login".into() });
-    assert_eq!(signs.get("agent-live").map(|s| s.stage.clone()), Some(Stage::Authenticating));
+    assert_eq!(signs.attach("agent-live", "pty-1", Some(Some(0))), Step::SignedIn);
+    assert_eq!(signs.get("agent-live"), None);
 
     let mut failed = begun();
     assert_eq!(failed.attach("agent-live", "pty-1", Some(Some(2))), Step::Failed { toast: "Devin sign-in exited with code 2.".into() });
@@ -84,7 +81,7 @@ fn other_ptys_and_other_agents_exits_are_ignored() {
     assert_eq!(signs.exited("agent-live", "pty-other", Some(1)), Step::Wait);
     assert_eq!(signs.exited("nobody", "pty-1", Some(0)), Step::Wait);
     assert_eq!(signs.running().len(), 2, "both still run");
-    assert_eq!(signs.exited("agent-2", "pty-2", Some(0)), Step::Authenticate { method_id: "terminal-login".into() });
+    assert_eq!(signs.exited("agent-2", "pty-2", Some(0)), Step::SignedIn);
     assert_eq!(signs.method_of("agent-live"), Some("terminal-login"));
 }
 

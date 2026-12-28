@@ -8,7 +8,7 @@ use rune::{El, col, el, icon, row, text, text_input};
 use theme::Tokens;
 use ui::Spinner;
 use ui::git::glyph;
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_BASE, TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS};
 
 use crate::State;
 use crate::git_history::{self, Read, now_ms, relative_time};
@@ -30,11 +30,17 @@ pub fn body(s: &State, t: &'static Tokens, id: &str, cwd: &str) -> El {
         .w(44.0)
         .h(44.0)
         .center()
-        .radius(6.0);
+        .radius(8.0);
     refresh = if loading {
         refresh.disabled(true).opacity(0.5)
     } else {
-        refresh.on_press(move |s: &mut State| s.refresh_log(&refresh_cwd))
+        // A finger has no hover: the press washes the square (the ghost press), and keyboard
+        // focus shows the ring.
+        refresh
+            .focusable(true)
+            .focus_ring(2.0, 0.0, c.focus_ring)
+            .press(c.foreground.alpha(0.06))
+            .on_press(move |s: &mut State| s.refresh_log(&refresh_cwd))
     };
     let mark = if loading {
         el().key("git-history-phone-refresh-busy").child(Spinner::new().size(16.0).decorative().build(c.foreground, false))
@@ -43,7 +49,7 @@ pub fn body(s: &State, t: &'static Tokens, id: &str, cwd: &str) -> El {
     };
     refresh = refresh.child(mark);
     let edit_cwd = cwd.to_owned();
-    let filter = text_input(&s.history_filters(cwd).query, sans(16.0, 400.0, 24.0))
+    let filter = text_input(&s.history_filters(cwd).query, TEXT_BASE)
         .key("phone-history-filter")
         .single_line()
         .align_y(rune::Align::Center)
@@ -74,7 +80,7 @@ pub fn body(s: &State, t: &'static Tokens, id: &str, cwd: &str) -> El {
                         .gap(8.0)
                         .items_center()
                         .child(icon(glyph("History"), 15.0).color(c.primary))
-                        .child(text("Git History").font(sans(14.0, 500.0, 20.0)).color(c.foreground)),
+                        .child(text("Git History").font(TEXT_SM_MEDIUM).color(c.foreground)),
                 )
                 .child(refresh),
         )
@@ -111,7 +117,7 @@ fn list(s: &State, t: &'static Tokens, id: &str, cwd: &str) -> El {
                 };
                 rows = rows.child(
                     text(line)
-                        .font(sans(14.0, 400.0, 20.0))
+                        .font(TEXT_SM)
                         .color(t.colors.muted_foreground)
                         .align(rune::Align::Center)
                         .wrap()
@@ -156,13 +162,13 @@ fn empty(t: &Tokens, failed: bool) -> El {
                     .a11y_hidden()
                     .child(icon(glyph("History"), 24.0).color(c.muted_foreground.alpha(0.5))),
             )
-            .child(text("No commit history").role("heading").font(sans(14.0, 500.0, 20.0)).color(c.foreground).mb(4.0))
-            .child(text(detail.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).align(rune::Align::Center).wrap().max_w(260.0)),
+            .child(text("No commit history").role("heading").font(TEXT_SM_MEDIUM).color(c.foreground).mb(4.0))
+            .child(text(detail.to_owned()).font(TEXT_XS).color(c.muted_foreground).align(rune::Align::Center).wrap().max_w(260.0)),
     )
 }
 
 fn note(t: &Tokens, line: &str) -> El {
-    col().w_full().grow(1.0).center().child(text(line.to_owned()).font(sans(14.0, 400.0, 20.0)).color(t.colors.muted_foreground))
+    col().w_full().grow(1.0).center().child(text(line.to_owned()).font(TEXT_SM).color(t.colors.muted_foreground))
 }
 
 /// One phone row: the subject, then refs, author, age and the short hash.
@@ -184,9 +190,9 @@ fn row_view(t: &Tokens, commit: &git_history::Commit, inset: f32, height: f32, n
         );
     }
     meta = meta
-        .child(text(commit.author.clone()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0))
-        .child(text(relative_time(&commit.date, now)).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line())
-        .child(text(commit.short_hash.clone()).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line());
+        .child(text(commit.author.clone()).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0))
+        .child(text(relative_time(&commit.date, now)).font(TEXT_XS).color(c.muted_foreground).single_line())
+        .child(text(commit.short_hash.clone()).font(MONO_XS).color(c.muted_foreground).single_line());
     col()
         .key(format!("git-phone-commit-{}", commit.hash))
         .w_full()
@@ -196,7 +202,7 @@ fn row_view(t: &Tokens, commit: &git_history::Commit, inset: f32, height: f32, n
         .justify_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border.alpha(0.4))
         .help(format!("{} — {subject}", commit.short_hash))
-        .child(text(subject).font(sans(14.0, 400.0, 20.0)).color(c.foreground).single_line().truncate().min_h(20.0))
+        .child(text(subject).font(TEXT_SM).color(c.foreground).single_line().truncate().min_h(20.0))
         .child(meta)
 }
 

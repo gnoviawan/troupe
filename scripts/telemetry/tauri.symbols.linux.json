@@ -1,0 +1,6 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeBundleCommand": "node scripts/stage-linux-rg.mjs && node scripts/telemetry/collect-symbols.mjs native src-tauri/target/x86_64-unknown-linux-gnu/release/troupe"
+  }
+}

@@ -63,8 +63,9 @@ pub struct ChatHistoryIndexEntry {
     /// on unswitched chats and pre-feature entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continued_from: Option<String>,
-    /// `"quick"` for a chat with no project. Absent on project chats and on
-    /// records written before quick chats existed.
+    /// `"quick"` for a chat with no project, `"crew"` for a crew member's home
+    /// chat. Absent on project chats and on records written before quick chats
+    /// existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     /// The chat whose agent started this one (`start_chat`).
@@ -179,6 +180,16 @@ impl ChatHistoryStore {
                 legacy_import_complete,
             }),
         }))
+    }
+
+    /// Whether a store at `root` holds a saved chat. Creates nothing.
+    #[must_use]
+    pub fn holds_chats(root: &Path) -> bool {
+        fs::read_dir(root.join(PAYLOADS_DIR)).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+        })
     }
 
     #[must_use]

@@ -4,7 +4,8 @@ import {
   admissionRefusalReason,
   type RelayClientAdmission,
   RelayClientAdmissions,
-  type RelayClientOrigin
+  type RelayClientOrigin,
+  type RelayOpen
 } from './relay-admission'
 
 export const NULL_BODY_STATUSES = new Set([101, 204, 205, 304])
@@ -42,7 +43,8 @@ export {
   RELAY_SESSION_BUDGET,
   type RelayClientAdmission,
   type RelayClientClass,
-  type RelayClientOrigin
+  type RelayClientOrigin,
+  type RelayOpen
 } from './relay-admission'
 
 interface PendingHttp {
@@ -266,6 +268,20 @@ export class HostRelayRoom {
       return null
     }
     return channelId
+  }
+
+  /** Take back a channel admitted before hibernation; the host already knows it. */
+  restoreClient(ws: RelaySocketLike, channelId: string, origin: RelayClientOrigin): void {
+    this.channels.set(channelId, ws)
+    this.admissions.hold(channelId, origin, Date.now())
+  }
+
+  recentOpens(nowMs: number): RelayOpen[] {
+    return this.admissions.recentOpens(nowMs)
+  }
+
+  restoreOpens(opens: RelayOpen[], nowMs: number): void {
+    this.admissions.restoreOpens(opens, nowMs)
   }
 
   private dropChannel(channelId: string): boolean {

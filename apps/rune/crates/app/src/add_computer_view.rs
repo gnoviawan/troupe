@@ -7,7 +7,7 @@
 use model::remote_access::{Lamp, copy, fill};
 use rune::{El, col, row, text};
 use theme::Tokens;
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use crate::State;
@@ -20,11 +20,11 @@ fn touch(button: El, phone: bool) -> El {
 
 /// 14 px body text.
 fn body(t: &Tokens, words: impl Into<String>) -> El {
-    text(words.into()).font(sans(14.0, 400.0, 20.0)).color(t.colors.foreground).wrap()
+    text(words.into()).font(TEXT_SM).color(t.colors.foreground).wrap()
 }
 
 fn error_line(t: &Tokens, key: &str, words: &str) -> El {
-    text(words.to_owned()).key(key.to_owned()).role("alert").font(sans(12.0, 400.0, 16.0)).color(t.colors.destructive).wrap().w_full()
+    text(words.to_owned()).key(key.to_owned()).role("alert").font(TEXT_XS).color(t.colors.destructive).wrap().w_full()
 }
 
 /// A bordered status line: a spinner or lamp, then words (React's `role="status"` row).
@@ -41,7 +41,7 @@ fn status_line(t: &Tokens, key: &str, lead: El, words: String) -> El {
         .radius(8.0)
         .border(1.0, t.colors.border)
         .child(lead)
-        .child(text(words).font(sans(14.0, 400.0, 20.0)).color(t.colors.foreground).wrap().grow(1.0).min_w(0.0))
+        .child(text(words).font(TEXT_SM).color(t.colors.foreground).wrap().grow(1.0).min_w(0.0))
 }
 
 /// An ordered list: each item's number, then its content (React `<ol class="list-decimal">`).
@@ -52,7 +52,7 @@ fn steps(t: &Tokens, key: &str, items: Vec<El>) -> El {
             .w_full()
             .gap(6.0)
             .items_start()
-            .child(text(format!("{}.", i + 1)).font(sans(14.0, 400.0, 20.0)).color(t.colors.foreground).w(14.0).a11y_hidden())
+            .child(text(format!("{}.", i + 1)).font(TEXT_SM).color(t.colors.foreground).w(14.0).a11y_hidden())
             .child(col().grow(1.0).min_w(0.0).gap(8.0).child(item))
     }))
 }
@@ -90,7 +90,9 @@ fn tabs(s: &State, t: &'static Tokens, phone: bool) -> El {
             .radius(6.0)
             .focusable(true)
             .focus_ring(2.0, 0.0, c.focus_ring)
-            .child(text(label).font(sans(12.0, 500.0, 16.0)).color(if on { c.foreground } else { c.muted_foreground }).single_line())
+            .hover(c.foreground.alpha(if on { 0.0 } else { 0.03 }))
+            .press(c.foreground.alpha(0.06))
+            .child(text(label).font(TEXT_XS_MEDIUM).color(if on { c.foreground } else { c.muted_foreground }).single_line())
             .on_press(move |s: &mut State| s.add_computer_pick(tab));
         if on {
             seg = ui::paint::shadows(seg.fill(c.keycap_fill), &t.shadows.keycap_shadow);
@@ -114,7 +116,7 @@ pub(crate) fn add_computer_steps(s: &State, t: &'static Tokens, phone: bool) -> 
     let login = s.add_computer_login();
     let panel = match (tab, login) {
         (Tab::Link, _) => link_tab(s, t, phone),
-        (_, None) => text(copy("popover.open.signedOut")).font(sans(14.0, 400.0, 20.0)).color(t.colors.muted_foreground).wrap(),
+        (_, None) => text(copy("popover.open.signedOut")).font(TEXT_SM).color(t.colors.muted_foreground).wrap(),
         (Tab::Screen, Some(login)) => screen_tab(t, &login),
         (Tab::Server, Some(login)) => server_tab(s, t, phone, &login),
     };
@@ -181,7 +183,7 @@ fn server_tab(s: &State, t: &'static Tokens, phone: bool, login: &str) -> El {
                 .radius(8.0)
                 .fill(c.foreground.alpha(0.03))
                 .border(1.0, c.border)
-                .child(text(command).font(mono(12.0, 400.0, 16.0)).color(c.foreground).wrap().w_full()),
+                .child(text(command).font(MONO_XS).color(c.foreground).wrap().w_full()),
         )
         .child(copy_button);
     let busy = s.add_computer_busy();
@@ -246,5 +248,5 @@ fn link_tab(s: &State, t: &'static Tokens, phone: bool) -> El {
     if let Some(error) = &ui.link_error {
         tab = tab.child(error_line(t, "add-computer-link-error", error));
     }
-    tab.child(text(copy("addComputer.link.note")).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground).wrap())
+    tab.child(text(copy("addComputer.link.note")).font(TEXT_XS).color(t.colors.muted_foreground).wrap())
 }

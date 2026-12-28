@@ -66,8 +66,9 @@ export function reopenedChatSelection(
  * agent's reopen reply (which may report the agent's defaults). A model the
  * agent no longer offers is skipped together with its values, and the chat
  * keeps the agent's model. A restore: the agent's saved record is left alone
- * and a user change made meanwhile wins. The chat is marked restored once its
- * model is back (or kept because it is gone).
+ * and a user change made meanwhile wins. The chat is marked restored whatever
+ * came of it: the agent's record holds the pick made last in any of its chats,
+ * so a chat whose model was refused stays on the agent's.
  */
 export async function restoreReopenedChatSelection(
   get: () => AcpState,
@@ -103,8 +104,7 @@ export async function restoreReopenedChatSelection(
     endRestoreUserPicks(sessionId)
     // A session removed meanwhile has dropped its mark; leave it dropped.
     if (reopenRestores.get(sessionId) === 'restoring') {
-      if (restored) reopenRestores.set(sessionId, 'restored')
-      else reopenRestores.delete(sessionId)
+      reopenRestores.set(sessionId, 'restored')
     }
   }
   if (!restored) return

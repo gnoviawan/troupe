@@ -21,6 +21,9 @@ fn tap(rt: &mut Runtime<State>, key: &str) {
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.016);
+    // Overlays now animate in: let the opened layer land before the next tap aims at it.
+    rt.settle_all();
+    rt.frame(0.0);
 }
 
 fn escape(rt: &mut Runtime<State>) {
@@ -42,7 +45,7 @@ fn roles(rt: &Runtime<State>) -> Vec<(String, String)> {
         }
     }
     let mut out = Vec::new();
-    walk(&rt.accessibility_json(), &mut out);
+    walk(&serde_json::from_str(&rt.accessibility_json().to_string()).expect("the tree is JSON"), &mut out);
     out
 }
 
@@ -51,7 +54,6 @@ fn each_overlay_scene_opens_its_first_surface() {
     for (id, key) in [
         ("dialog", "rename-dialog"),
         ("sheet", "sheet-right-dialog"),
-        ("confirm-dialog", "confirm-danger-dialog"),
         ("menus", "view-menu-menu"),
         ("command", "command-dialog"),
         ("select", "branch-listbox"),

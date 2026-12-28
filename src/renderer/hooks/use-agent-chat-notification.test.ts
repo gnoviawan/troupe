@@ -50,6 +50,7 @@ function session(overrides: Partial<AcpSession> = {}): AcpSession {
     title: 'Deploy',
     activeTurn: true,
     openTurnId: 'turn-1',
+    latestPromptTurnId: 'turn-1',
     modes: null,
     models: null,
     configOptions: [],
@@ -149,7 +150,9 @@ describe('useAgentChatNotification', () => {
       recordPushNotificationEventId('turn-2')
       act(() => {
         useAcpStore.setState({
-          sessions: { s1: session({ activeTurn: true, openTurnId: 'turn-2' }) }
+          sessions: {
+            s1: session({ activeTurn: true, openTurnId: 'turn-2', latestPromptTurnId: 'turn-2' })
+          }
         })
       })
       act(() => {
@@ -157,7 +160,9 @@ describe('useAgentChatNotification', () => {
           cb({ agentId: 'agent-1', sessionId: 's1', stopReason: 'end_turn', turnId: 'turn-2' })
         }
         useAcpStore.setState({
-          sessions: { s1: session({ activeTurn: false, openTurnId: null }) },
+          sessions: {
+            s1: session({ activeTurn: false, openTurnId: null, latestPromptTurnId: 'turn-2' })
+          },
           turnEndNotices: { s1: { seq: 2, stopReason: 'end_turn' } },
           promptQueues: { s1: [] }
         })

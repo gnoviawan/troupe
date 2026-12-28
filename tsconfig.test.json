@@ -10,6 +10,7 @@
     "src/renderer/**/*.test.tsx",
     "src/renderer/**/__tests__/**/*",
     "vitest.setup.ts",
+    "design-system/src/registry/coverage.test.ts",
     "scripts/**/*.test.ts",
     "tests/e2e/**/*.test.ts",
     "tests/e2e/seeded-server-args.ts",
@@ -17,6 +18,8 @@
     "scripts/validate-pr-body.ts",
     "scripts/rebrand/*.ts",
     "scripts/termul-dev-redirect/*.ts",
+    "scripts/telemetry/*.ts",
+    "scripts/rune/xterm-keys.ts",
     "scripts/canvas-eval/checks.ts",
     "scripts/canvas-eval/snapshot.ts",
     "scripts/canvas-eval/upstream.ts"

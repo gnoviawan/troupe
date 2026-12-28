@@ -17,15 +17,42 @@ function surface(theme: ColorThemeDefinition): { bg: string; fg: string } {
  * Chat fences and diff blocks load this so they match CodeMirror.
  */
 export function syntaxThemeFor(theme: ColorThemeDefinition): ThemeRegistrationResolved {
-  const colors: ResolvedSyntaxColors = resolveSyntaxColors(theme)
-  const { bg, fg } = surface(theme)
-
-  return {
+  return registration(resolveSyntaxColors(theme), {
     name: `termul-syntax-${theme.id}`,
     displayName: `${theme.name} syntax`,
     type: theme.appearance,
-    fg,
-    bg,
+    ...surface(theme)
+  })
+}
+
+const cssVar = (token: string) =>
+  `--syntax-${token.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`
+
+/** The CSS variables `syntaxVariablesTheme` reads. */
+export function syntaxCssVars(colors: ResolvedSyntaxColors): Record<string, string> {
+  return Object.fromEntries(Object.entries(colors).map(([token, hex]) => [cssVar(token), hex]))
+}
+
+/** The same theme in CSS variables, for a highlighter that never reads a second theme. */
+export function syntaxVariablesTheme(): ThemeRegistrationResolved {
+  const tokens = Object.keys(resolveSyntaxColors(getColorThemeDefinition('termul')))
+  const colors = Object.fromEntries(tokens.map((token) => [token, `var(${cssVar(token)})`]))
+  return registration(colors as unknown as ResolvedSyntaxColors, {
+    name: 'troupe-syntax-variables',
+    displayName: 'Troupe syntax',
+    type: 'dark',
+    fg: 'oklch(var(--card-foreground))',
+    bg: 'transparent'
+  })
+}
+
+function registration(
+  colors: ResolvedSyntaxColors,
+  look: Pick<ThemeRegistrationResolved, 'name' | 'displayName' | 'type' | 'fg' | 'bg'>
+): ThemeRegistrationResolved {
+  const { fg, bg } = look
+  return {
+    ...look,
     settings: [
       { settings: { foreground: fg, background: bg } },
       {

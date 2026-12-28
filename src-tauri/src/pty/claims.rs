@@ -545,6 +545,8 @@ impl TerminalClaimRegistry {
 }
 
 #[cfg(test)]
+mod model_props_tests;
+#[cfg(test)]
 mod props_tests;
 #[cfg(test)]
 mod tests;

@@ -33,10 +33,6 @@ pub type Streamed = (Fetch, Value);
 /// A media file's path and its raw bytes (`GET /fs/raw`).
 pub type MediaFetched = (String, Result<Vec<u8>, HttpError>);
 
-pub(crate) fn raw_path(path: &str) -> String {
-    format!("/fs/raw?path={}", ui::composer::encode_query(path))
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 mod imp {
     use std::collections::VecDeque;
@@ -128,6 +124,11 @@ mod imp {
     impl Host {
         pub fn client_id(&self) -> &str {
             &self.config.client_instance_id
+        }
+
+        /// The computer and route this link was made for.
+        pub fn config(&self) -> &Config {
+            &self.config
         }
 
         /// Whether the route forwards plaintext workspace HTTP, set before anything is sent.
@@ -282,6 +283,15 @@ mod imp {
             }
         }
 
+        /// A quiet host whose link is meant for the saved computer `host_id` at `base_url`.
+        #[cfg(test)]
+        pub fn quiet_for(host_id: &str, base_url: &str) -> Host {
+            let mut host = Self::quiet();
+            host.config.expected_host_id = Some(host_id.to_owned());
+            host.config.base_url = base_url.to_owned();
+            host
+        }
+
         /// Hands `fetched` to the next [`Host::fetched`], as a reply would. Tests answer a quiet
         /// host's requests with it.
         #[cfg(test)]
@@ -418,6 +428,9 @@ mod imp {
             for media in replies.media {
                 let _ = self.media.0.send(media);
             }
+            for (call, payload) in replies.calls {
+                crate::host_plaintext::GatedHost::send_socket_call(self, call, payload);
+            }
             outputs
         }
     }
@@ -540,7 +553,9 @@ mod imp {
             let spawned = thread::Builder::new()
                 .name("troupe-media".into())
                 .spawn(move || {
-                    let result = client::native::http_get_bytes_with(&config, &raw_path(&path), &extra);
+                    let (path, result) = client::session::block_on(crate::media_read::read_windows(path, |window| {
+                        std::future::ready(client::native::http_get_window_with(&config, &window, &extra))
+                    }));
                     let held_path = path.clone();
                     crate::host_session_backstop::route(
                         &config,

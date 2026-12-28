@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::overlay::{Menu, MenuItem, ToastKind};
-use ui::type_::sans;
+use ui::type_::{TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_SEMIBOLD};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -706,7 +706,7 @@ pub(crate) fn avatar(t: &Tokens, name: &str) -> El {
         .justify_center()
         .child(
             text(letter)
-                .font(sans(11.0, 600.0, 14.0))
+                .font(TEXT_XS_SEMIBOLD)
                 .color(c.secondary_foreground),
         )
         .a11y_hidden()
@@ -767,7 +767,7 @@ fn meter(t: &Tokens, key: String, m: &Meter, now: f64) -> El {
         .items_center()
         .child(
             text(label)
-                .font(sans(11.0, 500.0, 15.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(if tone == UsageTone::Critical {
                     c.destructive
                 } else {
@@ -780,7 +780,7 @@ fn meter(t: &Tokens, key: String, m: &Meter, now: f64) -> El {
         )
         .child(
             text(format!("{}%", m.percent.round() as i64))
-                .font(sans(11.0, 600.0, 15.0))
+                .font(TEXT_XS_SEMIBOLD)
                 .color(percent_color(t, tone)),
         );
     let reset_ms = m
@@ -790,7 +790,7 @@ fn meter(t: &Tokens, key: String, m: &Meter, now: f64) -> El {
     if let Some(reset) = rules::format_reset(reset_ms, now) {
         line = line.child(
             text(reset)
-                .font(sans(11.0, 400.0, 15.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground),
         );
     }
@@ -869,7 +869,7 @@ fn actions(
 
 fn small(t: &Tokens, words: String) -> El {
     text(words)
-        .font(sans(12.0, 400.0, 16.0))
+        .font(TEXT_XS)
         .color(t.colors.muted_foreground)
         .wrap()
 }
@@ -965,12 +965,12 @@ fn claude_body(
                     .gap(6.0)
                     .child(
                         text(o.label.clone())
-                            .font(sans(11.0, 400.0, 15.0))
+                            .font(TEXT_XS)
                             .color(c.muted_foreground),
                     )
                     .child(
                         text(format!("{}%", o.percent.round() as i64))
-                            .font(sans(11.0, 500.0, 15.0))
+                            .font(TEXT_XS_MEDIUM)
                             .color(ink),
                     ),
             );
@@ -1026,7 +1026,7 @@ fn account_row(
     };
     let mut title = row().key("title").min_w(0.0).gap(6.0).items_center().child(
         text(name.clone())
-            .font(sans(12.0, 500.0, 16.0))
+            .font(TEXT_XS_MEDIUM)
             .color(c.foreground)
             .single_line()
             .truncate()
@@ -1035,7 +1035,7 @@ fn account_row(
     if is_default && rules::shows_default_pill(&name) {
         title = title.child(
             text("Default")
-                .font(sans(10.0, 500.0, 12.0))
+                .font(TEXT_XS_MEDIUM)
                 .color(c.secondary_foreground)
                 .px(6.0)
                 .py(2.0)
@@ -1052,7 +1052,7 @@ fn account_row(
         .child(dot(t, tone))
         .child(
             text(meta)
-                .font(sans(11.0, 400.0, 15.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .single_line()
                 .truncate()
@@ -1127,3 +1127,7 @@ pub use usage::page;
 #[cfg(test)]
 #[path = "settings_accounts_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "settings_accounts_props_tests.rs"]
+mod props_tests;

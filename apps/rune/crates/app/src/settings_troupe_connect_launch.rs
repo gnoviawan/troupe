@@ -379,11 +379,10 @@ impl State {
 
     pub(crate) fn reset_for_host_switch(&mut self) {
         self.cancel_launch("host-switch");
+        self.end_opens_for_host_switch();
         self.first_run_leave_token_gate();
         self.session.projects = Default::default();
         self.session.chats = Default::default();
-        // What this device has seen is kept per host: the next one reads its own record.
-        self.session.chat.changes.seen = Default::default();
         self.session.workspace =
             ui::workspace::Workspace::new(Box::new(ui::workspace::Uuids::new(crate::seed())));
         self.session.composer.agents.clear();
@@ -746,6 +745,7 @@ impl State {
                 worktree: None,
                 handoff: None,
                 replaces: None,
+                saved: None,
             });
             self.troupe_connect_begin_repo_prep(
                 seq,
@@ -772,6 +772,7 @@ impl State {
             worktree: None,
             handoff: None,
             replaces: None,
+            saved: None,
         });
         self.troupe_connect.waiting_workspace_launch = Some(WaitingWorkspaceLaunch {
             seq,

@@ -109,7 +109,7 @@ export const REMOTE_ACCESS_COPY = {
   'thisComputer.name': 'Name',
   'thisComputer.name.description': 'Shown on your other devices and in the computer picker.',
   'thisComputer.save': 'Save',
-  'thisComputer.reachable': 'Reachable through Troupe Connect',
+  'thisComputer.reachable': 'Share this computer',
   'thisComputer.reachable.signIn': 'Sign in',
   'thisComputer.tag': 'This computer',
 
@@ -176,7 +176,7 @@ export const REMOTE_ACCESS_COPY = {
   'addDevice.github.line': 'Sign in as @{login}, then pick {name}.',
   'addDevice.github.link': 'app.usetroupe.dev/c/{hostId}',
   'addDevice.github.signedOut': 'Sign in with GitHub on this computer first.',
-  'addDevice.github.notReachable': 'Turn on Reachable through Troupe Connect first.',
+  'addDevice.github.notReachable': 'Turn on Share this computer first.',
   'addDevice.github.hint': 'Works on any network. No code to type.',
   'addDevice.pair': 'Pair without GitHub',
   'addDevice.pair.description': 'Scan a single-use code. You approve the device on {name}.',
@@ -259,7 +259,8 @@ export const REMOTE_ACCESS_COPY = {
 
   // Spec section 3.1: the last first-run card (replaces the writes switch)
   'firstRun.phone.title': 'Open Troupe from your phone',
-  'firstRun.phone.body': 'Takes a minute. You can do it later in Settings.',
+  'firstRun.phone.body':
+    'Sign in with GitHub, scan a code on your phone, and allow it. Takes about a minute, or do it later in Settings.',
   'firstRun.phone.setUp': 'Set up',
   'firstRun.phone.notNow': 'Not now',
 
@@ -304,6 +305,7 @@ export const REMOTE_ACCESS_COPY = {
   'setup.phone.step2': 'Sign in as @{login}',
   'setup.phone.step3': 'Tap {name}',
   'setup.phone.waiting': 'Waiting for your phone. This updates by itself.',
+  'setup.phone.keepAwake': 'Keep {name} awake with Troupe running so your phone can connect.',
   'setup.phone.copyLink': 'Copy link',
   'setup.phone.later': "I'll do this later",
   'approve.title': '{device} wants to open {name}',
@@ -316,9 +318,9 @@ export const REMOTE_ACCESS_COPY = {
   'approve.deny': 'Deny',
   'approve.done.title': '{device} is connected',
   'approve.done.bodyFull':
-    'It can open {name} whenever Troupe runs here, with full control. Change that or remove it any time in Remote access settings.',
+    'It can open {name} whenever Troupe runs here, with full control. Closing the window keeps sharing on Mac; Quit Troupe stops sharing. Change that or remove it any time in Remote access settings.',
   'approve.done.bodyView':
-    'It can open {name} whenever Troupe runs here, view only. Change that or remove it any time in Remote access settings.',
+    'It can open {name} whenever Troupe runs here, view only. Closing the window keeps sharing on Mac; Quit Troupe stops sharing. Change that or remove it any time in Remote access settings.',
   'approve.done.action': 'Done',
   'approve.done.another': 'Connect another device',
   'addComputer.title': 'Add a computer',
@@ -364,6 +366,8 @@ export const REMOTE_ACCESS_COPY = {
   'opening.waiting.status': 'Waiting for {name}…',
   'opening.back': 'Back to your computers',
   'hero.shared.body': 'Your devices open it at {app}. New devices ask you first.',
+  'hero.shared.lifetime':
+    'Closing the window keeps sharing on Mac. Quit Troupe stops sharing, and sleep pauses remote access.',
   'devices.active': '{n} active',
   'devices.ask': 'Ask before a new device joins',
   'devices.ask.description':
