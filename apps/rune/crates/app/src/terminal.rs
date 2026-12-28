@@ -749,10 +749,16 @@ impl State {
         if !self.session.terms.sessions.resize(id, cols, rows) {
             return;
         }
-        if let Some(view) = self.session.terms.views.get(id)
-            && let Ok(mut term) = view.cells.lock()
-        {
-            term.resize(cols, rows);
+        if let Some(view) = self.session.terms.views.get_mut(id) {
+            if let Ok(mut term) = view.cells.lock() {
+                term.resize(cols, rows);
+            }
+            // The lines wrap at other places now, so what points into them is out of date.
+            view.selection = None;
+            view.hover = None;
+            if let Some(find) = &mut view.find {
+                find.set_stale();
+            }
         }
         log::info!("[term] resize {id} to {cols}x{rows}");
         self.session.terms.request(WebTerminalRequestType::Resize, json!({ "terminalId": id, "cols": cols, "rows": rows }), false);

@@ -2159,9 +2159,25 @@ most 160 characters, with `memberId: null` for a person. A group with no message
 `last` and `lastAt: 0`.
 
 `watch {watch:"crew", scope:"group:<groupId>"}` starts with the newest 50 entries,
-`{groupId, entries, hasMore, canTakeBack}`. A delta is `{groupId, entries}` with only new and
+`{groupId, entries, hasMore, canTakeBack, live}`. A delta is `{groupId, entries}` with only new and
 changed entries, and `removed` when a message was taken back. When the group is deleted the watch ends with one last delta
 `{groupId, entries: [], deleted: true}`. An unknown group is `not_found`.
+
+`live` is what the running turns have said so far. A turn's entry has no `text` until the turn
+ends, so show these words in its place until then:
+
+- In the state it is `[{turnId, text}]` with every running turn that has words, and `[]` when
+  none has. A host without it leaves it out.
+- In a delta it is `[{turnId, from, text}]` with only what is new. Cut the words you have to
+  `from` UTF-16 units and put `text` behind them. `from: 0` replaces them all, and with an empty
+  `text` there are none any more.
+
+The words are the member's own since its last tool call, which is what `text` will be if the
+turn ends there. Thinking, tool output and what a sub-agent says are never in it. The last word
+is held back until it is whole, and nothing more is sent once the words hold something that
+looks like a secret. All turns of a group share one delta, at most one every 400 ms, with
+`entries: []` for a client that does not know `live`. When the entry of a turn is no longer
+`running`, drop its words: the host sends no `live` for that. The words are never stored.
 
 #### Taking a message back
 

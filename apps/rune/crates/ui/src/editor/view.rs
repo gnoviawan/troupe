@@ -35,7 +35,7 @@ thread_local! {
 }
 
 /// The width of one character of the editor face.
-fn advance() -> f32 {
+pub(super) fn advance() -> f32 {
     ADVANCE.with(|a| {
         if a.get() == 0.0 {
             let (w, _) = rune::text::measure(&"0".repeat(100), &[], FONT, None);
@@ -499,7 +499,8 @@ pub(super) fn line_row<S: 'static>(lines: &Lines, lens: Lens<S>, t: &'static Tok
         body = body.fill(c.foreground.alpha(0.03));
     }
     let line_spans = lines.spans.get(line - lines.range.start).cloned().unwrap_or_default();
-    let x_of = |col: usize, row: usize| PAD_LEFT + (col - starts[row]) as f32 * advance();
+    let width = |from: usize, to: usize| doc.editor.columns_between(line_start + from, line_start + to) as f32 * advance();
+    let x_of = |col: usize, row: usize| PAD_LEFT + width(starts[row], col);
     let row_of = |col: usize| starts.iter().rposition(|s| *s <= col).unwrap_or(0);
     // Match washes, then the selection, then the text, then the caret.
     let char_range = line_start..line_start + len;
@@ -533,7 +534,7 @@ pub(super) fn line_row<S: 'static>(lines: &Lines, lens: Lens<S>, t: &'static Tok
             let a = if r == r0 { from } else { starts[r] };
             let b = if r == r1 { to } else { starts.get(r + 1).copied().unwrap_or(len) };
             let extra = if r == r1 && past_end { advance() } else { 0.0 };
-            let w = (b - a) as f32 * advance() + extra;
+            let w = width(a, b) + extra;
             if w > 0.0 {
                 body = body.child(el().absolute(x_of(a, r), r as f32 * LINE).size(w, LINE).fill(colour));
             }
@@ -675,8 +676,9 @@ fn press<S>(s: &mut S, lens: Lens<S>, path: &str, line: usize, starts: &[usize],
     let row = row.clamp(0, starts.len() as isize - 1) as usize;
     let len = line_len(rope, line);
     let row_end = starts.get(row + 1).map_or(len, |n| n.saturating_sub(1).max(starts[row]));
-    let col = starts[row] + (((d.x - PAD_LEFT) / advance()).round().max(0.0) as usize);
-    let at = rope.line_to_char(line) + col.min(row_end);
+    let column = ((d.x - PAD_LEFT) / advance()).round().max(0.0) as usize;
+    let start = rope.line_to_char(line);
+    let at = doc.editor.at_column(start + starts[row], column, start + row_end);
     match d.phase {
         Phase::Down => editors.press(path, at, false),
         Phase::Move => editors.press(path, at, true),

@@ -18,7 +18,8 @@ use serde_json::Value;
 use tokio::sync::oneshot;
 
 use super::engine::RoomsEngine;
-use super::model::is_engine_turn;
+use super::live::Live;
+use super::model::{is_engine_turn, turn_of_chat_turn};
 use crate::acp::events;
 use crate::acp::limit_runtime::is_notice_turn;
 use crate::acp::orchestrator::WAKE_TURN_PREFIX;
@@ -259,6 +260,8 @@ pub struct RoomsSink {
     /// What the running sub-agents inside the members' own agents work for,
     /// by chat. One that ended is dropped.
     helpers: Mutex<HashMap<String, Vec<Weak<WorkTurn>>>>,
+    /// What the members say in their groups now.
+    pub(super) live: Live,
 }
 
 impl RoomsSink {
@@ -587,6 +590,7 @@ impl RoomsSink {
         origin: TurnOrigin,
         is_groups: bool,
     ) -> Option<String> {
+        self.live.began(chat);
         let mut chats = self.chats.lock();
         chats.end_unprompted(chat);
         chats
@@ -661,20 +665,56 @@ impl RoomsSink {
         }
     }
 
-    /// The agent of `chat` said something: late work that did is shown.
+    /// The agent of `chat` said something: late work that did is shown, and
+    /// the words go to those who watch the group.
     fn said(&self, chat: &str, event: &Value) {
+        // A sub-agent did.
+        if event.get("parentToolCallId").is_some() {
+            return;
+        }
+        if event["role"] == "thought" {
+            self.live.pause(chat);
+        }
+        let text = event["content"]["text"].as_str();
+        let Some(text) = text.filter(|_| event["role"] == "agent") else {
+            return;
+        };
         // What the agent says without a turn may be the end of what it said in
         // the turn before. That is seen once it is over.
         let is_hidden = |late: LateWork| late.entry.is_none() && !late.unprompted;
-        if !self.late(chat).is_some_and(is_hidden) {
-            return;
-        }
-        let is_its_own = event["role"] == "agent" && event.get("parentToolCallId").is_none();
-        let text = event["content"]["text"].as_str();
-        if is_its_own && text.is_some_and(|text| !text.trim().is_empty()) {
+        if !text.trim().is_empty() && self.late(chat).is_some_and(is_hidden) {
             if let Some(engine) = self.engine() {
                 engine.late_entry(chat);
             }
+        }
+        if let Some(turn) = self.shown_turn(chat) {
+            let group_of = |turn: &str| self.engine()?.group_of_running(turn);
+            self.live.add(chat, &turn, text, group_of);
+        }
+    }
+
+    /// The turn of the transcripts that shows what `chat` says now.
+    fn shown_turn(&self, chat: &str) -> Option<String> {
+        let chats = self.chats.lock();
+        let work = chats.works.get(chat)?;
+        if work.stage != Stage::Runs {
+            return None;
+        }
+        match &work.late {
+            None => turn_of_chat_turn(&work.root)
+                .filter(|_| is_engine_turn(&work.root))
+                .map(str::to_string),
+            Some(late) => late.entry.clone().filter(|_| !late.unprompted),
+        }
+    }
+
+    /// `chat` began to use a tool. The words after that are a new text, in the
+    /// saved answer too. When a sub-agent did, those before it stay until then.
+    fn used_tool(&self, chat: &str, tool: &Value) {
+        if tool["_meta"]["claudeCode"]["parentToolUseId"].is_string() {
+            self.live.pause(chat);
+        } else {
+            self.live.clear(chat);
         }
     }
 }
@@ -708,6 +748,7 @@ impl EventSink for RoomsSink {
             }
             events::EVENT_SESSION_CLOSED => self.ended(chat, None, How::Failed),
             events::EVENT_MESSAGE_CHUNK => self.said(chat, &event.payload),
+            events::EVENT_TOOL_CALL => self.used_tool(chat, &event.payload["toolCall"]),
             events::EVENT_AGENT_WORKING => {
                 self.works_alone(chat, event.payload["working"] == true);
             }
