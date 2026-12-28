@@ -51,10 +51,12 @@ class DraftKeeper(
     private val saves = HashMap<DraftKey, Job>()
 
     /**
-     * The drafts that could not be written, as on a full disk. While there is one, no other draft is deleted:
-     * the words of the first can have come from the second, and then the disk still has them there.
+     * The drafts that could not be written, as on a full disk. While one of them has words, no other draft is
+     * deleted: the words can have come from there, and then the disk still has them.
      */
     private val unwritten = HashSet<DraftKey>()
+
+    private fun hasWords(key: DraftKey) = waiting[key]?.draft?.isBlank == false
     private val lock = Mutex()
     private val moves = Mutex()
 
@@ -159,7 +161,7 @@ class DraftKeeper(
             lock.withLock {
                 val kept = waiting[key] ?: return@withLock
                 val deletes = kept.draft.isBlank
-                if (deletes && unwritten.any { it != key }) return@withLock
+                if (deletes && unwritten.any { it != key && hasWords(it) }) return@withLock
                 // What does not succeed stays here for the next try.
                 if (orNull { if (deletes) store.delete(key) else store.write(key, kept.draft, kept.host) } == null) {
                     if (!deletes) unwritten += key
@@ -167,7 +169,7 @@ class DraftKeeper(
                 }
                 if (waiting[key] === kept) waiting.remove(key)
                 val again = when {
-                    unwritten.remove(key) && unwritten.isEmpty() -> waiting.filterValues { it.draft.isBlank }.keys
+                    unwritten.remove(key) && unwritten.none(::hasWords) -> waiting.filterValues { it.draft.isBlank }.keys
                     deletes -> emptySet()
                     // There is room again.
                     else -> unwritten

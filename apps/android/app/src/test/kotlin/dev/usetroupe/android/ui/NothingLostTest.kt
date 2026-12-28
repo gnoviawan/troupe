@@ -413,17 +413,23 @@ class NothingLostTest {
     fun aDiskThatHasRoomAgainForgetsWhatWasSent() = runTest(main.dispatcher) {
         val before = App(this, computer("c2"))
         before.open("c2")
+        before.disk.full = true
         before.on(ComposerEvent.DraftChanged(ComposerDraft("are you there")))
         before.passes()
-        before.disk.full = true
         before.on(ComposerEvent.Send)
         before.passes()
-        val turn = before.ws.promptFlow("c2").value.turnId!!.value
+        before.then { before.ws.echo("c2", "are you there") }
+        before.then { before.ws.promptFlow("c2").value = PromptState() }
+        before.passes()
         before.disk.full = false
-        before.then { before.keeper.flush() }
+        before.on(ComposerEvent.DraftChanged(ComposerDraft("one more thing")))
+        before.passes()
+        before.on(ComposerEvent.DraftChanged(ComposerDraft("")))
+        before.passes()
+        assertEquals("nothing is left on the disk", emptySet<DraftKey>(), before.disk.hosts().keys)
         before.kill()
 
-        val after = App(this, computer("c2").apply { has("c2", turn, "are you there") })
+        val after = App(this, computer("c2"))
         after.open("c2")
         after.passes()
         assertEquals("", after.field.text)
