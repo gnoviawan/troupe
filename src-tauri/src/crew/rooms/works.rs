@@ -129,6 +129,9 @@ pub struct Work {
     /// The last round ended without a word about the job.
     #[serde(default)]
     pub was_silent: bool,
+    /// It waits, and would not go on sooner for a person who says so.
+    #[serde(default)]
+    pub is_held: bool,
     pub next_at: Option<u64>,
     /// The command of the last press.
     pub command_id: Option<String>,
@@ -180,6 +183,7 @@ impl Work {
             (CrewWorkState::Working, _)
             | (CrewWorkState::Waiting, Some(CrewWorkWhy::AiLimit))
             | (CrewWorkState::Halted, Some(CrewWorkWhy::Asks | CrewWorkWhy::HandOffs)) => &[Stop],
+            (CrewWorkState::Waiting, _) if self.is_held => &[Stop],
             (CrewWorkState::Waiting, _) => &[LookNow, Stop],
             (CrewWorkState::Halted | CrewWorkState::Unknown, _) => &[GoOn, Stop],
             (

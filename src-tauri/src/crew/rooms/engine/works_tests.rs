@@ -7,7 +7,7 @@ use troupe_protocol::ws::{
 
 use super::*;
 use crate::crew::rooms::works::tests::{by_words, told};
-use crate::crew::rooms::works::{Press, TurnBy, Wish, Work};
+use crate::crew::rooms::works::{Press, TurnBy, Wish, Work, WorkError};
 
 type Ends = VecDeque<oneshot::Sender<()>>;
 
@@ -73,14 +73,7 @@ impl Host {
     }
 
     fn press(&self, job: &Work, answer: CrewWorkAnswer) -> Work {
-        let press = Press {
-            work: &job.id,
-            rev: job.rev,
-            answer,
-            rounds: None,
-            command: None,
-        };
-        self.engine.answer_work(&press).unwrap()
+        self.engine.answer_work(&press(job, answer)).unwrap()
     }
 
     /// A person stops what the member's own chat runs.
@@ -98,13 +91,28 @@ impl Host {
     }
 }
 
+fn press(work: &Work, answer: CrewWorkAnswer) -> Press<'_> {
+    Press {
+        work: work.id.as_str(),
+        rev: work.rev,
+        answer,
+        rounds: None,
+        command: None,
+    }
+}
+
 fn is_in(phase: CrewWorkPhase) -> impl Fn(&Work) -> bool {
     move |job| job.phase == Some(phase)
 }
 
-#[tokio::test]
+/// A client shows the message of a round as one by the id the job lists, so it
+/// has to be listed while the round runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_job_goes_on_in_its_chat_until_it_is_done() {
-    let host = host(&["ana"], Some("ana"));
+    let dir = tempfile::tempdir().unwrap();
+    let history = history(dir.path(), &["ana"]).await;
+    let crew = crew(dir.path(), &["ana"], Some("ana"));
+    let host = start(dir, crew, Some(Arc::clone(&history)));
     let (turns, mut ends) = holds(4);
     let ana = host.agent("ana", turns);
     host.begins_job("ana", &mut ends).await;
@@ -121,6 +129,17 @@ async fn a_job_goes_on_in_its_chat_until_it_is_done() {
     assert_eq!(ana.lock().len(), 4, "nothing follows");
     assert_eq!(times(&ana, "Round 1 of 10. Done 1 of 3."), 1);
     assert_eq!(times(&ana, "Round 3 of 10. Done 2 of 3."), 1);
+
+    history.flush_all().await.unwrap();
+    let records = history.replay_after_async(chat_of("ana"), 0).await;
+    let sent: Vec<String> = records
+        .unwrap()
+        .into_iter()
+        .filter(|record| record.type_ == "user_prompt")
+        .map(|record| record.payload["turnId"].as_str().unwrap().to_string())
+        .collect();
+    let shown = [vec![job.turn_id], job.round_turns].concat();
+    assert_eq!(sent, shown, "each message is one of the job's");
 }
 
 /// A round is held back while the host is full, and a message in the member's
@@ -248,6 +267,36 @@ async fn a_paused_member_begins_no_round_until_it_is_resumed() {
     assert_eq!(job.phase, None, "the crew says who is paused");
     host.set_paused("ana", false);
     host.in_round("ana", 1).await;
+}
+
+#[tokio::test]
+async fn look_now_is_offered_only_while_it_would_begin_a_round() {
+    use CrewWorkAnswer::{LookNow, Stop};
+    let host = host(&["ana"], Some("ana"));
+    let (turns, mut ends) = holds(2);
+    let ana = host.agent("ana", turns);
+    let first = host.writes("ana").await;
+    host.reports(&chat_of("ana"), by_words(), 1, Wish::Wait);
+    release(&mut ends);
+    first.await.unwrap();
+    let takes = |answers: &'static [CrewWorkAnswer]| {
+        move |job: &Work| job.state == CrewWorkState::Waiting && job.answers() == answers
+    };
+    let free = takes(&[LookNow, Stop]);
+    host.until_job("ana", "the wait", &free).await;
+
+    host.set_paused("ana", true);
+    let held = takes(&[Stop]);
+    let job = host.until_job("ana", "the pause", held).await;
+    let pressed = host.engine.answer_work(&press(&job, LookNow));
+    assert!(matches!(pressed, Err(WorkError::Changed(_))));
+    host.set_paused("ana", false);
+    let job = host.until_job("ana", "the end of the pause", &free).await;
+    assert_eq!(ana.lock().len(), 1, "it still waits");
+
+    host.press(&job, LookNow);
+    host.in_round("ana", 1).await;
+    assert_eq!(host.job("ana").answers(), [Stop]);
 }
 
 #[tokio::test]

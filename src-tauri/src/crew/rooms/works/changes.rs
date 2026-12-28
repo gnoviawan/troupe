@@ -216,6 +216,21 @@ impl RoomsEngine {
         Ok(())
     }
 
+    /// Whether something else than the time holds the job `id` back that waits,
+    /// so that "Look now" would change nothing.
+    pub(in crate::crew::rooms) fn work_is_held(
+        &self,
+        id: &str,
+        is_held: bool,
+    ) -> Result<(), WorkError> {
+        self.change_work(Works::OfWork(id), |works, _| {
+            let at = position(works, id)?;
+            works[at].is_held = is_held;
+            Ok(Some(at))
+        })?;
+        Ok(())
+    }
+
     /// Does what `press` says. Of two presses the first one wins, and the same
     /// command again, also after a restart, only answers the job.
     pub fn answer_work(&self, press: &Press<'_>) -> Result<Work, WorkError> {

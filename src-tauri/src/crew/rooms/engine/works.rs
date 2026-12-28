@@ -13,7 +13,7 @@
 
 use std::time::Duration;
 
-use troupe_protocol::ws::{CrewWorkPhase, CrewWorkWhy};
+use troupe_protocol::ws::{CrewWorkPhase, CrewWorkState, CrewWorkWhy};
 
 use super::deliver::STILL_WORKING;
 use super::{log_turn, now, target, RoomsEngine, Scope, ROUND};
@@ -150,6 +150,10 @@ impl RoomsEngine {
             self.follow_round(crew, work, round)?;
             return Ok(ROUND);
         }
+        let is_held = work.state == CrewWorkState::Waiting && self.is_held(crew, work)?;
+        if is_held != work.is_held {
+            self.work_is_held(&work.id, is_held)?;
+        }
         if let Some(not_now) = self.why_not_now(crew, work)? {
             self.work_is_in(&work.id, not_now.phase)?;
             return Ok(not_now.look_in);
@@ -214,11 +218,7 @@ impl RoomsEngine {
             && self.sink.open_root(chat).is_none()
             && !self.sink.has_unheard(chat)
             && !has_helpers(self, chat);
-        if !is_quiet || is_paused(crew, &work.member_id) {
-            return Ok(Some(NotNow::because(None)));
-        }
-        let group = work.group_id.as_deref().and_then(|id| crew.group(id));
-        if group.is_some_and(|group| group.archived) {
+        if !is_quiet || self.is_held(crew, work)? {
             return Ok(Some(NotNow::because(None)));
         }
         if let Some(left @ 1..) = work.next_at.and_then(|at| at.checked_sub(now_ms())) {
@@ -227,13 +227,21 @@ impl RoomsEngine {
                 look_in: Duration::from_millis(left),
             }));
         }
-        // What the job handed to others comes back as its next round.
-        if let Some(first) = self.turn_of(chat, &work.turn_id)? {
-            if !self.store.open_turns(Scope::Turn(&first.id))?.is_empty() {
-                return Ok(Some(NotNow::because(None)));
-            }
-        }
         Ok(None)
+    }
+
+    /// Whether `work` stands still until something else than the time changes.
+    /// "Look now" is not offered then.
+    fn is_held(&self, crew: &CrewState, work: &Work) -> rusqlite::Result<bool> {
+        let group = work.group_id.as_deref().and_then(|id| crew.group(id));
+        if is_paused(crew, &work.member_id) || group.is_some_and(|group| group.archived) {
+            return Ok(true);
+        }
+        // What the job handed to others comes back as its next round.
+        let Some(first) = self.turn_of(&work.chat_id, &work.turn_id)? else {
+            return Ok(false);
+        };
+        Ok(!self.store.open_turns(Scope::Turn(&first.id))?.is_empty())
     }
 
     fn is_person_waiting(&self, work: &Work) -> rusqlite::Result<bool> {
