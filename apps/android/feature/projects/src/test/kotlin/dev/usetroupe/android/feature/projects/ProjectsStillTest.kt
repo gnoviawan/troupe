@@ -117,11 +117,11 @@ class ProjectsStillTest {
 
         state = show.copy(sheet = null, loaded = false, projects = emptyList(), hosts = show.hosts.map { it.copy(isActive = !it.isActive) })
         composeRule.mainClock.advanceTimeBy(64)
-        composeRule.onNodeWithText("billing-api").assertIsDisplayed()
+        composeRule.onNodeWithText("api-server").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Loading projects").assertDoesNotExist()
 
         composeRule.mainClock.advanceTimeBy(1_000)
-        composeRule.onNodeWithText("billing-api").assertDoesNotExist()
+        composeRule.onNodeWithText("api-server").assertDoesNotExist()
     }
 
     private fun home(from: HomeUi, to: HomeUi, scopes: Pair<ScopeUi, ScopeUi> = ShellSamples.home().scope(Tab.Chats).let { it to it }, textScale: Float = 1f) =

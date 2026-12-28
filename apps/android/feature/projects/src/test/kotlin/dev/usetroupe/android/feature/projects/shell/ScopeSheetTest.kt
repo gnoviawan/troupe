@@ -173,6 +173,35 @@ class ScopeSheetTest {
         composeRule.onNodeWithText("project-40").performScrollTo().assertIsDisplayed()
     }
 
+    private val twelve = home.copy(projects = home.projects + listOf("landing-page", "mobile-app", "design-tokens", "search-index", "status-page", "import-jobs", "playground", "infra").map { ProjectEntry(id = it, name = it) })
+
+    private fun ShellUiState.onLaptop() =
+        copy(hosts = hosts.map { it.copy(isActive = !it.isActive, status = HostStatus.Online, detail = null) }, projects = projects.take(2), chats = chats.take(2))
+
+    private fun scrolled(dark: Boolean) {
+        show(twelve.open(), dark = dark, overHome = true)
+        composeRule.onNode(hasText("search-index") and hasClickAction()).performScrollTo()
+        picture("scope_sheet_scrolled_${if (dark) "dark" else "light"}")
+    }
+
+    @Test
+    fun scrolledDark() = scrolled(dark = true)
+
+    @Test
+    fun scrolledLight() = scrolled(dark = false)
+
+    @Test
+    fun anotherComputerDark() {
+        show(twelve.onLaptop().open(), overHome = true)
+        picture("scope_sheet_laptop_dark")
+    }
+
+    @Test
+    fun anotherComputerLight() {
+        show(twelve.onLaptop().open(), dark = false, overHome = true)
+        picture("scope_sheet_laptop_light")
+    }
+
     @Test
     fun eachPartSaysWhatWasPicked() {
         show(home.open())
