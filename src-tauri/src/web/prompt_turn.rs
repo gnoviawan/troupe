@@ -42,6 +42,7 @@ use troupe_protocol::ws::PromptOrigin;
 
 use super::starting_turns::StartingTurn;
 use crate::acp::events::{self, AcpErrorDetail};
+use crate::acp::limit_runtime::is_notice_turn;
 use crate::acp::manager::{PromptAcceptHook, StartedPrompt};
 use crate::acp::{AcpManager, AgentId, SessionId};
 use crate::crew::remembered::Remembering;
@@ -328,9 +329,12 @@ pub(crate) async fn accept_turn_while(
         crew.admit_turn_at(&session_id.0, origin, super::store::unix_ms())?;
     }
     // Held until the chat has the turn. A chat of a member that works elsewhere
-    // is busy for the host, and whoever starts this tries it again.
+    // is busy for the host, and whoever starts this tries it again. What goes on
+    // after an account limit had its place already, and nobody tries it again.
+    let after_limit = named.is_some_and(is_notice_turn);
     let _place = match origin {
         TurnOrigin::User => None,
+        TurnOrigin::Host if after_limit => None,
         TurnOrigin::Host => {
             let place = crate::crew::rooms::place_for_turn_in(&session_id.0);
             place.map_err(|_| PromptTurnError::Busy {

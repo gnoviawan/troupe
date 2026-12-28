@@ -5,7 +5,8 @@
 //! What starts turns asks here first: the queue, and what the host starts
 //! outside it, which is a member's own idea ([`place_for`]) and any turn it
 //! sends to a member's chat ([`place_for_turn_in`]). A person's turn in a chat,
-//! an edited draft for example, is never refused, but counts.
+//! an edited draft for example, is never refused, but counts. So does one that
+//! goes on after an account limit, which would be lost if it was refused.
 //!
 //! A turn that waits for the person, that its chat does without a turn, or that
 //! outlived the time a transcript waits for it, takes no place.

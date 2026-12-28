@@ -2,6 +2,7 @@
 //! another account in the middle of a turn.
 
 use super::*;
+use crate::acp::limit_runtime::{is_notice_turn, send_notice};
 use crate::acp::orchestrator::SubagentApprovals;
 use crate::crew::rooms::test_install;
 use crate::web::permissions::QuestionRendezvous;
@@ -114,4 +115,42 @@ async fn a_wake_after_a_stop_keeps_the_rule_of_the_stopped_turn() {
     let works_for = work_turn(&group_chat_of("ana"), Some(wake.to_string())).unwrap();
     assert_eq!(works_for, chat_turn_id(&turn.id));
     assert!(asks_first(&works_for));
+}
+
+/// Ana's turn took so long that ben has the only place of the host by now.
+#[tokio::test(start_paused = true)]
+async fn a_turn_that_lost_its_place_still_goes_on_after_a_move() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut crew = CrewStore::open(dir.path());
+    crew.turns_at_once = 1;
+    hire(&crew, &["ana", "ben"], None);
+    let host = start(dir, Arc::new(crew), None);
+    let _installed = test_install::install(Arc::clone(&host.engine));
+    let (turns, _ana_ends) = holds(2);
+    host.agent("ana", turns);
+    let (turns, _ben_ends) = holds(1);
+    host.agent("ben", turns);
+    let long = host.send("Go", &["ana"]).remove(0);
+    host.runs(&long).await;
+    tokio::time::sleep(MAX_RUN + ROUND).await;
+    let next = host.send("And you", &["ben"]).remove(0);
+    host.runs(&next).await;
+
+    let moving = host.begin_move("ana").await;
+    // The turn that was cut off lets go of the chat.
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let chat = SessionId(group_chat_of("ana"));
+    let agent = agent_of("ana");
+    send_notice(
+        &host.acp,
+        &host.relay,
+        &agent,
+        &chat,
+        "Go on",
+        "claude-limit",
+    )
+    .await;
+    let runs = host.engine.sink.running_turn(&chat.0);
+    assert!(runs.is_some_and(|turn| is_notice_turn(&turn)));
+    drop(moving);
 }

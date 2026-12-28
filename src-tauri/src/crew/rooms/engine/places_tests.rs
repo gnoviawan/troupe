@@ -2,6 +2,7 @@
 //! told. The rule itself is tested in `who_first_tests`.
 
 use super::*;
+use crate::acp::limit_runtime::send_notice;
 use crate::crew::rooms::test_install;
 use crate::web::permissions::QuestionRendezvous;
 use crate::web::prompt_turn::PromptTurnError;
@@ -276,6 +277,33 @@ async fn outside_the_queue_the_host_waits_and_a_person_does_not() {
     release.send(()).unwrap();
     host.quiet().await;
     assert!(host.sends("ben", &chat, TurnOrigin::Host).await);
+}
+
+/// Both chats of ana reached the limit of the same account, on a host with one
+/// place for what it starts itself.
+#[tokio::test]
+async fn every_chat_goes_on_when_the_limit_of_its_account_resets() {
+    let host = host_for(2, &["ana"]);
+    let _installed = test_install::install(Arc::clone(&host.engine));
+    let (first, _first_ends, _) = hold();
+    let (second, _second_ends, _) = hold();
+    host.agent_in_teams("ana", vec![first, second]);
+    for group in [SHOP, ADS] {
+        let (agent, chat) = (agent_of("ana"), SessionId(chat_in(group, "ana")));
+        send_notice(
+            &host.acp,
+            &host.relay,
+            &agent,
+            &chat,
+            "Go on",
+            "claude-limit",
+        )
+        .await;
+        assert!(host.engine.sink.is_busy(&chat.0), "{group} goes on");
+    }
+    // Any other turn of the host still waits for them.
+    let chat = teammates_chat_of("ana");
+    assert!(!host.sends("ana", &chat, TurnOrigin::Host).await);
 }
 
 #[tokio::test]
