@@ -41,7 +41,7 @@ const ROUNDS_TO_PICK: [u32; 3] = [5, 10, 25];
 const WORK_MS: u64 = 3 * 60 * 60 * 1000;
 /// How long the chat is left alone before the next round. What a person wrote
 /// meanwhile waits in the app and goes first.
-const PAUSE_MS: u64 = 5 * 1000;
+const PAUSE_MS: u64 = if cfg!(test) { 50 } else { 5 * 1000 };
 /// How long a job that needs an answer waits for it.
 const UNANSWERED_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 

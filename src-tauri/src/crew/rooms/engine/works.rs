@@ -180,6 +180,10 @@ impl RoomsEngine {
             })
         } else {
             match row.as_ref().map(|row| row.state) {
+                // It is taken back once the message is answered.
+                Some(TurnState::Queued) if self.sink.is_on_persons_work(chat) => {
+                    Some(CrewWorkPhase::YourMessage)
+                }
                 Some(TurnState::Queued) => {
                     (!is_paused(crew, &work.member_id)).then_some(CrewWorkPhase::FreePlace)
                 }

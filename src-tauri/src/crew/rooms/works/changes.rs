@@ -115,7 +115,8 @@ impl RoomsEngine {
 
     /// The turn `turn` of `chat` ended as `how`, or waits for the person.
     /// Answers the job of the chat that goes on or halted with it; `None` when
-    /// the turn is none of its business. Told again it changes nothing.
+    /// the turn is none of its business. Tell each end once: an offer that is
+    /// pressed after it would take a second one for a turn of the job.
     ///
     /// Any turn of a member's chat may be told. `is_by_person` says that a
     /// message of a person began it, which also answers what the member asked.
