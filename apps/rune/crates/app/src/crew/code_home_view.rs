@@ -349,7 +349,7 @@ fn table(s: &State, t: &'static Tokens, wide: bool, phone: bool) -> El {
     let c = &t.colors;
     let rule = |e: El| e.border_sides([1.0, 0.0, 0.0, 0.0], c.border);
     let title = card_title(t, "Members", phone).child(
-        Button::new("Settings")
+        Button::new("Settings in Crew")
             .variant(ButtonVariant::Ghost)
             .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
             .build(t)
@@ -391,7 +391,7 @@ fn groups(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
         row()
             .key(format!("code-crew-group-{}", group.id))
             .role("button")
-            .label(format!("Open {} in the Crew workspace. {about}", group.name))
+            .label(format!("Open {}. {about}", group.name))
             .w_full()
             .min_h(if phone { 60.0 } else { 48.0 })
             .px(16.0)
@@ -411,7 +411,7 @@ fn groups(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
                     .child(line(about, 400.0, c.muted_foreground)),
             )
             .children(working.then(|| line("Working".to_owned(), 400.0, c.muted_foreground)))
-            .on_press(move |s: &mut State| s.open_group_from_code(&id))
+            .on_press(move |s: &mut State| s.open_group_here(&id))
     });
     Some(boxed(t, "code-crew-groups").w_full().clip_rounded(12.0).child(card_title(t, "Groups", phone)).children(rows))
 }

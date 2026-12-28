@@ -1,7 +1,7 @@
 //! The chats of the crew on Today, by who they belong to: who needs the user, and who works on
 //! what. A chat's own title is never shown, because a teammate's chat has none worth reading.
 
-use model::crew::{CrewMemberView, TodayRow, WorkspaceMode};
+use model::crew::{CrewMemberView, TodayRow};
 use model::crew_routines::RunStatus;
 use rune::{El, Span, col, icon, row, text};
 use theme::Tokens;
@@ -52,8 +52,7 @@ fn works(s: &State, chat: &TodayRow<'_>) -> Doing {
 /// Opens the chat where it is read: a group's own page, else the teammate's.
 fn open(s: &mut State, member: &str, group: Option<&str>) {
     match group {
-        Some(id) if s.crew.mode == WorkspaceMode::Code => s.open_group_from_code(id),
-        Some(id) => s.open_crew_page(model::crew::CrewPage::Group { id: id.to_owned() }),
+        Some(id) => s.open_group_here(id),
         None => s.open_member_here(member),
     }
 }

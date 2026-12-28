@@ -238,7 +238,7 @@ fn done_today(s: &State, t: &'static Tokens, phone: bool) -> El {
         };
         let line = line(s, t, key, row.member, said, phone);
         out = out.child(match row.group.map(str::to_owned) {
-            Some(id) => line.on_press(move |s: &mut State| s.open_crew_page(CrewPage::Group { id: id.clone() })),
+            Some(id) => line.on_press(move |s: &mut State| s.open_group_here(&id)),
             None => {
                 let id = row.member.id.clone();
                 line.on_press(move |s: &mut State| s.open_crew_member(&id))

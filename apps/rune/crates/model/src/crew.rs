@@ -14,6 +14,7 @@ use crate::chat_activity::{ChatActivity, chat_needs_you};
 use crate::crew_asks::AsksView;
 use crate::crew_face::Face;
 use crate::crew_groups::CrewGroupView;
+use crate::workspace::GroupPlace;
 
 /// Device-store key for this client's Crew place (`device/<id>/crew/workspace`).
 pub const KEY: &str = "crew/workspace";
@@ -141,6 +142,9 @@ pub struct Record {
     /// The member last opened or asked on this device.
     #[serde(default)]
     pub last_member: Option<String>,
+    /// The group tabs in Code's panes, by project.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub group_tabs: BTreeMap<String, Vec<GroupPlace>>,
 }
 
 /// Live Crew view state. Members and groups stay empty until the host lists them.
@@ -165,6 +169,8 @@ pub struct State {
     pub detailed: bool,
     pub code_rail_collapsed: bool,
     pub last_member: Option<String>,
+    /// As in [`Record::group_tabs`].
+    pub group_tabs: BTreeMap<String, Vec<GroupPlace>>,
     pub member_chat: MemberChat,
     pub open_attempt: u64,
     /// The host this device's place was last linked to.
@@ -191,6 +197,7 @@ impl Default for State {
             detailed: false,
             code_rail_collapsed: false,
             last_member: None,
+            group_tabs: BTreeMap::new(),
             member_chat: MemberChat::Idle,
             open_attempt: 0,
             host: None,
@@ -229,6 +236,7 @@ impl State {
             self.detailed = old.detailed;
             self.code_rail_collapsed = old.code_rail_collapsed;
             self.last_member = old.last_member;
+            self.group_tabs = old.group_tabs;
         }
         same_host
     }
@@ -249,6 +257,7 @@ impl State {
             detailed: self.detailed,
             code_rail_collapsed: self.code_rail_collapsed,
             last_member: self.last_member.clone(),
+            group_tabs: self.group_tabs.clone(),
         }
     }
 
@@ -267,6 +276,7 @@ impl State {
         self.detailed = record.detailed;
         self.code_rail_collapsed = record.code_rail_collapsed;
         self.last_member = record.last_member;
+        self.group_tabs = record.group_tabs;
         self.mode = record.mode;
         self.crew_page = record.crew_page;
         self.last_crew_page = self.crew_page.clone();
