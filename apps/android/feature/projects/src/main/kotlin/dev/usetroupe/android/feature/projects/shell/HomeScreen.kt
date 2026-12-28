@@ -38,7 +38,7 @@ import dev.usetroupe.android.core.design.TroupeTouch
  * keyboard lifts the composer and hides the tab bar.
  *
  * [composer] is a slot: the shared composer lives in `feature/chat`, which this module does not
- * depend on, so the app fills it.
+ * depend on, so the app fills it. With [canArchive] a row can be swiped away.
  */
 @Composable
 fun HomeScreen(
@@ -50,6 +50,7 @@ fun HomeScreen(
     accountInitials: String?,
     tabBar: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    canArchive: Boolean = false,
 ) {
     val colors = TroupeTheme.colors
     Column(
@@ -63,7 +64,7 @@ fun HomeScreen(
             AvatarButton(initials = accountInitials, onClick = { onEvent(ShellEvent.OpenSettings) })
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            HomeBodyPane(home.body, onEvent, onAnswer)
+            HomeBodyPane(home.body, canArchive, onEvent, onAnswer)
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -75,7 +76,8 @@ fun HomeScreen(
         composer(
             Modifier
                 .imePadding()
-                .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
+                .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp)
+                .toastFloor(),
         )
         HiddenWhileTyping(tabBar)
     }

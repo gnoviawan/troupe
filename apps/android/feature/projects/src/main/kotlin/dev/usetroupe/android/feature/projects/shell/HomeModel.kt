@@ -29,17 +29,21 @@ object HomeModel {
                 },
             )
         }
-        val chats = all.filter { !it.archived && it.matches(input.filter) }.map { Now(it, input) }
+        val matching = all.filter { it.matches(input.filter) }.map { Now(it, input) }
+        val chats = matching.filterNot { it.chat.archived }
         if (chats.isEmpty()) return HomeUi(HomeBody.Empty(emptyTitle(input.filter, input.projects)))
 
-        val newest = compareByDescending<Now> { it.chat.updatedAt }
+        // A pinned chat leads its group.
+        val newest = compareByDescending<Now> { it.chat.pinned }.thenByDescending { it.chat.updatedAt }
         val asking = chats.filter { it.status == RowStatus.NeedsYou }.sortedWith(newest)
         val lead = asking.firstOrNull { it.chat.id == before.lead } ?: asking.firstOrNull()
         val failed = chats.filter { it.status == RowStatus.Failed && it.chat.unread }.sortedWith(newest)
         val waiting = listOfNotNull(lead) + (asking - setOfNotNull(lead)) + failed
         val places = before.working.withIndex().associate { (place, id) -> id to place }
-        val working = chats.filter { it.status == RowStatus.Working }
-            .sortedWith(compareBy<Now> { places[it.chat.id] ?: -1 }.then(newest))
+        // With the archived ones: Undo brings a chat back to the place it had.
+        val everyWorking = matching.filter { it.status == RowStatus.Working }
+            .sortedWith(compareByDescending<Now> { it.chat.pinned }.thenBy { places[it.chat.id] ?: -1 }.then(newest))
+        val working = everyWorking.filterNot { it.chat.archived }
         val rest = (chats - waiting.toSet() - working.toSet()).sortedWith(newest)
 
         val today = localDate(input.nowMs, zone)
@@ -69,13 +73,13 @@ object HomeModel {
             focus -> HomeBody.Focus(input.filter, (waiting + working).map(::chat), days)
             // One project is a list by itself.
             input.view == HomeView.ByProject && input.filter == ChatFilter.All ->
-                HomeBody.Projects(byProject(waiting + working + rest.sortedByDescending { it.chat.unread }, input, ::row))
+                HomeBody.Projects(byProject((waiting + working + rest.sortedByDescending { it.chat.unread }).sortedByDescending { it.chat.pinned }, input, ::row))
             else -> HomeBody.Inbox(
                 input.filter,
                 listOfNotNull(group(HomeGroupKind.NeedsYou, waiting, waiting.size.takeIf { it > 1 }), group(HomeGroupKind.Working, working)) + days,
             )
         }
-        return HomeUi(body, HomeOrder(lead?.chat?.id, working.map { it.chat.id }))
+        return HomeUi(body, HomeOrder(lead?.chat?.id, everyWorking.map { it.chat.id }))
     }
 
     /** The projects in the order of the header's sheet, then the quick chats, then what has no project any more. */

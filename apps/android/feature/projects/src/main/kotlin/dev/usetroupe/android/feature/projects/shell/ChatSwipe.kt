@@ -1,0 +1,27 @@
+package dev.usetroupe.android.feature.projects.shell
+
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.swipeAway
+
+/** TalkBack's name for a row's long press, also offered as a custom action. */
+const val MORE_ACTIONS_LABEL: String = "More actions"
+
+/**
+ * What a chat's row does besides opening: hold it for its menu, swipe it to the start to archive it.
+ * A screen reader gets both as actions of the row. They are set in one place because a node keeps only
+ * the outermost list of actions, and [swipeAway] sets one of its own.
+ */
+internal fun Modifier.chatRowActions(onMore: (() -> Unit)?, onArchive: (() -> Unit)?): Modifier {
+    if (onMore == null && onArchive == null) return this
+    val said = semantics {
+        customActions = listOfNotNull(
+            onMore?.let { CustomAccessibilityAction(MORE_ACTIONS_LABEL) { it(); true } },
+            onArchive?.let { CustomAccessibilityAction(ChatMenuItem.Archive.label) { it(); true } },
+        )
+    }
+    return if (onArchive == null) said else said.swipeAway(ChatMenuItem.Archive.label, TroupeIcons.Archive, onGone = onArchive)
+}

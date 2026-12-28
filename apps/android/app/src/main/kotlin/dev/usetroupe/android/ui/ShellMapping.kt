@@ -14,6 +14,7 @@ import dev.usetroupe.android.feature.hosts.HostRowUi
 import dev.usetroupe.android.feature.hosts.HostStatusWord
 import dev.usetroupe.android.feature.hosts.HostsLogic
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
+import dev.usetroupe.android.feature.projects.shell.ChatHold
 import dev.usetroupe.android.feature.projects.shell.ComposerTarget
 import dev.usetroupe.android.feature.projects.shell.HomeChat
 import dev.usetroupe.android.feature.projects.shell.HostEntry
@@ -82,6 +83,7 @@ object ShellMapping {
         onScreenChatId: String?,
         canWrite: Boolean,
         failures: Map<SessionId, ChatTurnEnd?> = emptyMap(),
+        holds: Map<SessionId, ChatHold> = emptyMap(),
     ): List<HomeChat> {
         val names = projects.projects.associate { it.id to it.name }
         val agents = entries.associateBy { it.configId }
@@ -100,19 +102,26 @@ object ShellMapping {
                 agentName = agent?.name,
                 agentLogo = agent?.let(ChatMapping::logo),
                 pinned = chat.pinned,
-                open = chat.id.value == onScreenChatId,
+                open = chat.isOrWas(onScreenChatId),
                 branch = chat.worktreeBranch,
                 model = chat.modelName ?: chat.modelId,
                 archived = chat.archived,
                 canRename = canWrite && !chat.legacy,
                 canDelete = canWrite,
+                hold = holds[chat.id] ?: chat.chainIds.firstNotNullOfOrNull(holds::get),
             )
         }
     }
 
     /** The chat [id], also by the id it had before it switched agents. */
     fun chatOf(id: String?, all: List<ChatSummary>): ChatSummary? =
-        all.firstOrNull { it.id.value == id } ?: all.firstOrNull { row -> row.chainIds.any { it.value == id } }
+        all.firstOrNull { it.id.value == id } ?: all.firstOrNull { it.isOrWas(id) }
+
+    private fun ChatSummary.isOrWas(id: String?): Boolean = this.id.value == id || chainIds.any { it.value == id }
+
+    /** What each chat is in the middle of that its next agent has to survive. */
+    fun holds(moving: Set<SessionId>, restarting: Set<SessionId>): Map<SessionId, ChatHold> =
+        restarting.associateWith { ChatHold.Restarting } + moving.associateWith { ChatHold.Moving }
 
     /** The project whose Terminal and Files [chat] can go on in: an archived one is not shown anywhere. */
     fun projectOf(chat: ChatSummary?, all: ProjectsState): Project? =
@@ -126,6 +135,13 @@ object ShellMapping {
 
     /** Chats that wait for the user, other than the one on screen: the amber count on Chats. */
     fun attention(chats: List<HomeChat>): Int = chats.count { it.waits && !it.archived && !it.open }
+
+    /** The waiting chat after the one on screen, in Home's order: who asks, then what failed, the newest first. */
+    fun nextWaiting(chats: List<HomeChat>): String? {
+        val waiting = chats.filter { it.waits && !it.archived }.sortedWith(compareBy<HomeChat> { it.status != RowStatus.NeedsYou }.thenByDescending { it.updatedAt })
+        val here = waiting.indexOfFirst { it.open }
+        return (waiting.drop(here + 1) + waiting).firstOrNull { !it.open }?.id
+    }
 
     fun title(onScreen: ChatSummary?): String = when {
         onScreen == null -> ShellTitles.NO_TAB

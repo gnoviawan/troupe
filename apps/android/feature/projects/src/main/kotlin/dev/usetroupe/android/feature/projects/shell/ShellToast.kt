@@ -15,9 +15,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.ToastClock
@@ -63,7 +63,7 @@ fun Modifier.toastFloor(): Modifier = composed {
     val floor = LocalToastFloor.current
     val bar = remember { Any() }
     DisposableEffect(floor) { onDispose { floor.remove(bar) } }
-    onGloballyPositioned { floor.put(bar, it.boundsInRoot().top) }
+    onGloballyPositioned { floor.put(bar, it.positionInRoot().y) }
 }
 
 /** The shell's notice, 8dp over the page's lowest bar, or 44dp from the bottom of a page that has none. */
@@ -79,7 +79,7 @@ fun BoxScope.ShellToastHost(toast: ShellToast?, onEvent: (ShellEvent) -> Unit) {
             .align(Alignment.BottomCenter)
             .layout { measurable, constraints ->
                 val body = measurable.measure(constraints)
-                val top = floor.top?.takeIf { it > 0f && it <= constraints.maxHeight }
+                val top = floor.top?.takeIf { it <= constraints.maxHeight }
                 val lift = if (top != null) constraints.maxHeight - top.roundToInt() + 8.dp.roundToPx() else bottom.getBottom(this) + 44.dp.roundToPx()
                 layout(body.width, body.height + lift) { body.place(0, 0) }
             }

@@ -267,6 +267,7 @@ internal fun HomeTab(app: NavScope, shell: ShellUiState, tabBar: @Composable () 
             },
             accountInitials = initials(settings.connectLogin),
             tabBar = tabBar,
+            canArchive = shell.canPlace,
         )
         HomeSheets(app.vms.launcher, onLauncher)
     }
