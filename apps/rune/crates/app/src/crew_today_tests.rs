@@ -371,18 +371,20 @@ fn drop_and_back(s: &mut State) {
 }
 
 #[test]
-fn a_lost_link_leaves_the_rows_and_takes_the_numbers_back() {
-    const SARI: &str = "crew-today-answer-crew-sari";
+fn a_lost_link_leaves_the_rows_and_what_is_said_of_them() {
+    const SARI: &str = "crew-today-row-crew-sari";
     for size in [DESKTOP, PHONE] {
         let mut rt = open(crew::today_busy_scene, size);
         let date = |rt: &Runtime<State>| text_of(rt, "crew-today-date").expect("the date");
         assert!(says(&rt, "2 things need you") && present(&rt, SARI), "{size:?}");
+        let before = (date(&rt), done_beside(&rt));
+        assert!(before.0.contains("2 working · 6 done today"), "{size:?}: {}", before.0);
 
-        update(&mut rt, |s| s.apply(Output::Status(Link::Reconnecting { tries: 1, delay_s: 1.0 })));
-        assert!(!says(&rt, "2 things need you") && present(&rt, SARI), "{size:?}: nobody can tell now");
-        update(&mut rt, |s| s.apply(Output::Status(Link::Live)));
-        let day = date(&rt);
-        assert!(!day.contains("working") && !day.contains("done today") && !day.contains("nobody"), "{size:?}: {day}");
+        for status in [Link::Reconnecting { tries: 1, delay_s: 1.0 }, Link::Live] {
+            update(&mut rt, |s| s.apply(Output::Status(status)));
+            assert!(says(&rt, "2 things need you") && present(&rt, SARI), "{size:?}: the rows it counts are still here");
+            assert_eq!((date(&rt), done_beside(&rt)), before, "{size:?}");
+        }
         assert!(present(&rt, SARI) && present(&rt, "crew-today-coming-up"), "{size:?}: the rows stay");
         assert!(!present(&rt, "crew-today-not-known"), "{size:?}: a line over them would push them down");
 
@@ -394,7 +396,7 @@ fn a_lost_link_leaves_the_rows_and_takes_the_numbers_back() {
                 state: json!({"sessions": {"crew-sari": {"busy": true, "needsYou": true}}}),
             });
         });
-        assert!(says(&rt, "1 thing needs you") && !date(&rt).contains("done today"), "{size:?}: {}", date(&rt));
+        assert!(says(&rt, "1 thing needs you") && !date(&rt).contains("working"), "{size:?}: {}", date(&rt));
         update(&mut rt, |s| {
             s.crew_rooms_activity(&json!({"groups": []}));
             s.crew_ui.routines.fill(RunsOf::Today, &json!({"runs": []}));
@@ -421,6 +423,11 @@ fn a_quiet_day_is_not_said_from_before_the_link_came_back() {
         });
         assert!(says_quiet_day(&rt), "{size:?}");
     }
+    // The same of what was done.
+    let mut rt = open(crew::today_quiet_scene, DESKTOP);
+    assert!(says(&rt, NOTHING_DONE));
+    update(&mut rt, |s| s.apply(Output::Status(Link::Reconnecting { tries: 1, delay_s: 1.0 })));
+    assert!(says(&rt, "Checking what your crew did…") && !says(&rt, NOTHING_DONE));
     // A computer too old for both lists is not asked for them again, so there is nothing to wait for.
     let mut rt = open(crew::today_quiet_scene, DESKTOP);
     update(&mut rt, |s| {
@@ -432,7 +439,7 @@ fn a_quiet_day_is_not_said_from_before_the_link_came_back() {
 }
 
 #[test]
-fn crews_page_in_code_counts_nothing_from_before_the_link() {
+fn crews_page_in_code_keeps_its_numbers_and_never_says_nobody() {
     let counted = |rt: &Runtime<State>| {
         let all = rt.elements();
         all.iter()
@@ -442,9 +449,10 @@ fn crews_page_in_code_counts_nothing_from_before_the_link() {
             .expect("the heading")
     };
     let mut rt = open(crew::code_home_scene, DESKTOP);
-    assert!(counted(&rt).contains(" need"), "{}", counted(&rt));
+    let before = counted(&rt);
+    assert!(before.contains(" need"), "{before}");
     update(&mut rt, drop_and_back);
-    assert!(!counted(&rt).contains('·'), "{}", counted(&rt));
+    assert_eq!(counted(&rt), before);
     assert!(!says(&rt, "Nothing needs you right now."));
     update(&mut rt, |s| {
         s.crew_ui.approvals.requests.clear();

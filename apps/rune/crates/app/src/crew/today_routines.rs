@@ -10,7 +10,7 @@ use theme::Tokens;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
-use super::handoffs::Of;
+use super::handoffs::{HandOffsUi, Of};
 use super::local_time;
 use super::routine_parts::{hand_offs_failed, held, read_failed, runs_failed, time};
 use super::routines::{Runs, RunsOf};
@@ -218,16 +218,25 @@ fn done_rows(s: &State, now: f64) -> Vec<Done<'_>> {
     rows
 }
 
-/// How many things were done today. None until both the runs and the hand-offs are read, over the
-/// link that is live now: half of them is no number.
-pub(super) fn done_count(s: &State) -> Option<usize> {
+/// Whether both the runs and the hand-offs of today are read, as `ran` and `handed` see them.
+fn done_read(s: &State, ran: impl Fn(&Runs) -> bool, handed: impl Fn(&HandOffsUi) -> bool) -> bool {
     let routines = &s.crew_ui.routines;
     let ran = routines.list.status == Status::Unsupported
-        || routines.list.status == Status::Ready && routines.runs(&RunsOf::Today).is_some_and(Runs::known);
+        || routines.list.status == Status::Ready && routines.runs(&RunsOf::Today).is_some_and(ran);
     // One teammate alone has nobody to hand work to, and is not asked about.
-    let handed = !s.crew_hands_off() || s.crew_ui.hand_offs.known(&Of::Everyone);
-    let known = super::today::link_live(s) && ran && handed;
-    known.then(|| done_rows(s, crate::ids::now_ms()).iter().map(|done| done.times).sum())
+    ran && (!s.crew_hands_off() || handed(&s.crew_ui.hand_offs))
+}
+
+/// How many things were done today. None until both lists are read: half of them is no number.
+/// After a lost link the rows stay, and their number with them.
+pub(super) fn done_count(s: &State) -> Option<usize> {
+    let read = done_read(s, Runs::counted, |list| list.counted(&Of::Everyone));
+    read.then(|| done_rows(s, crate::ids::now_ms()).iter().map(|done| done.times).sum())
+}
+
+/// Whether "nothing" can be said of today: both lists were read over the link that is live now.
+fn done_known(s: &State) -> bool {
+    super::today::link_live(s) && done_read(s, Runs::known, |list| list.known(&Of::Everyone))
 }
 
 fn done_today(s: &State, t: &'static Tokens, phone: bool) -> El {
@@ -254,6 +263,9 @@ fn done_today(s: &State, t: &'static Tokens, phone: bool) -> El {
         let runs_to_come = !read && routines.list.status != Status::Unsupported;
         if runs_to_come || s.crew_ui.hand_offs.waiting(&Of::Everyone) {
             return out.child(quiet(t, "Loading what your crew did…", phone).key("crew-today-done-loading"));
+        }
+        if !done_known(s) {
+            return out.child(quiet(t, "Checking what your crew did…", phone).key("crew-today-done-checking"));
         }
         return out.child(quiet(t, "Nothing yet. What your crew finishes shows up here.", phone));
     }

@@ -78,8 +78,8 @@ pub(super) fn things_waiting(s: &State) -> usize {
 }
 
 impl State {
-    /// The link is back, and what it missed is on its way. The rows stay; what is counted from them,
-    /// and "nobody", wait for the lists of this link.
+    /// The link is back, and what it missed is on its way. The rows stay with their numbers;
+    /// "nobody" waits for the lists of this link.
     pub(crate) fn crew_link_back(&mut self) {
         // A computer without the ledger is not asked for it again.
         if !self.crew_ui.approvals.unsupported {
@@ -102,14 +102,11 @@ fn heard(s: &State) -> Heard {
     if link_live(s) { least } else { least.min(Heard::Old) }
 }
 
-/// [`things_waiting`], once it is known.
-pub(super) fn known_waiting(s: &State) -> Option<usize> {
-    heard(s).known().then(|| things_waiting(s))
-}
-
-/// Whether the chats at work can be counted.
-pub(super) fn work_known(s: &State) -> bool {
-    link_live(s) && s.rail.live.heard.known()
+/// [`things_waiting`], as far as it can be said. The rows it counts stay on screen when the link
+/// drops, so their number stays with them. Only zero, "nobody", waits until it is known.
+pub(super) fn counted_waiting(s: &State) -> Option<usize> {
+    let (heard, count) = (heard(s), things_waiting(s));
+    (heard.known() || heard != Heard::Nothing && count > 0).then_some(count)
 }
 
 /// What is said of what needs the user until that is known. None once it is.
@@ -235,17 +232,17 @@ fn in_columns(main: El, side: Option<El>) -> El {
 fn headline(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
     let now = crate::ids::now_ms();
     let heard = heard(s);
-    let things = known_waiting(s);
-    let first = things.is_some() && crew_intro::first_day(&s.crew, &s.rail.live.activity, now as u64);
+    let things = counted_waiting(s);
+    let first = heard >= Heard::Old && crew_intro::first_day(&s.crew, &s.rail.live.activity, now as u64);
     let hour = super::local_time::minute(now as i64).hour;
     let counts = crew_intro::Counts {
-        working: if work_known(s) { board(s).working.len() } else { 0 },
+        working: board(s).working.len(),
         done: super::today_routines::done_count(s).unwrap_or(0),
         ideas: super::today_ideas::waiting(s),
     };
     let mut day = vec![super::local_time::long_day(now as i64)];
     // One line in one step: a count that came first would be pushed along by the next.
-    if s.crew.loaded && !matches!(heard, Heard::Nothing | Heard::Old) {
+    if s.crew.loaded && heard != Heard::Nothing {
         day.extend(counts.words(things, first));
     }
     let words = col()
