@@ -14,9 +14,9 @@ fn turn() -> Turn {
 fn every_state_has_a_word() {
     let word = |state| state_word(&Turn { state, ..turn() }, false);
     assert_eq!(word(TurnState::Queued), "Waiting");
-    assert_eq!(word(TurnState::Running), "Writing");
+    assert_eq!(word(TurnState::Running), "Working");
     assert_eq!(word(TurnState::Done), "Done");
-    assert_eq!(word(TurnState::Failed), "Didn't finish");
+    assert_eq!(word(TurnState::Failed), "Didn't work");
     assert_eq!(word(TurnState::Stopped), "Stopped");
     assert!(!word(TurnState::Refused).is_empty() && !word(TurnState::Other).is_empty());
     assert_eq!(state_word(&Turn { state: TurnState::Running, ..turn() }, true), "Needs you");
@@ -59,9 +59,9 @@ fn a_turn_that_could_not_ask_first_was_not_sent() {
     let words = |member: bool, group: Option<&str>| failure_words(&refused, Some(AskedBy { member, group }));
     let start = "Nothing was sent: Raka's agent couldn't be set to ask you first.";
     let shop = Some("Shop team");
-    assert_eq!(words(true, None), format!("{start} Give Raka another agent, or set Raka to \"Just do it\"."));
-    assert_eq!(words(true, shop), format!("{start} Give Raka another agent, or set Raka and Shop team to \"Just do it\"."));
-    assert_eq!(words(false, shop), format!("{start} Give Raka another agent, or set Shop team to \"Just do it\"."));
+    assert_eq!(words(true, None), format!("{start} Give Raka another agent, or let Raka act without asking."));
+    assert_eq!(words(true, shop), format!("{start} Give Raka another agent, or let Raka and Shop team act without asking."));
+    assert_eq!(words(false, shop), format!("{start} Give Raka another agent, or let Shop team act without asking."));
     assert_eq!(words(false, None), format!("{start} A sub-agent of Raka may still work for a group that asks. Try again when it is done."));
     assert_eq!(failure_words(&refused, None), start, "a setting is not known");
 }
@@ -79,7 +79,7 @@ fn a_refused_hand_off_says_why() {
 #[test]
 fn a_waiting_turn_says_what_for() {
     let words = |waiting| waiting_words(&Turn { state: TurnState::Queued, waiting, ..turn() });
-    assert_eq!(words(Some(Waiting::Busy)), "Raka is busy. Next up.");
+    assert_eq!(words(Some(Waiting::Busy)), "Raka is with another task. Starts after that.");
     assert_eq!(words(Some(Waiting::Paused)), "Waiting, the crew is paused.");
     assert_eq!(words(None), "Raka is next.");
 }
@@ -110,9 +110,11 @@ fn a_hand_off_without_a_title_uses_what_was_asked() {
 #[test]
 fn times_and_limits_read_short() {
     let read: Vec<String> = [900, 41_200, 120_000, 130_000, 3_600_000, 3_900_000, -5].into_iter().map(duration).collect();
-    assert_eq!(read, ["0.9s", "41s", "2m", "2m 10s", "1h", "1h 5m", "0.0s"]);
-    assert_eq!(hop_words(&Turn { hop: 1, hop_cap: 3, ..turn() }).as_deref(), Some("hand-off 1 of 3"));
-    assert_eq!(hop_words(&turn()), None);
+    assert_eq!(read, ["1 s", "41 s", "2 min", "2 min", "1 h", "1 h 5 min", "1 s"]);
+    let so_far: Vec<Option<String>> = [-5, 19_999, 20_000, 47_000, 65_000, 90_000_000].into_iter().map(so_far).collect();
+    let said: Vec<Option<&str>> = so_far.iter().map(Option::as_deref).collect();
+    assert_eq!(said, [None, None, Some("20 s"), Some("40 s"), Some("1 min"), None]);
+    assert_eq!((limit_words(1), limit_words(3)), ("They asked each other once and stopped.".to_owned(), "They asked each other 3 times and stopped.".to_owned()));
     assert_eq!((more_words(1), more_words(3)), ("Let them try 1 more time".to_owned(), "Let them try 3 more times".to_owned()));
 }
 
@@ -132,5 +134,5 @@ fn a_finished_hand_off_names_who_still_works_below_it() {
     assert_eq!(below_words(&asked, &raka(TurnState::Queued), false), "Waiting for Raka");
     assert_eq!(below_words(&asked, &raka(TurnState::Running), true), "Raka needs you");
     let own = Turn { state: TurnState::Running, ..asked.clone() };
-    assert_eq!(below_words(&asked, &own, false), "Writing");
+    assert_eq!(below_words(&asked, &own, false), "Working");
 }

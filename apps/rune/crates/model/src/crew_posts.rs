@@ -83,7 +83,51 @@ fn counted(line: &str, start: &str, ends: [&str; 2]) -> Option<usize> {
     ends.iter().find_map(|end| rest.strip_suffix(end)?.parse().ok())
 }
 
+/// What came with a routine that an app started: how many items, and what each is called, as far as
+/// it has a name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Arrived {
+    pub count: usize,
+    pub titles: Vec<String>,
+}
+
+impl Arrived {
+    /// "With 1 new item".
+    #[must_use]
+    pub fn words(&self) -> String {
+        if self.count == 1 { "With 1 new item".to_owned() } else { format!("With {} new items", self.count) }
+    }
+}
+
+/// The name of an item from an app. Its shape is the app's own, so this looks for the usual fields.
+fn item_title(item: &serde_json::Value) -> Option<String> {
+    let of = |key: &str| item.get(key).and_then(serde_json::Value::as_str).map(str::trim).filter(|words| !words.is_empty());
+    let words = item.as_str().map(str::trim).filter(|words| !words.is_empty());
+    let words = words.or_else(|| ["title", "subject", "name", "summary", "text", "message"].into_iter().find_map(of))?;
+    words.lines().next().map(str::to_owned)
+}
+
 impl<'a> Post<'a> {
+    /// A routine's instructions as a person wrote them, without what the host put after them for the
+    /// member, and what that says came in.
+    #[must_use]
+    pub fn task(&self) -> (&'a str, Option<Arrived>) {
+        let host = (self.kind == Kind::Routine).then(|| self.body.rfind("What arrived (")).flatten();
+        // At the start of its own paragraph, and with the block the host always adds.
+        let host = host.filter(|at| *at == 0 || self.body[..*at].ends_with("\n\n"));
+        let arrived = host.and_then(|at| {
+            let rest = &self.body[at + "What arrived (".len()..];
+            let count = rest.split_once(')')?.0.parse().ok()?;
+            let block = rest.split_once("```json\n")?.1.split_once("\n```")?.0;
+            let items: Vec<serde_json::Value> = serde_json::from_str(block).unwrap_or_default();
+            Some((at, Arrived { count, titles: items.iter().filter_map(item_title).collect() }))
+        });
+        match arrived {
+            Some((at, arrived)) => (self.body[..at].trim_end(), Some(arrived)),
+            None => (self.body, None),
+        }
+    }
+
     /// What the post says about hand-offs. None for one that says nothing about them, and for a
     /// line a newer host words otherwise. `is_group` knows the groups: a limit nobody had answered
     /// before names either a group or who was asked.

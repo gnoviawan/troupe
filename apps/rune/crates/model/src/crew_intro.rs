@@ -119,8 +119,14 @@ const JOB_IDEAS: [(&[&str], Idea); 9] = [
 pub fn ideas(crew: &State) -> Vec<(Idea, &CrewMemberView)> {
     let target = today_target(crew);
     let rest = crew.members.iter().filter(|m| target.is_none_or(|t| t.id != m.id));
+    ideas_of(target.into_iter().chain(rest))
+}
+
+/// Up to [`IDEAS`] ideas from the jobs of these members, in their order.
+#[must_use]
+pub fn ideas_of<'a>(members: impl IntoIterator<Item = &'a CrewMemberView>) -> Vec<(Idea, &'a CrewMemberView)> {
     let mut out: Vec<(Idea, &CrewMemberView)> = Vec::new();
-    for member in target.into_iter().chain(rest) {
+    for member in members {
         let job = member.job.to_lowercase();
         let idea = JOB_IDEAS.iter().find(|(words, _)| words.iter().any(|w| job.contains(w)));
         if let Some((_, idea)) = idea

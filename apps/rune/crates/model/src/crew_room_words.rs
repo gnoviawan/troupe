@@ -10,9 +10,9 @@ pub fn state_word(turn: &Turn, needs: bool) -> &'static str {
         TurnState::Done if needs => "Chat needs you",
         _ if needs => "Needs you",
         TurnState::Queued => "Waiting",
-        TurnState::Running => "Writing",
+        TurnState::Running => "Working",
         TurnState::Done => "Done",
-        TurnState::Failed => "Didn't finish",
+        TurnState::Failed => "Didn't work",
         TurnState::Stopped => "Stopped",
         TurnState::Refused => "Not asked",
         TurnState::Other => "No news yet",
@@ -32,12 +32,12 @@ pub fn below_words(asked: &Turn, turn: &Turn, needs: bool) -> String {
     }
 }
 
-/// Why a queued turn has not started.
+/// Why a queued turn has not started, and what starts it.
 #[must_use]
 pub fn waiting_words(turn: &Turn) -> String {
     let name = &turn.member_name;
     match turn.waiting {
-        Some(Waiting::Busy) => format!("{name} is busy. Next up."),
+        Some(Waiting::Busy) => format!("{name} is with another task. Starts after that."),
         Some(Waiting::Paused) => "Waiting, the crew is paused.".to_owned(),
         Some(Waiting::Other) | None => format!("{name} is next."),
     }
@@ -88,7 +88,7 @@ pub fn failure_words(turn: &Turn, asked_by: Option<AskedBy<'_>>) -> String {
                 if who.is_empty() {
                     return format!(" A sub-agent of {name} may still work for a group that asks. Try again when it is done.");
                 }
-                format!(" Give {name} another agent, or set {} to \"Just do it\".", name_list(&who))
+                format!(" Give {name} another agent, or let {} act without asking.", name_list(&who))
             });
             format!("Nothing was sent: {name}'s agent couldn't be set to ask you first.{}", next.unwrap_or_default())
         }
@@ -109,8 +109,8 @@ pub fn refused_words(turn: &Turn) -> String {
             Some(asker) => format!("{name} isn't {asker}'s teammate"),
             None => format!("{name} isn't a teammate"),
         },
-        Some("hop_cap" | "request_cap") => "they reached the hand-off limit".to_owned(),
-        Some("turn_cap") => "that was one hand-off too many at once".to_owned(),
+        Some("hop_cap" | "request_cap") => "they had asked each other often enough".to_owned(),
+        Some("turn_cap") => "that was one too many at once".to_owned(),
         _ => "it wasn't possible".to_owned(),
     };
     format!("Tried to ask {name} · {why}")
@@ -129,10 +129,10 @@ pub fn asked_words(turn: &Turn) -> String {
 pub fn cause_words(turn: &Turn, leads: bool, detailed: bool) -> Option<String> {
     match turn.cause {
         Cause::Cap if leads => Some("leads".to_owned()),
-        Cause::Cap => detailed.then(|| "after the hand-off limit".to_owned()),
+        Cause::Cap => detailed.then(|| "after they stopped".to_owned()),
         Cause::Message => None,
         Cause::Replies => detailed.then(|| "after the replies".to_owned()),
-        Cause::Continue => detailed.then(|| "with more hand-offs".to_owned()),
+        Cause::Continue => detailed.then(|| "with more tries".to_owned()),
         Cause::Handoff | Cause::Other => {
             let asker = turn.from_member_id.as_ref().filter(|id| **id != turn.member_id).and(turn.from_member_name.as_ref());
             asker.map(|name| format!("for {name}"))
@@ -158,24 +158,38 @@ pub fn title(turn: &Turn) -> String {
     title.or_else(ask).map_or_else(|| asked_words(turn), str::to_owned)
 }
 
-/// "0.9s", "41s", "2m 10s", "1h 5m".
+/// "1 s", "41 s", "2 min", "1 h 5 min". What took no time at all took a second.
 #[must_use]
 pub fn duration(ms: i64) -> String {
-    let secs = ms.max(0) / 1000;
-    match secs {
-        0..=9 => format!("{:.1}s", ms.max(0) as f64 / 1000.0),
-        10..=59 => format!("{secs}s"),
-        60..=3599 if secs % 60 == 0 => format!("{}m", secs / 60),
-        60..=3599 => format!("{}m {}s", secs / 60, secs % 60),
-        _ if secs / 60 % 60 == 0 => format!("{}h", secs / 3600),
-        _ => format!("{}h {}m", secs / 3600, secs / 60 % 60),
+    let secs = (ms.max(0) / 1000).max(1);
+    match (secs / 3600, secs / 60 % 60) {
+        (0, 0) => format!("{secs} s"),
+        (0, minutes) => format!("{minutes} min"),
+        (hours, 0) => format!("{hours} h"),
+        (hours, minutes) => format!("{hours} h {minutes} min"),
     }
 }
 
-/// "hand-off 1 of 3".
+/// How long something goes on, once that is worth a word: nothing in the first 20 seconds, then in
+/// steps of ten, then in minutes. A day or more is a clock that is wrong.
 #[must_use]
-pub fn hop_words(turn: &Turn) -> Option<String> {
-    (turn.hop > 0 && turn.hop_cap > 0).then(|| format!("hand-off {} of {}", turn.hop, turn.hop_cap))
+pub fn so_far(ms: i64) -> Option<String> {
+    const DAY: i64 = 24 * 3_600_000;
+    match ms {
+        20_000..60_000 => Some(duration(ms / 10_000 * 10_000)),
+        60_000..DAY => Some(duration(ms)),
+        _ => None,
+    }
+}
+
+/// Why a group's talk ended by itself: "They asked each other 3 times and stopped."
+#[must_use]
+pub fn limit_words(hops: u8) -> String {
+    match hops {
+        0 => "They asked each other too often and stopped.".to_owned(),
+        1 => "They asked each other once and stopped.".to_owned(),
+        n => format!("They asked each other {n} times and stopped."),
+    }
 }
 
 /// The button under a turn that hit the limit.
