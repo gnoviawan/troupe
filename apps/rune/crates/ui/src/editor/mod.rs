@@ -553,6 +553,7 @@ impl Editors {
             // History stores the whole rope, not the edited line. The changed
             // line is where the before and after text first differ.
             let before = has_folds.then(|| doc.editor.rope().clone());
+            doc.editor.set_language(troupe_editor::highlight::language_for_path(path));
             let changed = doc.editor.apply(command, now);
             let fold_touch = if changed && let Some(before) = before {
                 let after = doc.editor.rope();

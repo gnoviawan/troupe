@@ -33,12 +33,13 @@ pub(crate) enum Group {
     Other,
 }
 
-/// What the character in `from..to` is, of which one part decides.
-pub(crate) fn group(text: &Rope, from: usize, to: usize) -> Group {
+/// What the character in `from..to` is, of which one part decides. `words` has what else is part
+/// of a word.
+pub(crate) fn group(words: &str, text: &Rope, from: usize, to: usize) -> Group {
     let mut chars = text.slice(from..to).chars();
     if chars.clone().all(char::is_whitespace) {
         Group::Space
-    } else if chars.any(|c| c.is_alphanumeric() || c == '_') {
+    } else if chars.any(|c| c.is_alphanumeric() || c == '_' || words.contains(c)) {
         Group::Word
     } else {
         Group::Other
@@ -56,14 +57,14 @@ fn step(text: &Rope, at: usize, forward: bool) -> usize {
 }
 
 /// `moveByGroup`: over spaces and line breaks, then over the run of one group after them.
-fn by_group(text: &Rope, head: usize, forward: bool) -> usize {
+fn by_group(words: &str, text: &Rope, head: usize, forward: bool) -> usize {
     let (mut at, mut run) = (head, None);
     loop {
         let to = step(text, at, forward);
         if to == at {
             return at;
         }
-        let next = group(text, at.min(to), at.max(to));
+        let next = group(words, text, at.min(to), at.max(to));
         match run {
             Some(run) if run != Group::Space && run != next => return at,
             _ => run = Some(next),
@@ -74,7 +75,7 @@ fn by_group(text: &Rope, head: usize, forward: bool) -> usize {
 
 /// `deleteByGroup`: over a run of one group on the line, with one space before it; a line break
 /// only on its own.
-pub(crate) fn delete_group(text: &Rope, head: usize, forward: bool) -> usize {
+pub(crate) fn delete_group(words: &str, text: &Rope, head: usize, forward: bool) -> usize {
     let (start, end) = clusters::line_of(text, head);
     let edge = if forward { end } else { start };
     if head == edge {
@@ -83,7 +84,7 @@ pub(crate) fn delete_group(text: &Rope, head: usize, forward: bool) -> usize {
     let (mut at, mut run) = (head, None);
     while at != edge {
         let to = step(text, at, forward);
-        let next = group(text, at.min(to), at.max(to));
+        let next = group(words, text, at.min(to), at.max(to));
         if run.is_some_and(|run| run != next) {
             break;
         }
@@ -132,8 +133,8 @@ pub fn target(ed: &mut Editor, motion: Motion) -> usize {
     match motion {
         Motion::Left => step(text, head, false),
         Motion::Right => step(text, head, true),
-        Motion::WordLeft => by_group(text, head, false),
-        Motion::WordRight => by_group(text, head, true),
+        Motion::WordLeft => by_group(ed.words, text, head, false),
+        Motion::WordRight => by_group(ed.words, text, head, true),
         Motion::Up => vertical(ed, -1),
         Motion::Down => vertical(ed, 1),
         Motion::PageUp(rows) => vertical(ed, -(rows.max(1) as isize)),

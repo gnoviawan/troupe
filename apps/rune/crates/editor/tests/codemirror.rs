@@ -63,7 +63,8 @@ fn the_keys_do_what_codemirror_did() {
         let case: Value = serde_json::from_str(case).expect("json");
         let mut editor = Editor::new(case["doc"].as_str().expect("a text"));
         editor.apply(Command::Select(selection(&case["selection"])), 0.0);
-        let lang = ["css", "python", "rust"].into_iter().find(|lang| case["lang"] == *lang);
+        let lang = ["css", "python", "rust", "typescript"].into_iter().find(|lang| case["lang"] == *lang);
+        editor.set_language(lang);
         let steps = case["steps"].as_array().expect("steps");
         assert!(!steps.is_empty(), "a case without steps");
         for step in steps {

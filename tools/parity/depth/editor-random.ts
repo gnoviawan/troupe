@@ -70,7 +70,8 @@ const { EditorView } = await import('@codemirror/view')
 const LANGUAGES = {
   css: (await import('@codemirror/lang-css')).css(),
   python: (await import('@codemirror/lang-python')).python(),
-  rust: (await import('@codemirror/lang-rust')).rust()
+  rust: (await import('@codemirror/lang-rust')).rust(),
+  typescript: (await import('@codemirror/lang-javascript')).javascript({ typescript: true })
 }
 type Language = keyof typeof LANGUAGES
 
@@ -120,7 +121,7 @@ const COMMENTS = {
   ToggleComment: commands.toggleComment,
   ToggleBlockComment: commands.toggleBlockComment
 }
-const TOKENS = ['// ', '# ', '/* ', ' */', '/*', '*/', '//', '#']
+const TOKENS = ['// ', '# ', '/* ', ' */', '/*', '*/', '//', '#', '$', '-']
 const INSERTS = ['x', ' ', '中', 'pasted', '1\n  2']
 
 /** The time in CodeMirror's transactions, which joins edits to one undo step. */

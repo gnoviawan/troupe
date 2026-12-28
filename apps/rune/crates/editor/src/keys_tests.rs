@@ -223,3 +223,28 @@ fn redo_selects_what_an_edit_of_several_lines_left() {
     ed.apply(Command::Redo, 2.0);
     assert_eq!((ed.text(), ed.selection()), left);
 }
+
+#[test]
+fn a_drag_after_the_text_changed_stays_inside_it() {
+    let shift = Command::Press { spot: Spot { at: 2, after: true }, clicks: 1, shift: true };
+    let mut ed = editor("a long line", 11);
+    ed.apply(shift, 0.0);
+    ed.reset("abc", 0.1);
+    ed.apply(Command::Drag(Spot { at: 1, after: true }), 0.2);
+    assert_eq!(ed.selection(), Selection { anchor: 3, head: 1 });
+
+    // Loaded again: the editor is a new one, with the selection but without the press.
+    let mut ed = editor("a long line", 4);
+    ed.apply(Command::Drag(Spot { at: 7, after: true }), 0.0);
+    assert_eq!(ed.selection(), Selection { anchor: 4, head: 7 });
+}
+
+#[test]
+fn a_language_adds_characters_to_words() {
+    for (lang, text, want) in [("css", "a-b", 0..3), ("html", "a-b", 0..3), ("typescript", "a$b", 0..3), ("javascript", "a-b", 0..1), ("rust", "a$b", 0..1)] {
+        let mut ed = Editor::new(text);
+        ed.set_language(Some(lang));
+        ed.apply(Command::Press { spot: Spot { at: 0, after: true }, clicks: 2, shift: false }, 0.0);
+        assert_eq!(ed.selection().range(), want, "{lang}");
+    }
+}

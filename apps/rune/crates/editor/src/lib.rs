@@ -149,9 +149,11 @@ pub struct Editor {
     goal: Option<usize>,
     /// The soft wrap width in columns (0 is no wrap); Up and Down move by wrapped rows.
     wrap: usize,
-    pressed: pointer::Pressed,
+    pressed: Option<pointer::Pressed>,
     /// The word or line that clicks selected: Shift with a key goes on from either end of it.
     undirected: Option<Selection>,
+    /// What the language counts to a word besides letters, digits and `_` (`wordChars`).
+    words: &'static str,
 }
 
 impl Editor {
@@ -166,8 +168,9 @@ impl Editor {
             revision: 0,
             goal: None,
             wrap: 0,
-            pressed: pointer::Pressed::default(),
+            pressed: None,
             undirected: None,
+            words: "",
         }
     }
 
@@ -204,6 +207,17 @@ impl Editor {
         (line + 1, self.sel.head - self.text.line_to_char(line) + 1)
     }
 
+    /// Sets which language's words the keys and the pointer go by (a
+    /// [`highlight::language_for_path`] name).
+    pub fn set_language(&mut self, lang: Option<&str>) {
+        self.words = match lang {
+            Some("css") => "-",
+            Some("html") => "-_",
+            Some("javascript" | "typescript") => "$",
+            _ => "",
+        };
+    }
+
     pub fn set_wrap(&mut self, columns: usize) {
         self.wrap = columns;
     }
@@ -225,6 +239,7 @@ impl Editor {
         if !matches!(command, Command::Move { motion: Motion::Up | Motion::Down | Motion::PageUp(_) | Motion::PageDown(_), .. }) {
             self.goal = None;
         }
+        let words = self.words;
         let undirected = self.undirected.filter(|sel| *sel == self.sel);
         let keeps = matches!(command, Command::ToggleComment(_) | Command::ToggleBlockComment(_) | Command::CopyLines { down: true });
         if matches!(command, Command::Select(_) | Command::SelectAll | Command::SelectLine) {
@@ -241,8 +256,8 @@ impl Editor {
             Command::Newline => self.newline(now),
             Command::Backspace => self.delete_to(motion::backspace, now),
             Command::Delete => self.delete_to(motion::delete, now),
-            Command::DeleteWordBackward => self.delete_to(|text, head| motion::delete_group(text, head, false), now),
-            Command::DeleteWordForward => self.delete_to(|text, head| motion::delete_group(text, head, true), now),
+            Command::DeleteWordBackward => self.delete_to(|text, head| motion::delete_group(words, text, head, false), now),
+            Command::DeleteWordForward => self.delete_to(|text, head| motion::delete_group(words, text, head, true), now),
             Command::Indent => self.indent(true, now),
             Command::Outdent => self.indent(false, now),
             Command::Move { motion, extend } => self.move_caret(motion, extend),
