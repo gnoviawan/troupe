@@ -54,6 +54,10 @@ pub struct Ui {
     pub(crate) tab_seen: Option<(String, super::about_state::AboutTab)>,
     pub role: super::about_state::RoleEdit,
     pub memory: super::about_state::MemoryUi,
+    /// The member change the host took a moment ago, while About says so.
+    pub(crate) saved: Option<super::about_saved::Saved>,
+    /// What is in the folder of the member whose About page is open.
+    pub(crate) folder: super::about_folder::Folder,
     /// Whether Abilities has asked for the MCP registry on this link.
     pub abilities_requested: bool,
     pub pause_all: bool,
@@ -533,6 +537,9 @@ impl State {
     }
 
     pub(crate) fn crew_reply(&mut self, call: Call, result: Result<Option<Value>, WsError>) {
+        if result.is_ok() {
+            self.note_about_saved(&call);
+        }
         match &call {
             Call::Routine(act, tag) => {
                 self.crew_routine_reply(act.clone(), *tag, result);

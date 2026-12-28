@@ -16,7 +16,6 @@ pub(crate) use super::about_tab::AboutTab;
 use super::members::Call;
 
 pub(crate) const ROLE_KEY: &str = "crew-about-role";
-pub(crate) const MEMORY_UNSUPPORTED: &str = "Memory needs a newer Troupe server";
 
 /// The ROLE.md draft shown on the Job tab. `opened` is the host text the draft started from,
 /// so blur only writes when the user changed it.
@@ -158,6 +157,7 @@ impl State {
         // The host sends no memory-change frame, so entering About makes the next Memory
         // read fresh even when this member's tab was already read on this link.
         self.crew_ui.memory.stale = true;
+        self.crew_ui.folder.stale();
         self.ensure_about_role(id);
     }
 
@@ -175,6 +175,9 @@ impl State {
         }
         let was = self.crew_ui.about_tab;
         self.crew_ui.about_tab = tab;
+        if tab != was {
+            self.crew_ui.folder.stale();
+        }
         if tab == AboutTab::Memory
             && was != AboutTab::Memory
             && let Some(id) = self.about_member_id()
@@ -239,7 +242,7 @@ impl State {
 
     /// The poll loop's focus report drives save-on-blur and the tab's lazy host reads.
     pub(crate) fn crew_about_tick(&mut self, focused: Option<&str>) -> bool {
-        let mut changed = self.initiative_tab_tick(focused);
+        let mut changed = self.initiative_tab_tick(focused) | self.about_saved_tick();
         let Some(id) = self.about_member_id() else {
             changed |= self.crew_ui.role.focused;
             self.crew_ui.role.focused = false;
@@ -258,9 +261,10 @@ impl State {
         match self.crew_ui.about_tab {
             AboutTab::Abilities => changed |= self.load_about_abilities(),
             AboutTab::Memory => self.open_about_memory(&id),
-            AboutTab::Initiative => self.read_member_models(&id),
-            _ => {}
+            AboutTab::Brain | AboutTab::Initiative => self.read_member_models(&id),
+            AboutTab::Job | AboutTab::Routines => {}
         }
+        self.about_folder_tick(&id);
         changed
     }
 
@@ -416,7 +420,7 @@ impl State {
             self.now,
             ui::overlay::ToastKind::Warning,
             format!("{who} was changed somewhere else"),
-            Some("Your text is not saved yet. Open their job to choose which one to keep."),
+            Some("Your text is not saved yet. Open the job to choose which one to keep."),
         );
     }
 
@@ -505,7 +509,7 @@ impl State {
         self.upsert_about_member(id, value);
     }
 
-    fn upsert_about_member(&mut self, id: &str, value: Value) {
+    pub(super) fn upsert_about_member(&mut self, id: &str, value: Value) {
         self.crew_ui.mutation_pending = true;
         log::info!("[crew.about] updating a member preference");
         self.call(
@@ -697,7 +701,7 @@ impl State {
         let reread = self.crew_ui.memory.stale;
         let outcome = result.and_then(|v| v.ok_or_else(|| WsError {
             code: "empty".into(),
-            message: "The host returned no memory.".into(),
+            message: "Your computer sent nothing back. Try again.".into(),
             details: None,
         }));
 

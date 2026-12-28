@@ -68,7 +68,7 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
             .on_close(|s: &mut State| s.crew_ui.pause_all = false)
             .build(t, layer);
     }
-    super::about::let_go_dialog(s, t, layer);
+    super::about::let_go_dialog(s, t, phone, layer);
 }
 
 /// What the open form hangs over itself: the agent menu and the face picker.
