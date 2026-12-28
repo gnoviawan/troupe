@@ -265,6 +265,7 @@ pub fn switch_scene(s: &mut State) {
 pub fn first_scene(s: &mut State) {
     members_scene(s);
     s.rail.live.activity.sessions.clear();
+    super::routine_scenes::mias_day(s);
 }
 
 /// Code with the shared member rows above Projects.

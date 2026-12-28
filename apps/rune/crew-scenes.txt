@@ -49,6 +49,7 @@ crew-about-routines 390x844
 crew-activity
 crew-activity-failed
 crew-activity-handoffs
+crew-activity-light
 crew-activity-needs-you
 crew-activity-no-match
 crew-activity-requests-refused
@@ -287,6 +288,7 @@ crew-schedule
 crew-schedule-all
 crew-schedule-empty
 crew-schedule-failed
+crew-schedule-light
 crew-settings-approvals
 crew-settings-approvals-empty
 crew-settings-approvals-free
@@ -304,6 +306,7 @@ crew-stopped-signed-out
 crew-switch
 crew-today-ask 1440x900
 crew-today-busy 1440x900 390x844 1024x768
+crew-today-busy-light
 crew-today-checking
 crew-today-first
 crew-today-first-day

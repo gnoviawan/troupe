@@ -130,6 +130,7 @@ pub fn today_hello_scene(s: &mut State) {
         })
         .collect();
     s.crew.apply_watch(json!({ "members": members })).expect("scene crew");
+    super::today_scenes::an_empty_day(s);
 }
 
 /// `--scene crew-today-ask`: who gets the words, picked under the field.
@@ -152,6 +153,7 @@ pub fn today_first_day_scene(s: &mut State) {
             {"id": "bima", "name": "Bima", "avatar": "face2:3.2.1.0.2", "title": "Bookkeeping", "createdAt": hired}
         ]}))
         .expect("scene crew");
+    super::today_scenes::an_empty_day(s);
     s.rail
         .live
         .activity

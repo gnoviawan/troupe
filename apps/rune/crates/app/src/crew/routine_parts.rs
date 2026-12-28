@@ -41,6 +41,15 @@ pub(super) fn when_words(routine: &CrewRoutine) -> String {
     routine.when_words(&device_zone(), local_time::date_at)
 }
 
+/// The same in a routine's own panel, where Detailed adds what of the app is used to look.
+pub(super) fn panel_when_words(s: &State, routine: &CrewRoutine) -> String {
+    let when = when_words(routine);
+    match routine.tool_words().filter(|_| s.crew.detailed) {
+        Some(tool) => format!("{when} · Uses {tool}"),
+        None => when,
+    }
+}
+
 /// Whether the host will skip what is due at `at`: the member, or the whole crew, is paused.
 pub(super) fn held(s: &State, member: &str, at: i64) -> bool {
     s.crew.members.iter().any(|m| m.id == member && m.paused)

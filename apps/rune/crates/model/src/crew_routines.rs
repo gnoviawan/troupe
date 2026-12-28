@@ -168,6 +168,12 @@ impl CrewRoutine {
         once && gone && !self.proposed && !self.armed
     }
 
+    /// What of its app is used to look for something new: "Search mail".
+    #[must_use]
+    pub fn tool_words(&self) -> Option<String> {
+        event::tool_words(&self.when, &self.when_label)
+    }
+
     /// When it runs: plain words where the schedule has them, else the host's label. A date that
     /// short months do not have is said behind it.
     #[must_use]
