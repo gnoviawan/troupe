@@ -52,6 +52,18 @@ class LoopbackCallbackTest {
     }
 
     @Test
+    fun itsPageGoesBackToTheAppWithoutTheAnswer() = runBlocking {
+        val listening = CompletableDeferred<Unit>()
+        val answer = async { LoopbackCallback(10.seconds, "app.example://signed-in").receive(redirect, "s-1") { listening.complete(Unit) } }
+        withTimeout(5_000) { listening.await() }
+        val page = withContext(Dispatchers.IO) { URI("$redirect?code=c-1&state=s-1").toURL().readText() }
+        answer.await()
+        assertTrue(page, "<script>location.replace(\"app.example://signed-in\")</script>" in page)
+        assertTrue(page, "href=\"app.example://signed-in\">Go back to Troupe</a>" in page)
+        assertFalse(page, "c-1" in page || "s-1" in page)
+    }
+
+    @Test
     fun itGivesUpWhenNobodyComes() = runBlocking {
         assertNull(LoopbackCallback(300.milliseconds).receive(redirect, "s-1") {})
     }

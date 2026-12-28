@@ -1,5 +1,6 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.BuildConfig
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -30,9 +31,13 @@ internal fun interface SignInCallback {
 /**
  * A listener on this phone's own 127.0.0.1, for as long as a sign-in lives on the computer
  * (`src-tauri/src/web/mcp_oauth_api.rs`: 5 minutes, one use). Other apps can reach it, so it takes
- * nothing but the redirect's path with the right state.
+ * nothing but the redirect's path with the right state. Its page goes on to [backToApp], because only
+ * the browser may put the app in front when Android gave the tab a task of its own.
  */
-internal class LoopbackCallback(private val patience: Duration = 5.minutes) : SignInCallback {
+internal class LoopbackCallback(
+    private val patience: Duration = 5.minutes,
+    private val backToApp: String = BACK_TO_APP,
+) : SignInCallback {
     override suspend fun receive(redirectUri: String, state: String, listening: () -> Unit): String? = withContext(Dispatchers.IO) {
         val at = runCatching { URI(redirectUri) }.getOrNull()?.takeIf { it.host == LOOPBACK && it.port > 0 } ?: return@withContext null
         val server = try {
@@ -70,9 +75,9 @@ internal class LoopbackCallback(private val patience: Duration = 5.minutes) : Si
     private fun Socket.answer(path: String, state: String): String? {
         val target = firstLine().split(' ').takeIf { it.size == 3 && it[0] == "GET" }?.get(1)
             ?.takeIf { it.substringBefore('?') == path && queryOf(it.substringAfter('?', ""), "state") == state }
-        val body = if (target == null) "Not found" else DONE
+        val body = if (target == null) "Not found" else donePage()
         val head = "HTTP/1.1 ${if (target == null) "404 Not Found" else "200 OK"}\r\nContent-Type: text/html; charset=utf-8\r\n" +
-            "Content-Length: ${body.toByteArray().size}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+            "Content-Length: ${body.toByteArray().size}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n"
         getOutputStream().apply {
             write((head + body).toByteArray())
             flush()
@@ -97,6 +102,12 @@ internal class LoopbackCallback(private val patience: Duration = 5.minutes) : Si
         return ""
     }
 
+    /** The link is for a browser that waits for a tap before it opens an app. */
+    private fun donePage() = "<!doctype html><meta name=viewport content=\"width=device-width\"><title>Troupe</title>" +
+        "<body style=\"font:16px system-ui;padding:48px 24px\"><p>Troupe has the answer. You can close this page.</p>" +
+        "<a style=\"display:inline-block;padding:16px 0\" href=\"$backToApp\">Go back to Troupe</a>" +
+        "<script>location.replace(\"$backToApp\")</script>"
+
     private companion object {
         const val LOOPBACK = "127.0.0.1"
         const val BACKLOG = 4
@@ -104,10 +115,11 @@ internal class LoopbackCallback(private val patience: Duration = 5.minutes) : Si
         /** What one request may take. The browser is on this phone, and waits in line behind any other app that connects. */
         val REQUEST = 1.seconds
         const val MAX_LINE = 16 * 1024
-        const val DONE = "<!doctype html><meta name=viewport content=\"width=device-width\"><title>Troupe</title>" +
-            "<body style=\"font:16px system-ui;padding:48px 24px\">You can close this page and go back to Troupe."
     }
 }
+
+/** Opens [dev.usetroupe.android.SignInReturnActivity]. The scheme is the app's own id, so two builds on one phone do not mix. */
+internal const val BACK_TO_APP = "${BuildConfig.APPLICATION_ID}://signed-in"
 
 /** The value of [name] in a query string, decoded. */
 internal fun queryOf(query: String, name: String): String? = query.split('&')

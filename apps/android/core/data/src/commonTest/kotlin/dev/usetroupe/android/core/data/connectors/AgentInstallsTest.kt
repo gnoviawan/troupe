@@ -148,6 +148,7 @@ class AgentInstallsTest : PlatformTest() {
         stream.push(SessionUpdate.PendingInstalls(listOf(Fixtures.json(request("later"))).installRequests()))
         runCurrent()
         assertEquals(listOf("later"), opened.model.value.pendingInstalls.map { it.requestId })
+        assertEquals(ID to "unseen", opened.model.value.installEnded?.let { it.requestId to it.outcome })
 
         val snapshot = Fixtures.snapshot(
             """{"id":"req-41","ok":true,"payload":{"sessionId":"${Fixtures.CHAT}","watermark":60,"headSeq":60,"logEpoch":"e2","events":[],""" +
@@ -156,6 +157,11 @@ class AgentInstallsTest : PlatformTest() {
         stream.push(SessionUpdate.Reset(snapshot, emptyList()))
         runCurrent()
         assertEquals(listOf("after-reset"), opened.model.value.pendingInstalls.map { it.requestId })
+        assertEquals("later" to "unseen", opened.model.value.installEnded?.let { it.requestId to it.outcome })
+
+        stream.push(SessionUpdate.PendingInstalls(listOf(Fixtures.json(request("after-reset"))).installRequests()))
+        runCurrent()
+        assertEquals("later", opened.model.value.installEnded?.requestId, "a request that is still open did not end")
     }
 
     private companion object {

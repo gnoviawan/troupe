@@ -5,6 +5,7 @@ import dev.usetroupe.android.core.data.connectors.ConnectorAnswer
 import dev.usetroupe.android.core.data.connectors.ConnectorSave
 import dev.usetroupe.android.core.data.connectors.ConnectorSignIn
 import dev.usetroupe.android.core.data.connectors.ConnectorStatus
+import dev.usetroupe.android.core.data.connectors.ConnectorTool
 import dev.usetroupe.android.core.data.connectors.LaunchConnectors
 import dev.usetroupe.android.core.data.connectors.RestartBlock
 import dev.usetroupe.android.core.data.connectors.RestartCheck
@@ -37,6 +38,7 @@ import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.LauncherSheet
 import dev.usetroupe.android.feature.chat.connectors.ChatConnectorsUi
 import dev.usetroupe.android.feature.chat.connectors.ConnectorEvent
+import dev.usetroupe.android.feature.chat.connectors.ConnectorStatusUi
 import dev.usetroupe.android.feature.chat.connectors.ConnectorsUiState
 import dev.usetroupe.android.feature.chat.connectors.RestartUi
 import dev.usetroupe.android.feature.hosts.ChangesRequestStatus
@@ -69,12 +71,16 @@ class ConnectorsViewModelTest {
     /** The browser, as a test plays it: it comes back with [comesBackWith]. */
     private inner class Browser(var comesBackWith: String? = "http://127.0.0.1:41999/oauth/callback?code=c-1&state=s-1") : SignInCallback {
         var listens = true
+
+        /** Set to have the person stay in the browser until it is completed. */
+        var stays: CompletableDeferred<Unit>? = null
         val states = mutableListOf<String>()
 
         override suspend fun receive(redirectUri: String, state: String, listening: () -> Unit): String? {
             if (!listens) return null
             states += state
             listening()
+            stays?.await()
             return comesBackWith
         }
     }
@@ -90,6 +96,8 @@ class ConnectorsViewModelTest {
     }
 
     private fun names() = state?.rows?.map { it.name }
+
+    private fun works(tools: Int) = ConnectorStatus.Works(List(tools) { ConnectorTool("tool-$it") })
 
     @Test
     fun aClosedPageAsksForLogosOnlyAndAnOpenOneTriesTheConnectors() = runTest(main.dispatcher) {
@@ -128,18 +136,18 @@ class ConnectorsViewModelTest {
     @Test
     fun aBrokenConnectorGoesFirstAndStaysThereWhileItIsTriedAgain() = runTest(main.dispatcher) {
         watch()
-        host.statuses.value = mapOf("id-linear" to ConnectorStatus.Works(24), "id-github" to ConnectorStatus.Checking)
+        host.statuses.value = mapOf("id-linear" to works(24), "id-github" to ConnectorStatus.Checking)
         runCurrent()
         assertEquals(listOf("Linear", "GitHub", "Notion"), names())
 
-        host.statuses.value = mapOf("id-linear" to ConnectorStatus.Works(24), "id-github" to ConnectorStatus.Unreachable)
+        host.statuses.value = mapOf("id-linear" to works(24), "id-github" to ConnectorStatus.Unreachable)
         runCurrent()
         assertEquals(listOf("GitHub", "Linear", "Notion"), names())
         assertEquals(listOf("Unreachable", "24 tools", null), state?.rows?.map { it.status?.words })
 
         vm.onEvent(ConnectorEvent.TryAgain("id-github"))
         assertEquals(listOf("GitHub"), host.again)
-        host.statuses.value = mapOf("id-linear" to ConnectorStatus.Works(24), "id-github" to ConnectorStatus.Checking)
+        host.statuses.value = mapOf("id-linear" to works(24), "id-github" to ConnectorStatus.Checking)
         runCurrent()
         assertEquals(listOf("GitHub", "Linear", "Notion"), names())
 
@@ -180,6 +188,26 @@ class ConnectorsViewModelTest {
         assertEquals(1, back)
         assertEquals(listOf("Linear"), host.again)
         assertNull(vm.toast.value)
+    }
+
+    @Test
+    fun aSignInThatIsBeingFinishedIsNotStartedOver() = runTest(main.dispatcher) {
+        host.statuses.value = mapOf("id-linear" to ConnectorStatus.SignInNeeded)
+        host.tradeHold = CompletableDeferred()
+        watch()
+        vm.onEvent(ConnectorEvent.SignIn("id-linear"))
+        runCurrent()
+        val row = state?.rows?.first { it.id == "id-linear" }
+        assertEquals(ConnectorStatusUi.NeedsSignIn(finishing = true), row?.status)
+        vm.onEvent(ConnectorEvent.SignIn("id-linear"))
+        runCurrent()
+        assertEquals(1, browser.states.size)
+
+        host.tradeHold?.complete(Unit)
+        runCurrent()
+        assertEquals(1, host.finished.size)
+        assertEquals(listOf("Linear"), host.again)
+        assertNull(vm.signIn.value)
     }
 
     @Test
@@ -236,6 +264,64 @@ class ConnectorsViewModelTest {
         runCurrent()
         assertEquals(emptyList<String>(), host.finished)
         assertNull(vm.toast.value)
+    }
+
+    @Test
+    fun aPageThatDidNotComeBackIsFinishedWithItsAddress() = runTest(main.dispatcher) {
+        backgroundScope.launch { vm.shownInSettings(ws.hostId) }
+        browser.stays = CompletableDeferred()
+        vm.onEvent(ConnectorEvent.SignIn("id-linear"))
+        runCurrent()
+        assertEquals(true, vm.signIn.value?.inBrowser)
+
+        vm.paste("https://sign.in/authorize?state=s-1&code=c-9")
+        runCurrent()
+        vm.paste("http://127.0.0.1:41999/oauth/callback?code=c-9&state=another")
+        runCurrent()
+        assertEquals("That is not where this sign-in ended. Copy the whole address of the page.", vm.toast.value?.text)
+        assertEquals(emptyList<String>(), host.finished)
+
+        vm.paste(" http://127.0.0.1:41999/oauth/callback?code=c-9&state=s-1 ")
+        runCurrent()
+        assertEquals(listOf("http://127.0.0.1:41999/oauth/callback?code=c-9&state=s-1"), host.finished)
+        assertEquals(listOf("Linear"), host.again)
+        assertNull(vm.signIn.value)
+    }
+
+    @Test
+    fun aPortThatIsTakenStillOpensThePageInSettings() = runTest(main.dispatcher) {
+        val pages = mutableListOf<String>()
+        backgroundScope.launch { vm.signInPages.collect { pages += it } }
+        backgroundScope.launch { vm.shownInSettings(ws.hostId) }
+        browser.listens = false
+        vm.onEvent(ConnectorEvent.SignIn("id-linear"))
+        runCurrent()
+        assertEquals(listOf("https://sign.in/authorize?state=s-1&x=1"), pages)
+        vm.paste("http://127.0.0.1:41999/oauth/callback?code=c-9&state=s-1")
+        runCurrent()
+        assertEquals(1, host.finished.size)
+        assertNull(vm.toast.value)
+    }
+
+    /** An address that was pasted for one sign-in is not for the next. */
+    @Test
+    fun anAddressFromBeforeEndsNoLaterSignIn() = runTest(main.dispatcher) {
+        backgroundScope.launch { vm.shownInSettings(ws.hostId) }
+        vm.paste("http://127.0.0.1:41999/oauth/callback?code=old&state=s-1")
+        browser.stays = CompletableDeferred()
+        vm.onEvent(ConnectorEvent.SignIn("id-linear"))
+        runCurrent()
+        assertEquals(emptyList<String>(), host.finished)
+    }
+
+    @Test
+    fun theGearAndAddOpenThePagesInSettings() = runTest(main.dispatcher) {
+        val asked = mutableListOf<ConnectorEvent>()
+        backgroundScope.launch { vm.pages.collect { asked += it } }
+        vm.onEvent(ConnectorEvent.Manage)
+        vm.onEvent(ConnectorEvent.Add)
+        runCurrent()
+        assertEquals(listOf(ConnectorEvent.Manage, ConnectorEvent.Add), asked)
     }
 
     @Test

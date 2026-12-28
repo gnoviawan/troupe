@@ -475,10 +475,16 @@ class AnsweringInTheChatTest {
         runCurrent()
         assertNull(vm.composer.value.install)
         assertEquals("Linear is added", vm.composer.value.installOutcome?.title)
-        assertEquals(listOf("Sign in to it on Studio: open Settings, then Connectors."), vm.composer.value.installOutcome?.lines)
+        assertEquals(listOf("Sign in to it: open Settings, then Connectors."), vm.composer.value.installOutcome?.lines)
         vm.onComposer(ComposerEvent.CloseOutcome("mcp-1"))
         runCurrent()
         assertNull(vm.composer.value.installOutcome)
+
+        vm.show("c2")
+        runCurrent()
+        vm.show("c1")
+        runCurrent()
+        assertNull("what was put away stays away", vm.composer.value.installOutcome)
     }
 
     @Test

@@ -7,17 +7,12 @@ import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import dev.usetroupe.android.core.design.decodeSampledImage
+import dev.usetroupe.android.core.design.parseDataUrl
 import dev.usetroupe.android.feature.chat.transcript.media.DataUrlMediaLoader
 import dev.usetroupe.android.feature.chat.transcript.media.MediaLoader
 import dev.usetroupe.android.feature.chat.transcript.media.TILE_IMAGE_PX
 import dev.usetroupe.android.feature.chat.transcript.media.VideoInfo
-import dev.usetroupe.android.feature.chat.transcript.media.decodeSampledImage
-import dev.usetroupe.android.feature.chat.transcript.media.parseDataUrl
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.Response
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
@@ -25,6 +20,11 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
 
 /** A reply image bigger than this is not worth a phone's memory; it stays the alt chip. */
 private const val IMAGE_MAX_BYTES = 20L * 1024 * 1024

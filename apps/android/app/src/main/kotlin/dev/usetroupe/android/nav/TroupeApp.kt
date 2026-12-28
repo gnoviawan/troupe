@@ -133,7 +133,7 @@ fun TroupeApp(
                 val shell by vms.shell.state.collectAsStateWithLifecycle()
                 ShellOverlays(shell, app.onShell, changes = { vms.shell.projectChanges.collectAsStateWithLifecycle().value })
                 val notice by vms.connectors.toast.collectAsStateWithLifecycle()
-                TroupeToast(notice, vms.connectors::toastGone, Modifier.align(Alignment.BottomCenter).overToastFloor())
+                TroupeToast(notice, vms.connectors::toastGone, Modifier.align(Alignment.BottomCenter).overToastFloor(), vms.connectors::toastAction)
             }
         }
     }
