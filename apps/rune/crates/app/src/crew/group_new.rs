@@ -11,7 +11,8 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Input, Switch, SwitchSize};
 
 use super::group_parts::{
-    ACTS, ANSWERS, ANSWERS_NOTE, Answerers, HOPS, HOPS_NOTE, before_acting, hop_labels, new_group_notes, setting,
+    ACTS, ACTS_NOTE, ANSWERS, ANSWERS_NOTE, Answerers, HOPS, HOPS_NOTE, at_once, before_acting, hop_labels, new_group_notes,
+    setting,
 };
 use super::groups::{Answers, Draft, NEW_ANSWERS, NEW_HOPS};
 use super::keep_draft::{Form, leave, question};
@@ -300,7 +301,8 @@ fn rules(s: &State, t: &'static Tokens, draft: &Draft, touch: bool, menus: &mut 
                 draft.error = None;
             }
         });
-        rows.push(setting(t, "crew-group-new-acts-row", ACTS, "", acts, true, touch));
+        rows.push(setting(t, "crew-group-new-acts-row", ACTS, ACTS_NOTE, acts, true, touch));
+        rows.extend(draft.just_do_it.then(|| at_once(t, "crew-group-new-acts-warning", touch)));
         notes = new_group_notes(s, draft);
     }
     let rules = card(t, "crew-group-new-rules", rows);

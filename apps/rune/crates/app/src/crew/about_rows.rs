@@ -12,7 +12,7 @@ use super::super::form_rows::{FADE, pressed};
 use crate::State;
 
 /// What always reaches the person, whatever else is allowed.
-pub(super) fn always_asks(name: &str) -> String {
+pub(in crate::crew) fn always_asks(name: &str) -> String {
     format!("Paying, deleting, messaging more than 10 people at once and using apps {name} wasn't given always ask.")
 }
 

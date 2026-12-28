@@ -3,7 +3,7 @@
 
 #[path = "about_rows.rs"]
 mod rows;
-pub(super) use rows::{button, part};
+pub(super) use rows::{always_asks, button, part};
 
 #[path = "about_job.rs"]
 mod job;

@@ -111,6 +111,9 @@ pub enum Change {
     Brief(String),
     Add(String),
     Remove(String),
+    /// Take a [`Change::Remove`] back: the teammate stands where they stood, `at`, and leads
+    /// again if they did and nobody else does by now.
+    PutBack { id: String, at: usize, led: bool },
 }
 
 impl CrewGroupView {
@@ -176,6 +179,16 @@ impl CrewGroupView {
                 if !self.members.contains(id) && self.members.len() < MAX_MEMBERS {
                     self.members.push(id.clone());
                     self.rest.remove("members");
+                }
+            }
+            Change::PutBack { id, at, led } => {
+                if !self.members.contains(id) && self.members.len() < MAX_MEMBERS {
+                    self.members.insert((*at).min(self.members.len()), id.clone());
+                    self.rest.remove("members");
+                    if *led && self.lead.is_none() {
+                        self.lead = Some(id.clone());
+                        self.rest.remove("lead");
+                    }
                 }
             }
             Change::Remove(id) => {

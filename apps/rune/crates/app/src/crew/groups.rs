@@ -115,14 +115,14 @@ impl Draft {
     }
 }
 
-/// What everyone in a group knows, as it is being typed.
-pub(crate) struct Brief {
+/// Words being typed over what the host has: a group's name, or what everyone in it knows.
+pub(crate) struct Typed {
     pub edit: TextEdit,
     /// The host's text the edit started from.
     opened: String,
 }
 
-impl Brief {
+impl Typed {
     pub fn dirty(&self) -> bool {
         self.edit.text.trim() != self.opened.trim()
     }
@@ -171,17 +171,19 @@ pub(crate) struct GroupsUi {
     pub about: Option<String>,
     /// "Why?" is open under "Before anyone acts".
     pub why: bool,
-    /// The group's name while it is being edited.
-    pub name: Option<TextEdit>,
+    /// The name of the group under About while it is being edited, and until the host has it.
+    pub name: Option<Typed>,
     /// The member row whose menu is open.
     pub menu: Option<String>,
     /// The group the delete question asks about.
     pub delete: Option<String>,
     pub archived_open: bool,
     /// Unsaved words stay with their group while the user looks elsewhere.
-    briefs: BTreeMap<String, Brief>,
+    briefs: BTreeMap<String, Typed>,
     /// Takes a key press that lands after its field closed.
     pub scratch: TextEdit,
+    /// The ways back that notices on screen offer.
+    pub(super) undos: Vec<super::group_undo::Undo>,
     /// Changes the host has not taken yet, by group. `sending` is on the wire and `waiting`
     /// goes after it, so quick presses never send a group without the press before.
     sending: Vec<(String, Change)>,
@@ -208,16 +210,20 @@ impl GroupsUi {
     pub fn unsaved(&self) -> bool {
         self.draft.is_some()
             || self.name.is_some()
-            || self.briefs.values().any(Brief::dirty)
+            || self.briefs.values().any(Typed::dirty)
             || !self.waiting.is_empty()
     }
 
-    pub fn brief(&self, group: &str) -> Option<&Brief> {
+    pub fn brief(&self, group: &str) -> Option<&Typed> {
         self.briefs.get(group)
     }
 
     pub fn saving_brief(&self, group: &str) -> bool {
         self.pending().any(|(id, change)| id == group && matches!(change, Change::Brief(_)))
+    }
+
+    pub fn saving_name(&self, group: &str) -> bool {
+        self.pending().any(|(id, change)| id == group && matches!(change, Change::Name(_)))
     }
 
     fn pending(&self) -> impl Iterator<Item = &(String, Change)> {
@@ -452,6 +458,7 @@ impl State {
             GroupCall::Change => "Could not change the group",
             GroupCall::Delete(_) => "Could not delete the group",
         };
+        self.drop_stale_group_undos();
         self.toast_error(title, &words(error));
     }
 
@@ -469,6 +476,12 @@ impl State {
             if let Some(brief) = ui.briefs.get_mut(&group.id) {
                 brief.follow(&group.brief);
             }
+        }
+        // The group has the new name, whether or not the answer came.
+        let about = ui.about.as_ref().and_then(|id| groups.iter().find(|group| group.id == *id));
+        let named = |name: &Typed| name.dirty() && about.is_some_and(|group| group.name == name.edit.text.trim());
+        if ui.name.as_ref().is_some_and(named) {
+            ui.name = None;
         }
         let gone = |id: &String| !groups.iter().any(|group| group.id == *id);
         // The crew shows that these were done, whether or not their answer came.
@@ -494,6 +507,7 @@ impl State {
         }
         self.leave_gone_group();
         self.send_group_changes();
+        self.drop_stale_group_undos();
     }
 
     /// Every group surface over the page: the form, the archived list, the delete question, then
@@ -520,7 +534,7 @@ impl State {
     pub(crate) fn open_group_about(&mut self, id: &str) {
         let Some(group) = self.crew.groups.iter().find(|group| group.id == id) else { return };
         let ui = &mut self.crew_ui.groups;
-        ui.briefs.entry(group.id.clone()).or_insert_with(|| Brief::of(&group.brief));
+        ui.briefs.entry(group.id.clone()).or_insert_with(|| Typed::of(&group.brief));
         if ui.about.as_deref().is_some_and(|open| open != id) {
             self.close_group_about();
         }
@@ -562,10 +576,23 @@ impl State {
         self.reload_room(id);
     }
 
+    pub(crate) fn rename_group(&mut self, id: &str) {
+        let Some(group) = self.shown_group(id) else { return };
+        let mut name = Typed::of(&group.name);
+        name.edit.focused = true;
+        self.crew_ui.groups.name = Some(name);
+    }
+
+    /// Save the name in the field. It stays there until the host has it, so a lost link loses
+    /// nothing.
     pub(crate) fn save_group_name(&mut self, id: &str) {
-        let Some(name) = self.crew_ui.groups.name.as_ref().map(|edit| edit.text.trim().to_owned()) else { return };
-        if name_ok(&name) {
+        let Some(name) = self.crew_ui.groups.name.as_ref().map(|name| name.edit.text.trim().to_owned()) else { return };
+        if !name_ok(&name) || self.crew_ui.groups.saving_name(id) {
+            return;
+        }
+        if self.shown_group(id).is_some_and(|group| group.name == name) {
             self.crew_ui.groups.name = None;
+        } else {
             self.change_group(id, Change::Name(name));
         }
     }
@@ -579,7 +606,7 @@ impl State {
     /// Give up the typing for what another device saved.
     pub(crate) fn use_saved_group_brief(&mut self, id: &str) {
         if let Some(group) = self.crew.groups.iter().find(|group| group.id == id) {
-            self.crew_ui.groups.briefs.insert(group.id.clone(), Brief::of(&group.brief));
+            self.crew_ui.groups.briefs.insert(group.id.clone(), Typed::of(&group.brief));
         }
     }
 
@@ -605,6 +632,7 @@ impl State {
         }
         self.change_group(id, Change::Archived(archived));
         if archived {
+            self.say_group_archived(id);
             match self.crew.mode {
                 WorkspaceMode::Crew => self.open_crew_page(CrewPage::Today),
                 WorkspaceMode::Code => self.leave_code_group(id),
