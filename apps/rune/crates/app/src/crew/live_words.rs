@@ -66,6 +66,12 @@ impl GroupRoom {
     pub(super) fn has_quiet_row(&self, turn: &Turn) -> bool {
         self.pulses.0.get(&turn.id).is_some_and(|pulse| pulse.row)
     }
+
+    /// For a scene: nobody has written for a while.
+    pub(super) fn fall_quiet(&mut self) {
+        self.pulses.tick(&self.room, -QUIET_SECS);
+        self.pulses.tick(&self.room, 0.0);
+    }
 }
 
 impl State {

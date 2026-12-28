@@ -2,13 +2,16 @@
 //! place, and nothing says that more comes when that is not known.
 
 use client::link::Status;
-use client::ws::Output;
+use client::ws::{Command, Output};
 use rune::Runtime;
 use serde_json::{Value, json};
-use troupe_protocol::ws::WsWatchName;
+use troupe_protocol::ws::{WsRequestType, WsWatchName};
 
+use crate::crew::live_words::QUIET_SECS;
+use crate::crew_approval_guard_tests::{look, wait};
+use crate::crew_approvals_tests::{ledger, requests_frame};
 use crate::crew_rooms_tests::{at_end, rect, rest, room_delta, says, scene, turn, update, update_in_place};
-use crate::tests::{present, runtime_with};
+use crate::tests::{present, runtime_with, tap};
 use crate::{State, crew};
 
 const DESKTOP: (f32, f32) = (1440.0, 900.0);
@@ -194,4 +197,192 @@ fn a_teammate_who_was_asked_keeps_the_row_their_words_gave_them() {
     update(&mut rt, |s| s.apply(room_delta(&json!([done]))));
     assert!(present(&rt, "crew-group-turn-t-2"));
     assert_eq!(count(&rt, "All know."), 1);
+}
+
+const CARD: &str = "crew-group-question-q1";
+const PRICE: &str = "crew-group-choice-q1-0";
+
+/// Mia's turn, which waits for an answer since `at`.
+fn asks(at: i64) -> Value {
+    let question = json!({"questionId": "q1", "agentId": "assistant", "text": "Which price is right?", "options": [{"label": "Rp 100.000"}, {"label": "Rp 125.000"}]});
+    turn("t-2", 910, &json!({"memberId": "mia", "memberName": "Mia", "createdAt": at, "startedAt": at, "question": question}))
+}
+
+/// Bima's turn below the others.
+fn below(fields: &Value) -> Value {
+    let mut turn = turn("t-3", 920, &json!({"memberId": "bima", "memberName": "Bima", "createdAt": 920, "startedAt": 920}));
+    for (key, value) in fields.as_object().expect("fields") {
+        turn[key] = value.clone();
+    }
+    turn
+}
+
+fn answered(rt: &Runtime<State>) -> usize {
+    let is_answer = |c: &&Command| matches!(c, Command::Call { kind: WsRequestType::AnswerQuestion, .. });
+    rt.state.session.sync.sent.iter().filter(is_answer).count()
+}
+
+/// A few frames as the app has them.
+fn frames(rt: &mut Runtime<State>) {
+    for _ in 0..6 {
+        look(rt);
+    }
+}
+
+/// Longer than nobody would say that somebody writes.
+fn long_after(rt: &mut Runtime<State>) {
+    let until = rt.clock() + QUIET_SECS + 0.5;
+    while rt.clock() < until {
+        rt.frame(0.1);
+    }
+    frames(rt);
+}
+
+#[test]
+fn a_card_holds_still_while_others_write_and_their_words_go_on_after_the_answer() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = works(vec![], size);
+        update(&mut rt, |s| {
+            s.apply(words("t-1", 0, "Two bags "));
+            s.apply(room_delta(&json!([asks(910), below(&json!({}))])));
+        });
+        wait(&mut rt);
+        let card = rect(&rt, CARD);
+        update(&mut rt, |s| {
+            s.apply(words("t-1", 9, &"of beans.\n\n".repeat(6)));
+            s.apply(words("t-3", 0, "One box of filters"));
+        });
+        look(&mut rt);
+        assert_eq!(rect(&rt, CARD), card, "{size:?}");
+        assert!(says(&rt, "Two bags") && !says(&rt, "of beans"));
+        assert!(says(&rt, "· writing…"));
+        assert!(says(&rt, "Bima is writing…") && !says(&rt, "One box"), "who begins says so");
+
+        // No row comes for words that stopped either.
+        long_after(&mut rt);
+        assert_eq!(rect(&rt, CARD), card, "{size:?}");
+        assert!(says(&rt, "· the words so far") && !says(&rt, "Raka is working…"));
+        assert!(says(&rt, "Bima is working…"));
+
+        tap(&mut rt, PRICE);
+        assert_eq!(answered(&rt), 1);
+        look(&mut rt);
+        rt.settle_all();
+        rt.frame(0.1);
+        assert!(says(&rt, "of beans") && says(&rt, "One box of filters"), "{size:?}");
+    }
+}
+
+#[test]
+fn a_request_holds_the_words_until_it_is_answered() {
+    let mut rt = runtime_with(scene(crew::group_writing_held_scene), DESKTOP);
+    wait(&mut rt);
+    assert!(says(&rt, "Mia is writing…") && !says(&rt, "The first two chats"));
+    assert!(says(&rt, "Bima is working…") && says(&rt, "· writing…"));
+    let mut list = ledger(&rt.state);
+    list[0]["state"] = json!("answered");
+    list[0]["answer"] = json!({"optionId": "allow", "at": 1, "edited": false});
+    update(&mut rt, |s| s.apply(requests_frame(list)));
+    look(&mut rt);
+    rt.settle_all();
+    rt.frame(0.1);
+    assert!(says(&rt, "The first two chats") && !says(&rt, "Mia is writing…"));
+}
+
+#[test]
+fn a_card_far_from_what_is_read_holds_no_words() {
+    let mut before = vec![asks(0)];
+    before.extend(notes());
+    let mut rt = works(before, DESKTOP);
+    frames(&mut rt);
+    update_in_place(&mut rt, |s| s.apply(words("t-1", 0, "Two bags ")));
+    look(&mut rt);
+    update_in_place(&mut rt, |s| s.apply(words("t-1", 9, "of beans")));
+    assert!(present(&rt, CARD) && says(&rt, "Two bags of beans"));
+}
+
+#[test]
+fn a_card_that_moved_takes_no_press_until_it_stood_for_a_moment() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = works(vec![], size);
+        update(&mut rt, |s| s.apply(room_delta(&json!([asks(910)]))));
+        wait(&mut rt);
+        let before = rect(&rt, CARD);
+        rt.update_if(|s, _| {
+            s.apply(ended(&json!({"state": "done", "text": "One line of the answer.\n\n".repeat(5)})));
+            true
+        });
+        frames(&mut rt);
+        assert!((rect(&rt, CARD)[1] - before[1]).abs() > 4.0, "the answer above moved it");
+        tap(&mut rt, PRICE);
+        assert_eq!(answered(&rt), 0, "too early at {size:?}");
+        rest(&mut rt);
+        wait(&mut rt);
+        tap(&mut rt, PRICE);
+        assert_eq!(answered(&rt), 1, "{size:?}");
+    }
+}
+
+#[test]
+fn a_card_that_was_scrolled_takes_a_press_at_once() {
+    let mut rt = works(notes(), DESKTOP);
+    let long = "One line of the answer.\n\n".repeat(8);
+    let done = below(&json!({"state": "done", "text": long, "finishedAt": 950}));
+    update(&mut rt, |s| s.apply(room_delta(&json!([asks(910), done]))));
+    rest(&mut rt);
+    wait(&mut rt);
+    let before = rect(&rt, CARD);
+    rt.wheel(800.0, 400.0, 60.0);
+    frames(&mut rt);
+    assert!((rect(&rt, CARD)[1] - before[1]).abs() > 4.0, "it went with the wheel");
+    tap(&mut rt, PRICE);
+    assert_eq!(answered(&rt), 1);
+}
+
+#[test]
+fn a_question_nobody_looked_at_yet_takes_no_press() {
+    let mut rt = works(vec![], DESKTOP);
+    look(&mut rt);
+    update(&mut rt, |s| s.apply(room_delta(&json!([asks(910)]))));
+    tap(&mut rt, PRICE);
+    assert_eq!(answered(&rt), 0);
+    wait(&mut rt);
+    tap(&mut rt, PRICE);
+    assert_eq!(answered(&rt), 1);
+}
+
+#[test]
+fn words_that_stop_coming_say_what_the_teammate_does() {
+    let mut rt = works(vec![], DESKTOP);
+    update(&mut rt, |s| s.apply(words("t-1", 0, "Two bags ")));
+    frames(&mut rt);
+    assert!(says(&rt, "· writing…"));
+    let first = rect(&rt, WORDS);
+    long_after(&mut rt);
+    assert!(says(&rt, "Raka is working…") && !says(&rt, "writing…") && !says(&rt, "the words so far"));
+    assert!(says(&rt, "Two bags") && is_near(rect(&rt, WORDS), first), "the words stay where they are");
+
+    update(&mut rt, |s| s.apply(words("t-1", 9, "of beans ")));
+    look(&mut rt);
+    assert!(says(&rt, "· writing…") && !says(&rt, "Raka is working…"));
+}
+
+#[test]
+fn on_a_phone_the_name_line_says_writing_before_whom_it_is_for() {
+    let mut rt = works(vec![], PHONE);
+    let asked = json!({
+        "cause": "handoff", "fromMemberId": "nina", "fromMemberName": "Nina of the shop in Bandung",
+        "createdAt": 900, "startedAt": 900,
+    });
+    update(&mut rt, |s| {
+        s.crew.detailed = true;
+        s.apply(room_delta(&json!([turn("t-1", 901, &asked)])));
+        s.apply(words("t-1", 0, "Two bags "));
+    });
+    let [x, _, width, _] = rect(&rt, "so-far");
+    let [row, _, wide, _] = rect(&rt, TURN);
+    assert!(says(&rt, "· writing…") && width > 40.0 && x + width <= row + wide + 0.5, "{x} {width} in {row} {wide}");
+    let drawn = rt.elements();
+    let whom = drawn.iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|text| text.contains("for Nina"))).expect("for whom");
+    assert!(whom.rect[0] >= x + width, "it comes after");
 }

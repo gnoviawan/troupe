@@ -370,3 +370,36 @@ fn a_comment_stands_on_its_card_once() {
         assert!(present(&rt, "crew-approval-facts-perm-mia"), "the order");
     }
 }
+
+#[test]
+fn the_answers_stay_inside_the_card_on_a_narrow_phone() {
+    for make in [
+        crew::approval_unseen_scene as fn(&mut State),
+        crew::approval_chat_scene,
+        crew::group_approval_scene,
+    ] {
+        let rt = runtime_with(scene(make), (360.0, 800.0));
+        let drawn = rt.elements();
+        let named = |start: &str| {
+            let found = drawn.iter().filter(|e| {
+                !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with(start))
+            });
+            found.collect::<Vec<_>>()
+        };
+        let no = named("crew-approval-reject-perm-");
+        assert_eq!(no.len(), 1, "one card has buttons");
+        let id = no[0].key.as_deref().expect("a key");
+        let id = id.trim_start_matches("crew-approval-reject-");
+        let [x, _, width, _] = at(&rt, &format!("crew-approval-{id}")).rect;
+        for start in ["send", "edit", "reject"] {
+            for button in named(&format!("crew-approval-{start}-{id}")) {
+                let [left, _, wide, _] = button.rect;
+                assert!(
+                    left >= x && left + wide <= x + width,
+                    "{start} runs off the card of {id}: {:?}",
+                    button.rect
+                );
+            }
+        }
+    }
+}
