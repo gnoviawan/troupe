@@ -291,12 +291,13 @@ class PickerRepository(
 
     /**
      * The host started [chatId]'s log over with [events] ([TranscriptRepository]). They are the end of
-     * the log, so a control they do not name may have changed too: the next history page wins.
+     * the log, so a control they do not name may have changed too: the next history page wins, also one
+     * that is no newer than they are.
      */
     internal fun restarted(chatId: SessionId, events: List<Pair<Long, SessionEvent>>) {
         val changes = events.filter { (_, event) -> controlsChat(event) == chatId }
         held(chatId).update { held ->
-            held.copy(reported = changes.fold(held.reported) { controls, (_, event) -> controls.withEvent(event) }, seq = changes.lastOrNull()?.first ?: 0L)
+            held.copy(reported = changes.fold(held.reported) { controls, (_, event) -> controls.withEvent(event) }, seq = 0L)
         }
     }
 

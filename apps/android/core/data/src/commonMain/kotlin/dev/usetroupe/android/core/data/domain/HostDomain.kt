@@ -10,7 +10,9 @@ import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
@@ -64,6 +66,8 @@ class HostDomain(
     signIns: SignInAgents = SignInAgents(),
     /** This phone's id on the host, once signed in. */
     deviceId: () -> String? = { null },
+    /** Where the transcript folds pages; a test keeps it on its own thread. */
+    compute: CoroutineContext = Dispatchers.Default,
 ) {
     val projects: ProjectsRepository = ProjectsRepository(link, scope)
 
@@ -88,7 +92,15 @@ class HostDomain(
     val devices: DevicesRepository = DevicesRepository(link, scope)
 
     val transcript: TranscriptRepository =
-        TranscriptRepository(link, hostId, scope, cache, clock, pageSize, onHistoryPage = picker::seedFromHistory, onReset = picker::restarted)
+        TranscriptRepository(
+            link, hostId, scope, cache, clock, pageSize, compute,
+            onHistoryPage = picker::seedFromHistory,
+            onReset = { chat, events ->
+                picker.restarted(chat, events)
+                // Those are only the end of the log and need not name the mode. A page always does.
+                scope.launch { link.pageTail(chat, limit = 1)?.let { picker.seedFromHistory(chat, agentId = null, page = it) } }
+            },
+        )
 
     private val connectorList = ConnectorsRepository(link, scope, idFactory)
 
