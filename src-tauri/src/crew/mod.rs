@@ -37,6 +37,7 @@ pub mod follow_up;
 pub mod requests;
 pub mod chat;
 pub mod draft;
+mod failed_opens;
 mod gone;
 mod harmless;
 pub mod host_tools;

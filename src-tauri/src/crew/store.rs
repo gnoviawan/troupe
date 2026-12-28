@@ -14,6 +14,7 @@ use serde::Serialize;
 
 use super::approvals::asks_less;
 use super::asking::{Asking, AsksView};
+use super::failed_opens::FailedOpens;
 use super::home::{CrewHomes, LET_GO_DIR};
 use super::load::{load, settle_moves, Loaded};
 use super::model::{
@@ -72,6 +73,7 @@ pub struct CrewStore {
     chats: Mutex<ChatIndex>,
     pub(super) opening: OpenLocks,
     pub(super) open_agents: OpenAgents,
+    pub(super) failed_opens: FailedOpens,
     /// The newest `createdAt` handed out, so a member re-hired in the same
     /// millisecond it was let go still gets a new one: an open bound to the
     /// old hire can never commit to the new one.
@@ -149,6 +151,7 @@ impl CrewStore {
             chats: Mutex::new(ChatIndex::of(&state)),
             opening: OpenLocks::default(),
             open_agents: OpenAgents::here(),
+            failed_opens: FailedOpens::default(),
             last_hire: Mutex::new(
                 state
                     .members

@@ -131,7 +131,7 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
                 // The work the edit belongs to cannot go on.
                 Err(RecoverError::SessionGone) => return Some(FollowUp::NotDelivered),
                 Err(RecoverError::NoRoom) => open_at = Instant::now() + PLACE_RETRY,
-                Err(RecoverError::Failed(_)) => {
+                Err(RecoverError::NotRestored(_) | RecoverError::Failed(_)) => {
                     open_at = Instant::now() + OPEN_RETRY;
                     if !refused {
                         refused = true;
