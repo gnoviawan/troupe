@@ -106,7 +106,7 @@ impl Editor {
 impl State {
     /// Somebody who left had this name, and their id is still taken: the hire goes out again
     /// under the id the host offers, once. True when it did.
-    pub(super) fn hire_again(&mut self, refused: &WsError) -> bool {
+    pub(super) fn hire_under_offered_id(&mut self, refused: &WsError) -> bool {
         let Some(e) = self.crew_ui.editor.as_mut().filter(|e| e.id.is_none() && e.suggestion.is_none()) else {
             return false;
         };
