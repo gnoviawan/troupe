@@ -69,10 +69,27 @@ fn hydrate_restores_mode_and_place() {
         detailed: false,
         code_rail_collapsed: false,
         last_member: None,
+        group_tabs: BTreeMap::new(),
     });
     assert_eq!(state.mode, WorkspaceMode::Crew);
     assert_eq!(state.open_chat(), Some("mia"));
     assert_eq!(state.last_code_tab.as_deref(), Some("edit-1"));
+}
+
+#[test]
+fn the_group_tabs_are_part_of_the_place_and_older_places_have_none() {
+    let place = json!({
+        "mode": "code", "crewPage": "today", "lastCodeTab": null,
+        "groupTabs": { "p": [{ "group": "shop", "pane": "left", "at": 1, "active": true }] }
+    });
+    let mut state = State::default();
+    state.hydrate(serde_json::from_value(place.clone()).expect("a place"));
+    assert_eq!(serde_json::to_value(state.record()).expect("a place")["groupTabs"], place["groupTabs"]);
+
+    let mut older = place;
+    older.as_object_mut().expect("a place").remove("groupTabs");
+    state.hydrate(serde_json::from_value(older).expect("an older place"));
+    assert!(serde_json::to_value(state.record()).expect("a place").get("groupTabs").is_none());
 }
 
 #[test]
