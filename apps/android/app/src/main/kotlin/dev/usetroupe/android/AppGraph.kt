@@ -8,6 +8,8 @@ import dev.usetroupe.android.core.data.session.ConnectionSettings
 import dev.usetroupe.android.core.data.session.DictationSettings
 import dev.usetroupe.android.core.data.session.InMemoryAppearanceSettings
 import dev.usetroupe.android.core.data.session.InMemoryDictationSettings
+import dev.usetroupe.android.core.data.session.InMemoryLaunchPicksStore
+import dev.usetroupe.android.core.data.session.LaunchPicksStore
 import dev.usetroupe.android.hosts.HostsPort
 import dev.usetroupe.android.nav.LastPlaceStore
 import dev.usetroupe.android.session.SessionPort
@@ -45,6 +47,9 @@ interface AppGraph {
 
     /** The language the user dictates in. */
     val dictation: DictationSettings get() = DefaultDictation
+
+    /** The agent, model, effort and mode last picked in each project. */
+    val launchPicks: LaunchPicksStore get() = InMemoryLaunchPicksStore()
 
     /** The name this phone gives a computer when it pairs (connect-relay §1.3), at most 80 characters. */
     val deviceName: String get() = (Build.MODEL ?: "Android").take(80)
