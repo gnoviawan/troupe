@@ -51,6 +51,21 @@ fn a_teammates_line_names_them_whatever_their_chat_does() {
 }
 
 #[test]
+fn a_chat_of_a_teammate_that_is_not_their_own_is_not_called_theirs() {
+    for state in [
+        Chat::Ready,
+        Chat::Busy,
+        Chat::NeedsYou,
+        Chat::Closed,
+        Chat::Opening,
+    ] {
+        assert!(!other_chat("Mia", state).contains("Mia's chat"), "{state:?}");
+    }
+    assert_eq!(other_chat("Mia", Chat::Ready), "Goes to Mia, in this chat");
+    assert_eq!(other_chat("Mia", Chat::Busy), chat("Mia", Chat::Busy));
+}
+
+#[test]
 fn it_says_who_keeps_a_message_in_the_group() {
     assert_eq!(stays(&[]), "It stays in the group.");
     assert_eq!(

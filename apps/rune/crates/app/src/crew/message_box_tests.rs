@@ -88,6 +88,13 @@ fn a_closed_chat_is_one_quiet_line_and_a_failed_one_offers_to_try_again() {
     let rt = drawn(crew::stopped_failed_scene, DESKTOP);
     assert!(says(&rt, "Mia's chat didn't open.") && says(&rt, "Try again"));
     assert!(!says(&rt, "AcpTransportError") && !says(&rt, "Resume"));
+    // The panel says what happened, and the line under the box only who gets the words.
+    for of in [crew::stopped_failed_scene, crew::stopped_signed_out_scene, crew::stopped_model_gone_scene, crew::stopped_details_scene] {
+        for size in [DESKTOP, PHONE] {
+            let rt = drawn(of, size);
+            assert!(says(&rt, "Goes to Mia") && !says(&rt, "was closed"), "{size:?}");
+        }
+    }
 }
 
 #[test]

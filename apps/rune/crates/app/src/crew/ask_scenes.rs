@@ -86,8 +86,8 @@ pub(super) fn questioned(s: &mut State, chat: &str) {
     questions.insert("q-asked".into(), question);
 }
 
-/// `--scene crew-work-question`: Raka's work in a group waits for an answer and for a yes. The
-/// question stands where the message box would be, and the card over it.
+/// `--scene crew-work-question`: Raka's work in a group waits for an answer and for a yes. Both
+/// stand in the talk, the card over the question.
 pub fn work_question_scene(s: &mut State) {
     super::work_scenes::work_asked_scene(s);
     questioned(s, "shop-raka");

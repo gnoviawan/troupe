@@ -132,6 +132,26 @@ fn a_routine_shows_its_instructions_on_a_press_and_never_the_apps_own_data() {
     assert!(!says(&rt, "Thank the customer"));
 }
 
+/// A long name gives way to the time on a phone, and the sign says that it is a routine.
+#[test]
+fn the_time_of_a_routine_stays_whole_beside_a_long_name() {
+    const MARKER: &str = "crew-routine-marker-turn:routine-r1";
+    let widths = ["Sweep", "Morning inbox sweep of every order that came in overnight"].map(|name| {
+        let mut s = scene(crew::marker_simple_scene);
+        let first = &mut s.session.chat.acp.messages.get_mut("crew-mia").expect("Mia's chat")[0];
+        first.blocks = vec![json!({"type": "text", "text": format!("Routine · {name}\nSort the new emails.")})];
+        let rt = runtime_with(s, PHONE);
+        let row = rect(&rt, MARKER);
+        let drawn = rt.elements();
+        let part = |words: &str| drawn.iter().find(|e| !e.exiting && e.path.contains(MARKER) && e.text.as_deref().is_some_and(|t| t.starts_with(words))).expect("a part").rect;
+        let (name, time) = (part(name), part("· "));
+        assert!(right(name) <= time[0] + 0.5 && right(time) <= right(row) + 0.5, "{name:?} {time:?} in {row:?}");
+        assert!((name[1] + name[3] / 2.0 - time[1] - time[3] / 2.0).abs() < 1.0, "on one line: {name:?} {time:?}");
+        time[2]
+    });
+    assert!((widths[0] - widths[1]).abs() < 0.5, "{widths:?}");
+}
+
 #[test]
 fn a_word_that_never_ends_stays_in_the_talk() {
     for size in [DESKTOP, PHONE] {

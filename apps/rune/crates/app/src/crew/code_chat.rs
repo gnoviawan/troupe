@@ -313,3 +313,7 @@ pub(super) fn card_menu(s: &State, t: &'static Tokens, phone: bool, layer: &mut 
         }))
         .overlay(t, layer, &anchor);
 }
+
+#[cfg(test)]
+#[path = "code_chat_tests.rs"]
+mod tests;

@@ -44,8 +44,15 @@ fn about(s: &State) -> Option<String> {
 fn about_a_teammate_opens_beside_their_chat_and_back_shows_the_chat() {
     for size in [DESKTOP, PHONE] {
         let mut rt = runtime_with(scene(crew::code_working_scene), size);
-        assert!(says(&rt, "About Mia") && !says(&rt, "Open in Crew"));
-        tap_settled(&mut rt, "code-crew-card-about-button");
+        // A phone has it in the menu of its header.
+        let (about_mia, chat) = if size == PHONE {
+            tap_settled(&mut rt, "phone-more-button");
+            ("more-about-member", "phone-member-face")
+        } else {
+            ("code-crew-card-about-button", "code-crew-card-mia")
+        };
+        assert!(says(&rt, "About Mia"));
+        tap_settled(&mut rt, about_mia);
         assert_eq!(rt.state.crew.mode, WorkspaceMode::Code, "{size:?}");
         assert_eq!(about(&rt.state).as_deref(), Some("mia"), "{size:?}");
         if size == PHONE {
@@ -58,7 +65,7 @@ fn about_a_teammate_opens_beside_their_chat_and_back_shows_the_chat() {
             tap(&mut rt, "tab-close-crew-about");
         }
         assert_eq!(about(&rt.state), None);
-        assert!(present(&rt, "code-crew-card-mia"), "{size:?}");
+        assert!(present(&rt, chat), "{size:?}");
     }
 }
 
@@ -90,6 +97,27 @@ fn a_teammates_chat_in_code_is_named_after_them_and_says_what_they_do() {
             .map(|m| m.job.as_str())
     );
     assert!(present(&rt, "phone-member-face") && !present(&rt, "phone-project-line"));
+}
+
+/// What an answer left behind belongs to that answer, not to the message after it.
+#[test]
+fn what_an_answer_left_behind_stands_close_under_it() {
+    for (size, near) in [((1440.0, 1800.0), 16.0), ((390.0, 1800.0), 24.0)] {
+        let rt = runtime_with(scene(crew::code_chat_remembered_scene), size);
+        let part = |rt: &Runtime<State>, words: &str| {
+            let drawn = rt.elements();
+            let found = drawn.iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|text| text.starts_with(words)));
+            found.unwrap_or_else(|| panic!("{words} at {size:?}")).rect
+        };
+        let (answer, note) = (part(&rt, "I wrote the promo post"), part(&rt, "Remembered: “Invoices"));
+        let over = note[1] - (answer[1] + answer[3]);
+        assert!((7.5..=near).contains(&over), "{over} over the line at {size:?}");
+        let under = part(&rt, "Nice. Which photo")[1] - (note[1] + note[3]);
+        assert!(under >= 24.0, "{under} under the line at {size:?}");
+        // An answer that left nothing stands where it did.
+        let plain = runtime_with(scene(crew::code_chat_knows_scene), size);
+        assert!((part(&plain, "I wrote the promo post")[1] - answer[1]).abs() < 0.5);
+    }
 }
 
 #[test]
@@ -188,7 +216,7 @@ fn the_scenes_of_the_tabs_draw_on_a_desktop_and_a_phone() {
         (crew::code_palette_scene, "cmd-crew-teammate:leo"),
         (crew::code_about_scene, "crew-about-tab-job"),
         (crew::code_activity_scene, "crew-activity"),
-        (crew::code_working_scene, "code-crew-card-mia"),
+        (crew::code_working_scene, "chat-transcript-crew-mia"),
         (crew::code_home_scene, "code-crew-table"),
         (crew::code_hire_profile_scene, "crew-hire-dialog"),
     ];
@@ -339,7 +367,7 @@ fn a_teammates_request_is_one_card_in_code_and_in_crew() {
         let rt = runtime_with(s, size);
         assert_eq!(askers(&rt), (true, false), "in Crew at {size:?}");
 
-        // A chat shown by its own address has no reading view.
+        // By its own address too.
         let mut s = rt.state;
         s.open_crew_page(CrewPage::Chat {
             session_id: "crew-mia".into(),

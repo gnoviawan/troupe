@@ -203,14 +203,17 @@ fn the_dock_says_who_waits_and_not_that_they_work() {
     }
 }
 
-/// In the bar, so a question's sheet does not take it away.
+/// The question stands in the talk, and what the person can do here stays under it.
 #[test]
 fn the_way_back_is_in_the_bar_on_one_line_also_under_a_question() {
     for size in [DESKTOP, PHONE, SMALL] {
         let mut s = scene(crew::apart_open_scene);
         crate::crew::ask_scenes::questioned(&mut s, ASKED);
         let mut rt = runtime_with(s, size);
-        assert!(!present(&rt, "crew-apart-foot"), "the question stands in its place");
+        let foot: Vec<String> = words_in(&rt, "crew-apart-foot").into_iter().map(|(words, _)| words).collect();
+        assert_eq!(foot, ["Bima needs you"], "{size:?}");
+        let question = rect(&rt, "crew-chat-question-q-asked");
+        assert!(question[1] + question[3] <= rect(&rt, "crew-apart-foot")[1] + 0.5, "{size:?}: {question:?}");
         let (bar, back) = (rect(&rt, "crew-chat-head"), rect(&rt, BACK));
         assert!(back[1] >= bar[1] && back[1] + back[3] <= bar[1] + bar[3], "{size:?}: {back:?} in {bar:?}");
         assert!(back[0] + back[2] <= size.0, "{size:?}: {back:?}");
@@ -307,7 +310,10 @@ fn work_nobody_asked_for_can_be_stopped_where_it_is_read() {
     };
     for size in [DESKTOP, PHONE] {
         let mut rt = runtime_with(scene(crew::apart_ideas_scene), size);
-        assert!(says(&rt, "You can only read this.") && !says(&rt, "Bima is working"));
+        // The talk says what goes on, and the foot does not say it again.
+        let foot: Vec<String> = words_in(&rt, "crew-apart-foot").into_iter().map(|(words, _)| words).collect();
+        assert_eq!(foot, ["You can only read this.", "Stop"], "{size:?}");
+        assert!(says(&rt, "Bima is working"));
         tap_settled(&mut rt, "crew-apart-stop-bima-ideas");
         assert_eq!(stops(&rt.state), [json!(IDEAS)]);
     }

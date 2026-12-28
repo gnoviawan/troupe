@@ -1029,7 +1029,7 @@ fn every_scene_draws_on_a_desktop_and_a_phone() {
         (crew::code_home_scene, "code-crew-row-leo"),
         // A phone goes on to the form once a profile is picked.
         (crew::code_hire_profile_scene, "crew-hire-copied"),
-        (crew::code_first_chat_scene, "code-crew-card-sari"),
+        (crew::code_first_chat_scene, "chat-transcript-crew-sari"),
     ];
     for size in [DESKTOP, PHONE] {
         for (scene, key) in scenes {

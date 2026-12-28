@@ -168,10 +168,13 @@ fn a_request_keeps_its_place_beside_a_question() {
 
 #[test]
 fn a_card_over_a_question_is_answered_there() {
-    let mut rt = runtime_with(mixed(PLACES[2], &[("n", true, true)], true), DESKTOP);
-    wait(&mut rt);
-    tap(&mut rt, "crew-approval-send-n");
-    assert_eq!(answers(&rt.state), sent("n", "allow"));
+    // Over the question's sheet in Code, and over its card in the talk in Crew.
+    for place in [PLACES[1], PLACES[2]] {
+        let mut rt = runtime_with(mixed(place, &[("n", true, true)], true), DESKTOP);
+        wait(&mut rt);
+        tap(&mut rt, "crew-approval-send-n");
+        assert_eq!(answers(&rt.state), sent("n", "allow"), "{}", place.1);
+    }
 }
 
 #[test]

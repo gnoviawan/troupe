@@ -783,8 +783,8 @@ fn a_hand_offs_posts_in_the_members_own_chat_are_markers() {
     messages.insert(0, post("turn:crew-replies", "Replies · Shop team\n\n- Bima: Check the stock"));
     messages.insert(0, post("turn:crew-asked", "From Nina · Shop team\n\nStock\n\nCount the beans."));
     let mut rt = runtime_with(s, DESKTOP);
-    assert!(present(&rt, "crew-hand-off-marker-turn:crew-asked") && says(&rt, "From Nina · Shop team · "));
-    assert!(present(&rt, "crew-hand-off-marker-turn:crew-replies") && says(&rt, "Mia got 1 reply · Shop team · "));
+    assert!(present(&rt, "crew-hand-off-marker-turn:crew-asked") && says(&rt, "From Nina · Shop team"));
+    assert!(present(&rt, "crew-hand-off-marker-turn:crew-replies") && says(&rt, "Mia got 1 reply · Shop team"));
     assert!(!says(&rt, "Count the beans.") && !says(&rt, "Check the stock"));
     assert!(present(&rt, "crew-message-mine") && says(&rt, "She says thanks."), "a person's own words stay theirs");
     update(&mut rt, |s| s.crew.detailed = true);
