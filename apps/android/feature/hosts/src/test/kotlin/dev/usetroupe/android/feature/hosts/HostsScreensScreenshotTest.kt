@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -121,10 +122,22 @@ class HostsScreensScreenshotTest {
     fun aOffline() = capture("a_offline_dark") { OfflineHostScreen(HostsFakes.offlineScreen) {} }
 
     @Test
-    fun aOfflineCantReach() = capture("a_offline_cant_reach_dark") { OfflineHostScreen(HostsFakes.offlineCantReach) {} }
+    fun aOfflineCantReach() {
+        capture("a_offline_cant_reach_dark") { OfflineHostScreen(HostsFakes.offlineCantReach) {} }
+        saysOverTheSavedChats("Can't reach Studio", "Try again")
+    }
 
     @Test
-    fun aOfflineNeedsPairing() = capture("a_offline_needs_pairing_light", dark = false) { OfflineHostScreen(HostsFakes.offlineNeedsPairing) {} }
+    fun aOfflineNeedsPairing() {
+        capture("a_offline_needs_pairing_light", dark = false) { OfflineHostScreen(HostsFakes.offlineNeedsPairing) {} }
+        saysOverTheSavedChats("Studio needs pairing again", "Pair again")
+    }
+
+    private fun saysOverTheSavedChats(why: String, button: String) {
+        composeRule.onNodeWithText(why).assertIsDisplayed()
+        composeRule.onNodeWithText(button).assertIsDisplayed()
+        composeRule.onNodeWithText("Fix the pairing banner").assertIsDisplayed()
+    }
 
     @Test
     fun aOfflineSavedChat() = capture("a_offline_saved_chat_dark") { OfflineHostScreen(HostsFakes.offlineReading) {} }
