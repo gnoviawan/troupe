@@ -431,7 +431,7 @@ pub(super) fn offered(t: &'static Tokens, id: &str, words: &str, phone: bool) ->
     let font = if phone { TEXT_TOUCH } else { TEXT_XS };
     let (add, leave) = (id.to_owned(), id.to_owned());
     row()
-        .key("crew-group-back")
+        .key("crew-group-offered")
         .w_full()
         .pl(16.0)
         .pr(if phone { 4.0 } else { 8.0 })

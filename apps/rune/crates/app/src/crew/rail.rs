@@ -57,7 +57,13 @@ pub fn body(
     if s.crew.crew_page == CrewPage::Settings && !hiring {
         return super::settings_rail::body(s, t, collapsed, lights, None);
     }
-    let header = header_with_mark(s, t, collapsed, toggle, lights, layer, "Crew");
+    let header = if collapsed {
+        // As in Code, what opens the rail again takes the mark's place. The mark is under it.
+        let mark = row().key("rail-header-mark").w_full().h(CODE_ROW).center().child(mark_button(s, t, layer, false));
+        col().w_full().child(shell::rail_header(t, true, toggle, 0.0)).child(mark)
+    } else {
+        header_with_mark(s, t, false, toggle, lights, layer, "Crew")
+    };
     let open = (!hiring).then_some(&s.crew.crew_page);
     let mut nav = col()
         .w_full()
@@ -180,6 +186,11 @@ pub(super) fn section(t: &'static Tokens, title: &str, action: El, phone: bool) 
         .child(action)
 }
 
+/// The width of the workspace's name with its chevron.
+const NAME: f32 = 60.0;
+/// The rail's toggle and its margin.
+const TOGGLE: f32 = 44.0;
+
 fn header_with_mark(
     s: &State,
     t: &'static Tokens,
@@ -195,7 +206,7 @@ fn header_with_mark(
     if clear {
         header = header.child(
             el().key("rail-traffic-lights")
-                .w(lights + 4.0)
+                .w(lights + shell::TRAFFIC_LIGHT_GAP)
                 .h_full()
                 .window_drag(),
         );
@@ -208,7 +219,10 @@ fn header_with_mark(
             .center()
             .child(mark),
     );
-    if !collapsed {
+    // The mark opens the same menu, so a narrow rail beside the window's buttons does without the
+    // name.
+    let taken = if clear { lights + shell::TRAFFIC_LIGHT_GAP + 28.0 } else { COLLAPSED_RAIL };
+    if !collapsed && s.width(crate::Edge::Rail) as f32 - taken >= NAME + TOGGLE {
         header = header.child(switch_name(t, workspace, false));
     }
     match (collapsed, toggle) {

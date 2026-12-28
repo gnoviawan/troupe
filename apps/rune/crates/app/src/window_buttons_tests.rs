@@ -1,6 +1,7 @@
 //! The window's own buttons (minimize, maximize, close) lie over the view at its top right corner:
-//! on Windows, and on a Linux desktop that leaves the frame to the app. No screen may have words or
-//! a control under them, whatever the page, the panel or the window's width.
+//! on Windows, and on a Linux desktop that leaves the frame to the app, which can also have them at
+//! the top left. No screen may have words or a control under them, whatever the page, the panel, the
+//! rail or the window's width.
 
 use rune::{ElementInfo, Runtime, TitlebarAction};
 use ui::composer::view::AttachAct;
@@ -25,15 +26,39 @@ const NARROW: (f32, f32) = (1024.0, 768.0);
 fn with_buttons(scene: Scene, size: (f32, f32)) -> Runtime<State> {
     let mut s = State::default();
     scene(&mut s);
+    in_window(s, size, |insets| insets.trailing = BUTTONS)
+}
+
+/// `scene` in a wide window with the buttons at its left, beside a rail `rail` wide or, without a
+/// width, a folded one.
+fn with_buttons_at_the_left(scene: Scene, rail: Option<f64>) -> Runtime<State> {
+    let mut s = State::default();
+    scene(&mut s);
+    s.layout.record.rail_expanded = rail.is_some();
+    if let Some(width) = rail {
+        s.layout.record.rail_width = width;
+    }
+    in_window(s, WIDE, |insets| insets.leading = BUTTONS)
+}
+
+fn in_window(
+    s: State,
+    size: (f32, f32),
+    place: impl FnOnce(&mut rune::ChromeInsets),
+) -> Runtime<State> {
     let mut rt = runtime_with(s, size);
     let mut insets = rune::ChromeInsets::default();
-    insets.trailing = BUTTONS;
     insets.height = BAND;
+    place(&mut insets);
     rt.set_chrome_insets(insets);
+    land(&mut rt);
+    rt
+}
+
+fn land(rt: &mut Runtime<State>) {
     for _ in 0..12 {
         rt.frame(0.1);
     }
-    rt
 }
 
 fn named(e: &ElementInfo) -> String {
@@ -46,6 +71,11 @@ fn named(e: &ElementInfo) -> String {
 
 /// The words and controls `rt` draws under the buttons.
 fn under_buttons(rt: &Runtime<State>, (width, _): (f32, f32)) -> Vec<ElementInfo> {
+    in_band(rt, |_, right| right > width - BUTTONS)
+}
+
+/// The words and controls in the window's top band whose left and right edge `is_under` picks.
+fn in_band(rt: &Runtime<State>, is_under: impl Fn(f32, f32) -> bool) -> Vec<ElementInfo> {
     const DRAWN: [&str; 12] = [
         "button", "tab", "link", "menuitem", "switch", "checkbox", "radio", "textbox", "combobox",
         "slider", "icon", "image",
@@ -66,7 +96,7 @@ fn under_buttons(rt: &Runtime<State>, (width, _): (f32, f32)) -> Vec<ElementInfo
         })
         .filter(|e| {
             let [x, y, w, h] = e.visible;
-            e.opacity > 0.01 && w > 0.0 && h > 0.0 && x + w > width - BUTTONS && y < BAND
+            e.opacity > 0.01 && w > 0.0 && h > 0.0 && is_under(x, x + w) && y < BAND
         })
         .collect()
 }
@@ -217,6 +247,83 @@ const DIALOGS: [(&str, Scene); 3] = [
     ("the new group dialog", crew::group_new_scene),
     ("Pause everyone", crew::pause_scene),
 ];
+
+/// Pages of Crew and Code, which each have a rail of their own.
+const RAILS: [(&str, Scene, &str); 6] = [
+    ("Today", crew::members_scene, "crew-rail-toggle"),
+    ("a member's chat", crew::simple_scene, "crew-rail-toggle"),
+    ("a group", crew::group_chat_scene, "crew-rail-toggle"),
+    ("Schedule", crew::schedule_scene, "crew-rail-toggle"),
+    ("Approvals", crew::approval_settings_scene, "crew-settings-back"),
+    ("Code", crate::rail_archive::archived_scene, "rail-toggle"),
+];
+
+/// Every width a rail can have, and folded.
+#[test]
+fn nothing_is_under_buttons_at_the_left_whatever_the_rail() {
+    let mut found = Vec::new();
+    for (name, scene, first) in RAILS {
+        for rail in [None, Some(180.0), Some(208.0), Some(248.0), Some(360.0)] {
+            let rt = with_buttons_at_the_left(scene, rail);
+            let under = in_band(&rt, |left, _| left < BUTTONS);
+            found.extend(under.iter().map(|e| format!("{name}, {rail:?}: {}", named(e))));
+            assert!(present(&rt, first), "{name}, {rail:?}: {first}");
+        }
+    }
+    assert!(found.is_empty(), "{} under the window's buttons:\n{}", found.len(), found.join("\n"));
+}
+
+#[test]
+fn a_folded_rail_beside_the_buttons_opens_again() {
+    for (name, scene, toggle) in RAILS {
+        if !toggle.ends_with("rail-toggle") {
+            continue;
+        }
+        let mut rt = with_buttons_at_the_left(scene, None);
+        let [x, _, w, _] = shown(&rt, toggle).rect;
+        assert!(x >= 0.0 && x + w <= ui::shell::COLLAPSED_RAIL, "{name}: in the rail");
+        tap(&mut rt, toggle);
+        land(&mut rt);
+        assert!(rt.state.layout.record.rail_expanded, "{name}");
+        tap(&mut rt, toggle);
+        land(&mut rt);
+        assert!(!rt.state.layout.record.rail_expanded, "{name}: and folds");
+    }
+}
+
+/// With the buttons on the other side too: the control that opens the rail does not take the way to
+/// Code with it.
+#[test]
+fn a_folded_crew_rail_has_its_control_and_the_mark() {
+    for at_the_left in [false, true] {
+        let folded: Scene = |s| {
+            crew::simple_scene(s);
+            s.layout.record.rail_expanded = false;
+        };
+        let mut rt = if at_the_left { with_buttons_at_the_left(folded, None) } else { with_buttons(folded, WIDE) };
+        let (toggle, mark) = (shown(&rt, "crew-rail-toggle"), shown(&rt, "workspace-switch-mark"));
+        assert!(toggle.rect[1] + toggle.rect[3] <= mark.rect[1], "one under the other");
+        tap(&mut rt, "workspace-switch-mark");
+        assert!(rt.state.overlays.is_open(crew::SWITCH_MENU));
+    }
+}
+
+/// A rail too narrow for the workspace's name beside the buttons has the mark, which opens the same
+/// menu.
+#[test]
+fn the_workspaces_name_gives_way_before_the_rails_control() {
+    for rail in [180.0, 248.0, 360.0] {
+        let rt = with_buttons_at_the_left(crew::simple_scene, Some(rail));
+        let toggle = shown(&rt, "crew-rail-toggle");
+        assert!(toggle.rect[0] + toggle.rect[2] <= rail as f32, "{rail}: {:?}", toggle.rect);
+        let mark = shown(&rt, "workspace-switch-mark");
+        assert!(mark.rect[0] + mark.rect[2] <= toggle.rect[0], "{rail}");
+        if present(&rt, "workspace-switch-name") {
+            let name = shown(&rt, "workspace-switch-name");
+            assert!(name.rect[0] + name.rect[2] <= toggle.rect[0], "{rail}: {:?}", name.rect);
+        }
+    }
+}
 
 fn paused(s: &mut State) {
     crew::simple_scene(s);

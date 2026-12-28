@@ -423,16 +423,16 @@ fn words_that_come_back_over_others_are_offered() {
             ["bima"],
             "the name is a name again"
         );
-        assert!(!present(&rt, "crew-group-back"));
+        assert!(!present(&rt, "crew-group-offered"));
     }
 }
 
 #[test]
 fn offered_words_can_be_left_out() {
     let mut rt = drawn(crew::group_words_back_scene, PHONE);
-    assert!(present(&rt, "crew-group-back"));
+    assert!(present(&rt, "crew-group-offered"));
     tap(&mut rt, "crew-group-back-leave");
-    assert!(!present(&rt, "crew-group-back"));
+    assert!(!present(&rt, "crew-group-offered"));
     assert_eq!(
         draft(&rt.state),
         "Can somebody count the bags on the shelf?"

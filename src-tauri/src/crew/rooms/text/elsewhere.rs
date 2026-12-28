@@ -20,7 +20,7 @@ const ABOUT: &str = "What you did in your other chats since you were last here, 
 const MAX_LINES: usize = 8;
 const MAX_BYTES: usize = 2 * 1024;
 /// Goes under the finished work.
-const READ_MORE: &str = "Read one in full with crew_look_back.";
+pub(super) const READ_MORE: &str = "Read one in full with crew_look_back.";
 /// One request or one answer, in characters.
 const MAX_QUOTE: usize = 160;
 /// The request in a line that comes again with every turn.

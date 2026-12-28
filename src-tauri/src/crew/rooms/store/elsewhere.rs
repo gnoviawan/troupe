@@ -24,7 +24,8 @@ const ELSEWHERE: &str = "member_id = ?1 AND hire = ?2
 
 /// What [`did`] reads. The text is not in it: it can be long.
 const COLUMNS: &str = "id, seq, group_id, request_id, cause, state, reason, posted_rev,
-     question_json IS NOT NULL AS asks_user, COALESCE(finished_at, created_at) AS at";
+     started_at IS NOT NULL AS began, question_json IS NOT NULL AS asks_user,
+     COALESCE(finished_at, created_at) AS at";
 
 /// What a member did, and does, in its other chats.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -137,7 +138,10 @@ impl RoomStore {
         while let Some(row) = rows.next()? {
             let group: Option<String> = row.get("group_id")?;
             if is_told(group.as_deref()) {
-                news.now.push(did(&db, row, true)?);
+                // What a turn that never began was asked nobody has read, and
+                // the user can still take it back.
+                let is_quoted = row.get("began")?;
+                news.now.push(did(&db, row, is_quoted)?);
             }
             if news.now.len() == MAX_NOW {
                 break;

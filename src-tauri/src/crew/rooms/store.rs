@@ -703,7 +703,8 @@ fn prune(tx: &Transaction<'_>, group: Option<&str>) -> Result<()> {
 }
 
 fn read_ids(db: &Connection, ids: &[String]) -> Result<Vec<Entry>> {
-    let mut query = db.prepare_cached("SELECT * FROM entry WHERE id = ?1 AND kind IN ('message', 'turn')")?;
+    let mut query =
+        db.prepare_cached("SELECT * FROM entry WHERE id = ?1 AND kind IN ('message', 'turn')")?;
     let mut entries = Vec::with_capacity(ids.len());
     for id in ids {
         entries.extend(query.query_row(params![id], read_entry).optional()?);

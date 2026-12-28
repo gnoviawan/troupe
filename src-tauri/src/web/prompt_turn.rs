@@ -243,14 +243,15 @@ impl Drop for PromptClaim {
     }
 }
 
-/// A prompt the driver accepted and is running.
+/// A prompt the driver accepted and is running. Most are no crew member's, so
+/// what such a turn tells is boxed.
 pub struct RunningPrompt {
     started: StartedPrompt,
     claim: PromptClaim,
     /// What the turn tells a crew member of its role, notes and place.
-    telling: Option<Telling>,
+    telling: Option<Box<Telling>>,
     /// What the turn tells a crew member of its other chats.
-    news: Option<News>,
+    news: Option<Box<News>>,
 }
 
 pub enum PromptAdmission {
@@ -590,8 +591,8 @@ async fn start_claimed_prompt(
     Ok(RunningPrompt {
         started,
         claim,
-        telling,
-        news,
+        telling: telling.map(Box::new),
+        news: news.map(Box::new),
     })
 }
 

@@ -338,7 +338,7 @@ Ctrl+Shift+1 opens Code. Ctrl+Shift+2 opens Crew. Cmd replaces Ctrl on macOS.
 
 Ctrl/Cmd+1–9 without Shift already pick projects, so the workspace switch uses Shift. Those chords are unused on the desktop, web, and macOS default shortcut maps.
 
-The same switch is on the menu that opens from the Troupe mark at the top-left of the rail. A collapsed Code rail with no traffic lights still shows the expand control in the mark's place; the shortcut still switches. On a phone, Code's drawer has the row "Open the Crew workspace", and Today's header has the same mark and menu. The menu names both workspaces with a glyph and a line about each. The one you are in has the 10% fill and no tick, and a phone shows no shortcut.
+The same switch is on the menu that opens from the Troupe mark at the top-left of the rail. A collapsed rail shows the control that opens it again in the mark's place. In Crew the mark is under it; in Code the shortcut still switches. On macOS a collapsed rail has the mark there. Where the desktop draws the window's buttons at the left, a rail with room for them keeps its header beside them, without the workspace's name when that has no room. A narrower or collapsed rail goes under a row of their own, and the page with it. On a phone, Code's drawer has the row "Open the Crew workspace", and Today's header has the same mark and menu. The menu names both workspaces with a glyph and a line about each. The one you are in has the 10% fill and no tick, and a phone shows no shortcut.
 
 ## The frame of a phone, and addresses
 

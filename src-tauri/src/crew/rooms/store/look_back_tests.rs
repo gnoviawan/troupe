@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::crew::rooms::model::{End, Target};
-use crate::crew::rooms::store::DB_FILE_NAME;
+use crate::crew::rooms::store::{TakeBack, DB_FILE_NAME};
 
 const GROUP: &str = "launch";
 
@@ -83,6 +83,54 @@ fn a_member_finds_its_own_turns_and_in_a_group_what_was_posted() {
     assert_eq!(by(&By::User), 3);
     assert_eq!(by(&By::Itself), 1);
     assert_eq!(by(&By::Teammate("BEN".to_string())), 1);
+}
+
+/// Whoever finds a message has read it, so it could not be taken back unread.
+#[test]
+fn a_message_this_chat_was_not_told_of_is_not_found() {
+    let (store, _dir) = store();
+    runs(&store, "One?", "ana", "ana-launch", 10);
+    let post = |text: &str, member: &str, at: i64| {
+        let entries = store.post(GROUP, text, &[], vec![target(member)], None, at);
+        entries.unwrap()
+    };
+    let to_ben = post("Ben, only you.", "ben", 20);
+    let to_ana = post("Two?", "ana", 30);
+    let here = ana("ana-launch", Some(GROUP));
+    let messages = || {
+        let mut pieces = found(&store, here);
+        pieces.retain(|piece| piece.by == By::User);
+        let texts = pieces.into_iter().filter_map(|piece| piece.text);
+        texts.collect::<Vec<_>>()
+    };
+    assert_eq!(messages(), ["One?"]);
+    for message in [&to_ben[0], &to_ana[0]] {
+        let asked_for = store.piece(here, message.seq(), |_| true);
+        assert_eq!(asked_for.unwrap(), None);
+    }
+    let gone = store.take_back(GROUP, to_ben[0].id(), 40).unwrap();
+    assert!(matches!(gone, TakeBack::Gone(_)), "{gone:?}");
+
+    // Her next turn is told what is new.
+    let next = to_ana[1].id();
+    store.claim(next, 50).unwrap().unwrap();
+    store.accepted(next, "ana-launch").unwrap().unwrap();
+    assert_eq!(messages(), ["Two?", "One?"]);
+    let kept = store.take_back(GROUP, to_ana[0].id(), 60).unwrap();
+    assert!(matches!(kept, TakeBack::Read(_)), "{kept:?}");
+}
+
+/// The host had no place for its agent, so the member never heard of it.
+#[test]
+fn a_turn_that_never_began_is_not_found() {
+    let (store, _dir) = store();
+    let entries = store.post(GROUP, "One?", &[], vec![target("ana")], None, 10);
+    let id = entries.unwrap()[1].id().to_string();
+    store.take(&id, 10).unwrap().unwrap();
+    let failed = End::Failed("agent_did_not_start");
+    let ended = store.finish(&id, TurnState::Running, failed, 11);
+    assert_eq!(ended.unwrap().unwrap().started_at, None);
+    assert!(found(&store, ana("ana-home", None)).is_empty());
 }
 
 #[test]

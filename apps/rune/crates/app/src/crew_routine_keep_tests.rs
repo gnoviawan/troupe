@@ -408,6 +408,13 @@ fn sentence_for_mia() -> State {
     s
 }
 
+/// Leo's Routines tab, from any page.
+fn leos_routines(s: &mut State) {
+    s.crew.open_page(CrewPage::Member { id: "leo".into() });
+    s.open_crew_about("leo");
+    s.select_about_tab(AboutTab::Routines);
+}
+
 fn box_says(s: &State) -> (Option<&str>, &str) {
     (s.schedule_ask_member().map(|m| m.id.as_str()), s.crew_ui.routines.ask.text.as_str())
 }
@@ -419,14 +426,12 @@ fn schedules_sentence_is_there_after_other_pages() {
     s.open_crew_page(CrewPage::Schedule);
     assert_eq!(box_says(&s), (Some("mia"), "Every Friday, send me the sales"));
 
-    s.open_crew_about("leo");
-    s.select_about_tab(AboutTab::Routines);
+    leos_routines(&mut s);
     assert_eq!(s.crew_ui.routines.ask.text, "", "a tab has a box of its own");
     s.crew_ui.routines.ask = TextEdit::new("Every Monday, plan the week");
     s.open_crew_page(CrewPage::Schedule);
     assert_eq!(box_says(&s), (Some("mia"), "Every Friday, send me the sales"));
-    s.open_crew_about("leo");
-    s.select_about_tab(AboutTab::Routines);
+    leos_routines(&mut s);
     assert_eq!(s.crew_ui.routines.ask.text, "Every Monday, plan the week");
 }
 
@@ -435,8 +440,7 @@ fn an_answer_finds_the_sentence_it_is_about_when_another_page_is_open() {
     let sent = || {
         let mut s = sentence_for_mia();
         s.ask_for_routine("mia");
-        s.open_crew_about("leo");
-        s.select_about_tab(AboutTab::Routines);
+        leos_routines(&mut s);
         s
     };
     let mut s = sent();

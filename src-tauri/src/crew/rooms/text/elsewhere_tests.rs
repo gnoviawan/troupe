@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::crew::rooms::store::{AskedBy, Did, Elsewhere};
+use crate::crew::rooms::text::elsewhere::READ_MORE;
 
 const HOUR: i64 = 60 * 60 * 1000;
 

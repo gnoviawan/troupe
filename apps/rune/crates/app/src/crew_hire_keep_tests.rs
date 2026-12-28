@@ -330,6 +330,7 @@ fn a_left_hire_that_landed_after_all_is_not_offered_again() {
     };
     let left = |ids: &[&str]| {
         let mut s = filled();
+        s.crew.host = Some(s.host_switcher.active_host_id.clone());
         s.save_crew_member(false);
         s.begin();
         s.apply(Output::Status(Status::Live));
