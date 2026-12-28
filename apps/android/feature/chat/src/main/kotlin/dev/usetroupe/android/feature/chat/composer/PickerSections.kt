@@ -1,6 +1,8 @@
 package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.runtime.Immutable
+import dev.usetroupe.android.core.data.domain.ModeReach
+import dev.usetroupe.android.core.data.domain.modeReach
 import java.text.Collator
 
 /** A segmented control holds at most this many choices; a longer list falls back to a row that opens it. */
@@ -92,15 +94,25 @@ private fun choiceRow(option: AgentOption.Choice): SettingRow =
         SettingRow.Choices(option.id, option.label, option.current?.name)
     }
 
-/** `bypassPermissions` and its kin: run everything without asking (`mode-menu.tsx:34-47`). */
-fun isRiskyMode(modeId: String?): Boolean = modeRisk(modeId) == ModeRisk.Danger
+/** The agent runs everything without asking in this mode, by the host's list ([modeReach]). */
+fun isRiskyMode(agentId: String?, modeId: String?): Boolean = modeId != null && modeReach(agentId, modeId) == ModeReach.NeverAsks
+
+/** This app cannot tell whether the mode asks: it is shown with the warning colour and [UNKNOWN_MODE]. */
+fun isUnknownMode(agentId: String?, modeId: String?): Boolean = !modeId.isNullOrEmpty() && modeReach(agentId, modeId) == ModeReach.Unknown
+
+/** The words for a mode this app cannot judge. */
+const val UNKNOWN_MODE = "May not ask first"
+
+/** The line under a mode: the agent's own words, and a warning when this app cannot judge it. */
+fun modeDetail(agentId: String?, modeId: String, description: String?): String? =
+    listOfNotNull(UNKNOWN_MODE.takeIf { isUnknownMode(agentId, modeId) }, description).joinToString(". ").ifEmpty { null }
 
 /**
- * The event a choice pick sends: a risky mode asks first; the current value does nothing.
- * Null means no change.
+ * The event a choice pick sends: a mode that never asks needs a yes, unless the agent is in one
+ * already; the current value does nothing. Null means no change.
  */
-fun optionPick(option: AgentOption.Choice, value: String): ModelPickerEvent? = when {
+fun optionPick(option: AgentOption.Choice, value: String, agentId: String?): ModelPickerEvent? = when {
     value == option.value -> null
-    option.isMode && isRiskyMode(value) -> ModelPickerEvent.RequestBypass(option.id, value)
+    option.isMode && isRiskyMode(agentId, value) && !isRiskyMode(agentId, option.value) -> ModelPickerEvent.RequestBypass(option.id, value)
     else -> ModelPickerEvent.SetOption(option.id, value)
 }

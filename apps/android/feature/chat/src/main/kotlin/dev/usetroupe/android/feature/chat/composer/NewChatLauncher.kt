@@ -376,14 +376,6 @@ private fun LauncherBannerView(banner: LauncherBanner, onEvent: (LauncherEvent) 
 /** What the context chip says after the project: the workspace, when the project is a repository. */
 fun contextDetail(workspace: LauncherWorkspace?): String? = workspace?.mode?.label
 
-/** The branch on the right of the context row, when known. */
-fun contextBranch(workspace: LauncherWorkspace?): String? = when (workspace?.mode) {
-    null -> null
-    WorkspaceMode.Current -> workspace.branch
-    WorkspaceMode.New -> workspace.baseBranch?.let { "from $it" }
-    WorkspaceMode.Existing -> workspace.worktree
-}
-
 /**
  * The quiet strip over the composer, only on a new chat (chat v2 A1): the computer, the project
  * chip that opens the project and workspace sheet, and the branch. After the first message they
@@ -406,7 +398,7 @@ private fun ContextStrip(state: LauncherUiState, onEvent: (LauncherEvent) -> Uni
             onClick = { onEvent(LauncherEvent.OpenProjects) },
             modifier = Modifier.weight(1f, fill = false),
         )
-        (contextBranch(state.workspace) ?: state.branch)?.let { StripChip(TroupeIcons.GitBranch, it, "Branch $it") }
+        state.branchLabel?.let { StripChip(TroupeIcons.GitBranch, it, "Branch $it") }
     }
 }
 
@@ -443,7 +435,7 @@ private fun StripChip(icon: ImageVector, label: String, description: String) {
 
 private val ContextChipShape = RoundedCornerShape(17.dp)
 
-/** `.c-ctxchip`: 34dp, radius 17, padding 12 / 10, an edge ring; a 15dp folder, 13 medium, the dim detail, a chevron. */
+/** `.c-ctxchip`: 34dp, radius 17, padding 12 / 10, an edge ring; a 15dp folder, 13 medium, a chevron. TalkBack also hears [detail]. */
 @Composable
 private fun ContextChip(project: String, detail: String?, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = TroupeTheme.colors
@@ -477,21 +469,14 @@ private fun ContextChip(project: String, detail: String?, enabled: Boolean, onCl
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            detail?.let { Text("· $it", style = style, color = colors.mutedForeground, maxLines = 1) }
             if (enabled) Icon(TroupeIcons.ChevronDown, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(14.dp))
         }
     }
 }
 
-private fun workspaceIcon(mode: WorkspaceMode): ImageVector = when (mode) {
-    WorkspaceMode.Current -> TroupeIcons.Folder
-    WorkspaceMode.Existing -> TroupeIcons.FolderGit2
-    WorkspaceMode.New -> TroupeIcons.FolderPlus
-}
-
 /**
  * The sheets: Add, the project and workspace sheet the context chip opens (projects, then the
- * workspace modes when the project is a repository), and the agent and model sheet.
+ * places the chat can run in when the project is a repository), and the agent and model sheet.
  */
 @Composable
 fun LauncherOverlays(state: LauncherUiState, onEvent: (LauncherEvent) -> Unit) {
@@ -540,19 +525,7 @@ fun LauncherOverlays(state: LauncherUiState, onEvent: (LauncherEvent) -> Unit) {
             }
         }
         if (ws != null) {
-            SheetGroup(label = "Workspace") {
-                WorkspaceMode.entries.forEach { mode ->
-                    val reason = ws.disabledReasons[mode]
-                    SheetRow(
-                        title = mode.label,
-                        subtitle = reason,
-                        icon = workspaceIcon(mode),
-                        selected = mode == ws.mode,
-                        enabled = reason == null,
-                        onClick = { onEvent(LauncherEvent.PickWorkspace(mode)) },
-                    )
-                }
-            }
+            WorkspaceRows(ws, state.computerName, onEvent)
         }
     }
 }
