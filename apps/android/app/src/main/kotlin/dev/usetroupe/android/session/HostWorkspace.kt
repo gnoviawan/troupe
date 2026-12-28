@@ -2,6 +2,8 @@ package dev.usetroupe.android.session
 
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
 import dev.usetroupe.android.core.data.connectors.HostConnectors
+import dev.usetroupe.android.core.data.connectors.InstallAnswer
+import dev.usetroupe.android.core.data.connectors.InstallAnswerResult
 import dev.usetroupe.android.core.data.domain.AccountMoves
 import dev.usetroupe.android.core.data.domain.AccountsRepository
 import dev.usetroupe.android.core.data.domain.AskResult
@@ -11,9 +13,11 @@ import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.ControlResult
 import dev.usetroupe.android.core.data.domain.DeleteResult
+import dev.usetroupe.android.core.data.domain.DevicesApi
 import dev.usetroupe.android.core.data.domain.ElicitationReply
 import dev.usetroupe.android.core.data.domain.ElicitationResult
 import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
+import dev.usetroupe.android.core.data.domain.InstallCard
 import dev.usetroupe.android.core.data.domain.HostDomain
 import dev.usetroupe.android.core.data.domain.HostLink
 import dev.usetroupe.android.core.data.domain.ListAnswer
@@ -124,6 +128,9 @@ interface HostWorkspace {
     /** False when the computer did not save it. */
     suspend fun setCards(on: Boolean): Boolean
 
+    /** Who may open this computer; null where no host answers it. */
+    val devices: DevicesApi? get() = null
+
     /** What each chat asks, does and last said, while someone collects it; empty on an older computer. */
     val chatDetails: StateFlow<Map<SessionId, ChatDetail>> get() = MutableStateFlow(emptyMap())
 
@@ -221,6 +228,10 @@ interface HostWorkspace {
      * content. The card leaves the open transcript once the host takes the answer.
      */
     suspend fun respondElicitation(requestId: String, agentId: AgentId, reply: ElicitationReply): ElicitationResult
+
+    /** Answers an agent that asks to install a connector (`answer_mcp_install`). */
+    suspend fun answerInstall(card: InstallCard, answer: InstallAnswer): InstallAnswerResult =
+        connectors?.requests?.answer(card, answer) ?: InstallAnswerResult.Failed(null, null)
 
     /**
      * [effort] is the agent's thought-level option id and the picked value. The host echoes the first
@@ -338,6 +349,8 @@ class DomainWorkspace(
 
     override suspend fun setCards(on: Boolean): Boolean = domain.settings.setCards(on)
 
+    override val devices: DevicesApi get() = domain.devices
+
     override val chatDetails: StateFlow<Map<SessionId, ChatDetail>> get() = domain.chatDetails.details
 
     override fun changesIn(folder: String): StateFlow<GitDiffStat?> = domain.changes.of(folder)
@@ -360,6 +373,7 @@ class DomainWorkspace(
         domain.chats.refresh()
         domain.agents.refresh()
         domain.picker.refresh()
+        domain.devices.refresh()
     }
 
     override suspend fun openTranscript(chatId: SessionId, hostAway: Boolean): StateFlow<TranscriptModel> =

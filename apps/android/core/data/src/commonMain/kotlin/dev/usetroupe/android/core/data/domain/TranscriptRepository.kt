@@ -390,6 +390,18 @@ class TranscriptRepository(
         }
     }
 
+    /** Drops the permission request [requestId] from whichever open chat holds it: the host no longer does, and may have sent no event. */
+    fun settlePermission(requestId: String) {
+        scope.launch {
+            for (entry in opened.values) {
+                val model = entry.state.value
+                if (model.pendingPermissions.any { it.requestId == requestId }) {
+                    entry.state.value = TranscriptFold.settlePermission(model, requestId)
+                }
+            }
+        }
+    }
+
     /** Drops the install request [requestId] from whichever open chat holds it: the host no longer does. */
     fun settleInstall(requestId: String) {
         scope.launch {
@@ -482,7 +494,10 @@ class TranscriptRepository(
                 entry.state.value = TranscriptFold.restoreInstalls(entry.state.value, update.installs)
             is SessionUpdate.CaughtUp -> {
                 val current = entry.state.value.copy(catchingUp = false)
-                entry.state.value = update.permissions?.let { TranscriptFold.dropSettledPermissions(current, it) } ?: current
+                // A turn end in the replay took the restored cards along, also one a later turn asked for.
+                entry.state.value = update.permissions
+                    ?.let { TranscriptFold.restorePermissions(TranscriptFold.dropSettledPermissions(current, it), it) }
+                    ?: current
             }
             SessionUpdate.Gone -> {
                 entry.state.value = entry.state.value.copy(gone = true, catchingUp = false, runState = RunState.Idle, openTurn = null)

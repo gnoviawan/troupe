@@ -17,10 +17,12 @@ import dev.usetroupe.android.core.data.github.GithubListFilter
 import dev.usetroupe.android.core.data.github.GithubListItem
 import dev.usetroupe.android.core.data.github.GithubMergeMethod
 import dev.usetroupe.android.core.data.github.GithubPull
+import dev.usetroupe.android.core.data.github.GithubRepoMeta
 import dev.usetroupe.android.core.data.github.GithubStateFilter
 import dev.usetroupe.android.core.data.github.glyphOf
 import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
+import dev.usetroupe.android.core.data.workspace.isTooOld
 import dev.usetroupe.android.feature.chat.github.CheckTone
 import dev.usetroupe.android.feature.chat.github.GithubChangesUi
 import dev.usetroupe.android.feature.chat.github.GithubCheckRowUi
@@ -33,15 +35,20 @@ import dev.usetroupe.android.feature.chat.github.GithubOtherChecksUi
 import dev.usetroupe.android.feature.chat.github.GithubPillUi
 import dev.usetroupe.android.feature.chat.github.LogTone
 import dev.usetroupe.android.feature.projects.github.ChecksTone
-import dev.usetroupe.android.feature.projects.github.GithubChecksWord
+import dev.usetroupe.android.feature.projects.github.GithubFilterUi
+import dev.usetroupe.android.feature.projects.github.GithubFiltersUi
+import dev.usetroupe.android.feature.projects.github.GithubHelp
+import dev.usetroupe.android.feature.projects.github.GithubHomeBody
+import dev.usetroupe.android.feature.projects.github.GithubPick
 import dev.usetroupe.android.feature.projects.github.GithubRowUi
 import dev.usetroupe.android.feature.projects.github.GithubSectionUi
 import dev.usetroupe.android.feature.projects.github.GithubSegment
-import dev.usetroupe.android.feature.projects.github.GithubSetup
-import dev.usetroupe.android.feature.projects.github.GithubSetupUi
+import dev.usetroupe.android.feature.projects.shell.rowTime
 import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.util.Locale
 
 /** The filter chips, kept per tab visit: PR and issue states apart, the rest shared. */
 internal data class GithubChips(
@@ -50,9 +57,7 @@ internal data class GithubChips(
     val assignee: GithubAssignee = GithubAssignee.Anyone,
     val labels: Set<String> = emptySet(),
     val search: String = "",
-) {
-    val narrowed: Boolean get() = assignee != GithubAssignee.Anyone || labels.isNotEmpty() || search.isNotBlank()
-}
+)
 
 /** What a list request is for on Home. */
 internal enum class QueryRole { Open, Review, Recent, Only }
@@ -65,6 +70,7 @@ internal data class HomeQuery(val role: QueryRole, val filter: GithubListFilter)
  */
 internal object GithubMapping {
     const val READ_ONLY = "This computer lets this phone read GitHub but not change it."
+    private const val TOO_OLD = "The version of Troupe on this computer is too old for this."
     private const val WEEK_MS = 7L * 24 * 60 * 60 * 1000
 
     // ---- queries --------------------------------------------------------------------------
@@ -87,7 +93,7 @@ internal object GithubMapping {
         GithubSegment.Checks -> listOf(HomeQuery(QueryRole.Open, base(GithubKindFilter.Pr, chips, GithubStateFilter.Open)))
     }
 
-    fun pullQueries(chips: GithubChips): List<HomeQuery> =
+    private fun pullQueries(chips: GithubChips): List<HomeQuery> =
         if (chips.prState == GithubStateFilter.Open) {
             val open = base(GithubKindFilter.Pr, chips, GithubStateFilter.Open)
             listOf(
@@ -99,7 +105,7 @@ internal object GithubMapping {
             listOf(HomeQuery(QueryRole.Only, base(GithubKindFilter.Pr, chips, chips.prState)))
         }
 
-    fun issueQueries(chips: GithubChips): List<HomeQuery> =
+    private fun issueQueries(chips: GithubChips): List<HomeQuery> =
         if (chips.issueState == GithubStateFilter.Open) {
             listOf(
                 HomeQuery(QueryRole.Open, base(GithubKindFilter.Issue, chips, GithubStateFilter.Open)),
@@ -112,123 +118,143 @@ internal object GithubMapping {
     // ---- sections -------------------------------------------------------------------------
 
     /** Sections for [segment] from the loaded lists by role; null while a list it needs is missing. */
-    fun sections(segment: GithubSegment, lists: Map<QueryRole, List<GithubListItem>>, nowMs: Long): List<GithubSectionUi>? {
-        val open = lists[QueryRole.Open]
+    fun sections(segment: GithubSegment, lists: Map<QueryRole, List<GithubListItem>>, time: (String) -> String, nowMs: Long): List<GithubSectionUi>? {
+        lists[QueryRole.Only]?.let { only -> return listOf(GithubSectionUi(null, only.map { row(it, time, old = isOver(it), sayOver = true) })).filter { it.rows.isNotEmpty() } }
+        val open = lists[QueryRole.Open] ?: return null
+        val recent = lists[QueryRole.Recent].orEmpty().filter { within(it.updatedAt, nowMs, WEEK_MS) }.map { row(it, time, old = true) }
         return when (segment) {
-            GithubSegment.Checks -> open?.let { checkSections(it, nowMs) }
-            GithubSegment.Pulls, GithubSegment.Issues -> {
-                lists[QueryRole.Only]?.let { only -> return listOf(GithubSectionUi(null, only.map { row(it, nowMs) })).filter { it.rows.isNotEmpty() } }
-                if (open == null) return null
-                val recent = lists[QueryRole.Recent].orEmpty().filter { within(it.updatedAt, nowMs, WEEK_MS) }
-                if (segment == GithubSegment.Pulls) {
-                    val review = lists[QueryRole.Review].orEmpty()
-                    val reviewNumbers = review.map { it.number }.toSet()
-                    listOf(
-                        GithubSectionUi("Needs your review", review.map { row(it, nowMs) }),
-                        GithubSectionUi("Open", open.filter { it.number !in reviewNumbers }.map { row(it, nowMs) }),
-                        GithubSectionUi("Merged this week", recent.map { row(it, nowMs, dim = true) }),
-                    )
-                } else {
-                    listOf(
-                        GithubSectionUi(null, open.map { row(it, nowMs) }),
-                        GithubSectionUi(null, recent.map { row(it, nowMs, dim = true) }),
-                    )
-                }.filter { it.rows.isNotEmpty() }
+            GithubSegment.Checks -> {
+                val order = listOf(GithubCheckRollup.Failure, GithubCheckRollup.Pending, GithubCheckRollup.Success)
+                listOf(GithubSectionUi(null, open.filter { it.checks in order }.sortedBy { order.indexOf(it.checks) }.map { row(it, time) }))
             }
+            GithubSegment.Pulls -> {
+                val asked = lists[QueryRole.Review].orEmpty()
+                val numbers = asked.map { it.number }.toSet()
+                val rows = asked.map { row(it, time, asked = true) } + open.filter { it.number !in numbers }.map { row(it, time) }
+                listOf(GithubSectionUi(null, rows), GithubSectionUi("Merged", recent))
+            }
+            GithubSegment.Issues -> listOf(GithubSectionUi(null, open.map { row(it, time) }), GithubSectionUi("Closed", recent))
+        }.filter { it.rows.isNotEmpty() }
+    }
+
+    private fun isOver(item: GithubListItem) = item.state == GithubItemState.Merged || item.state == GithubItemState.Closed
+
+    /** [old] steps back. With [sayOver] no label over the row says that it is merged or closed, so the row does. */
+    fun row(item: GithubListItem, time: (String) -> String, old: Boolean = false, asked: Boolean = false, sayOver: Boolean = false): GithubRowUi {
+        val state = when (item.state) {
+            GithubItemState.Merged -> "Merged"
+            GithubItemState.Closed -> "Closed"
+            GithubItemState.Draft -> "Draft"
+            GithubItemState.Open -> null
         }
-    }
-
-    /** The Checks segment: every open PR with checks, failed first, then running, then passed. */
-    private fun checkSections(open: List<GithubListItem>, nowMs: Long): List<GithubSectionUi> = listOf(
-        "Failing" to GithubCheckRollup.Failure,
-        "Running" to GithubCheckRollup.Pending,
-        "Passed" to GithubCheckRollup.Success,
-    ).map { (title, rollup) -> GithubSectionUi(title, open.filter { it.checks == rollup }.map { row(it, nowMs) }) }
-        .filter { it.rows.isNotEmpty() }
-
-    fun emptyText(segment: GithubSegment, chips: GithubChips): String = when {
-        chips.narrowed -> "Nothing matches these filters."
-        segment == GithubSegment.Checks -> "No open pull request has checks."
-        segment == GithubSegment.Pulls -> "No pull requests here."
-        else -> "No issues here."
-    }
-
-    fun row(item: GithubListItem, nowMs: Long, dim: Boolean = false): GithubRowUi {
-        val age = shortAge(item.updatedAt, nowMs)
-        val meta = buildList {
-            add("#${item.number}")
-            when {
-                dim && item.state == GithubItemState.Merged -> {
-                    add(item.author)
-                    add("merged ${age.ifEmpty { "now" }}")
-                }
-                dim -> add("Closed ${agoWords(age)}")
-                else -> {
-                    add(item.author)
-                    if (item.state == GithubItemState.Draft) add("Draft")
-                    if (age.isNotEmpty()) add(age)
-                }
-            }
-        }.filter { it.isNotBlank() }
-        val checks = if (dim) null else item.checks?.let(::checksWord)
-        val issue = item.kind == GithubItemKind.Issue
-        val noun = if (issue) "Issue" else "Pull request"
-        val glyph = glyphOf(item.kind, item.state)
-        val a11y = buildList {
-            add("$noun ${item.number}, ${item.title}")
-            add(glyph.label.lowercase())
-            add("by ${item.author}")
-            checks?.let { add(it.text.lowercase()) }
-            if (!dim) add(plural(item.commentCount, "comment"))
-        }.joinToString(", ")
+        val labels = if (item.kind == GithubItemKind.Issue) item.labels.map { oneLine(it.name) } else emptyList()
+        val words = if (old && !sayOver) emptyList() else listOfNotNull("Review asked".takeIf { asked }, state) + labels
         return GithubRowUi(
             kind = item.kind,
             number = item.number,
-            title = item.title,
-            glyph = glyph,
-            meta = meta,
-            checks = checks,
-            labels = if (issue && !dim) item.labels.take(3).map { it.name } else emptyList(),
-            assignees = if (issue && !dim) item.assignees.take(2).map(::initials) else emptyList(),
-            comments = item.commentCount,
-            dim = dim,
-            a11y = a11y,
+            title = oneLine(item.title),
+            words = words.joinToString(", ").ifBlank { null },
+            checks = when (item.checks.takeUnless { old }) {
+                GithubCheckRollup.Success -> ChecksTone.Passed
+                GithubCheckRollup.Failure -> ChecksTone.Failed
+                GithubCheckRollup.Pending -> ChecksTone.Running
+                null -> null
+            },
+            time = time(item.updatedAt),
+            old = old,
         )
     }
 
-    private fun checksWord(rollup: GithubCheckRollup) = when (rollup) {
-        GithubCheckRollup.Success -> GithubChecksWord(ChecksTone.Passed, "Checks passed")
-        GithubCheckRollup.Failure -> GithubChecksWord(ChecksTone.Failed, "Checks failed")
-        GithubCheckRollup.Pending -> GithubChecksWord(ChecksTone.Running, "Checks running")
+    /** Nothing to list: why, and what helps. */
+    fun empty(segment: GithubSegment, chips: GithubChips): GithubHomeBody.Note = when {
+        chips.search.isNotBlank() -> GithubHomeBody.Note("Nothing matches this search.", GithubHelp.ClearFilters)
+        filterLine(segment, chips) != null -> GithubHomeBody.Note("Nothing matches these filters.", GithubHelp.ClearFilters)
+        segment == GithubSegment.Checks -> GithubHomeBody.Note("No open pull request has checks.", GithubHelp.OpenOnGithub)
+        segment == GithubSegment.Pulls -> GithubHomeBody.Note("No pull request is open in this project.", GithubHelp.OpenOnGithub)
+        else -> GithubHomeBody.Note("No issue is open in this project.", GithubHelp.OpenOnGithub)
     }
+
+    // ---- filters --------------------------------------------------------------------------
+
+    private fun stateOptions(segment: GithubSegment): List<Pair<GithubStateFilter, String>> = when (segment) {
+        GithubSegment.Issues -> listOf(GithubStateFilter.Open to "Open", GithubStateFilter.Closed to "Closed", GithubStateFilter.All to "All states")
+        else -> listOf(
+            GithubStateFilter.Open to "Open",
+            GithubStateFilter.Draft to "Draft",
+            GithubStateFilter.Merged to "Merged",
+            GithubStateFilter.Closed to "Closed",
+            GithubStateFilter.All to "All states",
+        )
+    }
+
+    private val ASSIGNEES = listOf("anyone" to "Anyone", "me" to "Assigned to me", "unassigned" to "Unassigned")
+
+    private fun assigneeWord(assignee: GithubAssignee) = when (assignee) {
+        GithubAssignee.Anyone -> "Anyone"
+        GithubAssignee.Me -> "Assigned to me"
+        GithubAssignee.Unassigned -> "Unassigned"
+        is GithubAssignee.User -> assignee.login
+    }
+
+    private fun state(segment: GithubSegment, chips: GithubChips): GithubStateFilter? = when (segment) {
+        GithubSegment.Pulls -> chips.prState
+        GithubSegment.Issues -> chips.issueState
+        GithubSegment.Checks -> null
+    }
+
+    fun filters(segment: GithubSegment, chips: GithubChips, meta: GithubRepoMeta?, metaError: String?): GithubFiltersUi {
+        val assignee = assigneeWord(chips.assignee)
+        return GithubFiltersUi(
+            state = state(segment, chips)?.let { current ->
+                val options = stateOptions(segment).map { (state, label) -> GithubPick(state.wire, label, state == current) }
+                GithubFilterUi(options.firstOrNull { it.selected }?.label ?: "Open", options)
+            },
+            assignee = GithubFilterUi(assignee, ASSIGNEES.map { (id, label) -> GithubPick(id, label, label == assignee) }),
+            labels = GithubFilterUi(
+                value = if (chips.labels.isEmpty()) "Any" else chips.labels.sorted().joinToString(", ", transform = ::oneLine),
+                options = meta?.labels.orEmpty().map { GithubPick(it.name, oneLine(it.name), it.name in chips.labels) },
+                loading = meta == null && metaError == null,
+                error = metaError,
+            ),
+        )
+    }
+
+    /** What narrows the list, in one line; null for everything that is open. */
+    fun filterLine(segment: GithubSegment, chips: GithubChips): String? = buildList {
+        state(segment, chips)?.takeIf { it != GithubStateFilter.Open }?.let { state -> add(stateOptions(segment).first { it.first == state }.second) }
+        if (chips.assignee != GithubAssignee.Anyone) add(assigneeWord(chips.assignee).replaceFirstChar { if (isEmpty()) it else it.lowercaseChar() })
+        addAll(chips.labels.sorted().map { oneLine(it) })
+    }.joinToString(", ").ifEmpty { null }
 
     // ---- setup ----------------------------------------------------------------------------
 
-    /** The setup card for a context that cannot list, or null when it can (`GithubStatusView.tsx:47-97`). */
-    fun setup(auth: GithubAuth, notGithub: Boolean, computer: String): GithubSetupUi? = when {
-        auth is GithubAuth.CliMissing -> GithubSetupUi(
-            setup = GithubSetup.CliMissing,
-            title = "GitHub CLI not installed",
-            body = "Troupe reads issues and pull requests through the GitHub CLI (gh) on $computer. Install it from cli.github.com, then check again.",
-        )
-        auth is GithubAuth.SignedOut -> GithubSetupUi(
-            setup = GithubSetup.SignedOut,
-            title = "Sign in to GitHub on $computer",
-            body = "Troupe uses the GitHub CLI login on $computer and never stores a token. Sign in once there, and every device sees this repo.",
-            steps = listOf(
-                "On $computer, open a terminal and run the command below.",
-                "Copy the code it shows, then open `${auth.host.ifBlank { "github.com" }}/login/device` on this phone.",
-                "Come back here. This screen checks again every 15 s.",
-            ),
-            command = auth.loginCommand.ifBlank { null },
-        )
-        notGithub -> GithubSetupUi(
-            setup = GithubSetup.NotGithub,
-            title = "This project isn't a GitHub repository",
-            body = "Its git remote is missing or points to a host the GitHub CLI doesn't know.",
-        )
+    /**
+     * Why this computer cannot list, or null when it can. The sign-in is a command on the computer, so a
+     * phone that may type there gets a terminal with it, and one that only looks gets the command to copy.
+     */
+    fun setup(auth: GithubAuth, notGithub: Boolean, computer: String, canType: Boolean): GithubHomeBody.Note? = when {
+        auth is GithubAuth.CliMissing ->
+            GithubHomeBody.Note("${computer.replaceFirstChar(Char::uppercaseChar)} needs the GitHub command line tool, gh, for this tab.", GithubHelp.HowToInstall)
+        auth is GithubAuth.SignedOut && canType ->
+            GithubHomeBody.Note("Sign in to GitHub on $computer to see its pull requests and issues here.", GithubHelp.SignIn)
+        auth is GithubAuth.SignedOut ->
+            GithubHomeBody.Note(
+                "Nobody is signed in to GitHub on $computer, and this phone can only look. Run this command there:",
+                GithubHelp.CopyCommand,
+                command = signInCommand(auth),
+            )
+        notGithub -> GithubHomeBody.Note("This project is not on GitHub.", GithubHelp.OtherProject)
         else -> null
     }
+
+    fun failed(failed: WorkspaceResult.Failed, computer: String): GithubHomeBody.Note =
+        if (failed.isTooOld()) {
+            GithubHomeBody.Note("The version of Troupe on $computer is too old for this tab.")
+        } else {
+            GithubHomeBody.Note(failure(failed), GithubHelp.TryAgain)
+        }
+
+    fun signInCommand(auth: GithubAuth?): String = (auth as? GithubAuth.SignedOut)?.loginCommand?.ifBlank { null } ?: "gh auth login"
 
     /** A signed-in login that still needs a fix (`GithubStatusView.tsx:105-159`), as one line. */
     fun loginNotice(auth: GithubAuth): String? {
@@ -249,14 +275,41 @@ internal object GithubMapping {
         GithubCodes.RATE_LIMITED -> "GitHub rate limit reached."
         GithubCodes.TIMEOUT -> "GitHub didn't answer in time. Try again."
         WorkspaceCodes.UNREACHABLE -> "The computer did not answer."
-        else -> failed.message
+        else -> if (failed.isTooOld()) TOO_OLD else oneLine(failed.message)
     }
 
-    fun footer(fetchedAt: String?, nowMs: Long): String? {
-        val age = fetchedAt?.let { shortAge(it, nowMs) } ?: return null
-        val updated = if (age.isEmpty() || age == "now") "Updated just now" else "Updated $age ago"
-        return "$updated · pull down to refresh"
+    /** A write nobody answered may have arrived, and a second one would then be there twice. */
+    fun commentFailure(failed: WorkspaceResult.Failed): String =
+        if (isUnanswered(failed)) {
+            "No answer came back. Look at the comments before you send it again."
+        } else {
+            "GitHub did not take the comment: ${failure(failed)}"
+        }
+
+    /** The same for a merge, a close and a reopen. [refused] starts the sentence when there was an answer. */
+    fun writeFailure(failed: WorkspaceResult.Failed, refused: String): String =
+        if (isUnanswered(failed)) {
+            "No answer came back. It may have gone through, so look at the page before you try again."
+        } else {
+            "$refused: ${failure(failed)}"
+        }
+
+    fun isUnanswered(failed: WorkspaceResult.Failed): Boolean =
+        failed.code == WorkspaceCodes.UNREACHABLE || failed.code == GithubCodes.TIMEOUT
+
+    /** The computer has no GitHub for this project any more, though it had when it was asked first. */
+    fun isWithoutGithub(failed: WorkspaceResult.Failed): Boolean =
+        failed.code == GithubCodes.UNAUTHENTICATED || failed.code == GithubCodes.CLI_MISSING || failed.code == GithubCodes.NOT_GITHUB_REPO
+
+    /** Under the header after a refresh that failed, with the old list still there. */
+    fun stale(failed: WorkspaceResult.Failed, fetchedAt: String, nowMs: Long): String {
+        val age = shortAge(fetchedAt, nowMs)
+        val lead = if (failed.code == GithubCodes.RATE_LIMITED) "GitHub rate limit reached." else "The list could not be read again."
+        return "$lead This one is from ${agoWords(age)}."
     }
+
+    /** The time of a row, as every list of the app writes it. */
+    fun time(iso: String, nowMs: Long, zone: ZoneId, locale: Locale): String = parse(iso)?.let { rowTime(it.toEpochMilli(), nowMs, zone, locale) }.orEmpty()
 
     // ---- item -----------------------------------------------------------------------------
 
@@ -266,15 +319,15 @@ internal object GithubMapping {
         val label = if (item.kind == GithubItemKind.Issue && item.state != GithubItemState.Open) "Closed" else glyph.label
         return GithubHeaderUi(
             pill = GithubPillUi(glyph, label),
-            byline = "${item.author} opened this ${agoWords(shortAge(detail.createdAt, nowMs))}",
-            title = item.title,
-            labels = item.labels.map { it.name },
+            byline = "${oneLine(item.author)} opened this ${agoWords(shortAge(detail.createdAt, nowMs))}",
+            title = oneLine(item.title, longest = 400),
+            labels = item.labels.map { oneLine(it.name) },
             assignees = item.assignees.map(::initials),
         )
     }
 
     fun comments(comments: List<GithubComment>, nowMs: Long): List<GithubCommentUi> = comments.map {
-        GithubCommentUi(it.id, it.author, initials(it.author), shortAge(it.createdAt, nowMs).let { a -> if (a == "now") "now" else a }, it.body)
+        GithubCommentUi(it.id, oneLine(it.author), initials(it.author), shortAge(it.createdAt, nowMs).let { a -> if (a == "now") "now" else a }, it.body)
     }
 
     fun changes(pr: GithubPull): GithubChangesUi? =
@@ -438,6 +491,4 @@ internal object GithubMapping {
     private fun parse(iso: String): Instant? = runCatching { OffsetDateTime.parse(iso).toInstant() }.getOrNull()
 
     fun initials(login: String): String = login.filter { it.isLetterOrDigit() }.take(2).uppercase()
-
-    private fun plural(n: Long, noun: String) = if (n == 1L) "1 $noun" else "$n ${noun}s"
 }

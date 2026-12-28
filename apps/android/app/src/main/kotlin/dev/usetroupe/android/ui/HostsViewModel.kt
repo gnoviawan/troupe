@@ -401,7 +401,18 @@ class HostsViewModel(
         return false
     }
 
-    private fun connectionReport(): String = ConnectionReport.build(hosts, sessions, connectionLog)
+    private fun connectionReport(hostId: String? = sessions.activeHostId.value): String =
+        ConnectionReport.build(hosts, sessions, hostId, connectionLog)
+
+    /** "Copy connection log" on [hostId]'s own page. */
+    fun copyLog(hostId: String) {
+        _clipboard.tryEmit(connectionReport(hostId))
+        pickerLocal.update { it.copy(logCopied = true) }
+    }
+
+    fun devicesModel() = DevicesViewModel(sessions, hosts, clock)
+
+    fun addDeviceModel() = AddDeviceViewModel(sessions, hosts)
 
     private fun saveRename() {
         val local = pickerLocal.value

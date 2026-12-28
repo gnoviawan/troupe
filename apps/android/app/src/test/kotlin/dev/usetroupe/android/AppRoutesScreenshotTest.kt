@@ -244,7 +244,7 @@ class AppRoutesScreenshotTest {
             app.vms.shell.onEvent(ShellEvent.OpenScope())
             app.vms.shell.onEvent(ShellEvent.OpenManageComputers)
         }
-        composeRule.onNodeWithText(ComputersCopy.ADD).assertExists()
+        composeRule.onNodeWithContentDescription(ComputersCopy.ADD).assertExists()
     }
 
     @Test

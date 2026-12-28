@@ -78,7 +78,8 @@ fun TroupePhoneModal(
     val enterMs = if (reduced) 0 else TroupeDurations.DIALOG_IN
     val exitMs = if (reduced) 0 else TroupeDurations.DIALOG_OUT
     if (!state.currentState && !state.targetState) return
-    Box(modifier.fillMaxSize().inertWhile(closing = !shown)) {
+    // The second tap of a double tap must not answer a question that opens under the finger.
+    Box(modifier.fillMaxSize().inertWhile(closing = !shown).blockTouches(Unit) { !state.currentState }) {
         transition.AnimatedVisibility(
             visible = { it },
             enter = fadeIn(tween(enterMs, easing = TroupeEasing.Out)),

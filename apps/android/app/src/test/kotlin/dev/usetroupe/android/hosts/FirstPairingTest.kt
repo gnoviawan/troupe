@@ -29,6 +29,7 @@ import dev.usetroupe.android.core.net.ws.HostConnection
 import dev.usetroupe.android.core.net.ws.SocketFactory
 import dev.usetroupe.android.core.net.ws.SocketListener
 import dev.usetroupe.android.fakes.FakeSignIn
+import dev.usetroupe.android.fakes.NoSnapshots
 import dev.usetroupe.android.feature.hosts.HostsLogic.AddHostInput
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.session.AppSessions
@@ -113,7 +114,7 @@ class FirstPairingTest {
         val pairing = phone.pairUntilSaved()
         assertEquals(OpenHostResult.Started, phone.finish(pairing))
 
-        assertEquals(LinkState.Connected(write = true), phone.sessions.links.value[HOST])
+        assertEquals(true, (phone.sessions.links.value[HOST] as? LinkState.Connected)?.write)
         assertEquals(HOST, phone.sessions.activeHostId.value)
         assertEquals(listOf("ABCD-1234"), phone.host.codes)
     }
@@ -130,7 +131,7 @@ class FirstPairingTest {
         waitFor { phone.sessions.links.value[OTHER] is LinkState.Connected }
 
         assertEquals(listOf("WXYZ-5678"), phone.other.codes)
-        assertEquals(LinkState.Connected(write = true), phone.sessions.links.value[OTHER])
+        assertEquals(true, (phone.sessions.links.value[OTHER] as? LinkState.Connected)?.write)
     }
 
     /** Runs what is due on the main thread, and gives the database's own threads the time to answer. */
@@ -193,7 +194,7 @@ class FirstPairingTest {
             dispatcher = main.dispatcher,
         )
 
-        val sessions = AppSessions(manager, cacheFor = { null }, scope = appScope)
+        val sessions = AppSessions(manager, cacheFor = { null }, snapshots = NoSnapshots, scope = appScope)
 
         private val controller = HostsController(
             repository = repository,

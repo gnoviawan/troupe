@@ -3,80 +3,86 @@ package dev.usetroupe.android.fakes
 import dev.usetroupe.android.connect.SignInPort
 import dev.usetroupe.android.connect.SignInState
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
-import dev.usetroupe.android.core.data.workspace.WorktreeApi
+import dev.usetroupe.android.core.data.connectors.InstallAnswer
+import dev.usetroupe.android.core.data.connectors.InstallAnswerResult
 import dev.usetroupe.android.core.data.domain.AgentStatus
 import dev.usetroupe.android.core.data.domain.AskResult
+import dev.usetroupe.android.core.data.domain.ChatSummary
+import dev.usetroupe.android.core.data.domain.CloseResult
+import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
+import dev.usetroupe.android.core.data.domain.ControlResult
+import dev.usetroupe.android.core.data.domain.DeleteResult
+import dev.usetroupe.android.core.data.domain.DevicesApi
+import dev.usetroupe.android.core.data.domain.ElicitationReply
+import dev.usetroupe.android.core.data.domain.ElicitationResult
+import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
+import dev.usetroupe.android.core.data.domain.HostSnapshot
+import dev.usetroupe.android.core.data.domain.HostSnapshots
+import dev.usetroupe.android.core.data.domain.InstallCard
+import dev.usetroupe.android.core.data.domain.ListAnswer
+import dev.usetroupe.android.core.data.domain.MarkAllReadResult
+import dev.usetroupe.android.core.data.domain.NewChatResult
+import dev.usetroupe.android.core.data.domain.OlderResult
+import dev.usetroupe.android.core.data.domain.PermissionResult
+import dev.usetroupe.android.core.data.domain.PlaceResult
+import dev.usetroupe.android.core.data.domain.Project
+import dev.usetroupe.android.core.data.domain.ProjectsState
+import dev.usetroupe.android.core.data.domain.PromptBlocks
+import dev.usetroupe.android.core.data.domain.PromptRoute
+import dev.usetroupe.android.core.data.domain.PromptState
+import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.QueuedPrompt
+import dev.usetroupe.android.core.data.domain.RenameProjectResult
+import dev.usetroupe.android.core.data.domain.RenameResult
+import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.RunState
+import dev.usetroupe.android.core.data.domain.SessionControls
+import dev.usetroupe.android.core.data.domain.SetDefaultResult
+import dev.usetroupe.android.core.data.domain.SteeringPrompt
+import dev.usetroupe.android.core.data.domain.StopResult
+import dev.usetroupe.android.core.data.domain.StoredAgentConfig
+import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.SwitchBlock
 import dev.usetroupe.android.core.data.domain.SwitchGateInputs
 import dev.usetroupe.android.core.data.domain.SwitchOutcome
 import dev.usetroupe.android.core.data.domain.SwitchState
 import dev.usetroupe.android.core.data.domain.SwitchTarget
-import dev.usetroupe.android.core.data.domain.switchGate
-import dev.usetroupe.android.core.data.domain.ListAnswer
-import dev.usetroupe.android.core.data.domain.MarkAllReadResult
-import dev.usetroupe.android.core.data.domain.PlaceResult
-import dev.usetroupe.android.core.data.workspace.GitDiffStat
-import dev.usetroupe.android.core.model.ChatAsk
-import dev.usetroupe.android.core.model.ChatDetail
-import dev.usetroupe.android.core.model.PermissionOption
-import dev.usetroupe.android.core.data.domain.ChatSummary
-import dev.usetroupe.android.core.data.domain.CloseResult
-import dev.usetroupe.android.core.data.domain.PromptBlocks
-import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
-import dev.usetroupe.android.core.data.domain.ControlResult
-import dev.usetroupe.android.core.data.domain.DeleteResult
-import dev.usetroupe.android.core.data.domain.ElicitationReply
-import dev.usetroupe.android.core.data.domain.ElicitationResult
-import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
-import dev.usetroupe.android.core.data.domain.NewChatResult
-import dev.usetroupe.android.core.data.domain.OlderResult
-import dev.usetroupe.android.core.data.domain.PermissionResult
-import dev.usetroupe.android.core.data.domain.Project
-import dev.usetroupe.android.core.data.domain.ProjectsState
-import dev.usetroupe.android.core.data.domain.PromptRoute
-import dev.usetroupe.android.core.data.domain.PromptState
-import dev.usetroupe.android.core.data.domain.QuestionResult
-import dev.usetroupe.android.core.data.domain.RenameResult
-import dev.usetroupe.android.core.data.domain.ReopenResult
-import dev.usetroupe.android.core.data.domain.SessionControls
-import dev.usetroupe.android.core.data.domain.RenameProjectResult
-import dev.usetroupe.android.core.data.domain.SetDefaultResult
-import dev.usetroupe.android.core.data.workspace.BugReportApi
-import dev.usetroupe.android.core.model.HttpInvokeReply
-import dev.usetroupe.android.core.net.ws.RequestFailure
-import dev.usetroupe.android.core.net.ws.WorkspaceHttp
-import dev.usetroupe.android.core.net.ws.WsResult
-import dev.usetroupe.android.core.data.domain.StopResult
-import dev.usetroupe.android.core.data.domain.StoredAgentConfig
-import dev.usetroupe.android.core.data.domain.SteeringPrompt
-import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.data.domain.switchGate
+import dev.usetroupe.android.core.data.host.SavedHost
+import dev.usetroupe.android.core.data.host.StoredRoute
+import dev.usetroupe.android.core.data.workspace.BugReportApi
+import dev.usetroupe.android.core.data.workspace.GitDiffStat
+import dev.usetroupe.android.core.data.workspace.WorktreeApi
+import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.ChatAsk
+import dev.usetroupe.android.core.model.ChatDetail
+import dev.usetroupe.android.core.model.ConfigOptionCategory
+import dev.usetroupe.android.core.model.ConfigSelectEntry
+import dev.usetroupe.android.core.model.ContentBlock
+import dev.usetroupe.android.core.model.HttpInvokeReply
+import dev.usetroupe.android.core.model.PermissionOption
+import dev.usetroupe.android.core.model.PersistedSessionStatus
 import dev.usetroupe.android.core.model.PlanEntry
 import dev.usetroupe.android.core.model.PlanEntryPriority
 import dev.usetroupe.android.core.model.PlanEntryStatus
-import dev.usetroupe.android.core.model.ToolCallContent
-import dev.usetroupe.android.core.model.ToolCallLocation
-import dev.usetroupe.android.core.model.ToolCallStatus
-import dev.usetroupe.android.core.model.ToolKind
-import dev.usetroupe.android.core.data.host.SavedHost
-import dev.usetroupe.android.core.data.host.StoredRoute
-import dev.usetroupe.android.core.model.AgentId
-import dev.usetroupe.android.core.model.ConfigOptionCategory
-import dev.usetroupe.android.core.model.ConfigSelectEntry
+import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionConfigOption
+import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.SessionMode
 import dev.usetroupe.android.core.model.SessionModeState
 import dev.usetroupe.android.core.model.SessionModel
 import dev.usetroupe.android.core.model.SessionModelState
-import dev.usetroupe.android.core.model.ContentBlock
-import dev.usetroupe.android.core.model.PersistedSessionStatus
-import dev.usetroupe.android.core.model.ProjectId
-import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.ToolCallContent
+import dev.usetroupe.android.core.model.ToolCallLocation
+import dev.usetroupe.android.core.model.ToolCallStatus
+import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.net.connect.ConnectRouteKind
+import dev.usetroupe.android.core.net.ws.RequestFailure
+import dev.usetroupe.android.core.net.ws.WorkspaceHttp
+import dev.usetroupe.android.core.net.ws.WsResult
 import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
 import dev.usetroupe.android.feature.hosts.HostsLogic.AddHostInput
 import dev.usetroupe.android.hosts.Account
@@ -446,6 +452,13 @@ class FakeSignIn : SignInPort {
     }
 }
 
+/** A phone that keeps no chat list. */
+object NoSnapshots : HostSnapshots {
+    override suspend fun load(hostId: String): HostSnapshot? = null
+
+    override suspend fun save(hostId: String, snapshot: HostSnapshot) = Unit
+}
+
 class FakeSessions(workspace: HostWorkspace? = null, link: LinkState = LinkState.Connected(write = true)) : SessionPort {
     override val links = MutableStateFlow(if (workspace != null) mapOf(workspace.hostId to link) else emptyMap())
     override val activeHostId = MutableStateFlow(workspace?.hostId)
@@ -494,6 +507,7 @@ class FakeWorkspace(
     override val chatsLoaded = MutableStateFlow(true)
     override val agentEntries = MutableStateFlow(entries)
     override val cards = MutableStateFlow(false)
+    override var devices: DevicesApi? = null
     override val cardsKnown = MutableStateFlow(true)
 
     /** Set to have the computer refuse the cards setting. */
@@ -558,6 +572,21 @@ class FakeWorkspace(
     val newChats = mutableListOf<Pair<Project?, String>>()
     val stops = mutableListOf<String>()
     val answers = mutableListOf<Pair<String, String?>>()
+    var permissionResult: PermissionResult = PermissionResult.Answered
+
+    /** Set: the answers of this phone reach the computer, and its reply waits for this. */
+    var replies: CompletableDeferred<Unit>? = null
+
+    /** `answerInstall` calls as (request id, answer). */
+    val installAnswers = mutableListOf<Pair<String, InstallAnswer>>()
+    var installResult: InstallAnswerResult = InstallAnswerResult.Sent
+
+    override suspend fun answerInstall(card: InstallCard, answer: InstallAnswer): InstallAnswerResult {
+        installAnswers += card.requestId to answer
+        replies?.await()
+        return installResult
+    }
+
     /** `answerQuestion` calls as (question id, values); null values is a cancel. */
     val questionAnswers = mutableListOf<Pair<String, List<String>?>>()
     var questionResult: QuestionResult = QuestionResult.Answered
@@ -778,16 +807,19 @@ class FakeWorkspace(
 
     override suspend fun answerPermission(requestId: String, agentId: AgentId?, optionId: String?): PermissionResult {
         answers += requestId to optionId
-        return PermissionResult.Answered
+        replies?.await()
+        return permissionResult
     }
 
     override suspend fun answerQuestion(questionId: String, agentId: AgentId?, values: List<String>?): QuestionResult {
         questionAnswers += questionId to values
+        replies?.await()
         return questionResult
     }
 
     override suspend fun respondElicitation(requestId: String, agentId: AgentId, reply: ElicitationReply): ElicitationResult {
         elicitationReplies += requestId to reply
+        replies?.await()
         return elicitationResult
     }
 

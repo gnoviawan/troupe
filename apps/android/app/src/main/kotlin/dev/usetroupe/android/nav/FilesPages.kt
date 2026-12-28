@@ -73,7 +73,7 @@ internal fun FilesPage(app: NavScope, route: FilesRoute) {
         is FilesRoute.GitDiff -> GitDiffPane(files, route) { event ->
             when (event) {
                 FileDiffEvent.Back -> app.nav.pop()
-                is FileDiffEvent.Open -> app.nav.replaceTop(route.copy(path = event.path))
+                is FileDiffEvent.Open -> app.nav.replaceTop(FilesRoute.GitDiff(event.path, files.showsStaged(event.path)))
             }
         }
         is FilesRoute.CommitDiff -> CommitDiffPane(files, route) { event ->
@@ -87,7 +87,7 @@ internal fun FilesPage(app: NavScope, route: FilesRoute) {
 
 @Composable
 internal fun FilesTab(app: NavScope, shell: ShellUiState, tabBar: @Composable () -> Unit) {
-    LaunchedEffect(Unit) { app.vms.files.open() }
+    LaunchedEffect(Unit) { app.vms.files.follow() }
     val files by app.vms.files.state.collectAsStateWithLifecycle()
     FilesScreen(state = files, scope = shell.scope(Tab.Files), onEvent = app.vms.files::onEvent, tabBar = tabBar)
 }
@@ -111,6 +111,10 @@ internal fun CoroutineScope.collectFiles(app: NavScope) {
                 }
                 is FilesNav.Copy -> app.copy(nav.text)
                 is FilesNav.OpenUrl -> app.openUrl(nav.url)
+                is FilesNav.OpenTerminal -> {
+                    app.nav.selectTab(Tab.Terminal)
+                    app.vms.terminal.openHere(nav.cwd)
+                }
             }
         }
     }

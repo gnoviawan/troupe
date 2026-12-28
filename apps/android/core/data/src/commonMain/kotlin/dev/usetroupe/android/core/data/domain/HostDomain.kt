@@ -34,6 +34,7 @@ import kotlinx.coroutines.launch
  * - [chatDetails], [changes] and [answers] are for a chat list: what each chat asks and does, a
  *   project's uncommitted changes, and answering without opening the chat. Pins and the archive are in [chats].
  * - [settings] is what the app settings of every device say on this host.
+ * - [devices] is who may open this host.
  * - `snapshots` keeps the chat list on this phone ([HostSnapshot]), so it is there before the host answers.
  * - [connectors] are the MCP servers of this host: the list, the catalog, installs and sign-ins.
  *   [actions] and [switches] start chats with the ones that are on.
@@ -81,6 +82,8 @@ class HostDomain(
 
     val settings: AppSettingsRepository = AppSettingsRepository(link, scope)
 
+    val devices: DevicesRepository = DevicesRepository(link, scope)
+
     val transcript: TranscriptRepository =
         TranscriptRepository(link, hostId, scope, cache, clock, pageSize, onHistoryPage = picker::seedFromHistory)
 
@@ -105,6 +108,7 @@ class HostDomain(
             }
         },
         chats = chats,
+        onPermissionSettled = transcript::settlePermission,
         onQuestionSettled = transcript::settleQuestion,
         onElicitationSettled = transcript::settleElicitation,
         connectors = connectorList,

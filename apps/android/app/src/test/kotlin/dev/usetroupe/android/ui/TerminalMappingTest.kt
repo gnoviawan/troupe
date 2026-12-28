@@ -30,12 +30,12 @@ class TerminalMappingTest {
     fun statusFollowsTheSessionAndTheHostsEntry() {
         assertEquals(TerminalStatusUi.NotOpen(elsewhere = false), TerminalMapping.status(null, entry("a")))
         assertEquals(TerminalStatusUi.NotOpen(elsewhere = true), TerminalMapping.status(null, entry("a", attached = true)))
-        assertEquals(TerminalStatusUi.Connecting, TerminalMapping.status(screen("a", status = TerminalStatus.Connecting), null))
-        assertEquals(TerminalStatusUi.Live, TerminalMapping.status(screen("a"), entry("a", attached = true)))
-        assertEquals(TerminalStatusUi.Exited(1, null), TerminalMapping.status(screen("a", status = TerminalStatus.Exited(1, null)), null))
+        assertEquals(TerminalStatusUi.Connecting, TerminalMapping.status(TerminalStatus.Connecting, null))
+        assertEquals(TerminalStatusUi.Live, TerminalMapping.status(TerminalStatus.Live, entry("a", attached = true)))
+        assertEquals(TerminalStatusUi.Exited(1, null), TerminalMapping.status(TerminalStatus.Exited(1, null), null))
         assertEquals(
             TerminalStatusUi.Ended("claim revoked"),
-            TerminalMapping.status(screen("a", status = TerminalStatus.Lost("UNAUTHORIZED", "claim revoked")), null),
+            TerminalMapping.status(TerminalStatus.Lost("UNAUTHORIZED", "claim revoked"), null),
         )
     }
 
@@ -43,17 +43,56 @@ class TerminalMappingTest {
     fun rowsKeepTheHostsOrderThenTerminalsOnlyThisPhoneHolds() {
         val facts = TerminalMapping.facts(
             listOf(entry("t-1"), entry("t-2", attached = true)),
-            mapOf("t-2" to screen("t-2", listOf("$ ls", "README.md")), "t-9" to screen("t-9", status = TerminalStatus.Exited(0, null))),
+            mapOf(
+                "t-2" to TerminalMapping.glance(screen("t-2", listOf("$ ls", "README.md"), lastOutputAtMs = now - 4 * 60_000)),
+                "t-9" to TerminalMapping.glance(screen("t-9", listOf("done"), status = TerminalStatus.Exited(0, null), cwd = "/work/alpha-app/db")),
+            ),
         )
-        val rows = TerminalMapping.rows(facts, mapOf("t-2" to "dev server"))
+        val rows = rows(facts, mapOf("t-2" to "dev server"))
 
         assertEquals(listOf("t-1", "t-2", "t-9"), rows.map { it.id })
         assertEquals(listOf("Terminal 1", "dev server", "Terminal 3"), rows.map { it.name })
-        assertEquals(listOf(null, "zsh", "zsh"), rows.map { it.shell })
-        assertEquals("alpha-app", rows[0].folder)
-        assertEquals("README.md", rows[1].preview?.text)
-        assertNull(rows[0].preview)
+        assertEquals(listOf(null, "README.md", "done"), rows.map { it.lastLine })
+        assertEquals("the project's own folder is said only when there is nothing else", listOf("alpha-app", null, "db"), rows.map { it.folder })
+        assertEquals(listOf(null, "4m", null), rows.map { it.time })
         assertEquals(TerminalStatusUi.Exited(0, null), rows[2].status)
+    }
+
+    private fun rows(facts: List<TerminalFacts>, names: Map<String, String> = emptyMap()) =
+        TerminalMapping.rows(facts, names, "/work/alpha-app/", now, utc, Locale.UK)
+
+    @Test
+    fun aProgramCannotDrawOutsideItsLine() {
+        val rows = rows(
+            TerminalMapping.facts(
+                emptyList(),
+                mapOf("t-1" to TerminalMapping.glance(screen("t-1", listOf("ok\u202Efdp.exe\u0007", "\uE0B0")))),
+            ),
+            mapOf("t-1" to "dev\nserver\u2066"),
+        )
+        assertEquals("dev server", rows.single().name)
+        assertEquals("a line with private symbols only is no line", "okfdp.exe", rows.single().lastLine)
+    }
+
+    @Test
+    fun awayTheListKeepsWhatWasReadAndWithoutAnythingReadItSaysSo() {
+        val read = listOf(entry("a"))
+        assertEquals(TerminalListPhase.Ready, TerminalMapping.phase(true, true, TerminalLinkState.Connecting, read, "Studio", away = true))
+        assertEquals(
+            TerminalListPhase.Unavailable("Terminals show here once Studio is connected."),
+            TerminalMapping.phase(true, true, TerminalLinkState.Connecting, null, "Studio", away = true),
+        )
+    }
+
+    @Test
+    fun outputCannotCloseTheFenceOfItsMessage() {
+        assertEquals("```\nplain\n```\n", TerminalMapping.chatDraft(listOf("plain")))
+        assertEquals("`````\na\n````\nb\n`````\n", TerminalMapping.chatDraft(listOf("a", "````", "b")))
+    }
+
+    @Test
+    fun savedScreensWithoutANameGetTheDate() {
+        assertEquals("20 Dec, 12:00", TerminalMapping.savedName(now, utc, Locale.UK))
     }
 
     @Test

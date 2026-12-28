@@ -9,9 +9,9 @@ import dev.usetroupe.android.core.data.github.GithubItemState
 import dev.usetroupe.android.core.data.github.GithubMergeable
 import dev.usetroupe.android.core.data.github.GithubPull
 import dev.usetroupe.android.core.data.github.GithubStateFilter
+import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.feature.chat.github.LogTone
 import dev.usetroupe.android.feature.projects.github.GithubSegment
-import dev.usetroupe.android.feature.projects.github.GithubSetup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -54,12 +54,21 @@ class GithubMappingTest {
     }
 
     @Test
-    fun theSignedOutCardNamesTheComputerAndTheDevicePage() {
-        val card = GithubMapping.setup(GithubAuth.SignedOut("ghe.example.com", "gh auth login --hostname ghe.example.com"), notGithub = false, computer = "Studio")!!
-        assertEquals(GithubSetup.SignedOut, card.setup)
-        assertTrue(card.steps[1].contains("`ghe.example.com/login/device`"))
-        assertNull(GithubMapping.setup(GithubAuth.Connected("github.com", "gn", emptyList(), emptyList(), false), notGithub = false, computer = "Studio"))
-        assertEquals(GithubSetup.CliMissing, GithubMapping.setup(GithubAuth.CliMissing, notGithub = true, computer = "Studio")!!.setup)
+    fun theSignInUsesTheCommandOfTheComputer() {
+        assertEquals("gh auth login --hostname ghe.example.com", GithubMapping.signInCommand(GithubAuth.SignedOut("ghe.example.com", "gh auth login --hostname ghe.example.com")))
+        assertEquals("gh auth login", GithubMapping.signInCommand(GithubAuth.SignedOut("github.com", "")))
+    }
+
+    @Test
+    fun aCommentNobodyAnsweredMayBeThereAlready() {
+        assertEquals(
+            "No answer came back. Look at the comments before you send it again.",
+            GithubMapping.commentFailure(WorkspaceResult.Failed("UNREACHABLE", "timeout")),
+        )
+        assertEquals(
+            "GitHub did not take the comment: Body is too long",
+            GithubMapping.commentFailure(WorkspaceResult.Failed("GH_FAILED", "Body is too long")),
+        )
     }
 
     @Test
