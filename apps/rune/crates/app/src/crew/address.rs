@@ -56,7 +56,7 @@ impl Address {
     /// The page was opened as `load` says (`PerformanceNavigationTiming.type`), on an entry with
     /// this state. After a reload Back would else look like a step to a new page.
     pub fn reopened(&mut self, load: &str, state: Option<&str>) {
-        let behind = state.and_then(|state| serde_json::from_str(state.strip_prefix(KEPT)?).ok());
+        let behind: Option<Vec<String>> = state.and_then(|state| serde_json::from_str(state.strip_prefix(KEPT)?).ok());
         self.lost = behind.is_none() && load != "navigate";
         self.behind = behind.unwrap_or_default();
     }
