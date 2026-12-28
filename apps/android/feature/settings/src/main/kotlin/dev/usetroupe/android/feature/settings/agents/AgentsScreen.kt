@@ -219,11 +219,11 @@ private fun AgentSheet(agent: SettingsAgent, canChange: Boolean, onEvent: (Agent
         title = agent.name,
         bodyPadding = PaddingValues(0.dp),
         bodySpacing = 0.dp,
-        footer = task?.let {
+        footer = task?.let { offered ->
             {
                 TroupeButton(
-                    it.label,
-                    { onEvent(if (it == AgentTask.Install) AgentsEvent.Install(agent.id) else AgentsEvent.SignIn(agent.id)) },
+                    offered.label,
+                    { onEvent(if (offered == AgentTask.Install) AgentsEvent.Install(agent.id) else AgentsEvent.SignIn(agent.id)) },
                     Modifier.fillMaxWidth(),
                     size = TroupeButtonSize.Phone,
                     enabled = canChange,
