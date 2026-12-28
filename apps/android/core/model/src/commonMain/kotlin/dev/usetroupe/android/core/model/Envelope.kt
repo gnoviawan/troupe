@@ -16,6 +16,9 @@ import kotlinx.serialization.json.put
 // `/ws` frame envelopes (`crates/troupe-protocol/src/ws/frames.rs`, `watch.rs`). Envelope
 // keys are snake_case (`command_id`, `visible_at`); payloads stay raw JsonElement here and
 // are typed by [WsMethod] (replies), [SessionEvents] (events) and [WatchUpdates] (watches).
+//
+// A body can hold a credential, the connector list with its keys or a pasted install source. So no
+// `toString` in this file prints one, nor do the untyped updates it can decode to.
 
 /**
  * A request frame, client to host (`frames.rs` `WsRequest`). [payload] defaults to
@@ -26,7 +29,9 @@ data class WsRequest(
     val type: WsRequestType,
     val payload: JsonElement = JsonNull,
     val commandId: CommandId? = null,
-)
+) {
+    override fun toString(): String = "WsRequest($id, $type, commandId=$commandId)"
+}
 
 /** Any frame the host writes on `/ws` (`frames.rs` `WsServerFrame`). */
 sealed interface WsServerFrame
@@ -46,7 +51,9 @@ sealed interface WsReply : WsServerFrame {
         override val id: String,
         val payload: JsonElement? = null,
         override val visibleAt: Long? = null,
-    ) : WsReply
+    ) : WsReply {
+        override fun toString(): String = "Ok($id, visibleAt=$visibleAt)"
+    }
 
     /** `ok: false`. */
     data class Err(
@@ -83,6 +90,8 @@ data class WsEvent(
 ) : WsServerFrame {
     /** The typed payload; an unmodelled `type` decodes to [SessionEvent.Unknown]. */
     fun decode(): SessionEvent = SessionEvents.decode(type, payload)
+
+    override fun toString(): String = "WsEvent(sid=$sid, seq=$seq, $type)"
 }
 
 /** Several events queued together (`frames.rs` `WsEventBatchFrame`). Process them in order. */
@@ -95,10 +104,14 @@ data class WsGap(val sid: SessionId) : WsServerFrame
 data object WsHeartbeat : WsServerFrame
 
 /** `canvas_call` / `canvas_lease_lost`: desktop canvas control, ignored by a v1 client. */
-data class WsCanvasFrame(val type: String, val raw: JsonObject) : WsServerFrame
+data class WsCanvasFrame(val type: String, val raw: JsonObject) : WsServerFrame {
+    override fun toString(): String = "WsCanvasFrame($type)"
+}
 
 /** A frame that matches no envelope: kept so a malformed or future frame never fails the socket. */
-data class WsUnrecognizedFrame(val raw: JsonElement) : WsServerFrame
+data class WsUnrecognizedFrame(val raw: JsonElement) : WsServerFrame {
+    override fun toString(): String = "WsUnrecognizedFrame(keys=${(raw as? JsonObject)?.keys})"
+}
 
 /** `(hostEpoch, n)`: `n` is 1 for the state frame and rises by one per frame (`watch.rs` `WsWatchRevision`). */
 @Serializable
@@ -119,7 +132,9 @@ sealed interface WsWatchFrame : WsServerFrame {
         override val scope: String,
         override val revision: WatchRevision,
         val state: JsonElement,
-    ) : WsWatchFrame
+    ) : WsWatchFrame {
+        override fun toString(): String = "State($watch, scope=$scope, $revision)"
+    }
 
     /** One change after the state. */
     data class Delta(
@@ -127,7 +142,9 @@ sealed interface WsWatchFrame : WsServerFrame {
         override val scope: String,
         override val revision: WatchRevision,
         val delta: JsonElement,
-    ) : WsWatchFrame
+    ) : WsWatchFrame {
+        override fun toString(): String = "Delta($watch, scope=$scope, $revision)"
+    }
 }
 
 /** Id-less lifecycle control frames: no reply, ignored before auth (`ws/relay/mod.rs`). */
@@ -278,7 +295,7 @@ object WsCodec {
 /** [WsEvent] inside a typed payload (`recover_session_snapshot` `events`). */
 internal object WsEventSerializer : JsonTreeSerializer<WsEvent>("dev.usetroupe.android.core.model.WsEvent") {
     override fun fromJson(element: JsonElement, json: Json): WsEvent =
-        WsCodec.decodeEvent(element.asObject("event")) ?: throw SerializationException("malformed event: $element")
+        WsCodec.decodeEvent(element.asObject("event")) ?: throw SerializationException("malformed event")
 
     override fun toJson(value: WsEvent, json: Json): JsonElement = WsCodec.encodeEvent(value)
 }

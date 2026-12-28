@@ -5,8 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -24,13 +22,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.MultiContentMeasurePolicy
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.data.composer.sent
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeSpinner
@@ -73,12 +80,11 @@ internal sealed interface ComposerCardEvent {
  * (`+`, the agent pill, mic, Send). Chat, New chat and Home all render this, so they cannot drift;
  * what differs comes in through [state] and three slots.
  *
- * The menu takes only the height left once the card is placed, so on a short screen with the
- * keyboard up it shrinks and scrolls instead of sliding under the keyboard. While dictating, the
- * card is the [DictationPanel] (chat spec v2 H1); a refused microphone puts a banner
- * above it (H3).
+ * On a short screen the card keeps its place and the rest gives way ([ComposerStack]). While
+ * dictating, the card is the [DictationCard] (chat spec v2 H1); a refused microphone puts a
+ * banner above it (H3).
  *
- * @param above over the menu: a chat's decision cards and queue
+ * @param above over the menu: a chat's decision cards and queue, the most important first
  * @param dock attached to the card's top edge: a chat's work strip, New chat's context strip
  * @param band the card's first rows: a notice, the edit label, a launch banner
  */
@@ -90,36 +96,37 @@ internal fun Composer(
     modifier: Modifier = Modifier,
     editor: ComposerEditor = PlainTextComposerEditor,
     focusRequester: FocusRequester = remember { FocusRequester() },
-    above: @Composable ColumnScope.() -> Unit = {},
+    above: @Composable () -> Unit = {},
     dock: @Composable () -> Unit = {},
-    band: @Composable ColumnScope.() -> Unit = {},
+    band: @Composable () -> Unit = {},
 ) {
     val onAssist: (AssistEvent) -> Unit = { onEvent(ComposerCardEvent.Assist(it)) }
     val onPicker: (ModelPickerEvent) -> Unit = { onEvent(ComposerCardEvent.Picker(it)) }
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        above()
-        state.menu?.let { InlineMenuPanel(it, state.assist, onAssist, onPicker, Modifier.weight(1f, fill = false)) }
-        if (voice.phase == VoicePhase.Blocked) MicBlockedBanner(onAllow = voice::allow)
-        Column(Modifier.fillMaxWidth()) {
-            dock()
-            ComposerCard {
-                val listening = voice.phase as? VoicePhase.Listening
-                if (listening != null) {
-                    DictationPanel(voice, listening) { words -> onEvent(ComposerCardEvent.DraftChanged(state.draft.insertDictation(words))) }
-                    return@ComposerCard
-                }
-                band()
-                AttachmentStrip(state.draft.attachments, state.assist.local.notice, enabled = state.enabled, onAssist = onAssist)
-                ComposerInput(
-                    draft = state.draft,
-                    placeholder = state.placeholder,
-                    enabled = state.enabled,
-                    contentDescription = state.inputLabel,
-                    editor = editor,
-                    onDraftChange = { onEvent(ComposerCardEvent.DraftChanged(it)) },
-                    onSubmitShortcut = { if (state.sendMode == SendMode.Send || state.sendMode == SendMode.Queue) onEvent(ComposerCardEvent.Submit) },
-                    focusRequester = focusRequester,
-                )
+    val card: @Composable () -> Unit = {
+        val listening = voice.phase as? VoicePhase.Listening
+        if (listening != null) {
+            DictationCard(voice, listening) { words -> onEvent(ComposerCardEvent.DraftChanged(state.draft.insertDictation(words))) }
+        } else {
+            ComposerCard(
+                extras = {
+                    band()
+                    AttachmentStrip(state.draft.attachments, state.assist.local.notice, enabled = state.enabled, onAssist = onAssist)
+                },
+                input = {
+                    ComposerInput(
+                        draft = state.draft,
+                        placeholder = state.placeholder,
+                        enabled = state.enabled,
+                        contentDescription = state.inputLabel,
+                        editor = editor,
+                        onDraftChange = { onEvent(ComposerCardEvent.DraftChanged(it)) },
+                        onSubmitShortcut = { if (state.sendMode == SendMode.Send || state.sendMode == SendMode.Queue) onEvent(ComposerCardEvent.Submit) },
+                        focusRequester = focusRequester,
+                        // A long draft scrolls in what is left, down to one line.
+                        modifier = Modifier.leastHeight(15.dp, TroupeTheme.typography.field.copy(lineHeight = 26.sp)),
+                    )
+                },
+            ) {
                 ComposerToolbar(onAdd = { onEvent(ComposerCardEvent.OpenAdd) }, picker = state.picker, onPicker = onPicker) {
                     if (voice.phase != VoicePhase.Unavailable) MicButton(enabled = state.enabled, onClick = voice::start)
                     when (state.sendMode) {
@@ -132,6 +139,62 @@ internal fun Composer(
                             SendButton(state.sendMode, onClick = { onEvent(ComposerCardEvent.Submit) }, label = state.sendLabel)
                     }
                 }
+            }
+        }
+    }
+    val menu = state.menu
+    Layout(
+        contents = listOf(
+            above,
+            { if (menu != null) InlineMenuPanel(menu, state.assist, onAssist, onPicker) },
+            { if (voice.phase == VoicePhase.Blocked) MicBlockedBanner(onAllow = voice::allow) },
+            dock,
+            card,
+        ),
+        modifier = modifier.fillMaxWidth(),
+        measurePolicy = ComposerStack,
+    )
+}
+
+/**
+ * Above, menu, banner and dock over the card, 8dp apart, less when there is no room for that; the dock
+ * touches the card. The card is measured first and leaves the first thing above it room for its buttons.
+ * The rest gets what is left, most important first, and what cannot show its own buttons any more is
+ * left out until there is room.
+ */
+private object ComposerStack : MultiContentMeasurePolicy {
+    override fun MeasureScope.measure(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult {
+        val (above, menu, banner, dock, card) = measurables
+        val width = constraints.maxWidth
+        var left = constraints.maxHeight.coerceAtMost(MAX_ROOM)
+        val first = above.firstOrNull()
+        val leastFirst = first?.minIntrinsicHeight(width) ?: 0
+        val leastCard = if (first == null) 0 else card.single().minIntrinsicHeight(width)
+        val gap = (left - leastCard - leastFirst).coerceIn(0, 8.dp.roundToPx())
+        fun Measurable.take(height: Int, space: Int = gap) =
+            measure(Constraints(maxWidth = width, maxHeight = height.coerceAtLeast(0))).also { left -= it.height + space }
+
+        fun Measurable.takeIfItFits() = if (minIntrinsicHeight(width) <= left - gap) take(left - gap) else null
+
+        val held = if (first == null) 0 else leastFirst + gap
+        val composer = card.single().take(maxOf(left - held, leastCard), space = 0)
+        val cards = above.mapNotNull { if (it === first) it.take(left - gap) else it.takeIfItFits() }
+        val banners = banner.mapNotNull { it.takeIfItFits() }
+        val docked = dock.map { it.take(left, space = 0) }
+        // The menu is a lazy list, which has no least height to ask for: it scrolls in whatever is left.
+        val menus = if (left > gap) menu.map { it.take(left - gap) } else emptyList()
+
+        val spaced = cards + menus + banners
+        val rest = docked + composer
+        return layout(width, spaced.sumOf { it.height + gap } + rest.sumOf { it.height }) {
+            var y = 0
+            spaced.forEach {
+                it.placeRelative(0, y)
+                y += it.height + gap
+            }
+            rest.forEach {
+                it.placeRelative(0, y)
+                y += it.height
             }
         }
     }
@@ -171,16 +234,47 @@ internal fun ComposerSheets(
     AttachmentPreviewHost(preview, onDismiss = { onAssist(AssistEvent.CloseAttachment) })
 }
 
-/** The composer card (mockup `.cmp`): `card`, radius 22, the large shadow. */
+/**
+ * The composer card (mockup `.cmp`): `card`, radius 22, the large shadow. [extras] are a notice, the
+ * edit row and the picked files; one that does not fit whole over [input] and [toolbar] is left out
+ * until it does.
+ */
 @Composable
-private fun ComposerCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        modifier
+internal fun ComposerCard(extras: @Composable () -> Unit = {}, input: @Composable () -> Unit, toolbar: @Composable () -> Unit) {
+    Layout(
+        contents = listOf(extras, input, toolbar),
+        modifier = Modifier
             .fillMaxWidth()
             .troupeShadow(TroupeTheme.shadows.lg, ComposerCardShape, fill = TroupeTheme.colors.card)
             .clip(ComposerCardShape),
-        content = content,
+        measurePolicy = ComposerCardParts,
     )
+}
+
+private object ComposerCardParts : MultiContentMeasurePolicy {
+    override fun MeasureScope.measure(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult {
+        val (extras, inputs, toolbars) = measurables
+        val width = constraints.maxWidth
+        fun Measurable.upTo(height: Int) = measure(Constraints(maxWidth = width, maxHeight = height.coerceAtLeast(0)))
+        val room = constraints.maxHeight.coerceAtMost(MAX_ROOM)
+        val toolbar = toolbars.single().upTo(room)
+        var left = room - toolbar.height
+        val leastInput = inputs.single().minIntrinsicHeight(width)
+        val shown = extras.mapNotNull { extra ->
+            extra.upTo(MAX_ROOM).takeIf { it.height + leastInput <= left }?.also { left -= it.height }
+        }
+        val parts = shown + inputs.single().upTo(left) + toolbar
+        return layout(width, parts.sumOf { it.height }) {
+            var y = 0
+            parts.forEach {
+                it.placeRelative(0, y)
+                y += it.height
+            }
+        }
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<List<IntrinsicMeasurable>>, width: Int): Int =
+        measurables.drop(1).sumOf { it.single().minIntrinsicHeight(width) }
 }
 
 /**
@@ -196,10 +290,11 @@ private fun ComposerInput(
     editor: ComposerEditor,
     onDraftChange: (ComposerDraft) -> Unit,
     onSubmitShortcut: () -> Unit,
+    modifier: Modifier = Modifier,
     focusRequester: FocusRequester = remember { FocusRequester() },
 ) {
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .clickable(interactionSource = null, indication = null, enabled = enabled) { focusRequester.requestFocus() }
             .padding(start = 16.dp, end = 14.dp, top = 13.dp, bottom = 2.dp),
@@ -232,7 +327,7 @@ private fun ComposerToolbar(
     trailing: @Composable () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 8.dp),
+        Modifier.leastHeight(60.dp).fillMaxWidth().padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -19,7 +19,10 @@ data class HttpInvokeRequest(
     val path: String,
     val headers: Map<String, String> = emptyMap(),
     val bodyB64: String? = null,
-)
+) {
+    // The body of a connector route holds the connector's secrets.
+    override fun toString(): String = "HttpInvokeRequest($method $path, body=${bodyB64?.length ?: 0})"
+}
 
 /**
  * `http.invoke` reply (`http_bridge.rs` `HttpInvokeReply`): the route's own status, its allowed

@@ -81,7 +81,11 @@ data class SessionSubscribeReply(
     val pendingElicitations: List<SessionEvent.ElicitationRequested>? = null,
     val pendingMcpInstalls: List<JsonElement>? = null,
     val comuState: JsonElement? = null,
-)
+) {
+    // An install request can hold the JSON someone pasted, keys and all.
+    override fun toString(): String =
+        "SessionSubscribeReply($sessionId, replayed=$replayed, logEpoch=$logEpoch, headSeq=$headSeq, installs=${pendingMcpInstalls?.size})"
+}
 
 /**
  * `recover_session_snapshot` reply (`payloads.rs` `SessionSnapshotEvent`): set the cursor to
@@ -100,7 +104,11 @@ data class SessionSnapshot(
     val pendingElicitations: List<SessionEvent.ElicitationRequested>? = null,
     val pendingMcpInstalls: List<JsonElement>? = null,
     val comuState: JsonElement? = null,
-)
+) {
+    // As in [SessionSubscribeReply].
+    override fun toString(): String =
+        "SessionSnapshot($sessionId, watermark=$watermark, headSeq=$headSeq, logEpoch=$logEpoch, events=${events.size}, installs=${pendingMcpInstalls?.size})"
+}
 
 /** `get_session_cursor` reply (`payloads.rs` `SessionCursorReply`). An unknown session has no epoch and no head. */
 @Serializable

@@ -4,9 +4,12 @@ import dev.usetroupe.android.core.data.session.SessionWorld.Companion.LAN
 import dev.usetroupe.android.core.data.session.SessionWorld.Companion.TUNNEL
 import dev.usetroupe.android.core.data.testing.synchronizedList
 import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.CommandId
+import dev.usetroupe.android.core.model.CreateSessionPayload
 import dev.usetroupe.android.core.model.SendPromptPayload
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TurnId
+import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.DisconnectReason
 import dev.usetroupe.android.core.net.ws.RefusalReason
 import kotlin.test.Test
@@ -20,9 +23,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
 
 /**
  * The session manager over real `HostConnection`s to an in-memory host, on virtual time. The
@@ -321,6 +326,29 @@ class HostSessionManagerTest {
         assertTrue(world.store.commands.isEmpty(), "the answered command leaves the journal")
         assertEquals(listOf("turn-1"), settled.map { it.commandId.value })
         second.close()
+        world.settle()
+    }
+
+    @Test
+    fun aCommandWithAConnectorsSecretsNeverReachesTheDiskJournal() = runTest {
+        val world = SessionWorld(this).apply { standardHost() }
+        world.host.handlers["create_session"] = { _, _ -> }
+        val manager = world.manager()
+        manager.start(hostId)
+        world.settle(500)
+        val server = buildJsonObject {
+            put("type", "stdio")
+            put("name", "Files")
+            put("command", "npx")
+        }
+        val plain = CreateSessionPayload(AgentId(FakeHost.AGENT))
+        backgroundScope.launch { manager.command(hostId, WsMethods.CreateSession, plain, CommandId("plain")) }
+        backgroundScope.launch { manager.command(hostId, WsMethods.CreateSession, plain.copy(mcpServers = listOf(server)), CommandId("secret")) }
+        world.settle(100)
+
+        assertEquals(setOf("plain", "secret"), world.host.requests("create_session").mapNotNull { it.commandId?.value }.toSet())
+        assertEquals(listOf("plain"), world.store.commands.values.map { it.commandId })
+        manager.close()
         world.settle()
     }
 
