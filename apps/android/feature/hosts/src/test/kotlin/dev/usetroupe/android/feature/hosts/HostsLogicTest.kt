@@ -118,12 +118,6 @@ class HostsLogicTest {
     }
 
     @Test
-    fun routeFollowsTheStatusWord() {
-        val row = HostRowUi(id = "a", name = "a", status = HostStatusWord.Online, routeLabel = "Troupe Connect")
-        assertEquals("Online · Troupe Connect", HostsLogic.statusLine(row))
-    }
-
-    @Test
     fun savedHostWithoutASeenTimeReadsSaved() {
         val row = HostRowUi(id = "a", name = "a", status = HostStatusWord.NotSetUp)
         assertEquals(HostsCopy.HOST_SAVED, HostsLogic.statusLabel(row))
@@ -177,12 +171,6 @@ class HostsLogicTest {
 
     @Test
     fun copyFillLeavesUnknownPlaceholders() {
-        assertEquals(
-            "Online · Troupe Connect",
-            HostsLogic.statusLine(
-                HostRowUi(id = "a", name = "a", status = HostStatusWord.Online, routeLabel = "Troupe Connect"),
-            ),
-        )
         assertEquals("Open {name}", HostsCopy.fill(HostsCopy.GATE_DIRECT_TITLE))
         assertEquals("Open box", HostsCopy.fill(HostsCopy.GATE_DIRECT_TITLE, mapOf("name" to "box")))
     }

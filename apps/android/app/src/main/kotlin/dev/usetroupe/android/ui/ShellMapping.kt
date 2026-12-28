@@ -38,24 +38,17 @@ object ShellMapping {
     fun color(token: String): ProjectColor =
         ProjectColor.entries.firstOrNull { it.name.equals(token.trim(), ignoreCase = true) } ?: ProjectColor.Blue
 
-    fun project(project: Project, activeId: String?, chats: List<ChatSummary> = emptyList()): ProjectEntry {
-        val own = chats.filter { !it.archived && !it.quick && !it.legacy && it.projectId == project.id }
-        return ProjectEntry(
+    fun projects(state: ProjectsState): List<ProjectEntry> = state.projects.map { project ->
+        ProjectEntry(
             id = project.id.value,
             name = project.name,
             color = color(project.color),
-            isCurrent = project.id.value == activeId,
+            isCurrent = project.id == state.activeProjectId,
             isDefault = project.isDefault,
             archived = project.archived,
             hasPath = project.path != null,
-            chatCount = own.size,
-            workingCount = own.count { status(it) == RowStatus.Working },
-            needsYouCount = own.count { it.needsYou },
         )
     }
-
-    fun projects(state: ProjectsState, chats: List<ChatSummary> = emptyList()): List<ProjectEntry> =
-        state.projects.map { project(it, state.activeProjectId?.value, chats) }
 
     /**
      * A row's one status (`chat_activity`, `watch.rs` `ChatActivityRecord`): needs you beats busy,
@@ -101,12 +94,22 @@ object ShellMapping {
                 agentName = agent?.name,
                 agentLogo = agent?.let(ChatMapping::logo),
                 open = chat.id.value == onScreenChatId,
+                branch = chat.worktreeBranch,
+                model = chat.modelName ?: chat.modelId,
                 archived = chat.archived,
                 canRename = canWrite && !chat.legacy,
                 canDelete = canWrite,
             )
         }
     }
+
+    /** The chat [id], also by the id it had before it switched agents. */
+    fun chatOf(id: String?, all: List<ChatSummary>): ChatSummary? =
+        all.firstOrNull { it.id.value == id } ?: all.firstOrNull { row -> row.chainIds.any { it.value == id } }
+
+    /** The project whose Terminal and Files [chat] can go on in: an archived one is not shown anywhere. */
+    fun projectOf(chat: ChatSummary?, all: ProjectsState): Project? =
+        chat?.projectId?.let { id -> all.projects.firstOrNull { it.id == id && !it.archived } }
 
     /**
      * Whether the shown host takes this device's writes: false only once a connection said
@@ -138,7 +141,7 @@ object ShellMapping {
     fun agent(onScreen: ChatSummary?, entries: List<ComposerAgentEntry>): ComposerAgentEntry? =
         onScreen?.agentConfigId?.let { id -> entries.firstOrNull { it.configId == id } }
 
-    /** Where Home's composer starts a chat: the picked project, a quick chat, or the active project. */
+    /** Where Home's composer starts a chat: the picked project, a quick chat, or on all chats the active project. */
     fun composerTarget(filter: ChatFilter, state: ProjectsState): ComposerTarget {
         val startable = state.projects.filter { it.canStartChats }
         val project = when (filter) {

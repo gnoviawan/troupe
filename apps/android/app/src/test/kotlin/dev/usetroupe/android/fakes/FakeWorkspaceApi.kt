@@ -127,9 +127,15 @@ class FakeWorkspaceApi(
     /** Set: the file search fails with it. */
     var searchFailure: WorkspaceResult.Failed? = null
 
-    override suspend fun findFiles(root: String, query: String): WorkspaceResult<FileNameResults> = searchFailure ?: WorkspaceResult.Ok(
-        FileNameResults(disk.keys.filter { it.contains(query, ignoreCase = true) }.sorted().map { FileNameHit(it, false, false) }, false),
-    )
+    /** Each file search: the folder and the words. */
+    val finds = mutableListOf<Pair<String, String>>()
+
+    override suspend fun findFiles(root: String, query: String): WorkspaceResult<FileNameResults> {
+        finds += root to query
+        return searchFailure ?: WorkspaceResult.Ok(
+            FileNameResults(disk.keys.filter { it.contains(query, ignoreCase = true) }.sorted().map { FileNameHit(it, false, false) }, false),
+        )
+    }
 
     /** The skills `/skills` lists; every query reads the same list. */
     var skillList: List<AgentSkill> = emptyList()

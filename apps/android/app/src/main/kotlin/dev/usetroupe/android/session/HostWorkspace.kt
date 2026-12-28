@@ -68,7 +68,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -178,6 +180,15 @@ interface HostWorkspace {
      * the prompt under [turnId], unless the chat was busy and it had to queue.
      */
     fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?, turnId: TurnId): SubmitResult
+
+    /** [chatId]'s live agent takes a message into its running turn (`_meta.steering.supported`). */
+    fun canSteer(chatId: SessionId): Flow<Boolean> = flowOf(false)
+
+    /** Sends a message into the running turn; null when none runs, so it is a normal prompt. */
+    fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?): SubmitResult? = null
+
+    /** [steer] for a message that waits in the queue. */
+    fun steerQueued(chatId: SessionId, queuedId: String) = Unit
 
     /** [chatId]'s agent switch (`AgentSwitches`); the flow is stable per chat. */
     fun switchState(chatId: SessionId): StateFlow<SwitchState>
@@ -374,6 +385,14 @@ class DomainWorkspace(
 
     override fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?, turnId: TurnId): SubmitResult =
         domain.switches.submit(chatId, agentId, text, blocks, turnId)
+
+    override fun canSteer(chatId: SessionId): Flow<Boolean> =
+        domain.agents.agents.map { agents -> agents.any { it.owns(chatId) && it.capabilities.canSteer } }.distinctUntilChanged()
+
+    override fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?): SubmitResult? =
+        domain.actions.steer(chatId, agentId, text, blocks)
+
+    override fun steerQueued(chatId: SessionId, queuedId: String) = domain.actions.steerQueued(chatId, queuedId)
 
     override fun switchState(chatId: SessionId): StateFlow<SwitchState> = domain.switches.state(chatId)
 

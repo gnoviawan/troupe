@@ -15,7 +15,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.ui.NavDisplay
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.hosts.DevicePendingScreen
-import dev.usetroupe.android.feature.hosts.HostPickerScreen
 import dev.usetroupe.android.feature.hosts.OfflineHostScreen
 import dev.usetroupe.android.feature.hosts.RemotePolicyOffScreen
 import dev.usetroupe.android.feature.projects.shell.ShellOverlays
@@ -103,7 +102,7 @@ fun TroupeApp(
             // An open chat shows its own offline state (v2 `I6`) under its header, so the cover skips it.
             ShellCover(app, covering = top?.inWorkspace == true, chatOnTop = top is ChatsRoute.Chat || top is ChatsRoute.Starting)
             val shell by vms.shell.state.collectAsStateWithLifecycle()
-            ShellOverlays(state = shell, onEvent = app.onShell)
+            ShellOverlays(shell, app.onShell, changes = { vms.shell.projectChanges.collectAsStateWithLifecycle().value })
         }
     }
 }
@@ -148,12 +147,6 @@ private fun ShellCover(app: NavScope, covering: Boolean, chatOnTop: Boolean) {
         is HostCover.Pending -> DevicePendingScreen(c.state, app.vms.hosts::onPending)
         is HostCover.PolicyOff -> RemotePolicyOffScreen(c.state, app.vms.hosts::onPolicyOff)
         is HostCover.Offline -> if (!chatOnTop || c.chatOffline() == null) OfflineHostScreen(c.state, app.vms.hosts::onOffline)
-    }
-    // Switch computer on a cover: the picker over it, since the cover hides the shell's sheet.
-    val coverPicker by app.vms.hosts.coverPicker.collectAsStateWithLifecycle()
-    if (cover != HostCover.None && coverPicker) {
-        val picker by app.vms.hosts.picker.collectAsStateWithLifecycle()
-        HostPickerScreen(picker, overlay = true) { app.vms.hosts.onPicker(it) }
     }
 }
 

@@ -94,7 +94,7 @@ fun WorkSheetView(
             // Opening a diff or a subagent leaves the sheet up on its tab, so back lands here
             // (mockup `d-subagent-detail`: back returns to the Subagents tab).
             when (sheet.tab) {
-                WorkTab.Changes -> ChangesTab(state.changes, onEvent)
+                WorkTab.Changes -> ChangesTab(state.changes, state.canOpenGit, onEvent)
                 WorkTab.Subagents -> SubagentsTab(state, subagentRow, onOpen = { id ->
                     onEvent(WorkEvent.OpenSubagent(id, state.subagents.map { it.toolCallId }))
                 }, onEvent = onEvent)
@@ -206,7 +206,7 @@ fun discardQuestion(count: Int): String =
     "Discard changes in ${plural(count, "file")}? New files are deleted, and your own edits in these files go too. You can't undo this."
 
 @Composable
-private fun ChangesTab(changes: ChangesUiState, onEvent: (WorkEvent) -> Unit) {
+private fun ChangesTab(changes: ChangesUiState, canOpenGit: Boolean, onEvent: (WorkEvent) -> Unit) {
     val colors = TroupeTheme.colors
     val files = changes.files
     if (files.isEmpty()) {
@@ -244,7 +244,9 @@ private fun ChangesTab(changes: ChangesUiState, onEvent: (WorkEvent) -> Unit) {
             }
         } else {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TroupeButton(text = "Open in Git", onClick = { onEvent(WorkEvent.OpenGit) }, variant = TroupeButtonVariant.Secondary, modifier = Modifier.weight(1f))
+                if (canOpenGit) {
+                    TroupeButton(text = "Open in Git", onClick = { onEvent(WorkEvent.OpenGit) }, variant = TroupeButtonVariant.Secondary, modifier = Modifier.weight(1f))
+                }
                 if (discardable) {
                     TroupeButton(
                         onClick = { confirming = true },

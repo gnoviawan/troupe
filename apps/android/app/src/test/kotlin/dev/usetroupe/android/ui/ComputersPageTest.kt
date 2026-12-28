@@ -111,7 +111,7 @@ class ComputersPageTest {
     }
 
     @Test
-    fun manageComputersInTheSwitchSheetOpensThePage() = runTest(main.dispatcher) {
+    fun theGearOfTheSheetOpensThePage() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
         val shell = ShellViewModel(FakeSessions(ws), FakeHostsPort(saved = listOf(studio)), InMemoryLastPlaceStore(), clock = { Fixtures.NOW })
         val nav = mutableListOf<ShellNav>()
@@ -119,7 +119,7 @@ class ComputersPageTest {
         backgroundScope.launch { shell.state.collect {} }
         runCurrent()
 
-        shell.onEvent(ShellEvent.OpenComputers)
+        shell.onEvent(ShellEvent.OpenScope())
         shell.onEvent(ShellEvent.OpenManageComputers)
         runCurrent()
 

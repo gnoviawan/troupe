@@ -1,8 +1,8 @@
-# M4: a chat's Rename, Close and Delete, and "Set as host default" (plan-v2 M4 lanes).
+# M4: a chat's Rename, Close and Delete, and "Set as default project" (plan-v2 M4 lanes).
 # The flow makes a chat of its own, so the seeded chat the other flows open stays as it is.
 # Rename and Delete start from a long press on the chat's Home row; Close and the delete of
-# the chat on screen from the chat's More options. The host default is in the Projects
-# sheet: a long press on a project chip, then on the project's row.
+# the chat on screen from the chat's More options. The default project is in the
+# sheet behind the header: a long press on the project.
 # Pass screenshots: rename (lane 1), delete and delete-open (lanes 2 and 7), close (lane 3),
 # default (lane 4), rename-empty (lane 5), rename-offline (lane 6), viewonly (lane 8),
 # remote-rename (lane 9), remote-archive (lane 11), undo (lane 10: the PWA offers no undo; its confirm says so).
@@ -194,21 +194,18 @@ appId: ${APP_ID}
     stopApp: true
 - runFlow: common/home.yaml
 
-# Lane 4: make beta-service the host default from the Projects sheet. A fresh install pairs
+# Lane 4: make beta-service the default project from the sheet behind the header. A fresh install pairs
 # into it.
+- tapOn: "(?s).*\\. Change"
 - extendedWaitUntil:
-    visible: "alpha-app, \\d+ chats?"
-    timeout: 30000
-- longPressOn: "alpha-app, \\d+ chats?"
-- extendedWaitUntil:
-    visible: "Projects"
+    visible: "Show"
     timeout: 10000
 - longPressOn:
-    text: "beta-service.*"
-    below: "Projects"
-- tapOn: 'Set "beta-service" as host default'
+    text: "(?s)beta-service.*"
+    below: "Show"
+- tapOn: "Set as default project"
 - extendedWaitUntil:
-    visible: "(?s).*beta-service.* is now the host default.*"
+    visible: "(?s).*beta-service.* is now the default project.*"
     timeout: 10000
 - takeScreenshot: default-set
 
@@ -254,19 +251,16 @@ appId: ${APP_ID}
 - pressKey: back
 
 # Pair with full control again for the flows after this one, and give alpha-app back its
-# host default.
+# default project.
 - runFlow: common/paired.yaml
+- tapOn: "(?s).*\\. Change"
 - extendedWaitUntil:
-    visible: "alpha-app, \\d+ chats?"
-    timeout: 30000
-- longPressOn: "alpha-app, \\d+ chats?"
-- extendedWaitUntil:
-    visible: "Projects"
+    visible: "Show"
     timeout: 10000
 - longPressOn:
-    text: "alpha-app.*"
-    below: "Projects"
-- tapOn: 'Set "alpha-app" as host default'
+    text: "(?s)alpha-app.*"
+    below: "Show"
+- tapOn: "Set as default project"
 - extendedWaitUntil:
-    visible: "(?s).*alpha-app.* is now the host default.*"
+    visible: "(?s).*alpha-app.* is now the default project.*"
     timeout: 10000

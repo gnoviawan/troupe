@@ -34,9 +34,14 @@ object BackStack {
 
     private fun belowChat(stack: List<Route>): List<Route> = stack.dropLastWhile { it is ChatsRoute.Launcher || it.chatOnScreen != null }
 
-    /** Shows the new chat [startId] in place of the launcher it was sent from, or over Home. */
-    fun openStart(stack: List<Route>, startId: String): List<Route> =
-        belowChat(stack) + ChatsRoute.Starting(startId, from = stack.lastOrNull() as? ChatsRoute.Launcher)
+    /**
+     * Shows the new chat [startId] in [projectId], the project picked in the launcher, in place of the
+     * launcher it was sent from, or over Home.
+     */
+    fun openStart(stack: List<Route>, startId: String, projectId: String? = launcherOn(stack)?.projectId): List<Route> =
+        belowChat(stack) + ChatsRoute.Starting(startId, from = launcherOn(stack)?.copy(projectId = projectId))
+
+    private fun launcherOn(stack: List<Route>): ChatsRoute.Launcher? = stack.lastOrNull() as? ChatsRoute.Launcher
 
     /**
      * Each [ChatsRoute.Starting] whose chat exists by now ([starts], by start id) becomes that chat; one
@@ -89,6 +94,9 @@ data class TabStacks(val current: Tab, val stacks: Map<Tab, List<Route>>) {
 
     /** A tab tap. Tapping the tab on screen goes back to its root, as Android's tab bars do. */
     fun select(tab: Tab): TabStacks = if (tab == current) edit { BackStack.toRoot(it) } else copy(current = tab)
+
+    /** Another project: what Terminal, Files and GitHub have open is of the one before. Chats are of every project. */
+    fun startProjectOver(): TabStacks = (Tab.entries - Tab.Chats).fold(this) { all, tab -> all.edit(tab, BackStack::toRoot) }
 
     /** System back: pops the tab, then a tab's root goes to Chats; null on Home's root, which exits. */
     fun back(): TabStacks? = when {
