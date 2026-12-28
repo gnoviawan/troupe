@@ -154,7 +154,8 @@ class ConnectorsRepositoryTest : PlatformTest() {
         store.watch()
 
         assertIs<ConnectorSave.Saved>(repository.add(" Docs ", ConnectorLaunch.Remote("https://docs.example/mcp")))
-        assertIs<ConnectorSave.Saved>(repository.edit("stdio", "Notes", ConnectorLaunch.Command("notes")))
+        val before = (repository.state.value as ConnectorsState.Ready).connectors.first { it.id == "stdio" }.launch
+        assertIs<ConnectorSave.Saved>(repository.edit("stdio", "Notes", LaunchEdit(before, ConnectorLaunch.Command("notes"))))
 
         assertEquals(
             Fixtures.json(

@@ -48,8 +48,13 @@ internal fun PlaceSheets(state: LauncherUiState, onEvent: (LauncherEvent) -> Uni
     val workspace = state.workspace
     val visible = state.sheet == LauncherSheet.Workspace && workspace != null
     var making by rememberSaveable { mutableStateOf(false) }
-    // Not when it closes: the page would go back while the sheet leaves.
-    LaunchedEffect(visible) { if (visible) making = false }
+    // Opening starts on the first page. Not when it closes: the page would go back while the sheet leaves.
+    // Kept, so that a sheet that is still open after a rotation stays on its page.
+    var open by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(visible) {
+        if (visible && !open) making = false
+        open = visible
+    }
     TroupeMobileSheet(
         visible = visible,
         onDismissRequest = close,
@@ -145,7 +150,9 @@ private fun NewWorktree(workspace: LauncherWorkspace, onEvent: (LauncherEvent) -
     var name by rememberSaveable { mutableStateOf(workspace.typedBranch.orEmpty()) }
     SectionLabel("Branch name", top = 4.dp)
     Box(Modifier.padding(horizontal = TroupeLayout.SheetInset, vertical = 3.dp).testTag("worktree-name")) {
-        DecisionField(name, "Branch name", hint = workspace.proposedBranch) {
+        // The field covers its hint, which a screen reader therefore does not find.
+        val description = if (name.isEmpty()) "Branch name, ${workspace.proposedBranch} when left empty" else "Branch name"
+        DecisionField(name, description, hint = workspace.proposedBranch) {
             name = it
             onEvent(LauncherEvent.NameNewWorktree(it))
         }

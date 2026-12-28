@@ -22,6 +22,7 @@ import dev.usetroupe.android.feature.chat.composer.ReportedCost
 import dev.usetroupe.android.feature.chat.transcript.ThinkingStep
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
 import dev.usetroupe.android.feature.chat.work.ParentTurn
+import dev.usetroupe.android.feature.chat.work.PlanItem
 import dev.usetroupe.android.feature.chat.work.StripStatus
 import dev.usetroupe.android.feature.chat.work.WorkTranscriptItem
 import dev.usetroupe.android.feature.chat.work.WorkingLine
@@ -218,12 +219,14 @@ class SteerTest {
         }
         runCurrent()
         assertEquals("Step 2 of 3", chat.vm.work.value.working?.text)
+        assertEquals(3, chat.vm.work.value.plan.size)
 
         chat.ws.transcriptOf("c2").update {
             it.then(6, WsEventType.PromptComplete, """"turnId":"t1","stopReason":"end_turn"""")
         }
         runCurrent()
         assertNull(chat.vm.work.value.working)
+        assertEquals("a plan left half done runs no more", emptyList<PlanItem>(), chat.vm.work.value.plan)
     }
 
     @Test
@@ -234,6 +237,7 @@ class SteerTest {
             .then(6, WsEventType.UserPrompt, """"turnId":"t2","content":[{"type":"text","text":"And the tests"}]""")
         val work = WorkMapping.work(model, chat = null, agentLive = true, canControl = true, nowMs = 9_000)
         assertEquals("an old plan and old edits say nothing about this turn", WorkingLine("Working", sinceMs = 6_000), work.working)
+        assertEquals(emptyList<PlanItem>(), work.plan)
     }
 
     @Test

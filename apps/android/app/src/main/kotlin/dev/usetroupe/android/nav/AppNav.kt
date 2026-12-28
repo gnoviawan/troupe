@@ -126,7 +126,7 @@ internal class AppNav(
     var composerAsked: Boolean by mutableStateOf(false)
         private set
 
-    /** Home with its composer open. From another tab, back returns to that tab. */
+    /** Home with its composer open. Back returns to what was on screen. */
     fun openComposer() {
         tabs = tabs.compose()
         composerAsked = true

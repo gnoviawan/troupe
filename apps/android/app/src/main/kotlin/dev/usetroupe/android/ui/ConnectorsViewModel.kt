@@ -63,7 +63,13 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** A sign-in on its way: the computer makes the page, then it is [inBrowser]. */
-internal data class SignInNow(val hostId: String, val connectorId: String, val inBrowser: Boolean = false)
+internal data class SignInNow(
+    val hostId: String,
+    val connectorId: String,
+    val inBrowser: Boolean = false,
+    /** The browser is done and the computer trades what it brought back. That works once, so nothing may start over now. */
+    val finishing: Boolean = false,
+)
 
 /** Which composer the connectors are for. */
 internal data class ConnectorPlace(
@@ -181,7 +187,7 @@ class ConnectorsViewModel internal constructor(
             if (place.open) connectors.look(all, dark) else viewModelScope.launch { connectors.loadLogos(all, dark) }
         }
         val known = combine(connectors.statuses, connectors.logos, connectors.capabilities(place.chatId?.let(::SessionId), place.configId), signIn) { statuses, logos, capabilities, signIn ->
-            Known(statuses, logos, capabilities, signIn?.takeIf { it.hostId == host.hostId && !it.inBrowser }?.connectorId)
+            Known(statuses, logos, capabilities, signIn?.takeIf { it.hostId == host.hostId })
         }
         val shown = combine(list, known, chatOf(connectors, place), watching(host)) { (state, _, _), facts, chat, viewOnly ->
             ConnectorsUiState(state.shown(facts, place.agentName), chat, viewOnly)
@@ -193,7 +199,7 @@ class ConnectorsViewModel internal constructor(
         val statuses: Map<String, ConnectorStatus>,
         val logos: Map<String, ConnectorIcon>,
         val capabilities: AgentCapabilities?,
-        val opening: String?,
+        val signIn: SignInNow?,
     )
 
     private fun ConnectorsState.shown(known: Known, agentName: String): ConnectorListUi = when (this) {
@@ -207,7 +213,7 @@ class ConnectorsViewModel internal constructor(
                     name = connector.name,
                     on = connector.enabled,
                     logo = known.logos[connector.id]?.dataUri,
-                    status = known.statuses[connector.id]?.takeIf { connector.enabled && canUse }?.shown(connector, known.opening),
+                    status = known.statuses[connector.id]?.takeIf { connector.enabled && canUse }?.shown(connector, known.signIn?.takeIf { it.connectorId == connector.id }),
                     unsupportedBy = agentName.takeUnless { canUse },
                 )
             }.placed(known.statuses),
@@ -230,10 +236,14 @@ class ConnectorsViewModel internal constructor(
         return rows
     }
 
-    private fun ConnectorStatus.shown(connector: Connector, opening: String?): ConnectorStatusUi = when (this) {
+    private fun ConnectorStatus.shown(connector: Connector, now: SignInNow?): ConnectorStatusUi = when (this) {
         ConnectorStatus.Checking -> ConnectorStatusUi.Checking
         is ConnectorStatus.Works -> ConnectorStatusUi.Works(tools.size)
-        ConnectorStatus.SignInNeeded -> ConnectorStatusUi.NeedsSignIn(connector.id == opening, canSignIn = connector.launch is ConnectorLaunch.Remote)
+        ConnectorStatus.SignInNeeded -> ConnectorStatusUi.NeedsSignIn(
+            opening = now != null && !now.inBrowser && !now.finishing,
+            canSignIn = connector.launch is ConnectorLaunch.Remote,
+            finishing = now?.finishing == true,
+        )
         ConnectorStatus.Unreachable -> ConnectorStatusUi.Unreachable
     }
 
@@ -274,7 +284,7 @@ class ConnectorsViewModel internal constructor(
         viewModelScope.launch {
             when (connectors.setEnabled(connector.id, on)) {
                 is ConnectorSave.Saved -> Unit
-                ConnectorSave.Gone -> say(host, "${connector.name} was removed on another device.")
+                ConnectorSave.Gone, ConnectorSave.Changed -> say(host, "${connector.name} was removed on another device.")
                 is ConnectorSave.Failed -> say(host, "Couldn't save. ${connector.name} is still ${if (on) "off" else "on"}.", error = true)
             }
         }
@@ -286,11 +296,13 @@ class ConnectorsViewModel internal constructor(
      */
     private fun signIn(host: HostWorkspace, connectors: ComposerConnectors, connector: Connector) {
         val url = (connector.launch as? ConnectorLaunch.Remote)?.url ?: return
+        val ending = _signIn.value?.takeIf { it.finishing }
+        if (ending?.hostId == host.hostId && ending.connectorId == connector.id) return
         val before = signingIn
         val fromPage = host.hostId in pagesOf
         signingIn = viewModelScope.launch {
             // It may listen where this one is about to.
-            before?.cancelAndJoin()
+            if (ending == null) before?.cancelAndJoin() else before?.join()
             val now = SignInNow(host.hostId, connector.id)
             _signIn.value = now
             val begun = try {
@@ -323,10 +335,15 @@ class ConnectorsViewModel internal constructor(
             if (!opened) return@launch say(host, "Couldn't start the sign-in to ${connector.name}. Try again.", error = true)
             // Closed or forgotten in the browser: the row still offers Sign in.
             if (address == null) return@launch
-            if (finish(host, connectors, url, page, address)) {
-                connectors.tryAgain(connector)
-            } else {
-                say(host, "The sign-in to ${connector.name} did not finish. Try again.", error = true)
+            _signIn.value = now.copy(finishing = true)
+            try {
+                if (finish(host, connectors, url, page, address)) {
+                    connectors.tryAgain(connector)
+                } else {
+                    say(host, "The sign-in to ${connector.name} did not finish. Try again.", error = true)
+                }
+            } finally {
+                _signIn.value = null
             }
         }
     }

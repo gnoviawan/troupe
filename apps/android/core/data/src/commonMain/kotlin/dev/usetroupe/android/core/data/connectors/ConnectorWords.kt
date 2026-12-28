@@ -3,10 +3,6 @@ package dev.usetroupe.android.core.data.connectors
 import dev.usetroupe.android.core.model.ConnectorLaunch
 
 private const val HIDDEN = "••••"
-private val WEB = Regex("^https?://(?:[^/?#\\s]*@)?([^/?#\\s]+)", RegexOption.IGNORE_CASE)
-
-/** The computer a web address names, with its port. A path or a query can hold a key, so they stay out. */
-fun hostOf(url: String): String = WEB.find(url)?.groupValues?.get(1)?.lowercase() ?: "web address"
 
 /** Where a connector points, in one short line that never holds a secret: `mcp.linear.app` or `npx notes-mcp`. */
 fun ConnectorLaunch.shortAddress(): String = when (this) {

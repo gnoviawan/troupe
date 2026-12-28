@@ -42,6 +42,9 @@ enum class SignInStep {
 
     /** The page is in the browser. */
     InBrowser,
+
+    /** The browser is done, and the computer signs in with what it brought back. */
+    Finishing,
 }
 
 @Immutable
@@ -144,10 +147,13 @@ data class ReviewUi(
     val problem: String? = null,
 ) {
     /** A long review can push a warning at its end out of sight, so there it goes first. */
-    val warnFirst: Boolean get() = warnings.size > 1 || warnings.any { it.danger } || facts.sumOf { it.value.lines().size } > SHORT_REVIEW
+    val warnFirst: Boolean get() = warnings.size > 1 || warnings.any { it.danger } || facts.sumOf { fact -> fact.value.lines().sumOf { 1 + it.length / LONG_LINE } } > SHORT_REVIEW
 
     private companion object {
         const val SHORT_REVIEW = 8
+
+        /** Signs in a line that is wrapped more than once. */
+        const val LONG_LINE = 100
     }
 }
 
@@ -234,9 +240,13 @@ object ConnectorsCopy {
     const val NONE = "No connectors yet"
     const val NONE_HOW = "Connect Linear, GitHub or your own server. Every agent on {name} can use it."
     const val UNREADABLE = "This app cannot read the connector list of {name}. Update the app, or change it on {name}."
+    const val LOADING = "Loading connectors"
+    const val WAITS = "Waiting for {name} to send its connectors."
     const val AWAY = "The connectors show when {name} is back."
     const val SIGN_IN = "Sign in"
     const val OPENING = "Opening…"
+    const val FINISHING = "Finishing…"
+    const val BROWSER_DONE = "The browser is done."
     const val TRY_AGAIN = "Try again"
     const val USE = "Use in chats"
     const val USE_WHEN = "From the next chat on"
@@ -258,6 +268,8 @@ object ConnectorsCopy {
     const val ALL = "All"
     const val ADDED = "Added"
     const val NO_MATCH = "Nothing in the catalog matches \"{words}\". You can add it with a link."
+    const val LOADING_CATALOG = "Loading the catalog"
+    const val WAITS_CATALOG = "Waiting for {name} to send its catalog."
     const val EMPTY_CATALOG = "The catalog of {name} is empty. You can add one with a link."
     const val FIELD_ADDRESS = "Address"
     const val FIELD_ADDRESS_HOW = "{name} connects to it, not this phone."

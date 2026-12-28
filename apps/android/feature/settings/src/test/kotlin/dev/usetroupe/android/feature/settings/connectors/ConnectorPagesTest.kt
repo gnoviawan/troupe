@@ -2,6 +2,9 @@ package dev.usetroupe.android.feature.settings.connectors
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
@@ -256,6 +259,31 @@ class ConnectorPagesTest {
     }
 
     @Test
+    fun aSignInThatIsBeingFinishedCannotBeStartedOver() {
+        one(sentry.copy(status = ConnectorStatus.SignInNeeded, signIn = SignInStep.Finishing))
+        says("The browser is done.", "Finishing…")
+        composeRule.onNodeWithContentDescription("Sign in to Sentry").assertIsNotEnabled()
+        composeRule.onNodeWithText("Paste").assertDoesNotExist()
+    }
+
+    @Test
+    fun aConnectorNobodyCanReadYetHasAWayBack() {
+        draw {
+            ConnectorUnknownScreen(ConnectorsUi(SettingsComputer("host-a", "Studio", ComputerStatus.Offline), ConnectorListUi.Loading), onBack = { went += "back" })
+        }
+        says("The connectors show when Studio is back.")
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        assertEquals(listOf("back"), went)
+    }
+
+    @Test
+    fun aVeryLongLinePutsTheWarningFirst() {
+        fun review(value: String) = ReviewUi("Add Notes?", listOf(InstallFact("Runs on Studio", value, code = true)), listOf(InstallWarning("This runs a program on Studio with your permissions.")))
+        assertFalse(review("npx\n-y\nnotes-mcp").warnFirst)
+        assertTrue(review("npx\n" + "x".repeat(2_000)).warnFirst)
+    }
+
+    @Test
     fun aCommandIsReadAndOnlyTurnedOffOrRemoved() {
         one(files)
         says("npx\n-y\ndesign-files-mcp", "A command can be changed only on Studio.", "Every agent")
@@ -303,6 +331,49 @@ class ConnectorPagesTest {
         assertEquals(listOf(CatalogEvent.Add("io.github.getsentry/sentry-mcp"), CatalogEvent.Search("web")), catalogEvents)
         assertEquals(listOf("link"), went)
         shot("s-catalog_dark")
+    }
+
+    /** [spoken] stands for a list on its way, and [waits] says for whom once it takes long. */
+    private fun assertComing(spoken: String, waits: String) {
+        composeRule.onNodeWithContentDescription(spoken).assertIsDisplayed()
+        composeRule.onNodeWithText(waits).assertDoesNotExist()
+        composeRule.mainClock.advanceTimeBy(5_000)
+        composeRule.onNodeWithContentDescription(spoken).assertIsDisplayed()
+        says(waits)
+    }
+
+    private fun assertNotComing(spoken: String, waits: String) {
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(spoken).assertDoesNotExist()
+        composeRule.onNodeWithText(waits).assertDoesNotExist()
+    }
+
+    @Test
+    fun aCatalogOnItsWayShowsThatItComes() {
+        var list by mutableStateOf<CatalogListUi>(CatalogListUi.Loading)
+        draw { CatalogScreen(CatalogUi(studio, "web", list), onBack = {}, onAddLink = {}, onAskForAccess = {}) {} }
+        val words = "Loading the catalog" to "Waiting for Studio to send its catalog."
+        assertComing(words.first, words.second)
+        shot("catalog-waits")
+        list = CatalogListUi.Failed("Couldn't read the catalog.")
+        assertNotComing(words.first, words.second)
+        says("Couldn't read the catalog.", "Try again")
+        list = CatalogListUi.Ready(emptyList(), all, more = false)
+        assertNotComing(words.first, words.second)
+        says("PostgreSQL")
+    }
+
+    @Test
+    fun aListOnItsWayShowsThatItComes() {
+        var list by mutableStateOf<ConnectorListUi>(ConnectorListUi.Loading)
+        draw { ConnectorsScreen(ConnectorsUi(studio, list), onBack = {}, onOpen = {}, onAdd = {}, onAskForAccess = {}) {} }
+        val words = "Loading connectors" to "Waiting for Studio to send its connectors."
+        assertComing(words.first, words.second)
+        list = ConnectorListUi.Unreadable
+        assertNotComing(words.first, words.second)
+        list = ConnectorListUi.Ready(rows)
+        assertNotComing(words.first, words.second)
+        says("Linear")
     }
 
     @Test
