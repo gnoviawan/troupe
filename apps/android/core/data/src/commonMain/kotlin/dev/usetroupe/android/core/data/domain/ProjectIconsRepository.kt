@@ -77,7 +77,10 @@ class ProjectIconsRepository(
     /** Where the computer has a project; no [path] is a project without a folder. */
     private data class Folder(val path: String?)
 
-    private class Found(val at: Long, val answer: Deferred<WorkspaceResult<String?>>)
+    /** What was asked at [at]. The next one who looks after [standsMs] asks again. */
+    private class Found(val at: Long, val answer: Deferred<WorkspaceResult<String?>>) {
+        var standsMs = DAY_MS
+    }
 
     /** What the computer has stored for a project. [Unread] until it said so, and for good on one that has no store. */
     private sealed interface Pick {
@@ -140,16 +143,20 @@ class ProjectIconsRepository(
         if (!update.state.exists) return null
         val icon = (update.state.value as? JsonObject)?.get("data") as? JsonObject
         val uri = (icon?.get("dataUri") as? JsonPrimitive)?.contentOrNull ?: return null
-        return ProjectIcon(uri, picked = true).takeIf { uri.startsWith("data:image/") }
+        return ProjectIcon(uri, picked = true).takeIf { uri.startsWith("data:image/") && uri.length <= MAX_CHARS }
     }
 
     /** One request for [folder], however many wait for it and even when none does any more. */
     private suspend fun ask(folder: String): WorkspaceResult<String?> {
-        val before = found[folder]?.takeIf { clock() - it.at < STANDS_MS }
+        val before = found[folder]?.takeIf { clock() - it.at < it.standsMs }
         val asked = before ?: Found(clock(), scope.async { atOnce.withPermit { find(folder) } }).also { found[folder] = it }
         val answer = asked.answer.await()
-        if ((answer as? WorkspaceResult.Failed)?.code == WorkspaceCodes.UNREACHABLE && found[folder] === asked) found.remove(folder)
-        return answer
+        asked.standsMs = when {
+            answer !is WorkspaceResult.Failed || answer.code in KNOWS_NO_ICONS -> DAY_MS
+            answer.code == WorkspaceCodes.UNREACHABLE -> 0
+            else -> MINUTE_MS
+        }
+        return if (answer is WorkspaceResult.Ok && (answer.value?.length ?: 0) > MAX_CHARS) WorkspaceResult.Ok(null) else answer
     }
 
     private fun keep(project: String, icon: ProjectIcon?): ProjectIcon? {
@@ -162,6 +169,13 @@ class ProjectIconsRepository(
 
     private companion object {
         const val STOP_AFTER_MS = 5_000L
-        const val STANDS_MS = 24 * 60 * 60 * 1000L
+        const val MINUTE_MS = 60_000L
+        const val DAY_MS = 24 * 60 * MINUTE_MS
+
+        /** The largest file the computer sends, 256 KB (`project_icon/remote.rs`), as a `data:` address. */
+        const val MAX_CHARS = 350_000
+
+        /** An older computer, which has no such route. Any other refusal can be over in a moment. */
+        val KNOWS_NO_ICONS = setOf(WorkspaceCodes.ROUTE_REFUSED, "HTTP_404", "not_implemented", "unsupported")
     }
 }

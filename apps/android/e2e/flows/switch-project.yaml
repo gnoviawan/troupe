@@ -28,7 +28,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Show"
     timeout: 10000
-# beta-service has an icon on the server, alpha-app shows its letter.
+# beta-service has an icon file. alpha-app shows the one of its Git host, or its letter without the internet.
 - waitForAnimationToEnd
 - takeScreenshot: switch-project-sheet
 - tapOn:

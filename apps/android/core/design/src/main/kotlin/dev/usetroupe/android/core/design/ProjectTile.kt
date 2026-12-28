@@ -1,5 +1,6 @@
 package dev.usetroupe.android.core.design
 
+import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.fillMaxSize
@@ -8,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -50,8 +52,9 @@ val LocalProjectLooks = staticCompositionLocalOf<ProjectLooks> { ProjectLooks.Pl
 @Composable
 fun ProjectTile(projectId: String, name: String, modifier: Modifier = Modifier) {
     val colors = TroupeTheme.colors
-    val look = LocalProjectLooks.current.of(projectId)
-    val picture = projectPicture(look.icon, RowTileSize)
+    val looks = LocalProjectLooks.current
+    // Another computer can have a project of the same id, and nothing of this one may stay in its row.
+    val (look, picture) = key(looks, projectId) { looks.of(projectId).let { it to projectPicture(it.icon, RowTileSize) } }
     val tint = if (picture == null) colors.projectTint(look.color) else null
     RowTile(modifier.clearAndSetSemantics {}, ground = picture?.ground ?: tint ?: colors.muted) {
         if (picture != null) {
@@ -126,9 +129,18 @@ private fun projectPicture(icon: String?, size: Dp): ProjectPicture? {
 internal fun drawIcon(icon: String, px: Int, colors: TroupeColors): ProjectPicture? {
     val data = parseDataUrl(icon)?.takeIf { it.mime.startsWith("image/") } ?: return null
     val image = runCatching {
-        data.bytes()?.let { if (data.mime == "image/svg+xml") drawSvgFile(it.decodeToString(), px, colors.isDark) else decodeSampledImage(it, px) }
+        data.bytes()?.let { if (data.mime == "image/svg+xml") drawSvgFile(it.decodeToString(), px, colors.isDark) else if (it.isSmallPicture()) decodeSampledImage(it, px) else null }
     }.getOrNull() ?: return null
     return listOf(colors.muted, colors.foreground)
         .firstOrNull { image.isSeenOn(it.compositeOver(colors.background)) }
         ?.let { ProjectPicture(image, it) }
 }
+
+/** 32 bytes can name a picture of a gigabyte, and some kinds are unpacked whole before they are made small. */
+private fun ByteArray.isSmallPicture(): Boolean {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(this, 0, size, bounds)
+    return maxOf(bounds.outWidth, bounds.outHeight) in 1..MAX_ICON_SIDE
+}
+
+private const val MAX_ICON_SIDE = 2048

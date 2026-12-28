@@ -136,7 +136,7 @@ fun parseAgentBrand(
 private val FORBIDDEN = Regex("<\\s*(style|image|a|foreignObject|script)\\b|<!DOCTYPE|<!ENTITY", RegexOption.IGNORE_CASE)
 
 /** Largest SVG text drawn; a logo is a few kilobytes. */
-private const val MAX_SVG_CHARS = 64 * 1024
+internal const val MAX_SVG_CHARS = 64 * 1024
 
 /**
  * Host or user SVG text, or null when it is not one plain `<svg>`. The web strips forbidden

@@ -466,7 +466,7 @@ class Fixture {
     for (const project of SEED.projects)
       await mkdir(join(this.workspace, project.dir), { recursive: true })
     await seedRepo(join(this.workspace, SEED.projects[0].dir))
-    // The icon the server finds for beta-service; alpha-app keeps its letter.
+    // The icon the server finds for beta-service. For alpha-app it asks the Git host.
     const publicDir = join(this.workspace, SEED.projects[1].dir, 'public')
     await mkdir(publicDir)
     await writeFile(join(publicDir, 'favicon.svg'), PROJECT_ICON)
