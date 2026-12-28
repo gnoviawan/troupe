@@ -30,7 +30,6 @@ fn after(work: &Work, how: TurnEnd) -> Step {
 fn a_stop_of_the_person_ends_it_whatever_the_member_says() {
     let stopped = Step::End(CrewWorkWhy::Stopped);
     assert_eq!(after(&says_done(true), TurnEnd::Stopped), stopped);
-    assert_eq!(after(&says(Wish::UserStopped), TurnEnd::Finished), stopped);
 }
 
 #[test]
@@ -46,6 +45,20 @@ fn a_question_halts_it_until_the_person_writes() {
     assert_eq!(after(&work, TurnEnd::Finished), Step::Round);
 }
 
+/// Three questions in a row bring nothing new, and the answers do.
+#[test]
+fn whoever_answers_a_question_does_not_read_that_it_is_stuck() {
+    let mut work = in_round();
+    for round in ["round-2", "round-3", "round-4"] {
+        work.wish = Some(Wish::AskUser);
+        work.turn_over(TurnEnd::Finished, 0);
+        assert!(work.is_asking());
+        work.turn_over(TurnEnd::Finished, 0);
+        assert_eq!((work.state, work.why), (CrewWorkState::Working, None));
+        work.begin_round(round);
+    }
+}
+
 #[test]
 fn a_job_with_a_proof_for_each_part_is_done() {
     let done = Step::End(CrewWorkWhy::Done);
@@ -54,6 +67,19 @@ fn a_job_with_a_proof_for_each_part_is_done() {
     two_of_three.total = Some(3);
     two_of_three.parts = vec![seen("One"), seen("Two")];
     assert_eq!(after(&two_of_three, TurnEnd::Finished), Step::Round);
+}
+
+/// The reply with the result is not there, and there is no button on what is
+/// done.
+#[test]
+fn a_job_is_not_done_when_the_turn_that_says_so_broke_off() {
+    let work = says_done(true);
+    assert_eq!(after(&work, TurnEnd::Failed), Step::Again { at: MINUTE });
+    let cut_off = TurnEnd::CutOff {
+        may_have_acted: true,
+    };
+    let restarted = Step::Halt(CrewWorkWhy::Restarted);
+    assert_eq!(after(&says_done(false), cut_off), restarted);
 }
 
 /// Also when the limit is reached, and only once.
@@ -94,6 +120,23 @@ fn an_error_is_tried_again_once() {
     assert_eq!(after(&work, TurnEnd::Failed), halted);
 }
 
+/// A round that the host cut off is none that failed, so the next one counts.
+#[test]
+fn rounds_cut_off_after_an_error_reach_the_limit() {
+    let mut work = in_round();
+    work.turn_over(TurnEnd::Failed, 0);
+    work.begin_round("again");
+    assert_eq!(work.rounds, 1);
+    let cut_off = TurnEnd::CutOff {
+        may_have_acted: false,
+    };
+    for rounds in 2..=4 {
+        work.turn_over(cut_off, 0);
+        work.begin_round("next");
+        assert_eq!(work.rounds, rounds);
+    }
+}
+
 #[test]
 fn what_stops_a_round_from_outside_says_so() {
     let work = in_round();
@@ -104,6 +147,12 @@ fn what_stops_a_round_from_outside_says_so() {
         why: Some(CrewWorkWhy::AiLimit),
     };
     assert_eq!(limit(Some(HOUR)), waits);
+    let halted = Step::Halt(CrewWorkWhy::AiLimit);
+    assert_eq!(limit(Some(0)), halted, "it still stands at its time");
+    let mut last = in_round();
+    last.rounds = last.rounds_max + 1;
+    let until = Some(HOUR);
+    assert_eq!(after(&last, TurnEnd::AiLimit { until }), halted);
     let cut_off = |may_have_acted| after(&work, TurnEnd::CutOff { may_have_acted });
     assert_eq!(cut_off(true), Step::Halt(CrewWorkWhy::Restarted));
     assert_eq!(cut_off(false), Step::Round);

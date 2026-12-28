@@ -65,7 +65,7 @@ pub fn decide(work: &Work, how: TurnEnd, now: u64) -> Step {
     let is_last_look = is_round && work.last_look == LastLook::Due;
     let is_silent = work.wish.is_none();
 
-    if how == TurnEnd::Stopped || work.wish == Some(Wish::UserStopped) {
+    if how == TurnEnd::Stopped {
         return Step::End(CrewWorkWhy::Stopped);
     }
     if how == TurnEnd::NeedsYou {
@@ -83,9 +83,10 @@ pub fn decide(work: &Work, how: TurnEnd, now: u64) -> Step {
     if work.wish == Some(Wish::AskUser) {
         return Step::Halt(CrewWorkWhy::Asks);
     }
-    // A last look that took nothing back confirms what was said before it.
-    let says_done =
-        work.wish == Some(Wish::Done) || (is_last_look && is_silent && how == TurnEnd::Finished);
+    // The reply is the result, so one that broke off is none. A last look that
+    // took nothing back confirms what was said before it.
+    let is_whole_turn = matches!(how, TurnEnd::Finished | TurnEnd::HandOffLimit);
+    let says_done = is_whole_turn && (work.wish == Some(Wish::Done) || (is_last_look && is_silent));
     if says_done && is_whole(work) {
         let is_checked = is_last_look || work.last_look == LastLook::Made || is_proven(work);
         return if is_checked {
@@ -104,13 +105,16 @@ pub fn decide(work: &Work, how: TurnEnd, now: u64) -> Step {
                 at: now.saturating_add(MINUTE_MS),
             }
         }
-        TurnEnd::AiLimit { until: Some(until) } => {
+        // One that stands when its time has come is no reason to try for ever.
+        TurnEnd::AiLimit { until: Some(until) }
+            if until > now && work.rounds <= work.rounds_max =>
+        {
             return Step::Wait {
                 until,
                 why: Some(CrewWorkWhy::AiLimit),
             }
         }
-        TurnEnd::AiLimit { until: None } => return Step::Halt(CrewWorkWhy::AiLimit),
+        TurnEnd::AiLimit { .. } => return Step::Halt(CrewWorkWhy::AiLimit),
         TurnEnd::CutOff {
             may_have_acted: true,
         } => return Step::Halt(CrewWorkWhy::Restarted),
@@ -145,6 +149,10 @@ pub fn decide(work: &Work, how: TurnEnd, now: u64) -> Step {
 pub fn counts_after(work: &Work, how: TurnEnd) -> Counts {
     let is_round = work.open_round.is_some();
     let mut counts = work.counts;
+    if work.is_asking() {
+        // The person answers, which is new too.
+        counts.since_new = 0;
+    }
     let has_news = has_news(work);
     if has_news {
         (counts.since_new, counts.looks) = (0, 0);
@@ -162,6 +170,8 @@ pub fn counts_after(work: &Work, how: TurnEnd) -> Counts {
             }
         }
         TurnEnd::Failed if is_round => counts.failed += 1,
+        // Only errors in a row are the same round again.
+        _ if is_round => counts.failed = 0,
         _ => {}
     }
     counts
