@@ -50,8 +50,8 @@ sealed interface MoveResult {
         override fun toString(): String = "SignedOut"
     }
 
-    /** The move stopped half way. Calling again goes on from there. */
-    data class Failed(val message: String?) : MoveResult {
+    /** The chat did not move or, when it had [started], stopped half way. Calling again goes on from there. */
+    data class Failed(val message: String?, val started: Boolean = true) : MoveResult {
         override fun toString(): String = "Failed"
     }
 }
@@ -118,7 +118,8 @@ class AccountMoves(
                 }
             }.also { running[chat] = it }
         }
-        return move.awaitOrNull() ?: noAnswer()
+        val result = move.awaitOrNull() ?: noAnswer()
+        return if (result is MoveResult.Failed) result.copy(started = !attempts[chat]?.asked.isNullOrEmpty()) else result
     }
 
     private suspend fun move(stop: ChatStop, limit: ChatLimit, to: AccountId): MoveResult {
@@ -267,11 +268,12 @@ class AccountMoves(
     /**
      * Ends [agent] when it runs no chat but [leaving]. Decided on a list read right before the kill, as
      * the host does in its own move (`src-tauri/src/acp/limit_runtime.rs` `release`), because a chat can
-     * join at any time and no watch tells. False when other chats keep it, null when the host did not say.
+     * join at any time and no watch tells. The list does not show a chat this phone is making right now, so
+     * [ChatActions.isJoined] counts too. False when other chats keep it, null when the host did not say.
      */
     private suspend fun endUnlessShared(agent: AgentId, leaving: SessionId?): Boolean? {
         val runs = (agents.refresh() ?: return null).firstOrNull { it.id == agent }?.ownsSession ?: return true
-        if (runs.any { it != leaving }) return false
+        if (runs.any { it != leaving } || actions.isJoined(agent)) return false
         if (runs == listOfNotNull(leaving)) {
             val killed = link.request(WsMethods.KillAgent, KillAgentPayload(agent))
             if (killed.okOrNull() == null) DataLog.warn("kill_agent in an account change failed: ${killed.failureLabel()}")

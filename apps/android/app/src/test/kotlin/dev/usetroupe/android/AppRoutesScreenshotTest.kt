@@ -1,10 +1,11 @@
 package dev.usetroupe.android
 
-import androidx.compose.ui.test.performTextInput
 import android.content.ComponentName
 import android.content.IntentFilter
 import android.speech.RecognitionService
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.data.domain.NewChatResult
@@ -53,6 +55,7 @@ import dev.usetroupe.android.nav.LastPlace
 import dev.usetroupe.android.nav.TroupeApp
 import dev.usetroupe.android.nav.computerRows
 import dev.usetroupe.android.nav.phoneRows
+import dev.usetroupe.android.notifications.Notifications
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.terminal.InMemoryTerminalNotes
 import dev.usetroupe.android.terminal.TerminalPort
@@ -64,6 +67,7 @@ import dev.usetroupe.android.ui.GithubViewModel
 import dev.usetroupe.android.ui.HomeViewModel
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
+import dev.usetroupe.android.ui.NotificationsViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellMapping
 import dev.usetroupe.android.ui.ShellViewModel
@@ -71,8 +75,6 @@ import dev.usetroupe.android.ui.TerminalViewModel
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import dev.usetroupe.android.notifications.Notifications
-import dev.usetroupe.android.ui.NotificationsViewModel
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -300,14 +302,16 @@ class AppRoutesScreenshotTest {
         show(App(hosts, sessions, LastPlace(hostId = Fixtures.HOST_A, chatId = "c1")), "07_chat_restored_light", dark = false)
     }
 
-    /** Taps a live strip segment by its label: "Changes, 2 files, …", "Subagents, 1". */
-    private fun openStripSegment(label: String) {
-        composeRule.onNode(hasContentDescription(label, substring = true) and hasClickAction()).performClick()
+    /** Opens Work from the line over the input, on [tab]. */
+    private fun openWork(tab: String) {
+        composeRule.onNodeWithTag("work-line").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasText(tab, substring = true) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).performClick()
     }
 
     /** A restored chat whose finished turn did real work: a thought, reads, a subagent, two edits, a test run, a plan. */
     private fun workChat(): App {
-        // No repository: the Changes segment counts the files this chat's calls changed.
+        // No repository: Changes counts the files this chat's calls changed.
         val ws = FakeWorkspace(files = FakeWorkspaceApi(isRepo = false)).apply {
             live(WorkFixtures.CHAT)
             transcript(WorkFixtures.CHAT, WorkFixtures.transcript())
@@ -329,35 +333,35 @@ class AppRoutesScreenshotTest {
 
     @Test
     fun chatWorkChangesSheet() = show(workChat(), "15_chat_work_changes_sheet_dark") {
-        openStripSegment("Changes, ")
+        openWork("Changes")
     }
 
     @Test
     fun chatWorkSubagentsSheet() = show(workChat(), "16_chat_work_subagents_sheet_dark") {
-        openStripSegment("Subagents, ")
+        openWork("Subagents")
     }
 
-    /** A subagent opened from the Work sheet: the same chat screen, "From Claude Code", Parent. */
+    /** A subagent opened from the Work sheet: the same chat screen, "From Claude Code". */
     @Test
     fun chatWorkSubagent() {
         val app = workChat()
         show(app, "19_chat_work_subagent_dark") {
-            openStripSegment("Subagents, ")
+            openWork("Subagents")
             composeRule.waitForIdle()
             app.vms.chat.onWork(WorkEvent.OpenSubagent(WorkFixtures.DISPATCH, listOf(WorkFixtures.DISPATCH)))
         }
     }
 
-    /** Parent goes back to the chat, the Work sheet still up on Subagents. */
+    /** Back goes to the chat, the Work sheet still up on Subagents. */
     @Test
     fun chatWorkSubagentBack() {
         val app = workChat()
         show(app, "20_chat_work_subagent_back_dark") {
-            openStripSegment("Subagents, ")
+            openWork("Subagents")
             composeRule.waitForIdle()
             app.vms.chat.onWork(WorkEvent.OpenSubagent(WorkFixtures.DISPATCH, listOf(WorkFixtures.DISPATCH)))
             composeRule.waitForIdle()
-            composeRule.onNode(hasContentDescription("Back to ", substring = true) and hasClickAction()).performClick()
+            composeRule.onNodeWithContentDescription("Back").performClick()
         }
     }
 

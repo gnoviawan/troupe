@@ -2,6 +2,7 @@ package dev.usetroupe.android.feature.chat.composer
 
 import dev.usetroupe.android.core.design.AgentLogoSpec
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -10,22 +11,21 @@ class PickerSectionsTest {
     private val picker = PickerFakes.chat
 
     @Test
-    fun settingsShowEffortThenTheModeRowThenFastInTheAgentsOwnIds() {
-        val rows = pickerSheet(picker).settings
+    fun settingsShowEffortThenFastInTheAgentsOwnIds() {
+        val rows = settingRows(picker.options)
         val effort = rows[0] as SettingRow.Segmented
         assertEquals("thought_level", effort.optionId)
-        assertEquals(listOf("Low", "Medium", "High"), effort.segments.map { it.label })
+        assertEquals(listOf("Low", "Medium", "High", "Max"), effort.segments.map { it.label })
         assertEquals("high", effort.value)
 
-        assertEquals(SettingRow.Mode("mode", "Mode", "default", "Ask first"), rows[1])
-        assertEquals(SettingRow.Toggle("fast", "Fast replies", checked = false), rows[2])
-        assertEquals(3, rows.size)
+        assertEquals(SettingRow.Toggle("fast", "Fast replies", checked = false), rows[1])
+        assertEquals("the mode has its own sheet", 2, rows.size)
     }
 
     @Test
     fun settingsTheAgentDoesNotOfferAreHidden() {
-        assertTrue(pickerSheet(picker.copy(options = emptyList())).settings.isEmpty())
-        val onlyFast = pickerSheet(picker.copy(options = listOf(AgentOption.Toggle("fast", "Fast replies", true)))).settings
+        assertTrue(settingRows(emptyList()).isEmpty())
+        val onlyFast = settingRows(listOf(AgentOption.Toggle("fast", "Fast replies", true)))
         assertEquals(listOf<SettingRow>(SettingRow.Toggle("fast", "Fast replies", true)), onlyFast)
     }
 
@@ -35,18 +35,9 @@ class PickerSectionsTest {
             id = "context",
             label = "Context window",
             value = "200k",
-            choices = listOf("50k", "100k", "200k", "1m").map { OptionChoice(it, it.uppercase()) },
+            choices = listOf("50k", "100k", "200k", "500k", "1m").map { OptionChoice(it, it.uppercase()) },
         )
-        val modes = AgentOption.Choice(
-            id = "mode",
-            label = "Mode",
-            value = "bypassPermissions",
-            isMode = true,
-            choices = listOf("default", "acceptEdits", "plan", "auto", "bypassPermissions").map { OptionChoice(it, it) },
-        )
-        val rows = settingRows(listOf(context, modes))
-        assertEquals(SettingRow.Choices("context", "Context window", "200K"), rows[0])
-        assertEquals("the mode row names a risky mode too", SettingRow.Mode("mode", "Mode", "bypassPermissions", "bypassPermissions"), rows[1])
+        assertEquals(listOf<SettingRow>(SettingRow.Choices("context", "Context window", "200K")), settingRows(listOf(context)))
     }
 
     @Test
@@ -56,20 +47,14 @@ class PickerSectionsTest {
         assertEquals(ModelPickerEvent.SetOption("mode", "plan"), optionPick(mode, "plan", picker.agentId))
         assertNull("the current value changes nothing", optionPick(mode, "default", picker.agentId))
 
-        var p = picker.reduce(ModelPickerEvent.Open).reduce(ModelPickerEvent.RequestBypass("mode", "bypassPermissions"))
-        assertEquals(listOf<ModelSheetRoute>(ModelSheetRoute.ConfirmBypass("mode", "bypassPermissions")), p.path)
+        var p = picker.reduce(ModelPickerEvent.OpenMode).reduce(ModelPickerEvent.RequestBypass("mode", "bypassPermissions"))
+        assertEquals(listOf(ModelSheetRoute.Mode, ModelSheetRoute.ConfirmBypass("mode", "bypassPermissions")), p.path)
         assertEquals("default", (p.options[1] as AgentOption.Choice).value)
-        assertTrue("cancel goes back without a change", p.reduce(ModelPickerEvent.Back).path.isEmpty())
+        assertEquals("cancel goes back without a change", listOf<ModelSheetRoute>(ModelSheetRoute.Mode), p.reduce(ModelPickerEvent.Back).path)
 
         p = p.reduce(ModelPickerEvent.SetOption("mode", "bypassPermissions"))
-        assertTrue(p.path.isEmpty())
         assertEquals("bypassPermissions", (p.options[1] as AgentOption.Choice).value)
-        assertTrue("the sheet stays open on its root", p.sheetOpen)
-
-        val fromList = picker.reduce(ModelPickerEvent.OpenOption("mode"))
-            .reduce(ModelPickerEvent.RequestBypass("mode", "bypassPermissions"))
-            .reduce(ModelPickerEvent.SetOption("mode", "bypassPermissions"))
-        assertTrue("a confirm from the choice list lands on the root", fromList.path.isEmpty())
+        assertFalse("a picked mode closes its sheet", p.sheetOpen)
     }
 
     @Test
@@ -81,17 +66,17 @@ class PickerSectionsTest {
             AgentChoice("codex", "Codex"),
             AgentChoice("claude", "Claude Code"),
         )
-        val sheet = pickerSheet(picker.copy(agents = mixed))
-        assertEquals("ready ones, A to Z", listOf("claude", "codex"), sheet.agents.map { it.id })
+        val sheet = pickerAgents(picker.copy(agents = mixed))
+        assertEquals("ready ones, A to Z", listOf("claude", "codex"), sheet.ready.map { it.id })
         assertEquals("setup A to Z ignoring case, then install", listOf("aider", "gemini", "devin"), sheet.more.map { it.id })
-        val busy = pickerSheet(ComposerFakes.fakeLongrun)
-        assertEquals("all 48 of a busy host", 48, busy.agents.size + busy.more.size)
+        val busy = pickerAgents(ComposerFakes.fakeLongrun)
+        assertEquals("all 48 of a busy host", 48, busy.ready.size + busy.more.size)
     }
 
     @Test
     fun theCurrentAgentStaysOnTheRootEvenWhenItCannotStart() {
-        val sheet = pickerSheet(PickerFakes.agentPickerInstall.picker)
-        assertTrue(sheet.agents.any { it.id == "devin" })
+        val sheet = pickerAgents(PickerFakes.agentPickerInstall.picker)
+        assertTrue(sheet.ready.any { it.id == "devin" })
         assertTrue(sheet.more.none { it.id == "devin" })
     }
 
@@ -100,6 +85,8 @@ class PickerSectionsTest {
         val more = picker.reduce(ModelPickerEvent.OpenMoreAgents)
         assertEquals(listOf<ModelSheetRoute>(ModelSheetRoute.MoreAgents), more.path)
         assertTrue(more.reduce(ModelPickerEvent.PickAgent("gemini")).path.isEmpty())
+        val left = more.copy(sheetOpen = true).reduce(ModelPickerEvent.OpenAgents)
+        assertTrue("another page is no place for the sheet", !left.sheetOpen && left.path.isEmpty())
     }
 
     @Test
@@ -111,14 +98,23 @@ class PickerSectionsTest {
     }
 
     @Test
-    fun anAgentThatCannotStartSaysWhereToSetItUp() {
-        assertNull(pickerSheet(picker).hint)
+    fun theModesOfAnAgentThatIsReplacedNextAreGone() {
+        val armed = PickerFakes.chat.copy(armedId = "codex")
+        assertEquals("the one that starts does not take them over", emptyList<LauncherMode>(), armed.launcherModes)
+        assertFalse(armed.reduce(ModelPickerEvent.OpenMode).sheetOpen)
+        assertTrue(PickerFakes.chat.launcherModes.isNotEmpty())
+        assertTrue(PickerFakes.chat.reduce(ModelPickerEvent.OpenMode).sheetOpen)
+    }
+
+    @Test
+    fun anAgentThatCannotStartSaysWhy() {
+        assertNull(agentHint(picker.agent!!))
         assertEquals(
-            "Devin isn't on this computer yet. Add it in Troupe on the computer.",
-            pickerSheet(PickerFakes.agentPickerInstall.picker).hint,
+            "It is not on this computer yet.",
+            agentHint(PickerFakes.agentPickerInstall.picker.agent!!),
         )
         assertEquals(
-            "Gemini CLI needs setup. Finish it in Troupe on the computer.",
+            "It is on this computer and not set up yet.",
             agentHint(AgentChoice("gemini", "Gemini CLI", group = AgentGroup.Setup)),
         )
     }

@@ -6,10 +6,13 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
@@ -40,8 +43,12 @@ class PickerScreenshotTest {
     private fun launcher(name: String, state: LauncherUiState, dark: Boolean = true) =
         capture(name, dark) { HomePage(state) }
 
-    private fun composer(name: String, state: ComposerUiState, dark: Boolean = true, voice: VoicePhase = VoicePhase.Idle) =
-        capture(name, dark) { ComposerScreen(state, onEvent = {}, voice = StaticVoiceInput(voice, PickerFakes.dictationLanguages), opening = rememberComposerOpening(open = true)) }
+    private fun composer(name: String, state: ComposerUiState, dark: Boolean = true, voice: VoicePhase = VoicePhase.Idle, text: Float = 1f, open: Boolean = true) =
+        capture(name, dark) {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, text)) {
+                ComposerScreen(state, onEvent = {}, voice = StaticVoiceInput(voice, PickerFakes.dictationLanguages), opening = rememberComposerOpening(open = open))
+            }
+        }
 
     private fun languageSheet(name: String, languages: VoiceLanguages, all: Boolean = false, dark: Boolean = true) = capture(name, dark) {
         val voice = StaticVoiceInput(listening.copy(text = "Now do the same", partial = "for the tablet"), languages)
@@ -53,9 +60,9 @@ class PickerScreenshotTest {
 
     @Test fun homeLight() = launcher("home-composer-light", PickerFakes.newChat, dark = false)
 
-    @Test fun agentPicker() = composer("c-agent-picker", PickerFakes.agentPicker)
+    @Test fun agentPicker() = composer("c-model", PickerFakes.agentPicker)
 
-    @Test fun agentPickerLight() = composer("c-agent-picker-light", PickerFakes.agentPicker, dark = false)
+    @Test fun agentPickerLight() = composer("c-model-light", PickerFakes.agentPicker, dark = false)
 
     @Test fun agentPickerBeforeStart() = launcher("c-agent-picker-before-start", PickerFakes.agentPickerBeforeStart)
 
@@ -64,12 +71,31 @@ class PickerScreenshotTest {
     @Test fun agentPickerConfirm() = composer("c-agent-picker-confirm", PickerFakes.agentPickerConfirm)
 
     // Chat spec v2: flow B (agent sheet), the chips, flow H (voice).
-    @Test fun b1AgentSheet() = composer("b1-agent-sheet", PickerFakes.agentPicker)
-    @Test fun b1MoreAgents() = composer("b1-more-agents", PickerFakes.agentPickerMore)
+    @Test fun b1MoreAgents() = launcher("b1-more-agents", PickerFakes.agentPickerMore)
 
-    @Test fun b2ModelSheet() = composer("b2-model-sheet", PickerFakes.agentPickerModels)
+    @Test fun modes() = composer("c-mode", PickerFakes.agentPickerModes)
+    @Test fun modesLight() = composer("c-mode-light", PickerFakes.agentPickerModes, dark = false)
+    @Test fun modesBigText() = composer("c-mode-200", PickerFakes.agentPickerModes, text = 2f)
 
-    @Test fun b3ModeSheet() = composer("b3-mode-sheet", PickerFakes.agentPickerModes)
+    @Test fun manyModels() = composer("c-model-40", PickerFakes.agentPickerMany)
+    @Test fun noUsage() = composer("c-model-no-usage", PickerFakes.agentPickerNoUsage)
+    @Test fun nearLimit() = composer("c-model-near-limit", PickerFakes.agentPickerNearLimit)
+    @Test fun nearLimitLight() = composer("c-model-near-limit-light", PickerFakes.agentPickerNearLimit, dark = false)
+    @Test fun armedSheet() = composer("c-model-armed", PickerFakes.agentPickerArmed)
+
+    @Test fun limit() = composer("c-limit", ComposerFakes.limitReached, open = false)
+    @Test fun limitLight() = composer("c-limit-light", ComposerFakes.limitReached, dark = false, open = false)
+    @Test fun limitMoving() = composer("c-limit-moving", ComposerFakes.limitMoving)
+    @Test fun limitNoWay() = composer("c-limit-no-account", ComposerFakes.limitNoWay)
+    @Test fun limitOver() = composer("c-limit-over", ComposerFakes.limitOver)
+    @Test fun limitElsewhere() = composer("c-limit-elsewhere", ComposerFakes.limitMovedElsewhere)
+    @Test fun limitLongName() = composer("c-limit-long-name", ComposerFakes.limitLongName)
+
+    @Test @Config(qualifiers = "w360dp-h740dp-xxhdpi")
+    fun limitLongNameNarrowBigText() = composer("c-limit-long-name-360-200", ComposerFakes.limitLongName, text = 2f)
+
+    @Test @Config(qualifiers = "w360dp-h740dp-xxhdpi")
+    fun modelNarrowBigText() = composer("c-model-360-200", PickerFakes.agentPickerNearLimit, text = 2f)
 
     @Test fun chipsIdle() = composer("chips-idle", PickerFakes.idle)
 

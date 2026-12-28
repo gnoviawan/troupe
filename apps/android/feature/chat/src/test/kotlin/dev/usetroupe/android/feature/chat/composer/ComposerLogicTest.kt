@@ -107,6 +107,15 @@ class ComposerLogicTest {
         assertEquals(listOf("haiku"), filterModels(models, "fast").map { it.id })
         assertEquals(2, filterModels(models, "OPUS").size)
         assertEquals(models, filterModels(models, " "))
+        val many = List(40) { ModelChoice("m$it", "Model $it") }
+        assertEquals(listOf("m0", "m1", "m2", "m3", "m4"), firstModels(many, "m2").map { it.id })
+        assertEquals("the current one is always there", listOf("m0", "m1", "m2", "m3", "m39"), firstModels(many, "m39").map { it.id })
+    }
+
+    @Test
+    fun aLongAccountNameKeepsItsStartAndItsDomainOnTheButton() {
+        assertEquals("a.very.long.a…rk@example.com", "a.very.long.address.for.work@example.com".shortened())
+        assertEquals("me@example.com", "me@example.com".shortened())
     }
 
     @Test
@@ -120,17 +129,17 @@ class ComposerLogicTest {
     fun pickerNavigationIsLocal() {
         var p = ComposerFakes.claude.reduce(ModelPickerEvent.Open)
         assertTrue(p.sheetOpen)
-        p = p.reduce(ModelPickerEvent.OpenOption("mode"))
-        assertEquals(listOf<ModelSheetRoute>(ModelSheetRoute.Option("mode")), p.path)
-        p = p.reduce(ModelPickerEvent.SetOption("mode", "plan"))
+        p = p.reduce(ModelPickerEvent.OpenOption("context"))
+        assertEquals(listOf<ModelSheetRoute>(ModelSheetRoute.Option("context")), p.path)
+        p = p.reduce(ModelPickerEvent.SetOption("context", "1m"))
         assertTrue(p.path.isEmpty())
-        assertEquals("plan", (p.options[1] as AgentOption.Choice).value)
-        p = p.reduce(ModelPickerEvent.OpenModels).reduce(ModelPickerEvent.QueryChanged("son"))
-        assertEquals(listOf<ModelSheetRoute>(ModelSheetRoute.Models), p.path)
+        assertTrue("an option goes back to the sheet", p.sheetOpen)
+        assertEquals("1m", (p.options[3] as AgentOption.Choice).value)
+        p = p.reduce(ModelPickerEvent.QueryChanged("son"))
         assertEquals("son", p.query)
         p = p.reduce(ModelPickerEvent.PickAgent("codex"))
         assertEquals("the agent is the wiring's to change", "claude", p.agentId)
-        assertTrue(p.path.isEmpty())
+        assertTrue("another agent changes the sheet and does not close it", p.sheetOpen)
         assertEquals("", p.query)
         p = p.reduce(ModelPickerEvent.ToggleOption("fast", true))
         assertTrue((p.options[2] as AgentOption.Toggle).checked)
@@ -138,7 +147,10 @@ class ComposerLogicTest {
         assertFalse(p.sheetOpen)
         p = p.reduce(ModelPickerEvent.OpenMode)
         assertTrue(p.sheetOpen)
-        assertEquals(listOf<ModelSheetRoute>(ModelSheetRoute.Option("mode")), p.path)
+        assertEquals(listOf<ModelSheetRoute>(ModelSheetRoute.Mode), p.path)
+        p = p.reduce(ModelPickerEvent.SetOption("mode", "plan"))
+        assertEquals("plan", (p.options[1] as AgentOption.Choice).value)
+        assertFalse("a mode is one tap", p.sheetOpen)
         assertFalse(ComposerFakes.claude.copy(enabled = false).reduce(ModelPickerEvent.Open).sheetOpen)
     }
 

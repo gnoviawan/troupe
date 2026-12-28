@@ -174,6 +174,8 @@ private suspend fun CoroutineScope.onChatNav(app: NavScope, nav: ChatNav) {
             if (!shareMedia(app.context, nav.item)) Toast.makeText(app.context, "Couldn't share this file", Toast.LENGTH_SHORT).show()
         }
         ChatNav.OpenGit -> app.vms.shell.openGit()
+        ChatNav.Agents -> app.nav.push(SettingsRoute.Agents)
+        ChatNav.Accounts -> app.nav.push(SettingsRoute.Accounts)
         // The switched chat's new session replaces it on screen, so Back skips the old one.
         is ChatNav.Continue -> app.nav.editTab(Tab.Chats) { BackStack.continueChat(it, nav.chatId) }
     }
@@ -190,6 +192,8 @@ private suspend fun onLauncherNav(app: NavScope, nav: LauncherNav) {
             if (app.nav.tabs == sentFrom) app.nav.editTab(Tab.Chats) { BackStack.openStart(it, nav.startId) }
             settleStarts(app)
         }
+        LauncherNav.Agents -> app.nav.push(SettingsRoute.Agents)
+        LauncherNav.Accounts -> app.nav.push(SettingsRoute.Accounts)
     }
 }
 

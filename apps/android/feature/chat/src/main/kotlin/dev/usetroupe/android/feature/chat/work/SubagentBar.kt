@@ -5,58 +5,61 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.RaisedCard
 import dev.usetroupe.android.core.design.TroupeButton
+import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
+import dev.usetroupe.android.core.design.TroupeLayout
+import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
-import dev.usetroupe.android.core.design.troupeShadow
+import dev.usetroupe.android.core.design.hairlineBottom
 
 /**
- * What stands in for the composer on a subagent that has no chat of its own (mockup
- * `d-subagent-detail`): "Part of Claude Code's turn · read only", and Stop while it runs. The
- * screen asks "Stop agent?" before [onStop] acts: a modal here would only cover the bar.
+ * What stands where a chat has its input, on a subagent: only its agent writes to it. The line that says what runs is
+ * on the same surface, and under it who this belongs to, with Stop while it runs. The screen asks before [onStop]
+ * acts. With neither a [dock] nor [running] there is nothing.
  */
 @Composable
-fun SubagentReadOnlyBar(
+fun SubagentBar(
+    dock: WorkDock?,
     agentName: String?,
+    running: Boolean,
     canStop: Boolean,
     stopping: Boolean,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (dock == null && !running) return
     val colors = TroupeTheme.colors
-    val shape = RoundedCornerShape(20.dp)
-    Row(
-        modifier
-            .fillMaxWidth()
-            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 16.dp)
-            .heightIn(min = 56.dp)
-            .troupeShadow(TroupeTheme.shadows.control, shape, fill = colors.card)
-            .padding(start = 16.dp, end = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            "Part of ${possessive(agentName ?: "the agent")} turn · read only",
-            style = TroupeTheme.typography.row,
-            color = colors.mutedForeground,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (canStop) {
-            TroupeButton(
-                text = if (stopping) "Stopping…" else "Stop",
-                onClick = onStop,
-                variant = TroupeButtonVariant.Secondary,
-                enabled = !stopping,
-            )
+    RaisedCard(modifier.padding(top = 6.dp, bottom = 8.dp), shape = TroupeRadii.DockShape) {
+        dock?.let { WorkLineRow(it.line, it.onOpen, if (running) Modifier.hairlineBottom(colors.border) else Modifier) }
+        if (running) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = TroupeLayout.RaisedInset, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Part of ${possessive(agentName ?: "the agent")} turn. You can only read it.",
+                    style = TroupeTheme.typography.listSecond,
+                    color = colors.mutedForeground,
+                    modifier = Modifier.weight(1f),
+                )
+                if (canStop) {
+                    TroupeButton(
+                        text = if (stopping) "Stopping…" else "Stop",
+                        onClick = onStop,
+                        variant = TroupeButtonVariant.Secondary,
+                        size = TroupeButtonSize.PhoneSmall,
+                        enabled = !stopping,
+                    )
+                }
+            }
         }
     }
 }

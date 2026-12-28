@@ -11,12 +11,18 @@ import dev.usetroupe.android.core.data.connectors.RestartCheck
 import dev.usetroupe.android.core.data.connectors.RestartResult
 import dev.usetroupe.android.core.data.connectors.SkippedConnector
 import dev.usetroupe.android.core.data.domain.NewChatResult
+import dev.usetroupe.android.core.data.domain.SwitchAttempt
+import dev.usetroupe.android.core.data.domain.SwitchState
+import dev.usetroupe.android.core.data.domain.SwitchStep
+import dev.usetroupe.android.core.data.domain.SwitchTarget
 import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AgentCapabilities
 import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.CommandId
 import dev.usetroupe.android.core.model.ConnectorTransport
 import dev.usetroupe.android.core.model.McpCapabilities
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.fakes.FakeConnectors
 import dev.usetroupe.android.fakes.FakeConnectors.Companion.connector
 import dev.usetroupe.android.fakes.FakeSessions
@@ -269,7 +275,7 @@ class ConnectorsViewModelTest {
     fun aLateAnswerOfOneComputerSaysNothingOnAnother() = runTest(main.dispatcher) {
         val chat = openChat()
         watch()
-        val restart = ComposerEvent.Assist(AssistEvent.Connectors(ConnectorEvent.RestartChat))
+        val restart = ComposerEvent.Assist(AssistEvent.Connectors(ConnectorEvent.RestartChat()))
 
         host.refusal = ConnectorSave.Failed("INTERNAL", "disk full")
         answersAfterASwitch { vm.onEvent(ConnectorEvent.Switch("id-linear", false)) }
@@ -361,7 +367,7 @@ class ConnectorsViewModelTest {
         runCurrent()
         assertEquals(ChatConnectorsUi.Previous(RestartUi.Ready(stopsBackgroundWork = true)), chat.connectors())
 
-        chat.onComposer(ComposerEvent.Assist(AssistEvent.Connectors(ConnectorEvent.RestartChat)))
+        chat.onComposer(ComposerEvent.Assist(AssistEvent.Connectors(ConnectorEvent.RestartChat())))
         runCurrent()
         assertEquals(listOf("c1"), host.restarts)
         assertEquals("Chat restarted", vm.toast.value?.text)
@@ -381,10 +387,45 @@ class ConnectorsViewModelTest {
     }
 
     @Test
+    fun aChatOnItsWayToAnotherAgentCannotRestart() = runTest(main.dispatcher) {
+        val chat = openChat()
+        openPage(chat)
+        host.chatList.value = ChatConnectorList.Previous
+        ws.switchFlow("c1").value = SwitchState.Running(
+            SwitchTarget("codex", "Codex"),
+            SwitchAttempt(CommandId("1"), CommandId("2"), CommandId("3"), CommandId("4"), TurnId("5")),
+            SwitchStep.Spawning,
+        )
+        runCurrent()
+        assertEquals(ChatConnectorsUi.Previous(RestartUi.Blocked("This chat is moving to another agent.")), chat.connectors())
+    }
+
+    @Test
+    fun workThatStartedMeanwhileBringsTheQuestionAndTheYesGoesAlong() = runTest(main.dispatcher) {
+        val chat = openChat()
+        openPage(chat)
+        host.chatList.value = ChatConnectorList.Previous
+        host.restartResult = RestartResult.StopsWork
+        runCurrent()
+        assertEquals(ChatConnectorsUi.Previous(RestartUi.Ready(stopsBackgroundWork = false)), chat.connectors())
+
+        chat.onComposer(ComposerEvent.Assist(AssistEvent.Connectors(ConnectorEvent.RestartChat())))
+        runCurrent()
+        assertEquals(ChatConnectorsUi.Previous(RestartUi.Ready(stopsBackgroundWork = true)), chat.connectors())
+        assertNull(vm.toast.value)
+
+        host.restartResult = RestartResult.Restarted(AgentId("agent-2"), LaunchConnectors.None)
+        chat.onComposer(ComposerEvent.Assist(AssistEvent.Connectors(ConnectorEvent.RestartChat(mayStopWork = true))))
+        runCurrent()
+        assertEquals(listOf(false, true), host.mayStop)
+        assertEquals("Chat restarted", vm.toast.value?.text)
+    }
+
+    @Test
     fun aRestartThatLeftTheChatClosedSaysHowToOpenIt() = runTest(main.dispatcher) {
         host.restartResult = RestartResult.Failed(null, "spawn failed", closed = true)
         val chat = openChat()
-        chat.onComposer(ComposerEvent.Assist(AssistEvent.Connectors(ConnectorEvent.RestartChat)))
+        chat.onComposer(ComposerEvent.Assist(AssistEvent.Connectors(ConnectorEvent.RestartChat())))
         runCurrent()
         assertEquals("The chat closed and did not open again. Send a message to open it.", vm.toast.value?.text)
     }

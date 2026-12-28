@@ -89,7 +89,7 @@ import org.junit.Rule
 import org.junit.Test
 import dev.usetroupe.android.fakes.FakeWorkspaceApi
 import dev.usetroupe.android.feature.chat.work.ChangesSource
-import dev.usetroupe.android.feature.chat.work.SegmentCount
+import dev.usetroupe.android.feature.chat.work.workLine
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ViewModelsTest {
@@ -891,8 +891,8 @@ class ViewModelsTest {
         vm.show(WorkFixtures.CHAT)
         runCurrent()
         val work = vm.work.value
-        assertEquals(4, work.plan.size)
-        assertEquals(SegmentCount(1, running = true), work.strip.subagents)
+        assertTrue("its turn is over", work.plan.isEmpty())
+        assertEquals(1, work.workLine()?.subagents)
         val row = work.subagents.single()
         assertEquals(SubagentStatus.Running, row.status)
         assertTrue(row.canStop)
@@ -961,7 +961,7 @@ class ViewModelsTest {
         vm.show(WorkFixtures.CHAT)
         runCurrent()
         assertEquals(listOf("dev"), vm.work.value.background.map { it.command.toolCallId })
-        assertEquals(SegmentCount(1, running = true), vm.work.value.strip.background)
+        assertEquals("1 command running", vm.work.value.workLine()?.text)
 
         // A newer live event from the same agent replaces the snapshot; an older one does not.
         val live = HeldBackgroundCommands(agent, 4, listOf(command("dev", BackgroundCommandState.Ended)))
@@ -1092,8 +1092,7 @@ class ViewModelsTest {
         // The parent's own reply and plan are not the subagent's.
         assertFalse(rows.any { it is TranscriptRow.Assistant && "Dark mode" in it.markdown })
         assertTrue(screen.work.plan.isEmpty())
-        // Only three things differ from the main chat: the subtitle, "From <agent>" and Parent.
-        assertEquals("Add dark mode to settings", screen.work.parent)
+        // Only two things differ from the main chat: the subtitle and "From <agent>".
         assertEquals("Claude Code", (rows.first() as TranscriptRow.User).from)
         assertFalse("a subagent's screen cannot send", screen.work.canReply)
 
@@ -1164,6 +1163,10 @@ class ViewModelsTest {
         vm.onComposer(ComposerEvent.ToggleErrorDetails)
         runCurrent()
         assertTrue((vm.composer.value.notice as ComposerNotice.TurnError).detailsOpen)
+
+        prompt.value = PromptState(lastError = PromptError("internal", "It broke"))
+        runCurrent()
+        assertFalse("another failure starts closed", (vm.composer.value.notice as ComposerNotice.TurnError).detailsOpen)
     }
 
     @Test
@@ -1207,7 +1210,8 @@ class ViewModelsTest {
         assertEquals("→ Gemini CLI", composer.picker.label)
         assertEquals(ChatViewModel.ARMED_HINT, composer.picker.note)
         assertEquals("the armed agent answers next", "Gemini CLI", composer.agentName)
-        assertFalse("arming closes the sheet", composer.picker.sheetOpen)
+        assertTrue("the sheet stays and shows who is next", composer.picker.sheetOpen)
+        assertEquals(Fixtures.gemini.configId, composer.picker.pickedId)
 
         vm.pick(Fixtures.claude.configId)
         runCurrent()
@@ -1261,11 +1265,12 @@ class ViewModelsTest {
         vm.pick(Fixtures.gemini.configId)
         runCurrent()
 
+        assertFalse("the reason is on the page", vm.composer.value.picker.sheetOpen)
         assertEquals(SwitchState.Idle, ws.switchFlow("c2").value)
-        assertEquals(
-            "Could not switch agent: queued prompts are waiting — let them send before switching",
-            (vm.composer.value.notice as ComposerNotice.TurnError).message,
-        )
+        val notice = vm.composer.value.notice as ComposerNotice.TurnError
+        assertEquals("Could not switch agent: queued prompts are waiting — let them send before switching", notice.message)
+        // Retry would send the draft to the agent the user wants to leave.
+        assertFalse(notice.canRetry)
     }
 
     @Test
@@ -1298,7 +1303,9 @@ class ViewModelsTest {
         vm.show((navs.single() as ChatNav.Continue).chatId)
         runCurrent()
 
-        assertEquals(ChatViewModel.MARKER_NOT_SAVED, (vm.composer.value.notice as ComposerNotice.TurnError).message)
+        val notice = vm.composer.value.notice as ComposerNotice.TurnError
+        assertEquals(ChatViewModel.MARKER_NOT_SAVED, notice.message)
+        assertFalse("the message went out", notice.canRetry)
     }
 
     @Test

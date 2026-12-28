@@ -104,8 +104,9 @@ val ModelPickerState.launcherModes: List<LauncherMode>
  */
 internal val ModelPickerState.modeAgent: String get() = agent?.logo?.templateId?.takeIf { it.isNotBlank() } ?: agentId
 
-private val ModelPickerState.modeOption: AgentOption.Choice?
-    get() = options.filterIsInstance<AgentOption.Choice>().firstOrNull { it.isMode }
+/** Null too while another agent takes over next: that one starts in its own mode. */
+internal val ModelPickerState.modeOption: AgentOption.Choice?
+    get() = if (armedId != null) null else options.filterIsInstance<AgentOption.Choice>().firstOrNull { it.isMode }
 
 /** What the pill says of the model before Send. */
 internal const val DEFAULT_MODEL = "Default model"

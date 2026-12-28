@@ -1,6 +1,5 @@
 # Opens the open chat's agent sheet from the open composer's model chip and waits for TILE in it. The chip
-# reads "<model or agent>. ... . <chat's agent>"; AGENT is that agent. When more agents are Ready
-# than the tiles hold, TILE is behind More.
+# reads "<model or agent>. ... . <chat's agent>"; AGENT is that agent, TILE one that is ready.
 appId: ${APP_ID}
 ---
 - runFlow:
@@ -10,13 +9,5 @@ appId: ${APP_ID}
       - tapOn: "Message"
 - tapOn: "(?s).+\\. ${AGENT}"
 - extendedWaitUntil:
-    visible: "${TILE}|More agents"
+    visible: "${TILE}"
     timeout: 10000
-- runFlow:
-    when:
-      notVisible: "${TILE}"
-    commands:
-      - tapOn: "More agents"
-      - scrollUntilVisible:
-          element: "${TILE}"
-          timeout: 10000

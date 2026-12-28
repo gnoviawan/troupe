@@ -45,7 +45,7 @@ object ComposerFakes {
         ),
     )
 
-    /** Claude with models, favourites and the options card. */
+    /** Claude with models and options. */
     val claude = ModelPickerState(
         agentId = "claude",
         agentName = "Claude Agent",
@@ -55,7 +55,7 @@ object ComposerFakes {
         agents = manyAgents,
         models = ModelListState.Loaded(
             models = listOf(
-                ModelChoice("opus", "Opus 4.5", "Most capable for complex work", favorite = true),
+                ModelChoice("opus", "Opus 4.5", "Most capable for complex work"),
                 ModelChoice("sonnet", "Sonnet 4.5", "Best for everyday tasks"),
                 ModelChoice("haiku", "Haiku 4.5", "Fastest for quick answers"),
                 ModelChoice("opus-1m", "Opus 4.5 (1M context)", "Long sessions with large codebases"),
@@ -181,8 +181,7 @@ object ComposerFakes {
     val composerAddSheet = composerEmpty.copy(sheet = ComposerSheet.Add)
 
     val composerModelSheet = composerEmpty.copy(picker = claude.copy(sheetOpen = true))
-    val composerModeChoice = composerEmpty.copy(picker = claude.copy(sheetOpen = true, path = listOf(ModelSheetRoute.Option("mode"))))
-    val composerModels = composerEmpty.copy(picker = claude.copy(sheetOpen = true, path = listOf(ModelSheetRoute.Models)))
+    val composerModeChoice = composerEmpty.copy(picker = claude.copy(sheetOpen = true, path = listOf(ModelSheetRoute.Mode)))
     val composerModelsLoading = composerEmpty.copy(picker = claude.copy(sheetOpen = true, models = ModelListState.Loading()))
     val composerModelsFailed = composerEmpty.copy(
         picker = claude.copy(
@@ -349,6 +348,48 @@ object ComposerFakes {
         ),
     )
 
+    /** `d-plan`: the agent wants to start with its plan (`switch_mode` with the plan as its input). */
+    val planAsked = mockupChat.copy(
+        busy = true,
+        permission = PermissionRequest(
+            requestId = "perm-plan",
+            toolTitle = "Ready to code?",
+            agentName = "Claude Code",
+            options = listOf(
+                PermissionChoice("exit-plan-accept-edits", "Yes, auto-accept edits", PermissionKind.AllowAlways),
+                PermissionChoice("exit-plan-default", "Yes, manually approve edits", PermissionKind.AllowOnce),
+                PermissionChoice("reject", "No, keep planning", PermissionKind.RejectOnce),
+            ),
+            plan = """
+                # Rate limit the upload route
+
+                The limit lives in the config, so it changes without a deploy.
+
+                1. **Add a token bucket per user**
+                2. Return 429 with a retry time
+                3. Read the limit from the config
+                4. Cover the burst case in tests
+                5. Count requests without a user by address
+                6. Write one line in the changelog
+
+                Nothing else in the route changes.
+            """.trimIndent(),
+            agentId = "claude-acp",
+        ),
+    )
+
+    /** The same plan from an agent that offers [modes] to go on in: its answers, by id and words. */
+    fun planAsked(vararg modes: Pair<String, String>): ComposerUiState {
+        val request = planAsked.permission!!
+        return planAsked.copy(permission = request.copy(options = modes.map { (id, name) -> PermissionChoice(id, name, PermissionKind.AllowAlways) } + request.options.drop(1)))
+    }
+
+    /** [count] messages that wait, with the turn's agent taking one into it when [steer] is set. */
+    fun waiting(count: Int, steer: Boolean = false): ComposerUiState {
+        val words = listOf("Use 429, not 503", "Add a test for a burst of 50", "Then write one line in the changelog", "Check the docs of the upload route too")
+        return working.copy(queue = List(count) { QueuedPrompt("w$it", words[it % words.size]) }, canSteer = steer)
+    }
+
     /** v2 `I1`: the turn failed with the provider's reason. */
     val turnFailed = mockupChat.copy(
         notice = ComposerNotice.TurnError(
@@ -359,11 +400,28 @@ object ComposerFakes {
     )
     val turnFailedDetails = turnFailed.copy(notice = (turnFailed.notice as ComposerNotice.TurnError).copy(detailsOpen = true))
 
-    /** v2 `I3`: the provider's limit stopped the turn (`agent_error.providerCode`). */
-    val limitReached = mockupChat.copy(
-        notice = ComposerNotice.TurnError(
-            message = "Resets at 14:00. Continue on another account or agent.",
-            providerCode = "provider_session_limit",
+    private val limitNotice = ComposerNotice.Limit(
+        title = "Claude limit reached",
+        text = "The 5-hour limit on Work resets at 18:40. The task is saved.",
+        way = LimitWay.Account("Personal"),
+    )
+
+    /** `c-limit`: another account has room. */
+    val limitReached = mockupChat.copy(notice = limitNotice)
+    val limitMoving = mockupChat.copy(notice = limitNotice.copy(way = LimitWay.Moving("Personal")))
+
+    /** Every account is full and the computer cannot tell which one ran out. */
+    val limitNoWay = mockupChat.copy(notice = limitNotice.copy(text = "The weekly limit resets on Thursday at 09:00. The task is saved.", way = null))
+    val limitOver = mockupChat.copy(notice = limitNotice.copy(text = "The 5-hour limit on Work is over. You can go on.", way = LimitWay.Retry))
+    val limitMovedElsewhere = mockupChat.copy(
+        notice = limitNotice.copy(text = "This chat is on Personal already. Open it again there to go on.", way = LimitWay.Reopen),
+    )
+
+    /** An account is often named by its email. */
+    val limitLongName = mockupChat.copy(
+        notice = limitNotice.copy(
+            text = "The move to a.very.long.address.for.work@example.com stopped half way. The agent on the computer did not start again in time.",
+            way = LimitWay.Account("a.very.long.address.for.work@example.com"),
         ),
     )
 
