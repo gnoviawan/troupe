@@ -593,19 +593,21 @@ fn a_listing_that_answers_in_time_opens_the_row_and_a_refresh_failure_stays_sile
 
 #[test]
 fn a_tab_that_waits_for_its_save_closes_under_its_new_name() {
-    let mut s = editing(&["/w/alpha/a.rs"]);
-    s.session.workspace.step(model::workspace::Event::AddEditorTab("/w/alpha/a.rs".into(), None));
-    let tab = |s: &State, path: &str| {
+    let mut s = editing_on_a_host();
+    s.session.workspace.step(model::workspace::Event::AddEditorTab(A.into(), None));
+    let shows = |s: &State, path: &str| {
         let id = model::workspace::editor_tab_id(path);
         model::workspace::leaves(s.session.workspace.root()).iter().any(|leaf| leaf.tabs.iter().any(|tab| tab.id() == id))
     };
-    s.session.workspace.close(&model::workspace::editor_tab_id("/w/alpha/a.rs"));
+    rename_asked(&mut s);
+    assert!(rename_sent(&s));
+    s.session.workspace.close(&model::workspace::editor_tab_id(A));
     s.session.workspace.save_and_close();
     s.session.workspace.requests.clear();
-    s.save_and_close("/w/alpha/a.rs".into());
-    renamed(&mut s, "/w/alpha/a.rs", "/w/alpha/b.rs", false);
-    assert!(tab(&s, "/w/alpha/b.rs"), "it waits");
-    let write = crate::host::Fetch::FileWrite { path: "/w/alpha/b.rs".into(), content: "xdisk".into() };
-    s.editor_fetched(write, Ok(serde_json::Value::Null));
-    assert!(!tab(&s, "/w/alpha/b.rs"), "it is saved");
+    s.save_and_close(A.into());
+    assert!(s.session.editor_host.writes.is_empty(), "the save waits for the rename");
+    rename_answered(&mut s, Ok(serde_json::Value::Null));
+    assert!(shows(&s, B), "it waits under the new name");
+    write_answered(&mut s, B, "xdisk");
+    assert!(!shows(&s, B), "it is saved");
 }

@@ -30,6 +30,8 @@ enum Step {
     Edit(usize),
     /// The user opens the file in the pane.
     Open(usize, usize),
+    /// The file's tab is dragged from the first pane to the second.
+    Move(usize, usize, usize),
     /// The ✕ of the file's tab in the pane.
     Close(usize, usize),
     /// Close All in the pane's tab menu.
@@ -38,7 +40,7 @@ enum Step {
     Save,
     Discard,
     Cancel,
-    /// A save that is on its way ends.
+    /// The save of a file ends. Mostly tabs wait for it.
     Lands(Index, bool),
 }
 
@@ -46,6 +48,7 @@ fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
         3 => (0..FILES).prop_map(Step::Edit),
         2 => (0..PANES, 0..FILES).prop_map(|(pane, file)| Step::Open(pane, file)),
+        2 => (0..PANES, 0..PANES, 0..FILES).prop_map(|(from, to, file)| Step::Move(from, to, file)),
         6 => (0..PANES, 0..FILES).prop_map(|(pane, file)| Step::Close(pane, file)),
         1 => (0..PANES).prop_map(Step::CloseAll),
         4 => Just(Step::Save),
@@ -124,12 +127,12 @@ impl World {
 
     fn removed(&mut self, at: At) {
         self.tabs.remove(&at);
+        self.closing.retain(|closing| *closing != at);
         if self.dialog == Some(Dialog::One(at)) {
             self.dialog = None;
         }
         if !self.tabs.iter().any(|(_, file)| *file == at.1) {
             self.dirty.remove(&at.1);
-            self.closing.retain(|(_, file)| *file != at.1);
         }
     }
 
@@ -148,6 +151,21 @@ impl World {
                     self.ws.closed_files.retain(|closed| closed.path != path(*file));
                     self.ws.step(Event::AddTabToPane(self.panes[*pane].clone(), tab(*file), None));
                     self.tabs.insert((*pane, *file));
+                }
+            }
+            Step::Move(from, to, file) => {
+                let at = (*from, *file);
+                let there = self.tabs.iter().any(|at| at.0 == *to);
+                if self.dialog.is_some() || from == to || !there || !self.tabs.contains(&at) {
+                    return;
+                }
+                self.ws.step(Event::MoveTabToPane(store::editor_tab_id(&path(*file)), self.panes[*from].clone(), self.panes[*to].clone()));
+                // One that waits closes where it went, unless it met another tab of the file.
+                let waits = self.closing.contains(&at) && !self.tabs.contains(&(*to, *file));
+                self.tabs.insert((*to, *file));
+                self.removed(at);
+                if waits {
+                    self.closing.push((*to, *file));
                 }
             }
             Step::Close(pane, file) => {
@@ -223,10 +241,8 @@ impl World {
             }
             return;
         }
-        if self.closing.is_empty() {
-            return;
-        }
-        let file = self.closing[which(self.closing.len())].1;
+        // Also one that no tab waits for any more.
+        let file = if self.closing.is_empty() { which(FILES) } else { self.closing[which(self.closing.len())].1 };
         let done: Vec<At> = self.closing.iter().filter(|at| at.1 == file).copied().collect();
         self.closing.retain(|at| at.1 != file);
         if ok {
@@ -318,4 +334,66 @@ fn a_file_opened_again_stays_when_an_older_save_lands() {
     }
     world.ws.saved(&path(0));
     world.check().expect("it stays");
+}
+
+/// Closes the file with Save in the first pane, and returns the world.
+fn waiting(shown: &[Vec<bool>]) -> World {
+    let mut world = World::new(shown);
+    [Step::Edit(0), Step::Close(0, 0), Step::Save].iter().for_each(|step| world.step(step));
+    world
+}
+
+fn shows(world: &World, file: usize) -> usize {
+    let id = store::editor_tab_id(&path(file));
+    world.leaves().iter().filter(|leaf| leaf.tabs.iter().any(|tab| tab.id() == id)).count()
+}
+
+#[test]
+fn a_tab_that_waits_closes_in_the_new_split_it_was_dragged_to() {
+    let mut world = waiting(&vec![vec![true; FILES]; PANES]);
+    let (from, to) = (world.panes[0].clone(), world.panes[1].clone());
+    world.ws.step(Event::MoveTabToNewSplit(store::editor_tab_id(&path(0)), from, to, model::workspace::Position::Bottom));
+    assert_eq!(shows(&world, 0), PANES);
+    world.ws.saved(&path(0));
+    assert_eq!(shows(&world, 0), PANES - 1);
+    let others = store::find_leaf(world.ws.root(), &world.panes[1]).expect("the second pane");
+    assert!(others.tabs.iter().any(|tab| tab.id() == store::editor_tab_id(&path(0))), "the second pane keeps its own");
+}
+
+#[test]
+fn a_tab_that_waits_outlasts_a_visit_to_another_project() {
+    let mut world = waiting(&vec![vec![false; FILES]; PANES]);
+    world.ws.activate("q", None);
+    world.ws.step(Event::AddEditorTab(path(0), None));
+    world.ws.activate("p", None);
+    assert_eq!(shows(&world, 0), 1);
+    world.ws.saved(&path(0));
+    assert_eq!(shows(&world, 0), 0);
+}
+
+#[test]
+fn a_save_that_lands_in_another_project_closes_no_tab_there() {
+    let mut world = waiting(&vec![vec![false; FILES]; PANES]);
+    world.ws.activate("q", None);
+    world.ws.step(Event::AddEditorTab(path(0), None));
+    world.ws.saved(&path(0));
+    assert_eq!(shows(&world, 0), 1);
+}
+
+/// Close without a pane, as a shortcut does, is for the first pane that shows the file.
+#[test]
+fn a_close_without_a_pane_is_for_the_first_one() {
+    let shown = [vec![false; FILES], vec![true, false, false], vec![false; FILES]];
+    for again in [false, true] {
+        let mut world = World::new(&shown);
+        world.step(&Step::Edit(0));
+        world.ws.close(&store::editor_tab_id(&path(0)));
+        world.ws.save_and_close();
+        if again {
+            world.ws.close_in_pane(&world.panes[0].clone(), &store::editor_tab_id(&path(0)));
+            world.ws.save_and_close();
+        }
+        world.ws.saved(&path(0));
+        assert_eq!(shows(&world, 0), 1, "asked again: {again}");
+    }
 }

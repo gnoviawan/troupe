@@ -482,7 +482,13 @@ impl State {
         if !self.session.editors.docs.docs.contains_key(&path) {
             self.sync_editors();
         }
-        if self.session.editors.docs.docs.contains_key(&path) {
+        let conflict = self.session.editors.docs.docs.get(&path).is_some_and(|doc| doc.draft_conflict.is_some());
+        if conflict {
+            log::warn!("[editor] save and close: the file has an unresolved draft conflict");
+            self.session.editor_host.closing.remove(&path);
+            self.session.workspace.save_blocked(&path);
+            self.toasts.push(self.now, ToastKind::Warning, "Resolve the draft conflict first".to_owned(), None);
+        } else if self.session.editors.docs.docs.contains_key(&path) {
             self.session.editors.save(&path);
         } else if self.session.workspace.files.get(&path).is_none_or(|f| !f.is_dirty || f.draft_content.is_none()) {
             self.session.editor_host.closing.remove(&path);

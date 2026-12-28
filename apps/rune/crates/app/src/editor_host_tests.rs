@@ -604,3 +604,31 @@ fn a_tab_whose_save_failed_does_not_close_with_a_later_save() {
     s.session.workspace.saved("/p/a.md");
     assert_eq!(tabs(&s), before);
 }
+
+/// React asks to resolve the conflict and shows the file (`blockSaveOnDraftConflict`).
+#[test]
+fn save_in_the_dialog_with_a_draft_conflict_shows_the_file_and_does_not_close_it_later() {
+    use model::workspace::{Direction, Event as Pane, Tab, editor_tab_id, leaves};
+    let mut s = State::default();
+    let tab = |path: &str| Tab::Editor { id: editor_tab_id(path), file_path: path.into() };
+    activate_project(&mut s, "project-a", "/p", vec![json!({ "type": "editor", "filePath": "/p/a.md" })], vec![file("/p/a.md", true)], "edit-/p/a.md");
+    dirty_editor(&mut s, "/p/a.md");
+    let first = leaves(s.session.workspace.root())[0].id.clone();
+    s.session.workspace.step(Pane::AddTabToPane(first.clone(), tab("/p/c.md"), None));
+    s.session.workspace.step(Pane::SplitPane(first.clone(), Direction::Horizontal, tab("/p/d.md"), None, None));
+    let doc = s.session.editors.docs.docs.get_mut("/p/a.md").expect("doc");
+    doc.draft_conflict = Some(model::editor::Draft { content: "draft".into(), saved_at: 1.0 });
+    let before = tabs(&s);
+    s.session.workspace.close_in_pane(&first, "edit-/p/a.md");
+    s.session.workspace.save_and_close();
+    s.session.workspace.requests.clear();
+    s.save_and_close("/p/a.md".into());
+    assert_eq!(titles(&s), ["Resolve the draft conflict first"]);
+    let tree = s.session.workspace.tree();
+    assert_eq!(tree.active_pane_id, first);
+    assert_eq!(leaves(&tree.root)[0].active_tab_id.as_deref(), Some("edit-/p/a.md"), "the file with its banner is shown");
+    assert!(s.session.editors.effects.is_empty() && s.session.editor_host.closing.is_empty());
+
+    s.session.workspace.saved("/p/a.md");
+    assert_eq!(tabs(&s), before, "a later save closes nothing");
+}

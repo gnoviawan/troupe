@@ -362,7 +362,6 @@ impl State {
             }
             if self.session.editor_host.closing.remove(&path) {
                 self.session.editor_host.closing.insert(moved.clone());
-                self.session.workspace.save_moved(&path, &moved);
             }
             if self.session.editor_host.auto.writing.remove(&path) {
                 self.session.editor_host.auto.writing.insert(moved.clone());
