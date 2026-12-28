@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.usetroupe.android.core.design.PageHeader
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerFakes
@@ -70,7 +71,7 @@ abstract class WhileItWorksScreenshots(private val look: String, private val dar
         composeRule.setContent {
             TroupeTheme(dark = dark, reducedMotion = true) {
                 Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) {
-                    BackTopBar(title = "Rate limit the upload route", subtitle = "api-server · rate-limit", onBack = {})
+                    PageHeader(title = "Rate limit the upload route", line = "api-server · rate-limit", onBack = {})
                     ChatWorkScreen(work, onEvent = { events += it }, modifier = Modifier.weight(1f), initialSheet = sheet) { dock ->
                         ComposerScreen(composer, onEvent = {}, opening = rememberComposerOpening(open = writing), transcript = { Spacer(Modifier.weight(1f)) }, dock = dock)
                     }

@@ -86,7 +86,7 @@ internal fun Modifier.widthAtMost(fraction: Float): Modifier = layout { measurab
 }
 
 /** An arrow or chevron that points the way the language reads. */
-internal fun Modifier.mirrorInRtl(): Modifier = composed {
+fun Modifier.mirrorInRtl(): Modifier = composed {
     if (LocalLayoutDirection.current == LayoutDirection.Rtl) Modifier.graphicsLayer { scaleX = -1f } else Modifier
 }
 

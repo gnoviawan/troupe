@@ -28,7 +28,11 @@ class FileViewScreenshotTest {
 
     @Test fun viewer() = capture("f_viewer_dark", FileViewSamples.viewer)
 
+    @Test fun viewerLight() = capture("f_viewer_light", FileViewSamples.viewer, dark = false)
+
     @Test fun viewerNoWrap() = capture("f_viewer_nowrap_dark", FileViewSamples.viewerNoWrap)
+
+    @Test fun readOnly() = capture("f_viewer_read_only_dark", FileViewSamples.viewer.copy(readOnlyReason = "This phone can only watch. Ask for full access on Studio."))
 
     @Test fun markdown() = capture("f_markdown_dark", FileViewSamples.markdownPreview)
 
@@ -38,9 +42,15 @@ class FileViewScreenshotTest {
 
     @Test fun editor() = capture("f_editor_dark", FileViewSamples.editor)
 
+    @Test fun editorLight() = capture("f_editor_light", FileViewSamples.editor, dark = false)
+
     @Test fun conflict() = capture("f_conflict_dark", FileViewSamples.conflict)
 
+    @Test fun conflictLight() = capture("f_conflict_light", FileViewSamples.conflict, dark = false)
+
     @Test fun leaveConfirm() = capture("f_leave_confirm_dark", FileViewSamples.leaveConfirm)
+
+    @Test fun leaveConfirmLight() = capture("f_leave_confirm_light", FileViewSamples.leaveConfirm, dark = false)
 
     @Test fun unsupported() = capture("f_unsupported_dark", FileViewSamples.unsupported)
 }

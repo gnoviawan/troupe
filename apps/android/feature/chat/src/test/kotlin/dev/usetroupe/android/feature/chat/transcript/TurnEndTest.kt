@@ -27,12 +27,12 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.usetroupe.android.core.design.PageHeader
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.model.ToolCallStatus
 import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.feature.chat.composer.ChatComposer
 import dev.usetroupe.android.feature.chat.composer.ComposerFakes
-import dev.usetroupe.android.feature.chat.work.BackTopBar
 import dev.usetroupe.android.feature.chat.work.LineStat
 import dev.usetroupe.android.feature.chat.work.LocalWorkEnvironment
 import dev.usetroupe.android.feature.chat.work.MessageRole
@@ -77,7 +77,7 @@ class TurnEndTest {
             TroupeTheme(dark = dark, reducedMotion = !motion) {
                 CompositionLocalProvider(LocalWorkEnvironment provides WorkEnvironment(nowMs = NOW, agentName = "Claude Code")) {
                     Column(Modifier.fillMaxSize().background(TroupeTheme.colors.terminalBg)) {
-                        BackTopBar(title = "Fix the flaky login test", subtitle = "Claude Code · troupe-web", onBack = {})
+                        PageHeader(title = "Fix the flaky login test", line = "Claude Code · troupe-web", onBack = {})
                         Box(Modifier.weight(1f)) {
                             ChatTranscriptScreen(
                                 state = state,
