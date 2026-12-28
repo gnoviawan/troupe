@@ -2397,14 +2397,17 @@ in the group. It stays that turn:
   or after an account move;
 - for what the agent still does in its chat after the turn ended, until other work begins there;
 - for a sub-agent, native or `subagent_start`, that was started in the turn, whatever the
-  chat does by then. One that works for no group counts for the turn that gives it more to do
-  from then on when that is for a group, "Just do it" or not, or goes on with work the member
-  began [by itself](#act). A turn of the member's own chat does not take it over the other way
-  round, except a `subagent_start` one that was done, which counts for any turn that gives it
-  more. A `subagent_start` one that still works for a group, or in such work, takes nothing
-  that is for another group or the other of the two (`busy`). A native one takes it, unless it
-  would no longer ask. When the member is let go meanwhile, one of a group that asks keeps asking, also with a profile
-  that approves everything;
+  chat does by then. When the member is let go meanwhile, one of a group that asks keeps
+  asking, also with a profile that approves everything. When it gets more to do:
+  - One that works for no group counts from then on for the turn that gives it more, when that
+    is for a group, "Just do it" or not, or goes on with work the member began
+    [by itself](#act).
+  - One that works for a group or in such work keeps counting for it when the member's own
+    chat gives it more.
+  - A `subagent_start` one that still works for one of them takes nothing that is for another
+    (`busy`). A native one takes it, and counts for it unless it would then no longer ask.
+  - A `subagent_start` one that was done counts for the turn that gives it more, whatever that
+    is for;
 - in the turn that delivers an edited draft (`crew_request_edit`).
 
 `permission_request` keeps the id of the turn the chat runs. When the host restarted since
