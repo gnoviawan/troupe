@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
@@ -386,6 +387,21 @@ class AgentPagesTest {
         composeRule.onNode(hasText("Codex") and isSelectable()).performClick()
         tap("Continue")
         assertEquals(listOf(AccountsEvent.PickProvider(AccountProvider.Codex), AccountsEvent.SaveName), accountEvents)
+    }
+
+    @Test
+    fun aSuggestedNameCanBeWrittenOn() {
+        var sheet by mutableStateOf(AccountSheet.Add(AccountProvider.entries, AccountProvider.Claude))
+        draw(dark = true, textScale = 1f) {
+            AccountsScreen(AccountsUiState(studio, accounts, sheet), onBack = {}, onAskForAccess = {}, onOpenUrl = {}, secrets = secrets) {
+                if (it is AccountsEvent.NameChange) sheet = sheet.copy(name = it.name)
+            }
+        }
+        val name = composeRule.onNodeWithContentDescription("Name")
+        name.performClick()
+        tap("Team")
+        name.performTextInput(" 2")
+        composeRule.runOnIdle { assertEquals("Team 2", sheet.name) }
     }
 
     @Test

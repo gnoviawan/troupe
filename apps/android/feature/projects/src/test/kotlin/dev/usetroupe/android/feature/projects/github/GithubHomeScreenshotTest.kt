@@ -6,19 +6,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.usetroupe.android.core.data.github.GithubItemKind
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.projects.shell.ScopeLink
 import dev.usetroupe.android.feature.projects.shell.ShellSamples
@@ -26,6 +31,7 @@ import dev.usetroupe.android.feature.projects.shell.Tab
 import dev.usetroupe.android.feature.projects.shell.TroupeTabBar
 import dev.usetroupe.android.feature.projects.shell.scope
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -186,6 +192,20 @@ class GithubHomeScreenshotTest {
     }
 
     @Test
+    fun aSearchThatIsOpenAgainGoesOnBehindItsWords() {
+        show(GithubHomeSamples.searching())
+        composeRule.onNodeWithContentDescription("Search issues and pull requests").performTextInput("s")
+        assertEquals(listOf<GithubHomeEvent>(GithubHomeEvent.Search("uploads")), events)
+    }
+
+    @Test
+    fun aFailureComesBeforeTheOtherWords() {
+        fun words(checks: ChecksTone) = GithubRowUi(GithubItemKind.Pr, 1, "", "Review asked, Draft", checks, "").quiet(Color.Red)?.text
+        assertEquals("Checks failed, Review asked, Draft", words(ChecksTone.Failed))
+        assertEquals("Review asked, Draft, Checks passed", words(ChecksTone.Passed))
+    }
+
+    @Test
     @Config(qualifiers = "w320dp-h640dp-xhdpi")
     fun onTheSmallestPhone() = everyPage("320", textScale = 1f)
 
@@ -199,6 +219,9 @@ class GithubHomeScreenshotTest {
         "github-search" to @Composable { GithubHomeScreen(GithubHomeSamples.searching(), ShellSamples.home().scope(Tab.GitHub), onEvent = {}, tabBar = { TroupeTabBar(current = Tab.GitHub, attentionCount = 3, onSelect = {}) }) },
     )
 
+    /** The last row of a list that is longer than the screen at 150% text. */
+    private val ends = mapOf("github-search" to "Swap the icon set")
+
     /** The top of each page, and its end. */
     private fun everyPage(size: String, textScale: Float) {
         var name by mutableStateOf(pages.keys.first())
@@ -211,8 +234,11 @@ class GithubHomeScreenshotTest {
             name = page
             composeRule.waitForIdle()
             composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/small/$size-$page.png")
-            repeat(4) { composeRule.onRoot().performTouchInput { swipeUp() } }
+            if (size == "150") ends[page]?.let { assertFalse(it, composeRule.onNodeWithText(it, useUnmergedTree = true).isDisplayed()) }
+            // From the middle of the list: the bar at the bottom does not scroll it.
+            repeat(6) { composeRule.onRoot().performTouchInput { swipeUp(startY = height * 0.55f, endY = height * 0.15f) } }
             composeRule.waitForIdle()
+            ends[page]?.let { composeRule.onNodeWithText(it, useUnmergedTree = true).assertIsDisplayed() }
             composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/small/$size-$page-end.png")
         }
     }

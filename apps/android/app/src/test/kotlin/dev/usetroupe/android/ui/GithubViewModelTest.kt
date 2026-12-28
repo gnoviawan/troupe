@@ -90,7 +90,7 @@ class GithubViewModelTest {
             listOf(
                 GithubRowUi(GithubItemKind.Pr, 125, "Rate limit the upload route", "Review asked", ChecksTone.Passed, "1h"),
                 GithubRowUi(GithubItemKind.Pr, 128, "Fix the flaky login test", null, ChecksTone.Running, "4m"),
-                GithubRowUi(GithubItemKind.Pr, 127, "Add dark mode to settings", "Draft", null, "19:33"),
+                GithubRowUi(GithubItemKind.Pr, 127, "Add dark mode to settings", "Draft", null, "Yesterday"),
             ),
             open.rows,
         )

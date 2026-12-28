@@ -17,7 +17,6 @@ import dev.usetroupe.android.core.data.github.GithubStateFilter
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.data.workspace.isReadOnly
 import dev.usetroupe.android.core.design.ToastMessage
-import dev.usetroupe.android.core.design.againWithPhoneClock
 import dev.usetroupe.android.feature.chat.github.CheckTone
 import dev.usetroupe.android.feature.chat.github.GithubChecksBody
 import dev.usetroupe.android.feature.chat.github.GithubChecksEvent
@@ -80,7 +79,6 @@ class GithubViewModel(
     private val locale: Locale = Locale.getDefault(),
 ) : ViewModel() {
     private val model = MutableStateFlow(GithubModel())
-    private val shownModel = model.againWithPhoneClock()
     private var opened = false
     private var searching: Job? = null
     private var toastSeq = 0L
@@ -119,7 +117,7 @@ class GithubViewModel(
         } ?: flowOf(null)
     }.distinctUntilChanged()
 
-    val state: StateFlow<GithubHomeUiState> = combine(shownModel, rights, folderless, ::homeUi)
+    val state: StateFlow<GithubHomeUiState> = combine(model, rights, folderless, ::homeUi)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GithubHomeUiState())
 
     init {
@@ -404,7 +402,7 @@ class GithubViewModel(
             loadItem(key, refresh = false)
             if (kind == GithubItemKind.Pr) loadChecks(number, refresh = false)
         }
-        return combine(shownModel, rights) { m, rights -> itemUi(m, key, rights) }.distinctUntilChanged()
+        return combine(model, rights) { m, rights -> itemUi(m, key, rights) }.distinctUntilChanged()
     }
 
     private fun loadItem(key: ItemKey, refresh: Boolean) {

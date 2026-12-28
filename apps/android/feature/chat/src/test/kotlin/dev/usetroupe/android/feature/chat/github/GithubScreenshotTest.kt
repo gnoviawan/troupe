@@ -12,11 +12,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
@@ -111,6 +114,15 @@ class GithubScreenshotTest {
         composeRule.onNodeWithContentDescription("More actions").performClick()
         composeRule.onNodeWithText("Close issue").assertIsNotEnabled()
         composeRule.onNodeWithText("Open on GitHub").assertIsEnabled()
+    }
+
+    @Test
+    fun aCommentThatWasBegunGoesOnBehindItsWords() {
+        val events = mutableListOf<GithubItemEvent>()
+        composeRule.setContent { TroupeTheme(dark = true, reducedMotion = true) { GithubItemScreen(GithubItemSamples.issueComposer, onEvent = { events += it }) } }
+        val field = composeRule.onNode(hasSetTextAction() and hasContentDescription("Comment"))
+        field.performTextInput(" Soon.")
+        assertEquals(listOf<GithubItemEvent>(GithubItemEvent.Draft("I can reproduce it with `--repeat-each 10`. Looking now. Soon.")), events)
     }
 
     @Test

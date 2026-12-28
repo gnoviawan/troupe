@@ -251,7 +251,7 @@ sealed interface TerminalSessionEvent {
 data class SnapshotUi(
     val id: String,
     val name: String,
-    /** As on Home: "2h", "18:40", "12 Dec". */
+    /** "2h", "Yesterday", "12 Dec". */
     val whenLabel: String,
     val terminalNames: List<String>,
 )

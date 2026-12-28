@@ -32,7 +32,7 @@ object GithubHomeSamples {
         body = GithubHomeBody.Items(
             listOf(
                 GithubSectionUi(null, listOf(dark, move, rate, pr(498, "Bump the test runner", "Tue", words = "Draft"))),
-                GithubSectionUi("Merged", listOf(pr(482, "Upgrade to React 20", "14:20", old = true), pr(477, "Swap the icon set", "Mon", old = true))),
+                GithubSectionUi("Merged", listOf(pr(482, "Upgrade to React 20", "Yesterday", old = true), pr(477, "Swap the icon set", "Mon", old = true))),
             ),
         ),
     )
@@ -49,7 +49,7 @@ object GithubHomeSamples {
                         issue(495, "Login test fails once a day", "12 Dec", "bug, flaky"),
                     ),
                 ),
-                GithubSectionUi("Closed", listOf(issue(488, "Upload button stays off", "14:20", old = true))),
+                GithubSectionUi("Closed", listOf(issue(488, "Upload button stays off", "Yesterday", old = true))),
             ),
         ),
     )
@@ -68,7 +68,7 @@ object GithubHomeSamples {
                 GithubSectionUi(
                     null,
                     listOf(
-                        pr(12504, "Keep the last line of every terminal next to its name while the program goes on writing", "9:38 AM", ChecksTone.Failed, "Review asked, Draft"),
+                        pr(12504, "Keep the last line of every terminal next to its name while the program goes on writing", "Yesterday", ChecksTone.Failed, "Review asked, Draft"),
                         pr(12498, "Rename", "12 Dec", ChecksTone.Passed, "Review asked"),
                     ),
                 ),
@@ -93,7 +93,7 @@ object GithubHomeSamples {
                     listOf(
                         rate,
                         pr(498, "Bump the test runner", "Tue", words = "Draft"),
-                        pr(482, "Upgrade to React 20", "14:20", words = "Merged", old = true),
+                        pr(482, "Upgrade to React 20", "Yesterday", words = "Merged", old = true),
                         pr(471, "Try another bundler", "12 Dec", words = "Closed", old = true),
                     ),
                 ),
