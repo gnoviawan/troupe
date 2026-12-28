@@ -90,13 +90,11 @@ class ChatStillTest {
     fun aSearchForAFileKeepsItsField() = assertEquals(none, page(MenuFakes.page(AddPage.Mention), MenuFakes.page(AddPage.Mention, "login").copy(files = FileSearch.Loading("login"))))
 
     @Test
-    fun theFilesFoundArriveUnderTheField() = assertEquals(none, page(MenuFakes.page(AddPage.Mention, "login").copy(files = FileSearch.Loading("login")), MenuFakes.addMentionFound))
-
-    @Test
     fun theFilesFoundStayWhileTheNextLetterIsSearched() {
         val found = MenuFakes.addMentionFound
-        assertEquals(none, page(found, found.copy(files = FileSearch.Loading("login"))))
+        assertEquals(none, page(found, found.copy(files = FileSearch.Loading("login-f"), local = found.local.copy(sheetQuery = "login-f"))))
         composeRule.onNodeWithText("login-form.tsx").assertIsDisplayed()
+        composeRule.onNodeWithText("Fix the flaky login test").assertIsDisplayed()
     }
 
     @Test

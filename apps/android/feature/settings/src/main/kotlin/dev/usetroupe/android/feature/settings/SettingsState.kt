@@ -209,7 +209,7 @@ object SettingsCopy {
 
     const val CARDS = "Cards in replies"
     const val CARDS_DETAIL = "Charts and forms instead of plain text"
-    const val CARDS_NOT_SAVED = "The computer did not save this. Try again."
+    const val CARDS_NOT_SAVED = "Not saved on the computer. Try again."
 
     const val THIS_PHONE = "This phone"
     const val APPEARANCE = "Appearance"

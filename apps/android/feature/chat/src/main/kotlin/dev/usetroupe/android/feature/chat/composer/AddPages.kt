@@ -44,16 +44,16 @@ internal fun AddPageSearch(page: AddPage?, assist: ComposerAssist, onAssist: (As
 /** The files the project changed and the other chats; a search looks in all of its files. */
 @Composable
 internal fun MentionPage(assist: ComposerAssist, enabled: Boolean, onAssist: (AssistEvent) -> Unit) {
-    val query = assist.local.sheetQuery
-    val chats = assist.sheetChats
-    // Each letter is a new search. The files of the last one stay until it has an answer.
-    val held = remember { mutableStateOf(assist.sheetFiles) }.apply { if (assist.sheetFiles !is FileSearch.Loading) value = assist.sheetFiles }
-    when (val files = held.value) {
+    // Each letter is a new search. What the last one found stays, files and chats, until the next has its answer.
+    val found = remember { mutableStateOf(assist) }.apply { if (assist.sheetFiles !is FileSearch.Loading) value = assist }.value
+    val query = found.local.sheetQuery
+    val chats = found.sheetChats
+    when (val files = found.sheetFiles) {
         FileSearch.NoProject ->
             if (assist.canPickProject) NoteWithAction("No project folder to search", "Pick a project") { onAssist(AssistEvent.PickProject) }
         FileSearch.Idle -> {
-            FileRows("Changed", assist.changed, enabled, onAssist)
-            if (assist.changed.isEmpty() && chats.isEmpty()) RowNote("Type a name to find a file.")
+            FileRows("Changed", found.changed, enabled, onAssist)
+            if (found.changed.isEmpty() && chats.isEmpty()) RowNote("Type a name to find a file.")
         }
         is FileSearch.Loading -> RowNote("Searching…", Modifier.semantics { contentDescription = "Searching files" })
         is FileSearch.Failed -> when (files.failure) {

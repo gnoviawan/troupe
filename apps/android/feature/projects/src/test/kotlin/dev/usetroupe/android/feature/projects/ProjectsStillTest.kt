@@ -72,8 +72,9 @@ class ProjectsStillTest {
 
     private val show = ShellSamples.scopeSheet()
 
+    /** The quick chats are the last row, after the projects of whichever computer it is. */
     private fun show(from: ShellUiState, to: ShellUiState, textScale: Float = 1f, stats: (ShellUiState) -> Boolean = { true }) =
-        composeRule.shiftsBetween(from, to, textScale) { state ->
+        composeRule.shiftsBetween(from, to, textScale, except = { it == "Quick chats" || it == "1 chat" }) { state ->
             Box(Modifier.fillMaxSize()) {
                 ShellOverlays(state, {}, changes = { if (stats(state)) mapOf("p-web" to DiffStat(214, 38)) else emptyMap() })
             }
@@ -213,7 +214,8 @@ class ProjectsStillTest {
 
     private fun branches(from: BranchSheetUi, to: BranchSheetUi): List<String> {
         val files = FilesSamples.changes()
-        return files(files.copy(changes = files.changes.copy(branchSheet = from)), files.copy(changes = files.changes.copy(branchSheet = to)))
+        // A search leaves fewer rows, so the ones it finds come up to the field.
+        return files(files.copy(changes = files.changes.copy(branchSheet = from)), files.copy(changes = files.changes.copy(branchSheet = to)), except = { from.query != to.query && (it == "main" || it.contains("remote branches")) })
     }
 
     private val branches = FilesSamples.branchSheet().changes.branchSheet!!.copy(local = listOf("main", "feat/settings-layout", "release/0.7") + (1..12).map { "fix/$it" })
