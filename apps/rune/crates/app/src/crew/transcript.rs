@@ -1,5 +1,5 @@
 //! Crew's reading view. Tool detail is opt-in; a pending approval sits where it was asked
-//! (mockup 14), and questions stay in the shared chat dock. Never expose raw transport errors as conversation text.
+//! (mockup 14), and a question is the last row. Never expose raw transport errors as conversation text.
 use crate::State;
 use model::acp::types::Role;
 use model::crew_posts::{self, Kind, Post};
@@ -166,7 +166,7 @@ pub fn view(
         .sessions
         .get(session)
         .is_some_and(model::acp::types::Session::turn_busy);
-    let asked = s.session.chat.acp.pending_questions.values().any(|q| q.session_id == session);
+    let asked = s.session.chat.acp.pending_questions.values().any(|q| q.session_id == session) || s.crew_question(session).is_some();
     // Nothing is being worked on while the card or a question waits for the user.
     if busy && !waiting && !asked {
         content = content.child(working(s, t, member, session, phone));
@@ -184,10 +184,10 @@ pub fn view(
         .px(if phone { 16.0 } else { 24.0 })
         .scroll(rune::ScrollSpec { stick_bottom: true })
         .on_at_bottom_if(move |s: &mut State, at_end| s.session.chat.reader.set_at_end(&id, at_end))
-        .child(content)
+        .child(super::question::after(s, t, member, session, phone, content))
         .thin_bar(t);
-    // The waiting card is the last thing here: scrolled up from it, the way back shows.
-    let jump = (waiting && s.session.chat.reader.is_away(session))
+    // The waiting card, or a question, is the last thing here: scrolled up from it, the way back shows.
+    let jump = ((waiting || s.crew_question(session).is_some()) && s.session.chat.reader.is_away(session))
         .then(|| ui::chat::latest::scroll_to_latest::<State>(t, session, 1));
     el().key(format!("chat-transcript-{session}")).w_full().grow(1.0).min_h(0.0).child(list).children(jump)
 }

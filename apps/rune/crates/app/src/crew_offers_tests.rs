@@ -146,7 +146,7 @@ fn a_device_that_may_not_approve_reads_why_and_has_no_yes() {
     assert!(calls(&s, ANSWER).is_empty());
     let mut rt = open(s, TALL[0]);
     assert!(!present(&rt, "crew-offer-yes-a"));
-    assert_eq!(text_of(&rt, "crew-offer-readonly-a").as_deref(), Some("Waiting for someone who can approve"));
+    assert_eq!(text_of(&rt, "crew-offer-readonly-a").as_deref(), Some(model::crew_requests::READ_ONLY_COPY));
     tap(&mut rt, "crew-offer-keep-a");
     assert_eq!(calls(&rt.state, ANSWER).len(), 1, "keeping things as they are needs no right to approve");
 

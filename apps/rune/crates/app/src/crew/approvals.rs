@@ -6,8 +6,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::acp::Event;
+use model::crew_request_words::room_words;
 use model::crew_requests::{
-    APPROVE_NOT_ALLOWED, Act, ApprovalRequest, FOLLOW_UP_NOT_DELIVERED, MAX_EDIT_BYTES, Support,
+    APPROVE_NOT_ALLOWED, Act, ApprovalRequest, FOLLOW_UP_NOT_DELIVERED, Support,
     not_delivered_copy, unknown_command,
 };
 use rune::TextEdit;
@@ -437,12 +438,11 @@ impl State {
         let text = ui.edits.get(id).map(|e| e.text.clone()).unwrap_or_default();
         let id = id.to_owned();
         if text.trim().is_empty() {
-            self.crew_ui.approvals.errors.insert(id, "Write the version to send first.".into());
+            self.crew_ui.approvals.errors.insert(id, "Write your version first.".into());
             return;
         }
-        if text.len() > MAX_EDIT_BYTES {
-            let over = text.len() - MAX_EDIT_BYTES;
-            self.crew_ui.approvals.errors.insert(id, format!("Too long by {over} bytes. Shorten it to send."));
+        if let Some((over, true)) = room_words(&text) {
+            self.crew_ui.approvals.errors.insert(id, format!("{over}. Shorten it first."));
             return;
         }
         let command = match &self.crew_ui.approval.edit_command {
@@ -528,7 +528,7 @@ impl State {
                             self.crew_ui.approvals.rules = Support::No;
                             self.crew_ui.approval.rule_on.remove(&id);
                         }
-                        self.crew_approval_failed(&id, &e, "Could not save the rule, so nothing was sent.");
+                        self.crew_approval_failed(&id, &e, "Could not save that, so nothing was allowed. Try again.");
                     }
                 }
             }
@@ -560,7 +560,7 @@ impl State {
                         if e.code == APPROVE_NOT_ALLOWED {
                             self.crew_ui.approval.drop_edit(&id);
                         }
-                        self.crew_approval_failed(&id, &e, "Could not send the edited version. Try again.");
+                        self.crew_approval_failed(&id, &e, "Could not send your version. Try again.");
                     }
                 }
             }

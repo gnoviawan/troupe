@@ -206,6 +206,8 @@ mod crew_apps_tests;
 #[cfg(test)]
 mod crew_tests;
 #[cfg(test)]
+mod crew_approval_words_tests;
+#[cfg(test)]
 mod crew_approvals_tests;
 #[cfg(test)]
 mod crew_intro_tests;
@@ -1675,6 +1677,10 @@ fn window_spec() -> AppSpec<State> {
             ("crew-activity-failed", crew::activity_failed_scene),
             ("crew-today-waiting", crew::today_waiting_scene),
             ("crew-approval-chat", crew::approval_chat_scene),
+            ("crew-approval-command", crew::approval_command_scene),
+            ("crew-approval-many", crew::approval_many_scene),
+            ("crew-approval-unseen", crew::approval_unseen_scene),
+            ("crew-question", crew::question_scene),
             ("crew-approval-edit", crew::approval_edit_scene),
             ("crew-approval-shape", crew::approval_shape_scene),
             ("crew-approval-payment", crew::approval_payment_scene),

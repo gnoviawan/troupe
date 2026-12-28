@@ -67,7 +67,7 @@ fn requested(s: &mut State) {
     let post = "Sabtu ini aja: Gayo Wine diskon 20%. Fruity, winey, roasted Kamis kemarin. Cuma 80 bag, siapa cepat dia dapat. Order lewat link di bio.";
     let title = "wants to post the weekend promo on Instagram";
     let request =
-        super::approval_scenes::request("perm-raka", "raka", "crew-raka", 3, title, "mcp__instagram__publish_post", "instagram", Some(post), None);
+        super::approval_scenes::request("perm-raka", "raka", "crew-raka", 3, title, "mcp__instagram__publish_post", "instagram", Some(post), Some("public_posting"));
     let request = with(request, &json!({"turnId": "crew-t-raka"}));
     s.crew_ui.approvals.apply(&json!({"requests": [request]})).expect("scene request");
 }
