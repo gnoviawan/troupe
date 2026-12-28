@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.ButtonRow
 import dev.usetroupe.android.core.design.CardTitle
 import dev.usetroupe.android.core.design.LocalTextEdge
 import dev.usetroupe.android.core.design.RowMark
@@ -49,7 +50,7 @@ internal fun LimitTray(limit: ComposerNotice.Limit, onEvent: (ComposerEvent) -> 
             },
             { Text(limit.text, style = style, color = colors.mutedForeground, modifier = words.padding(top = 1.dp).cardScroll()) },
             {
-                DecisionButtons {
+                ButtonRow {
                     limit.way?.let { way ->
                         TroupeButton(
                             way.label(String::shortened),
