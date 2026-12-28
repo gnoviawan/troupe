@@ -600,7 +600,7 @@ pub(super) fn line_row<S: 'static>(lines: &Lines, lens: Lens<S>, t: &'static Tok
     }
     let pressed = path.to_owned();
     let rows = starts.clone();
-    body = body.on_drag(move |s: &mut S, d: &mut Drag, _tx| press(s, lens, &pressed, line, &rows, d));
+    body = body.on_drag(move |s: &mut S, d: &mut Drag, tx| press(s, lens, &pressed, line, &rows, d, tx.mods().shift));
     let mut out = row().w_full().h(height);
     if let Some(gutter) = gutter {
         let number = text((line + 1).to_string())
@@ -654,7 +654,7 @@ pub(super) fn row_bytes(content: &str, starts: &[usize]) -> Vec<usize> {
 }
 
 /// A press or drag on `line`'s text at the pointer.
-fn press<S>(s: &mut S, lens: Lens<S>, path: &str, line: usize, starts: &[usize], d: &Drag) {
+fn press<S>(s: &mut S, lens: Lens<S>, path: &str, line: usize, starts: &[usize], d: &Drag, shift: bool) {
     let editors = lens(s);
     let Some(doc) = editors.docs.docs.get(path) else { return };
     let rope = doc.editor.rope();
@@ -676,14 +676,15 @@ fn press<S>(s: &mut S, lens: Lens<S>, path: &str, line: usize, starts: &[usize],
     let row = row.clamp(0, starts.len() as isize - 1) as usize;
     let len = line_len(rope, line);
     let row_end = starts.get(row + 1).map_or(len, |n| n.saturating_sub(1).max(starts[row]));
-    let column = ((d.x - PAD_LEFT) / advance()).round().max(0.0) as usize;
     let start = rope.line_to_char(line);
-    let at = doc.editor.at_column(start + starts[row], column, start + row_end);
-    match d.phase {
-        Phase::Down => editors.press(path, at, false),
-        Phase::Move => editors.press(path, at, true),
-        Phase::Up => {}
-    }
+    let spot = doc.editor.spot_at(start + starts[row], (d.x - PAD_LEFT) / advance(), start + row_end);
+    let command = match d.phase {
+        Phase::Down => Command::Press { spot, clicks: d.clicks, shift },
+        Phase::Move => Command::Drag(spot),
+        Phase::Up => return,
+    };
+    editors.focused = Some(path.to_owned());
+    editors.apply(path, command);
 }
 
 fn row_starts(editors: &Editors, path: &str, line: usize) -> Vec<usize> {

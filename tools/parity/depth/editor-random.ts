@@ -67,6 +67,16 @@ Object.defineProperty(globalThis, 'window', { value: window, configurable: true 
 const commands = await import('@codemirror/commands')
 const { EditorState, findClusterBreak } = await import('@codemirror/state')
 const { EditorView } = await import('@codemirror/view')
+const LANGUAGES = {
+  css: (await import('@codemirror/lang-css')).css(),
+  python: (await import('@codemirror/lang-python')).python(),
+  rust: (await import('@codemirror/lang-rust')).rust(),
+  typescript: (await import('@codemirror/lang-javascript')).javascript({ typescript: true })
+}
+type Language = keyof typeof LANGUAGES
+
+// jsdom measures nothing: no selection has a place on the screen.
+window.Range.prototype.getClientRects = () => [] as unknown as DOMRectList
 
 let seed = Number(seedArg)
 /** mulberry32: the same seed gives the same file. */
@@ -107,10 +117,16 @@ const KEYS = {
   Undo: commands.undo,
   Redo: commands.redo
 }
+const COMMENTS = {
+  ToggleComment: commands.toggleComment,
+  ToggleBlockComment: commands.toggleBlockComment
+}
+const TOKENS = ['// ', '# ', '/* ', ' */', '/*', '*/', '//', '#', '$', '-']
 const INSERTS = ['x', ' ', '中', 'pasted', '1\n  2']
 
 /** The time in CodeMirror's transactions, which joins edits to one undo step. */
-let clock = 0
+// Not from 0: CodeMirror takes no clicks for two seconds after a touch, and its last touch is at 0.
+let clock = 1_000_000
 Date.now = () => clock
 
 function characterStarts(text: string): number[] {
@@ -127,7 +143,9 @@ const points = (text: string, at: number): number => [...text.slice(0, at)].leng
  * Whether Rune does more here than CodeMirror: it keeps tabs, indents after a bracket in a file
  * without a language, and clears the spaces before the caret on every line, not on the first only.
  */
-function differs(key: string, state: InstanceType<typeof EditorState>): boolean {
+function differs(key: string, state: InstanceType<typeof EditorState>, lang?: Language): boolean {
+  // Enter in a language asks its indent service.
+  if (lang && (key === 'Newline' || key === 'InsertBlankLine')) return true
   const { from, to } = state.selection.main
   const [first, last] = [state.doc.lineAt(from), state.doc.lineAt(to)]
   if (key === 'Outdent') return state.doc.sliceString(first.from, last.to).includes('\t')
@@ -141,8 +159,40 @@ function differs(key: string, state: InstanceType<typeof EditorState>): boolean 
   return from === 0 || first.text.includes('\t') || /[{([]\s*$/.test(before) || cleared
 }
 
+interface Pointer {
+  at: number
+  after: boolean
+  clicks: number
+  shift: boolean
+}
+
+/** A press and a drag at random places, as mouse events whose place `posAndSideAtCoords` tells. */
+function pointer(view: InstanceType<typeof EditorView>): Pointer[] {
+  const press = { clicks: 1 + below(3), shift: below(4) === 0 }
+  const text = view.state.doc.toString()
+  const spots = Array.from({ length: 1 + below(3) }, () => ({
+    at: pick(characterStarts(text)),
+    after: below(2) === 0
+  }))
+  const measured = view as unknown as { posAndSideAtCoords: () => { pos: number; assoc: number } }
+  spots.forEach((spot, i) => {
+    measured.posAndSideAtCoords = () => ({ pos: spot.at, assoc: spot.after ? 1 : -1 })
+    const event = new window.MouseEvent(i ? 'mousemove' : 'mousedown', {
+      bubbles: true,
+      buttons: 1,
+      detail: press.clicks,
+      shiftKey: press.shift
+    })
+    ;(i ? window.document : view.contentDOM).dispatchEvent(event)
+  })
+  window.document.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true }))
+  return spots.map((spot) => ({ ...spot, ...press, at: points(text, spot.at) }))
+}
+
 function randomCase(): string {
-  const doc = Array.from({ length: 1 + below(12) }, () => pick(PARTS)).join('')
+  const lang = below(3) === 0 ? pick(Object.keys(LANGUAGES) as Language[]) : undefined
+  const parts = lang ? [...PARTS, ...TOKENS, ...TOKENS] : PARTS
+  const doc = Array.from({ length: 1 + below(12) }, () => pick(parts)).join('')
   const starts = characterStarts(doc)
   const anchor = pick(starts)
   const head = below(3) === 0 ? pick(starts) : anchor
@@ -151,7 +201,7 @@ function randomCase(): string {
     state: EditorState.create({
       doc,
       selection: { anchor, head },
-      extensions: [EditorView.lineWrapping, commands.history()]
+      extensions: [EditorView.lineWrapping, commands.history(), lang ? LANGUAGES[lang] : []]
     })
   })
   const steps: { key: string; [field: string]: unknown }[] = []
@@ -159,23 +209,32 @@ function randomCase(): string {
     clock += pick([10, 200, 499, 500, 2000])
     const redo = steps[steps.length - 1]?.key === 'Undo' && below(2) === 0
     const insert = !redo && below(4) === 0 ? pick(INSERTS) : undefined
-    const key = redo ? 'Redo' : insert ? 'Insert' : pick(Object.keys(KEYS) as (keyof typeof KEYS)[])
-    if (differs(key, view.state)) continue
+    const all = lang ? { ...KEYS, ...COMMENTS } : KEYS
+    const mouse = !redo && !insert && below(5) === 0
+    const comment = lang && below(4) === 0
+    let key = pick(Object.keys(comment ? COMMENTS : all))
+    if (redo) key = 'Redo'
+    else if (insert) key = 'Insert'
+    else if (mouse) key = 'Pointer'
+    if (differs(key, view.state, lang)) continue
+    let spots: Pointer[] | undefined
     if (insert) {
       const userEvent = insert.length === 1 ? 'input.type' : 'input.paste'
       view.dispatch(view.state.replaceSelection(insert), { userEvent })
+    } else if (mouse) {
+      spots = pointer(view)
     } else {
-      KEYS[key as keyof typeof KEYS](view)
+      all[key as keyof typeof all](view)
     }
     const text = view.state.doc.toString()
     const { main } = view.state.selection
     const selection = [points(text, main.anchor), points(text, main.head)]
-    steps.push({ key, insert, at: clock / 1000, text, selection })
+    steps.push({ key, insert, spots, at: clock / 1000, text, selection })
     // CodeMirror guesses what was selected after an edit when it redoes it; Rune knows.
     if (key === 'Redo') break
   }
   view.destroy()
-  return JSON.stringify({ doc, selection: [points(doc, anchor), points(doc, head)], steps })
+  return JSON.stringify({ doc, lang, selection: [points(doc, anchor), points(doc, head)], steps })
 }
 
 const cases: string[] = []

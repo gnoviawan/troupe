@@ -232,3 +232,16 @@ fn a_press_inside_a_character_goes_to_its_start() {
     e.key(PATH, &key(Key::Delete, Mods::default()));
     assert_eq!(text(&e), "a👍🏽👨\u{200d}👩\u{200d}👧");
 }
+
+#[test]
+fn a_word_is_what_the_language_of_the_file_says() {
+    let word_left = |path: &str| {
+        let mut e = Editors::default();
+        e.open(path, None);
+        e.step(Event::Loaded { path: path.into(), result: Ok(Read { content: "border-radius".into(), modified_at: 1.0, content_hash: None }) });
+        e.key(path, &key(Key::End, Mods::default()));
+        e.apply(path, troupe_editor::Command::Move { motion: troupe_editor::Motion::WordLeft, extend: false });
+        e.docs.docs[path].editor.selection().head
+    };
+    assert_eq!((word_left("/p/a.css"), word_left("/p/a.rs")), (0, 7));
+}

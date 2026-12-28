@@ -4,14 +4,14 @@
 
 use rune::{Cursor, El, Phase, col, el, icon, row, text};
 use theme::Tokens;
-use troupe_editor::{Command, Selection, line_len, wrap};
+use troupe_editor::{Command, line_len, wrap};
 use ui::type_::TEXT_XS;
 
 use crate::State;
 use crate::command_editor::field_key;
 
 /// The editor's padding (`p-2`) and the block's top padding (`pt-2`).
-const PAD: f32 = 8.0;
+pub(crate) const PAD: f32 = 8.0;
 /// The most completion rows shown at once.
 const ROWS_SHOWN: usize = 8;
 /// Touch surfaces keep a 16px floor (`TOUCH_MIN_FONT_SIZE`).
@@ -122,18 +122,18 @@ pub fn strip(s: &State, t: &'static Tokens, id: &str, touch: bool) -> Option<El>
     let rows_for_press = rows.clone();
     let body = body
         .cursor(Cursor::Text)
-        .on_drag(move |s: &mut State, d, _tx| {
+        .on_drag(move |s: &mut State, d, tx| {
             let Some(line) = s.session.terms.editor.lines.get(&pressed) else { return };
             let r = ((d.y / cell_h).floor().max(0.0) as usize).min(rows_for_press.len().saturating_sub(1));
             let Some((_, from, to)) = rows_for_press.get(r).copied() else { return };
-            let at = line.editor.at_column(from, (d.x / cell_w).round().max(0.0) as usize, to);
-            let anchor = match d.phase {
-                Phase::Down => at,
-                Phase::Move => line.editor.selection().anchor,
+            let spot = line.editor.spot_at(from, d.x / cell_w, to);
+            let command = match d.phase {
+                Phase::Down => Command::Press { spot, clicks: d.clicks, shift: tx.mods().shift },
+                Phase::Move => Command::Drag(spot),
                 Phase::Up => return,
             };
             s.session.terms.focused = Some(pressed.clone());
-            s.command_apply(&pressed, Command::Select(Selection { anchor, head: at }));
+            s.command_apply(&pressed, command);
         })
         .on_layout(move |s: &mut State, [_, _, w, _]| {
             let columns = (w / cell_w).floor().max(1.0) as usize;
