@@ -28,6 +28,8 @@ import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.composer.ChatComposer
 import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
+import dev.usetroupe.android.feature.chat.composer.closesComposer
+import dev.usetroupe.android.feature.chat.composer.rememberComposerOpening
 import dev.usetroupe.android.feature.chat.transcript.ChatOfflineState
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
 import dev.usetroupe.android.feature.chat.transcript.OFFLINE_PLACEHOLDER
@@ -127,6 +129,7 @@ private fun ChatPane(chat: ChatViewModel, offline: Boolean) {
     val composer by chat.composer.collectAsStateWithLifecycle()
     val work by chat.work.collectAsStateWithLifecycle()
     val cards by chat.cards.collectAsStateWithLifecycle()
+    val opening = rememberComposerOpening()
     // The strip steps aside while the keyboard is up or the link is reconnecting (`ChatStatusChips.tsx`).
     // The header says why.
     val stripHidden = WindowInsets.isImeVisible || drop != null
@@ -143,11 +146,11 @@ private fun ChatPane(chat: ChatViewModel, offline: Boolean) {
                 ChatTranscriptScreen(
                     state = transcript,
                     onEvent = chat::onTranscript,
-                    modifier = Modifier.consumeWindowInsets(WindowInsets.ime),
+                    modifier = Modifier.consumeWindowInsets(WindowInsets.ime).closesComposer(opening, take = false),
                     agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
                     composer = {
                         val field = if (offline) composer.copy(enabled = false, disabledPlaceholder = OFFLINE_PLACEHOLDER) else composer
-                        ChatComposer(field, chat::onComposer, modifier = Modifier.toastFloor(), dock = strip)
+                        ChatComposer(field, chat::onComposer, modifier = Modifier.toastFloor(), opening = opening, dock = strip)
                     },
                 )
                 }

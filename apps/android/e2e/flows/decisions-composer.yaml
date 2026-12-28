@@ -6,7 +6,7 @@
 #   the request along;
 # - `[ASK:question]` sends `_session/question` ("Which test suite should run?"); the question card
 #   answers "Unit tests" and the agent writes `[ANSWERED question unit]`;
-# - a message typed while that turn runs goes to the labelled queue (Stop stays beside Queue);
+# - a message typed while that turn runs goes to the queue (Stop stays beside it);
 # - Stop ends the turn, then the queued prompt runs and is stopped too;
 # - a long press on the newest (stopped) reply opens the message actions.
 # Pass screenshots: approval, approval-answered, approval-typed, question, question-answered, queue-typing,
@@ -77,8 +77,8 @@ appId: ${APP_ID}
     timeout: 30000
 - assertNotVisible: "Which test suite should run?"
 - takeScreenshot: question-answered
-# The turn still runs: a typed message goes to the queue, and Stop stays next to Queue.
-- assertVisible: "Steer or queue a message"
+# The turn still runs: a typed message goes to the queue, and Stop stays.
+- assertVisible: "Queue a message"
 - tapOn: "Message"
 - inputText: "U04 queued follow-up"
 - assertVisible: "Queue message"

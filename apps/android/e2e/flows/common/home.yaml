@@ -10,6 +10,7 @@ appId: ${APP_ID}
     when:
       visible: "Chat menu"
     commands:
+      - runFlow: hide-keyboard.yaml
       - tapOn: "Back"
 - extendedWaitUntil:
     visible: "Search chats"

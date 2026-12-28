@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -41,7 +42,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
@@ -68,8 +69,7 @@ import dev.usetroupe.android.core.design.troupeShadow
 
 /**
  * New chat (`c-new-chat`): a 56dp bar with close and `New chat`; the project's recent chats (the
- * hero when there are none); then, above the keyboard, the context row (project and workspace,
- * branch) on the shared [Composer]. System back closes it, innermost sheet first.
+ * hero when there are none); then, above the keyboard, the shared [Composer]. System back closes it, innermost sheet first.
  *
  * @param autoFocus focus the prompt on open so the keyboard comes up (`AgentLauncher.tsx:2012-2013`)
  */
@@ -100,12 +100,13 @@ fun NewChatLauncherScreen(
             Composer(
                 state = state.card(inputLabel = "Agent prompt"),
                 onEvent = launcherEvents(onEvent),
-                modifier = Modifier.widthIn(max = 680.dp).padding(composerRootPadding(ChatGutter, top = 6.dp)),
+                modifier = Modifier.widthIn(max = 680.dp).composerRoot(top = 6.dp),
                 editor = editor,
                 voice = voice,
                 focusRequester = focus,
-                dock = { if (state.menu == null) ContextStrip(state, onEvent) },
-                band = { state.banner?.let { LauncherBannerView(it, onEvent) } },
+                opening = rememberComposerOpening(open = true),
+                band = launchBanner(state, onEvent),
+                context = { NewChatContext(state, onEvent) },
             )
         }
         LauncherOverlays(state, onEvent)
@@ -113,30 +114,40 @@ fun NewChatLauncherScreen(
 }
 
 /**
- * The composer card for Home: New chat's state and events on Home's own ground, with no context
- * strip because Home's filter chips already say where the chat goes. Home places it (keyboard,
- * tab bar) and draws [LauncherOverlays] over the whole screen.
+ * Home's composer, on New chat's state and events. While it is open it dims the page over it, which is
+ * the page's own ground laid over it in part. Home places it over its tab bar and gives [opening] to the
+ * page ([closesComposer]); [LauncherOverlays] go over the whole screen.
  */
 @Composable
 fun HomeComposer(
     state: LauncherUiState,
     onEvent: (LauncherEvent) -> Unit,
-    placeholder: String,
     modifier: Modifier = Modifier,
     editor: ComposerEditor = PlainTextComposerEditor,
     voice: VoiceInput = rememberVoiceInput(state::dictationVocabulary),
+    opening: ComposerOpening = rememberComposerOpening(),
+    placeholder: String = state.placeholder,
 ) {
+    val toLauncher = launcherEvents(onEvent)
     Composer(
-        state = state.card(inputLabel = "Start a task", placeholder = if (state.enabled) placeholder else state.placeholder),
-        onEvent = launcherEvents(onEvent),
-        modifier = modifier,
+        state = state.card(inputLabel = "Start a task").copy(placeholder = if (state.enabled) placeholder else state.placeholder),
+        onEvent = { event ->
+            if (event == ComposerCardEvent.Submit) opening.close()
+            toLauncher(event)
+        },
+        modifier = modifier.dimsThePage(opening, TroupeTheme.colors.background).padding(horizontal = TroupeLayout.RaisedMargin),
         editor = editor,
         voice = voice,
-        band = { state.banner?.let { LauncherBannerView(it, onEvent) } },
+        opening = opening,
+        band = launchBanner(state, onEvent),
+        context = { NewChatContext(state, onEvent) },
     )
 }
 
-private fun LauncherUiState.card(inputLabel: String, placeholder: String = this.placeholder) = ComposerCardState(
+private fun launchBanner(state: LauncherUiState, onEvent: (LauncherEvent) -> Unit): (@Composable ColumnScope.() -> Unit)? =
+    state.banner?.let { banner -> { LauncherBannerView(banner, onEvent) } }
+
+private fun LauncherUiState.card(inputLabel: String) = ComposerCardState(
     draft = draft,
     picker = picker,
     assist = assist,
@@ -162,11 +173,11 @@ private fun launcherEvents(onEvent: (LauncherEvent) -> Unit): (ComposerCardEvent
     }
 }
 
-/** Null for Stop: no turn runs before the chat starts. */
+/** Null for Stop and Steer: no turn runs before the chat starts. */
 private fun ComposerCardEvent.toLauncher(): LauncherEvent? = when (this) {
     is ComposerCardEvent.DraftChanged -> LauncherEvent.DraftChanged(draft)
     ComposerCardEvent.Submit -> LauncherEvent.Launch
-    ComposerCardEvent.Stop -> null
+    ComposerCardEvent.Stop, ComposerCardEvent.Steer -> null
     ComposerCardEvent.OpenAdd -> LauncherEvent.OpenAddSheet
     is ComposerCardEvent.Assist -> LauncherEvent.Assist(event)
     is ComposerCardEvent.Picker -> LauncherEvent.Picker(event)
@@ -373,109 +384,8 @@ private fun LauncherBannerView(banner: LauncherBanner, onEvent: (LauncherEvent) 
     }
 }
 
-/** What the context chip says after the project: the workspace, when the project is a repository. */
-fun contextDetail(workspace: LauncherWorkspace?): String? = workspace?.mode?.label
-
 /**
- * The quiet strip over the composer, only on a new chat (chat v2 A1): the computer, the project
- * chip that opens the project and workspace sheet, and the branch. After the first message they
- * move to the chat header. Hidden while an `@` or `/` menu is open, which takes its place.
- */
-@Composable
-private fun ContextStrip(state: LauncherUiState, onEvent: (LauncherEvent) -> Unit) {
-    val project = state.projectName ?: "Quick chat"
-    val enabled = state.projects.isNotEmpty() || state.workspace != null
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 2.dp).testTag("launcher-strip"),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        state.computerName?.let { StripChip(TroupeIcons.Monitor, it, "Computer $it") }
-        ContextChip(
-            project = project,
-            detail = contextDetail(state.workspace),
-            enabled = enabled,
-            onClick = { onEvent(LauncherEvent.OpenProjects) },
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        state.branchLabel?.let { StripChip(TroupeIcons.GitBranch, it, "Branch $it") }
-    }
-}
-
-/** A read-only strip chip: a 13dp glyph and 13sp muted text in the chip's ring. */
-@Composable
-private fun StripChip(icon: ImageVector, label: String, description: String) {
-    val colors = TroupeTheme.colors
-    Row(
-        Modifier
-            .heightIn(min = 48.dp)
-            .semantics(mergeDescendants = true) { contentDescription = description },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            Modifier
-                .height(34.dp)
-                .border(TroupeHairline.Thin, colors.popoverEdge, ContextChipShape)
-                .padding(horizontal = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(icon, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(14.dp))
-            Text(
-                label,
-                style = TroupeTheme.typography.row.copy(fontSize = 13.sp, lineHeight = 18.sp),
-                color = colors.secondaryForeground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 160.dp),
-            )
-        }
-    }
-}
-
-private val ContextChipShape = RoundedCornerShape(17.dp)
-
-/** `.c-ctxchip`: 34dp, radius 17, padding 12 / 10, an edge ring; a 15dp folder, 13 medium, a chevron. TalkBack also hears [detail]. */
-@Composable
-private fun ContextChip(project: String, detail: String?, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val colors = TroupeTheme.colors
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val bg by animateColorAsState(if (pressed) colors.foreground.copy(alpha = 0.06f) else Color.Transparent, tween(120), label = "context-chip")
-    val style = TroupeTheme.typography.row.copy(fontSize = 13.sp, lineHeight = 18.sp)
-    Row(
-        modifier
-            .heightIn(min = 48.dp)
-            .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = listOfNotNull("Project $project", detail).joinToString(", ") + ", change" }
-            .testTag("launcher-context"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            Modifier
-                .height(34.dp)
-                .background(bg, ContextChipShape)
-                .border(TroupeHairline.Thin, colors.popoverEdge, ContextChipShape)
-                .padding(start = 12.dp, end = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(TroupeIcons.Folder, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(15.dp))
-            Text(
-                project,
-                style = style.copy(fontWeight = FontWeight.Medium),
-                color = colors.secondaryForeground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            if (enabled) Icon(TroupeIcons.ChevronDown, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(14.dp))
-        }
-    }
-}
-
-/**
- * The sheets: Add, the project and workspace sheet the context chip opens (projects, then the
+ * The sheets: Add, the project and workspace sheet the project chip opens (projects, then the
  * places the chat can run in when the project is a repository), and the agent and model sheet.
  */
 @Composable

@@ -3,7 +3,6 @@ package dev.usetroupe.android.feature.chat.composer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -42,7 +41,7 @@ class PickerScreenshotTest {
         capture(name, dark) { NewChatLauncherScreen(state, onEvent = {}, autoFocus = false) }
 
     private fun composer(name: String, state: ComposerUiState, dark: Boolean = true, voice: VoicePhase = VoicePhase.Idle) =
-        capture(name, dark) { ComposerScreen(state, onEvent = {}, voice = StaticVoiceInput(voice, PickerFakes.dictationLanguages)) }
+        capture(name, dark) { ComposerScreen(state, onEvent = {}, voice = StaticVoiceInput(voice, PickerFakes.dictationLanguages), opening = rememberComposerOpening(open = true)) }
 
     private fun languageSheet(name: String, languages: VoiceLanguages, all: Boolean = false, dark: Boolean = true) = capture(name, dark) {
         val voice = StaticVoiceInput(listening.copy(text = "Now do the same", partial = "for the tablet"), languages)
@@ -66,7 +65,7 @@ class PickerScreenshotTest {
 
     @Test fun agentPickerConfirm() = composer("c-agent-picker-confirm", PickerFakes.agentPickerConfirm)
 
-    // Chat spec v2: flow B (agent sheet), the pill states, flow H (voice).
+    // Chat spec v2: flow B (agent sheet), the chips, flow H (voice).
     @Test fun b1AgentSheet() = composer("b1-agent-sheet", PickerFakes.agentPicker)
     @Test fun b1MoreAgents() = composer("b1-more-agents", PickerFakes.agentPickerMore)
 
@@ -74,12 +73,12 @@ class PickerScreenshotTest {
 
     @Test fun b3ModeSheet() = composer("b3-mode-sheet", PickerFakes.agentPickerModes)
 
-    @Test fun pillIdle() = composer("pill-idle", PickerFakes.idle)
+    @Test fun chipsIdle() = composer("chips-idle", PickerFakes.idle)
 
-    @Test fun pillWorking() = composer("pill-working", PickerFakes.working)
+    @Test fun chipsWorking() = composer("chips-working", PickerFakes.working)
 
-    @Test fun pillBypass() = composer("pill-bypass", PickerFakes.idle.copy(picker = PickerFakes.bypass))
-    @Test fun pillArmed() = composer("pill-armed", PickerFakes.armed)
+    @Test fun chipsBypass() = composer("chips-bypass", PickerFakes.idle.copy(picker = PickerFakes.bypass))
+    @Test fun chipsArmed() = composer("chips-armed", PickerFakes.armed)
 
     private val listening = VoicePhase.Listening(elapsedMs = 7_000L, levels = List(VOICE_BARS) { i -> listOf(0.2f, 0.5f, 0.9f, 0.35f, 0.7f)[i % 5] })
 
@@ -92,7 +91,7 @@ class PickerScreenshotTest {
     }
 
     @Test fun h1PartialHome() = capture("h1-partial-home", dark = true) {
-        HomeComposer(PickerFakes.newChat, onEvent = {}, placeholder = "Start a task", voice = partial, modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp))
+        HomeComposer(PickerFakes.newChat, onEvent = {}, voice = partial, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
     }
 
     private val partial
@@ -126,19 +125,4 @@ class PickerScreenshotTest {
     @Test fun h3MicBlocked() = composer("h3-mic-blocked", PickerFakes.idle, voice = VoicePhase.Blocked)
 
     @Test fun noRecognizerHidesTheMic() = composer("composer-no-mic", PickerFakes.idle, voice = VoicePhase.Unavailable)
-
-    @Test fun modelChip() = capture("model-chip", dark = true) {
-        Box(Modifier.padding(16.dp)) { ModelPill(PickerFakes.chat, onClick = {}) }
-    }
-
-    @Test fun modelChipLight() = capture("model-chip-light", dark = false) {
-        Box(Modifier.padding(16.dp)) { ModelPill(PickerFakes.chat, onClick = {}) }
-    }
-
-    @Test fun modelChipModes() = capture("model-chip-modes", dark = true) {
-        Column(Modifier.padding(16.dp)) {
-            ModelPill(PickerFakes.chat.copy(modeId = "plan"), onClick = {})
-            ModelPill(PickerFakes.chat.copy(modeId = "bypassPermissions"), onClick = {})
-        }
-    }
 }

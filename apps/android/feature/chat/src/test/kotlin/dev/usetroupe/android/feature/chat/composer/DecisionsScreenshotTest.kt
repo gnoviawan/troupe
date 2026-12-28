@@ -87,9 +87,9 @@ class DecisionsScreenshotTest {
         }
         composeRule.onNodeWithTag("composer-stop").assertIsDisplayed()
         state = state.copy(draft = ComposerDraft("and check the mobile layout too"))
-        composeRule.onNodeWithTag("composer-queue").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Queue message").assertIsDisplayed()
         composeRule.onNodeWithTag("composer-stop").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("Queue").performClick()
+        composeRule.onNodeWithContentDescription("Queue message").performClick()
         assertEquals(listOf(ComposerEvent.Stop, ComposerEvent.Send), events.filter { it == ComposerEvent.Stop || it == ComposerEvent.Send })
     }
 

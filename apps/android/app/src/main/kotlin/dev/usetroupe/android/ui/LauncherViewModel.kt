@@ -375,7 +375,7 @@ class LauncherViewModel(
                 is ModelPickerEvent.SetOption -> pick(current) {
                     if (e.optionId == ChatMapping.MODE_OPTION_ID) it.copy(modeId = e.value) else it.copy(effort = e.value)
                 }
-                ModelPickerEvent.OpenModels, is ModelPickerEvent.ListAction -> askIfUnknown()
+                ModelPickerEvent.OpenModels, ModelPickerEvent.OpenMode, is ModelPickerEvent.ListAction -> askIfUnknown()
                 else -> Unit
             }
             LauncherEvent.Launch -> if (current.canLaunch) {

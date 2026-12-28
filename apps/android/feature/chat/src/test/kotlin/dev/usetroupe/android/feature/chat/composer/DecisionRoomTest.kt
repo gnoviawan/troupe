@@ -187,7 +187,7 @@ class DecisionRoomTest {
             seen.width >= place.width - 1 && seen.height >= place.height - 1
     }
 
-    private fun SemanticsNode.scrolls() = generateSequence(parent) { it.parent }.any { SemanticsProperties.VerticalScrollAxisRange in it.config }
+    private fun SemanticsNode.scrolls() = generateSequence(parent) { it.parent }.any { SemanticsProperties.VerticalScrollAxisRange in it.config || SemanticsProperties.HorizontalScrollAxisRange in it.config }
 
     private fun command(name: String, words: String) =
         ComposerFakes.approval.copy(permission = ComposerFakes.approval.permission!!.copy(requestId = name, toolTitle = words))
@@ -294,13 +294,21 @@ class DecisionRoomTest {
         )
     }
 
+    /** Down to a room with no Allow. The lowest ones before it have one row for the question and the first line. */
     @Test
     fun aShortRoomShowsTheFirstLineAndOpensTheRest() {
+        ask = Ask("37 lines", command("short", lines(37)), answers, work = ChatWorkUiState(), shows = oneLine, question = RUN)
         room = Room(360, 300, 1f, keyboard = false)
-        val brief = "$RUN Show all 37 lines: echo \"line 1 of a script\""
-        ask = Ask("37 lines", command("short", lines(37)), answers + brief, shows = listOf("decision-least"), question = RUN)
         chat()
-        assertEquals(emptyList<String>(), problems())
+        val rows = (300 downTo 200 step 6).mapNotNull { height ->
+            room = room.copy(height = height)
+            composeRule.waitForIdle()
+            val nodes = composeRule.onAllNodes(SemanticsMatcher("any") { true }).fetchSemanticsNodes().filter { it.layoutInfo.isPlaced }
+            if (nodes.none { it.words().startsWith("Allow once") }) return@mapNotNull null
+            assertEquals("at $height", emptyList<String>(), problems())
+            nodes.single { SemanticsActions.OnClick in it.config && "Show all 37 lines" in it.words() }.words()
+        }
+        assertEquals("$RUN Show all 37 lines: echo \"line 1 of a script\"", rows.last())
     }
 
     @Test

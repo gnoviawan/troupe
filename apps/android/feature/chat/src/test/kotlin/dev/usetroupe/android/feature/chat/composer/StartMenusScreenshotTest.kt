@@ -15,9 +15,9 @@ import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaLoader
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import org.robolectric.RobolectricTestRunner
 
 /** Chat v2 flow A (start a chat): A1, A2, A3 and A5, named after the spec's screens; [AddSheetScreenshotTest] has the Add sheet. */
 @RunWith(RobolectricTestRunner::class)
@@ -45,7 +45,7 @@ class StartMenusScreenshotTest {
     }
 
     private fun composer(name: String, state: ComposerUiState, dark: Boolean = true) {
-        setScreen(dark) { ComposerScreen(state, onEvent = {}) }
+        setScreen(dark) { ComposerScreen(state, onEvent = {}, opening = rememberComposerOpening(open = true)) }
         capture(name)
     }
 

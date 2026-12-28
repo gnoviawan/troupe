@@ -16,10 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -27,7 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -39,15 +35,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -55,7 +51,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -64,12 +60,12 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.usetroupe.android.core.data.session.DictationSettings
 import dev.usetroupe.android.core.data.session.InMemoryDictationSettings
 import dev.usetroupe.android.core.design.TroupeHairline
-import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import kotlinx.coroutines.delay
 
 /** How many bars the waveform draws. */
-const val VOICE_BARS = 34
+const val VOICE_BARS = 24
 
 /** Dictation in the composer (chat spec v2 flow H), on the phone's own speech recognizer. */
 @Immutable
@@ -228,89 +224,60 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-/**
- * H1, the composer card while dictating: the words so far where the field was, the waveform (or
- * what went wrong), then the toolbar. [onWords] gets what Use hands back, when there is any.
- */
+/** What was heard so far in the draft's place, the newest line in view; the words that may still change are muted. */
 @Composable
-internal fun DictationCard(voice: VoiceInput, listening: VoicePhase.Listening, onWords: (String) -> Unit) {
-    var choosing by rememberSaveable { mutableStateOf(false) }
-    ComposerCard(
-        input = {
-            Column(Modifier.fillMaxWidth()) {
-                if (listening.words.isNotEmpty()) DictatedWords(listening)
-                val problem = listening.problem
-                if (problem == null) {
-                    VoiceWaveRow(listening)
-                } else {
-                    VoiceProblemRow(problem, voice.languages) { action ->
-                        when (action) {
-                            ProblemAction.Retry -> voice.retry()
-                            ProblemAction.Download -> voice.download(voice.languages.current)
-                            ProblemAction.ChangeLanguage -> choosing = true
-                            ProblemAction.Allow -> voice.allow()
-                        }
-                    }
-                }
-                DictationLanguageSheet(voice, visible = choosing, onDismiss = { choosing = false })
-            }
-        },
-    ) {
-        VoiceToolbar(
-            listening = listening,
-            languages = voice.languages,
-            onLanguage = { choosing = true },
-            onCancel = voice::cancel,
-            onUse = { voice.use().takeIf { it.isNotBlank() }?.let(onWords) },
-        )
-    }
-}
-
-/** The dictated words in the field's place and type, the newest line in view; the ones that may still change are muted. */
-@Composable
-private fun ColumnScope.DictatedWords(listening: VoicePhase.Listening) {
+internal fun DictatedWords(listening: VoicePhase.Listening) {
     val colors = TroupeTheme.colors
+    val style = TroupeTheme.typography.field
+    if (listening.words.isEmpty()) {
+        Text(
+            if (listening.problem == null) "Listening" else "",
+            style = style,
+            color = colors.mutedForeground,
+            maxLines = 1,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        return
+    }
     val scroll = rememberScrollState()
     LaunchedEffect(scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+    val line = with(LocalDensity.current) { lineOf(style).toDp() }
     Text(
         buildAnnotatedString {
             append(listening.words)
             addStyle(SpanStyle(color = colors.mutedForeground), listening.text.length.coerceAtMost(length), length)
         },
-        style = TroupeTheme.typography.field.copy(lineHeight = 26.sp),
+        style = style,
         color = colors.foreground,
-        modifier = Modifier
-            .weight(1f, fill = false)
-            .leastHeight()
-            .fillMaxWidth()
-            .padding(start = 16.dp, end = 14.dp, top = 13.dp)
-            .heightIn(max = 120.dp)
-            .verticalScroll(scroll)
-            .testTag("voice-words"),
+        modifier = Modifier.fillMaxWidth().heightIn(max = line * DRAFT_LINES).verticalScroll(scroll).testTag("voice-words"),
     )
 }
 
-/**
- * The live waveform (2.5dp bars, gap 2, 32dp tall, in `foreground`), then the `m:ss` timer in
- * muted tabular figures.
- */
+/** Between × and Use: the waveform, the language it listens for, and how long it has. */
 @Composable
-private fun VoiceWaveRow(listening: VoicePhase.Listening) {
+internal fun VoiceTools(listening: VoicePhase.Listening, languages: VoiceLanguages, onLanguage: () -> Unit) {
     val colors = TroupeTheme.colors
-    Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 13.dp, bottom = 2.dp).height(32.dp).testTag("voice-wave"),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-            voiceBars(listening.levels).forEach { level ->
-                Box(Modifier.width(2.5.dp).height((28 * level).dp).background(colors.foreground, RoundedCornerShape(2.dp)))
+    Row(Modifier.fillMaxWidth().padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).height(24.dp).clipToBounds().testTag("voice-wave"),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (listening.problem == null) {
+                voiceBars(listening.levels).forEach { level ->
+                    Box(Modifier.width(3.dp).height((20 * level).dp.coerceAtLeast(3.dp)).background(colors.foreground, TroupeRadii.Full))
+                }
             }
+        }
+        QuietChip("Dictation language, ${languageName(languages.current)}", onClick = onLanguage, modifier = Modifier.testTag("voice-language")) {
+            Text(languageCode(languages.current), style = TroupeTheme.typography.control, color = colors.secondaryForeground, maxLines = 1)
         }
         Text(
             voiceClock(listening.elapsedMs),
-            style = TroupeTheme.typography.numeric.copy(fontSize = 15.sp, lineHeight = 20.sp),
+            style = TroupeTheme.typography.numeric.copy(fontSize = 14.sp, lineHeight = 20.sp),
             color = colors.mutedForeground,
+            maxLines = 1,
+            modifier = Modifier.padding(end = 8.dp),
         )
     }
 }
@@ -344,12 +311,12 @@ internal fun problemCopy(problem: VoiceProblem, languages: VoiceLanguages): Pair
     }
 }
 
-/** The waveform's place once dictation stopped by itself: what happened and what to do about it. */
+/** Under the words once dictation stopped by itself: what happened and what to do about it. */
 @Composable
-private fun VoiceProblemRow(problem: VoiceProblem, languages: VoiceLanguages, onAction: (ProblemAction) -> Unit) {
-    val (message, action) = problemCopy(problem, languages)
+internal fun VoiceProblemRow(problem: VoiceProblem, voice: VoiceInput, onLanguage: () -> Unit) {
+    val (message, action) = problemCopy(problem, voice.languages)
     Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 13.dp, bottom = 2.dp).heightIn(min = 32.dp).testTag("voice-problem"),
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 6.dp).heightIn(min = 40.dp).testTag("voice-problem"),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -365,71 +332,20 @@ private fun VoiceProblemRow(problem: VoiceProblem, languages: VoiceLanguages, on
         )
         if (action != null) {
             ComposerButton(
-                onClick = { onAction(action) },
+                onClick = {
+                    when (action) {
+                        ProblemAction.Retry -> voice.retry()
+                        ProblemAction.Download -> voice.download(voice.languages.current)
+                        ProblemAction.ChangeLanguage -> onLanguage()
+                        ProblemAction.Allow -> voice.allow()
+                    }
+                },
                 style = ComposerButtonStyle.Secondary,
-                height = 32.dp,
+                height = 36.dp,
                 horizontalPadding = 12.dp,
-                shape = ControlShape,
+                shape = TroupeRadii.ButtonSmallShape,
                 modifier = Modifier.testTag("voice-action"),
-            ) { ButtonLabel(action.label) }
-        }
-    }
-}
-
-/**
- * H1, the toolbar while dictating: × and the language on the left, `Listening…` in muted ink, then
- * the blue `Use` (`.vbtn`, 36dp, radius 18, the emboss) in the send slot.
- */
-@Composable
-private fun VoiceToolbar(
-    listening: VoicePhase.Listening,
-    languages: VoiceLanguages,
-    onLanguage: () -> Unit,
-    onCancel: () -> Unit,
-    onUse: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth().padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ToolbarIconButton(icon = TroupeIcons.X, contentDescription = "Cancel dictation", onClick = onCancel, modifier = Modifier.testTag("voice-cancel"))
-        ChipFrame(
-            description = "Dictation language, ${languageName(languages.current)}",
-            enabled = true,
-            onClick = onLanguage,
-            modifier = Modifier.testTag("voice-language"),
-            height = 32.dp,
-        ) {
-            Text(
-                languageCode(languages.current),
-                style = TroupeTheme.typography.row.copy(fontSize = 14.sp, lineHeight = 20.sp),
-                color = TroupeTheme.colors.secondaryForeground,
-                maxLines = 1,
-            )
-            Icon(TroupeIcons.ChevronDown, contentDescription = null, tint = TroupeTheme.colors.mutedForeground, modifier = Modifier.size(14.dp))
-        }
-        Spacer(Modifier.weight(1f))
-        if (listening.problem == null) {
-            Text(
-                "Listening\u2026",
-                style = TroupeTheme.typography.row.copy(fontSize = 14.sp, lineHeight = 20.sp),
-                color = TroupeTheme.colors.mutedForeground,
-                maxLines = 1,
-                modifier = Modifier.padding(end = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
-            )
-        }
-        ComposerButton(
-            onClick = onUse,
-            style = ComposerButtonStyle.Primary,
-            height = 36.dp,
-            horizontalPadding = 14.dp,
-            shape = CircleShape,
-            enabled = listening.problem == null || listening.words.isNotEmpty(),
-            contentDescription = "Use dictated text",
-            modifier = Modifier.testTag("voice-use"),
-        ) {
-            Text("Use", style = TroupeTheme.typography.row.copy(fontSize = 14.sp, lineHeight = 20.sp), fontWeight = FontWeight.Medium, maxLines = 1)
+            ) { Text(action.label, style = TroupeTheme.typography.control, maxLines = 1) }
         }
     }
 }
