@@ -54,11 +54,21 @@ sealed interface ShellEvent {
 
     data class SelectChat(val chatId: String) : ShellEvent
 
-    /** A long press on a chat row. */
-    data class OpenChatActions(val chatId: String) : ShellEvent
+    /** A long press on a chat row, or the dots in the chat on screen when [chatId] is null. */
+    data class OpenChatMenu(val chatId: String? = null) : ShellEvent
 
-    /** The chat top bar's ⋮: the actions of the chat on screen. */
-    data object OpenChatMenu : ShellEvent
+    /** The menu's More: the rarer rows in its place. */
+    data object MoreOfChatMenu : ShellEvent
+
+    data class SetPinned(val chatId: String, val pinned: Boolean) : ShellEvent
+
+    /** The menu's Archive and Unarchive, and a row swiped away. */
+    data class SetArchived(val chatId: String, val archived: Boolean) : ShellEvent
+
+    /** The toast's Undo; it does nothing once another computer than [hostId] shows. */
+    data class UndoArchive(val chatId: String, val hostId: String) : ShellEvent
+
+    data class MarkChatRead(val chatId: String) : ShellEvent
 
     data object StartRenameChat : ShellEvent
 
@@ -106,7 +116,6 @@ sealed interface ShellEvent {
  */
 object ShellReducer {
     fun reduce(state: ShellUiState, event: ShellEvent): ShellUiState {
-        val actions = state.sheet as? ShellSheet.ChatActions
         val menu = state.sheet as? ShellSheet.ChatMenu
         val scope = state.sheet as? ShellSheet.Scope
         return when (event) {
@@ -139,26 +148,17 @@ object ShellReducer {
                 sheet = null,
                 announcement = state.chats.firstOrNull { it.id == event.chatId }?.titleOrFallback,
             )
-            is ShellEvent.OpenChatActions -> state.copy(sheet = chatActions(state, event.chatId, onScreen = false))
-            ShellEvent.OpenChatMenu -> state.chatOnScreen?.let { state.copy(sheet = chatMenu(state, it)) } ?: state
-            ShellEvent.StartRenameChat -> when {
-                actions != null -> state.copy(sheet = actions.copy(renaming = true, renameDraft = actions.title))
-                // The menu's Rename opens the chat's actions sheet straight on its rename field.
-                menu != null -> state.copy(
-                    sheet = chatActions(state, menu.chatId, onScreen = true).copy(renaming = true, renameDraft = menu.title),
-                )
-                else -> state
-            }
+            is ShellEvent.OpenChatMenu -> (event.chatId ?: state.chatOnScreen)?.let { state.copy(sheet = chatMenu(state, it)) } ?: state
+            ShellEvent.MoreOfChatMenu -> if (menu == null) state else state.copy(sheet = menu.copy(more = true))
+            ShellEvent.StartRenameChat -> if (menu == null) state else state.copy(sheet = menu.copy(renameDraft = menu.title))
             is ShellEvent.ChangeRenameDraft -> when {
-                actions != null -> state.copy(sheet = actions.copy(renameDraft = event.text))
+                menu?.renameDraft != null -> state.copy(sheet = menu.copy(renameDraft = event.text))
                 scope?.renameDraft != null -> state.copy(sheet = scope.copy(renameDraft = event.text))
                 else -> state
             }
-            ShellEvent.CommitRenameChat, ShellEvent.CancelRenameChat -> if (actions == null) {
-                state
-            } else {
-                state.copy(sheet = actions.copy(renaming = false, renameDraft = ""))
-            }
+            ShellEvent.CommitRenameChat, ShellEvent.CancelRenameChat,
+            is ShellEvent.SetPinned, is ShellEvent.SetArchived, is ShellEvent.UndoArchive, is ShellEvent.MarkChatRead,
+            -> state.copy(sheet = null)
             is ShellEvent.RequestDeleteChat -> {
                 val copy = deleteConfirmCopy(state.host?.name)
                 state.copy(
@@ -167,8 +167,9 @@ object ShellReducer {
                 )
             }
             ShellEvent.ConfirmDeleteChat, ShellEvent.CancelDeleteChat -> state.copy(confirm = null)
-            ShellEvent.CopyChatReference, ShellEvent.ReloadChat, ShellEvent.OpenTerminalHere, ShellEvent.OpenFiles -> state.copy(sheet = null)
-            ShellEvent.CloseChat -> state.copy(sheet = null, announcement = "Chat closed")
+            ShellEvent.CopyChatReference, ShellEvent.ReloadChat, ShellEvent.OpenTerminalHere, ShellEvent.OpenFiles,
+            ShellEvent.CloseChat,
+            -> state.copy(sheet = null)
             is ShellEvent.StartFromStarter, is ShellEvent.NewTask -> state.copy(sheet = null)
             ShellEvent.TryAgain -> state
             ShellEvent.DismissToast -> state.copy(toast = null)
@@ -176,26 +177,11 @@ object ShellReducer {
     }
 
     private fun chatMenu(state: ShellUiState, chatId: String): ShellSheet.ChatMenu {
-        val chat = state.chats.firstOrNull { it.id == chatId }
+        val chat = state.chat(chatId)
         return ShellSheet.ChatMenu(
-            chatId = chatId,
+            chatId = chat?.id ?: chatId,
             title = chat?.titleOrFallback ?: state.title,
-            canRename = chat?.canRename ?: true,
-            canDelete = chat?.canDelete ?: true,
-            isOpen = chat?.open ?: true,
-            hasProject = state.projects.any { it.id == chat?.projectId && !it.archived },
-        )
-    }
-
-    private fun chatActions(state: ShellUiState, chatId: String, onScreen: Boolean): ShellSheet.ChatActions {
-        val chat = state.chats.firstOrNull { it.id == chatId }
-        return ShellSheet.ChatActions(
-            chatId = chatId,
-            title = chat?.titleOrFallback ?: state.title,
-            canRename = chat?.canRename ?: true,
-            canDelete = chat?.canDelete ?: true,
-            isOpen = chat?.open ?: onScreen,
-            onScreen = onScreen,
+            live = chat == null || chat.open || chat.status == RowStatus.Working || chat.status == RowStatus.NeedsYou,
         )
     }
 }

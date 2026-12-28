@@ -59,6 +59,12 @@ data class HostEntry(
  */
 enum class RowStatus { NeedsYou, Working, Failed, Idle }
 
+/** What a chat is in the middle of. Closed or deleted now, its next agent would run for no chat. */
+enum class ChatHold(val words: String) {
+    Moving("This chat is moving to another account."),
+    Restarting("This chat is restarting."),
+}
+
 /** Lines added and removed. */
 @Immutable
 data class DiffStat(val added: Int, val removed: Int)
@@ -90,6 +96,8 @@ data class HomeChat(
     val archived: Boolean = false,
     val canRename: Boolean = true,
     val canDelete: Boolean = true,
+    /** Why it cannot be closed or deleted now. */
+    val hold: ChatHold? = null,
 ) {
     val titleOrFallback: String get() = title.ifBlank { ShellTitles.AGENT_CHAT }
 
@@ -204,28 +212,16 @@ sealed interface ShellSheet {
      */
     data class Scope(val tab: Tab = Tab.Chats, val actionsFor: String? = null, val renameDraft: String? = null) : ShellSheet
 
-    /** A chat's actions, from a long press on its row or the chat's ⋮. */
-    data class ChatActions(
-        val chatId: String,
-        val title: String,
-        val renaming: Boolean = false,
-        val renameDraft: String = "",
-        val canRename: Boolean = true,
-        val canDelete: Boolean = true,
-        val isOpen: Boolean = false,
-        /** Opened from the chat's own ⋮: Reload this chat applies. */
-        val onScreen: Boolean = false,
-    ) : ShellSheet
-
-    /** The chat on screen's header menu (v2 `J1`), from its "…". */
+    /**
+     * What there is to do with a chat, from its held row or the dots in the chat ([chatMenuItems]).
+     * [live] has an agent to stop, [more] shows the rarer rows, [renameDraft] is there while it is renamed.
+     */
     data class ChatMenu(
         val chatId: String,
         val title: String,
-        val canRename: Boolean = true,
-        val canDelete: Boolean = true,
-        val isOpen: Boolean = true,
-        /** The chat belongs to a project: a terminal and the files open in it. */
-        val hasProject: Boolean = false,
+        val live: Boolean = false,
+        val more: Boolean = false,
+        val renameDraft: String? = null,
     ) : ShellSheet
 }
 
@@ -254,6 +250,8 @@ data class ShellUiState(
     val agentLogo: AgentLogoSpec? = null,
     /** Chats that wait for the user ([HomeChat.waits]), other than the one on screen: the amber count on Chats. */
     val attentionCount: Int = 0,
+    /** The one of them the chat's header goes to. */
+    val nextWaiting: String? = null,
     val canNewChat: Boolean = true,
     val chatOnScreen: String? = null,
     /** The active project: Terminal, Files and GitHub show it. */
@@ -281,4 +279,9 @@ data class ShellUiState(
     val toast: ShellToast? = null,
     /** This phone may change things on the computer; false once the connection said view only. */
     val canWrite: Boolean = true,
-)
+    /** Pin and Archive work here: this phone may write, and the computer has the layout they are kept in. */
+    val canPlace: Boolean = false,
+) {
+    /** The listed chat [id], also by the id the one on screen had before it switched agents. */
+    fun chat(id: String?): HomeChat? = chats.firstOrNull { it.id == id } ?: chats.firstOrNull { it.open && id == chatOnScreen }
+}
