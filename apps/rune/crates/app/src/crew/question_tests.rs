@@ -192,7 +192,8 @@ fn in_code_the_sheet_names_the_teammate() {
     assert!(!says(&rt, "Agent question") && !says(&rt, "Submit"));
 }
 
-/// Mia's card goes with its yes, and her question comes to stand where it was.
+/// Mia's card goes with its yes, and in a talk that fits her question comes to stand where it was.
+/// On a phone the talk is held at its end, so the question stays where it was read.
 #[test]
 fn a_double_click_on_a_request_never_answers_the_question_after_it() {
     for size in SIZES {
@@ -200,6 +201,8 @@ fn a_double_click_on_a_request_never_answers_the_question_after_it() {
         questioned(&mut s, "crew-mia");
         let mut rt = runtime_with(s, size);
         wait(&mut rt);
+        let [x, y, width, height] = rect(&rt, "crew-approval-send-perm-mia");
+        let stood = rect(&rt, "crew-chat-question-q-asked");
         tap(&mut rt, "crew-approval-send-perm-mia");
         let mut list = ledger(&rt.state);
         list[0]["state"] = json!("answered");
@@ -208,11 +211,17 @@ fn a_double_click_on_a_request_never_answers_the_question_after_it() {
         rt.settle_all();
         rt.frame(0.016);
         look(&mut rt);
-        tap(&mut rt, "crew-chat-choice-q-asked-0");
-        assert!(
-            sent(&rt, WsRequestType::AnswerQuestion).is_empty(),
-            "nobody read it yet: {size:?}"
-        );
+        rt.pointer_down(x + width / 2.0, y + height / 2.0);
+        rt.pointer_up(x + width / 2.0, y + height / 2.0);
+        rt.frame(0.016);
+        let answers = |rt: &Runtime<State>| sent(rt, WsRequestType::AnswerQuestion).len();
+        assert_eq!(answers(&rt), 0, "the second click: {size:?}");
+        let moved = (rect(&rt, "crew-chat-question-q-asked")[1] - stood[1]).abs() > 4.0;
+        assert!(moved || size != SIZES[0], "the talk fits in a desktop window");
+        if moved {
+            tap(&mut rt, "crew-chat-choice-q-asked-0");
+            assert_eq!(answers(&rt), 0, "nobody read it there yet: {size:?}");
+        }
         wait(&mut rt);
         tap(&mut rt, "crew-chat-choice-q-asked-0");
         assert_eq!(

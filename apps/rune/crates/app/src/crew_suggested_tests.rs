@@ -22,7 +22,6 @@ const LINE: &str = "crew-suggested-line-promo";
 const CHECK: &str = "crew-suggested-check-promo";
 const OPEN: &str = "crew-suggested-open-promo";
 const ON_TODAY: &str = "crew-suggestion-promo";
-const DIALOG: &str = "crew-routine-dialog";
 const GONE: &str = "This suggestion isn't open any more.";
 const HOUR: i64 = 3_600_000;
 
@@ -33,6 +32,11 @@ fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
 
 fn routines(s: &mut State, routines: &[Value]) {
     s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: "routines".into(), state: json!({"routines": routines}) });
+}
+
+/// Whether the dialog of a routine is open. A phone has it as a sheet.
+fn is_open(rt: &Runtime<State>) -> bool {
+    present(rt, "crew-routine-dialog") || present(rt, "crew-routine-sheet")
 }
 
 /// `scene` on screen, as the app's poll has seen it.
@@ -74,7 +78,7 @@ fn a_suggestion_stands_under_its_answer_and_opens_the_dialog() {
         assert!(button[0] + button[2] <= card[0] + card[2] && card[0] + card[2] <= size.0);
         assert!(size == DESKTOP || button[3] >= 44.0, "a thumb finds it");
         tap_settled(&mut rt, CHECK);
-        assert!(present(&rt, DIALOG) && present(&rt, CARD), "over the chat");
+        assert!(is_open(&rt) && present(&rt, CARD), "over the chat");
         tap(&mut rt, "crew-routine-save");
         let sent = calls(&rt.state, "crew_routine_approve");
         assert_eq!(sent[0].1, json!({"routineId": "promo", "revision": 1, "enabled": true}));
@@ -143,7 +147,7 @@ fn no_thanks_takes_the_suggestion_away_where_it_stood() {
             assert!(size == DESKTOP || no[3] >= 44.0 && no[1] >= try_it[1] + try_it[3], "under the others");
             assert!(size != DESKTOP || try_it[0] + try_it[2] <= no[0] && no[0] + no[2] < save[0], "beside the others");
             tap_settled(&mut rt, NO);
-            assert!(!present(&rt, DIALOG));
+            assert!(!is_open(&rt));
             let sent = calls(&rt.state, "crew_routine_delete");
             assert_eq!(sent.last().expect("a delete").1, json!({"routineId": "promo", "revision": 1}));
             answer(&mut rt.state, "crew_routine_delete", Ok(json!({})));
@@ -175,7 +179,7 @@ fn only_a_suggestion_can_be_said_no_to() {
     routines(&mut s, &[on()]);
     s.edit_routine("promo");
     let rt = runtime_with(s, DESKTOP);
-    assert!(present(&rt, DIALOG) && present(&rt, "crew-routine-cancel") && !present(&rt, "crew-routine-no"));
+    assert!(is_open(&rt) && present(&rt, "crew-routine-cancel") && !present(&rt, "crew-routine-no"));
 }
 
 #[test]
@@ -238,10 +242,10 @@ fn in_code_the_dialog_opens_over_the_chat_and_stays() {
         tap_settled(&mut rt, CHECK);
         rt.state.crew_code_tick();
         update(&mut rt, |_| {});
-        assert!(present(&rt, DIALOG) && present(&rt, ROW), "without leaving Code");
+        assert!(is_open(&rt) && present(&rt, ROW), "without leaving Code");
         assert!(rt.state.close_crew_sheet(), "Back closes it first");
         update(&mut rt, |_| {});
-        assert!(!present(&rt, DIALOG) && present(&rt, CHECK));
+        assert!(!is_open(&rt) && present(&rt, CHECK));
     }
 }
 
@@ -309,5 +313,5 @@ fn a_suggestion_from_no_chat_is_on_today() {
     routines(&mut s, &[with(promo(), &json!({"from": null}))]);
     let mut rt = runtime_with(s, DESKTOP);
     tap_settled(&mut rt, CHECK);
-    assert!(present(&rt, DIALOG));
+    assert!(is_open(&rt));
 }

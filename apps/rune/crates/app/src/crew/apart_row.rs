@@ -26,6 +26,12 @@ use crate::{Route, State};
 const ROW: &str = "crew-other-work";
 /// The space between two buttons, and before the first.
 const GAP: f32 = 8.0;
+/// The space over the row in Code, where it stands under the teammate's card.
+const OVER: f32 = 4.0;
+
+fn height(phone: bool) -> f32 {
+    if phone { 44.0 } else { 36.0 }
+}
 
 /// Whether a chat has its place in the row. One that takes no new work has it only while something
 /// in it waits for the person or goes on.
@@ -45,16 +51,20 @@ fn button_key(chat: &str) -> String {
 }
 
 impl State {
-    /// The talk of a teammate stays where it is read when the row comes over it, or goes.
+    /// A talk that is read further up stays where it is when the row comes over it, or goes: it
+    /// begins that much lower or higher, and scrolls by as much. One at its end is held there.
     pub(crate) fn crew_apart_tick(&mut self, tx: &mut rune::Tx) {
         let viewing = self.viewing();
         let own = self.crew.members.iter().filter_map(|m| Some((m.chat_id.as_ref().filter(|chat| viewing.contains(*chat))?, m)));
         let rows: BTreeMap<String, bool> = own.map(|(chat, m)| (chat.clone(), !chats(self, m).is_empty())).collect();
         let before = std::mem::replace(&mut self.crew_ui.apart_rows, rows);
+        let row = height(self.session.chat.motion.phone()) + if self.in_crew() { 0.0 } else { OVER };
         for (chat, has) in &self.crew_ui.apart_rows {
-            if before.get(chat).is_some_and(|had| had != has) {
-                let crews = self.crew_member_for_chat(chat).is_some();
-                tx.keep_on_screen(if crews { super::transcript::rows_key(chat) } else { ui::chat::rows_key(chat) });
+            let changed = before.get(chat).is_some_and(|had| had != has);
+            if changed && self.session.chat.reader.is_away(chat) {
+                let by = f64::from(if *has { row } else { -row });
+                tx.instant();
+                tx.scroll_by_f64(ui::chat::scroll_key(chat), None, Some(by));
             }
         }
     }
@@ -157,7 +167,7 @@ fn view(s: &State, look: Look, member: &CrewMemberView, edge: f32) -> Option<El>
             .role("group")
             .label(format!("Other work of {}", member.name))
             .w_full()
-            .h(if look.phone { 44.0 } else { 36.0 })
+            .h(height(look.phone))
             .shrink_by(0.0)
             .px(edge)
             .gap(GAP)
@@ -178,6 +188,6 @@ pub(super) fn under_bar(s: &State, t: &'static Tokens, member: &CrewMemberView, 
 /// Under the card of a teammate's own chat, in Code.
 pub(super) fn under_card(s: &State, t: &'static Tokens, member: &CrewMemberView, phone: bool) -> Option<El> {
     let row = view(s, Look { t, phone }, member, 0.0)?;
-    Some(col().key("code-crew-apart").w_full().max_w(ui::chat::COLUMN_MAX_W).pt(4.0).child(row))
+    Some(col().key("code-crew-apart").w_full().max_w(ui::chat::COLUMN_MAX_W).pt(OVER).child(row))
 }
 

@@ -229,6 +229,14 @@ fn frames(rt: &mut Runtime<State>) {
     }
 }
 
+/// A press on Mia's first answer. The app looks again before it draws what a press did, so what the
+/// answer lets out comes in the same frame.
+fn answer(rt: &mut Runtime<State>) {
+    rt.poll = Some(|s, now, tx| s.crew_approvals_tick(now, tx));
+    tap(rt, PRICE);
+    rest(rt);
+}
+
 /// Longer than nobody would say that somebody writes.
 fn long_after(rt: &mut Runtime<State>) {
     let until = rt.clock() + QUIET_SECS + 0.5;
@@ -526,8 +534,7 @@ fn after_the_answer_the_talk_stays_and_what_came_out_below_is_not_read() {
     look(&mut rt);
     assert!(at_end(&rt) && !says(&rt, "Crate 60"));
 
-    tap(&mut rt, PRICE);
-    looks_for(&mut rt, 1.0);
+    answer(&mut rt);
     assert!(says(&rt, "Crate 1") && !at_end(&rt), "the end is below");
     let (view, mine) = (rect(&rt, "crew-group-transcript"), rect(&rt, MINE));
     assert!(mine[1] >= view[1] && mine[1] + mine[3] <= view[1] + view[3], "the talk stays where the card was: {mine:?} in {view:?}");
@@ -544,8 +551,7 @@ fn after_the_answer_a_talk_that_shows_all_of_it_follows_its_end() {
     wait(&mut rt);
     update_in_place(&mut rt, |s| s.apply(words("t-3", 0, "One box ")));
     look(&mut rt);
-    tap(&mut rt, PRICE);
-    looks_for(&mut rt, 1.0);
+    answer(&mut rt);
     assert!(says(&rt, "One box") && at_end(&rt));
     let long = "One line of the answer.\n\n".repeat(20);
     update_in_place(&mut rt, |s| s.apply(words("t-3", 0, &long)));
