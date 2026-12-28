@@ -13,13 +13,16 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.TroupeTheme
@@ -45,9 +48,9 @@ class HomeListTest {
     private val events = mutableListOf<ShellEvent>()
     private val answers = mutableListOf<Triple<String, String, Boolean>>()
 
-    private fun show(fontScale: Float = 1f) = composeRule.setContent {
+    private fun show(fontScale: Float = 1f, reducedMotion: Boolean? = null) = composeRule.setContent {
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-            TroupeTheme {
+            TroupeTheme(reducedMotion = reducedMotion) {
                 Box(Modifier.fillMaxSize()) {
                     HomeBodyPane(home.body, canArchive = true, onEvent = { events += it }, onAnswer = { chat, request, allow -> answers += Triple(chat, request, allow) })
                 }
@@ -164,7 +167,6 @@ class HomeListTest {
 
     @Test
     fun eachFocusCardAnswersItsOwnChat() {
-        val second = HomeSamples.chat("second", "Update the lock file", "docs-site", RowStatus.NeedsYou, 60_000L)
         val input = HomeSamples.input(HomeSamples.chats + second, HomeSamples.details + ("second" to ChatDetail(ask = HomeSamples.command("second", "bun install"))))
         home = HomeSamples.home(input.copy(view = HomeView.Focus))
         show()
@@ -188,6 +190,120 @@ class HomeListTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Which footer should I keep?").assertIsDisplayed()
         composeRule.onAllNodesWithText("rm -rf dist .turbo && bun run build").assertCountEquals(0)
+    }
+
+    private val cache = HomeSamples.chats.first()
+    private val second = HomeSamples.chat("second", "Update the lock file", "docs-site", RowStatus.NeedsYou, 60_000L)
+
+    /** Focus with these two, which wait with a command each. */
+    private fun twoAsk(chats: List<HomeChat> = listOf(cache, second), answers: Map<String, HomeAnswer> = emptyMap()): HomeUi {
+        val details = mapOf(
+            "cache" to HomeSamples.details.getValue("cache"),
+            "second" to ChatDetail(ask = HomeSamples.command("second", "bun install")),
+        ).filterKeys { id -> chats.any { it.id == id && it.status == RowStatus.NeedsYou } }
+        return HomeSamples.home(HomeSamples.input(chats, details, answers).copy(view = HomeView.Focus))
+    }
+
+    /** The next card slides in for 350 ms, or stands there at once. */
+    private fun aSecondTapIsNotForTheNextCard(reducedMotion: Boolean) {
+        home = twoAsk()
+        show(reducedMotion = reducedMotion)
+        composeRule.mainClock.advanceTimeBy(500)
+        composeRule.mainClock.autoAdvance = false
+        home = twoAsk(answers = mapOf("cache" to HomeAnswer.Settled(HomeSamples.details.getValue("cache").ask!!)))
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeByFrame()
+        if (reducedMotion) composeRule.onNodeWithText("Allow once").performClick()
+        composeRule.mainClock.advanceTimeBy(300)
+        composeRule.onNodeWithText("Allow once").performClick()
+        composeRule.mainClock.advanceTimeByFrame()
+        assertEquals("right after the first went", emptyList<Any>(), answers)
+
+        composeRule.mainClock.advanceTimeBy(200)
+        composeRule.onNodeWithText("Allow once").performClick()
+        composeRule.mainClock.advanceTimeByFrame()
+        assertEquals(listOf(Triple("second", "r-second", true)), answers)
+    }
+
+    @Test
+    fun aSecondTapIsNotForTheFocusCardThatSlidesIn() = aSecondTapIsNotForTheNextCard(reducedMotion = false)
+
+    @Test
+    fun aSecondTapIsNotForTheFocusCardThatStandsThereAtOnce() = aSecondTapIsNotForTheNextCard(reducedMotion = true)
+
+    @Test
+    fun aTapForTheLastFocusCardIsNotForTheOneBeforeIt() {
+        home = twoAsk()
+        show(reducedMotion = true)
+        composeRule.onNodeWithText("rm -rf dist .turbo && bun run build").performTouchInput { swipeLeft(startX = right, endX = left) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("bun install").assertIsDisplayed()
+        composeRule.mainClock.advanceTimeBy(500)
+        composeRule.mainClock.autoAdvance = false
+        // Its turn ended on the computer.
+        home = twoAsk(listOf(cache, second.copy(status = RowStatus.Idle)))
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.onNodeWithText("Allow once").performClick()
+        composeRule.mainClock.advanceTimeByFrame()
+        assertEquals(emptyList<Any>(), answers)
+
+        composeRule.mainClock.advanceTimeBy(400)
+        composeRule.onNodeWithText("Allow once").performClick()
+        composeRule.mainClock.advanceTimeByFrame()
+        assertEquals(listOf(Triple("cache", "r-cache", true)), answers)
+    }
+
+    @Test
+    fun aChatThatStartsToWaitShowsInFocusAlsoAfterASwipeAwayAndBack() {
+        val working = HomeSamples.chats.filter { it.status == RowStatus.Working }
+        home = HomeSamples.home(HomeSamples.input(working).copy(view = HomeView.Focus))
+        show()
+        composeRule.onNodeWithText("Running the test suite").performTouchInput { swipeLeft(startX = right, endX = left) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Editing routes/upload.ts").assertIsDisplayed().performTouchInput { swipeRight(startX = left, endX = right) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Running the test suite").assertIsDisplayed()
+
+        home = HomeSamples.home(HomeSamples.input(listOf(cache) + working).copy(view = HomeView.Focus))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Allow once").assertIsDisplayed()
+    }
+
+    @Test
+    fun aProjectThatTakesNoTaskHasNoPlusAndAnArchivedOneIsNotPicked() {
+        val projects = HomeSamples.projects.map { it.copy(archived = it.id == "billing-api", hasPath = it.id != "docs-site") }
+        home = HomeSamples.home(HomeSamples.byProject.copy(projects = projects))
+        show()
+        composeRule.onNodeWithContentDescription("New task in api-server").assertIsDisplayed()
+        composeRule.onAllNodesWithContentDescription("New task in billing-api").assertCountEquals(0)
+        composeRule.onAllNodesWithContentDescription("New task in docs-site").assertCountEquals(0)
+
+        composeRule.onNodeWithText("billing-api").performClick()
+        assertEquals(emptyList<ShellEvent>(), events)
+        composeRule.onNodeWithText("docs-site").performClick()
+        assertEquals(listOf<ShellEvent>(ShellEvent.SetFilter(ChatFilter.Project("docs-site"))), events)
+    }
+
+    @Test
+    fun anotherComputersListStartsAtItsTop() {
+        fun sixty(name: String) = HomeSamples.home(
+            HomeSamples.input(List(60) { HomeSamples.chat("$name$it", "$name ${it + 1}", "troupe-web", RowStatus.Idle, it * 60_000L) }, emptyMap()),
+        )
+        var computer by mutableStateOf("Studio")
+        home = sixty("Studio")
+        composeRule.setContent {
+            TroupeTheme {
+                HomeScreen(ScopeUi("All chats", computer), home, {}, { _, _, _ -> }, composer = {}, accountInitials = "OC", tabBar = {})
+            }
+        }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(55)
+        composeRule.onNodeWithText("Studio 50").assertIsDisplayed()
+
+        computer = "Laptop"
+        home = sixty("Laptop")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Laptop 1").assertIsDisplayed()
     }
 
     @Test
