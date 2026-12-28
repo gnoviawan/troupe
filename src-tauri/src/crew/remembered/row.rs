@@ -69,6 +69,10 @@ impl Row {
         (self.member_id.clone(), self.hire)
     }
 
+    pub(super) fn is_of(&self, (member, hire): &(String, u64)) -> bool {
+        self.member_id == *member && self.hire == *hire
+    }
+
     /// Whether a person took the words out of the file, and too long ago to put
     /// them back.
     pub(super) fn is_past(&self, now: u64) -> bool {
@@ -101,6 +105,7 @@ impl Row {
         raw(&self.before).unwrap_or(0) + raw(&self.after).unwrap_or(0)
     }
 
+    /// [`Held::view`](super::Held::view) adds the groups that keep it.
     pub(super) fn view(&self) -> CrewRemembered {
         let said = |line: &Option<Line>| line.as_ref().filter(|_| !self.secret)?.said();
         let kind = self.kind();
@@ -115,6 +120,7 @@ impl Row {
             before: said(&self.before).filter(|_| kind == CrewRememberedKind::Changed),
             secret: self.secret,
             from: self.from.clone(),
+            only_in: Vec::new(),
             undone: self.undone,
             can_undo: to.is_none_or(|to| to.raw.is_some()),
         }

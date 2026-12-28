@@ -387,6 +387,13 @@ export type CrewRemembered = {
   kind: CrewRememberedKind
   memberId: string
   /**
+   * The groups that keep the note to themselves, as it stands after the
+   * change: it is told only in the one that is there, and nowhere when that
+   * one is gone or there are two. Absent for a note that counts everywhere,
+   * and from older hosts.
+   */
+  onlyIn?: Array<string>
+  /**
    * Higher for each later change of any entry. Of two with one `id` the
    * higher one counts.
    */
@@ -2392,6 +2399,7 @@ export type WsRequestType =
   | 'crew_member_open_chat'
   | 'crew_member_memory'
   | 'crew_member_memory_add'
+  | 'crew_member_memory_everywhere'
   | 'crew_member_memory_remove'
   | 'crew_remembered_set'
   | 'list_claude_accounts'
@@ -2607,6 +2615,7 @@ export const WsRequestTypeValues = [
   'crew_member_open_chat',
   'crew_member_memory',
   'crew_member_memory_add',
+  'crew_member_memory_everywhere',
   'crew_member_memory_remove',
   'crew_remembered_set',
   'list_claude_accounts',

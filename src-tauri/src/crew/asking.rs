@@ -292,10 +292,8 @@ fn groups_ask(
         };
         let members = group.members.iter().filter_map(|id| state.member(id));
         let asks = members.filter_map(|member| {
-            // Until it has a chat for the group, it works in its own.
             let chat = state.chat_in(member, &place);
-            let turns = chat.or(member.chat_id.as_deref());
-            let turns = turns.and_then(|chat| seen.get(chat));
+            let turns = chat.and_then(|chat| seen.get(chat));
             let seen = turns.and_then(|turns| turns.for_group.as_ref());
             let mut asks = asks_of(member, seen, asks_first)?;
             // A group counts on what its members get done, so here the word

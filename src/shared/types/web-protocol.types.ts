@@ -399,6 +399,7 @@ export const WS_COMMAND_CLASSES: Readonly<
   crew_member_open_chat: ['idempotent', null],
   crew_member_memory: ['read', null],
   crew_member_memory_add: ['command', 'payload'],
+  crew_member_memory_everywhere: ['idempotent', null],
   crew_member_memory_remove: ['command', 'payload'],
   crew_remembered_set: ['idempotent', null],
   record_agent_switch: ['command', 'payload'],

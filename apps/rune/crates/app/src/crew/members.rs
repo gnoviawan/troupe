@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
 pub use super::hire_form::Editor;
+use super::about_state::MemoryPending;
 use super::hire_form::{MAX_NAME, NO_NAME, namesake};
 use super::refusals::lasting;
 
@@ -122,9 +123,8 @@ pub(crate) enum Call {
     LetGo(String),
     /// A Job-tab ROLE.md save, with the text accepted once the host answers.
     Role { id: String, role: String },
-    MemoryRead(String, u64),
-    MemoryAdd(String, u64),
-    MemoryRemove(String, u64),
+    /// A read or a change of a member's notes, with its call id.
+    Memory(MemoryPending, String, u64),
     /// A change of the notes that is taken back or put in place again, by its id.
     Remembered(String),
     /// A teammate's skills.
@@ -565,21 +565,8 @@ impl State {
                 self.crew_hire_reply(id, result);
                 return;
             }
-            Call::MemoryRead(id, call) => {
-                self.settle_lost_notes(id, &result);
-                self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Read, *call, result);
-                return;
-            }
-            Call::MemoryAdd(id, call) => {
-                if self.memory_note_returned(*call, &result) {
-                    return;
-                }
-                self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Add, *call, result);
-                return;
-            }
-            Call::MemoryRemove(id, call) => {
-                self.memory_note_left(*call, &result);
-                self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Remove, *call, result);
+            Call::Memory(asked, id, call) => {
+                self.memory_answered(*asked, id, *call, result);
                 return;
             }
             Call::Remembered(id) => {

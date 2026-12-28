@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use troupe_protocol::ws::{CrewNoteFrom, CrewRemembered};
 
-use super::{Remembered, has_more, line_words, origin_of_several, origin_words, several_words, whole_words};
+use super::{Remembered, has_more, kept_origin, kept_words, line_words, origin_of_several, origin_words, several_words, whole_words};
 
 fn change(id: &str, rev: u64, fields: Value) -> Value {
     let mut out = json!({
@@ -123,6 +123,21 @@ fn an_origin_is_said_only_when_it_is_known() {
     assert_eq!(of(json!({"by": "user", "at": 1}), None).as_deref(), Some("Added by you, Tuesday"));
     assert_eq!(of(json!({"by": "unclear", "at": 1}), None), None);
     assert_eq!(of(json!({"by": "member", "at": 1, "chatId": "c"}), None), None);
+}
+
+#[test]
+fn a_note_that_a_group_keeps_says_where_it_counts() {
+    assert_eq!(kept_words(&[]), None);
+    let board = kept_words(&[Some("Board team")]).expect("kept");
+    assert_eq!(board, "only for Board team");
+    let nowhere = kept_words(&[None]).expect("kept");
+    assert_eq!(kept_words(&[Some("Board team"), Some("Shop team")]).as_ref(), Some(&nowhere));
+
+    let from = Some("From Board team, Tuesday");
+    assert_eq!(kept_origin(&board, from, true, Some("Tuesday")), "Only for Board team, Tuesday");
+    assert_eq!(kept_origin(&board, None, false, None), "Only for Board team");
+    let gone = Some("From a group that is gone, Tuesday");
+    assert_eq!(kept_origin(&nowhere, gone, false, Some("Tuesday")), "From a group that is gone, Tuesday \u{b7} used nowhere");
 }
 
 #[test]

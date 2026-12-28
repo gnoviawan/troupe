@@ -70,8 +70,8 @@ fn opened(s: &mut State, state: Opened) {
 /// The same with its pictures here.
 fn talked(s: &mut State) {
     conversation(s);
-    for id in ["label-front", "label-back", "shelf"] {
-        picture(s, id, Some(LABEL));
+    for (id, bytes) in [("label-front", LABEL), ("label-back", LABEL), ("shelf", super::group_picture_scenes::SHELF)] {
+        picture(s, id, Some(bytes));
     }
 }
 

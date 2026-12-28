@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::WsError;
 use ui::overlay::ToastKind;
 
-use super::about_state::MemoryStatus;
+use super::about_state::{MemoryPending, MemoryStatus};
 use super::members::Call;
 use super::rooms::NOT_ANSWERED;
 use crate::State;
@@ -132,7 +132,7 @@ impl State {
         };
         let member = gone.member.clone();
         let call = self.raw_call_with_command_id(kind, payload, gone.command.clone(), |call| {
-            Pending::Crew(Call::MemoryAdd(member, call))
+            Pending::Crew(Call::Memory(MemoryPending::Add, member, call))
         });
         self.crew_ui.memory_undo.returning.push((call, gone));
     }

@@ -681,6 +681,9 @@ pub struct MemoryNote {
     pub added_at: Option<f64>,
     /// Who wrote it as it is now, and where. None when the host did not see that, or is older.
     pub from: Option<CrewNoteFrom>,
+    /// The groups that keep it to themselves. Empty for a note that counts everywhere, and from an
+    /// older host.
+    pub only_in: Vec<String>,
 }
 
 /// The memory list a host memory command returns.
@@ -740,6 +743,7 @@ pub fn parse_memory(value: &Value) -> Result<MemoryView, String> {
                     .and_then(Value::as_f64)
                     .map(|seconds| seconds * 1000.0),
                 from: note.get("from").and_then(|from| serde_json::from_value(from.clone()).ok()),
+                only_in: note.get("onlyIn").and_then(|ids| serde_json::from_value(ids.clone()).ok()).unwrap_or_default(),
             })
         })
         .collect::<Result<Vec<_>, String>>()?;

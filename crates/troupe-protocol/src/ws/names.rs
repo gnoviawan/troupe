@@ -341,6 +341,9 @@ wire_enum! {
         CrewMemberOpenChat = "crew_member_open_chat",
         CrewMemberMemory = "crew_member_memory",
         CrewMemberMemoryAdd = "crew_member_memory_add",
+        // `{ memberId, noteId }` → the notes: this one counts in every chat,
+        // also when a group that keeps to itself had it to itself.
+        CrewMemberMemoryEverywhere = "crew_member_memory_everywhere",
         CrewMemberMemoryRemove = "crew_member_memory_remove",
         CrewRememberedSet = "crew_remembered_set",
         // Claude Accounts (ADR-0004): list `{}` → `ClaudeAccountsSnapshot`; choose

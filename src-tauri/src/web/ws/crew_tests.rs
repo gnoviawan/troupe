@@ -135,6 +135,42 @@ async fn a_change_of_the_notes_is_taken_back_and_put_in_place_over_the_socket() 
 }
 
 #[tokio::test]
+async fn a_note_of_a_private_group_is_made_to_count_everywhere_over_the_socket() {
+    let store = crate::crew::installed_for_test();
+    let member = "ws-private-note";
+    store.upsert_member(crate::crew::test_member(member), None).unwrap();
+    let group = json!({
+        "id": "ws-board", "name": "Board", "members": [member], "keepsToItself": true,
+    });
+    let group: crate::crew::CrewGroup = serde_json::from_value(group).unwrap();
+    store.upsert_group(group).unwrap();
+    store.chat_in_group(member, "ws-board", "ws-board-chat");
+    let admitted = crate::crew::turns::AdmittedTurn {
+        chat: "ws-board-chat".into(),
+        member: crate::crew::MemberId::parse(member).unwrap(),
+        hire: store.state().member(member).unwrap().created_at,
+    };
+    let home = store.homes().home_dir(&admitted.member);
+    let turn = store.remembers(admitted, None, None).await.unwrap();
+    std::fs::write(home.join("MEMORY.md"), "- Closes in May\n").unwrap();
+    turn.end().await;
+
+    let ask = |request: &'static str, payload: Value| async move {
+        handle_crew_member_memory("m".into(), request, &payload).await
+    };
+    let read = ask("crew_member_memory", json!({"memberId": member})).await;
+    let note = read.payload.unwrap()["notes"][0].clone();
+    assert_eq!(note["onlyIn"], json!(["ws-board"]));
+    let everywhere = "crew_member_memory_everywhere";
+    let payload = json!({"memberId": member, "noteId": note["id"]});
+    let done = ask(everywhere, payload).await.payload.unwrap();
+    assert_eq!(done["notes"][0]["text"], "- Closes in May");
+    assert!(done["notes"][0].get("onlyIn").is_none());
+    let unknown = ask(everywhere, json!({"memberId": member, "noteId": "none"})).await;
+    assert_eq!(code(&unknown), "VALIDATION_ERROR");
+}
+
+#[tokio::test]
 async fn upsert_succeeds_when_the_member_chat_has_no_history() {
     let store = crate::crew::installed_for_test();
     let member = crate::crew::test_member("ws-apps-no-history");
