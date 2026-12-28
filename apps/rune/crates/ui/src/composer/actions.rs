@@ -18,7 +18,8 @@ pub(super) fn send_button<S: 'static>(t: &'static Tokens, spec: &Spec, can_send:
     let key = format!("{}-send", spec.key);
     if spec.busy && !can_send {
         let cancel = hooks.cancel.clone();
-        return Button::icon_only(&super::glyphs::STOP, "Cancel turn", ButtonSize::IconSm)
+        let label = spec.talk.as_ref().map_or_else(|| "Cancel turn".to_owned(), |talk| format!("Stop {}", talk.name));
+        return Button::icon_only(&super::glyphs::STOP, label, ButtonSize::IconSm)
             // One blue button at a time: a card that waits on the user has it.
             .variant(if spec.card_waits { ButtonVariant::Secondary } else { ButtonVariant::Composer })
             .side(size)
@@ -29,7 +30,7 @@ pub(super) fn send_button<S: 'static>(t: &'static Tokens, spec: &Spec, can_send:
             .on_press(move |s: &mut S, tx: &mut rune::Tx| cancel(s, tx));
     }
     let send = hooks.send.clone();
-    let label = if spec.busy { "Queue message" } else { "Send message" };
+    let label = if spec.busy && spec.talk.is_none() { "Queue message" } else { "Send message" };
     Button::icon_only(&i::ARROW_UP, label, ButtonSize::IconSm)
         .variant(ButtonVariant::Composer)
         .disabled(!can_send)
@@ -48,6 +49,8 @@ pub(super) fn send_button<S: 'static>(t: &'static Tokens, spec: &Spec, can_send:
 /// panel, or while a card waits on the user.
 pub(super) fn send_hint(t: &Tokens, spec: &Spec, can_send: bool) -> Option<El> {
     let words = match (spec.busy, can_send) {
+        // The strip under a teammate's box says what waits.
+        (_, true) | (false, _) if spec.talk.is_some() => return None,
         (false, true) if spec.resuming => "Resuming…",
         (false, false) if spec.resuming && !spec.queue.is_empty() => "Sends when the chat is ready",
         (true, true) => "Sends after this turn",
@@ -64,7 +67,8 @@ pub(super) fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Ho
     // `text-muted-foreground hover:text-foreground` on the ghost's wash. A closed session keeps the
     // button (and its menu's attach rows) and only drops it from the tab order.
     let add = |side: f32, reach: f32, glyph: f32| {
-        let button = Button::icon_only(&i::PLUS, "Add to chat", ButtonSize::IconSm)
+        let label = if spec.talk.is_some() { "Add files or photos" } else { "Add to chat" };
+        let button = Button::icon_only(&i::PLUS, label, ButtonSize::IconSm)
             .variant(ButtonVariant::Ghost)
             // It keeps its place while the chat takes nothing.
             .disabled(spec.locked)
@@ -85,6 +89,11 @@ pub(super) fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Ho
     if spec.place == Place::Phone {
         let sheet = hooks.add_sheet.clone();
         return add(36.0, TOUCH_TARGET, 20.0).on_press(move |s: &mut S, tx: &mut rune::Tx| sheet(s, tx));
+    }
+    // A teammate is given files. The menu's other rows are Code's.
+    if spec.talk.is_some() {
+        let pick = hooks.add.clone();
+        return add(32.0, 32.0, 18.0).help("Add files or photos").on_press(move |s: &mut S, tx: &mut Tx| pick(s, "attach", tx));
     }
     let open = hooks.add_menu.clone();
     let trigger = add(32.0, 32.0, 18.0).on_press(move |s: &mut S| open(s, true));

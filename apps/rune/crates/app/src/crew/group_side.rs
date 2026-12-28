@@ -53,7 +53,8 @@ pub(super) fn beside(page: Page, s: &State, t: &'static Tokens, group: &CrewGrou
         .h(ui::shell::TOP_ROW)
         .pl(16.0)
         .pr(8.0)
-        .gap(4.0)
+        // The settings button is pressed from 8 points around what is drawn.
+        .gap(8.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
         // In Code this row is not the window's top.
