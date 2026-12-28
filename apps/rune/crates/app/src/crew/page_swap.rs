@@ -28,14 +28,13 @@ pub(crate) fn place(s: &State) -> String {
         });
         return format!("code {form} {:?}", pages.collect::<Vec<_>>());
     }
-    // On a phone the member list is a tab too, and it covers the page.
-    if s.overlays.is_open(crate::DRAWER) {
-        return "drawer".to_owned();
-    }
     if super::shell::hiring(s) {
         return format!("hire {form}");
     }
     let loaded = s.crew.loaded;
+    if let Some(list) = ui.phone_list {
+        return format!("list {list:?} {loaded}");
+    }
     match &s.crew.crew_page {
         CrewPage::Today => format!("today {loaded} {} {}", run.crew.in_crew, ui.done.page),
         CrewPage::Schedule => format!("routines {}", ui.feeds.all_routines),

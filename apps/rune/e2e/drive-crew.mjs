@@ -323,15 +323,10 @@ async function openHire() {
   for (;;) {
     const elements = await tree()
     if (findElement(elements, { key: 'crew-hire-dialog' })) return
-    // The rail's + is always there; the zero state's "Hire your first
-    // teammate" only while the crew is empty. Both stay disabled until the
-    // crew record loads, so the click is retried until one lands.
-    const key = findElement(elements, { key: 'crew-hire-add' })
-      ? 'crew-hire-add'
-      : findElement(elements, { key: 'crew-hire-first' })
-        ? 'crew-hire-first'
-        : null
-    if (key) {
+    // The rail's + is always there. It stays disabled until the crew record
+    // loads, so the click is retried until one lands.
+    const key = 'crew-hire-add'
+    if (findElement(elements, { key })) {
       try {
         await cmd({ cmd: 'click', key })
         clicks += 1
@@ -1219,7 +1214,6 @@ async function run() {
     const turns = await countElements(TURN_END)
     await clickKey('crew-nav-Today')
     await poll('the idea', { key: `crew-idea-start-${ideas.start}` }, 20_000)
-    await poll("why Ana doesn't look around", { key: 'crew-looking-ana-2' }, 10_000)
     const shown = await snapSettled('ideas')
     await clickKey(`crew-idea-dismiss-${ideas.away}`)
     await clickKey(`crew-idea-undo-${ideas.away}`)
@@ -1239,58 +1233,59 @@ async function run() {
   })
 
   await step(
-    'resize to a 390×844 phone window, visit its pages and show the member list drawer',
+    'resize to a 390×844 phone window, visit its pages and show the Crew page',
     async () => {
       await resizeWindow(390, 844)
-      // A member chat has its own header and no tab bar; the Crew tab on Today opens the list.
+      // A teammate's chat has its own header and no tab bar. Its arrow leads to where it was opened.
       await poll('the phone member chat', { key: 'crew-member-back' }, 15_000)
       await clickKey('crew-member-back')
       await poll('the phone tab bar', { key: 'crew-phone-tab-Crew' }, 10_000)
+      await clickKey('crew-phone-tab-Today')
+      await poll('Today', { key: 'crew-today' }, 10_000)
       const today = await snapSettled('phone-today')
       await clickKey('crew-phone-tab-Schedule')
       await poll('the phone Schedule page', { key: 'crew-schedule-scroll' }, 10_000)
       const week = await snapSettled('phone-schedule')
-      // Activity has no tab: it is a row of the list the Crew tab opens.
+      // Activity has no tab: it is in the menu of the Crew page, and its arrow goes back there.
       await clickKey('crew-phone-tab-Crew')
-      await clickKey('crew-nav-Activity')
-      await pollGone('the phone drawer', { key: 'crew-drawer' }, 10_000)
+      await clickKey('crew-people-more')
+      await poll('the menu of the Crew page', { key: 'crew-people-menu-item0' }, 10_000)
+      await clickKey('crew-people-menu-item0')
       await poll('the phone Activity page', { key: 'crew-activity-scroll' }, 10_000)
+      await pollGone('the phone tab bar', { key: 'crew-phone-tab-Crew' }, 10_000)
       const feed = await snapSettled('phone-activity')
-      await clickKey('crew-phone-tab-Crew')
-      await poll('the rehired member row in the phone drawer', { key: 'crew-member-ana-2' }, 10_000)
+      await clickKey('crew-phone-back')
+      await poll('the rehired teammate on the Crew page', { key: 'crew-member-ana-2' }, 10_000)
       return `${today}, ${week}, ${feed}, ${await snapSettled('phone-member-list')}`
     }
   )
 
   await step('open the group at phone width', async () => {
     await clickKey('crew-rail-group-shop-team')
-    await pollGone('the phone drawer', { key: 'crew-drawer' }, 10_000)
     await poll('the phone group header', { key: 'crew-group-back' }, 10_000)
     await poll('the conversation', { keyPrefix: 'crew-group-turn-' }, 15_000)
     const shot = await snapSettled('phone-group')
-    // The next step starts from the open list.
+    // The next step starts from the Crew page, where the arrow leads.
     await clickKey('crew-group-back')
-    await clickKey('crew-phone-tab-Crew')
-    await poll('the member list again', { key: 'crew-member-ana-2' }, 10_000)
+    await poll('the Crew page again', { key: 'crew-member-ana-2' }, 10_000)
     return shot
   })
 
   await step('open the member chat at phone width', async () => {
     await clickKey('crew-member-ana-2')
-    // The chat behind the drawer is already in the tree, so the drawer closing
-    // is what shows the click opened it.
-    await pollGone('the phone drawer', { key: 'crew-drawer' }, 10_000)
+    await poll('the phone member chat', { key: 'crew-member-back' }, 10_000)
     await waitForComposerReady()
     return await snapSettled('phone-member-chat')
   })
 
   await step('open Settings → Approvals at phone width', async () => {
     await clickKey('crew-member-back')
-    await poll('the phone tab bar', { key: 'crew-phone-tab-Crew' }, 10_000)
-    await clickKey('crew-phone-tab-Crew')
-    await poll('the drawer footer', { key: 'crew-settings' }, 10_000)
-    await clickKey('crew-settings')
-    await pollGone('the phone drawer', { key: 'crew-drawer' }, 10_000)
+    await poll('the menu button of the Crew page', { key: 'crew-people-more' }, 10_000)
+    await clickKey('crew-people-more')
+    await poll('the menu of the Crew page', { key: 'crew-people-menu-item1' }, 10_000)
+    await clickKey('crew-people-menu-item1')
+    await poll('the Settings list', { key: 'crew-settings-nav-approvals' }, 10_000)
+    await clickKey('crew-settings-nav-approvals')
     await poll('the Approvals page', { key: 'crew-approvals-page' }, 10_000)
     await poll('the always-asks list', { key: 'crew-always-payments' }, 15_000)
     const line = await poll(
@@ -1308,9 +1303,9 @@ async function run() {
   await step(
     'open Settings → Apps at phone width, then on a desktop window, and search',
     async () => {
-      await clickKey('crew-phone-tab-Crew')
+      await clickKey('crew-phone-back')
+      await poll('the Settings list', { key: 'crew-settings-nav-apps' }, 10_000)
       await clickKey('crew-settings-nav-apps')
-      await pollGone('the phone drawer', { key: 'crew-drawer' }, 10_000)
       await poll('the Apps page', { key: 'crew-apps-page' }, 10_000)
       const lists = [{ key: 'crew-apps-empty' }, { key: 'crew-apps-grid' }]
       await pollAny('the installed apps', lists, 15_000)
@@ -1318,7 +1313,7 @@ async function run() {
       // The virtual screen is 1300 wide.
       await resizeWindow(1280, 900)
       await poll('the Settings rail', { key: 'crew-settings-nav-apps' }, 10_000)
-      await pollGone('the phone tab bar', { key: 'crew-phone-tab-Crew' }, 10_000)
+      await pollGone("the phone's arrow", { key: 'crew-phone-back' }, 10_000)
       await pollAny('the installed apps on a desktop window', lists, 15_000)
       const desktop = await snapSettled('settings-apps')
       // The catalog is what this host holds: a sample, a synced one, or none yet.
@@ -1382,7 +1377,7 @@ async function run() {
       await sleep(1_000)
       const offered = await snapSettled('offer')
       await clickKey(yes.key)
-      const done = { key: `crew-offer-title-${offer}`, contains: 'You can stop this in About Ana' }
+      const done = { key: `crew-offer-said-${offer}`, contains: 'You can stop this in About Ana' }
       await poll('that she may', done, 15_000)
       const taken = await snapSettled('offer-taken')
       await ask()
@@ -1394,7 +1389,7 @@ async function run() {
       const more = await poll('its menu button', { keyPrefix: 'crew-done-more-' }, 5_000)
       await openMenu(more.key, 'crew-done-menu-menu')
       const menu = await snapSettled('done-alone-menu')
-      await clickElement(await poll('the way to stop', { text: 'Stop allowing this' }, 5_000))
+      await clickElement(await poll('the way to stop', { text: 'Ask me again' }, 5_000))
       await pollGone('the menu', { key: 'crew-done-menu-menu' }, 10_000)
       await sleep(1_000)
       await openMenu(more.key, 'crew-done-menu-menu')

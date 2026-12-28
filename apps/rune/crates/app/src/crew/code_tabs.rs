@@ -689,7 +689,12 @@ fn page_body(
         CrewTab::Hire if phone => hire::page(s, t, true).phone(s, t),
         CrewTab::Hire => code_hire_page::page(s, t),
         CrewTab::About { member } => match s.crew.members.iter().find(|m| m.id == *member) {
-            Some(m) => put(super::about::page(s, t, m, phone, layer)),
+            Some(m) => {
+                // Its bar says "Saved" on a phone, and the tab has no bar.
+                let saved = if phone { None } else { super::about_saved::in_bar(s, t, false) };
+                put(super::about::page(s, t, m, phone, layer))
+                    .children(saved.map(|e| e.pin(None, Some(10.0), Some(24.0), None)))
+            }
             None => row()
                 .px(16.0)
                 .py(16.0)

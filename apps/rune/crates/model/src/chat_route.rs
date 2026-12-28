@@ -15,11 +15,11 @@ fn kept(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b"-._~:@!$&'()*+,;=".contains(&b)
 }
 
-fn encode(id: &str) -> String {
+pub(crate) fn encode(id: &str) -> String {
     id.bytes().map(|b| if kept(b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
-fn decode(raw: &str) -> String {
+pub(crate) fn decode(raw: &str) -> String {
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -57,6 +57,17 @@ pub enum Write {
     Push(String),
     /// The current entry, changed in place.
     Replace(String),
+    /// The browser's own Back, to the entry before this one, which is at this address.
+    Back(String),
+}
+
+impl Write {
+    /// The address the URL has after this change.
+    #[must_use]
+    pub fn hash(&self) -> &str {
+        let (Write::Push(hash) | Write::Replace(hash) | Write::Back(hash)) = self;
+        hash
+    }
 }
 
 /// `navigateToChatSession`: the chat's route on the URL, unless it is there already. With

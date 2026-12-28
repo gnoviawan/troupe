@@ -21,7 +21,16 @@ code-crew-rail-folded 1440x900
 code-crew-settings
 code-crew-working
 crew-about
-crew-about-routines
+crew-about-abilities
+crew-about-abilities-empty
+crew-about-brain
+crew-about-brain-none
+crew-about-job-full
+crew-about-memory
+crew-about-memory-detailed
+crew-about-memory-empty
+crew-about-older
+crew-about-routines 390x844
 crew-activity
 crew-activity-failed
 crew-activity-handoffs
@@ -51,9 +60,14 @@ crew-apps-sheet-refused
 crew-apps-sign-in
 crew-apps-who
 crew-apps-who-nobody
+crew-chat-failed
 crew-chat-group-gone
 crew-chat-handoff
 crew-chat-handoff-detailed
+crew-chat-hired
+crew-chat-opening
+crew-chat-paused
+crew-chat-routine
 crew-done-alone
 crew-done-alone-menu
 crew-done-alone-page
@@ -65,12 +79,15 @@ crew-faces-working
 crew-first-ai
 crew-first-ai-failed
 crew-first-ai-installing
+crew-first-ai-other
 crew-first-apps
 crew-first-apps-empty
 crew-first-chat
 crew-first-hiring
 crew-first-meet
+crew-first-refused
 crew-first-suggested
+crew-from-code 1440x900
 crew-group
 crew-group-about
 crew-group-about-asks
@@ -113,6 +130,7 @@ crew-initiative
 crew-initiative-failing
 crew-initiative-hours
 crew-initiative-limit
+crew-initiative-limits
 crew-initiative-look
 crew-initiative-muted
 crew-initiative-own
@@ -121,6 +139,7 @@ crew-initiative-quiet
 crew-let-go
 crew-looking-around
 crew-member-detailed
+crew-member-menu 390x844 320x640
 crew-member-queued
 crew-member-simple
 crew-member-window-buttons 1440x900 390x844 1024x768
@@ -131,6 +150,8 @@ crew-offers-answered
 crew-offers-view-only
 crew-pause-all
 crew-paused
+crew-people-empty 390x844 320x640
+crew-people-menu 390x844 320x640
 crew-question
 crew-rail 1440x900
 crew-rail-folded 1440x900
@@ -159,6 +180,7 @@ crew-routines-empty
 crew-routines-failing
 crew-routines-paused
 crew-routines-proposal
+crew-routines-runs
 crew-routines-unsupported
 crew-schedule
 crew-schedule-all
@@ -168,13 +190,16 @@ crew-settings-approvals
 crew-settings-approvals-empty
 crew-settings-approvals-rule
 crew-settings-initiative
+crew-settings-list 390x844 320x640
 crew-shell
 crew-stopped
 crew-stopped-failed
 crew-switch
+crew-today-ask 1440x900
 crew-today-busy 1440x900 390x844 1024x768
 crew-today-first
 crew-today-first-day
+crew-today-hello
 crew-today-ideas 320x844
 crew-today-menu 390x844
 crew-today-paused
@@ -182,6 +207,7 @@ crew-today-quiet
 crew-today-routines
 crew-today-routines-all
 crew-today-waiting
+crew-unavailable
 crew-welcome
 crew-welcome-code
 crew-welcome-off

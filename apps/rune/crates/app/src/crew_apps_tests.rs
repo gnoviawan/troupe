@@ -469,7 +469,7 @@ fn abilities_opens_the_page_for_the_member_and_the_back_link_returns() {
     s.select_about_tab(AboutTab::Abilities);
     let mut rt = runtime_with(s, DESKTOP);
     let member = rt.state.about_member_id().expect("a member's About");
-    tap(&mut rt, "crew-about-browse-apps");
+    tap(&mut rt, "crew-about-add-app");
     assert!(present(&rt, "crew-apps-page"));
     assert_eq!((rt.state.crew_apps.member.clone(), rt.state.crew_apps.tab), (Some(member.clone()), Tab::All));
     tap(&mut rt, "crew-apps-back");

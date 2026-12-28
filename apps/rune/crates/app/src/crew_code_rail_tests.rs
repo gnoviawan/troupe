@@ -237,3 +237,16 @@ fn collapse_write_waits_for_acknowledgement_and_rolls_back_on_refusal() {
     assert!(!s.crew_ui.collapse_pending);
     assert!(s.crew.code_rail_collapsed);
 }
+
+#[test]
+fn the_phone_drawer_says_that_its_crew_row_leaves_code() {
+    let mut rt = runtime_with(code(), (390.0, 844.0));
+    set(&mut rt, |s| s.open_drawer());
+    let row = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("phone-open-crew")).expect("the row");
+    assert_eq!(row.label.as_deref(), Some("Open the Crew workspace"));
+    assert!(row.rect[3] >= 44.0);
+    rt.settle_all();
+    rt.frame(0.016);
+    tap(&mut rt, "phone-open-crew");
+    assert!(rt.state.in_crew());
+}

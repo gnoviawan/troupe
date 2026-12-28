@@ -200,6 +200,8 @@ mod crew;
 #[cfg(test)]
 mod crew_about_tests;
 #[cfg(test)]
+mod crew_about_pages_tests;
+#[cfg(test)]
 mod crew_role_saves_tests;
 #[cfg(test)]
 mod crew_apps_tests;
@@ -757,6 +759,8 @@ impl Route {
             path if path.starts_with("/c/") && model::chat_route::session_of(&cleaned).is_some() => {
                 Route::Workspace
             }
+            // So does a page of Crew; `chat_route` opens it.
+            _ if model::crew_route::Place::of(&cleaned).is_some() => Route::Workspace,
             path if path.starts_with("token=") => Route::Workspace,
             path => Route::NotFound(path.to_owned()),
         }
@@ -821,6 +825,8 @@ pub struct State {
     pub(crate) crew_ui: crew::members::Ui,
     /// Crew Settings → Apps. Not in `crew_ui`, which a new link rebuilds.
     pub(crate) crew_apps: crew::apps::Ui,
+    /// Where the browser is on its way through Crew's pages.
+    pub(crate) crew_address: crew::address::Address,
     pub new_project: new_project::NewProjectUi,
     pub picker: theme_picker::Picker,
     pub palette: palette::PaletteUi,
@@ -1005,6 +1011,7 @@ impl Default for State {
             crew: model::crew::State::default(),
             crew_ui: crew::members::Ui::default(),
             crew_apps: crew::apps::Ui::default(),
+            crew_address: crew::address::Address::default(),
             new_project: new_project::NewProjectUi::default(),
             picker: theme_picker::Picker::default(),
             palette: palette::PaletteUi::default(),
@@ -1468,6 +1475,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_read = state.rail_read_tick(now);
     changed |= live_changed;
     changed |= state.crew_pause_tick(now, tx);
+    changed |= state.crew_wait_tick(now, tx);
     changed |= state.crew_code_tick();
     changed |= state.crew_routines_tick();
     changed |= state.crew_source_tick();
@@ -1609,11 +1617,30 @@ fn window_spec() -> AppSpec<State> {
             ("crew-paused", crew::paused_scene),
             ("crew-let-go", crew::let_go_scene),
             ("crew-about", crew::about_scene),
+            ("crew-about-abilities", crew::about_abilities_scene),
+            ("crew-about-abilities-empty", crew::about_abilities_empty_scene),
+            ("crew-about-brain", crew::about_brain_scene),
+            ("crew-about-brain-none", crew::about_brain_none_scene),
+            ("crew-about-job-full", crew::about_job_full_scene),
+            ("crew-about-memory", crew::about_memory_scene),
+            ("crew-about-memory-detailed", crew::about_memory_detailed_scene),
+            ("crew-about-memory-empty", crew::about_memory_empty_scene),
+            ("crew-about-older", crew::about_older_scene),
             ("crew-member-working", crew::working_scene),
             ("crew-switch", crew::switch_scene),
             ("crew-rail", crew::rail_scene),
             ("crew-rail-folded", crew::rail_folded_scene),
             ("crew-rail-phone", crew::rail_phone_scene),
+            ("crew-people-menu", crew::people_menu_scene),
+            ("crew-people-empty", crew::people_empty_scene),
+            ("crew-settings-list", crew::settings_list_scene),
+            ("crew-member-menu", crew::steps_menu_scene),
+            ("crew-from-code", crew::from_code_scene),
+            ("crew-chat-paused", crew::chat_paused_scene),
+            ("crew-chat-routine", crew::routine_chat_scene),
+            ("crew-chat-opening", crew::chat_opening_scene),
+            ("crew-chat-hired", crew::new_hire_opening_scene),
+            ("crew-chat-failed", crew::chat_failed_scene),
             ("code-crew-rail", crew::code_rail_scene),
             ("code-crew-rail-folded", crew::code_rail_folded_scene),
             ("crew-shell", crew::shell_scene),
@@ -1651,6 +1678,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-routines-unsupported", crew::routines_unsupported_scene),
             ("crew-routines-paused", crew::routines_paused_scene),
             ("crew-routines-failing", crew::routines_failing_scene),
+            ("crew-routines-runs", crew::routines_runs_scene),
             ("crew-routine-new", crew::dialog_new_scene),
             ("crew-routine-rename", crew::dialog_rename_scene),
             ("crew-routine-delete", crew::routine_delete_scene),
@@ -1669,7 +1697,9 @@ fn window_spec() -> AppSpec<State> {
             ("crew-routine-app-found", crew::event_found_scene),
             ("crew-routine-app-edit", crew::event_edit_scene),
             ("crew-about-routines", crew::about_phone_scene),
+            ("crew-today-ask", crew::today_ask_scene),
             ("crew-today-busy", crew::today_busy_scene),
+            ("crew-today-hello", crew::today_hello_scene),
             ("crew-today-menu", crew::today_menu_scene),
             ("crew-today-paused", crew::today_paused_scene),
             ("crew-today-quiet", crew::today_quiet_scene),
@@ -1696,6 +1726,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-initiative-quiet", crew::initiative_quiet_scene),
             ("crew-initiative-hours", crew::initiative_hours_scene),
             ("crew-initiative-limit", crew::initiative_limit_scene),
+            ("crew-initiative-limits", crew::initiative_limits_scene),
             ("crew-initiative-plan-unknown", crew::initiative_unknown_scene),
             ("crew-initiative-failing", crew::initiative_failing_scene),
             ("crew-initiative-muted", crew::initiative_muted_scene),
@@ -1723,12 +1754,15 @@ fn window_spec() -> AppSpec<State> {
             ("crew-welcome", crew::welcome_scene),
             ("crew-welcome-code", crew::welcome_code_scene),
             ("crew-welcome-off", crew::welcome_off_scene),
+            ("crew-unavailable", crew::unavailable_scene),
             ("crew-first-ai", crew::ai_ready_scene),
             ("crew-first-ai-failed", crew::ai_failed_scene),
             ("crew-first-ai-installing", crew::ai_installing_scene),
+            ("crew-first-ai-other", crew::ai_other_scene),
             ("crew-first-meet", crew::meet_scene),
             ("crew-first-suggested", crew::suggested_scene),
             ("crew-first-hiring", crew::hiring_scene),
+            ("crew-first-refused", crew::refused_scene),
             ("crew-first-apps", crew::apps_step_scene),
             ("crew-first-apps-empty", crew::first_apps_empty_scene),
             ("crew-zero", crew::zero_scene),

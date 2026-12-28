@@ -382,6 +382,7 @@ impl State {
         if e.in_code {
             self.leave_code_tab(model::workspace::CrewTab::Hire.tab_id());
         } else if !e.saving {
+            self.crew_address.up = true;
             super::editor::close_editor(self);
         }
     }

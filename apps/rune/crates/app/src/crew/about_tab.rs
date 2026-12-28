@@ -42,9 +42,10 @@ impl AboutTab {
 }
 
 impl State {
-    /// The strip shows the picked tab, whoever picked it: a phone has room for four of them, and a
-    /// page can open on the last.
+    /// The strip shows the picked tab in its middle, whoever picked it: a phone has room for four of
+    /// them, and a page can open on the last.
     pub(crate) fn about_tab_poll(&mut self, tx: &mut rune::Tx) {
+        self.about_saved_wake(tx);
         let now = self.about_member_id().map(|id| (id, self.crew_ui.about_tab));
         if now == self.crew_ui.tab_seen {
             return;
@@ -55,7 +56,7 @@ impl State {
         self.crew_ui.tab_seen = now;
     }
 
-    /// Where a member is set to ask first or to "Just do it".
+    /// Where a member is set to ask first or to act without asking.
     pub(crate) fn open_member_brain(&mut self, member: &str) {
         self.open_about_here(member);
         self.select_about_tab(AboutTab::Brain);

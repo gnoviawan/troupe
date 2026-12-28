@@ -266,32 +266,27 @@ fn a_group_with_one_member_left_still_has_two_circles() {
 
 #[test]
 fn the_foot_of_the_rail_is_settings_and_nothing_else() {
-    for (scene, size, tall) in [
-        (crew::rail_scene as fn(&mut State), DESKTOP, 32.0),
-        (crew::rail_phone_scene, PHONE, 44.0),
-    ] {
-        let mut rt = drawn(scene, size);
-        let row = of(&rt, "crew-settings").rect;
-        assert_eq!(row[3], tall);
-        let all = rt.elements();
-        let below: Vec<_> = all
-            .iter()
-            .filter(|e| {
-                !e.exiting
-                    && e.rect[0] < right(row)
-                    && middle(e.rect)[1] >= row[1]
-                    && middle(e.rect)[0] < right(row)
-            })
-            .filter_map(|e| e.text.clone())
-            .filter(|words| ["Settings", "Workspace", "Help"].contains(&words.as_str()))
-            .collect();
-        assert_eq!(below, ["Settings"]);
-        assert!(!all
-            .iter()
-            .any(|e| !e.exiting && e.label.as_deref() == Some("Help")));
-        tap(&mut rt, "crew-settings");
-        assert_eq!(rt.state.crew.crew_page, CrewPage::Settings);
-    }
+    let mut rt = drawn(crew::rail_scene, DESKTOP);
+    let row = of(&rt, "crew-settings").rect;
+    assert_eq!(row[3], 32.0);
+    let all = rt.elements();
+    let below: Vec<_> = all
+        .iter()
+        .filter(|e| {
+            !e.exiting
+                && e.rect[0] < right(row)
+                && middle(e.rect)[1] >= row[1]
+                && middle(e.rect)[0] < right(row)
+        })
+        .filter_map(|e| e.text.clone())
+        .filter(|words| ["Settings", "Workspace", "Help"].contains(&words.as_str()))
+        .collect();
+    assert_eq!(below, ["Settings"]);
+    assert!(!all
+        .iter()
+        .any(|e| !e.exiting && e.label.as_deref() == Some("Help")));
+    tap(&mut rt, "crew-settings");
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Settings);
 }
 
 #[test]

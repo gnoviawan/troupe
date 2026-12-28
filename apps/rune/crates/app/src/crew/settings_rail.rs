@@ -33,27 +33,32 @@ fn row_key(label: &str) -> String {
     format!("crew-settings-nav-{}", label.to_lowercase().replace(' ', "-"))
 }
 
-/// `head` is the phone drawer's header; without it the top keeps room for the window's own
+/// `head` is what a phone's list has over it; without it the top keeps room for the window's own
 /// buttons (`lights`).
 pub(super) fn body(s: &State, t: &'static Tokens, collapsed: bool, lights: f32, head: Option<El>) -> El {
     let phone = head.is_some();
     let top = head.unwrap_or_else(|| {
         el().w_full().h(if lights > 0.0 { TOP_ROW } else { 12.0 }).window_drag()
     });
-    let back = if s.page_from_code() { "Back to Code" } else { "Back to Crew" };
+    let back = if s.page_from_code().is_some() { "Back to Code" } else { "Back to Crew" };
     let mut nav = col()
         .key("crew-settings-nav")
         .w_full()
         .px(if collapsed { 0.0 } else { 8.0 })
-        .gap(1.0)
-        .child(
-            nav_row(t, "ArrowLeft", back, collapsed, phone, false)
-                .key("crew-settings-back")
-                .on_press(|s: &mut State| s.leave_crew_settings()),
-        )
-        .child(el().h(10.0));
+        .gap(1.0);
+    // On a phone the list is a page: its header goes back, and a row opens the next page.
+    if !phone {
+        nav = nav
+            .child(
+                nav_row(t, "ArrowLeft", back, collapsed, phone, false)
+                    .key("crew-settings-back")
+                    .on_press(|s: &mut State| s.leave_crew_settings()),
+            )
+            .child(el().h(10.0));
+    }
     for (glyph, label, page) in OWN {
-        let r = nav_row(t, glyph, label, collapsed, phone, page == s.crew_apps.page).key(row_key(label));
+        let active = !phone && page == s.crew_apps.page;
+        let r = nav_row(t, glyph, label, collapsed, phone, active).key(row_key(label));
         nav = nav.child(r.on_press(move |s: &mut State| match page {
             SettingsPage::Approvals => s.open_crew_approvals(),
             SettingsPage::Initiative => s.open_crew_initiative(),

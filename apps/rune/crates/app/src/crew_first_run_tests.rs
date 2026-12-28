@@ -153,9 +153,10 @@ fn the_welcome_screen_waits_for_the_hosts_crew_and_then_opens_crews_steps() {
 #[test]
 fn a_host_without_crew_turns_its_card_off_and_picks_code() {
     let mut s = onboarding();
-    s.crew.watch_failed("This version has no crew.");
-    assert!(matches!(s.crew_card(), CrewCard::Off(ref why) if why.contains("This version has no crew.")));
+    let error = WsError { code: "unsupported".into(), message: "unknown watch `crew`".into(), details: None };
+    s.apply(Output::WatchRefused { watch: WsWatchName::Crew, scope: String::new(), error });
     let mut rt = runtime_with(s, DESKTOP);
+    assert!(shows(&rt, "Crew needs a newer Troupe on your computer") && present(&rt, "crew-how-to-update"));
     assert!(shows(&rt, "Continue with Code"));
     tap(&mut rt, "onboarding-choose-crew");
     assert_eq!(rt.state.first_run_choice(), WorkspaceMode::Code);
@@ -171,7 +172,7 @@ fn a_read_only_crew_turns_its_card_off_too() {
         scope: String::new(),
         state: json!({ "members": [], "readOnly": true, "readOnlyReason": "The crew file is from a newer Troupe." }),
     });
-    assert_eq!(s.crew_card(), CrewCard::Off("The crew file is from a newer Troupe.".into()));
+    assert_eq!(s.crew_card(), CrewCard::Off("Crew needs a newer Troupe on your computer".into()));
     assert_eq!(s.first_run_choice(), WorkspaceMode::Code);
 }
 
@@ -262,7 +263,7 @@ fn set_up_later_lands_in_crew_with_nobody_hired() {
     let rt = runtime_with(s, DESKTOP);
     assert!(rt.state.in_crew());
     assert!(present(&rt, "crew-zero-send"));
-    assert!(present(&rt, "crew-hire-first"));
+    assert!(present(&rt, "crew-zero-job-Writer"), "or a job to pick");
 }
 
 #[test]
@@ -286,7 +287,7 @@ fn hires_go_out_one_at_a_time_and_a_refusal_does_not_stop_the_rest() {
     assert_eq!(hired_ids(&s), ["nina", "leo"]);
 
     answer_last(&mut s, Err(("CONFLICT", "The crew record changed")));
-    assert_eq!(s.first_run.crew.people[1].hire, Hire::Failed("The crew record changed".into()));
+    assert_eq!(s.first_run.crew.people[1].hire, Hire::Failed("Someone else changed your crew. Look again.".into()));
     assert_eq!(hired_ids(&s), ["nina", "leo", "mia"]);
 
     answer_last(&mut s, Ok(view_of(&["nina", "mia"])));
@@ -320,7 +321,7 @@ fn an_id_the_host_suggests_is_tried_once() {
     answer_last(&mut s, Err(("VALIDATION_ERROR", "nina was let go; hire as nina-2")));
     assert_eq!(hired_ids(&s), ["nina", "nina-2"]);
     answer_last(&mut s, Err(("VALIDATION_ERROR", "nina-2 was let go; hire as nina-3")));
-    assert!(matches!(s.first_run.crew.people[0].hire, Hire::Failed(_)));
+    assert_eq!(s.first_run.crew.people[0].hire, Hire::Failed("Nina could not join. Try again.".into()));
     assert_eq!(hired_ids(&s), ["nina", "nina-2", "leo"]);
 }
 
@@ -481,7 +482,7 @@ fn an_answer_that_names_no_job_says_it_is_a_common_start() {
     s.first_run.crew.answer = TextEdit::new("We are a family business.");
     s.suggest_crew();
     let rt = runtime_with(s, DESKTOP);
-    assert!(shows(&rt, "Here's a common start. Untick anyone you don't need."));
+    assert!(shows(&rt, "Here's a common start. Turn off anyone you don't need."));
     assert!(shows(&rt, "Hire 4"));
 }
 
@@ -528,13 +529,16 @@ fn the_empty_today_suggests_people_and_comes_back_once_they_are_hired() {
 
 #[test]
 fn every_scene_draws_on_a_desktop_and_a_phone() {
-    let scenes: [(fn(&mut State), &str); 12] = [
+    let scenes: [(fn(&mut State), &str); 15] = [
         (crew::welcome_scene, "onboarding-choose-crew"),
         (crew::welcome_code_scene, "onboarding-choose-code"),
         (crew::welcome_off_scene, "onboarding-start"),
         (crew::ai_ready_scene, "onboarding-continue"),
         (crew::ai_failed_scene, "onboarding-agent-action-codex-acp"),
         (crew::ai_installing_scene, "agent-codex-acp"),
+        (crew::ai_other_scene, "agent-cursor"),
+        (crew::unavailable_scene, "crew-how-to-update"),
+        (crew::refused_scene, "crew-meet-retry-1"),
         (crew::meet_scene, "crew-meet-suggest"),
         (crew::suggested_scene, "crew-meet-hire"),
         (crew::hiring_scene, "crew-meet-retry-2"),
@@ -555,10 +559,14 @@ fn every_scene_draws_on_a_desktop_and_a_phone() {
 fn a_failed_install_stays_on_its_row_with_a_way_to_try_again() {
     let mut s = State::default();
     crew::ai_failed_scene(&mut s);
-    let rt = runtime_with(s, DESKTOP);
-    for words in ["Didn't finish", "Try again", "The download stopped before it finished", "Connect one to continue"] {
+    let mut rt = runtime_with(s, DESKTOP);
+    for words in ["ChatGPT couldn't be set up. Try again.", "Try again", "Connect one to continue"] {
         assert!(shows(&rt, words), "missing {words:?}");
     }
+    let why = "The download stopped before it finished";
+    assert!(!shows(&rt, why), "the computer's own words wait behind Why?");
+    tap(&mut rt, "onboarding-agent-why-codex-acp");
+    assert!(shows(&rt, why));
 }
 
 #[test]
@@ -725,22 +733,22 @@ fn an_agent_nobody_could_check_is_not_ready_and_not_the_crews_default() {
         ],
     })));
     let mut rt = runtime_with(s, DESKTOP);
-    for words in ["Can't check sign-in", "Ready", "Found 1 ready on this computer", "Continue with Claude Agent"] {
+    for words in ["Troupe can't see if you're signed in", "Ready", "Continue with Claude"] {
         assert!(shows(&rt, words), "missing {words:?}");
     }
     tap(&mut rt, "agent-codex-acp");
-    assert!(shows(&rt, "Continue with Codex"), "it can still be picked");
-    edit(&mut rt, |s| s.account_group_mut(model::settings::accounts::Provider::Claude).snapshot = None);
-    assert!(shows(&rt, "2 agents can run on this computer"));
+    assert!(shows(&rt, "Continue with ChatGPT"), "it can still be picked");
 
     edit(&mut rt, |s| {
         s.first_run.agent = None;
-        s.account_group_mut(model::settings::accounts::Provider::Claude).loading = true;
+        let claude = s.account_group_mut(model::settings::accounts::Provider::Claude);
+        claude.snapshot = None;
+        claude.loading = true;
     });
-    assert!(!shows(&rt, "Continue with Codex"), "Claude may still turn out to be the one signed in");
+    assert!(!shows(&rt, "Continue with ChatGPT"), "Claude may still turn out to be the one signed in");
     assert!(shows(&rt, "Continue"));
     edit(&mut rt, |s| s.account_group_mut(model::settings::accounts::Provider::Claude).loading = false);
-    assert!(shows(&rt, "Continue with Codex"), "no answer: one nobody could check is offered");
+    assert!(shows(&rt, "Continue with Claude"), "no answer: the first of their own is offered");
 }
 
 #[test]
@@ -761,7 +769,140 @@ fn a_sign_in_check_of_an_agent_that_is_not_installed_holds_nothing() {
     claude.snapshot = None;
     claude.loading = true;
     let rt = runtime_with(s, DESKTOP);
-    assert!(shows(&rt, "Continue with Codex"));
+    assert!(shows(&rt, "Continue with ChatGPT"));
+}
+
+fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    let found = rt.elements().iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).map(|e| e.rect);
+    found.unwrap_or_else(|| panic!("{key} is on the page"))
+}
+
+#[test]
+fn the_ai_step_shows_three_names_and_keeps_the_rest_folded() {
+    let mut s = State::default();
+    crew::ai_ready_scene(&mut s);
+    let mut rt = runtime_with(s, DESKTOP);
+    for words in ["Claude", "dina@kopiarunika.id", "Ready", "ChatGPT", "Uses your ChatGPT plan", "Not set up", "Set up", "Gemini", "Why?", "Continue with Claude"] {
+        assert!(shows(&rt, words), "missing {words:?}");
+    }
+    let tops = ["agent-claude-acp", "agent-codex-acp", "agent-gemini"].map(|key| rect(&rt, key)[1]);
+    assert!(tops.is_sorted(), "{tops:?}");
+    assert!(!present(&rt, "agent-opencode"));
+    tap(&mut rt, "onboarding-show-all");
+    assert!(present(&rt, "agent-opencode"));
+    assert!(!shows(&rt, "Get Node.js"));
+    tap(&mut rt, "onboarding-agent-why-gemini");
+    assert!(shows(&rt, "Get Node.js"));
+}
+
+fn claude_only(status: &str) -> Value {
+    json!({
+        "host": { "os": "linux", "arch": "x86_64", "runtimes": {} },
+        "agents": [{ "id": "claude-acp", "name": "Claude Agent", "status": status,
+                     "distribution": { "npx": { "package": "@anthropic/claude-agent" } } }],
+    })
+}
+
+/// The AI step after a press on Claude's "Set up".
+fn setting_up_claude() -> Runtime<State> {
+    let mut s = onboarding();
+    crew_sent(&mut s, &[]);
+    s.start_first_run();
+    s.acp_catalog_fetched(Ok(claude_only("install-required")));
+    let claude = s.account_group_mut(model::settings::accounts::Provider::Claude);
+    claude.loading = false;
+    claude.snapshot = Some(json!({ "defaultAccountId": "a1", "accounts": [{ "id": "a1", "name": "Default", "signedIn": false }] }));
+    let mut rt = runtime_with(s, DESKTOP);
+    tap(&mut rt, "onboarding-agent-action-claude-acp");
+    assert!(shows(&rt, "Setting up…") && !present(&rt, "onboarding-agent-action-claude-acp"));
+    rt
+}
+
+#[test]
+fn one_press_on_set_up_installs_an_ai_and_opens_its_sign_in() {
+    let mut rt = setting_up_claude();
+    edit(&mut rt, |s| {
+        s.first_run_tick(1.0);
+        assert!(s.accounts_ui.add.is_none(), "not before it is installed");
+        s.onboarding_installed("claude-acp", Ok(None));
+        s.acp_catalog_fetched(Ok(claude_only("ready")));
+        s.first_run_tick(2.0);
+    });
+    let add = rt.state.accounts_ui.add.as_ref().expect("the sign-in opens by itself");
+    assert_eq!(add.account.as_ref().map(|a| a.id.as_str()), Some("a1"));
+    edit(&mut rt, |s| {
+        s.accounts_ui.add = None;
+        s.first_run_tick(3.0);
+    });
+    assert!(rt.state.accounts_ui.add.is_none(), "closed is closed: it does not come back");
+    assert!(shows(&rt, "Sign in"));
+}
+
+#[test]
+fn a_link_lost_during_set_up_gives_the_button_back() {
+    let mut rt = setting_up_claude();
+    edit(&mut rt, State::crew_hires_relinked);
+    assert!(!shows(&rt, "Setting up…") && present(&rt, "onboarding-agent-action-claude-acp"));
+}
+
+#[test]
+fn every_step_starts_at_the_same_height_with_back_at_the_left() {
+    let steps: [(fn(&mut State), &str); 4] = [
+        (crew::welcome_scene, "onboarding-welcome"),
+        (crew::ai_ready_scene, "onboarding-ai"),
+        (crew::suggested_scene, "onboarding-meet"),
+        (crew::apps_step_scene, "onboarding-apps"),
+    ];
+    for (scene, key) in steps {
+        let mut s = State::default();
+        scene(&mut s);
+        let rt = runtime_with(s, DESKTOP);
+        assert_eq!(rect(&rt, key)[1], 112.0, "{key}");
+        if key != "onboarding-welcome" {
+            assert!(rect(&rt, "onboarding-back")[0] < 60.0, "{key}");
+        }
+    }
+}
+
+#[test]
+fn a_phone_has_the_welcome_button_under_the_thumb() {
+    for scene in [crew::welcome_scene as fn(&mut State), crew::welcome_off_scene] {
+        let mut s = State::default();
+        scene(&mut s);
+        let [x, y, w, h] = rect(&runtime_with(s, PHONE), "onboarding-start");
+        assert_eq!((x, w, h, y + h), (16.0, 358.0, 44.0, 828.0));
+    }
+}
+
+#[test]
+fn on_a_phone_no_button_of_the_apps_step_lies_on_its_words() {
+    let mut s = State::default();
+    crew::apps_step_scene(&mut s);
+    let rt = runtime_with(s, PHONE);
+    let title = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Tell me when someone needs me")).expect("the row").rect;
+    let button = rect(&rt, "crew-alerts-push");
+    assert!(button[1] >= title[1] + title[3], "{button:?} is under {title:?}");
+    assert!(button[2] > 300.0 && button[3] >= 44.0, "it has the line to itself: {button:?}");
+    assert!(shows(&rt, "Your phone asks once."));
+}
+
+#[test]
+fn a_refused_hire_says_so_over_the_whole_row_on_a_phone() {
+    let mut s = State::default();
+    crew::hiring_scene(&mut s);
+    let rt = runtime_with(s, PHONE);
+    let why = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Mia could not join. Try again.")).expect("the reason").rect;
+    assert!(why[2] > 200.0 && why[3] < 30.0, "one line: {why:?}");
+}
+
+#[test]
+fn two_refused_people_can_be_tried_again_at_once_and_one_has_one_button() {
+    let mut s = State::default();
+    crew::refused_scene(&mut s);
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(shows(&rt, "Try again for all"));
+    edit(&mut rt, |s| s.first_run.crew.people[1].hire = Hire::Hired);
+    assert!(!present(&rt, "crew-meet-hire") && present(&rt, "crew-meet-retry-2"));
 }
 
 #[test]

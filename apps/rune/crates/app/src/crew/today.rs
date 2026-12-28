@@ -62,12 +62,10 @@ fn chat_pane(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Pa
     } else {
         ui::composer::view::Place::Chat
     };
-    let title = crate::chat_view::tab_title(s, &tab).unwrap_or_else(|| "Chat".to_owned());
-    let mut pane = Page::new("crew-chat");
-    if !phone {
-        pane = pane.bar(top_bar(t, &title, Some(session_id)));
-    }
-    pane.children(crate::chat_view::tab_body(s, t, &tab, place))
+    Page::new("crew-chat")
+        .strip()
+        .bar(super::member_view::chat_header(s, t, session_id, phone))
+        .children(crate::chat_view::tab_body(s, t, &tab, place))
 }
 
 /// The crew's chats that need the user and have no request to approve, plus every request that
@@ -141,7 +139,7 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
     let main = col()
         .key("crew-today-main")
         .gap(28.0)
-        .child(super::intro::today_ask(s, t))
+        .child(super::intro::today_ask(s, t, layer))
         .children(needs)
         .children(ideas)
         .children(working)

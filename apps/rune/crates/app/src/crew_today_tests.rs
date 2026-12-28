@@ -117,3 +117,76 @@ fn everything_done_and_every_routine_are_one_press_away() {
     tap(&mut rt, "crew-today-done-more");
     assert_eq!(rt.state.crew.crew_page, CrewPage::Activity);
 }
+
+#[test]
+fn ten_new_teammates_are_three_rows_and_a_way_to_the_rest() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = open(crew::today_hello_scene, size);
+        assert!(present(&rt, "crew-today-hello-maha") && !present(&rt, "crew-today-hello-raka"));
+        assert!(says(&rt, "Show 7 more"));
+        tap(&mut rt, "crew-today-hello-more");
+        assert!(present(&rt, "crew-today-hello-edo") && !present(&rt, "crew-today-hello-more"));
+    }
+    let rt = open(crew::today_hello_scene, PHONE);
+    let line = |words: &str| {
+        let all = rt.elements();
+        let row = rect(&rt, "crew-today-hello-row-leo");
+        let inside = |y: f32| y >= row[1] && y < row[1] + row[3];
+        all.iter().find(|e| e.text.as_deref() == Some(words) && inside(e.rect[1])).expect("words in Leo's row").rect
+    };
+    assert!(line("Inbox")[1] >= line("Leo")[1] + 20.0, "the job has its own line");
+}
+
+#[test]
+fn the_words_go_to_whoever_is_picked_under_the_field() {
+    let mut rt = open(crew::today_first_day_scene, DESKTOP);
+    rt.update(|s, _| s.crew_ui.intro.ask = rune::TextEdit::new("@Leo ask for the photos"));
+    rt.frame(0.1);
+    assert!(says(&rt, "Goes to Leo"), "a name in the words counts");
+    tap_settled(&mut rt, "crew-today-ask-who");
+    assert!(says(&rt, "Whoever fits") && says(&rt, "Nina passes it on"));
+    // Whoever fits, a line, Nina, Leo, Raka.
+    tap_settled(&mut rt, "crew-today-ask-menu-item4");
+    assert!(!present(&rt, "crew-today-ask-menu-menu"));
+    assert!(says(&rt, "Goes to Raka"));
+    assert_eq!(rt.state.crew_ui.intro.ask.text, "Leo ask for the photos", "the words do not say otherwise");
+    tap(&mut rt, "crew-today-ask-send");
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Member { id: "raka".into() });
+}
+
+#[test]
+fn an_empty_crew_has_one_way_to_begin_and_the_jobs_under_it() {
+    let rt = open(crew::zero_scene, DESKTOP);
+    assert!(says(&rt, "Or pick a job") && !says(&rt, "Hire your first teammate"));
+    let (tile, ask) = (rect(&rt, "crew-zero-job-Writer"), rect(&rt, "crew-zero-ask"));
+    assert_eq!(tile[0] + 8.0, ask[0], "the faces start where the box does");
+}
+
+/// `docs/design/crew.md`, "One word for each thing".
+#[test]
+fn today_says_without_asking_and_never_on_its_own() {
+    let scenes = [
+        crew::today_busy_scene,
+        crew::today_hello_scene,
+        crew::ideas_scene,
+        crew::ideas_edit_scene,
+        crew::looking_around_scene,
+        crew::offers_scene,
+        crew::offers_answered_scene,
+        crew::done_alone_scene,
+        crew::done_menu_scene,
+        crew::zero_scene,
+    ];
+    let never = ["its own", "their own", "just do it", "waiting on you", "bytes", "helper", " they "];
+    for (n, scene) in scenes.into_iter().enumerate() {
+        for size in [DESKTOP, PHONE] {
+            let rt = open(scene, size);
+            // The rail is another page's.
+            let page = rect(&rt, "crew-today");
+            for e in rt.elements().iter().filter(|e| !e.exiting && e.rect[0] >= page[0]) {
+                let words = [e.text.as_deref(), e.label.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ").to_lowercase();
+                assert!(!never.iter().any(|word| words.contains(word)), "scene {n} at {size:?}: {words}");
+            }
+        }
+    }
+}
