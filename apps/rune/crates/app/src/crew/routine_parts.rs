@@ -6,12 +6,13 @@ use rune::{El, row, text};
 use theme::Tokens;
 use ui::base::diff_stat_counts::tabular;
 use ui::type_::sans;
-use ui::{Button, ButtonSize, ButtonVariant};
+use ui::ButtonVariant;
 
 pub(super) use super::form_rows::{FADE, choices, picker};
 use super::local_time;
 use super::routine_app::count_today;
 use super::routines::{RUNS_READ, RunsOf};
+use super::schedule::small;
 use crate::State;
 
 /// The question about a run that comes due while the computer sleeps.
@@ -85,19 +86,15 @@ pub(super) fn read_failed(t: &'static Tokens, key: &str, words: &str, phone: boo
         .items_center()
         .child(
             text(words.to_owned())
-                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 16.0))
+                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
                 .color(t.colors.muted_foreground)
                 .wrap()
                 .shrink()
                 .min_w(0.0),
         )
         .child(
-            Button::new("Try again")
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Xs)
-                .build(t)
+            small(t, "Try again", ButtonVariant::Ghost, phone)
                 .key(format!("{key}-retry"))
-                .min_h(if phone { 44.0 } else { 28.0 })
                 .on_press(move |s: &mut State| retry(s)),
         )
 }

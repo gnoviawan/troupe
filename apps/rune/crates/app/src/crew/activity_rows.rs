@@ -378,7 +378,7 @@ fn detail(s: &State, entry: &Row, name: &str) -> (String, bool) {
         What::Waiting(r) => (r.source().or_else(|| job(s, r)).unwrap_or_default(), false),
         What::Auto(r) => {
             let rule = approvals.rule_behind(r).filter(|rule| !rule.label.is_empty());
-            (rule.map_or_else(|| "Without asking".to_owned(), |rule| format!("Under your rule {}", plain_label(&rule.label))), false)
+            (rule.map_or_else(|| "Without asking".to_owned(), |rule| format!("Under your rule “{}”", plain_label(&rule.label))), false)
         }
         What::Answered(r) => {
             if let Some(why) = approvals.failure(r, name) {

@@ -174,13 +174,14 @@ fn segments(t: &'static Tokens, rows: &[Row], filters: &[Filter], filter: Filter
 /// The search, what to show, and whose it is: one line, or on a phone the segments under the other
 /// two on a line of their own that scrolls sideways.
 fn filters_bar(s: &State, t: &'static Tokens, show: El, whose: Option<&str>, phone: bool, layer: &mut Vec<El>) -> El {
-    let search = ui::settings::filter(
+    let search = ui::settings::filter_tall(
         t,
         "crew-activity-search",
         &s.crew_ui.feeds.activity.search,
         "Search activity",
         "Search",
         phone,
+        28.0,
         |e| e.on_edit_menu(|s: &mut State| &mut s.crew_ui.feeds.activity.search),
         |e| e.on_press(|s: &mut State| s.crew_ui.feeds.activity.search = TextEdit::default()),
     );

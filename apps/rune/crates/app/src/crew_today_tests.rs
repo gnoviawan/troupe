@@ -308,6 +308,14 @@ fn routines_that_could_not_be_read_can_be_asked_for_again() {
             let mut rt = open(crew::today_routines_failed_scene, size);
             assert!(says(&rt, "Could not read the routines.") && says(&rt, "Could not read the runs."));
             assert!(!says(&rt, NOTHING_PLANNED) && !says(&rt, NOTHING_DONE));
+            let tall = |words: &str| {
+                let all = rt.elements();
+                all.iter().find(|e| !e.exiting && e.text.as_deref() == Some(words)).expect("the words").rect[3]
+            };
+            let (words, button) = (tall("Could not read the routines."), tall("Try again"));
+            if size == PHONE {
+                assert!(words >= 20.0 && button >= 20.0, "15 px words on a phone: {words} beside {button}");
+            }
             tap(&mut rt, again);
             assert_eq!(rt.state.crew_ui.routines.list.status, Status::Loading, "{again} at {size:?}");
         }
