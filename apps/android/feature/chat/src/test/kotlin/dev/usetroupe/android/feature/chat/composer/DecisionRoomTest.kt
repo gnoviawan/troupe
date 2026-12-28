@@ -340,7 +340,7 @@ class DecisionRoomTest {
         ask = Ask("37 lines", command("behind", lines(37)).copy(notice = failure), answers, plan(30), shows = oneLine, question = RUN)
         room = Room(412, 915, 1f, keyboard = false)
         chat()
-        listOf(915, 640, 480).forEach { height ->
+        listOf(915, 640, 400, 340).forEach { height ->
             room = room.copy(height = height)
             composeRule.waitForIdle()
             val row = composeRule.onAllNodes(hasText("The agent stopped")).fetchSemanticsNodes().filter { it.layoutInfo.isPlaced }

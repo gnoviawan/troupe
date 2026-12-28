@@ -209,9 +209,8 @@ internal fun TranscriptList(
     }
     shown.rows = rows
 
-    // Open at the live edge, then follow every change while pinned.
+    // Follow every change while pinned. It opens at the last row (`rememberTranscriptListState`), and from there at its end.
     LaunchedEffect(listState) {
-        listState.scrollToEnd()
         snapshotFlow {
             val info = listState.layoutInfo
             val last = info.visibleItemsInfo.lastOrNull()
@@ -223,7 +222,7 @@ internal fun TranscriptList(
             // Folding a turn can bring the end up to a reader who had let go of it.
             if (!listState.canScrollForward) follow.pinned = true
             if (follow.pinned && listState.canScrollForward && !listState.isScrollInProgress) {
-                if (reading.holds) follow.unpin(rowCount) else listState.scrollToEnd()
+                if (reading.holds) follow.unpin(rowCount) else listState.requestEnd()
             }
         }
     }
@@ -233,7 +232,7 @@ internal fun TranscriptList(
     LaunchedEffect(imeVisible) {
         if (imeVisible && !reading.typing) {
             follow.pinned = true
-            listState.scrollToEnd()
+            listState.requestEnd()
         }
     }
 
@@ -282,7 +281,7 @@ internal fun TranscriptList(
                 }
             }
         }
-        // Not [fits]: a derived state that is worked out while the list is placed can wake the scroll above in the middle of it.
+        // Not [fits]: a derived state that is worked out while the list is placed wakes whoever watches the list, in the middle of it.
         val topFade = Modifier.graphicsLayer {
             val start = if (older(TranscriptFollow.contentFits(listState.layoutInfo)) == null) FIRST_ROW else 0
             alpha = place.topFade(start, height = EdgeFadeHeight.toPx())
@@ -296,7 +295,7 @@ internal fun TranscriptList(
                 scope.launch {
                     val last = listState.layoutInfo.totalItemsCount - 1
                     if (last >= 0) listState.animateScrollToItem(last)
-                    listState.scrollToEnd()
+                    listState.requestEnd()
                     follow.pinned = true
                     onEvent(TranscriptEvent.ReachedLiveEdge)
                 }
