@@ -249,7 +249,7 @@ async fn a_host_that_starts_removes_parts_and_bytes_without_a_file() {
     assert_eq!(on_disk(&before).len(), 4);
 
     let after = restarted(before);
-    assert_eq!(on_disk(&after), [kept.id.clone()]);
+    assert_eq!(on_disk(&after), std::slice::from_ref(&kept.id));
     assert_eq!(part(&after, b"one two three", 4, 9).unwrap(), received(0));
     assert_eq!(after.engine.store.files().read(&kept.id).unwrap(), PNG);
 }

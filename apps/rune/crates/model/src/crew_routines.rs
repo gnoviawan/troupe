@@ -2,8 +2,9 @@
 //! replaces, and what a run reads as in plain words. The host owns every fact; this module
 //! only orders, compares and describes them.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+use troupe_protocol::ws::CrewNoteFrom;
 
 use crate::crew_routine_event as event;
 use crate::crew_routine_when::When;
@@ -108,6 +109,10 @@ pub struct CrewRoutine {
     /// The member set it up and nobody has approved this revision.
     #[serde(default)]
     pub proposed: bool,
+    /// The answer in which the member suggested it. None for one a person made, and from an older
+    /// host.
+    #[serde(default, deserialize_with = "readable")]
+    pub from: Option<CrewNoteFrom>,
     #[serde(default)]
     pub revision: i64,
     /// Slots in the next seven days, epoch ms.
@@ -128,6 +133,11 @@ pub struct CrewRoutine {
     /// An event routine's next app check, or a clock routine's next slot.
     #[serde(default)]
     pub next_run_at: Option<i64>,
+}
+
+/// A place this client cannot read hides no routine.
+fn readable<'de, D: Deserializer<'de>>(from: D) -> Result<Option<CrewNoteFrom>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(from)?).ok())
 }
 
 impl CrewRoutine {

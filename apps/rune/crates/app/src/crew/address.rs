@@ -336,13 +336,15 @@ impl State {
         // Among the panes the hire is a tab, which Back leaves open with what is in it.
         let over = crew || self.new_chat.quick == Some(QuickView::Crew(CrewTab::Hire));
         let today = self.on_today();
+        // One that was suggested in a chat is over that chat too.
+        let routine = page || self.routine_over_its_answer();
         let ui = &mut self.crew_ui;
         let ideas = &mut ui.initiative;
         // The questions and the menus are over the sheets.
         if ui.throw_away.take().is_some()
             || ui.groups.delete.take().is_some()
             || ui.groups.menu.take().is_some()
-            || page && ui.routines.delete.take().is_some()
+            || routine && ui.routines.delete.take().is_some()
             || page && ui.let_go.take().is_some()
             || page && std::mem::take(&mut ui.pause_all)
             || crew && self.crew_apps.asking.take().is_some()
@@ -362,9 +364,9 @@ impl State {
             hire.on_form = false;
         } else if page && ideas.settings.dialog.is_some() {
             super::look_dialog::close(self);
-        } else if page && ui.routines.dialog.is_some() {
+        } else if routine && ui.routines.dialog.is_some() {
             super::routine_dialog::leave(self);
-        } else if page && ui.routines.panel.is_some() {
+        } else if routine && ui.routines.panel.is_some() {
             super::routine_panel::close(self);
         } else if ui.groups.draft.is_some() {
             super::keep_draft::leave(self, &super::group_new::FORM);

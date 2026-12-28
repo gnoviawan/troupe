@@ -150,12 +150,13 @@ impl State {
     }
 
     /// Whether a turn has something of the user's to show: what it waits for, what was answered
-    /// here, which stays where it was, or a note it left.
+    /// here, which stays where it was, or what it left behind.
     pub(super) fn turn_shows(&self, turn: &Turn) -> bool {
         self.turn_needs(turn)
             || self.turn_requests(turn).next().is_some()
             || self.turn_answer(turn).is_some()
             || self.turn_remembered(turn)
+            || self.turn_suggested(turn)
     }
 
     /// Answer a member's question through the way every chat's question is answered.

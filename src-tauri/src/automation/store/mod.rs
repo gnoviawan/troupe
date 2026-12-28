@@ -7,6 +7,7 @@
 mod events;
 mod acts;
 mod initiative;
+mod origin;
 mod readable;
 mod runs;
 mod secret_names;
@@ -179,6 +180,8 @@ CREATE TABLE crew_topic_muted (
 ALTER TABLE crew_idea ADD COLUMN acted_at INTEGER;
 ALTER TABLE crew_initiative ADD COLUMN act_refusals INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE crew_initiative ADD COLUMN dropped_back_at INTEGER;
+"#, r#"
+ALTER TABLE automation ADD COLUMN suggested_in_json TEXT;
 "#];
 
 #[derive(Debug)]

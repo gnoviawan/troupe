@@ -55,8 +55,7 @@ impl State {
         if self.crew_ui.remembered.watched || self.session.status != client::link::Status::Live || !self.crew.loaded {
             return;
         }
-        let drawn = self.session.chat.drawn.borrow().iter().any(|chat| self.crew.seat(chat).is_some());
-        if !drawn && self.groups_on_screen().is_empty() && self.about_member_id().is_none() {
+        if !self.crew_talk_on() && self.about_member_id().is_none() {
             return;
         }
         self.crew_ui.remembered.watched = true;
@@ -129,9 +128,16 @@ impl State {
     }
 }
 
-/// What the turn with the chat's own id `turn` left in the notes, for under its answer. None when it
-/// left nothing.
+/// What the turn with the chat's own id `turn` left behind, for under its answer: a routine it
+/// suggested, which waits for the person, then what it left in the notes. None when it left nothing.
 fn under(s: &State, look: Look, chat: &str, turn: &str, placed: impl Fn(&str) -> bool) -> Option<El> {
+    let noted = in_notes(s, look, chat, turn, &placed);
+    let Some(suggested) = super::suggested::under(s, look, chat, turn, placed) else { return noted };
+    Some(col().key(format!("crew-left-{chat}-{turn}")).w_full().gap(6.0).child(suggested).children(noted))
+}
+
+/// What a turn left in the notes.
+fn in_notes(s: &State, look: Look, chat: &str, turn: &str, placed: impl Fn(&str) -> bool) -> Option<El> {
     let changes = s.crew_ui.remembered.list.of_turn(chat, turn, placed);
     let (first, more) = changes.split_first()?;
     let key = format!("crew-remembered-{chat}-{turn}");

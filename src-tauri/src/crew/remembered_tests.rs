@@ -55,7 +55,7 @@ impl Ana {
     fn goes_on_alone(&self, chat: &str) -> Option<u64> {
         let from = CrewNoteFrom {
             turn_id: Some("1".into()),
-            ..self.store.from_chat(chat).unwrap()
+            ..self.store.origin_in(chat).unwrap()
         };
         self.store.begin_work(&self.hire(), chat, from, true)
     }
@@ -351,7 +351,7 @@ async fn nobody_waits_for_the_end_of_who_left() {
     let ana = ana();
     assert!(ana.goes_on_alone("in-shop").is_some());
     let turn = ana.begins("own", "2").await;
-    let (hire, from) = (ana.hire(), ana.store.from_chat("own").unwrap());
+    let (hire, from) = (ana.hire(), ana.store.origin_in("own").unwrap());
     ana.store.let_go("ana").unwrap();
     assert!(ana.store.remembered.held.lock().watched.is_empty());
     // What ends or begins late finds nobody, and reads no home that is gone.
@@ -412,4 +412,24 @@ async fn the_words_of_a_note_a_person_took_out_are_gone_after_a_day() {
     let saved = std::fs::read_to_string(ana.dir.path().join(FILE_NAME)).unwrap();
     assert!(!saved.contains("bike") && !saved.contains("Fridays"));
     assert!(ana.store.set_remembered(&removed, true).is_err());
+}
+
+#[tokio::test]
+async fn what_a_member_does_now_belongs_to_the_turn_of_that_chat() {
+    let ana = ana();
+    let turn_of = |chat: &str| ana.store.works_from(chat).unwrap().turn_id;
+    let own = ana.begins("own", "2").await;
+    assert_eq!(turn_of("own").as_deref(), Some("2"));
+    assert_eq!(turn_of("in-shop"), None);
+    let shop = ana.begins("in-shop", "crew-1").await;
+    let from = ana.store.works_from("in-shop").unwrap();
+    assert_eq!(from.turn_id.as_deref(), Some("crew-1"));
+    assert_eq!(from.chat_id.as_deref(), Some("in-shop"));
+    let place = crate::crew::place::Place::Group { id: "shop".into() };
+    assert_eq!((from.by, from.place), (CrewNoteBy::Member, Some(place)));
+    assert!(from.at > 0);
+    own.end().await;
+    shop.end().await;
+    assert_eq!(turn_of("own"), None);
+    assert!(ana.store.works_from("nobody").is_none());
 }

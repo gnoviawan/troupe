@@ -290,6 +290,13 @@ pub use scenes::{
 mod rule_sheet;
 mod settings_rail;
 mod shell;
+mod suggested;
+mod suggested_scenes;
+pub use suggested_scenes::{
+    chat_routine_offer_scene, chat_routine_on_scene, code_chat_routine_scene, group_routine_scene, today_routine_offer_scene,
+};
+#[cfg(test)]
+pub(crate) use suggested_scenes::{promo as suggested_promo, turned_on as suggested_turned_on};
 mod take_back;
 mod talk;
 mod talk_scenes;

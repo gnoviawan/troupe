@@ -445,7 +445,7 @@ impl CrewStore {
             let from = CrewNoteFrom {
                 turn_id: turn,
                 goes_on_with,
-                ..store.from_chat(&chat)?
+                ..store.origin_in(&chat)?
             };
             let hire = (member.to_string(), hire);
             let number = store.begin_work(&hire, &chat, from, false)?;
@@ -463,11 +463,27 @@ impl CrewStore {
         })
     }
 
-    fn from_chat(&self, chat: &str) -> Option<CrewNoteFrom> {
+    /// What a member writes in `chat` comes from there. `None` for a chat of no
+    /// member.
+    fn origin_in(&self, chat: &str) -> Option<CrewNoteFrom> {
         Some(CrewNoteFrom {
             chat_id: Some(chat.to_string()),
             place: Some(self.place_of(chat)?),
             ..plain(CrewNoteBy::Member, 0)
+        })
+    }
+
+    /// Where what a member does in `chat` belongs now: the turn it works on,
+    /// or only the chat when no turn runs. `None` for a chat of no member.
+    pub(crate) fn works_from(&self, chat: &str) -> Option<CrewNoteFrom> {
+        let running = {
+            let held = self.remembered.held.lock();
+            let mut watched = held.watched.values();
+            watched.find_map(|watch| Some(watch.works.get(chat)?.from.clone()))
+        };
+        Some(CrewNoteFrom {
+            at: now_ms(),
+            ..running.or_else(|| self.origin_in(chat))?
         })
     }
 
@@ -702,7 +718,7 @@ pub(crate) fn hears(chat: &str, event: &AcpEvent, last_turn: impl FnOnce() -> Op
         return;
     };
     let hire = (member.id, member.created_at);
-    if let Some(from) = crew.from_chat(chat) {
+    if let Some(from) = crew.origin_in(chat) {
         let turn_id = last_turn();
         crew.begin_work(&hire, chat, CrewNoteFrom { turn_id, ..from }, true);
     }

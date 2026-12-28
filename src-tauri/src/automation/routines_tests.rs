@@ -21,6 +21,7 @@ use super::test_support::{
     hourly, no_history, ops, run_settled, test_engine_with_chats, FakeChats, FakeClock, TestEngine,
 };
 use crate::crew::model::MemberId;
+use troupe_protocol::ws::CrewNoteFrom;
 
 const HOUR: i64 = 3_600_000;
 
@@ -722,4 +723,35 @@ fn an_older_database_reads_as_run_once() {
     assert_eq!(old.missed, Missed::RunOnce);
     assert_eq!(old.trigger, Trigger::Manual);
     assert!(serde_json::to_value(&old).unwrap().get("missed").is_none());
+}
+
+fn answer(turn: &str) -> CrewNoteFrom {
+    let from = json!({ "by": "member", "at": 5, "chatId": "ana-chat", "turnId": turn });
+    serde_json::from_value(from).unwrap()
+}
+
+#[test]
+fn a_routine_keeps_the_answer_it_was_suggested_in() {
+    let host = host(FakeChats::delivering());
+    let service = &host.service;
+    let made = service.create_routine(&ana(), hourly("Digest", "hi"));
+    let made = made.unwrap();
+    let shown = |routine: &Automation| CrewRoutine::of(routine, None, 1_000).unwrap();
+    assert_eq!(shown(&made).from, None);
+    assert!(json!(shown(&made)).get("from").is_none());
+
+    service.suggested_in(&made.id, &answer("t-1")).unwrap();
+    let linked = service.suggested_in(&made.id, &answer("t-2")).unwrap();
+    assert_eq!(json!(shown(&linked))["from"]["turnId"], "t-2");
+    assert_eq!(linked.revision, made.revision);
+
+    let on = service.approve_routine(&made.id, made.revision, true);
+    let on = on.unwrap();
+    assert!(on.armed());
+    let edited = service.save_routine(&ana(), change(&on), hourly("Edited", "hi"), None);
+    assert_eq!(shown(&edited.unwrap()).from, Some(answer("t-2")));
+
+    service.delete_routine(&made.id, None).unwrap();
+    let gone = service.suggested_in(&made.id, &answer("t-3"));
+    assert!(matches!(gone, Err(ServiceError::NotFound(_))));
 }

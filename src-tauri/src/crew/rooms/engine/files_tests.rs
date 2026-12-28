@@ -111,7 +111,7 @@ async fn a_picture_alone_goes_to_everybody_asked_as_a_picture_or_as_a_file() {
 
     let (message, turns) = send(&host, "  ", &[&photo], &["ana", "ben"]);
     assert_eq!((&*message.text, message.only_files), ("1 picture", true));
-    assert_eq!(message.files, [photo.clone()]);
+    assert_eq!(message.files, std::slice::from_ref(&photo));
     for turn in &turns {
         assert_eq!(host.ended(&turn.id).await.state, TurnState::Done);
     }

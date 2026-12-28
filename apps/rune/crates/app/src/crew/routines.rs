@@ -114,6 +114,8 @@ pub(crate) enum Act {
 #[derive(Default)]
 pub(crate) struct RoutinesUi {
     pub list: Routines,
+    /// Those that wait, where a teammate suggested them.
+    pub(super) suggested: super::suggested::SuggestedUi,
     /// The watch was asked for on this link.
     watched: bool,
     runs: BTreeMap<RunsOf, Runs>,
@@ -263,14 +265,15 @@ impl State {
             || self.device_trust.list.current_device_access == Some(DeviceAccess::ViewOnly)
     }
 
-    /// Today, Schedule, Activity, About, Crew's page in Code and the panel read routines while
-    /// they are on screen.
+    /// Today, Schedule, Activity, About, Crew's page in Code, the panel and the talks, where a
+    /// teammate suggests one, read routines while they are on screen.
     /// Never at boot.
     pub(crate) fn crew_routines_tick(&mut self) -> bool {
         let crew = self.in_crew();
         let home = self.code_home_on();
+        let talk = self.crew_talk_on();
         let code = !self.code_crew_on_screen().is_empty();
-        if self.session.status != client::link::Status::Live || !(crew || code) || !self.crew.loaded {
+        if self.session.status != client::link::Status::Live || !(crew || code || talk) || !self.crew.loaded {
             return false;
         }
         let about = self.about_member_id();
@@ -278,7 +281,7 @@ impl State {
         // Crew's page in Code has the latest of Activity under it.
         let week = crew && matches!(self.crew.crew_page, CrewPage::Schedule | CrewPage::Activity) || home || self.code_activity_on();
         let panel = self.crew_ui.routines.panel.clone();
-        if about.is_none() && !today && !week && !home && panel.is_none() {
+        if about.is_none() && !today && !week && !home && panel.is_none() && !talk {
             return false;
         }
         let mut changed = self.watch_routines();

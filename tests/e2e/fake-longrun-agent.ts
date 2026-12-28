@@ -149,6 +149,10 @@
  * `crew_look_back` with `{where}` and answers `Looked back: <n> found.`, not
  * with the words, which other members' prompts would quote.
  *
+ * `[SUGGEST:<name>]` (only in a crew member's chat): calls the host's
+ * `crew_routine_propose` with a routine of that name, Fridays at 17:00, says
+ * that it waits under the answer, and ends the turn.
+ *
  * `[REMEMBER:<words>]`: appends `<words>` as a note to `MEMORY.md` in the
  * session's folder, as a crew member's own tools would, and ends the turn.
  *
@@ -1012,8 +1016,14 @@ function parseSpawn(text: string): SpawnMarker | null {
 
 const LOOK_BACK_MARKER = /\[LOOK_BACK:([^\]]+)\]/
 
-/** Looks back at `where`, says how much was found, and ends the turn. */
-async function runLookBack(id: number | string, sessionId: string, where: string): Promise<void> {
+/** Calls the host's tool `name`, answers what `say` makes of its result, and ends the turn. */
+async function runTool(
+  id: number | string,
+  sessionId: string,
+  name: string,
+  args: Record<string, JsonValue>,
+  say: (result: JsonValue) => string
+): Promise<void> {
   inFlightBySession.set(sessionId, {
     id,
     sessionId,
@@ -1022,19 +1032,36 @@ async function runLookBack(id: number | string, sessionId: string, where: string
     scripted: true
   })
   const server = troupeMcpBySession.get(sessionId)
-  const result = server ? await callTroupeMcp(server, 'crew_look_back', { where }) : null
+  const result = server ? await callTroupeMcp(server, name, args) : null
   // Cancelled meanwhile: the cancel already answered the prompt.
   if (inFlightBySession.get(sessionId)?.id !== id) return
-  const found = JSON.stringify(result).split('\\n- ').length - 1
   notify('session/update', {
     sessionId,
-    update: {
-      sessionUpdate: 'agent_message_chunk',
-      content: { type: 'text', text: `Looked back: ${found} found.` }
-    }
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: say(result) } }
   })
   inFlightBySession.delete(sessionId)
   respond(id, { stopReason: 'end_turn' })
+}
+
+/** Looks back at `where`, says how much was found, and ends the turn. */
+function runLookBack(id: number | string, sessionId: string, where: string): Promise<void> {
+  return runTool(id, sessionId, 'crew_look_back', { where }, (result) => {
+    const found = JSON.stringify(result).split('\\n- ').length - 1
+    return `Looked back: ${found} found.`
+  })
+}
+
+const SUGGEST_MARKER = /\[SUGGEST:([^\]]+)\]/
+
+/** Suggests a routine called `name`, which waits for the user's yes. */
+function runSuggest(id: number | string, sessionId: string, name: string): Promise<void> {
+  const when = { kind: 'cron', expr: '0 17 * * 5', timezone: 'UTC' }
+  const routine = { name, message: '[DURATION:1] Write it.', when }
+  return runTool(id, sessionId, 'crew_routine_propose', routine, (result) =>
+    JSON.stringify(result).includes('routineId')
+      ? 'I can do this every Friday. It waits for your yes under this answer.'
+      : `SUGGEST_FAILED=${JSON.stringify(result)}`
+  )
 }
 
 const REMEMBER_MARKER = /\[REMEMBER:([^\]]+)\]/
@@ -1491,6 +1518,11 @@ function handle(msg: JsonRpcMessage): void {
       const lookBack = LOOK_BACK_MARKER.exec(promptText(p.prompt))
       if (lookBack && id !== undefined) {
         void runLookBack(id, sessionId, lookBack[1])
+        return
+      }
+      const suggest = SUGGEST_MARKER.exec(promptText(p.prompt))
+      if (suggest && id !== undefined) {
+        void runSuggest(id, sessionId, suggest[1])
         return
       }
       const remember = REMEMBER_MARKER.exec(promptText(p.prompt))

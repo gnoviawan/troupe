@@ -962,6 +962,30 @@ async function run() {
     }
   )
 
+  await step("turn on Bo's suggested routine under his answer", async () => {
+    if (!routines) return skipped(NO_ROUTINES)
+    await writeInGroup('bo', '[SUGGEST:Weekend promo] write the promo')
+    const check = await poll('the card', { keyPrefix: 'crew-suggested-check-' }, 60_000)
+    const id = check.key.slice('crew-suggested-check-'.length)
+    await groupAtRest()
+    const card = await snapSettled('group-routine-suggested')
+    await clickKey(check.key)
+    await poll('the routine dialog', { key: 'crew-routine-dialog' }, 10_000)
+    // Dialogs animate in; let it land before clicking.
+    await sleep(500)
+    await clickKey('crew-routine-save')
+    await pollGone('the routine dialog', { key: 'crew-routine-dialog' }, 15_000)
+    await poll('that it is on, in the card', { contains: 'On, next run ' }, 15_000)
+    const on = await snapSettled('group-routine-on')
+    // The next time the page opens it is one line.
+    await clickKey('crew-nav-Today')
+    await poll('Today', { key: 'crew-today-headline' }, 10_000)
+    await clickKey('crew-rail-group-shop-team')
+    const line = { key: `crew-suggested-line-${id}` }
+    await poll('the line under his answer', line, 15_000)
+    return `${card}, ${on}, ${await snapSettled('group-routine-line')}`
+  })
+
   await step('show the group in detail', async () => {
     await clickKey('crew-rail-group-shop-team')
     await poll('the conversation again', { keyPrefix: 'crew-group-turn-' }, 15_000)

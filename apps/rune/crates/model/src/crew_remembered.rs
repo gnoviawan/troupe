@@ -62,16 +62,21 @@ impl Remembered {
     /// place of its own: `placed` says whether another turn has one.
     #[must_use]
     pub fn of_turn(&self, chat: &str, turn: &str, placed: impl Fn(&str) -> bool) -> Vec<&CrewRemembered> {
-        let under = |from: &CrewNoteFrom| {
-            let own = from.turn_id.as_deref();
-            own == Some(turn) || from.goes_on_with.as_deref() == Some(turn) && !own.is_some_and(&placed)
-        };
-        let here = |from: &CrewNoteFrom| from.by == CrewNoteBy::Member && from.chat_id.as_deref() == Some(chat) && under(from);
-        let mut out: Vec<&CrewRemembered> = self.changes.iter().filter(|change| here(&change.from)).collect();
+        let here = |change: &&CrewRemembered| stands_under(&change.from, chat, turn, &placed);
+        let mut out: Vec<&CrewRemembered> = self.changes.iter().filter(here).collect();
         // What may be a password is what one wants to take back at once.
         out.sort_by_key(|change| !change.secret);
         out
     }
+}
+
+/// Whether what a teammate did at `from` stands under the turn `turn` of `chat`: it is that turn's, or
+/// that of work which went on after it and has no place of its own (`placed`).
+#[must_use]
+pub fn stands_under(from: &CrewNoteFrom, chat: &str, turn: &str, placed: impl Fn(&str) -> bool) -> bool {
+    let own = from.turn_id.as_deref();
+    let after = || from.goes_on_with.as_deref() == Some(turn) && !own.is_some_and(placed);
+    from.by == CrewNoteBy::Member && from.chat_id.as_deref() == Some(chat) && (own == Some(turn) || after())
 }
 
 /// `text` as far as one line shows it.

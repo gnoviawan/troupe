@@ -1312,7 +1312,8 @@ one, and clients should always send it:
 time), `when` (`{kind:"cron", expr, timezone}`, `{kind:"every", every_ms,
 anchor_ms}`, `{kind:"at", at}` or `{kind:"app_items", ...}`), `whenLabel`, `missed` (`run_once | skip`),
 `enabled`, `armed` (enabled, approved and with a slot ahead), `proposed` (this
-revision waits for a person), `proposedBy?` (the member's name while `proposed`), `revision`,
+revision waits for a person), `proposedBy?` (the member's name while `proposed`),
+`from?` (the answer in which the member proposed it, below), `revision`,
 `approvedRevision?`, `nextRunAt?`, `upcoming` (slots in the next 7 days, at most
 20; empty while disabled; a proposal shows the slots it would get), `lastRun?`
 (`{runId, status, finishedAt}`), `consecutiveErrors`, `unseenFailures`,
@@ -1376,6 +1377,14 @@ stays `skipped`.
   a revision that is approved already only turns the routine on or off and keeps
   the revision. To try one first, approve with `enabled: false`, then
   `crew_routine_run_now`.
+- **Where it was proposed:** `from` has the shape of a note's (`CrewNoteFrom`:
+  `{by: "member", at, chatId, turnId?, goesOnWith?, place}`), so a client shows the
+  proposal under that answer. It stays with the routine across restarts, edits and
+  its approval. A proposal that says the same as one that still waits is that
+  routine, with the newer answer as its `from`. `turnId` is left out when the member
+  worked without a turn, and `from` for a routine a person made and for one from
+  before this field. A deleted chat or group leaves the link as it was, with ids
+  that name nothing any more.
 - **Ask** sends a person's sentence (1 to 2048 bytes) as a user turn. The
   transcript shows the sentence as typed; the agent also gets a hidden
   `<troupe-routine-request>` block that asks for a proposal. A busy chat is retried

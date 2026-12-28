@@ -499,6 +499,7 @@ impl State {
         let routines = &self.crew_ui.routines;
         if self.crew.mode == WorkspaceMode::Code
             && (routines.panel.is_some() || routines.dialog.is_some())
+            && !self.routine_over_its_answer()
             && !self
                 .code_crew_on_screen()
                 .iter()
