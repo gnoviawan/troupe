@@ -302,7 +302,7 @@ async fn an_agent_for_a_group_is_reaped_after_five_minutes_and_a_personal_one_is
     let (own, _) = agent_with(&acp, "open-agents-own", 0);
     let (shop, _) = agent_with(&acp, "open-agents-group", 0);
     let half_an_hour = Duration::from_secs(30 * 60);
-    let after = |minutes| Instant::now() + Duration::from_secs(minutes * 60);
+    let after = |minutes: u64| Instant::now() + Duration::from_secs(minutes * 60);
     assert!(reap_idle_agents(&acp, after(4), half_an_hour)
         .await
         .is_empty());
