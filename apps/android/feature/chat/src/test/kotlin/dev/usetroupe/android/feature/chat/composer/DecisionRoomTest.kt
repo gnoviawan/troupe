@@ -298,12 +298,12 @@ class DecisionRoomTest {
 
     @Test
     fun aRoomTooLowForTheCommandHasNoAllow() {
-        room = Room(412, 200, 1f, keyboard = true)
+        room = Room(412, 200, 1f, keyboard = false)
         ask = Ask("37 lines", command("low", lines(37)), emptyList())
         chat()
         val placed = composeRule.onAllNodes(hasText("Allow once")).fetchSemanticsNodes().filter { it.layoutInfo.isPlaced }
         assertEquals(emptyList<SemanticsNode>(), placed)
-        room = Room(412, 420, 1f, keyboard = true)
+        room = Room(412, 420, 1f, keyboard = false)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Allow once").assertIsDisplayed()
     }
