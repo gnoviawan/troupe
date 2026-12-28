@@ -96,7 +96,7 @@ impl From<rusqlite::Error> for HandOffError {
 }
 
 impl RoomsEngine {
-    /// The member whose home chat is `chat` asks the member `to`, by id or
+    /// The member whose chat is `chat` asks the member `to`, by id or
     /// name, to do `message`. Answers at once; a refused hand-off is an
     /// answer too.
     pub fn hand_off(
@@ -108,7 +108,7 @@ impl RoomsEngine {
     ) -> Result<HandedOff, HandOffError> {
         let asker = self
             .crew
-            .member_of_chat(chat)
+            .member_working_in(chat)
             .ok_or(HandOffError::NotAMemberChat)?;
         self.crew.writable()?;
         if !self.is_open() {
@@ -118,9 +118,7 @@ impl RoomsEngine {
         let root = running.root.clone().ok_or(HandOffError::LostTurn)?;
         let goes_on = running.turn != root;
         let crew = self.crew.state();
-        let asker = crew
-            .member(asker.as_str())
-            .ok_or(HandOffError::NotAMemberChat)?;
+        let asker = crew.member(&asker.id).ok_or(HandOffError::NotAMemberChat)?;
         let to = named(&crew, to.trim())?;
         if to.id == asker.id {
             return Err(invalid("you cannot hand work to yourself; do it now").into());

@@ -4,9 +4,9 @@
 //! every `chat_activity` watcher.
 //!
 //! Lock order: the activity table is taken before the ticket tables, the
-//! read markers and the persisted session catalog it reads, and after the
-//! watch hub (whose state closure reads it). Nothing here holds the table
-//! while calling into the hub.
+//! read markers, the persisted session catalog and the crew's chat index it
+//! reads, and after the watch hub (whose state closure reads it). Nothing here
+//! holds the table while calling into the hub.
 
 use serde_json::Value;
 
@@ -110,6 +110,7 @@ impl WsRelaySink {
             read: self.chat_reads.get(sid),
             log_epoch: self.log_head(sid).map(|head| head.log_epoch),
             project_id,
+            never_unread: crate::crew::is_place_chat(sid),
         }
     }
 

@@ -28,6 +28,7 @@ fn inputs(needs_you: bool, read: Option<ReadMark>) -> ActivityInputs {
         read,
         log_epoch: Some("e1".to_string()),
         project_id: None,
+        never_unread: false,
     }
 }
 

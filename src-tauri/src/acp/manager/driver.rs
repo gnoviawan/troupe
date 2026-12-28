@@ -844,10 +844,11 @@ pub(super) async fn drive_connection(
                 let crew = crate::crew::installed();
                 // A member's `subagent_start` children resolve through their
                 // parent and root chat, so the always-asks guard holds for them.
-                let member_id = crew.as_ref().and_then(|store| {
-                    let chats = perm_state.lock().crew_chat_candidates(session_id.0.as_ref());
-                    store.member_for_chats(&chats)
-                }).map(|id| id.to_string());
+                let chats = perm_state.lock().crew_chat_candidates(session_id.0.as_ref());
+                let member_id = crew.as_ref().and_then(|store| store.member_for_chats(&chats)).map(|id| id.to_string());
+                // Looked at after the member: one let go in between counts.
+                let member_left = member_id.is_none() && crew.as_ref().is_some_and(|store| store.member_left(&chats));
+                let place_asks = crew.as_ref().is_some_and(|store| chats.iter().any(|chat| store.asks_for_its_place(chat)));
                 // The turn that began the work: a sub-agent's own, or that of
                 // what the chat does or did last, for the host goes on with a
                 // turn under other ids and work outlives its turn.
@@ -857,7 +858,7 @@ pub(super) async fn drive_connection(
                 };
                 let child_asks = child_work.as_deref().is_some_and(crate::crew::rooms::asks_first);
                 let turn_id = child_work.or_else(|| crate::crew::rooms::work_turn(&session_string, active));
-                let asks_first = member_id.is_some() && turn_id.as_deref().is_some_and(crate::crew::rooms::asks_first);
+                let asks_first = member_id.is_some() && (place_asks || turn_id.as_deref().is_some_and(crate::crew::rooms::asks_first));
                 let (kind, tool_name, title, mut guard_context) = perm_state.lock().crew_tool_details(session_id.0.as_ref(), &tool_call);
                 guard_context.began_alone = member_id.is_some() && turn_id.as_deref().map_or_else(crate::crew::rooms::cannot_tell_work, crate::crew::rooms::began_alone);
                 guard_context.own_tool = crate::crew::host_tools::never_asks(tool_call.meta.as_ref());
@@ -901,9 +902,9 @@ pub(super) async fn drive_connection(
                             None
                         }
                     })
-                } else if child_asks {
-                    // Its member was let go since, and a group's work still
-                    // asks, whatever the sub-agent's profile says.
+                } else if member_left || child_asks {
+                    // Work of a member who was let go asks, whatever the
+                    // sub-agent's profile says.
                     None
                 } else {
                     perm_state.lock().auto_approval(session_id.0.as_ref(), &tool_call, &options)
