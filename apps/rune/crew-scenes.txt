@@ -15,6 +15,7 @@ code-crew-home
 code-crew-home-empty
 code-crew-menu
 code-crew-new-group
+code-crew-palette
 code-crew-rail 1440x900
 code-crew-rail-folded 1440x900
 code-crew-settings

@@ -201,7 +201,7 @@ fn headline(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> 
 }
 
 /// Somebody works here, nobody is paused yet, and this device may change that.
-fn can_pause(s: &State) -> bool {
+pub(super) fn can_pause(s: &State) -> bool {
     let paused = s.crew.paused_at(crate::ids::now_ms() as u64);
     s.crew.loaded && !s.crew.members.is_empty() && !s.crew.read_only && !paused
 }

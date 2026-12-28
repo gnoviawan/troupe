@@ -43,6 +43,13 @@ pub fn code_working_scene(s: &mut State) {
     s.show_home_chat_in_code("crew-mia");
 }
 
+/// `--scene code-crew-palette`: the palette finds a teammate and a group over the commands.
+pub fn code_palette_scene(s: &mut State) {
+    super::code_scenes::code_home_scene(s);
+    s.open_palette(false);
+    s.palette.query = rune::TextEdit::new("o");
+}
+
 /// `--scene code-crew-settings`: Crew's settings opened from Code, with the way back to it.
 pub fn code_settings_scene(s: &mut State) {
     scenes::approval_settings_scene(s);

@@ -6,6 +6,7 @@ use rune::{Runtime, TextEdit};
 
 use crate::crew::code_hire::Start;
 use crate::crew::code_tabs::Shown;
+use crate::crew::routines::RunsOf;
 use crate::tests::{present, runtime_with, tap, tap_settled};
 use crate::{crew, State};
 
@@ -178,7 +179,8 @@ fn a_hire_in_code_and_one_in_crew_keep_their_own_words() {
 
 #[test]
 fn the_scenes_of_the_tabs_draw_on_a_desktop_and_a_phone() {
-    let scenes: [(fn(&mut State), &str); 5] = [
+    let scenes: [(fn(&mut State), &str); 6] = [
+        (crew::code_palette_scene, "cmd-crew-teammate:leo"),
         (crew::code_about_scene, "crew-about-tab-job"),
         (crew::code_activity_scene, "crew-activity"),
         (crew::code_working_scene, "code-crew-card-mia"),
@@ -192,4 +194,118 @@ fn the_scenes_of_the_tabs_draw_on_a_desktop_and_a_phone() {
             assert!(present(&rt, key), "{key} at {size:?}");
         }
     }
+}
+
+/// Crew's page on a window tall enough to show all of it.
+fn home() -> Runtime<State> {
+    let mut rt = runtime_with(scene(crew::code_home_scene), (1440.0, 1800.0));
+    rt.settle_all();
+    rt
+}
+
+#[test]
+fn the_table_says_what_a_free_teammate_did_and_which_ai_they_use() {
+    let rt = home();
+    assert!(says(&rt, "Finished Answer the inbox, 5 h ago"));
+    assert!(says(&rt, "Needs you"));
+    assert!(!says(&rt, "Idle") && says(&rt, "Teammates"));
+    let ai = |id: &str| info(&rt, &format!("code-crew-ai-{id}")).text;
+    assert_eq!(ai("mia").as_deref(), Some("Claude"));
+    assert_ne!(
+        ai("leo").as_deref(),
+        Some("assistant"),
+        "an id is no name of an AI"
+    );
+
+    let mut s = scene(crew::code_home_scene);
+    s.crew_ui
+        .routines
+        .fill(RunsOf::Week, &serde_json::json!({"runs": []}));
+    let rt = runtime_with(s, PHONE);
+    assert!(says(&rt, "Free"), "with nothing to tell, on a phone too");
+}
+
+#[test]
+fn crews_page_pauses_the_crew_starts_a_group_and_lists_the_archived_ones() {
+    let mut rt = home();
+    tap_settled(&mut rt, "code-crew-home-more");
+    tap_settled(&mut rt, "code-crew-home-menu-item1");
+    assert!(present(&rt, "crew-pause-tomorrow"), "it asks until when");
+    tap_settled(&mut rt, "crew-pause-cancel");
+
+    tap_settled(&mut rt, "code-crew-groups-archived");
+    assert!(present(&rt, "crew-group-archived-old-shop"));
+    rt.state.crew_ui.groups.archived_open = false;
+    let mut rt = runtime_with(rt.state, (1440.0, 1800.0));
+    tap_settled(&mut rt, "code-crew-groups-add");
+    assert!(rt.state.crew_ui.groups.draft.is_some());
+    assert_eq!(rt.state.crew.mode, WorkspaceMode::Code);
+}
+
+#[test]
+fn the_latest_on_crews_page_leads_to_all_of_it_in_code() {
+    let mut rt = home();
+    assert!(present(&rt, "crew-activity-w1"));
+    tap_settled(&mut rt, "code-crew-latest-all");
+    assert_eq!(rt.state.crew.mode, WorkspaceMode::Code);
+    assert_eq!(
+        rt.state.code_crew_in_front(),
+        Some(Shown::Page(&CrewTab::Activity))
+    );
+    // A search typed there stays while the page is on screen.
+    rt.state.crew_ui.feeds.activity.search = TextEdit::new("newsletter");
+    let rt = runtime_with(rt.state, DESKTOP);
+    assert_eq!(rt.state.crew_ui.feeds.activity.search.text, "newsletter");
+    assert!(!says(&rt, "Mia finished \u{201c}Answer the inbox\u{201d}"));
+}
+
+#[test]
+fn an_empty_crew_has_one_next_step_and_a_look_at_the_workspace() {
+    let mut rt = runtime_with(scene(crew::code_home_empty_scene), DESKTOP);
+    assert!(says(&rt, "Hire someone") && says(&rt, "Have a look at the Crew workspace"));
+    assert!(!says(&rt, "ROLE.md") && !says(&rt, "Continue"));
+    tap_settled(&mut rt, "code-crew-continue");
+    assert!(present(&rt, "crew-hire-dialog"));
+    assert_eq!(rt.state.crew.mode, WorkspaceMode::Code);
+}
+
+#[test]
+fn the_palette_finds_the_crew_and_opens_it_in_the_workspace_on_screen() {
+    let find = |s: State, query: &str| {
+        let mut s = s;
+        s.open_palette(false);
+        s.palette.query = TextEdit::new(query);
+        runtime_with(s, DESKTOP)
+    };
+    let mut rt = find(scene(crew::code_home_scene), "leo");
+    rt.state.palette_key(None);
+    assert_eq!(rt.state.crew.mode, WorkspaceMode::Code);
+    assert!(!rt.state.overlays.is_open(crate::palette::KEY));
+    let coming = rt.state.crew_ui.code_open.as_ref();
+    assert_eq!(coming.map(|(id, _)| id.as_str()), Some("leo"));
+
+    let mut rt = find(scene(crew::code_home_scene), "shop");
+    assert!(present(&rt, "cmd-crew-group:old-shop"), "archived ones too");
+    tap(&mut rt, "cmd-crew-group:shop-team");
+    assert_eq!(
+        rt.state.code_crew_in_front(),
+        Some(Shown::Group("shop-team"))
+    );
+
+    let mut s = scene(crew::code_home_scene);
+    s.switch_workspace(WorkspaceMode::Crew);
+    let mut rt = find(s, "shop team");
+    rt.state.palette_key(None);
+    assert_eq!(
+        rt.state.crew.crew_page,
+        CrewPage::Group {
+            id: "shop-team".into()
+        }
+    );
+
+    // A page Code does not have says where it is, and leads back.
+    let mut rt = find(scene(crew::code_home_scene), "schedule");
+    assert!(says(&rt, "Schedule in Crew"));
+    tap(&mut rt, "cmd-crew-schedule");
+    assert!(rt.state.in_crew() && rt.state.page_from_code());
 }
