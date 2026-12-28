@@ -34,6 +34,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.HeaderAction
 import dev.usetroupe.android.core.design.PageHeader
+import dev.usetroupe.android.core.design.PageLoading
+import dev.usetroupe.android.core.design.PageNote
 import dev.usetroupe.android.core.design.RowNote
 import dev.usetroupe.android.core.design.SectionLabel
 import dev.usetroupe.android.core.design.TroupeButton
@@ -67,11 +69,11 @@ fun GithubChecksScreen(state: GithubChecksUiState, onEvent: (GithubChecksEvent) 
         state.away?.let { RowNote(it) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (val body = state.body) {
-                GithubChecksBody.Loading -> GithubLoading("Loading checks")
-                is GithubChecksBody.Failed -> GithubFailed(body.message, onRetry = if (body.retry) ({ onEvent(GithubChecksEvent.Refresh) }) else null)
+                GithubChecksBody.Loading -> PageLoading("Loading checks")
+                is GithubChecksBody.Failed -> PageNote(body.message, action = "Try again".takeIf { body.retry }, live = true) { onEvent(GithubChecksEvent.Refresh) }
                 is GithubChecksBody.Ready ->
                     if (body.failed.isEmpty() && body.others == null) {
-                        GithubFailed(body.empty ?: "This pull request has no checks.", onRetry = null)
+                        PageNote(body.empty ?: "This pull request has no checks.")
                     } else {
                         ChecksList(body = body, onEvent = onEvent)
                     }

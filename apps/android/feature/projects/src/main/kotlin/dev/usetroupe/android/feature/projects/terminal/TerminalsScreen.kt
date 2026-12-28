@@ -45,6 +45,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.HeaderAction
 import dev.usetroupe.android.core.design.ListRow
+import dev.usetroupe.android.core.design.PageLoading
 import dev.usetroupe.android.core.design.PageNote
 import dev.usetroupe.android.core.design.PaperMonoFamily
 import dev.usetroupe.android.core.design.RowMark
@@ -96,9 +97,7 @@ fun TerminalsScreen(
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (val phase = state.phase) {
-                    TerminalListPhase.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        TroupeSpinner(size = 20.dp, tint = TroupeTheme.colors.mutedForeground)
-                    }
+                    TerminalListPhase.Loading -> PageLoading("Loading terminals")
                     TerminalListPhase.NoProject -> PageNote(
                         text = "Choose a project to see its terminals.",
                         action = "Choose a project",
