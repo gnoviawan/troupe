@@ -184,6 +184,9 @@ sealed interface TranscriptItem {
     val key: String
     val seq: Long
 
+    /** Whether the host counts this item as a message when it pages the history. */
+    val isMessage: Boolean get() = this is UserMessage || this is AssistantText || this is Thought
+
     /**
      * The host echo of an accepted prompt (`user_prompt`); [key] is `turn:<turnId>`. [blocks] are what
      * the bubble shows, not what the agent got (`wireBlocksToDisplay`), and [text] is theirs.

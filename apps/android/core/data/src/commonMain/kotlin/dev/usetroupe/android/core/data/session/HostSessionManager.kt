@@ -148,6 +148,9 @@ class HostSessionManager(
     /** The host the UI is showing. */
     val activeHostId: StateFlow<String?> = _activeHostId.asStateFlow()
 
+    /** Whether the app is on screen. */
+    val onScreen: StateFlow<Boolean> get() = foreground.foreground
+
     private val _settled = MutableSharedFlow<CommandSettled>(extraBufferCapacity = 64)
 
     /** Final answers of journaled commands, re-sent ones included: reconcile optimistic UI here. */

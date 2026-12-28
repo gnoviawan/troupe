@@ -10,7 +10,7 @@ appId: ${APP_ID}
 - back
 - waitForAnimationToEnd
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 10000
 - takeScreenshot: theme-shell
 - runFlow: common/open-settings.yaml

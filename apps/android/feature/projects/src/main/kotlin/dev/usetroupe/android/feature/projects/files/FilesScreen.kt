@@ -43,11 +43,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.HeaderAction
 import dev.usetroupe.android.core.design.INTER_NUMERIC_FEATURES
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeColors
-import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
@@ -59,13 +59,12 @@ import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.feature.projects.shell.MetaDot
-import dev.usetroupe.android.feature.projects.shell.ProjectChip
-import dev.usetroupe.android.feature.projects.shell.ProjectEntry
-import dev.usetroupe.android.feature.projects.shell.ShellLargeTitle
+import dev.usetroupe.android.feature.projects.shell.ScopeHeader
+import dev.usetroupe.android.feature.projects.shell.ScopeUi
 import dev.usetroupe.android.feature.projects.shell.ShellText
 
 /**
- * The Files tab root (mockups `f-files`, `f-changes`): the project chip and ⋯, the large title,
+ * The Files tab root (mockups `f-files`, `f-changes`): the header with ⋯,
  * the `Files | Changes n` segment, then the folder or the working tree. On Changes the commit box
  * sits above the tab bar. Sheets and the delete confirm draw over the screen, topmost last, so
  * system back closes the topmost one first.
@@ -73,7 +72,7 @@ import dev.usetroupe.android.feature.projects.shell.ShellText
 @Composable
 fun FilesScreen(
     state: FilesUiState,
-    project: ProjectEntry?,
+    scope: ScopeUi,
     onEvent: (FilesEvent) -> Unit,
     tabBar: @Composable () -> Unit,
     modifier: Modifier = Modifier,
@@ -89,12 +88,9 @@ fun FilesScreen(
                 .statusBarsPadding()
                 .imePadding(),
         ) {
-            FilesAppBar(
-                project = project,
-                onProjects = { onEvent(FilesEvent.OpenProjects) },
-                onMore = { menuOpen = true },
-            )
-            ShellLargeTitle("Files")
+            ScopeHeader(scope, onOpen = { onEvent(FilesEvent.OpenProjects) }) {
+                HeaderAction(TroupeIcons.MoreHorizontal, "More for files", onClick = { menuOpen = true })
+            }
             FilesSegments(
                 current = state.segment,
                 changeCount = state.changeCount,
@@ -136,27 +132,6 @@ fun FilesScreen(
 @Composable
 private fun HiddenWhileTyping(content: @Composable () -> Unit) {
     if (!WindowInsets.isImeVisible) content()
-}
-
-@Composable
-private fun FilesAppBar(project: ProjectEntry?, onProjects: () -> Unit, onMore: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(start = 16.dp, end = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ProjectChip(project = project, onClick = onProjects)
-        Spacer(Modifier.weight(1f))
-        TroupeIconButton(
-            icon = TroupeIcons.MoreHorizontal,
-            contentDescription = "More file actions",
-            onClick = onMore,
-            iconSize = 20.dp,
-            tint = TroupeTheme.colors.secondaryForeground,
-        )
-    }
 }
 
 /** `.seg2`: two equal segments on a `muted` well; the current one wears the keycap. */

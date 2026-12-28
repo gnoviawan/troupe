@@ -178,9 +178,9 @@ not a gate:
 Selector notes:
 - Maestro text selectors are regular expressions. They match an element's whole text
   or content description, so use `(?s).*word.*` for "contains".
-- Use the accessibility labels from the Compose screens. Home: the computer chip
-  "Computer <name>, <status>, switch computer" (the ready marker, matched as
-  `(?s).*switch computer.*`), "Search chats", "Settings" (the avatar), the chips "All" and
+- Use the accessibility labels from the Compose screens. Home: "Search chats"
+  (the ready marker), the header "<title>. <computer>, branch <branch>. Change" (it opens the
+  Projects sheet), "Settings" (the avatar), the chips "All" and
   "<project>, <n> chats", the tabs "Chats", "Terminal", "Files" and "GitHub", and the
   composer's "Start a task", its agent pill ("<model>. <effort>. <agent>", or "Default model.
   <agent>" while the model is not known) and "Start chat". A chat row

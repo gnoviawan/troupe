@@ -283,9 +283,6 @@ object ComposerFakes {
         ),
     )
 
-    /** v2 `I2`: the link reconnects while the turn runs on the computer. */
-    val reconnecting = working.copy(reconnecting = true)
-
     /** v2 `D2`: question 1 of 2, "Same as login" picked. */
     val question = mockupChat.copy(
         busy = true,

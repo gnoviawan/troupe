@@ -24,6 +24,7 @@ import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
 import dev.usetroupe.android.ui.HandoffMapping
+import dev.usetroupe.android.ui.ShownLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 /**
@@ -69,6 +71,7 @@ private class BenchSessions(workspace: HostWorkspace) : SessionPort {
     override val links: StateFlow<Map<String, LinkState>> =
         MutableStateFlow<Map<String, LinkState>>(mapOf(BenchFixture.HOST_ID to LinkState.Connected(write = true)))
     override val activeHostId: StateFlow<String?> = MutableStateFlow<String?>(BenchFixture.HOST_ID)
+    override val shownLink: Flow<ShownLink> = flowOf(ShownLink(LinkState.Connected(write = true)))
     override val workspace: StateFlow<HostWorkspace?> = MutableStateFlow<HostWorkspace?>(workspace)
 
     override fun setVisibleChats(hostId: String, chatIds: List<SessionId>) = Unit

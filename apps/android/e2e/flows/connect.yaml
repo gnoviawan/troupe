@@ -1,7 +1,7 @@
 # U05: the connect flow on a fresh install against the real server. Pass screenshots:
 # - connect-welcome (Welcome), connect-pair-code (the pairing field filled),
 # - connect-paired (the connected screen: Online, Full control),
-# - connect-reconnecting (the strip after 10 s of a forced disconnect, counting seconds),
+# - connect-reconnecting (Home's header says so a second after a forced disconnect),
 #   connect-recovered (it clears on its own and the workspace is live again),
 # - connect-offline (30 s out of reach: "Can't reach" and the chats saved on this phone),
 #   connect-back (the server returns and the workspace comes back by itself).
@@ -40,21 +40,21 @@ onFlowComplete:
 - takeScreenshot: connect-paired
 - tapOn: "Open chats"
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 30000
 - runScript:
     file: scripts/control.js
     env:
       PATH_AND_QUERY: /server/restart?downMs=22000
 - extendedWaitUntil:
-    visible: "(?s)Reconnecting to .*"
+    visible: "(?s).*, reconnecting.*\\. Change"
     timeout: 25000
 - takeScreenshot: connect-reconnecting
 - extendedWaitUntil:
-    notVisible: "(?s)Reconnecting to .*"
+    notVisible: "(?s).*, reconnecting.*\\. Change"
     timeout: 90000
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 60000
 - takeScreenshot: connect-recovered
 - runScript:
@@ -74,7 +74,7 @@ onFlowComplete:
     notVisible: "Saved on this phone"
     timeout: 90000
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 30000
 - takeScreenshot: connect-back
 - stopRecording
