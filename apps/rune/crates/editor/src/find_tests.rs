@@ -86,6 +86,20 @@ fn matches_stop_at_the_limit() {
 }
 
 #[test]
+fn next_match_past_the_limit_keeps_going() {
+    let ed = Editor::new(&"x ".repeat(1500));
+    let q = query("x");
+    // The 1000th match is at 1998..1999, the 1001st at 2000..2001; find-next from the end of
+    // the 1000th reaches the 1001st rather than wrapping to the first.
+    assert_eq!(find::next_match_in(ed.rope(), &q, 1999, false), Some(2000..2001));
+    assert_eq!(find::next_match_in(ed.rope(), &q, 2000, false), Some(2000..2001));
+    // Past the last match (2998..2999) it wraps to the first.
+    assert_eq!(find::next_match_in(ed.rope(), &q, 2999, false), Some(0..1));
+    assert_eq!(find::next_match_in(ed.rope(), &q, 2000, true), Some(1998..1999));
+    assert_eq!(find::next_match_in(ed.rope(), &q, 0, true), Some(2998..2999));
+}
+
+#[test]
 fn next_and_previous_wrap_around() {
     let ranges = [2..4, 8..10];
     assert_eq!(find::next_match(&ranges, 5, false), Some(8..10));

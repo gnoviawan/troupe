@@ -637,10 +637,10 @@ impl Editors {
             return;
         };
         let Some(bar) = &pane.find else { return };
-        let matches = bar.matches(doc);
+        let query = bar.query();
         let sel = doc.editor.selection().range();
         let from = if forward { sel.end.max(sel.start + usize::from(!sel.is_empty())) } else { sel.start };
-        if let Some(next) = find::next_match(&matches.ranges, from, !forward) {
+        if let Some(next) = find::next_match_in(doc.editor.rope(), &query, from, !forward) {
             self.apply(path, Command::Select(Selection { anchor: next.start, head: next.end }));
         }
     }
@@ -722,7 +722,7 @@ impl Editors {
                 continue;
             }
             let from = doc.editor.selection().range().start;
-            if let Some(m) = find::next_match(&bar.matches(doc).ranges, from, false) {
+            if let Some(m) = find::next_match_in(doc.editor.rope(), &query, from, false) {
                 moves.push((path.clone(), m));
             }
         }
