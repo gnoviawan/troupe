@@ -331,7 +331,7 @@ object FilesMapping {
         else -> String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0)).replace(".0 ", " ")
     }
 
-    /** Git's strict ISO 8601 date as the rows of Home say a time; empty when it cannot be read. */
+    /** Git's strict ISO 8601 date as every list says a time; empty when it cannot be read. */
     fun gitTime(isoDate: String, nowMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
         runCatching { OffsetDateTime.parse(isoDate).toInstant().toEpochMilli() }.getOrNull()?.let { rowTime(it, nowMs, zone, locale) }.orEmpty()
 

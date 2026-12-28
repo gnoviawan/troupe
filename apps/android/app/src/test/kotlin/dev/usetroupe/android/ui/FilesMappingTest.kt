@@ -237,9 +237,10 @@ class FilesMappingTest {
     }
 
     @Test
-    fun aCommitsTimeReadsLikeAChats() {
+    fun aCommitSaysYesterdayAndNotItsHour() {
         val now = java.time.OffsetDateTime.parse("2026-12-20T12:00:00+00:00").toInstant().toEpochMilli()
         assertEquals("2h", FilesMapping.gitTime("2026-12-20T10:00:00+00:00", now, ZoneOffset.UTC, Locale.UK))
+        assertEquals("Yesterday", FilesMapping.gitTime("2026-12-19T17:27:00+00:00", now, ZoneOffset.UTC, Locale.UK))
         assertEquals("Thu", FilesMapping.gitTime("2026-12-17T12:00:00+00:00", now, ZoneOffset.UTC, Locale.UK))
         assertEquals("", FilesMapping.gitTime("not a date", now))
     }
