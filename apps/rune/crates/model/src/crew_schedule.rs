@@ -194,7 +194,8 @@ fn plain(slot: &Slot) -> bool {
 
 /// Join the rows of a routine that has many into one, and every event routine's into its
 /// "All day". A run that failed, was stopped or is still going keeps its own row, so none of those
-/// is only a count.
+/// is only a count. Beside such a row an "All day" that has nothing to count would be the routine a
+/// second time, with "Nothing yet" next to "Failed".
 fn fold<'a>(slots: &mut Vec<Slot<'a>>, events: &[&'a CrewRoutine], now: i64, held: &impl Fn(&str, i64) -> bool) {
     let mut rows: BTreeMap<&'a str, Vec<Slot<'a>>> = BTreeMap::new();
     for s in slots.iter().filter(|s| plain(s)) {
@@ -209,7 +210,10 @@ fn fold<'a>(slots: &mut Vec<Slot<'a>>, events: &[&'a CrewRoutine], now: i64, hel
             Some(times) => usize::try_from(times).unwrap_or(usize::MAX),
             None => rows.get(routine.id.as_str()).map_or(0, |rows| ran(rows)),
         };
-        slots.push(slot(routine, now, Went::AllDay { done, held: held(&routine.member_id, now) }));
+        let held = held(&routine.member_id, now);
+        if done > 0 || held || !slots.iter().any(|s| s.routine == routine.id) {
+            slots.push(slot(routine, now, Went::AllDay { done, held }));
+        }
     }
     for (_, rows) in rows.iter().filter(|(id, _)| !is_event(id)) {
         let ahead = rows.iter().filter(|s| matches!(s.went, Went::Later | Went::Held)).min_by_key(|s| s.at);

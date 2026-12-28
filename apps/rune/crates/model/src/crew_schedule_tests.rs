@@ -188,9 +188,20 @@ fn a_run_still_going_or_stopped_keeps_its_row() {
             Went::Run(&runs[2]),
             Went::Run(&runs[0]),
             Went::Often { done: 1, held: false },
-            Went::AllDay { done: 0, held: false },
         ]
     );
+}
+
+#[test]
+fn an_event_routine_that_only_failed_today_is_one_row() {
+    let runs = [run("1", "mail", "failed", 3 * HOUR, 3 * HOUR)];
+    let routines = list(&[event("mail")]);
+    let went = |held: bool| -> Vec<Went> {
+        let days = week(&routines, &runs, 9 * HOUR, midnight(0), |_, _| held);
+        days.iter().flat_map(|d| &d.slots).map(|s| s.went).collect()
+    };
+    assert_eq!(went(false), [Went::Run(&runs[0])]);
+    assert_eq!(went(true), [Went::Run(&runs[0]), Went::AllDay { done: 0, held: true }], "that it is paused is news");
 }
 
 #[test]

@@ -271,9 +271,14 @@ fn done_today(s: &State, t: &'static Tokens, phone: bool) -> El {
     }
     for row in done.iter().take(DONE) {
         let key = format!("crew-today-done-{}", row.id);
+        // The same work in a group and in the member's own chat is two lines: one says which group.
+        let twin = done.iter().any(|other| other.id != row.id && other.member.id == row.member.id && other.words == row.words);
+        let place = row.group.filter(|_| twin).and_then(|id| s.group_named(id)).map(|group| group.name.clone());
+        let times = (row.times > 1).then(|| format!("{} times", row.times));
+        let under: Vec<String> = place.into_iter().chain(times).collect();
         let said = Line {
             words: row.words.clone(),
-            under: (row.times > 1).then(|| format!("{} times", row.times)),
+            under: (!under.is_empty()).then(|| under.join(" · ")),
             at: local_time::clock(row.at),
         };
         let line = line(s, t, key, row.member, said, phone);
