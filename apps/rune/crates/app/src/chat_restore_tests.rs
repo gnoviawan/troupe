@@ -488,6 +488,41 @@ fn close_tab_on_an_unavailable_quick_chat_leaves_the_quick_chat_view() {
     assert_eq!(rt.state.new_chat.quick, None, "the quick chat view closes");
 }
 
+/// The host closes the agent of a chat before a turn when the teammate has other apps.
+#[test]
+fn a_prompt_whose_agent_was_closed_first_goes_out_once_the_chat_is_back() {
+    use crate::composer_accounts_tests::{calls, claude_chat, reopen, settle};
+    let mut rt = claude_chat();
+    let host = Host::Chat("chat-1".into());
+    rt.update_if(|s, _| {
+        s.draft_mut(&host).edit = rune::TextEdit::new("hello").rich();
+        s.composer_send(&host);
+        true
+    });
+    settle(&mut rt);
+    let sent = calls(&rt.state, WsRequestType::SendPrompt);
+    let (_, prompt) = sent.last().expect("the prompt goes out");
+    let turn = prompt["turnId"].as_str().expect("turn id").to_owned();
+    let refused = WsError {
+        code: "not_found".into(),
+        message: "session does not belong to the supplied live agent".into(),
+        details: None,
+    };
+    rt.update_if(|s, _| {
+        let session = s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat");
+        session.status = SessionStatus::Closed;
+        s.prompt_settled("chat-1".into(), turn.clone(), Err(refused.clone()));
+        true
+    });
+    settle(&mut rt);
+    assert!(rt.state.toasts.visible().is_empty(), "nothing failed");
+    reopen(&mut rt, "agent-2");
+    let again = calls(&rt.state, WsRequestType::SendPrompt);
+    assert_eq!(again.len(), sent.len() + 1);
+    let (_, last) = again.last().expect("the prompt again");
+    assert_eq!((&last["agentId"], &last["content"]), (&json!("agent-2"), &prompt["content"]));
+}
+
 #[test]
 fn a_prompt_queued_during_the_automatic_resume_goes_out_once_the_chat_is_back() {
     use crate::composer_accounts_tests::{answer, calls, claude_chat, reopen, settle};

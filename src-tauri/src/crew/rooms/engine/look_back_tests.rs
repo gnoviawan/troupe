@@ -210,6 +210,8 @@ async fn inside_a_group_a_member_finds_what_everyone_posted_there() {
         now(),
     );
     worked(&host, ADS, "ana", "Post the ad", said("Done."), now());
+    // Her turn after it is told what is new.
+    worked(&host, GROUP, "ana", "And paid?", said("Yes."), now());
     let here = finds(&host, &group_chat_of("ana"), at("here")).await;
     assert!(
         here.contains("The user wrote: \"Ben, is it sent?\""),

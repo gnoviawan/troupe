@@ -45,6 +45,8 @@ pub(crate) enum RoomCall {
     /// A file goes ahead of its message: the group, and the staged file by its id here.
     File(String, String),
     Act(String, Act),
+    /// The group was read up to `rev` (`group_read`).
+    Read { group: String, rev: i64 },
     /// Take a message back that nobody has read (`take_back`).
     TakeBack { group: String, message: String },
 }
@@ -196,6 +198,8 @@ pub(crate) struct RoomsUi {
     pub unsupported: bool,
     /// This host does not list a turn's steps.
     no_steps: bool,
+    /// How far each group was read.
+    pub(super) reads: super::group_read::GroupReads,
     /// Commands on the wire, by fingerprint.
     busy: BTreeSet<u64>,
     /// The command id each action went out with, until the host answers it.
@@ -219,6 +223,7 @@ impl RoomsUi {
     /// The link was replaced. A read on the old one never answers.
     pub fn relink(&mut self) {
         self.ask_afresh();
+        self.reads.relink();
         for group in self.groups.values_mut() {
             group.older = None;
             group.fresh = false;
@@ -370,6 +375,7 @@ impl State {
             }
             for id in followed.difference(&before) {
                 log::info!("[crew.rooms] watching group {id}");
+                self.crew_ui.rooms.reads.watched(id);
                 let group = self.crew_ui.rooms.group_mut(id);
                 if !matches!(group.status, Status::Ready | Status::Loading) {
                     group.status = Status::Loading;
@@ -406,6 +412,7 @@ impl State {
     pub(crate) fn crew_rooms_activity(&mut self, value: &Value) {
         let rows = crew_rooms::parse_activity(value);
         let written = rows.iter().filter(|row| row.last_at > 0);
+        self.crew_ui.rooms.reads.told(value);
         self.crew_ui.rooms.last_at = written.map(|row| (row.group_id.clone(), row.last_at)).collect();
         self.crew_ui.rooms.running = rows.into_iter().map(|row| (row.group_id, row.running)).collect();
         self.hand_offs_changed(value);
@@ -426,9 +433,13 @@ impl State {
             self.forget_group_draft(id);
             self.forget_group_files(id);
             self.crew_ui.rooms.groups.remove(id);
+            self.crew_ui.rooms.reads.forget(id);
             return;
         }
         rooms.unsupported = false;
+        if !delta {
+            rooms.reads.arrived(id);
+        }
         let group = rooms.group_mut(id);
         let gone = if delta {
             group.room.changed(value)
@@ -611,6 +622,7 @@ impl State {
             RoomCall::Steps { group, turn, rev } => self.steps_read(&group, &turn, rev, result, closed),
             RoomCall::DraftRead(group, seq) => self.group_draft_read(&group, seq, result),
             RoomCall::DraftWritten(group) => self.group_draft_written(&group, &result),
+            RoomCall::Read { group, rev } => self.group_read_answered(&group, rev, result),
             RoomCall::Send(group) => self.group_message_sent(&group, result),
             RoomCall::File(group, staged) => self.group_file_sent(&group, &staged, result),
             RoomCall::TakeBack { group, message } => self.take_back_answered(&group, &message, result),

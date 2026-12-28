@@ -280,6 +280,8 @@ mod crew_shell_tests;
 #[cfg(test)]
 mod crew_rail_tests;
 #[cfg(test)]
+mod crew_group_read_tests;
+#[cfg(test)]
 mod crew_talk_tests;
 #[cfg(test)]
 mod crew_transcript_tests;
@@ -1499,6 +1501,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_rooms_tick();
     let (talk_changed, next_talk) = state.crew_talk_tick(now);
     changed |= talk_changed;
+    let (read_changed, next_group_read) = state.crew_groups_read_tick(now, tx);
+    changed |= read_changed;
     state.crew_rooms_keep(tx);
     changed |= state.crew_activity_poll(tx);
     changed |= state.crew_intro_tick();
@@ -1516,6 +1520,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_hold,
         next_read,
         next_talk,
+        next_group_read,
         next_html_preview,
         next_worktrees,
         next_prefs,
@@ -1645,6 +1650,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about-abilities-empty", crew::about_abilities_empty_scene),
             ("crew-about-brain", crew::about_brain_scene),
             ("crew-about-brain-none", crew::about_brain_none_scene),
+            ("crew-about-brain-other-ai", crew::about_brain_other_ai_scene),
             ("crew-about-brain-signed-out", crew::about_brain_signed_out_scene),
             ("crew-about-job-full", crew::about_job_full_scene),
             ("crew-about-memory", crew::about_memory_scene),
@@ -1877,6 +1883,8 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-limit-phone", crew::group_limit_phone_scene),
             ("crew-group-approval", crew::group_approval_scene),
             ("crew-group-waiting", crew::group_waiting_scene),
+            ("crew-group-unread", crew::group_unread_scene),
+            ("crew-group-unread-long", crew::group_unread_long_scene),
             ("crew-group-writing", crew::group_writing_scene),
             ("crew-group-writing-two", crew::group_writing_two_scene),
             ("crew-group-failed", crew::group_failed_scene),

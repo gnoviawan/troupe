@@ -182,7 +182,7 @@ pub(crate) async fn relaunch(
 /// Cancel the chat's held turn on `old`, then stop `old` when no other
 /// durable chat runs on it, or close only this chat there so the others
 /// keep their agent and their turns.
-async fn release(
+pub(crate) async fn release(
     acp: &AcpManager,
     old: &AgentId,
     session_id: &SessionId,

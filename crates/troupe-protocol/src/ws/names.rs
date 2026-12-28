@@ -295,6 +295,7 @@ wire_enum! {
         // fileId, name, mimeType, data }` → `{ file }` (kept for a message that
         // is still to come), `crew_group_send` `{ groupId, text, mentions,
         // files? }` → `{ entries }` (the message and its turns),
+        // `crew_group_mark_read` `{ groupId, rev }` → `{ groupId, readRev }`,
         // `crew_message_take_back` `{ groupId, messageId }` → `{ takenBack,
         // readBy }` (who has read it, and then it stays),
         // `crew_turn_steps` `{ turnId }` → `{ steps }` (the tools it used),
@@ -308,6 +309,7 @@ wire_enum! {
         CrewTurnSteps = "crew_turn_steps",
         CrewGroupFile = "crew_group_file",
         CrewGroupSend = "crew_group_send",
+        CrewGroupMarkRead = "crew_group_mark_read",
         CrewMessageTakeBack = "crew_message_take_back",
         CrewTurnStop = "crew_turn_stop",
         CrewTurnRetry = "crew_turn_retry",

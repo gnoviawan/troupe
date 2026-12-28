@@ -88,6 +88,7 @@ fn a_row_shows_one_mark_the_one_that_matters_most() {
             ("crew-rail-group-shop-team", "count"),
             ("crew-rail-group-month-end", "busy"),
             ("crew-rail-group-suppliers", "time"),
+            ("crew-rail-group-market", "unread"),
         ] {
             assert_eq!(mark(&rt, row), [shown], "{row} at {size:?}");
             let (row, mark) = (of(&rt, row).rect, of(&rt, &format!("{row}-{shown}")).rect);
@@ -144,6 +145,11 @@ fn an_unread_name_is_heavier_and_the_row_says_so() {
     assert_eq!(label(&rt, "crew-member-nina"), "Nina, unread");
     assert_eq!(label(&rt, "crew-member-bima"), "Bima");
     assert_eq!(label(&rt, "crew-member-raka"), "Raka, 1 needs you, working");
+    // A group says it as a teammate does.
+    assert_eq!(weight(&rt, "crew-rail-group-market", "Market stall"), 600.0);
+    assert_eq!(weight(&rt, "crew-rail-group-suppliers", "Suppliers and deliveries in December"), 500.0);
+    assert_eq!(label(&rt, "crew-rail-group-market"), "Market stall, unread");
+    assert_eq!(label(&rt, "crew-rail-group-month-end"), "Month-end, working, unread");
 }
 
 #[test]
@@ -199,6 +205,7 @@ fn the_folded_rail_still_says_who_needs_you() {
             "crew-member-nina",
             "crew-member-raka",
             "crew-rail-group-shop-team",
+            "crew-rail-group-market",
         ] {
             let (dot, row) = (of(&rt, &format!("{row}-dot")).rect, of(&rt, row).rect);
             assert!(
@@ -210,6 +217,14 @@ fn the_folded_rail_still_says_who_needs_you() {
             of(&rt, "crew-member-raka-dot").fill,
             of(&rt, "crew-member-nina-dot").fill,
             "needs you is not unread"
+        );
+        assert_eq!(
+            of(&rt, "crew-rail-group-market-dot").fill,
+            of(&rt, "crew-member-nina-dot").fill,
+        );
+        assert_eq!(
+            of(&rt, "crew-rail-group-market").help.as_deref(),
+            Some("Market stall · unread")
         );
         for busy in ["crew-member-mia-busy", "crew-rail-group-month-end-busy"] {
             assert!(present(&rt, busy), "{busy}");

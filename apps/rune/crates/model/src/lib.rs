@@ -36,6 +36,7 @@ pub mod crew_face;
 pub mod crew_intro;
 pub mod crew_first_run;
 pub mod crew_group_files;
+pub mod crew_group_unread;
 pub mod crew_groups;
 pub mod crew_handoffs;
 pub mod crew_initiative;

@@ -749,3 +749,45 @@ async fn the_set_api_checks_bounds_and_unknown_chats() {
     persistence.shutdown().await.unwrap();
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// An agent may build a loaded session anew from its history, without what the
+/// host told it (see [`crate::crew::told`]).
+#[tokio::test]
+async fn a_member_is_told_everything_again_after_its_chat_was_loaded() {
+    use crate::crew::told::AgentSession;
+    use crate::web::prompt_turn::TurnOrigin;
+
+    let (member, chat) = ("told-load", "chat-told-load");
+    let crew = crate::crew::installed_for_test();
+    let view = crew
+        .upsert_member(crate::crew::test_member(member), None)
+        .unwrap();
+    let hire = view.state.member(member).unwrap().created_at;
+    let id = crate::crew::MemberId::parse(member).unwrap();
+    crew.set_member_chat(&id, hire, Some(chat)).unwrap();
+    let agent = AgentId("agent-told-load".to_string());
+    let turn = || async {
+        let admitted = crew.admit_turn_at(chat, TurnOrigin::User, 0).unwrap();
+        let session = AgentSession::Process(agent.clone());
+        let telling = crew.tell(admitted.unwrap(), session, false).await.unwrap();
+        let is_told = telling.text.is_some();
+        telling.told();
+        is_told
+    };
+    assert!(turn().await);
+    assert!(!turn().await);
+
+    let acp = AcpManager::new(vec![]);
+    let _loaded = install_loading_agent(&acp, &agent);
+    acp.load_session(
+        &agent,
+        SessionId(chat.to_string()),
+        "/tmp".to_string(),
+        Vec::new(),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(turn().await);
+    assert!(!turn().await);
+}

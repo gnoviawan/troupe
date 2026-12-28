@@ -438,16 +438,26 @@ fn what_a_member_asks_after_its_turn_shows_at_the_new_entry() {
 }
 
 #[test]
-fn a_turn_says_that_it_waits_for_the_computer() {
+fn a_turn_says_what_it_waits_for() {
     let waits = |what: Value| {
         let room = room(&[turn("t1", 1, json!({"state": "queued", "waiting": "busy", "waitsFor": what}))]);
-        room.turn("t1").expect("the turn").waits_for
+        room.turn("t1").expect("the turn").waits_for.clone()
     };
     assert_eq!(waits(json!("host")), Some(WaitsFor::Host));
-    // A newer host may name a place.
-    for newer in [json!({"place": {"kind": "group", "id": "shop"}}), json!("moon"), Value::Null] {
+    let shop = CrewPlace::Group { id: "shop".into() };
+    assert_eq!(waits(json!({"place": {"kind": "group", "id": "shop"}})), Some(WaitsFor::Place(Some(shop))));
+    // Somewhere else, also when a newer host names a place this client does not know.
+    for elsewhere in [Value::Null, json!({"kind": "moon"})] {
+        assert_eq!(waits(json!({"place": elsewhere})), Some(WaitsFor::Place(None)));
+    }
+    for newer in [json!("moon"), Value::Null] {
         assert_eq!(waits(newer), None);
     }
+    let working = |value: Value| {
+        let room = room(&[turn("t1", 1, json!({"state": "queued", "waiting": "busy", "waitsFor": "host", "working": value}))]);
+        room.turn("t1").expect("the turn").working
+    };
+    assert_eq!((working(json!(6)), working(json!("many"))), (Some(6), None));
 }
 
 #[test]

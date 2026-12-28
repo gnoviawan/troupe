@@ -154,13 +154,22 @@ pub fn group_approval_scene(s: &mut State) {
     requested(s);
 }
 
-/// `--scene crew-group-waiting`: one member writes, the next waits for his turn.
+/// `--scene crew-group-waiting`: one member writes. The others wait: for Raka, who works in another
+/// group, for Mia, who works where the reader is not told, and for a free place.
 pub fn group_waiting_scene(s: &mut State) {
-    let queued = json!({"state": "queued", "waiting": "busy", "startedAt": null, "finishedAt": null});
+    let queued = |waits: Value| {
+        let mut turn = json!({"state": "queued", "waiting": "busy", "startedAt": null, "finishedAt": null});
+        turn["waitsFor"] = waits;
+        turn
+    };
+    let mut full = queued(json!("host"));
+    full["working"] = json!(6);
     let entries = [
-        message("@Nina plan the week. @Raka draft one post.", &json!(["nina", "raka"])),
+        message("@Nina plan the week. @Raka draft one post. @Mia and @Bima, check it.", &json!(["nina", "raka", "mia", "bima"])),
         turn(2, "t-nina", "Nina", &json!({"state": "running", "finishedAt": null})),
-        turn(3, "t-raka", "Raka", &queued),
+        turn(3, "t-raka", "Raka", &queued(json!({"place": {"kind": "group", "id": "launch"}}))),
+        turn(4, "t-mia", "Mia", &queued(json!({"place": null}))),
+        turn(5, "t-bima", "Bima", &full),
     ];
     show(s, &entries, 1);
 }

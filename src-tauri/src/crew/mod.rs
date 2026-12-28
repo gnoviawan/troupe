@@ -12,12 +12,15 @@
 //! may have more, each for one [`place`] such as a group. [`seats`] answers
 //! whose chat a chat is and what for, and [`open_agents`] how many of those
 //! others may have an agent at a time.
-//! Every turn of such a chat carries the member's role, and host-started
-//! turns wait while the member or the crew is paused ([`turns`]). A
+//! Every session of such a chat is told the member's role and notes, and again
+//! when they change ([`told`]). Host-started turns wait while the member or the
+//! crew is paused ([`turns`]). A
 //! stopped crew chat reopens in its member's home, or in the parked folder
 //! of a member who was let go ([`reopen`]). Chat lists keep a member's chats
 //! apart from quick chats ([`listing`]). The member's MCP server list is
-//! resolved on launch and saved on its chat for host reopens.
+//! resolved on launch and saved on its chats for host reopens. What is
+//! changed for the member reaches each open chat before its next turn
+//! ([`picks`]).
 //!
 //! A member's routines are automations in its scope
 //! (`crate::automation::routines`); [`routine_chat`] starts their turns
@@ -38,6 +41,7 @@ pub mod requests;
 pub mod chat;
 pub mod draft;
 mod failed_opens;
+mod given;
 mod gone;
 mod harmless;
 pub mod host_tools;
@@ -52,6 +56,7 @@ pub mod model;
 pub mod memory;
 pub mod offers;
 mod open_agents;
+pub(crate) mod picks;
 pub mod place;
 pub mod post;
 pub mod reopen;
@@ -61,6 +66,7 @@ pub mod routine_watch;
 pub mod rule_uses;
 mod seats;
 pub mod store;
+pub(crate) mod told;
 pub mod turns;
 
 use std::path::Path;

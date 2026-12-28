@@ -73,10 +73,12 @@ pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> 
         };
         let line = line(s, t, format!("crew-done-{}", group.key()), m, said, phone);
         let line = line.w(0.0).grow(1.0).min_w(0.0).on_press(move |s: &mut State| s.open_crew_member(&member));
-        let more = more(s, t, group, m, phone);
-        // Beside the column, so that the time ends where the times of the other blocks do.
-        let more = if touch { more } else { more.pl(4.0).items_center().pin(None, Some(0.0), Some(-MORE), Some(0.0)) };
-        row().w_full().gap(4.0).items_center().hover_group().child(line).child(more)
+        // The button is beside the column, so that the time ends where the times of the other
+        // blocks do. The row reaches over it: the pointer on the button shows it too, and what is
+        // not shown takes no press.
+        let row = row().gap(4.0).items_center().hover_group();
+        let row = if touch { row.w_full() } else { row.mr(-MORE) };
+        row.child(line).child(more(s, t, group, m, phone))
     });
     let all = button(t, "crew-done-all", "Show all", phone)
         .on_press(move |s: &mut State| if phone { s.show_done_page(true) } else { s.open_done_in_activity() });

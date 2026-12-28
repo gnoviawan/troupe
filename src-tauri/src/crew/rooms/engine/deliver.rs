@@ -5,7 +5,7 @@
 //!
 //! | # | What | Told | A host that stops here |
 //! |---|------|------|------------------------|
-//! | 1 | Take: the member is on no other turn and its chat for this place is free | `running`, `start_rev`: up to there it hears what was posted | Queues the turn again: no agent got anything of it |
+//! | 1 | Take: the chat for this place is free, and so is a place of the member and of the host ([`super::places`]) | `running`, `start_rev`: up to there it hears what was posted | Queues the turn again: no agent got anything of it |
 //! | 2 | Hold a place for the agent of that chat ([`crate::crew::open_agents`]) | `started_at` | Fails the turn (`host_stopped`). It is never sent twice; the user tries again |
 //! | 3 | Open the chat for the place, a new one when there is none or its session is gone | The crew record gets the chat before anybody writes in it | As 2. The next turn finds the chat, still empty, and opens another |
 //! | 4 | Write the texts and put the files in the member's home. They go by what this very chat holds | - | As 2 |
@@ -14,10 +14,13 @@
 //! | 7 | The turn ends, also after the host moved the chat to another account | `done` and the last words, or `failed` or `stopped` | The answer is in the chat only; as 2 |
 //! | 8 | The chat goes on: a sub-agent reports, an edited draft goes out | An entry of its own ([`super::late`]), from its first words or question on | Fails that entry. An owed report comes again and gets a new one |
 //!
-//! Any number of these run at once for different members, but one per member.
-//! The member's personal chat takes no part in it and answers meanwhile. A
-//! taken turn that finds no place, or whose chat turns out to be busy, goes back
-//! to the queue, with everything of 1 and 2 undone.
+//! How many of these run at once is in [`crate::crew::rooms::who_first`]: one per
+//! chat, two per member, and as many on the host as its memory allows. The
+//! member's personal chat takes no part in it and answers meanwhile. A taken
+//! turn that finds no place for its agent, or whose chat turns out to be busy,
+//! goes back to the queue, with everything of 1 and 2 undone. From 5 on what
+//! its chat works on holds the place of 1; it lends it while the member waits
+//! for the user, and takes it back with the answer.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -29,6 +32,7 @@ use super::{log_turn, now, Outcome, RoomsEngine, MAX_RUN};
 use crate::acp::host_mcp::chat_reader::turn_reply;
 use crate::acp::{AgentId, SessionId};
 use crate::crew::asking::CannotAsk;
+use crate::crew::place::Place;
 use crate::crew::post::{self, StartError, Started};
 use crate::crew::rooms::model::{chat_turn_id, End, Turn, Wait, Waiting};
 use crate::crew::MemberId;
@@ -60,7 +64,7 @@ impl RoomsEngine {
                     turn.id
                 );
                 // Saved with the end instead.
-                if let Some(active) = self.active.lock().get_mut(&turn.member_id) {
+                if let Some(active) = self.active.lock().get_mut(&turn.id) {
                     active.unsaved_chat = Some(chat.clone());
                 }
             }
@@ -78,6 +82,7 @@ impl RoomsEngine {
             if turn.group_id.is_some() {
                 self.sink.outlives_its_turn(chat, &root);
             }
+            self.sink.lets_others_go(chat, &root);
             Outcome::Ended(End::Failed(STILL_WORKING))
         };
         let mut asked_to_stop = false;
@@ -119,7 +124,6 @@ impl RoomsEngine {
     async fn post(&self, turn: &Turn, cancel: &CancellationToken) -> Result<Started, Outcome> {
         let failed = |reason| Outcome::Ended(End::Failed(reason));
         let member = MemberId::parse(&turn.member_id).map_err(|_| failed("member_gone"))?;
-        let refused = |error| self.not_started(error);
         let place = self.place_for(turn).map_err(|error| {
             log::warn!(
                 "[crew-rooms] where turn {} runs is not known: {error}",
@@ -127,7 +131,8 @@ impl RoomsEngine {
             );
             Outcome::Wait(Waiting::Busy.into())
         })?;
-        let _place = post::hold_place(&self.acp, &self.crew, &member, &place)
+        let refused = |error| self.not_started(turn, &place, error);
+        let _agent = post::hold_place(&self.acp, &self.crew, &member, &place)
             .await
             .map_err(refused)?;
         self.begin(turn)?;
@@ -206,11 +211,13 @@ impl RoomsEngine {
     }
 
     /// What becomes of a turn that did not start.
-    fn not_started(&self, error: StartError) -> Outcome {
+    fn not_started(&self, turn: &Turn, place: &Place, error: StartError) -> Outcome {
         let failed = |reason| Outcome::Ended(End::Failed(reason));
         match error {
-            StartError::Busy => Outcome::Wait(Waiting::Busy.into()),
-            StartError::NoRoom => Outcome::Wait(Wait::FOR_THE_HOST),
+            StartError::Busy => Outcome::Wait(Wait::for_place(Some(place.clone()))),
+            StartError::NoRoom => Outcome::Wait(Wait::for_the_host(
+                self.at_work_beside(&turn.member_id, place),
+            )),
             StartError::Paused => Outcome::Wait(Waiting::Paused.into()),
             StartError::Cancelled => Outcome::Ended(End::Stopped),
             StartError::MemberGone => failed("member_gone"),

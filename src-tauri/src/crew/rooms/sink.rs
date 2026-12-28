@@ -9,7 +9,7 @@
 //! In a group's chat such work can go on after the turn the group waited for.
 //! That is [`Late`] work, which gets an entry of its own in the group.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 
@@ -107,6 +107,9 @@ struct Work {
     stopping: bool,
     waiter: Option<oneshot::Sender<Over>>,
     late: Option<Late>,
+    /// It took longer than a transcript waits for, so it holds up no other
+    /// work any more. A next turn of it does again.
+    outlived: bool,
     /// The newest turn whose words were read after an unprompted end, and all
     /// of them so far. The agent goes on behind these.
     told: Option<(String, String)>,
@@ -123,8 +126,15 @@ impl Work {
             stopping: false,
             waiter: None,
             late: None,
+            outlived: false,
             told: None,
         }
+    }
+
+    /// Whether it is on a turn that others wait for.
+    fn is_at_work(&self) -> bool {
+        let is_unprompted = self.late.as_ref().is_some_and(|late| late.unprompted);
+        self.is_open() && !self.outlived && !is_unprompted
     }
 
     fn works_for(&self) -> &str {
@@ -355,6 +365,28 @@ impl RoomsSink {
         };
         shown.entry = Some(entry.to_string());
         true
+    }
+
+    /// The chats that run a turn or are moved to go on with one, without those
+    /// whose turn takes too long ([`Self::lets_others_go`]).
+    pub(super) fn at_work(&self) -> HashSet<String> {
+        let chats = self.chats.lock();
+        let works = chats.works.iter();
+        let at_work = works.filter(|(_, work)| work.is_at_work());
+        // A turn without an id has no work that is known.
+        let unknown = chats.running.keys();
+        let unknown = unknown.filter(|chat| !chats.works.contains_key(*chat));
+        at_work
+            .map(|(chat, _)| chat)
+            .chain(unknown)
+            .cloned()
+            .collect()
+    }
+
+    /// The work `root` of `chat` goes on, and nobody has to wait for its place
+    /// any longer.
+    pub(super) fn lets_others_go(&self, chat: &str, root: &str) {
+        self.with_open(chat, root, |work| work.outlived = true);
     }
 
     /// Nobody waits any more for the work `root` of `chat`, which goes on.
@@ -622,6 +654,7 @@ impl RoomsSink {
             }
             work.turn = id.to_string();
             work.stage = Stage::Runs;
+            work.outlived = false;
             if woken_for.is_some() {
                 work.asks_as = woken_for;
             }
@@ -739,6 +772,7 @@ impl EventSink for RoomsSink {
         let Some(chat) = event.sid.as_deref() else {
             return;
         };
+        crate::crew::told::hears(chat, event);
         match event.type_ {
             events::EVENT_PROMPT_COMPLETE => {
                 let text = |key: &str| event.payload.get(key).and_then(Value::as_str);

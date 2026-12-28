@@ -7,7 +7,7 @@
 use agent_client_protocol::schema::v1::{ContentBlock, ImageContent};
 use base64::Engine as _;
 
-use super::{now, RoomsEngine};
+use super::{now, Active, RoomsEngine};
 use crate::crew::home::is_parked_name;
 use crate::crew::rooms::files::{
     clean_name, copy_path, is_file_id, put_copy, remove_copy, type_of, RoomFile, MAX_FILES,
@@ -311,7 +311,8 @@ impl RoomsEngine {
 
     /// Whether the member may be working with the copy now.
     fn is_in_use(&self, copy: &FileCopy) -> bool {
-        self.active.lock().contains_key(&copy.member)
+        let on_a_turn = |active: &Active| active.member == copy.member;
+        self.active.lock().values().any(on_a_turn)
             || self.sink.running_turn(&copy.chat).is_some()
             || self.sink.late(&copy.chat).is_some()
     }

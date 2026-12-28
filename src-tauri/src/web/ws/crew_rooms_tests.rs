@@ -14,6 +14,8 @@ use crate::web::ws::OutboundReceiver;
 
 #[path = "crew_rooms_files_tests.rs"]
 mod files_tests;
+#[path = "crew_rooms_read_tests.rs"]
+mod read_tests;
 #[path = "crew_rooms_take_back_tests.rs"]
 mod take_back_tests;
 #[path = "crew_rooms_turn_tests.rs"]
@@ -300,6 +302,11 @@ async fn malformed_and_unknown_requests_are_refused() {
             "crew_group_messages",
             json!({ "groupId": group, "limit": 101 }),
         ),
+        ("crew_group_mark_read", json!({ "groupId": group })),
+        (
+            "crew_group_mark_read",
+            json!({ "groupId": group, "rev": 1, "extra": 1 }),
+        ),
         ("crew_message_take_back", json!({ "groupId": group })),
         (
             "crew_message_take_back",
@@ -325,6 +332,11 @@ async fn malformed_and_unknown_requests_are_refused() {
     );
     for (request, command, payload) in [
         ("crew_group_messages", None, json!({ "groupId": "rm-none" })),
+        (
+            "crew_group_mark_read",
+            None,
+            json!({ "groupId": "rm-none", "rev": 1 }),
+        ),
         (
             "crew_message_take_back",
             None,

@@ -464,7 +464,7 @@ fn what_a_hire_may_do_think_and_ask_is_saved() {
     assert_eq!((&member["approvals"], &member["canAsk"]), (&json!("allowAll"), &json!(["leo"])));
     saved(&mut s, Err(APPROVE_NOT_ALLOWED));
     let error = s.crew_ui.editor.as_ref().and_then(|e| e.error.clone()).expect("an error");
-    assert!(error.contains("Pick Ask me first"), "{error}");
+    assert!(error.contains("so pick Ask me first"), "{error}");
 }
 
 #[test]

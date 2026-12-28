@@ -154,6 +154,21 @@ fn a_groups_turn_that_never_reached_a_chat_was_elsewhere() {
     assert!(news.done.is_empty());
 }
 
+/// Its message can still be taken back as read by nobody.
+#[test]
+fn a_turn_that_never_began_does_not_tell_what_was_asked() {
+    let (store, _dir) = store();
+    let entries = store.post(GROUP, "Later", &[], vec![target("ana")], None, NOW);
+    let id = entries.unwrap()[1].id().to_string();
+    store.take(&id, NOW).unwrap().unwrap();
+    let failed = End::Failed("agent_did_not_start");
+    let ended = store.finish(&id, TurnState::Running, failed, NOW);
+    assert_eq!(ended.unwrap().unwrap().started_at, None);
+    let now = news(&store).now;
+    assert_eq!(ids(&now), [id.as_str()]);
+    assert_eq!(now[0].asked, AskedBy::Unknown(None));
+}
+
 #[test]
 fn what_runs_or_failed_within_a_day_goes_on_and_leaves_the_mark() {
     let (store, _dir) = store();
@@ -266,13 +281,20 @@ fn an_idea_of_its_own_is_told_with_what_came_of_it() {
     assert_eq!(ids(&news(&store).now), [idea.id.as_str()]);
     // The queue ends it first, without the words.
     end(&store, &idea, End::Done(None), NOW);
+    let without = news(&store);
+    assert_eq!(without.done[0].text, None);
     answer(&store, &theirs, NOW);
     let told = store.add_text(&idea.id, "The lamp is broken").unwrap();
     assert_eq!(told.unwrap().text.as_deref(), Some("The lamp is broken"));
-    let done = news(&store).done;
+    let news_after = news(&store);
+    let done = news_after.done;
     assert_eq!(ids(&done), [idea.id.as_str()]);
     assert_eq!(done[0].asked, AskedBy::Nobody);
     assert_eq!(done[0].text.as_deref(), Some("The lamp is broken"));
+    assert!(
+        news_after.until > without.until,
+        "the words are news of their own"
+    );
     // Words that are there stay.
     assert_eq!(store.add_text(&idea.id, "Else").unwrap(), None);
 }
@@ -371,7 +393,9 @@ fn a_store_from_before_the_mark_opens_and_an_older_host_reads_it_after() {
         [
             "entry.follows TEXT 0",
             "entry.looked_json TEXT 0",
-            "entry.waits_for TEXT 0"
+            "entry.waits_for TEXT 0",
+            "entry.waits_in_json TEXT 0",
+            "entry.working INTEGER 0"
         ]
     );
     drop(db);

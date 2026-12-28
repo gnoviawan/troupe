@@ -147,7 +147,7 @@ fn queued(p: &Page, turn: &Turn) -> El {
         .gap(8.0)
         .items_center()
         .flex_wrap()
-        .child(note(p, words::waiting_words(turn)))
+        .child(note(p, p.s.waiting_words(turn)))
         .children(skip)
 }
 

@@ -555,6 +555,7 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_group_messages" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_group_file" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_group_send" => super::crew_rooms::handle_crew_rooms(id, &req),
+        "crew_group_mark_read" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_message_take_back" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_turn_stop" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_turn_retry" => super::crew_rooms::handle_crew_rooms(id, &req),

@@ -2,6 +2,7 @@
 //! `cancel_prompt`, and session `set_mode`/`set_model`/`set_config_option`.
 
 use super::*;
+use crate::crew::picks::{Pick, PickedInChat};
 use crate::web::prompt_turn::{
     accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptReply, PromptTurnError,
     PromptTurnRequest, RunningPrompt, TurnOrigin,
@@ -253,11 +254,18 @@ pub(super) async fn handle_set_model(
             )
         }
     };
+    let pick = Pick::Model(&parsed.model_id);
+    let picked = PickedInChat::of(acp, &parsed.session_id, pick).await;
     match acp
         .set_model(&parsed.agent_id, parsed.session_id, parsed.model_id)
         .await
     {
-        Ok(()) => WsReply::ok(id, Some(json!({}))),
+        Ok(()) => {
+            if let Some(picked) = picked {
+                picked.note();
+            }
+            WsReply::ok(id, Some(json!({})))
+        }
         Err(e) => acp_err_to_reply(id, e),
     }
 }
@@ -289,11 +297,18 @@ pub(super) async fn handle_set_config_option(
             return WsReply::err(id, WsErrorCode::Unsupported, error);
         }
     };
+    let pick = Pick::Option(&parsed.config_id, &value);
+    let picked = PickedInChat::of(acp, &parsed.session_id, pick).await;
     match acp
         .set_config_option(&parsed.agent_id, parsed.session_id, parsed.config_id, value)
         .await
     {
-        Ok(options) => ok_with_payload(id, &options),
+        Ok(options) => {
+            if let Some(picked) = picked {
+                picked.note();
+            }
+            ok_with_payload(id, &options)
+        }
         Err(e) => acp_err_to_reply(id, e),
     }
 }

@@ -481,7 +481,7 @@ impl State {
         }
     }
 
-    /// Full-member scalar edit (`notify`, `approvals`) through the existing upsert.
+    /// Full-member scalar edit (`notify`, `approvals`, `oneAtATime`) through the existing upsert.
     pub(crate) fn set_member_field(&mut self, id: &str, key: &str, field: Value) {
         if self.crew.read_only || self.crew_ui.mutation_pending {
             return;

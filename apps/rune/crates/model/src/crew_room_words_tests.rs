@@ -97,12 +97,37 @@ fn a_refused_hand_off_says_why() {
 
 #[test]
 fn a_waiting_turn_says_what_for() {
-    let words = |waiting| waiting_words(&Turn { state: TurnState::Queued, waiting, ..turn() });
-    assert_eq!(words(Some(Waiting::Busy)), "Raka is with another task. Starts after that.");
+    let group = |id: &str| (id == "shop-team").then_some("Shop team");
+    let queued = |waiting| Turn { state: TurnState::Queued, waiting, group_id: Some("launch".into()), ..turn() };
+    let words = |waiting| waiting_words(&queued(waiting), group, false);
     assert_eq!(words(Some(Waiting::Paused)), "Waiting, the crew is paused.");
     assert_eq!(words(None), "Raka is next.");
-    let host = Turn { state: TurnState::Queued, waiting: Some(Waiting::Busy), waits_for: Some(WaitsFor::Host), ..turn() };
-    assert_eq!(waiting_words(&host), "Waiting for a free place. Starts when another teammate is done.");
+    assert_eq!(waiting_words(&queued(Some(Waiting::Paused)), group, true), "Waiting, Raka is paused.");
+    // An older host says no more than that they are busy, or that the computer is.
+    assert_eq!(words(Some(Waiting::Busy)), "Raka is with another task. Starts after that.");
+    let host = |working| Turn { waits_for: Some(WaitsFor::Host), working, ..queued(Some(Waiting::Busy)) };
+    assert_eq!(waiting_words(&host(None), group, false), "Waiting for a free place. Starts when another teammate is done.");
+    assert_eq!(waiting_words(&host(Some(6)), group, false), "Waiting for a free place, 6 are working.");
+    assert_eq!(waiting_words(&host(Some(1)), group, false), "Waiting for a free place, 1 is working.");
+}
+
+#[test]
+fn a_waiting_turn_says_where_its_member_works() {
+    let group = |id: &str| (id == "shop-team").then_some("Shop team");
+    let words = |place| {
+        let waits_for = Some(WaitsFor::Place(place));
+        let turn = Turn { state: TurnState::Queued, waiting: Some(Waiting::Busy), waits_for, group_id: Some("launch".into()), ..turn() };
+        waiting_words(&turn, group, false)
+    };
+    let in_group = |id: &str| Some(CrewPlace::Group { id: id.into() });
+    assert_eq!(words(in_group("shop-team")), "Waiting, Raka is working in Shop team.");
+    assert_eq!(words(in_group("launch")), "Waiting, Raka is still on something here.");
+    for hidden in [in_group("gone"), None] {
+        assert_eq!(words(hidden), "Waiting, Raka is working in another chat.");
+    }
+    assert_eq!(words(Some(CrewPlace::Personal)), "Waiting, Raka is working in the chat with you.");
+    assert_eq!(words(Some(CrewPlace::Teammates)), "Waiting, Raka is working for a teammate.");
+    assert_eq!(words(Some(CrewPlace::Initiative)), "Waiting, Raka is working on an idea.");
 }
 
 #[test]

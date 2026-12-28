@@ -4064,6 +4064,20 @@
   },
   {
     "file": "ws-request.json",
+    "name": "crew_group_mark_read",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_group_mark_read",
+      "type": "crew_group_mark_read",
+      "payload": {
+        "groupId": "launch",
+        "rev": 41
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
     "name": "crew_message_take_back",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_rooms.rs",
@@ -4302,6 +4316,20 @@
   },
   {
     "file": "ws-reply.json",
+    "name": "crew_group_mark_read",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_group_mark_read",
+      "ok": true,
+      "payload": {
+        "groupId": "launch",
+        "readRev": 41
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
     "name": "crew_message_take_back",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_rooms.rs",
@@ -4516,12 +4544,18 @@
             "last": {
               "memberId": "ben",
               "line": "Here is a first draft."
-            }
+            },
+            "unread": true,
+            "readRev": 1,
+            "saidRev": 5
           },
           {
             "groupId": "support",
             "running": 0,
-            "lastAt": 0
+            "lastAt": 0,
+            "unread": false,
+            "readRev": 0,
+            "saidRev": 0
           }
         ],
         "handoffsRev": 0
@@ -4550,7 +4584,10 @@
             "last": {
               "memberId": null,
               "line": "Draft the launch post, please."
-            }
+            },
+            "unread": false,
+            "readRev": 6,
+            "saidRev": 5
           }
         ],
         "handoffsRev": 0

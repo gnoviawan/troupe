@@ -174,7 +174,7 @@ pub(super) fn hooks(s: &State, t: &'static Tokens, chat: &str, font: rune::TextS
     hooks
 }
 
-fn reading<'a>(s: &State, room: &'a GroupRoom) -> Reading<'a> {
+pub(super) fn reading<'a>(s: &State, room: &'a GroupRoom) -> Reading<'a> {
     room.room.read(s.crew.detailed, &room.open_chains, |turn| s.turn_shows(turn))
 }
 
@@ -221,7 +221,8 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         .growth(rune::GrowthSpec::default())
         .children(room.room.has_more.then(|| earlier(&page)));
     let mut marks = Marks::of(s, look, &page.talk);
-    for item in &page.reading.items {
+    let new_at = s.crew_ui.rooms.reads.new_at(&group.id, &page.reading);
+    for (n, item) in page.reading.items.iter().enumerate() {
         let (at, said, drawn) = match item {
             Item::Message(message) => (message.at, None, written(&page, message)),
             Item::Turn(turn) => {
@@ -230,7 +231,11 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
             }
             Item::Chain { cap, turns, open } => (cap.created_at, None, chain(&page, cap, turns, *open)),
         };
-        content = content.children(marks.before(at as f64, said.map(|said| said as f64))).child(drawn.key(key(item)));
+        let lines = match new_at {
+            Some(new_at) => marks.lines(at as f64, new_at == Some(n)),
+            None => marks.before(at as f64, said.map(|said| said as f64)),
+        };
+        content = content.children(lines).child(drawn.key(key(item)));
     }
     let strays: Vec<&ApprovalRequest> = s.stray_requests(group).filter(|r| s.crew_turn_shows(r)).collect();
     let waiting: Vec<_> = s.stray_chats(&group.id).collect();
@@ -239,7 +244,10 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
     }
     // Nothing that holds a card grows or fades: it and the rows by it take their places at once. All
     // requests count, not only this group's, since Code can have two groups side by side.
-    if ui::workspace::swapped("crew-group-asks", super::approval_card::shapes(s)) {
+    let asks = ui::workspace::swapped("crew-group-asks", super::approval_card::shapes(s));
+    // The talk opens at the "New" line, so the line does not grow in either.
+    let news = ui::workspace::swapped("crew-group-new", s.crew_ui.rooms.reads.lines());
+    if asks || news {
         content = content.instant_changes();
     }
     content = content

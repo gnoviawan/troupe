@@ -1,25 +1,26 @@
-//! What a turn on a member's chat carries and when it is refused.
+//! What the member has to know on a turn in its chat and when that is refused.
 //!
-//! Every turn of a member chat, sent by a person or started by the host,
-//! carries the member's ROLE.md as a hidden `<troupe-role>` block: the
-//! agent reads it, the transcript never shows it. ROLE.md is read when the
-//! turn is sent, so an edit applies on the next turn. The personal chat of a
-//! member that was let go is a quick chat, so it gets no role.
+//! For every turn of a member chat, sent by a person or started by the host,
+//! the member's ROLE.md and MEMORY.md are read, so an edit applies on the next
+//! turn. What the session was not told yet goes with the turn in hidden blocks
+//! ([`super::told`]): the agent reads them, the transcript never shows them.
+//! The personal chat of a member that was let go is a quick chat, so it gets
+//! none.
 //!
 //! While the member is paused, or the whole crew is paused until a time
 //! still ahead, the host starts no turn on the chat; a person still can. Nobody
 //! starts one on a chat that ended ([`EndedChat`]).
 //!
 //! Admission decides from the in-memory index and binds the turn to the
-//! member's hire; only the ROLE.md read touches the disk, on a blocking
-//! thread, and its text is used only when the chat is still on that hire
-//! after the read.
-
-use std::sync::Arc;
+//! member's hire; only the read of the two files touches the disk, on a
+//! blocking thread, and their text is used only when the chat is still on that
+//! hire after the read.
 
 use super::model::MemberId;
+use super::rooms::text::place_block;
 use super::seats::{Holder, Stand};
-use super::store::{now_ms, CrewStore};
+use super::store::CrewStore;
+use super::told::{Briefing, Notes};
 use crate::web::prompt_turn::TurnOrigin;
 
 /// A turn admitted on a member's chat: the member whose role it
@@ -131,37 +132,17 @@ pub fn role_envelope(member: &MemberId, role: &str) -> String {
     let safe = escape_troupe_tags(role);
     format!(
         "<troupe-role member=\"{member}\">\nYou are this Troupe crew member. This is your role, \
-         from ROLE.md in your home folder. Follow it on this turn. The user does not see this \
-         block.\nAlways ask before paying, refunding or making payment links; messaging more than 10 people at once; deleting email, chats or files; posting publicly; or using an app you were not given.\n{safe}\n</troupe-role>"
+         from ROLE.md in your home folder. Follow it from now on, until you are given a newer \
+         one. The user does not see this block.\nAlways ask before paying, refunding or making payment links; messaging more than 10 people at once; deleting email, chats or files; posting publicly; or using an app you were not given.\n{safe}\n</troupe-role>"
     )
 }
 
 impl CrewStore {
-    /// Admit a turn on `chat`. `Ok(None)`: the chat is no member's, or was
-    /// one's who is let go, so the turn goes as sent. `Ok(Some)`: the role and
-    /// memory blocks the turn carries, read fresh from ROLE.md on a blocking
-    /// thread. `Err`: a host turn while the member or the crew is paused, or
-    /// any turn in a chat that ended.
-    pub async fn admit_turn(
-        self: &Arc<Self>,
-        chat: &str,
-        origin: TurnOrigin,
-    ) -> Result<Option<String>, NotAdmitted> {
-        let Some(admitted) = self.admit_turn_at(chat, origin, now_ms())? else {
-            return Ok(None);
-        };
-        let store = Arc::clone(self);
-        match tokio::task::spawn_blocking(move || store.role_block(&admitted)).await {
-            Ok(role) => Ok(role),
-            Err(error) => {
-                log::warn!("[crew] the role read of a member turn did not finish: {error}");
-                Ok(None)
-            }
-        }
-    }
-
-    /// The admission decision of [`Self::admit_turn`] at `now` (epoch ms),
-    /// with no disk read: the member and hire whose role the turn carries.
+    /// Admit a turn on `chat` at `now` (epoch ms), with no disk read.
+    /// `Ok(None)`: the chat is no member's, or was one's who is let go, so the
+    /// turn goes as sent. `Ok(Some)`: the member and hire whose role the
+    /// session has to hold. `Err`: a host turn while the member or the crew is
+    /// paused, or any turn in a chat that ended.
     pub fn admit_turn_at(
         &self,
         chat: &str,
@@ -208,59 +189,55 @@ impl CrewStore {
         }))
     }
 
-    /// The role block for an admitted turn, or `None` when its ROLE.md is
-    /// blank or unreadable, or the chat left the hire it was admitted on
-    /// (the member was let go) before the read finished. Hires only move
-    /// forward, so a chat still on the same hire after the read was on it
-    /// for the whole read: the text is that hire's, never a later one's.
-    /// Blocking.
+    /// What the member of an admitted turn has to know, read fresh from its
+    /// two files; nothing else reads them for a prompt. `None` when the chat
+    /// left the hire it was admitted on (the member was let go) before the read
+    /// finished. Hires only move forward, so a chat still on the same hire
+    /// after the read was on it for the whole read: the text is that hire's,
+    /// never a later one's. Blocking.
     #[must_use]
-    pub fn role_block(&self, admitted: &AdmittedTurn) -> Option<String> {
+    pub fn role_block(&self, admitted: &AdmittedTurn) -> Option<Briefing> {
         if self.homes().removable_home(&admitted.member).is_err() {
             log::warn!("[crew] refused turn context for an unsafe member home");
             return None;
         }
-        let role = self.homes().read_role(&admitted.member);
-        let memory = self.homes().read_memory(&admitted.member).unwrap_or_else(|_| {
+        let role = self.homes().role_if_readable(&admitted.member);
+        let memory = self.homes().read_memory(&admitted.member);
+        if memory.is_err() {
             log::warn!("[crew] memory could not be read for an admitted turn");
-            super::home::RoleText::default()
-        });
+        }
         let hired = Holder::Hired {
             hire: admitted.hire,
         };
-        let still_on_hire = self
+        let seat = self
             .seat(&admitted.chat)
-            .is_some_and(|seat| seat.member == admitted.member && seat.holder == hired);
-        if !still_on_hire {
+            .filter(|seat| seat.member == admitted.member && seat.holder == hired);
+        let Some(seat) = seat else {
             log::info!(
                 "[crew] {} left its hire while a turn was admitted; the turn carries no role",
                 admitted.member
             );
             return None;
-        }
-        let mut blocks = Vec::new();
-        if !role.text.trim().is_empty() {
-            blocks.push(role_envelope(&admitted.member, &role.text));
-        }
-        // Even an empty memory carries the instructions for saving its first note.
-        {
+        };
+        let notes = memory.ok().map(|memory| {
             let escaped = escape_troupe_tags(&memory.text);
-            let (safe, escaped_truncated) =
-                tail_within_cap(&escaped, super::memory::MAX_MEMORY_BYTES);
-            let warning = if memory.truncated || escaped_truncated {
-                "Memory is truncated: only the newest notes that fit are shown. MEMORY.md is too \
-                 large to send in full; ask the user to prune it before relying on older notes.\n"
-            } else {
-                ""
-            };
-            blocks.push(format!(
-                "<troupe-memory>\nThese are notes you saved earlier in MEMORY.md in your home folder. \
-                 To remember something new, append one line there as: \
-                 - <text> <!-- crew-note:<unique-id> added:<unix secs> -->. \
-                 Notes save immediately; never store secrets.\n{warning}{safe}\n</troupe-memory>"
-            ));
-        }
-        Some(blocks.join("\n"))
+            let (text, is_cut) = tail_within_cap(&escaped, super::memory::MAX_MEMORY_BYTES);
+            Notes {
+                text: text.to_string(),
+                truncated: memory.truncated || is_cut,
+            }
+        });
+        let place = seat.place.group().and_then(|id| {
+            let crew = self.state();
+            let group = crew.group(id)?;
+            Some(place_block(group, &crew))
+        });
+        Some(Briefing {
+            member: admitted.member.clone(),
+            role: role.map(|role| role.text),
+            notes,
+            place,
+        })
     }
 }
 

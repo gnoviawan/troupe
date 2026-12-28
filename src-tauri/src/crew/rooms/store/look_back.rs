@@ -12,17 +12,24 @@ use crate::crew::rooms::model::TurnState;
 
 /// Entries one look goes through while the store is locked.
 const MAX_SCANNED: usize = 1000;
-/// What the member may find: its own turns, and from inside a group everything
-/// that was posted there. Not a row that only stands for the user's own turn
+/// What the member may find: its own turns that began, and from inside a group
+/// what was posted there. Not a row that only stands for the user's own turn
 /// in a chat, which the chat has itself, and not the turn that looks. That of
 /// an idea the member began by itself is one of its turns, as in `elsewhere`.
+/// A message only once a turn told this chat of it, as in [`RoomStore::recent`]:
+/// until then the user can take it back as read by nobody.
 const FOUND: &str = "(
      (kind = 'turn' AND member_id = :member AND hire = :hire
          AND NOT (group_id IS NULL AND cause = 'message' AND chat_turn_id NOT LIKE 'idea-%-self')
-         AND (state IN ('done', 'failed')
+         AND (state = 'done' OR (state = 'failed' AND started_at IS NOT NULL)
              OR (state = 'running' AND started_at IS NOT NULL AND chat_id IS NOT :chat)))
      OR (group_id = :group
-         AND (kind = 'message' OR (kind = 'turn' AND state = 'done' AND text IS NOT NULL))))";
+         AND ((kind = 'turn' AND state = 'done' AND text IS NOT NULL)
+             OR (kind = 'message'
+                 AND posted_rev <= (SELECT COALESCE(MAX(start_rev), 0) FROM entry
+                     WHERE chat_id = :chat AND group_id = :group)
+                 AND id NOT IN (SELECT request_id FROM entry
+                     WHERE member_id = :member AND state = 'queued')))))";
 
 /// Who looks, and from where.
 #[derive(Debug, Clone, Copy)]

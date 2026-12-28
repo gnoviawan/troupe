@@ -34,6 +34,7 @@ crew-about-abilities
 crew-about-abilities-empty
 crew-about-brain
 crew-about-brain-none
+crew-about-brain-other-ai
 crew-about-brain-signed-out
 crew-about-job-full
 crew-about-memory
@@ -159,6 +160,8 @@ crew-group-send-failed
 crew-group-stray
 crew-group-take-back
 crew-group-throw-away
+crew-group-unread
+crew-group-unread-long
 crew-group-unsupported
 crew-group-waiting
 crew-group-window-buttons 1440x900 390x844 1024x768

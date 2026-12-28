@@ -50,7 +50,19 @@ impl Caption {
             lights: insets.leading,
         }
     }
+
+    /// Whether the window's buttons at its left (a Linux desktop that mirrors them) need a row of
+    /// their own over the frame: a rail `rail` wide, folded or narrow, has no room for its own
+    /// controls beside them, and they would lie over the page as well. Never on macOS, which hides
+    /// its lights while the rail is folded.
+    pub(crate) fn above(self, rail: f32) -> bool {
+        self.titlebar && self.lights > 0.0 && rail < self.lights + HEADER
+    }
 }
+
+/// What the rail's header puts beside buttons at the window's left: the gap, the mark, the toggle
+/// and the toggle's margin.
+const HEADER: f32 = shell::TRAFFIC_LIGHT_GAP + 28.0 + 28.0 + 16.0;
 
 /// A Windows caption button's width.
 const BUTTON: f32 = rune::Titlebar::CAPTION_BUTTON_WIDTH;

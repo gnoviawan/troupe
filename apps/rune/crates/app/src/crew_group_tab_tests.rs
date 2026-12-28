@@ -252,6 +252,18 @@ fn every_open_group_is_followed_and_its_tab_says_what_it_does() {
         });
     });
     assert_eq!(label(&rt, &format!("tab-{SHOP}")), "Shop team, Working");
+    // Something unread shows on the tab behind, and not on the one that is read right now.
+    update(&mut rt, |s| {
+        let unread = |id: &str| json!({"groupId": id, "running": 0, "lastAt": 1, "unread": true, "readRev": 1, "saidRev": 2});
+        let state = json!({"groups": [unread("shop-team"), unread("month-end")], "handoffsRev": 1});
+        s.apply(Output::WatchState {
+            watch: WsWatchName::Crew,
+            scope: "groups".into(),
+            state,
+        });
+    });
+    assert_eq!(label(&rt, &format!("tab-{SHOP}")), "Shop team, New activity");
+    assert_eq!(label(&rt, &format!("tab-{MONTH}")), "Month-end");
     tap(&mut rt, &format!("tab-close-{MONTH}"));
     update(&mut rt, |s| {
         s.crew_rooms_tick();
