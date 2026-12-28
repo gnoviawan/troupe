@@ -50,11 +50,10 @@ import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
-import dev.usetroupe.android.feature.projects.shell.ProjectChip
+import dev.usetroupe.android.feature.projects.shell.ScopeHeader
+import dev.usetroupe.android.feature.projects.shell.ScopeUi
 import dev.usetroupe.android.feature.projects.shell.ShellCardShape
-import dev.usetroupe.android.feature.projects.shell.ShellLargeTitle
 import dev.usetroupe.android.feature.projects.shell.ShellText
-import dev.usetroupe.android.feature.projects.shell.Tab
 import dev.usetroupe.android.feature.projects.shell.selectableRowFill
 import dev.usetroupe.android.feature.projects.shell.shellCard
 
@@ -62,13 +61,14 @@ import dev.usetroupe.android.feature.projects.shell.shellCard
 private const val MAX_RECENT = 4
 
 /**
- * The Terminal tab (`e-terminals`): the project chip, the project's terminals as cards (name,
+ * The Terminal tab (`e-terminals`): the header, the project's terminals as cards (name,
  * shell and folder, status, the last row of output in its colours), the Snapshots row and New
  * terminal above the tab bar. New terminal opens its sheet (`e-new`) over the list.
  */
 @Composable
 fun TerminalsScreen(
     state: TerminalListUiState,
+    scope: ScopeUi,
     onEvent: (TerminalListEvent) -> Unit,
     tabBar: @Composable () -> Unit,
     modifier: Modifier = Modifier,
@@ -78,13 +78,7 @@ fun TerminalsScreen(
     val palette = remember(colors) { TerminalPalette.from(colors, foreground = colors.secondaryForeground) }
     Box(modifier.fillMaxSize().background(colors.background)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ProjectChip(project = state.project, onClick = { onEvent(TerminalListEvent.OpenProjects) })
-            }
-            ShellLargeTitle(Tab.Terminal.label)
+            ScopeHeader(scope, onOpen = { onEvent(TerminalListEvent.OpenProjects) })
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (val phase = state.phase) {
                     TerminalListPhase.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

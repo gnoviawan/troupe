@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.TroupeDurations
 import dev.usetroupe.android.core.design.TroupeHairline
-import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
@@ -108,18 +106,11 @@ internal object ShellText {
     val time: TextStyle = base.numeric.copy(fontSize = 12.sp, lineHeight = 16.sp)
     val pill: TextStyle = base.row.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
     val sectionLabel: TextStyle = base.row.copy(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
-    val largeTitle: TextStyle = base.row.copy(
-        fontSize = 28.sp,
-        lineHeight = 34.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.4).sp,
-    )
     val chip: TextStyle = base.row.copy(fontSize = 14.sp, lineHeight = 20.sp)
     val chipOn: TextStyle = chip.copy(fontWeight = FontWeight.Medium)
     val chipCount: TextStyle = base.numeric.copy(fontSize = 12.sp, lineHeight = 16.sp)
     val tab: TextStyle = base.row.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
     val badge: TextStyle = base.numeric.copy(fontSize = 10.5.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold)
-    val barChip: TextStyle = base.row.copy(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
     val barTitle: TextStyle = base.row.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium)
     val welcome: TextStyle = base.row.copy(
         fontSize = 24.sp,
@@ -192,22 +183,6 @@ fun selectableRowFill(selected: Boolean, interactionSource: InteractionSource): 
         tween(TroupeDurations.QUICK),
         label = "pick-row-fill",
     ).value
-}
-
-/** `.lt`: the large screen title under the app bar. */
-@Composable
-fun ShellLargeTitle(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text = text,
-        style = ShellText.largeTitle,
-        color = TroupeTheme.colors.foreground,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 12.dp)
-            .semantics { heading() },
-    )
 }
 
 /** `.sh`: a section label over a card. */

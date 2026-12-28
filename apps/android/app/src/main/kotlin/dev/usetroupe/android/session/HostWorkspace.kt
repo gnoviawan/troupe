@@ -120,6 +120,9 @@ interface HostWorkspace {
     /** Whether replies draw their `openui` blocks as cards: one setting for every device of this computer. */
     val cards: StateFlow<Boolean>
 
+    /** The computer has said how [cards] is set; until then it is only the default. */
+    val cardsKnown: StateFlow<Boolean> get() = Known
+
     /** False when the computer did not save it. */
     suspend fun setCards(on: Boolean): Boolean
 
@@ -284,6 +287,7 @@ interface HostWorkspace {
 }
 
 private val NO_CATALOGS: StateFlow<Map<String, SessionControls>> = MutableStateFlow(emptyMap())
+private val Known: StateFlow<Boolean> = MutableStateFlow(true)
 
 /** What `stop_subagent` answered. */
 sealed interface SubagentStopResult {
@@ -326,6 +330,7 @@ class DomainWorkspace(
     override suspend fun askAgent(project: Project, entry: ComposerAgentEntry): AskResult = domain.actions.askControls(project, entry)
 
     override val cards: StateFlow<Boolean> get() = domain.settings.cards
+    override val cardsKnown: StateFlow<Boolean> get() = domain.settings.loaded
 
     override suspend fun setCards(on: Boolean): Boolean = domain.settings.setCards(on)
 
