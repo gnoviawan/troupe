@@ -54,9 +54,23 @@ fn tells_of(s: &mut State, works: &[Value]) {
     s.crew_works_watched(&json!({"works": works}), false);
 }
 
-/// Shop team with these entries, of which there may be older ones.
+/// Shop team with these entries and no other, of which the computer may have older ones.
 fn room(s: &mut State, entries: &[Value], more: bool) {
-    s.crew_room_watched("group:shop-team", &json!({"groupId": "shop-team", "entries": entries, "hasMore": more, "canTakeBack": true}), false);
+    for (entries, more) in [(&[][..], false), (entries, more)] {
+        s.crew_room_watched("group:shop-team", &json!({"groupId": "shop-team", "entries": entries, "hasMore": more, "canTakeBack": true}), false);
+    }
+}
+
+/// A press on something that may have to be scrolled to first.
+fn press(rt: &mut Runtime<State>, key: &'static str) {
+    rt.update(|_, tx| {
+        tx.instant();
+        tx.scroll_into_view(key);
+    });
+    rt.settle_all();
+    rt.frame(0.1);
+    tap(rt, key);
+    rt.settle_all();
 }
 
 #[test]
@@ -70,8 +84,7 @@ fn what_was_handed_on_in_a_round_is_a_row_of_the_card_and_of_nothing_else() {
             // The second round said nothing, so it is only its row.
             assert!(present(&rt, "crew-group-turn-t-r1") && !present(&rt, "crew-group-turn-t-r2"));
             assert!(!tells(&rt, "finished without a message"));
-            tap(&mut rt, "crew-group-row-t-mia");
-            rt.settle_all();
+            press(&mut rt, "crew-group-row-t-mia");
             assert!(is_in_card(&rt, "crew-group-opened-t-mia"), "the row opens as in a plan card");
         }
     }
@@ -103,8 +116,7 @@ fn many_that_are_done_are_one_row() {
     let mut rt = drawn(s, DESKTOP);
     assert!(says(&rt, "9 done by others") && is_in_card(&rt, "crew-group-asked-t-raka"));
     assert!(!present(&rt, "crew-group-asked-t-mia"));
-    tap(&mut rt, "crew-work-handed-on-beans");
-    rt.settle_all();
+    press(&mut rt, "crew-work-handed-on-beans");
     assert!(is_in_card(&rt, "crew-group-asked-t-mia"));
 }
 
@@ -169,7 +181,7 @@ fn a_card_out_of_view_has_a_button_that_leads_back_to_it() {
             assert!(says(&rt, "Five suppliers for Gayo beans") && says(&rt, "\u{b7} 2 of 5"), "at {size:?}");
             let count = rects(&rt, "crew-other-work").len();
             assert_eq!(count, 1, "one row for all of it");
-            tap(&mut rt, BUTTON);
+            press(&mut rt, BUTTON);
             polls(&mut rt);
             let head = rect(&rt, CARD)[1];
             assert!(head >= 0.0 && head < size.1 - 100.0, "the card's title is in view at {size:?}: {head}");
@@ -186,7 +198,7 @@ fn the_chats_of_the_row_keep_their_places_when_a_job_comes() {
     polls(&mut rt);
     let with = places(&rt);
     assert!(rect(&rt, BUTTON)[0] > with[1]);
-    tap(&mut rt, BUTTON);
+    press(&mut rt, BUTTON);
     polls(&mut rt);
     assert_eq!(places(&rt), with);
 }
@@ -195,7 +207,8 @@ fn the_chats_of_the_row_keep_their_places_when_a_job_comes() {
 fn what_is_read_stays_where_it_is_when_the_row_comes_and_goes() {
     for size in [DESKTOP, PHONE] {
         let mut s = live(crew::group_until_away_scene);
-        let job = of_group(&json!({}));
+        // Its card is on a page that was not read, so nothing but the row comes.
+        let job = of_group(&json!({"turnId": "crew-t-before", "roundTurns": []}));
         tells_of(&mut s, &[]);
         let mut rt = drawn(s, size);
         polls(&mut rt);
@@ -251,7 +264,7 @@ fn the_button_reads_back_to_the_card_or_says_that_it_could_not() {
     room(&mut s, &later, true);
     let mut rt = drawn(s, DESKTOP);
     polls(&mut rt);
-    tap(&mut rt, BUTTON);
+    press(&mut rt, BUTTON);
     polls(&mut rt);
     let reads = |rt: &Runtime<State>| rt.state.crew_ui.rooms.group("shop-team").is_some_and(|room| room.reading_older());
     assert!(reads(&rt) && !present(&rt, CARD));
@@ -266,7 +279,7 @@ fn the_button_reads_back_to_the_card_or_says_that_it_could_not() {
     room(&mut s, &later, false);
     let mut rt = drawn(s, DESKTOP);
     polls(&mut rt);
-    tap(&mut rt, BUTTON);
+    press(&mut rt, BUTTON);
     polls(&mut rt);
     assert!(tells(&rt, "Could not go there"));
 }

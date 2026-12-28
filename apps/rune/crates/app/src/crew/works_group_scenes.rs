@@ -61,8 +61,7 @@ pub fn group_until_away_light_scene(s: &mut State) {
 
 /// `--scene code-crew-group-until-away`: the same in the group's tab in Code.
 pub fn group_until_away_code_scene(s: &mut State) {
-    super::code_tab_scenes::in_code(s, group_until_away_scene);
-    s.open_group_here(GROUP);
+    super::code_scenes::group_tab(s, group_until_away_scene);
 }
 
 /// What Bima asked of Mia and Raka in the rounds of the job in the own chat.
