@@ -209,15 +209,25 @@ private fun ScopeLine(scope: ScopeUi) {
     }
 }
 
-/** The same words over two lines: one line of large text has no room for the computer's name. */
+/**
+ * The same for large text, where one line has no room for all of it: the name on a line of its own,
+ * then the words of the link and the branch over at most two. What does not fit is cut from the end,
+ * so a long name or branch never costs the words.
+ */
 @Composable
-private fun ScopeLines(scope: ScopeUi) = Text(
-    text = (scope.computer ?: ScopeUi.NO_COMPUTER) + scope.linkWords + scope.branchWords,
-    style = TroupeTheme.typography.meta,
-    color = TroupeTheme.colors.mutedForeground,
-    maxLines = 2,
-    overflow = TextOverflow.Ellipsis,
-)
+private fun ScopeLines(scope: ScopeUi) = Column {
+    @Composable
+    fun Line(text: String, maxLines: Int) = Text(
+        text = text,
+        style = TroupeTheme.typography.meta,
+        color = TroupeTheme.colors.mutedForeground,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+    )
+    Line(scope.computer ?: ScopeUi.NO_COMPUTER, maxLines = 1)
+    val rest = (scope.linkWords + scope.branchWords).trimStart(',', ' ', '\u00B7')
+    if (rest.isNotEmpty()) Line(rest, maxLines = 2)
+}
 
 /** The press fill starts this much before the text, which stays on the text edge. */
 private val PRESS_INSET = 8.dp

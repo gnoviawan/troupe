@@ -16,8 +16,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.transformLatest
 
 /**
@@ -27,29 +27,80 @@ import kotlinx.coroutines.flow.transformLatest
 data class ShownLink(val link: LinkState?, val stage: Stage? = null, val since: Long? = null)
 
 /**
- * The clock of a dropped link. Every collection counts from its own start, so the app collects it
- * once, in [dev.usetroupe.android.session.SessionPort.shownLink].
+ * One computer since the app started: its [link], when it went away after the app had reached it
+ * ([leftAt]), and where the count of its retries starts ([countFrom]).
+ */
+private data class LinkPast(val link: LinkState, val leftAt: Long?, val countFrom: Long?)
+
+private data class LinkPasts(val onScreen: Boolean = false, val hosts: Map<String, LinkPast> = emptyMap()) {
+    fun next(links: Map<String, LinkState>, onScreen: Boolean, now: Long): LinkPasts {
+        val cameBack = onScreen && !this.onScreen
+        return LinkPasts(
+            onScreen,
+            links.mapValues { (hostId, link) ->
+                val past = hosts[hostId]
+                LinkPast(
+                    link = link,
+                    leftAt = when {
+                        link is LinkState.Connected -> null
+                        past?.link is LinkState.Connected -> now
+                        else -> past?.leftAt
+                    },
+                    countFrom = when {
+                        link !is LinkState.Reconnecting -> null
+                        cameBack -> now
+                        else -> past?.countFrom ?: now
+                    },
+                )
+            },
+        )
+    }
+}
+
+/**
+ * The link to the shown host and the count of its drop. Each host has its own count, also while
+ * another is shown. It runs only while the app is [onScreen] and starts again on return: a phone in
+ * a pocket often has no network, so the time there says nothing about the computer.
+ *
+ * Every collection keeps its own past, so the app collects this once, in
+ * [dev.usetroupe.android.session.SessionPort.shownLink].
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-internal fun followLink(links: Flow<Map<String, LinkState>>, activeHostId: Flow<String?>, clock: () -> Long): Flow<ShownLink> = flow {
-    var reached: String? = null
-    emitAll(
-        combine(links, activeHostId) { links, id -> id to links[id] }
-            .distinctUntilChanged { a, b -> a.first == b.first && a.second?.javaClass == b.second?.javaClass }
-            .transformLatest { (id, link) ->
-                if (link is LinkState.Connected) reached = id
-                if (link !is LinkState.Reconnecting) {
-                    emit(ShownLink(link))
-                    return@transformLatest
-                }
-                val since = if (reached == id) clock() else null
-                emit(ShownLink(link, Stage.Quiet, since))
-                delay(ReconnectEscalation.SAID_AFTER_MS)
-                emit(ShownLink(link, Stage.Reconnecting, since))
-                delay(ReconnectEscalation.OFFLINE_AFTER_MS - ReconnectEscalation.SAID_AFTER_MS)
-                emit(ShownLink(link, Stage.Offline, since))
-            },
-    )
+internal fun followLink(
+    links: Flow<Map<String, LinkState>>,
+    activeHostId: Flow<String?>,
+    onScreen: Flow<Boolean>,
+    clock: () -> Long,
+): Flow<ShownLink> {
+    val pasts = combine(links, onScreen, ::Pair)
+        .runningFold(LinkPasts()) { pasts, (links, onScreen) -> pasts.next(links, onScreen, clock()) }
+        .drop(1)
+    return combine(pasts, activeHostId) { pasts, id -> id?.let { pasts.hosts[it] } to pasts.onScreen }
+        // A new attempt of the same drop is no news.
+        .distinctUntilChanged { (a, wasOnScreen), (b, isOnScreen) ->
+            a?.link?.javaClass == b?.link?.javaClass && a?.leftAt == b?.leftAt && a?.countFrom == b?.countFrom && wasOnScreen == isOnScreen
+        }
+        .transformLatest { (host, onScreen) ->
+            val countFrom = host?.countFrom
+            if (host == null || countFrom == null) {
+                emit(ShownLink(host?.link))
+                return@transformLatest
+            }
+            if (!onScreen) {
+                emit(ShownLink(host.link, Stage.Quiet, host.leftAt))
+                return@transformLatest
+            }
+            val gone = (clock() - countFrom).coerceAtLeast(0)
+            if (gone < ReconnectEscalation.SAID_AFTER_MS) {
+                emit(ShownLink(host.link, Stage.Quiet, host.leftAt))
+                delay(ReconnectEscalation.SAID_AFTER_MS - gone)
+            }
+            if (gone < ReconnectEscalation.OFFLINE_AFTER_MS) {
+                emit(ShownLink(host.link, Stage.Reconnecting, host.leftAt))
+                delay(ReconnectEscalation.OFFLINE_AFTER_MS - maxOf(gone, ReconnectEscalation.SAID_AFTER_MS))
+            }
+            emit(ShownLink(host.link, Stage.Offline, host.leftAt))
+        }
 }
 
 /** The link as the header says it. A drop of less than a second is not said. */

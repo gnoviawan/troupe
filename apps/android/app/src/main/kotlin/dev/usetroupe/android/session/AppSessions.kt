@@ -27,7 +27,7 @@ interface SessionPort {
     val links: StateFlow<Map<String, LinkState>>
     val activeHostId: StateFlow<String?>
 
-    /** The link to the shown host with how long it has been gone: one count for every header and the offline page. */
+    /** The link to the shown host and how far its drop has come: one count for every header and the offline page. */
     val shownLink: Flow<ShownLink>
 
     /** The shown host's repositories, once its connection object exists. */
@@ -73,7 +73,7 @@ class AppSessions(
     override val activeHostId: StateFlow<String?> get() = manager.activeHostId
 
     override val shownLink: StateFlow<ShownLink> =
-        followLink(links, manager.activeHostId, clock).stateIn(scope, SharingStarted.Eagerly, ShownLink(link = null))
+        followLink(links, manager.activeHostId, manager.onScreen, clock).stateIn(scope, SharingStarted.Eagerly, ShownLink(link = null))
 
     private val changes = DeviceChangesStore(manager.states, manager::requestChanges, scope)
 
