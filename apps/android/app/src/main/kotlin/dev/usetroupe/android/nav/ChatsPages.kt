@@ -6,7 +6,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.usetroupe.android.feature.chat.composer.HomeComposer
@@ -14,6 +19,7 @@ import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.LauncherOverlays
 import dev.usetroupe.android.feature.chat.composer.NewChatLauncherScreen
 import dev.usetroupe.android.feature.chat.work.FileDiffEvent
+import dev.usetroupe.android.feature.projects.files.FilesSegment
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
 import dev.usetroupe.android.feature.projects.shell.HomeScreen
 import dev.usetroupe.android.feature.projects.shell.SearchScreen
@@ -99,8 +105,8 @@ internal fun ChatsPage(app: NavScope, route: ChatsRoute) {
         is ChatsRoute.Chat, is ChatsRoute.Starting -> ChatScreenPane(app)
         is ChatsRoute.Launcher -> LauncherPane(app.vms.launcher, route.projectId)
         ChatsRoute.Search -> {
-            val shell by app.vms.shell.state.collectAsStateWithLifecycle()
-            SearchScreen(shell, app.onShell, onBack = app.nav::pop)
+            val search by app.vms.shell.search.collectAsStateWithLifecycle()
+            SearchScreen(search, app.onShell, onBack = app.nav::pop)
         }
         is ChatsRoute.Subagent -> SubagentPane(app.vms.chat, route, onBack = app.nav::pop)
         is ChatsRoute.Diff -> DiffPane(app.vms.chat, route) { event ->
@@ -116,6 +122,7 @@ internal fun ChatsPage(app: NavScope, route: ChatsRoute) {
 }
 
 internal fun CoroutineScope.collectChats(app: NavScope) {
+    launch { app.vms.shell.place.collect(app.nav::startProject) }
     launch { app.vms.shell.nav.collect { onShellNav(app, it) } }
     launch { app.vms.chat.nav.collect { onChatNav(app, it) } }
     launch { app.vms.launcher.nav.collect { onLauncherNav(app, it) } }
@@ -123,6 +130,8 @@ internal fun CoroutineScope.collectChats(app: NavScope) {
 }
 
 private suspend fun onShellNav(app: NavScope, nav: ShellNav) {
+    // Before the page it opens, or the project it came with would close that page again.
+    app.nav.startProject(app.vms.shell.place.value)
     when (nav) {
         is ShellNav.OpenChat -> {
             val tappedFrom = app.nav.tabs.current
@@ -145,8 +154,14 @@ private suspend fun onShellNav(app: NavScope, nav: ShellNav) {
             app.nav.selectTab(Tab.Terminal)
             app.vms.terminal.openHere(nav.cwd)
         }
-        ShellNav.OpenFiles -> app.nav.selectTab(Tab.Files)
+        ShellNav.OpenFiles -> openFiles(app, FilesSegment.Files)
+        ShellNav.OpenChanges -> openFiles(app, FilesSegment.Changes)
     }
+}
+
+private fun openFiles(app: NavScope, segment: FilesSegment) {
+    app.vms.files.show(segment)
+    app.nav.showRoot(Tab.Files)
 }
 
 private fun CoroutineScope.onChatNav(app: NavScope, nav: ChatNav) {
@@ -170,7 +185,7 @@ private fun CoroutineScope.onChatNav(app: NavScope, nav: ChatNav) {
         is ChatNav.ShareMedia -> launch {
             if (!shareMedia(app.context, nav.item)) Toast.makeText(app.context, "Couldn't share this file", Toast.LENGTH_SHORT).show()
         }
-        ChatNav.OpenGit -> app.nav.showTab(Tab.Files)
+        ChatNav.OpenGit -> app.vms.shell.openGit()
         // The switched chat's new session replaces it on screen, so Back skips the old one.
         is ChatNav.Continue -> app.nav.editTab(Tab.Chats) { BackStack.continueChat(it, nav.chatId) }
     }
@@ -185,7 +200,10 @@ private suspend fun onLauncherNav(app: NavScope, nav: LauncherNav) {
             app.vms.shell.setChatOnScreen(nav.startId)
             app.vms.chat.showStart(nav.startId)
             // A reader who went elsewhere in between stays there; the start goes on.
-            if (app.nav.tabs == sentFrom) app.nav.editTab(Tab.Chats) { BackStack.openStart(it, nav.startId) }
+            if (app.nav.tabs == sentFrom) {
+                val project = app.vms.launcher.starts.value[nav.startId]?.chat?.projectId?.value
+                app.nav.editTab(Tab.Chats) { BackStack.openStart(it, nav.startId, project) }
+            }
             settleStarts(app)
         }
         is LauncherNav.OpenChat -> app.nav.openChat(nav.chatId)
@@ -193,12 +211,7 @@ private suspend fun onLauncherNav(app: NavScope, nav: LauncherNav) {
 }
 
 /** A new chat that got its id goes on as that chat; one that did not start gives way to its composer. */
-private fun settleStarts(app: NavScope) {
-    val starts = app.vms.launcher.starts.value.mapValues { it.value.startedAs?.value }
-    val top = app.nav.tabs.stacks.getValue(Tab.Chats).lastOrNull()
-    if (top is ChatsRoute.Starting && top.startId !in starts) app.vms.launcher.keep(app.vms.chat.takeDraft())
-    app.nav.settleStarts(starts)
-}
+private fun settleStarts(app: NavScope) = app.nav.settleStarts(app.vms.launcher.starts.value.mapValues { it.value.startedAs?.value })
 
 /**
  * Home, with the shared composer on the new-chat launcher's state: the draft, agent and project are
@@ -208,14 +221,18 @@ private fun settleStarts(app: NavScope) {
 @Composable
 internal fun HomeTab(app: NavScope, shell: ShellUiState, tabBar: @Composable () -> Unit) {
     val target = shell.composerTarget
-    LaunchedEffect(target.projectId) { app.vms.launcher.open(target.projectId) }
+    val project by rememberUpdatedState(target.projectId)
+    LaunchedEffect(app) {
+        app.vms.launcher.open(project)
+        snapshotFlow { project }.collect(app.vms.launcher::turnHome)
+    }
     val menuOpen by remember(app) { app.vms.launcher.state.map { it.menu != null }.distinctUntilChanged() }.collectAsStateWithLifecycle(false)
     val settings by app.vms.settings.state.collectAsStateWithLifecycle()
     val onLauncher: (LauncherEvent) -> Unit = { event ->
         app.vms.launcher.onEvent(event)
-        // Home's filter chips say where a new chat goes, so a project picked from `@` moves them too.
+        // The header and the composer name the same project, unless Home shows all chats.
         if (event is LauncherEvent.PickProject) {
-            app.onShell(ShellEvent.SetFilter(event.projectId?.let(ChatFilter::Project) ?: ChatFilter.Quick))
+            app.onShell(event.projectId?.let(ShellEvent::UseProject) ?: ShellEvent.SetFilter(ChatFilter.Quick))
         }
     }
     Box(Modifier.fillMaxSize()) {
@@ -247,7 +264,15 @@ private fun initials(login: String?): String? =
 
 @Composable
 private fun LauncherPane(launcher: LauncherViewModel, projectId: String?) {
-    LaunchedEffect(projectId) { launcher.open(projectId) }
+    // After a rotation this is still the New chat on the project picked in it.
+    var project by rememberSaveable { mutableStateOf(projectId) }
+    LaunchedEffect(Unit) { launcher.open(project) }
     val state by launcher.state.collectAsStateWithLifecycle()
-    NewChatLauncherScreen(state, launcher::onEvent)
+    NewChatLauncherScreen(
+        state,
+        onEvent = { event ->
+            if (event is LauncherEvent.PickProject) project = event.projectId
+            launcher.onEvent(event)
+        },
+    )
 }

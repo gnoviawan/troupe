@@ -1,9 +1,12 @@
 package dev.usetroupe.android.nav
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.os.PersistableBundle
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import dev.usetroupe.android.feature.hosts.HostPickerEvent
@@ -51,13 +54,19 @@ internal class NavScope(
         nav.openLauncher(projectId)
     }
 
-    fun copy(text: String) {
-        val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
-        clipboard.setPrimaryClip(ClipData.newPlainText("Troupe", text))
-    }
+    fun copy(text: String, secret: Boolean = false) = context.copyText(text, secret)
 
     fun share(text: String) {
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
         context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
+}
+
+/** Puts [text] in the clipboard. A [secret] is hidden in the preview the system shows and kept out of a keyboard's history. */
+internal fun Context.copyText(text: String, secret: Boolean) {
+    val clip = ClipData.newPlainText("Troupe", text)
+    if (secret && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
+    }
+    getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
 }

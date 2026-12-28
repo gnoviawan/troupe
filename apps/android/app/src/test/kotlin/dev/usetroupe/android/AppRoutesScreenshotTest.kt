@@ -1,5 +1,6 @@
 package dev.usetroupe.android
 
+import androidx.compose.ui.test.performTextInput
 import android.content.ComponentName
 import android.content.IntentFilter
 import android.speech.RecognitionService
@@ -89,7 +90,7 @@ class AppRoutesScreenshotTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private class App(
+    internal class App(
         hosts: FakeHostsPort,
         sessions: FakeSessions,
         place: LastPlace = LastPlace(),
@@ -220,24 +221,17 @@ class AppRoutesScreenshotTest {
     }
 
     @Test
-    fun projectsSheet() {
+    fun scopeSheet() {
         val (hosts, sessions) = connected()
         val app = App(hosts, sessions)
-        show(app, "05_projects_sheet_dark") { app.vms.shell.onEvent(ShellEvent.OpenScope()) }
+        show(app, "05_scope_sheet_dark") { app.vms.shell.onEvent(ShellEvent.OpenScope()) }
     }
 
     @Test
-    fun computersSheet() {
-        val (hosts, sessions) = connected()
-        val app = App(hosts, sessions)
-        show(app, "06_computers_sheet_dark") { app.vms.shell.onEvent(ShellEvent.OpenComputers) }
-    }
-
-    @Test
-    fun computersSheetRetrying() {
+    fun scopeSheetRetrying() {
         val (hosts, sessions) = connected(LinkState.Reconnecting(3, detail = "Relay refused (503 computer offline)"))
         val app = App(hosts, sessions)
-        show(app, "06b_computers_sheet_retrying_dark") { app.vms.shell.onEvent(ShellEvent.OpenComputers) }
+        show(app, "06_scope_sheet_retrying_dark") { app.vms.shell.onEvent(ShellEvent.OpenScope()) }
     }
 
     @Test
@@ -245,10 +239,10 @@ class AppRoutesScreenshotTest {
         val (hosts, sessions) = connected()
         val app = App(hosts, sessions)
         show(app, "06c_computers_page_dark") {
-            app.vms.shell.onEvent(ShellEvent.OpenComputers)
+            app.vms.shell.onEvent(ShellEvent.OpenScope())
             app.vms.shell.onEvent(ShellEvent.OpenManageComputers)
         }
-        composeRule.onNodeWithText(ComputersCopy.ADD).assertExists()
+        composeRule.onNodeWithContentDescription(ComputersCopy.ADD).assertExists()
     }
 
     @Test
@@ -258,7 +252,7 @@ class AppRoutesScreenshotTest {
         show(app, "17_search_dark") {
             app.vms.shell.onEvent(ShellEvent.OpenSearch)
             composeRule.waitForIdle()
-            app.vms.shell.onEvent(ShellEvent.SetSearch("e"))
+            composeRule.onNodeWithContentDescription("Search").performTextInput("e")
         }
     }
 

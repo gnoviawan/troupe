@@ -1,5 +1,6 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.feature.hosts.RemotePolicyOffEvent
 import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeSignIn
@@ -9,7 +10,6 @@ import dev.usetroupe.android.feature.hosts.AddComputerTab
 import dev.usetroupe.android.feature.hosts.AddHostEvent
 import dev.usetroupe.android.feature.hosts.ConnectSignInEvent
 import dev.usetroupe.android.feature.hosts.DevicePendingEvent
-import dev.usetroupe.android.feature.hosts.HostPickerEvent
 import dev.usetroupe.android.feature.hosts.OfflineHostEvent
 import dev.usetroupe.android.feature.hosts.NoComputersEvent
 import dev.usetroupe.android.feature.hosts.OfflineWhy
@@ -218,24 +218,14 @@ class ConnectFlowTest {
     }
 
     @Test
-    fun switchComputerOpensThePickerOverACoverAndTheShellPickerOtherwise() = runTest(main.dispatcher) {
-        val (vm, _, sessions) = studio(LinkState.Refused("This computer's key changed."))
-        backgroundScope.launch { vm.cover.collect {} }
+    fun switchComputerOnACoverAsksForTheSheetBehindTheHeader() = runTest(main.dispatcher) {
+        val (vm, _, _) = studio(LinkState.Refused("This computer's key changed."))
         val navs = mutableListOf<HostsNav>()
         backgroundScope.launch { vm.nav.collect { navs += it } }
         runCurrent()
         vm.onOffline(OfflineHostEvent.SwitchComputer)
-        assertTrue("the cover hides the shell's picker", vm.coverPicker.value)
-        assertTrue(vm.onPicker(HostPickerEvent.Close))
-        assertFalse(vm.coverPicker.value)
-
-        sessions.setLink(LinkState.Reconnecting(attempt = 1))
+        vm.onPolicyOff(RemotePolicyOffEvent.UseAnotherComputer)
         runCurrent()
-        vm.onOffline(OfflineHostEvent.SwitchComputer)
-        runCurrent()
-        assertFalse(vm.coverPicker.value)
-        assertEquals(listOf(HostsNav.SwitchComputer), navs)
-        sessions.setLink(LinkState.Connected(write = true))
-        runCurrent()
+        assertEquals(listOf(HostsNav.SwitchComputer, HostsNav.SwitchComputer), navs)
     }
 }

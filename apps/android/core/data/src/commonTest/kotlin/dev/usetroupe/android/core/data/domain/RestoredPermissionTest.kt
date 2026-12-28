@@ -1,9 +1,12 @@
 package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.data.testing.PlatformTest
+import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WsEventType
+import dev.usetroupe.android.core.model.WsRequestType
+import dev.usetroupe.android.core.net.ws.SessionUpdate
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -22,7 +25,7 @@ class RestoredPermissionTest : PlatformTest() {
     private val chat = SessionId(Fixtures.CHAT)
     private val asked = Fixtures.at(Fixtures.PERMISSION_REQUEST).second as SessionEvent.PermissionRequested
 
-    private class Opened(val link: FakeHostLink, val model: StateFlow<TranscriptModel>)
+    private class Opened(val link: FakeHostLink, val domain: HostDomain, val model: StateFlow<TranscriptModel>)
 
     private suspend fun TestScope.openWaiting(): Opened {
         val link = FakeHostLink()
@@ -31,7 +34,7 @@ class RestoredPermissionTest : PlatformTest() {
         runCurrent()
         link.stream(chat.value).pending.value = listOf(asked)
         runCurrent()
-        return Opened(link, model)
+        return Opened(link, domain, model)
     }
 
     @Test
@@ -77,6 +80,46 @@ class RestoredPermissionTest : PlatformTest() {
         runCurrent()
 
         assertTrue(opened.model.value.pendingPermissions.isEmpty())
+    }
+
+    @Test
+    fun `an answer the host no longer waits for takes the card down`() = runTest(UnconfinedTestDispatcher()) {
+        for (code in listOf("already_resolved", "stale", "duplicate")) {
+            for (inLog in listOf(false, true)) {
+                val opened = openWaiting()
+                if (inLog) opened.link.stream(chat.value).event(Fixtures.at(Fixtures.PERMISSION_REQUEST))
+                opened.link.refuse(WsRequestType.RespondPermission, code)
+
+                val result = opened.domain.actions.answerPermission("perm-fixture", AgentId(Fixtures.AGENT), "allow-once")
+                runCurrent()
+
+                assertEquals(PermissionResult.AlreadyResolved, result, code)
+                assertTrue(opened.model.value.pendingPermissions.isEmpty(), "$code, in the log: $inLog")
+            }
+        }
+    }
+
+    @Test
+    fun `an answer that was refused keeps the card`() = runTest(UnconfinedTestDispatcher()) {
+        val opened = openWaiting()
+        opened.link.refuse(WsRequestType.RespondPermission, "forbidden", "This device can only look.")
+
+        val result = opened.domain.actions.answerPermission("perm-fixture", AgentId(Fixtures.AGENT), "allow-once")
+        runCurrent()
+
+        assertEquals(PermissionResult.Failed("forbidden", "This device can only look."), result)
+        assertEquals(listOf("perm-fixture"), opened.model.value.pendingPermissions.map { it.requestId })
+    }
+
+    @Test
+    fun `a turn end in the replay does not take a request of the next turn along`() = runTest(UnconfinedTestDispatcher()) {
+        val opened = openWaiting()
+
+        opened.link.stream(chat.value).event(Fixtures.at(Fixtures.PROMPT_COMPLETE))
+        opened.link.stream(chat.value).push(SessionUpdate.CaughtUp(listOf(asked)))
+        runCurrent()
+
+        assertEquals(listOf("perm-fixture"), opened.model.value.pendingPermissions.map { it.requestId })
     }
 
     @Test

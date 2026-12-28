@@ -21,7 +21,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * The shell's screens at 412x915 dp, named after the mockup frames they match (`home.png`,
- * `b-projects.png` and so on). Dark by default, light where the mockup has a light frame. Reduced
+ * `b-first-day.png` and so on). Dark by default, light where the mockup has a light frame. Reduced
  * motion is on so the spinners hold still.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -70,22 +70,5 @@ class ShellScreenshotTest {
     fun firstDayLight() = home("first_day_light", ShellSamples.firstDay(), dark = false)
 
     @Test
-    fun projectsSheetDark() = home("projects_sheet_dark", ShellSamples.projectsSheet())
-
-    @Test
-    fun computersSheetDark() = home("computers_sheet_dark", ShellSamples.computersSheet())
-
-    @Test
     fun chatActionsDark() = home("chat_actions_dark", ShellSamples.chatActions())
-
-    @Test
-    fun searchDark() {
-        val state = ShellSamples.search("login")
-        capture("search_dark") {
-            Box(Modifier.fillMaxSize()) {
-                SearchScreen(state = state, onEvent = {}, onBack = {})
-                ShellOverlays(state = state, onEvent = {})
-            }
-        }
-    }
 }

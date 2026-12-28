@@ -8,10 +8,18 @@ appId: ${APP_ID}
     visible: "Start a task in alpha-app.*"
     timeout: 15000
 - tapOn: "Files"
-# A second visit finds the file still open.
+# With changes in the project the tab opens on them. A second visit finds the file still open.
 - extendedWaitUntil:
-    visible: "README.md, file.*|Mention in chat"
+    visible: "README.md, file.*|\\d+ of \\d+ in the commit|Mention in chat"
     timeout: 30000
+- runFlow:
+    when:
+      visible: "\\d+ of \\d+ in the commit"
+    commands:
+      - tapOn: "All files"
+      - extendedWaitUntil:
+          visible: "README.md, file.*"
+          timeout: 15000
 - runFlow:
     when:
       visible: "README.md, file.*"

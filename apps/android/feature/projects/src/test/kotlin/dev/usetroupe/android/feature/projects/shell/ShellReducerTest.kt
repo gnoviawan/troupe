@@ -20,29 +20,44 @@ class ShellReducerTest {
     private fun ShellUiState.reduce(event: ShellEvent) = ShellReducer.reduce(this, event)
 
     @Test
-    fun aChipSetsTheFilterAndClosesTheProjectsSheet() {
+    fun aPickSetsTheFilterAndClosesTheSheet() {
         val next = state().reduce(ShellEvent.OpenScope()).reduce(ShellEvent.SetFilter(ChatFilter.Project("p1")))
         assertEquals(ChatFilter.Project("p1"), next.filter)
         assertNull(next.sheet)
     }
 
     @Test
-    fun theProjectsSheetOpensItsActionsAndNoteAndBackLeavesThem() {
-        val actions = state().reduce(ShellEvent.OpenScope()).reduce(ShellEvent.OpenProjectActions("p1"))
-        assertEquals(ShellSheet.Projects(actionsFor = "p1"), actions.sheet)
-        assertEquals(ShellSheet.Projects(), actions.reduce(ShellEvent.ProjectsBack).sheet)
-        val note = state().reduce(ShellEvent.OpenScope()).reduce(ShellEvent.OpenAddProjectNote)
-        assertEquals(ShellSheet.Projects(addNote = true), note.sheet)
-        assertEquals("back does nothing outside the projects sheet", null, state().reduce(ShellEvent.ProjectsBack).sheet)
+    fun aProjectsActionsAndItsRenameArePushedOnTheSheetAndBackLeavesOneAtATime() {
+        val sheet = state().copy(projects = listOf(ProjectEntry("p1", "webapp"))).reduce(ShellEvent.OpenScope(Tab.Files))
+        val actions = sheet.reduce(ShellEvent.OpenProjectActions("p1"))
+        assertEquals(ShellSheet.Scope(Tab.Files, actionsFor = "p1"), actions.sheet)
+        val renaming = actions.reduce(ShellEvent.StartRenameProject)
+        assertEquals(ShellSheet.Scope(Tab.Files, actionsFor = "p1", renameDraft = "webapp"), renaming.sheet)
+        val typed = renaming.reduce(ShellEvent.ChangeRenameDraft("web"))
+        assertEquals(ShellSheet.Scope(Tab.Files, actionsFor = "p1", renameDraft = "web"), typed.sheet)
+        assertNull(typed.reduce(ShellEvent.CommitRenameProject).sheet)
+        assertEquals(actions.sheet, typed.reduce(ShellEvent.ScopeBack).sheet)
+        assertEquals(ShellSheet.Scope(Tab.Files), actions.reduce(ShellEvent.ScopeBack).sheet)
+        assertNull("back does nothing outside the sheet", state().reduce(ShellEvent.ScopeBack).sheet)
     }
 
     @Test
-    fun theComputerRowOpensTheSwitchSheetAndManageReplacesIt() {
-        val sheet = state().reduce(ShellEvent.OpenComputers)
-        assertEquals(ShellSheet.Computers, sheet.sheet)
+    fun aComputerOrTheGearClosesTheSheetAndAViewDoesNot() {
+        val sheet = state().reduce(ShellEvent.OpenScope())
         assertNull(sheet.reduce(ShellEvent.OpenManageComputers).sheet)
         assertNull(sheet.reduce(ShellEvent.SelectHost("h2")).sheet)
         assertNull(sheet.reduce(ShellEvent.AddHost).sheet)
+        val focus = sheet.reduce(ShellEvent.SetHomeView(HomeView.Focus))
+        assertEquals(HomeView.Focus, focus.homeView)
+        assertEquals(ShellSheet.Scope(), focus.sheet)
+    }
+
+    @Test
+    fun goingOnInAProjectMovesTheFilterUnlessAllChatsShow() {
+        fun filterAfter(filter: ChatFilter) = state().copy(filter = filter).reduce(ShellEvent.UseProject("p2")).filter
+        assertEquals(ChatFilter.All, filterAfter(ChatFilter.All))
+        assertEquals(ChatFilter.Project("p2"), filterAfter(ChatFilter.Project("p1")))
+        assertEquals(ChatFilter.Project("p2"), filterAfter(ChatFilter.Quick))
     }
 
     @Test
@@ -108,12 +123,5 @@ class ShellReducerTest {
         val next = state().reduce(ShellEvent.SelectChat("open"))
         assertEquals("Review the shell", next.announcement)
         assertEquals("Chat closed", state().reduce(ShellEvent.CloseChat).announcement)
-    }
-
-    @Test
-    fun searchStartsEmptyAndTracksTheQuery() {
-        val searching = state().copy(search = "old").reduce(ShellEvent.OpenSearch)
-        assertEquals("", searching.search)
-        assertEquals("log", searching.reduce(ShellEvent.SetSearch("log")).search)
     }
 }

@@ -184,7 +184,7 @@ private fun DestructiveRow(label: String, onClick: () -> Unit) {
  * field owns its text while it is shown: [value] only seeds it, since the draft changes nowhere else.
  */
 @Composable
-private fun RenameField(
+internal fun RenameField(
     value: String,
     label: String,
     onValueChange: (String) -> Unit,
