@@ -154,7 +154,7 @@ private fun VisualTile(attachment: SentAttachment, lone: Boolean, place: String?
     val video = item.kind == ReplyMediaKind.Video
     val image = if (video) null else rememberMediaImage(item.url, if (lone) TILE_IMAGE_PX else SMALL_TILE_PX)
     val bitmap = if (video) rememberVideoInfo(item.url)?.poster else (image as? MediaImageState.Ready)?.bitmap
-    if (image == MediaImageState.Failed) return FileCard(attachment.name, "image/*", onClick = null, onLongPress = null)
+    if (image is MediaImageState.Failed) return FileCard(attachment.name, "image/*", onClick = null, onLongPress = null)
     Box(
         (if (lone) Modifier.widthIn(max = LoneWidth).fillMaxWidth().aspectRatio(rememberAspect(bitmap)) else Modifier.size(TileSize))
             .clip(TileShape)

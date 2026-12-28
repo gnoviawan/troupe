@@ -7,30 +7,48 @@ import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import dev.usetroupe.android.core.design.decodeSampledImage
+import dev.usetroupe.android.core.design.decodePicture
 import dev.usetroupe.android.core.design.parseDataUrl
+import dev.usetroupe.android.core.design.pictureRatio
+import dev.usetroupe.android.feature.chat.transcript.media.ComputerFile
 import dev.usetroupe.android.feature.chat.transcript.media.DataUrlMediaLoader
+import dev.usetroupe.android.feature.chat.transcript.media.MediaFailure
+import dev.usetroupe.android.feature.chat.transcript.media.MediaImageState
 import dev.usetroupe.android.feature.chat.transcript.media.MediaLoader
+import dev.usetroupe.android.feature.chat.transcript.media.PlayState
 import dev.usetroupe.android.feature.chat.transcript.media.TILE_IMAGE_PX
 import dev.usetroupe.android.feature.chat.transcript.media.VideoInfo
+import dev.usetroupe.android.feature.chat.transcript.media.mediaMime
+import dev.usetroupe.android.feature.chat.transcript.media.retryPause
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 
-/** A reply image bigger than this is not worth a phone's memory; it stays the alt chip. */
-private const val IMAGE_MAX_BYTES = 20L * 1024 * 1024
+/** The host's own limit for a picture (`media_bytes.rs`), for one from an address or a `data:` url. */
+private const val IMAGE_MAX_BYTES = 25L * 1024 * 1024
 
 private const val IMAGE_CACHE_BYTES = 32 * 1024 * 1024
 private const val VIDEO_CACHE_ENTRIES = 32
+private const val RATIO_CACHE_ENTRIES = 512
+
+/** An agent that just wrote a picture often writes it again: the file was half done, or it looked at it. */
+private const val SECOND_LOOK_MS = 3_000L
+
+/** How often no answer is only a longer wait, before the reader is told. */
+private const val QUIET_TRIES = 2
 
 /**
  * The one client for reply media, shared by the loader and by save and share. Redirects may not
@@ -45,52 +63,161 @@ internal val replyMediaHttp: OkHttpClient by lazy {
 }
 
 /**
- * The app's [MediaLoader]: https images through OkHttp, `data:` images in process, video posters
- * and durations (audio durations too) through [MediaMetadataRetriever]. Decodes are kept in a
- * memory LRU keyed by url and size; failures are not cached, so a later attempt retries.
+ * The app's [MediaLoader]: https images through OkHttp, `data:` images in process, files of the
+ * computers through [files], video posters and durations (audio durations too) through
+ * [MediaMetadataRetriever]. Decodes are kept in a memory LRU keyed by url and size, those of a
+ * computer's file until its bytes change; failures are not cached, so a later attempt retries.
  */
-class ReplyMediaLoader : MediaLoader {
+class ReplyMediaLoader(private val files: ComputerFiles) : MediaLoader {
     private data class Key(val url: String, val maxPx: Int)
 
-    private val images = object : LruCache<Key, ImageBitmap>(IMAGE_CACHE_BYTES) {
-        override fun sizeOf(key: Key, value: ImageBitmap): Int = value.asAndroidBitmap().byteCount
+    private class Decoded(val bitmap: ImageBitmap, val version: Long)
+
+    private val images = object : LruCache<Key, Decoded>(IMAGE_CACHE_BYTES) {
+        override fun sizeOf(key: Key, value: Decoded): Int = value.bitmap.asAndroidBitmap().byteCount
     }
+    private val ratios = LruCache<String, Float>(RATIO_CACHE_ENTRIES)
     private val videos = LruCache<String, VideoInfo>(VIDEO_CACHE_ENTRIES)
 
+    override fun shown(url: String, maxPx: Int): ImageBitmap? = images.get(Key(url, maxPx))?.bitmap
+
+    override fun ratio(url: String): Float? = ratios.get(url)
+
     override suspend fun image(url: String, maxPx: Int): ImageBitmap? {
+        val file = ComputerFile.of(url)
+        if (file != null) return (files.get(file) as? ComputerFiles.Answer.Got)?.let { decoded(url, maxPx, it) }
+        return shown(url, maxPx) ?: addressed(url, maxPx) {}
+    }
+
+    override fun follow(url: String, maxPx: Int, works: Boolean): Flow<MediaImageState> {
+        val file = ComputerFile.of(url)
+        return if (file == null) followAddress(url, maxPx) else followFile(file, maxPx, works)
+    }
+
+    /** What an address answers does not change while it is read here, so it is fetched once. */
+    private fun followAddress(url: String, maxPx: Int): Flow<MediaImageState> = channelFlow {
+        val bitmap = shown(url, maxPx) ?: addressed(url, maxPx) { trySend(MediaImageState.Loading(it)) }
+        send(if (bitmap == null) MediaImageState.Failed(MediaFailure.Unreadable) else MediaImageState.Ready(bitmap))
+    }
+
+    private fun followFile(file: ComputerFile, maxPx: Int, works: Boolean): Flow<MediaImageState> = channelFlow {
+        val url = file.address
+        var drawn = shown(url, maxPx)
+        drawn?.let { send(MediaImageState.Ready(it)) }
+        var tries = 0
+        var looks = 0
+        while (true) {
+            val answer = files.get(file, onStart = { head ->
+                pictureRatio(head)?.let {
+                    ratios.put(url, it)
+                    if (drawn == null) trySend(MediaImageState.Loading(it))
+                }
+            })
+            val why = when (answer) {
+                is ComputerFiles.Answer.Missing -> answer.why
+                is ComputerFiles.Answer.Got -> {
+                    val bitmap = decoded(url, maxPx, answer)
+                    if (bitmap != null) {
+                        if (bitmap !== drawn) send(MediaImageState.Ready(bitmap))
+                        drawn = bitmap
+                        if (!works || looks++ > 0) return@channelFlow
+                        delay(SECOND_LOOK_MS)
+                        continue
+                    }
+                    MediaFailure.Broken
+                }
+            }
+            // A picture that was here stays, also when the agent has tidied its file away.
+            if (drawn == null && (why != MediaFailure.NoAnswer || tries >= QUIET_TRIES)) send(MediaImageState.Failed(why))
+            delay(retryPause(why, tries++, works) ?: return@channelFlow)
+        }
+    }
+
+    private suspend fun decoded(url: String, maxPx: Int, got: ComputerFiles.Answer.Got): ImageBitmap? = withContext(Dispatchers.IO) {
         val key = Key(url, maxPx)
-        images.get(key)?.let { return it }
+        images.get(key)?.takeIf { it.version == got.version }?.let { return@withContext it.bitmap }
+        val bytes = try {
+            got.file.readBytes()
+        } catch (_: IOException) {
+            return@withContext null
+        }
+        decodePicture(bytes, maxPx)?.also { keep(key, it, got.version) }
+    }
+
+    private suspend fun addressed(url: String, maxPx: Int, onRatio: (Float) -> Unit): ImageBitmap? {
         val bitmap = if (parseDataUrl(url) != null) {
             DataUrlMediaLoader.image(url, maxPx)
         } else {
-            withContext(Dispatchers.IO) { fetchImage(url, maxPx) }
+            withContext(Dispatchers.IO) { fetchImage(url, maxPx, onRatio) }
         }
-        if (bitmap != null) images.put(key, bitmap)
-        return bitmap
+        return bitmap?.also { keep(Key(url, maxPx), it, version = 0) }
     }
 
-    private fun fetchImage(url: String, maxPx: Int): ImageBitmap? = openMediaSource(replyMediaHttp, url)?.use { source ->
+    private fun keep(key: Key, bitmap: ImageBitmap, version: Long) {
+        images.put(key, Decoded(bitmap, version))
+        ratios.put(key.url, bitmap.width.toFloat() / bitmap.height)
+    }
+
+    private fun fetchImage(url: String, maxPx: Int, onRatio: (Float) -> Unit): ImageBitmap? = openMediaSource(replyMediaHttp, url)?.use { source ->
         if (source.length > IMAGE_MAX_BYTES) return null
-        readCapped(source.stream, IMAGE_MAX_BYTES)?.let { decodeSampledImage(it, maxPx) }
+        readCapped(source.stream, IMAGE_MAX_BYTES) { head -> pictureRatio(head)?.let(onRatio) }?.let { decodePicture(it, maxPx) }
     }
 
     override suspend fun videoInfo(url: String): VideoInfo? {
         videos.get(url)?.let { return it }
-        val info = withContext(Dispatchers.IO) { retrieve(url) } ?: return null
-        videos.put(url, info)
+        val file = ComputerFile.of(url)
+        val kept = file?.let(files::kept)
+        if (file != null && kept == null) {
+            return when (val look = files.look(file)) {
+                is ComputerFiles.Look.There -> VideoInfo(null, null, sizeBytes = look.size)
+                is ComputerFiles.Look.Missing -> VideoInfo(null, null, failure = look.why)
+            }
+        }
+        val info = withContext(Dispatchers.IO) { retrieve(url, kept) } ?: return null
+        // One on the computer can be written again, and its first frame is cheap to read from the phone.
+        if (kept == null) videos.put(url, info)
         return info
     }
 
-    private fun retrieve(url: String): VideoInfo? {
+    override fun play(url: String): Flow<PlayState> = channelFlow {
+        val file = ComputerFile.of(url)
         val data = parseDataUrl(url)
+        val state = when {
+            file != null -> {
+                send(PlayState.Loading(0, 0))
+                when (val answer = files.get(file, onRead = { read, size -> trySend(PlayState.Loading(read, size)) })) {
+                    is ComputerFiles.Answer.Got -> PlayState.Ready(answer.file.path)
+                    is ComputerFiles.Answer.Missing -> PlayState.Failed(answer.why)
+                }
+            }
+            data != null -> files.own(url, data.mime.substringAfter('/')) { data.bytes() }
+                ?.let { PlayState.Ready(it.path) } ?: PlayState.Failed(MediaFailure.Broken)
+            else -> PlayState.Ready(url.trim())
+        }
+        send(state)
+    }
+
+    /** The bytes behind [url] for save and share; null when they cannot be had. Close it. */
+    internal suspend fun open(url: String): MediaSource? {
+        val file = ComputerFile.of(url) ?: return withContext(Dispatchers.IO) { openMediaSource(replyMediaHttp, url) }
+        val got = files.get(file) as? ComputerFiles.Answer.Got ?: return null
+        return try {
+            MediaSource(mediaMime(url), got.file.length(), got.file.inputStream(), null)
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    private fun retrieve(url: String, kept: File?): VideoInfo? {
+        val data = if (kept == null) parseDataUrl(url) else null
         val trimmed = url.trim()
-        if (data == null && !trimmed.startsWith("https://", ignoreCase = true)) return null
+        if (kept == null && data == null && !trimmed.startsWith("https://", ignoreCase = true)) return null
         val retriever = MediaMetadataRetriever()
         return try {
-            if (data != null) {
-                retriever.setDataSource(BytesDataSource(data.bytes() ?: return null))
-            } else {
-                retriever.setDataSource(trimmed, emptyMap())
+            when {
+                kept != null -> retriever.setDataSource(kept.path)
+                data != null -> retriever.setDataSource(BytesDataSource(data.bytes() ?: return null))
+                else -> retriever.setDataSource(trimmed, emptyMap())
             }
             val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
             val frame = retriever.getFrameAtTime(0)?.let(::scaleToTile)?.asImageBitmap()
@@ -165,11 +292,26 @@ internal fun openMediaSource(http: OkHttpClient, url: String): MediaSource? {
     return MediaSource(mime, body.contentLength(), body.byteStream(), response)
 }
 
-/** Reads [input] whole, or null once it passes [cap] bytes. */
-internal fun readCapped(input: InputStream, cap: Long): ByteArray? {
+/** Reads [input] whole, or null once it passes [cap] bytes. [onHead] gets its first bytes when they are there. */
+internal fun readCapped(input: InputStream, cap: Long, onHead: (ByteArray) -> Unit = {}): ByteArray? {
     val out = ByteArrayOutputStream()
-    return if (copyCapped(input, out, cap)) out.toByteArray() else null
+    val head = object : OutputStream() {
+        private var told = false
+
+        override fun write(b: Int) = out.write(b)
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            out.write(b, off, len)
+            if (told || out.size() < HEAD_BYTES) return
+            told = true
+            onHead(out.toByteArray())
+        }
+    }
+    return if (copyCapped(input, head, cap)) out.toByteArray() else null
 }
+
+/** Enough for the size of nearly every picture, past the notes a camera puts first. */
+private const val HEAD_BYTES = 64 * 1024
 
 /** Copies [input] into [out]; false once it passes [cap] bytes or the read fails. */
 internal fun copyCapped(input: InputStream, out: OutputStream, cap: Long): Boolean {

@@ -79,6 +79,9 @@ private val MediaShape = RoundedCornerShape(16.dp)
 private val GridHeight = 204.dp
 private val GridGap = 4.dp
 
+/** The place held for a lone picture whose shape is not known yet. */
+private val UnknownHeight = 160.dp
+
 /**
  * A reply's media run (v2 E3): consecutive images as the grid, each video as a 190dp tile, each
  * audio clip as a waveform row, unloadable urls as the alt chip. [onOpen] gets the index into
@@ -105,8 +108,12 @@ private fun ImageGridView(images: List<ReplyMediaItem>, onOpen: (Int) -> Unit) {
         null -> Unit
         ImageGrid.Single -> {
             val state = rememberMediaImage(images[0].url, TILE_IMAGE_PX)
-            val aspect = (state as? MediaImageState.Ready)?.bitmap?.let { singleImageAspect(it.width, it.height) } ?: DEFAULT_IMAGE_ASPECT
-            ImageTile(images[0], state, Modifier.fillMaxWidth().aspectRatio(aspect).clip(MediaShape)) { onOpen(0) }
+            val aspect = when (state) {
+                is MediaImageState.Failed -> return MediaFailedChip(images[0].name, state.why)
+                is MediaImageState.Ready -> singleImageAspect(state.bitmap.width, state.bitmap.height)
+                is MediaImageState.Loading -> state.ratio?.let(::keptAspect)
+            }
+            ImageTile(images[0], state, Modifier.fillMaxWidth().then(if (aspect == null) Modifier.height(UnknownHeight) else Modifier.aspectRatio(aspect)).clip(MediaShape)) { onOpen(0) }
         }
         ImageGrid.SideBySide -> Row(
             Modifier.fillMaxWidth().height(GridHeight).clip(MediaShape),
@@ -129,11 +136,18 @@ private fun ImageGridView(images: List<ReplyMediaItem>, onOpen: (Int) -> Unit) {
     }
 }
 
-/** A crop-filled tile on `muted`; the alt chip until the pixels arrive or when they never do. */
+/** Why [name] is not shown, on at most three lines. */
+@Composable
+internal fun MediaFailedChip(name: String, why: MediaFailure, modifier: Modifier = Modifier, plays: Boolean = false) {
+    val text = mediaFailureText(name, why, plays)
+    MediaAltChip(text, modifier, description = text, maxLines = 3)
+}
+
+/** A crop-filled tile on `muted`: a picture glyph until the pixels arrive, the reason when they never do. */
 @Composable
 private fun ImageTile(item: ReplyMediaItem, state: MediaImageState, modifier: Modifier, more: Int = 0, onClick: () -> Unit) {
     val colors = TroupeTheme.colors
-    val label = item.alt.ifEmpty { "image" }
+    val label = (state as? MediaImageState.Failed)?.let { mediaFailureText(item.name, it.why) } ?: item.alt.ifEmpty { "image" }
     Box(
         modifier
             .background(colors.muted)
@@ -141,10 +155,10 @@ private fun ImageTile(item: ReplyMediaItem, state: MediaImageState, modifier: Mo
             .semantics { contentDescription = if (more > 0) "$label, $more more" else label },
         contentAlignment = Alignment.Center,
     ) {
-        if (state is MediaImageState.Ready) {
-            Image(state.bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        } else {
-            MediaAltChip(item.alt, Modifier.clearAndSetSemantics {}.padding(8.dp))
+        when (state) {
+            is MediaImageState.Ready -> Image(state.bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            is MediaImageState.Loading -> Icon(TroupeIcons.ImageIcon, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(20.dp))
+            is MediaImageState.Failed -> MediaFailedChip(item.name, state.why, Modifier.clearAndSetSemantics {}.padding(8.dp))
         }
         if (more > 0) {
             Box(Modifier.fillMaxSize().background(colors.background.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
@@ -154,12 +168,16 @@ private fun ImageTile(item: ReplyMediaItem, state: MediaImageState, modifier: Mo
     }
 }
 
-/** v2 `.vid`: 190dp, the poster (or `muted`), a 52dp play disc, the duration badge once known. */
+/**
+ * v2 `.vid`: 190dp, the poster (or `muted`), a 52dp play disc, the duration badge once known. A video
+ * on the computer is not fetched before it is played: its badge says how much that will load.
+ */
 @Composable
 private fun VideoTile(item: ReplyMediaItem, onClick: () -> Unit) {
     val colors = TroupeTheme.colors
     val info = rememberVideoInfo(item.url)
-    val duration = info?.durationMs?.let(::formatDuration)
+    info?.failure?.let { return MediaFailedChip(item.name, it, plays = true) }
+    val duration = info?.durationMs?.let(::formatDuration) ?: info?.sizeBytes?.let(::formatFileSize)
     val label = item.alt.ifEmpty { "video" }
     Box(
         Modifier

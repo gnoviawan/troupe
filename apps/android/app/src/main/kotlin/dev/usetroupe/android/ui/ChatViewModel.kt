@@ -115,6 +115,7 @@ import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
 import dev.usetroupe.android.session.SubagentStopResult
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -497,7 +498,12 @@ class ChatViewModel(
     val linkPreviews = HostLinkPreviews { sessions.workspace.value?.linkPreviews }
 
     /** Images, posters and durations of replies and attachments, cached across chats and composers. */
-    val mediaLoader = ReplyMediaLoader()
+    val mediaLoader = ReplyMediaLoader(
+        // Android makes this property the app's own cache folder.
+        ComputerFiles(File(System.getProperty("java.io.tmpdir").orEmpty(), "computer-media")) { host ->
+            sessions.workspace.value?.takeIf { it.hostId == host }?.media
+        },
+    )
 
     /** The tool calls of [cardStore]'s cards, which end with it. A card's chat is found again for each call. */
     private val cardCalls = CardToolCalls(
