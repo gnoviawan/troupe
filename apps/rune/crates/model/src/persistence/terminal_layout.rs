@@ -240,3 +240,7 @@ pub fn transient(code: &str) -> bool {
 #[cfg(test)]
 #[path = "terminal_layout_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "terminal_layout_props_tests.rs"]
+mod props_tests;

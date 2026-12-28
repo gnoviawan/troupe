@@ -72,6 +72,7 @@ enum class RowWeight(internal val font: FontWeight) {
  * line with a strong part (the project) and a quiet part that fades (what happens). At least 58dp, or
  * 44dp without a second line. A press fills it after 50ms.
  *
+ * @param title an `AnnotatedString` marks what a search found
  * @param meta a time, a count or a stat, tabular; an `AnnotatedString` colours its parts
  * @param quietColor `warning` when it needs you, `destructive` when it failed; muted otherwise
  * @param glyph 13dp in front of the second line, for an agent's mark
@@ -81,7 +82,7 @@ enum class RowWeight(internal val font: FontWeight) {
  */
 @Composable
 fun ListRow(
-    title: String,
+    title: CharSequence,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     mark: RowMark? = null,
@@ -155,7 +156,7 @@ private val LEADING_OVERHANG = 14.dp
  * break in the middle: a file is known by its whole name.
  */
 @Composable
-private fun FirstLine(title: String, style: TextStyle, end: @Composable RowScope.() -> Unit) {
+private fun FirstLine(title: CharSequence, style: TextStyle, end: @Composable RowScope.() -> Unit) {
     val longestWord = if (largeText()) title.split(' ').maxOf { sizeOf(it, style).width } else 0.dp
     Layout(
         content = {
@@ -184,7 +185,8 @@ private fun FirstLine(title: String, style: TextStyle, end: @Composable RowScope
 private fun SecondLine(strong: String?, quiet: CharSequence?, quietColor: Color, glyph: (@Composable () -> Unit)?) {
     val colors = TroupeTheme.colors
     val style = TroupeTheme.typography.listSecond
-    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+    val large = largeText()
+    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = if (large) Alignment.Top else Alignment.CenterVertically) {
         if (glyph != null) Box(Modifier.size(13.dp), contentAlignment = Alignment.Center) { glyph() }
         if (strong != null) {
             Text(
@@ -201,10 +203,10 @@ private fun SecondLine(strong: String?, quiet: CharSequence?, quietColor: Color,
                 quiet.annotated(),
                 style = style,
                 color = if (quietColor.isSpecified) quietColor else colors.mutedForeground,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Clip,
-                modifier = Modifier.weight(1f).fadeEnd(20.dp),
+                maxLines = if (large) 2 else 1,
+                softWrap = large,
+                overflow = if (large) TextOverflow.Ellipsis else TextOverflow.Clip,
+                modifier = Modifier.weight(1f).then(if (large) Modifier else Modifier.fadeEnd(20.dp)),
             )
         }
     }

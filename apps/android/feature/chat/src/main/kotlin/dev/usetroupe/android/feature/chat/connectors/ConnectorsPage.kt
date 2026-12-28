@@ -1,13 +1,17 @@
 package dev.usetroupe.android.feature.chat.connectors
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -88,7 +92,19 @@ internal fun ConnectorsPage(state: ConnectorsUiState, computer: String, enabled:
     if (state.rows.isEmpty()) RowNote("No connectors yet. Add one and every agent on $computer can use it.")
     state.rows.forEach { row -> key(row.id) { ConnectorRow(row, movable, state.viewOnly == null, onEvent) } }
     if (state.viewOnly == null) {
-        SheetRow("Add a connector", icon = TroupeIcons.Plus, enabled = movable, onClick = { onEvent(ConnectorEvent.Add) }, modifier = Modifier.testTag("connectors-add"))
+        SheetRow(
+            "Add a connector",
+            // As wide as the tiles above it, so the names stand under each other.
+            leading = {
+                Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                    val tint = if (movable) TroupeTheme.colors.secondaryForeground else TroupeTheme.colors.disabledForeground
+                    Icon(TroupeIcons.Plus, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+                }
+            },
+            enabled = movable,
+            onClick = { onEvent(ConnectorEvent.Add) },
+            modifier = Modifier.testTag("connectors-add"),
+        )
     }
     when {
         state.viewOnly != null -> WatchingNote(state.viewOnly, computer, onEvent)
@@ -185,18 +201,22 @@ private fun WatchingNote(card: ViewOnlyCard, computer: String, onEvent: (Connect
 @Composable
 internal fun RestartFooter(restart: RestartUi, onEvent: (ConnectorEvent) -> Unit) {
     var asking by rememberSaveable { mutableStateOf(false) }
-    val stops = (restart as? RestartUi.Ready)?.stopsBackgroundWork == true
-    if (asking && stops) {
+    val ready = restart as? RestartUi.Ready
+    val stops = ready?.stopsBackgroundWork == true
+    // Work that starts later is another question.
+    LaunchedEffect(stops) { if (!stops) asking = false }
+    if (stops && (asking || ready?.asks == true)) {
+        val close = { event: ConnectorEvent ->
+            asking = false
+            onEvent(event)
+        }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             FooterText("A restart stops the work this chat still does in the background.")
             ButtonRow {
-                TroupeButton("Cancel", { asking = false }, variant = TroupeButtonVariant.Secondary, size = TroupeButtonSize.Phone)
+                TroupeButton("Cancel", { close(ConnectorEvent.KeepChat) }, variant = TroupeButtonVariant.Secondary, size = TroupeButtonSize.Phone)
                 TroupeButton(
                     text = "Restart chat",
-                    onClick = {
-                        asking = false
-                        onEvent(ConnectorEvent.RestartChat(mayStopWork = true))
-                    },
+                    onClick = { close(ConnectorEvent.RestartChat(mayStopWork = true)) },
                     size = TroupeButtonSize.Phone,
                     modifier = Modifier.testTag("connectors-restart-confirm"),
                 )
@@ -214,11 +234,7 @@ internal fun RestartFooter(restart: RestartUi, onEvent: (ConnectorEvent) -> Unit
         if (restart is RestartUi.Ready) {
             TroupeButton(
                 text = "Restart chat",
-                onClick = {
-                    // Work can start in this very moment: the restart then does nothing, and the question comes up here.
-                    asking = true
-                    if (!stops) onEvent(ConnectorEvent.RestartChat())
-                },
+                onClick = { if (stops) asking = true else onEvent(ConnectorEvent.RestartChat()) },
                 variant = TroupeButtonVariant.Secondary,
                 size = TroupeButtonSize.PhoneSmall,
                 modifier = Modifier.testTag("connectors-restart"),

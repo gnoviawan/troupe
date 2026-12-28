@@ -41,6 +41,7 @@ import dev.usetroupe.android.feature.hosts.CachedRole
 import dev.usetroupe.android.feature.hosts.ConnectSignInEvent
 import dev.usetroupe.android.feature.hosts.OfflineHostChatsEvent
 import dev.usetroupe.android.feature.hosts.OfflineHostEvent
+import dev.usetroupe.android.feature.hosts.OfflineWhy
 import dev.usetroupe.android.feature.hosts.HostPickerEvent
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
@@ -232,8 +233,9 @@ class ViewModelsTest {
 
         advanceTimeBy(1_001)
         runCurrent()
-        val offline = (vm.cover.value as HostCover.Offline).state.chats
-        assertTrue(offline.reconnecting)
+        val away = (vm.cover.value as HostCover.Offline).state
+        assertEquals(OfflineWhy.CantReach(reason = null), away.why)
+        val offline = away.chats
         assertFalse(offline.loading)
         assertEquals(listOf(CachedChatUi("chat-1", "Fix the login", "All green.", "5m")), offline.chats)
 
@@ -561,7 +563,7 @@ class ViewModelsTest {
         vm.setChatOnScreen("c2")
         send(vm, ShellEvent.OpenChatMenu("c2"))
         send(vm, ShellEvent.RequestDeleteChat("c2"))
-        assertEquals("Delete this chat?", vm.state.value.confirm?.title)
+        assertEquals("Delete “Add dark mode to settings”?", vm.state.value.confirm?.title)
         send(vm, ShellEvent.ConfirmDeleteChat)
         runCurrent()
         assertEquals(listOf("c2"), ws.deletes)
@@ -1136,7 +1138,7 @@ class ViewModelsTest {
         runCurrent()
         assertTrue(vm.composer.value.busy)
 
-        vm.onComposer(ComposerEvent.MoveQueued(0, 1))
+        vm.onComposer(ComposerEvent.MoveQueued("q1", 1))
         runCurrent()
         assertEquals(listOf("q2", "q1"), prompt.value.queued.map { it.id })
 
@@ -1167,6 +1169,15 @@ class ViewModelsTest {
         prompt.value = PromptState(lastError = PromptError("internal", "It broke"))
         runCurrent()
         assertFalse("another failure starts closed", (vm.composer.value.notice as ComposerNotice.TurnError).detailsOpen)
+    }
+
+    @Test
+    fun aRefusedMessageThatWaitsInTheQueueIsNotSentAgain() {
+        val refused = PromptState(lastError = PromptError(null, "Codex did not switch to the mode you picked.", queued = true))
+        val notice = ChatMapping.notice(null, refused) as ComposerNotice.TurnError
+        assertEquals("The message was not sent.", notice.title)
+        assertEquals("Codex did not switch to the mode you picked.", notice.message)
+        assertFalse("Try again would send the message before it a second time", notice.canRetry)
     }
 
     @Test

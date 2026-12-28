@@ -22,8 +22,13 @@ impl State {
                 WsRequestType::SpawnAgent,
                 json!({ "config": config, "projectId": project_id, "sessionId": session_id }),
             ),
-            Effect::NewSession { agent_id, cwd, mcp_servers, ephemeral, promotable, project_id, additional_directories, .. } => {
+            Effect::NewSession { agent_id, cwd, mcp_servers, ephemeral, promotable, project_id, additional_directories, session_kind, .. } => {
                 let mut payload = json!({ "agentId": agent_id, "cwd": cwd, "mcpServers": mcp_servers, "ephemeral": ephemeral });
+                // A quick chat's agent switch: the host keeps the chat's folder (`cwd`), or
+                // mints one when it is empty.
+                if session_kind.as_deref() == Some("quick") {
+                    payload["kind"] = json!("quick");
+                }
                 if *promotable {
                     payload["promotable"] = json!(true);
                 }
@@ -126,8 +131,8 @@ impl State {
                 self.session.workspace.step(model::workspace::Event::RemapAgentChatSession(from.clone(), to.clone(), None));
                 return None;
             }
-            Effect::DeleteSessionTempFiles { session_id } => {
-                self.delete_session_temps(session_id);
+            Effect::DeleteSessionTempFiles { session_id, queued } => {
+                self.delete_session_temps(session_id, queued);
                 // The chat closed: its worktree card and finished progress go with it.
                 self.forget_session_card(session_id);
                 return None;
@@ -177,6 +182,8 @@ impl State {
                     && self.settle_delete(session_id)
                 {
                     self.session.chats.remove(session_id);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    crate::thread_window::native::end_chat(self, session_id);
                     self.remove_offline_cached_chat(session_id);
                     self.github_unlink_chat(session_id);
                 }

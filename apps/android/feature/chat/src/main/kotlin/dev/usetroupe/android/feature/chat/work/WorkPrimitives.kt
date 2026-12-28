@@ -4,12 +4,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -19,9 +15,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
@@ -34,11 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -56,7 +45,7 @@ import dev.usetroupe.android.core.design.TroupeTheme
 
 /*
  * Shared pieces of the work rows: the chat row metrics, the chevron, the "chat" collapse, the
- * comet spinner, the thinking label and the diff stat.
+ * thinking label and the diff stat.
  */
 
 /** `CHAT_ROW_MIN_H` / `CHAT_HIT_MIN_H` on a coarse pointer (`chat-layout.ts:44,59`). */
@@ -127,48 +116,6 @@ internal fun ColumnScope.ChatCollapse(
 @Composable
 internal fun ColumnScope.ChatCollapse(open: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     ChatCollapse(rememberCollapseState(open), modifier, content)
-}
-
-/**
- * The "comet" spinner: a ring 12% of its size thick whose stroke fades from transparent to the ink
- * round to a head dot at the top, one lap per 500ms; still under reduced motion
- * (`ui/spinner.tsx`, `index.css:1510-1559`).
- */
-@Composable
-internal fun CometSpinner(
-    modifier: Modifier = Modifier,
-    size: Dp = 13.dp,
-    color: Color = TroupeTheme.colors.mutedForeground,
-) {
-    val reduced = TroupeTheme.reducedMotion
-    val turn = if (reduced) {
-        null
-    } else {
-        rememberInfiniteTransition(label = "comet").animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(tween(TroupeDurations.VERY_SLOW, easing = LinearEasing)),
-            label = "comet-turn",
-        )
-    }
-    Canvas(modifier.size(size)) {
-        val stroke = this.size.minDimension * 0.12f
-        val radius = (this.size.minDimension - stroke) / 2f
-        rotate(turn?.value ?: 0f) {
-            drawCircle(
-                brush = Brush.sweepGradient(
-                    0f to color.copy(alpha = 0f),
-                    0.25f to color.copy(alpha = 0f),
-                    1f to color,
-                    center = center,
-                ),
-                radius = radius,
-                style = Stroke(width = stroke, cap = StrokeCap.Round),
-            )
-            // Sweep gradients start at 3 o'clock; the head sits where the tail ends.
-            drawCircle(color = color, radius = stroke * 0.75f, center = Offset(center.x + radius, center.y))
-        }
-    }
 }
 
 /**
@@ -267,11 +214,4 @@ internal fun thoughtAnnotated(text: String): AnnotatedString {
             }
         }
     }
-}
-
-/** Transparent until pressed, then `foreground` at [alpha] (rows on the popover). */
-@Composable
-internal fun pressFill(interaction: MutableInteractionSource, alpha: Float = 0.06f): Color {
-    val pressed by interaction.collectIsPressedAsState()
-    return if (pressed) TroupeTheme.colors.foreground.copy(alpha = alpha) else Color.Transparent
 }

@@ -5,7 +5,7 @@
 use rune::{El, Icon, el, icon, row, text};
 use theme::Tokens;
 
-use crate::type_::sans;
+use crate::type_::TEXT_XS;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MarkerVariant {
@@ -49,7 +49,7 @@ impl Marker {
         if let Some(i) = self.glyph {
             e = e.child(icon(i, 14.0).color(ink).a11y_hidden());
         }
-        e = e.child(text(self.label).font(sans(12.0, 400.0, 16.0)).color(ink));
+        e = e.child(text(self.label).font(TEXT_XS).color(ink));
         match self.variant {
             MarkerVariant::Default => e,
             MarkerVariant::Border => e.pb(9.0).border_sides([0.0, 0.0, 1.0, 0.0], c.border),

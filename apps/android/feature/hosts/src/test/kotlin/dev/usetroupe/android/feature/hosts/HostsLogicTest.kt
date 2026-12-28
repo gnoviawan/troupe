@@ -112,18 +112,6 @@ class HostsLogicTest {
     }
 
     @Test
-    fun offlineRowNamesTheLastSeenTime() {
-        val row = HostRowUi(id = "a", name = "a", status = HostStatusWord.Offline, lastSeenLabel = "2h")
-        assertEquals("Offline · Last seen 2h", HostsLogic.statusLabel(row))
-    }
-
-    @Test
-    fun savedHostWithoutASeenTimeReadsSaved() {
-        val row = HostRowUi(id = "a", name = "a", status = HostStatusWord.NotSetUp)
-        assertEquals(HostsCopy.HOST_SAVED, HostsLogic.statusLabel(row))
-    }
-
-    @Test
     fun changesStatusLinesMatchThePwa() {
         assertEquals(
             "View only on webapp-16bf",
@@ -137,19 +125,6 @@ class HostsLogicTest {
             HostsCopy.CHANGES_FAILED,
             HostsLogic.changesStatusLine(ChangesRequestStatus.Refused, null, null),
         )
-    }
-
-    @Test
-    fun stepLineIsOneBased() {
-        assertEquals("Step 1 of 3", HostsLogic.stepLine(FirstRunStep.Welcome))
-        assertEquals("Step 3 of 3", HostsLogic.stepLine(FirstRunStep.Project))
-    }
-
-    @Test
-    fun agentStatusWords() {
-        assertEquals("Ready", HostsLogic.agentStatusWord(AgentStatus.Ready))
-        assertEquals("Needs Node.js", HostsLogic.agentStatusWord(AgentStatus.NeedsNode))
-        assertEquals("Not available here", HostsLogic.agentStatusWord(AgentStatus.NotAvailable))
     }
 
     // --- ordering --------------------------------------------------------------

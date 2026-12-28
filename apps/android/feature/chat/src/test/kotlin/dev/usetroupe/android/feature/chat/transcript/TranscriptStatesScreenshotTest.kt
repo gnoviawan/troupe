@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
@@ -29,6 +29,7 @@ import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.sheet.SheetLayer
 import dev.usetroupe.android.feature.chat.composer.ChatComposer
 import dev.usetroupe.android.feature.chat.composer.ComposerFakes
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
@@ -65,7 +66,7 @@ class TranscriptStatesScreenshotTest {
         composeRule.setContent {
             TroupeTheme(dark = dark, reducedMotion = true) {
                 CompositionLocalProvider(LocalWorkEnvironment provides WorkEnvironment(nowMs = TranscriptFakes.THINKING_STARTED_AT + 3_000)) {
-                    TranscriptOverlayBox(Modifier.background(TroupeTheme.colors.terminalBg)) {
+                    SheetLayer(Modifier.background(TroupeTheme.colors.terminalBg)) {
                         Column(Modifier.fillMaxSize()) {
                             StandInChatHeader(title, state.agent, status)
                             Box(Modifier.weight(1f)) {
@@ -186,7 +187,7 @@ internal fun StandInChatHeader(title: String, agent: TranscriptAgent?, status: S
     val colors = TroupeTheme.colors
     val tone = if (warning) colors.warning else colors.destructive
     Row(
-        Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp),
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {

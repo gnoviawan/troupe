@@ -1,5 +1,6 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.core.design.clockTime
 import dev.usetroupe.android.core.model.TerminalSetEntry
 import dev.usetroupe.android.core.terminal.ScreenLine
 import dev.usetroupe.android.core.terminal.TerminalKey
@@ -44,12 +45,13 @@ object TerminalMapping {
         lastOutputAtMs = screen.lastOutputAtMs,
     )
 
+    /** A refused claim says nothing about the shell. While the host lists the terminal it may still run. */
     fun status(status: TerminalStatus?, entry: TerminalSetEntry?): TerminalStatusUi = when (status) {
         null -> TerminalStatusUi.NotOpen(elsewhere = entry?.attached == true)
         TerminalStatus.Connecting -> TerminalStatusUi.Connecting
         TerminalStatus.Live -> TerminalStatusUi.Live
         is TerminalStatus.Exited -> TerminalStatusUi.Exited(status.exitCode, status.signal)
-        is TerminalStatus.Lost -> TerminalStatusUi.Ended(status.message)
+        is TerminalStatus.Lost -> if (entry == null) TerminalStatusUi.Ended(status.message) else TerminalStatusUi.NotOpen(entry.attached)
     }
 
     /** "Terminal <n>" by position for a terminal this phone never named. */
@@ -64,6 +66,7 @@ object TerminalMapping {
         now: Long,
         zone: ZoneId,
         locale: Locale,
+        closing: Set<String> = emptySet(),
     ): List<TerminalRowUi> = facts.mapIndexed { index, f ->
         val cwd = f.glance?.cwd ?: f.entry?.cwd
         val lastLine = f.glance?.lastLine
@@ -71,7 +74,7 @@ object TerminalMapping {
             id = f.id,
             name = name(f.id, index, names),
             folder = cwd?.takeIf { lastLine == null || it.trimEnd('/') != projectPath?.trimEnd('/') }?.let(::baseName),
-            status = status(f.glance?.status, f.entry),
+            status = if (f.id in closing) TerminalStatusUi.Closing else status(f.glance?.status, f.entry),
             lastLine = lastLine,
             time = f.glance?.lastOutputAtMs?.let { rowTime(it, now, zone, locale) },
         )
@@ -105,50 +108,23 @@ object TerminalMapping {
         } else {
             null
         }
-        return ExitedUi(s.exitCode, s.signal, exitedAtMs?.let { exitedWhen(it, now, zone, locale) }, lastError)
+        return ExitedUi(s.exitCode, s.signal, exitedAtMs?.let { rowTime(it, now, zone, locale) }, lastError)
     }
 
-    /** "9:38, 3m ago". */
-    fun exitedWhen(at: Long, now: Long, zone: ZoneId, locale: Locale): String {
-        val clock = DateTimeFormatter.ofPattern("H:mm", locale).format(Instant.ofEpochMilli(at).atZone(zone))
-        return "$clock, ${ago(at, now)}"
-    }
-
-    /** "Just now", "<n>m ago", "<n>h ago", "<n>d ago" (the web's command history words). */
-    fun ago(at: Long, now: Long): String {
-        val minutes = (now - at).coerceAtLeast(0) / 60_000L
-        return when {
-            minutes < 1 -> "Just now"
-            minutes < 60 -> "${minutes}m ago"
-            minutes < 24 * 60 -> "${minutes / 60}h ago"
-            else -> "${minutes / (24 * 60)}d ago"
-        }
-    }
-
-    /** "Today 9:12", "Yesterday 18:40", "12 Dec". */
-    fun snapshotWhen(at: Long, now: Long, zone: ZoneId, locale: Locale): String {
-        val time = Instant.ofEpochMilli(at).atZone(zone)
-        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        val clock = DateTimeFormatter.ofPattern("H:mm", locale).format(time)
-        return when (time.toLocalDate()) {
-            today -> "Today $clock"
-            today.minusDays(1) -> "Yesterday $clock"
-            else -> DateTimeFormatter.ofPattern("d MMM", locale).format(time)
-        }
-    }
-
-    fun history(entries: List<HistoryEntry>, now: Long): List<HistoryCommandUi> =
-        entries.map { HistoryCommandUi(it.command, it.terminalName, ago(it.atMs, now)) }
+    fun history(entries: List<HistoryEntry>, now: Long, zone: ZoneId, locale: Locale): List<HistoryCommandUi> =
+        entries.map { HistoryCommandUi(it.command, it.terminalName, rowTime(it.atMs, now, zone, locale)) }
 
     /** New terminal's Recent chips: distinct commands, newest first. */
     fun recent(entries: List<HistoryEntry>, limit: Int = 4): List<String> = entries.map { it.command }.distinct().take(limit)
 
     fun snapshots(list: List<Snapshot>, now: Long, zone: ZoneId, locale: Locale): List<SnapshotUi> =
-        list.map { s -> SnapshotUi(s.id, oneLine(s.name), snapshotWhen(s.createdAtMs, now, zone, locale), s.terminals.map { oneLine(it.name) }) }
+        list.map { s -> SnapshotUi(s.id, oneLine(s.name), rowTime(s.createdAtMs, now, zone, locale), s.terminals.map { oneLine(it.name) }) }
 
-    /** The name of saved screens nobody named: "28 Dec, 9:12". It is read on other days, so it holds the date. */
-    fun savedName(now: Long, zone: ZoneId, locale: Locale): String =
-        DateTimeFormatter.ofPattern("d MMM, H:mm", locale).format(Instant.ofEpochMilli(now).atZone(zone))
+    /** The name of saved screens nobody named: "28 Dec, 09:12". It is read on other days, so it holds the date. */
+    fun savedName(now: Long, zone: ZoneId, locale: Locale): String {
+        val time = Instant.ofEpochMilli(now).atZone(zone)
+        return "${DateTimeFormatter.ofPattern("d MMM", locale).format(time)}, ${clockTime(time, locale)}"
+    }
 
     /** The newest saved screens, as the list shows them under the terminals. */
     fun saved(list: List<Snapshot>, now: Long, zone: ZoneId, locale: Locale): List<SavedScreenUi> =

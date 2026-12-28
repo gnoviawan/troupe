@@ -28,6 +28,7 @@ use crate::remote::connect_service::{
     UpdateConnectSettingsInput,
 };
 use crate::web::auth::{
+    approving_off::{approving_off_body, ApprovingOff},
     connect_grant::{
         default_workspace_root, resolve_workspace_root_canonical, validate_workspace_root,
         ConnectConfigFile,
@@ -185,6 +186,7 @@ pub async fn post_link(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     principal: Option<Extension<DevicePrincipal>>,
+    approving_off: Option<Extension<ApprovingOff>>,
     Json(req): Json<ConnectLinkHttpRequest>,
 ) -> Json<IpcBody<ConnectLinkStatus>> {
     let dir = match ensure_http_connect_manager(
@@ -197,6 +199,10 @@ pub async fn post_link(
         Ok(dir) => dir,
         Err(refused) => return refused,
     };
+    // See `connect.link`: the new account's devices may approve.
+    if approving_off.is_some() {
+        return Json(approving_off_body());
+    }
     match link_host(
         &dir,
         Some(&state.registry),

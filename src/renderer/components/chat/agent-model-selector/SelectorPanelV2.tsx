@@ -11,9 +11,10 @@ import {
   useState
 } from 'react'
 import { toast } from 'sonner'
-import { MoreHorizontal, Search } from '@/components/icons'
+import { MoreHorizontal, RefreshCw, Search } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { BAND_FOCUS_CLASS, INNER_FIELD_FOCUS_CLASS } from '@/components/ui/panel-styles'
+import { Spinner } from '@/components/ui/spinner'
 import { logFrontendError } from '@/lib/log-api'
 import { cn } from '@/lib/utils'
 import { flattenConfigOptionValues } from '../chat-input-bar-config'
@@ -27,6 +28,7 @@ import {
   useFavoriteModels,
   useFavoritesStore
 } from './favorite-models'
+import { ModelRows } from './ModelRows'
 import { PanelAgentSetup, usePanelAgentSetup } from './PanelAgentSetup'
 import { type ChoiceSection, moveFocus, OptionRow, OptionSwitchRow } from './SelectorOptionRows'
 import type { SelectorPanelProps } from './SelectorPanel'
@@ -327,10 +329,10 @@ export function SelectorPanelV2(props: SelectorPanelV2Props): React.JSX.Element 
     target?.focus()
   }, [favorites])
 
-  const rows = (
+  const modelRow = (
     configId: string | null,
     catalog: ModelCatalog | null,
-    options: CatalogModel[],
+    model: CatalogModel,
     selectedValue: string | undefined,
     /** Rows from several agents: another agent's row says whose it is. */
     mixed: boolean,
@@ -340,51 +342,64 @@ export function SelectorPanelV2(props: SelectorPanelV2Props): React.JSX.Element 
     // The row's own agent, never the open tab: Favorites and search mix agents.
     const tab = tabOf(configId)
     const inFavorites = fav !== undefined
-    return options.map((model) => {
-      const key = fav?.favorite ?? (configId ? state.favoriteKeyFor(configId, model.value) : null)
-      const rowKey = rowKeyOf(configId, model.value, fav?.favorite)
-      return (
-        <DenseModelRow
-          key={
-            fav ? `${FAVORITES_PREFIX}${favoriteId(fav.favorite)}` : `${configId}\0${model.value}`
-          }
-          name={fav ? favoriteRowName(model.name, fav.label) : model.name}
-          tooltip={
-            [model.description, configId === sw.currentConfigId ? capabilities : null]
-              .filter(Boolean)
-              .join('\n\n') || undefined
-          }
-          selected={model.value === selectedValue}
-          glyph={tab ? <TabGlyph tab={tab} /> : null}
-          agentId={configId}
-          agentName={mixed && configId !== effectiveId ? tab?.name : undefined}
-          // Only the active model has session options. Each of its rows (the list
-          // row, its Favorites copy) gets the same Edit over that one session state.
-          edit={configId === effectiveId && model.value === selectedValue ? edit : undefined}
-          inFavorites={inFavorites}
-          rowKey={rowKey}
-          highlighted={rowKey === highlightKey}
-          favorite={
-            key
-              ? {
-                  on: starred.has(favoriteId(key)),
-                  entry: inFavorites ? favoriteEntryId(key) : undefined,
-                  onToggle: () => toggleFavorite(key, inFavorites)
-                }
-              : undefined
-          }
-          disabled={disabled}
-          touch={touch}
-          reduced={reduced}
-          onPick={() => {
-            const active = document.activeElement as HTMLElement | null
-            if (active?.dataset.rowKey === rowKey) pickedRow.current = rowKey
-            state.pick(configId, catalog, model.value, fav?.favorite.options)
-          }}
-        />
-      )
-    })
+    const key = fav?.favorite ?? (configId ? state.favoriteKeyFor(configId, model.value) : null)
+    const rowKey = rowKeyOf(configId, model.value, fav?.favorite)
+    return (
+      <DenseModelRow
+        key={fav ? `${FAVORITES_PREFIX}${favoriteId(fav.favorite)}` : `${configId}\0${model.value}`}
+        name={fav ? favoriteRowName(model.name, fav.label) : model.name}
+        tooltip={
+          [model.description, configId === sw.currentConfigId ? capabilities : null]
+            .filter(Boolean)
+            .join('\n\n') || undefined
+        }
+        selected={model.value === selectedValue}
+        glyph={tab ? <TabGlyph tab={tab} /> : null}
+        agentId={configId}
+        agentName={mixed && configId !== effectiveId ? tab?.name : undefined}
+        // Only the active model has session options. Each of its rows (the list
+        // row, its Favorites copy) gets the same Edit over that one session state.
+        edit={configId === effectiveId && model.value === selectedValue ? edit : undefined}
+        inFavorites={inFavorites}
+        rowKey={rowKey}
+        highlighted={rowKey === highlightKey}
+        favorite={
+          key
+            ? {
+                on: starred.has(favoriteId(key)),
+                entry: inFavorites ? favoriteEntryId(key) : undefined,
+                onToggle: () => toggleFavorite(key, inFavorites)
+              }
+            : undefined
+        }
+        disabled={disabled}
+        touch={touch}
+        reduced={reduced}
+        onPick={() => {
+          const active = document.activeElement as HTMLElement | null
+          if (active?.dataset.rowKey === rowKey) pickedRow.current = rowKey
+          state.pick(configId, catalog, model.value, fav?.favorite.options)
+        }}
+      />
+    )
   }
+
+  const rows = (
+    configId: string | null,
+    catalog: ModelCatalog | null,
+    options: CatalogModel[],
+    selectedValue: string | undefined,
+    mixed: boolean
+  ): ReactNode => (
+    <ModelRows
+      touch={touch}
+      count={options.length}
+      selected={
+        selectedValue === undefined ? -1 : options.findIndex((m) => m.value === selectedValue)
+      }
+      row={(i) => modelRow(configId, catalog, options[i], selectedValue, mixed)}
+    />
+  )
 
   const agentRow = (
     tab: AgentTab,
@@ -413,9 +428,15 @@ export function SelectorPanelV2(props: SelectorPanelV2Props): React.JSX.Element 
         ) : (
           <>
             {rows(effectiveId, effectiveCatalog, view.own, modelValue, true)}
-            {view.others.map(({ configId, catalog, model }) =>
-              rows(configId, catalog, [model], undefined, true)
-            )}
+            <ModelRows
+              touch={touch}
+              count={view.others.length}
+              selected={-1}
+              row={(index) => {
+                const { configId, catalog, model } = view.others[index]
+                return modelRow(configId, catalog, model, undefined, true)
+              }}
+            />
             {view.agents.map((tab) =>
               agentRow(tab, `agent\0${tab.configId}`, () => {
                 state.setQuery('')
@@ -479,10 +500,10 @@ export function SelectorPanelV2(props: SelectorPanelV2Props): React.JSX.Element 
               <div role="group" aria-labelledby={favoritesLabelId}>
                 <SectionLabel id={favoritesLabelId}>Favorites</SectionLabel>
                 {view.favorites.map((favorite) =>
-                  rows(
+                  modelRow(
                     favorite.configId,
                     favorite.catalog,
-                    [favorite.model],
+                    favorite.model,
                     favorite.active ? modelValue : undefined,
                     true,
                     favorite
@@ -602,9 +623,9 @@ export function SelectorPanelV2(props: SelectorPanelV2Props): React.JSX.Element 
     glyph: <TabGlyph tab={tab} colorClassName="text-current" />,
     selected: !showingMore && agentTabSelected(tab, viewId),
     title: state.hasUpdate(tab) ? `${tab.name} · update available` : tab.name,
-    onSelect: () => {
+    onSelect: (reason) => {
       setup.leave()
-      state.openAgent(tab)
+      state.openAgent(tab, reason)
     }
   }))
   if (tabs.overflow.length > 0) {
@@ -724,6 +745,24 @@ export function SelectorPanelV2(props: SelectorPanelV2Props): React.JSX.Element 
             touch ? 'text-base' : 'text-xs'
           )}
         />
+        {state.refreshModels && viewTab ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size={touch ? 'touch' : 'icon-xs'}
+            aria-label={`Refresh ${viewTab.name} models`}
+            title={`Refresh ${viewTab.name} models`}
+            disabled={disabled || state.modelsRefreshing}
+            onClick={state.refreshModels}
+            className={cn('shrink-0', touch && 'w-11')}
+          >
+            {state.modelsRefreshing ? (
+              <Spinner size={touch ? 16 : 13} decorative />
+            ) : (
+              <RefreshCw size={touch ? 16 : 13} aria-hidden="true" />
+            )}
+          </Button>
+        ) : null}
         {view.kind === 'search' ? (
           <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{view.count}</span>
         ) : null}
@@ -758,7 +797,7 @@ export function SelectorPanelV2(props: SelectorPanelV2Props): React.JSX.Element 
           className={cn(
             AGENT_TRACK_CLASS.listMaxHeight,
             // Rows truncate inside it; overflow-x-hidden only backs that up.
-            'min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain',
+            'relative min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain',
             pad,
             'py-1'
           )}

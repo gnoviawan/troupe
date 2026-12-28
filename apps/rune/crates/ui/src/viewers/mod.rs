@@ -162,7 +162,7 @@ impl Viewers {
                 let size = bytes.len() as u64;
                 if viewer.kind == MediaKind::Image {
                     let content = match &self.images {
-                        Some(cache) => Ok(Content::Image(cache.load(bytes))),
+                        Some(cache) => Ok(Content::Image(cache.load(model::picture_bytes::picture_bytes(&bytes)))),
                         None => Err("no image decoder".to_owned()),
                     };
                     self.ready(path, size, content);

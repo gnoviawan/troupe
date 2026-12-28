@@ -2,17 +2,12 @@ package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -22,11 +17,13 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeButton
+import dev.usetroupe.android.core.design.TroupeButtonSize
+import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeLayout
-import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.hairlineBottom
+import dev.usetroupe.android.core.design.sheet.LocalPageScrims
 
 /**
  * Home's composer, the one place a chat starts. While it is open it dims the page over it, which is
@@ -45,13 +42,14 @@ fun HomeComposer(
     placeholder: String = state.placeholder,
 ) {
     val toLauncher = launcherEvents(onEvent)
+    ClosesOnBack(opening)
     Composer(
         state = state.card(placeholder),
         onEvent = { event ->
             if (event == ComposerCardEvent.Submit) opening.close()
             toLauncher(event)
         },
-        modifier = modifier.dimsThePage(opening, TroupeTheme.colors.background).padding(horizontal = TroupeLayout.RaisedMargin),
+        modifier = modifier.dimsThePage(opening, TroupeTheme.colors.background, LocalPageScrims.current).padding(horizontal = TroupeLayout.RaisedMargin),
         editor = editor,
         voice = voice,
         opening = opening,
@@ -100,52 +98,26 @@ private fun ComposerCardEvent.toLauncher(): LauncherEvent? = when (this) {
     is ComposerCardEvent.Picker -> LauncherEvent.Picker(event)
 }
 
-/**
- * A launcher status banner: `border`/60 under it, padding 12 / 20, a 15 medium title over a 15
- * muted body; 36dp buttons (filled or outline) beside it, or under it for sign-in.
- */
-@OptIn(ExperimentalLayoutApi::class)
+/** What keeps a chat from starting, across the top of the card, with the one button that helps beside it. */
 @Composable
 private fun LauncherBannerView(banner: LauncherBanner, onEvent: (LauncherEvent) -> Unit) {
     val colors = TroupeTheme.colors
-    val text: @Composable () -> Unit = {
-        Column {
-            Text(banner.title, style = TroupeTheme.typography.button, color = if (banner.body == null && banner.actions.isEmpty()) colors.mutedForeground else colors.foreground)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .hairlineBottom(colors.border.copy(alpha = 0.6f), width = 1.dp)
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(banner.title, style = TroupeTheme.typography.button, color = if (banner.body == null && banner.action == null) colors.mutedForeground else colors.foreground)
             banner.body?.let {
                 Text(it, style = TroupeTheme.typography.row, color = colors.mutedForeground, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
             }
         }
-    }
-    val actions: @Composable () -> Unit = {
-        banner.actions.forEach { action ->
-            ComposerButton(
-                onClick = { onEvent(LauncherEvent.BannerActionTapped(action.label)) },
-                style = if (action.primary) ComposerButtonStyle.Primary else ComposerButtonStyle.Secondary,
-                height = 36.dp,
-                horizontalPadding = 12.dp,
-                enabled = action.enabled,
-            ) {
-                when {
-                    action.busy -> TroupeSpinner(size = 14.dp, tint = LocalContentColor.current)
-                    action.icon == BannerIcon.Download -> Icon(TroupeIcons.Download, contentDescription = null, modifier = Modifier.size(14.dp))
-                }
-                ButtonLabel(action.label)
-            }
-        }
-    }
-    val chrome = Modifier
-        .fillMaxWidth()
-        .hairlineBottom(colors.border.copy(alpha = 0.6f), width = 1.dp)
-        .padding(horizontal = 20.dp, vertical = 12.dp)
-    if (banner.stacked) {
-        Column(chrome, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            text()
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { actions() }
-        }
-    } else {
-        Row(chrome, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { text() }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { actions() }
+        banner.action?.let {
+            TroupeButton(it.label, { onEvent(LauncherEvent.BannerActionTapped(it)) }, variant = TroupeButtonVariant.Secondary, size = TroupeButtonSize.PhoneSmall)
         }
     }
 }

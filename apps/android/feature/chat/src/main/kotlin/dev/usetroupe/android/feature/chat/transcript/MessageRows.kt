@@ -35,13 +35,13 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -68,8 +68,11 @@ import dev.usetroupe.android.feature.chat.transcript.markdown.IconAction
 import dev.usetroupe.android.feature.chat.transcript.media.AttachmentPreview
 import dev.usetroupe.android.feature.chat.transcript.media.SentAttachments
 
-/** The PWA's 14px action glyph (`icon-action-button.tsx:53,61`); at 18dp Retry's dashed circle read as a spinner. */
-private val ActionGlyph = 14.dp
+/** v3 `.ma`: 18dp glyphs, 40dp from one to the next, the first 2dp in from the text edge. */
+private val ActionGlyph = 18.dp
+private val ActionWidth = 40.dp
+private val ActionHeight = 48.dp
+private val ActionPull = (ActionWidth - ActionGlyph) / 2 - 2.dp
 
 /** What a message row needs from the screen beyond its own data. */
 internal class MessageCallbacks(
@@ -146,11 +149,11 @@ internal fun UserMessage(
                 }
                 if (hasActions) {
                     ActionRow(alignEnd = true, visible = revealed) {
-                        if (hasText) CopyAction(onCopy = { callbacks.onEvent(TranscriptEvent.Copy(row.copyText)) }, size = 44.dp, glyph = ActionGlyph)
+                        if (hasText) CopyAction(onCopy = { callbacks.onEvent(TranscriptEvent.Copy(row.copyText)) }, size = ActionWidth, height = ActionHeight, glyph = ActionGlyph)
                         if (canEdit) {
-                            IconAction(TroupeIcons.Edit, "Edit", onClick = { callbacks.onEvent(TranscriptEvent.Edit(row.messageId, row.editText)) }, size = 44.dp, glyph = ActionGlyph)
+                            IconAction(TroupeIcons.Edit, "Edit", onClick = { callbacks.onEvent(TranscriptEvent.Edit(row.messageId, row.editText)) }, size = ActionWidth, height = ActionHeight, glyph = ActionGlyph)
                         }
-                        IconAction(TroupeIcons.MoreHorizontal, "More actions", onClick = { callbacks.openSheet(row) }, size = 44.dp, glyph = ActionGlyph)
+                        IconAction(TroupeIcons.MoreHorizontal, "More actions", onClick = { callbacks.openSheet(row) }, size = ActionWidth, height = ActionHeight, glyph = ActionGlyph)
                     }
                 }
             }
@@ -240,7 +243,7 @@ internal fun AssistantMessage(
         } else {
             buildList {
                 add("Copy" to copy)
-                if (row.retryOffered) add("Retry" to { callbacks.onEvent(TranscriptEvent.Retry(row.messageId)) })
+                if (row.retryOffered) add("Try again" to { callbacks.onEvent(TranscriptEvent.Retry(row.messageId)) })
             }
         },
     ) { revealed ->
@@ -257,11 +260,11 @@ internal fun AssistantMessage(
             }
             if (hasActions && !selecting) {
                 ActionRow(alignEnd = false, visible = revealed) {
-                    CopyAction(onCopy = copy, size = 44.dp, glyph = ActionGlyph)
+                    CopyAction(onCopy = copy, size = ActionWidth, height = ActionHeight, glyph = ActionGlyph)
                     if (row.retryOffered) {
-                        IconAction(TroupeIcons.RotateCcw, "Retry", onClick = { callbacks.onEvent(TranscriptEvent.Retry(row.messageId)) }, size = 44.dp, glyph = ActionGlyph)
+                        IconAction(TroupeIcons.RotateCcw, "Try again", onClick = { callbacks.onEvent(TranscriptEvent.Retry(row.messageId)) }, size = ActionWidth, height = ActionHeight, glyph = ActionGlyph)
                     }
-                    IconAction(TroupeIcons.MoreHorizontal, "More actions", onClick = { callbacks.openSheet(row) }, size = 44.dp, glyph = ActionGlyph)
+                    IconAction(TroupeIcons.MoreHorizontal, "More actions", onClick = { callbacks.openSheet(row) }, size = ActionWidth, height = ActionHeight, glyph = ActionGlyph)
                 }
             }
             if (selecting) SelectHint(notesEnabled, onSave = { callbacks.onEvent(TranscriptEvent.SaveToNotes(row.messageId, row.turnText)); callbacks.exitSelect() }, onDone = callbacks.exitSelect)
@@ -353,17 +356,17 @@ private fun MessageFrame(
 }
 
 /**
- * `MessageActions`: 44dp slots with 18dp glyphs and no gap, pulled 13dp past the text edge so the
- * glyph lines up with it. A hidden row takes no space (the audit's gaps under every message); the
- * message carries the same actions for TalkBack. An end row reverses order.
+ * `MessageActions`: slots with no gap, pulled past the text edge so the glyph lines up with it. A
+ * hidden row takes no space (the audit's gaps under every message); the message carries the same
+ * actions for TalkBack. An end row reverses order.
  */
 @Composable
 private fun ActionRow(alignEnd: Boolean, visible: Boolean, content: @Composable () -> Unit) {
     if (!visible) return
     Row(
         Modifier
-            .height(44.dp)
-            .offset(x = if (alignEnd) 13.dp else (-13).dp),
+            .height(ActionHeight)
+            .offset(x = if (alignEnd) ActionPull else -ActionPull),
         horizontalArrangement = if (alignEnd) Arrangement.End else Arrangement.Start,
         verticalAlignment = Alignment.CenterVertically,
     ) {

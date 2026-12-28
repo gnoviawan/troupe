@@ -11,8 +11,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -249,6 +251,14 @@ class ScopeSheetTest {
     fun searchDark() {
         showSearch(search("claude"))
         picture("search_dark")
+    }
+
+    /** 15sp: "Needs you" is 75dp wide in `home-search`, and 69dp a size smaller. */
+    @Test
+    fun theFilterWordsAreAsLargeAsTheNamesUnderThem() {
+        showSearch(search("claude"))
+        val word = composeRule.onNode(hasText("Needs you") and isToggleable()).getUnclippedBoundsInRoot()
+        assertEquals("the word and 10dp on each side", 95f, (word.right - word.left).value, 3f)
     }
 
     @Test

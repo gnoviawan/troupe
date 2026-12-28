@@ -82,7 +82,7 @@ object GitSamples {
         subject = "Write the release notes for 0.7",
         body = "Summarise what changed in 0.7 for users, newest first, and point the changelog at the full notes.",
         author = "GN",
-        time = "1h ago",
+        time = "1h",
         parent = "4b19c03e81d2",
         files = listOf(
             CommitFileUi("docs/releases/0.7.md", null, "0.7.md", "docs/releases", ChangedFileStatus.Added, 28, 0),

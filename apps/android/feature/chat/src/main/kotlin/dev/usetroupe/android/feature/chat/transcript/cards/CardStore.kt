@@ -102,13 +102,16 @@ internal class CardState(val key: String) {
      * Runs a button's steps in the card and returns what they ask of the app. The second tap of a
      * double tap sends nothing: one press is one message.
      */
-    fun press(run: CardRun, form: CardForm?, world: CardWorld, now: Double): List<CardAsk> {
+    fun press(run: CardRun, form: CardForm?, world: CardWorld, now: Double): Pressed {
         val asks = take(view.press(run, form, world))
-        if (asks.none { it is CardAsk.Send }) return asks
+        if (asks.none { it is CardAsk.Send }) return Pressed(asks, again = false)
         val again = now - sentAt < DOUBLE_TAP_SECONDS
         sentAt = now
-        return if (again) asks.filterNot { it is CardAsk.Send } else asks
+        return Pressed(if (again) asks.filterNot { it is CardAsk.Send } else asks, again)
     }
+
+    /** What a press asks of the app. [again]: it was the second tap of a double tap, and its message was dropped. */
+    class Pressed(val asks: List<CardAsk>, val again: Boolean)
 
     /** Moves countdowns and notices to [now], and says when to do it next. */
     fun tick(now: Double): Double? {

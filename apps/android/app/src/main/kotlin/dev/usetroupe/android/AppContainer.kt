@@ -1,7 +1,6 @@
 package dev.usetroupe.android
 
 import android.content.Context
-import android.os.Build
 import dev.usetroupe.android.connect.ClientConnectGateway
 import dev.usetroupe.android.connect.SignInCoordinator
 import dev.usetroupe.android.core.data.cache.ChatCache
@@ -12,7 +11,6 @@ import dev.usetroupe.android.core.data.db.TroupeDb
 import dev.usetroupe.android.core.data.db.open
 import dev.usetroupe.android.core.data.domain.CachedOfflineChats
 import dev.usetroupe.android.core.data.domain.ChatCacheTranscriptCache
-import dev.usetroupe.android.core.data.host.AccessLevel
 import dev.usetroupe.android.core.data.host.HostRepository
 import dev.usetroupe.android.core.data.identity.InstallIdStore
 import dev.usetroupe.android.core.data.identity.create
@@ -40,17 +38,14 @@ import dev.usetroupe.android.core.net.ws.EnrollmentSource
 import dev.usetroupe.android.core.net.ws.HostConnection
 import dev.usetroupe.android.core.net.ws.OkHttpSocketFactory
 import dev.usetroupe.android.drafts.DraftKeeper
-import dev.usetroupe.android.drafts.DraftKey
 import dev.usetroupe.android.drafts.FileDraftStore
 import dev.usetroupe.android.hosts.HostsController
 import dev.usetroupe.android.nav.AppStateStore
-import dev.usetroupe.android.notifications.AndroidNoticeBoard
-import dev.usetroupe.android.notifications.KeepAwake
 import dev.usetroupe.android.notifications.ManagerHostReach
 import dev.usetroupe.android.notifications.ManagerSockets
 import dev.usetroupe.android.notifications.Notifications
-import dev.usetroupe.android.notifications.PushNotifications
 import dev.usetroupe.android.notifications.UnifiedPushTransport
+import dev.usetroupe.android.notifications.phoneNotifications
 import dev.usetroupe.android.session.AppSessions
 import dev.usetroupe.android.session.HostSnapshotFiles
 import dev.usetroupe.android.session.LinkState
@@ -59,7 +54,6 @@ import dev.usetroupe.android.terminal.DataStoreTerminalNotes
 import dev.usetroupe.android.terminal.HostTerminals
 import dev.usetroupe.android.terminal.TerminalNotes
 import dev.usetroupe.android.terminal.TerminalPort
-import dev.usetroupe.android.ui.draft
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -162,7 +156,7 @@ class AppContainer(context: Context) : AppGraph {
         scope = appScope,
     )
 
-    override val drafts = DraftKeeper(FileDraftStore(File(app.noBackupFilesDir, "drafts")), appScope).also { it.follow(sessions.workspace) }
+    override val drafts = DraftKeeper(FileDraftStore(File(app.noBackupFilesDir, "drafts")), appScope, drop = manager::drop).also { it.follow(sessions.workspace) }
 
     override val hosts = HostsController(
         repository = hostRepository,
@@ -178,19 +172,16 @@ class AppContainer(context: Context) : AppGraph {
         beforeSignOut = { notifications.signOut() },
     )
 
-    override val notifications: Notifications = PushNotifications(
+    override val notifications: Notifications = phoneNotifications(
+        phone = app,
+        saved = hostRepository,
         settings = runBlocking(Dispatchers.IO) { DataStorePushSettings.create(app) },
-        board = AndroidNoticeBoard(app),
         transport = UnifiedPushTransport(app),
         reach = ManagerHostReach(ManagerSockets(manager), paired = credentials::isEnrolled, scope = appScope),
         hosts = hosts,
         sessions = sessions,
         foreground = foreground.foreground,
         scope = appScope,
-        canAskToUnlock = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
-        background = Dispatchers.IO.limitedParallelism(1),
-        viewOnly = { hostRepository.loadCredential(it)?.access == AccessLevel.VIEW_ONLY },
-        keepAwake = { KeepAwake(app) },
     )
 
     init {
@@ -202,9 +193,6 @@ class AppContainer(context: Context) : AppGraph {
         }
         appScope.launch { hostRepository.followLastSeen(sessions.links.map { links -> links.filterValues { it is LinkState.Connected }.keys }) }
         drafts.followComputers(hosts.hosts.filterNotNull().map { saved -> saved.mapTo(HashSet()) { it.hostId } })
-        appScope.launch {
-            manager.returnedSteers.collect { drafts.giveBack(DraftKey.Chat(it.hostId, it.steer.sessionId.value), it.steer.draft()) }
-        }
     }
 
     override val signIn = SignInCoordinator(gateway = gateway, sink = hosts, scope = appScope)

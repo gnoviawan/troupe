@@ -184,6 +184,7 @@ fn pending_handoff(s: &mut crate::State) -> crate::composer::Host {
         target_host_id: "host-remote-2".into(),
         send: ui::composer::Send::Text { text: "ship it".into() },
         source: Some(crate::settings_troupe_connect::SourceDraft {
+            computer: s.host_switcher.active_host_id.clone(),
             host: host.clone(),
             edit,
             attachments: vec![image()],

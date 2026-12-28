@@ -6,8 +6,9 @@ use model::remote_access::{Lamp, copy, fill};
 use model::remote_cache::format_relative_time_ms;
 use rune::{El, ScrollSpec, col, el, icon, row, text};
 use theme::Tokens;
-use ui::type_::{mono, sans};
-use ui::{Button, ButtonVariant, Spinner};
+use ui::ThinBar as _;
+use ui::type_::{TITLE_LG, mono};
+use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use crate::State;
 use crate::first_run_fleet::{sm, xs};
@@ -76,7 +77,7 @@ fn steps(s: &State, t: &'static Tokens, phone: bool, host_id: &str, name: &str, 
         .gap(12.0)
         .children(labels.into_iter().zip(states).enumerate().map(|(n, (label, state))| step(t, phone, n + 1, label, state)));
     let mut out = vec![
-        text(fill("opening.title", &[("name", name)])).font(sans(18.0, 600.0, 28.0)).color(c.foreground).role("heading"),
+        text(fill("opening.title", &[("name", name)])).font(TITLE_LG).color(c.foreground).role("heading"),
         list,
     ];
     let chats = s.opening_cached_chats(host_id);
@@ -109,7 +110,7 @@ fn waiting(t: &'static Tokens, phone: bool, name: &str, code: Option<&str>) -> V
         col()
             .w_full()
             .gap(8.0)
-            .child(text(fill("opening.waiting.title", &[("name", name)])).font(sans(18.0, 600.0, 28.0)).color(c.foreground).role("heading"))
+            .child(text(fill("opening.waiting.title", &[("name", name)])).font(TITLE_LG).color(c.foreground).role("heading"))
             .child(
                 text(fill("opening.waiting.body", &[("name", name), ("device", &client::device::device_name())]))
                     .font(sm(phone, 400.0))
@@ -151,10 +152,10 @@ pub(crate) fn screen(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     };
     let back = Button::new(copy("opening.back"))
         .variant(ButtonVariant::Ghost)
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Default })
         .build(t)
         .key("opening-back")
         .w_full()
-        .h(if phone { 44.0 } else { 40.0 })
         .on_press(|s: &mut State| s.opening_back());
     Some(
         col()
@@ -167,6 +168,6 @@ pub(crate) fn screen(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
             .items_center()
             .justify_center()
             .child(col().w_full().max_w(384.0).gap(24.0).children(body).child(back))
-            .scroll(ScrollSpec { stick_bottom: false }),
+            .scroll(ScrollSpec { stick_bottom: false }).thin_bar(t),
     )
 }

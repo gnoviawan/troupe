@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.usetroupe.android.core.design.PageHeader
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerFakes
@@ -39,7 +40,7 @@ abstract class WhileItWorksScreenshots(private val look: String, private val dar
 
     private val turn = ChatWorkUiState(
         status = StripStatus.Working("Editing"),
-        working = WorkingLine("Working", sinceMs = WorkFakes.NOW - 134_000, files = 3, added = 42, removed = 7),
+        working = WorkingLine("Working", sinceMs = WorkFakes.NOW - 134_000),
         changes = ChangesUiState(
             files = listOf(
                 ChangedFile("routes/upload.ts", "routes", 24, 3, ChangedFileStatus.Modified),
@@ -70,7 +71,7 @@ abstract class WhileItWorksScreenshots(private val look: String, private val dar
         composeRule.setContent {
             TroupeTheme(dark = dark, reducedMotion = true) {
                 Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) {
-                    BackTopBar(title = "Rate limit the upload route", subtitle = "api-server · rate-limit", onBack = {})
+                    PageHeader(title = "Rate limit the upload route", line = "api-server · rate-limit", onBack = {})
                     ChatWorkScreen(work, onEvent = { events += it }, modifier = Modifier.weight(1f), initialSheet = sheet) { dock ->
                         ComposerScreen(composer, onEvent = {}, opening = rememberComposerOpening(open = writing), transcript = { Spacer(Modifier.weight(1f)) }, dock = dock)
                     }
@@ -98,6 +99,20 @@ abstract class WhileItWorksScreenshots(private val look: String, private val dar
     @Test fun threeWait() = show("c-queue_3", turn, ComposerFakes.waiting(3))
 
     @Test fun nineWait() = show("c-queue_9", turn, ComposerFakes.waiting(9))
+
+    private val rest = turn.copy(status = StripStatus.Idle, working = null)
+
+    @Test fun oneWaitsSinceTheAppWasClosed() = show("c-queue_closed-1", rest, ComposerFakes.paused(1))
+
+    @Test fun threeWaitSinceTheAppWasClosed() = show("c-queue_closed-3", rest, ComposerFakes.paused(3))
+
+    @Test fun threeThatAreLookedUp() = show("c-queue_closed-checking", rest, ComposerFakes.paused(3, asking = true))
+
+    @Test fun oneTheComputerCannotSay() = show("c-queue_closed-doubt", rest, ComposerFakes.paused(1, doubt = true))
+
+    @Test fun threeThatWaitForTheComputer() = show("c-queue_closed-away", rest, ComposerFakes.paused(3, asking = true).copy(enabled = false))
+
+    @Test fun threeInTheSheetSinceTheAppWasClosed() = show("c-queue_closed-sheet", rest, ComposerFakes.paused(3).copy(sheet = ComposerSheet.Queue))
 
     @Test fun nineInTheSheet() = show("c-queue_sheet", turn, ComposerFakes.waiting(9, steer = true).copy(sheet = ComposerSheet.Queue))
 

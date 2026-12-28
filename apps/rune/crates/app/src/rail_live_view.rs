@@ -16,15 +16,17 @@ use crate::{State, ids};
 /// A project row's status for the rail: the full count when its list is folded or it lists no
 /// row, else only the requests its drawn rows do not show (`attentionOutsideRows`). `rows` is
 /// the list as `chat_list` draws it: folder rows take places under the limit, and a folded
-/// folder's chats have no row, so both stay in the count.
-pub(crate) fn row_status(ix: &RailIndex, project: &Project, rows: &[ListRow<'_>], hidden: bool) -> ProjectStatus {
+/// folder's chats have no row, so both stay in the count. `filtered`: the filter draws every row.
+/// `archived` are the chats of the Archived shelf, whose rows show while it is open.
+pub(crate) fn row_status(ix: &RailIndex, project: &Project, rows: &[ListRow<'_>], archived: &[&Chat], filtered: bool, hidden: bool) -> ProjectStatus {
     let mut status = ix.project_status(&project.id);
-    if hidden || rows.is_empty() {
+    let s = ix.s;
+    let shelf = if s.archived_shelf_open(&project.id) { archived } else { &[] };
+    if hidden || (rows.is_empty() && shelf.is_empty()) {
         return status;
     }
-    let s = ix.s;
     let pinned = crate::rail_view::open_row(s, rows);
-    let all = s.chats_shown_all(&project.id);
+    let all = filtered || s.chats_shown_all(&project.id);
     // A folder row covers no chat: its empty id matches no needs-you session.
     let ids: Vec<&str> = rows
         .iter()
@@ -32,9 +34,10 @@ pub(crate) fn row_status(ix: &RailIndex, project: &Project, rows: &[ListRow<'_>]
             ListRow::Chat(c) => c.session_id.as_str(),
             ListRow::Folder { .. } => "",
         })
+        .chain(shelf.iter().map(|c| c.session_id.as_str()))
         .collect();
     let (count, first) = model::chat_activity::attention_outside_rows(&project.id, ix.needs_you(), &ids, |i| {
-        crate::rail_view::row_shown(i, pinned, all)
+        i >= rows.len() || crate::rail_view::row_shown(i, pinned, all)
     });
     status.attention = count;
     status.first = first;

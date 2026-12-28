@@ -43,7 +43,8 @@ import kotlinx.serialization.json.longOrNull
  * - `tool_call` creates a card keyed by `toolCallId`; `tool_call_update` merges into it and keeps
  *   its first seq; `content` replaces the whole list (`ACP/tool_call.rs:184-275`). A live diff
  *   carries no stat, so the line counts are computed from `oldText`/`newText`.
- * - `plan_update` newest wins, empty entries remove the card.
+ * - `plan_update` newest wins, empty entries remove the card. A history page carries the newest
+ *   plan and usage too ([withReports]).
  * - `prompt_complete` ends the turn, is idempotent by `turnId`, and its `error` is the turn's error
  *   (`src-tauri/src/acp/events.rs:816-849`).
  * - `session_info_update`'s title is tri-state; `local_title_generated` is the durable title.
@@ -132,9 +133,7 @@ object TranscriptFold {
                 next = next.copy(agentId = next.agentId ?: event.agentId)
             }
 
-            is SessionEvent.UsageUpdated -> if (event.used > 0 && event.size > 0) {
-                next = next.copy(usage = ContextUsage(event.used, event.size, event.cost?.takeIf { it.amount > 0 && it.currency.isNotEmpty() }))
-            }
+            is SessionEvent.UsageUpdated -> next = next.withUsage(seq, event.used, event.size, event.cost)
 
             is SessionEvent.MessageChunk -> next = applyChunk(next, items, seq, event, atMs)
 
@@ -155,16 +154,10 @@ object TranscriptFold {
                 }
             }
 
-            is SessionEvent.PlanUpdated -> {
+            is SessionEvent.PlanUpdated -> if (!isOlderReport(seq, next.planSeq)) {
                 closeStreams(items)
-                val index = items.indexOfFirst { it is TranscriptItem.Plan }
-                if (event.plan.entries.isEmpty()) {
-                    if (index >= 0) items.removeAt(index)
-                } else if (index >= 0) {
-                    items[index] = TranscriptItem.Plan(seq = seq, entries = event.plan.entries)
-                } else {
-                    items.add(TranscriptItem.Plan(seq = seq, entries = event.plan.entries))
-                }
+                items.putPlan(seq, event.plan.entries)
+                next = next.copy(planSeq = maxOf(next.planSeq, seq))
             }
 
             is SessionEvent.PromptCompleted -> {
@@ -494,6 +487,8 @@ object TranscriptFold {
             lastError = null,
             notices = emptyList(),
             lastSeq = 0,
+            usageSeq = 0,
+            planSeq = 0,
             logEpoch = logEpoch,
             gone = false,
             fromCache = false,
@@ -606,6 +601,8 @@ object TranscriptFold {
             title = meta.title?.takeUnless { it.isBlank() || it == UNTITLED },
             items = ordered,
             lastError = lastError,
+            // Only the last prompt can be open. Its end comes after [lastSeq], so the stream still brings it.
+            openTurn = if (meta.turnActive == true) ordered.filterIsInstance<TranscriptItem.UserMessage>().lastOrNull { !it.steered }?.turnId else null,
             lastSeq = meta.lastSeq,
             logEpoch = meta.logEpoch,
             hasOlder = payload.exhausted != true,
@@ -898,21 +895,29 @@ object TranscriptFold {
         return next.copy(notices = notices).recompute()
     }
 
-    /** What the host's `chat_activity` says of this chat: [idle] ends work outside a turn. An open turn ends by its own event. */
-    fun hostActivity(model: TranscriptModel, idle: Boolean): TranscriptModel {
-        if (model.hostIdle == idle) return model
-        return model.copy(hostIdle = idle, agentWorking = model.agentWorking && !idle).recompute()
+    /**
+     * What the host's `chat_activity` says of this chat: [works], or null while it has not said. While it works, its last
+     * turn is open, whoever saw it start. Idle ends work outside a turn; an open turn ends by its own event. Only a turn
+     * that was open before the host first spoke goes too: a history page calls the turn of a host that crashed open.
+     */
+    fun hostActivity(model: TranscriptModel, works: Boolean?): TranscriptModel {
+        if (model.hostWorks == works || model.gone) return model
+        val idle = works == false
+        return model.copy(
+            hostWorks = works,
+            agentWorking = model.agentWorking && !idle,
+            openTurn = model.openTurn.takeUnless { idle && model.hostWorks == null },
+        ).recompute()
     }
 
     /**
-     * The run state after a fold: an open turn or a working agent is running, waiting cards,
+     * The run state after a fold: an open turn, a working agent or a host that says so is running, waiting cards,
      * questions and elicitations ask for input, and a remembered error with nothing running is a failed turn.
      */
     private fun TranscriptModel.recompute(): TranscriptModel {
         val state = when {
-            openTurn != null || agentWorking -> RunState.Running
-            pendingPermissions.isNotEmpty() || pendingQuestions.isNotEmpty() || pendingElicitations.isNotEmpty() ||
-                pendingInstalls.isNotEmpty() -> RunState.NeedsInput
+            openTurn != null || agentWorking || hostWorks == true -> RunState.Running
+            waitsForAnswer -> RunState.NeedsInput
             lastError != null -> RunState.Failed
             else -> RunState.Idle
         }

@@ -252,6 +252,7 @@ class AgentPagesModelsTest {
             listOf("Claude Code" to "Asks first", "reviewer" to "Codex, small, does not ask"),
             vm.rules.profiles.map { it.name to it.detail },
         )
+        assertTrue("reviewer is saved and does not ask", vm.rules.asksLess)
 
         host.answer("subagent_settings_set", AccountFrames.subagents(atOnce = 6))
         host.hold("subagent_settings_set")
@@ -265,6 +266,16 @@ class AgentPagesModelsTest {
         assertEquals(listOf("""{"maxRunning":5}""", """{"maxRunning":6}"""), host.payloads("subagent_settings_set"))
         assertEquals(6, vm.rules.atOnce)
         assertEquals(SettingsRow("Up to 6"), AccountsMapping.subagentsRow(workspace.value!!.also { host.answer("subagent_settings_get", AccountFrames.subagents(atOnce = 6)) }).first { it?.value != null })
+    }
+
+    @Test
+    fun aSavedKindWhoseModeAsksLessCountsAlsoWhenItsRequestsAreAsked() = runTest(main.dispatcher) {
+        val host = AccountFrames.studio()
+        host.answer("subagent_settings_get", AccountFrames.subagents(enabled = false).replace("\"allowAll\"", "\"ask\""))
+        assertFalse(subagents(host).rules.asksLess)
+        val further = AccountFrames.subagents(enabled = false).replace("\"allowAll\"", "\"ask\"").replace("\"mode\":null", "\"mode\":\"agent-full-access\"")
+        host.answer("subagent_settings_get", further)
+        assertTrue(subagents(host).rules.asksLess)
     }
 
     @Test

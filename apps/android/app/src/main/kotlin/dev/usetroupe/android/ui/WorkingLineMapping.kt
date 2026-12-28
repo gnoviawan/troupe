@@ -7,7 +7,6 @@ import dev.usetroupe.android.feature.chat.work.PlanStatus
 import dev.usetroupe.android.feature.chat.work.StripStatus
 import dev.usetroupe.android.feature.chat.work.SubagentRowState
 import dev.usetroupe.android.feature.chat.work.SubagentStatus
-import dev.usetroupe.android.feature.chat.work.WorkToolCall
 import dev.usetroupe.android.feature.chat.work.WorkingLine
 import dev.usetroupe.android.feature.chat.work.isSettledPlan
 
@@ -16,20 +15,13 @@ internal fun workingLine(
     model: TranscriptModel,
     status: StripStatus,
     plan: List<PlanItem>,
-    calls: List<WorkToolCall>,
     subagents: List<SubagentRowState>,
-    cwd: String,
 ): WorkingLine? {
     if (status !is StripStatus.Working) return null
     val prompt = turnPrompt(model)
-    val from = prompt?.seq ?: 0L
-    val files = WorkMapping.changedFiles(calls.filter { (it.seq ?: 0L) >= from }, cwd)
     return WorkingLine(
         text = activeStep(plan) ?: status.text,
         sinceMs = prompt?.atMs?.takeIf { it > 0 } ?: status.sinceMs,
-        files = files.size,
-        added = files.sumOf { it.added },
-        removed = files.sumOf { it.removed },
         subagents = subagents.count { it.status == SubagentStatus.Running },
     )
 }

@@ -19,7 +19,10 @@ enum class ComputerStatus(val word: String) {
     Offline("Offline"),
 }
 
-/** @param watch set when this phone may look at the computer but not change it */
+/**
+ * @param watch set when this phone may look at the computer but not change it
+ * @param mayApprove false when the computer says that this phone may not answer what agents ask
+ */
 @Immutable
 data class SettingsComputer(
     val id: String,
@@ -27,6 +30,7 @@ data class SettingsComputer(
     val status: ComputerStatus,
     val inUse: Boolean = false,
     val watch: WatchOnly? = null,
+    val mayApprove: Boolean = true,
 ) {
     /** A change can reach the computer and it takes changes from this phone. */
     val canChange: Boolean get() = status == ComputerStatus.Online && watch == null
@@ -189,7 +193,6 @@ object SettingsCopy {
     const val SIGN_OUT_CONFIRM_TITLE = "Sign out of Troupe?"
     const val SIGN_OUT_CONFIRM_MESSAGE =
         "This phone forgets your computers, its keys for them and the chats it saved. Your chats stay on your computers. Sign in or pair again to reconnect."
-    const val CANCEL = "Cancel"
 
     const val COMPUTERS = "Computers"
     const val MANAGE_COMPUTERS = "Manage computers"

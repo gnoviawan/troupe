@@ -497,7 +497,7 @@ class ConnectorsViewModelTest {
 
         chat.onComposer(ComposerEvent.Assist(AssistEvent.Connectors(ConnectorEvent.RestartChat())))
         runCurrent()
-        assertEquals(ChatConnectorsUi.Previous(RestartUi.Ready(stopsBackgroundWork = true)), chat.connectors())
+        assertEquals(ChatConnectorsUi.Previous(RestartUi.Ready(stopsBackgroundWork = true, asks = true)), chat.connectors())
         assertNull(vm.toast.value)
 
         host.restartResult = RestartResult.Restarted(AgentId("agent-2"), LaunchConnectors.None)
@@ -505,6 +505,54 @@ class ConnectorsViewModelTest {
         runCurrent()
         assertEquals(listOf(false, true), host.mayStop)
         assertEquals("Chat restarted", vm.toast.value?.text)
+    }
+
+    @Test
+    fun theQuestionOfARestartGoesWithTheAnswerThePageAndTheWork() = runTest(main.dispatcher) {
+        val chat = openChat()
+        openPage(chat)
+        host.chatList.value = ChatConnectorList.Previous
+        host.restartResult = RestartResult.StopsWork
+        fun refused() {
+            chat.onComposer(ComposerEvent.Assist(AssistEvent.Connectors(ConnectorEvent.RestartChat())))
+            runCurrent()
+            assertEquals(ChatConnectorsUi.Previous(RestartUi.Ready(stopsBackgroundWork = true, asks = true)), chat.connectors())
+        }
+        val quiet = ChatConnectorsUi.Previous(RestartUi.Ready())
+
+        refused()
+        chat.onComposer(ComposerEvent.Assist(AssistEvent.Connectors(ConnectorEvent.KeepChat)))
+        runCurrent()
+        assertEquals("Cancel", quiet, chat.connectors())
+
+        refused()
+        chat.onComposer(ComposerEvent.Assist(AssistEvent.OpenPage(AddPage.Skills)))
+        runCurrent()
+        openPage(chat)
+        assertEquals("another page", quiet, chat.connectors())
+
+        refused()
+        fun works(it: Boolean) {
+            host.check = RestartCheck.Ready(stopsBackgroundWork = it)
+            ws.chats.value = ws.chats.value.map { row -> if (row.id.value == "c1") row.copy(title = "Work: $it") else row }
+            runCurrent()
+        }
+        works(true)
+        assertEquals(ChatConnectorsUi.Previous(RestartUi.Ready(stopsBackgroundWork = true, asks = true)), chat.connectors())
+        works(false)
+        assertEquals("the work ended", quiet, chat.connectors())
+    }
+
+    @Test
+    fun aRestartWhoseAgentDidNotTakeTheModeSaysSo() = runTest(main.dispatcher) {
+        host.restartResult = RestartResult.Restarted(AgentId("agent-2"), LaunchConnectors.None, notice = "Claude Code did not switch to the mode shown.")
+        val chat = openChat()
+        host.chatList.value = ChatConnectorList.Previous
+        runCurrent()
+
+        chat.onComposer(ComposerEvent.Assist(AssistEvent.Connectors(ConnectorEvent.RestartChat())))
+        runCurrent()
+        assertEquals("Chat restarted. Claude Code did not switch to the mode shown.", vm.toast.value?.text)
     }
 
     @Test

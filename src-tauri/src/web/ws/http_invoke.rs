@@ -1,8 +1,8 @@
 //! `/ws` `http.invoke`: one workspace HTTP request carried inside the socket.
 //!
 //! A client whose route is an end-to-end-encrypted-only Troupe Connect relay
-//! cannot send plaintext HTTP, so it sends its file, git, worktree, project
-//! and search requests here; the encrypted channel carries them. The request
+//! cannot send plaintext HTTP, so it sends its file, git, worktree, project,
+//! search and skill requests here; the encrypted channel carries them. The request
 //! is replayed through this host's own router (`web::router::http_bridge`)
 //! with the socket's principal and effective peer attached, so the outcome is
 //! the one the same device would get over HTTP.
@@ -78,7 +78,9 @@ pub(super) async fn handle_http_invoke(
     let method = request.method.clone();
     let route = route_of(&request.path).to_string();
     let started = std::time::Instant::now();
-    let result = invoke(router, HttpBridgeOrigin { principal, proxied }, peer, request).await;
+    let approving_off = super::dispatch::approve_capability_refusal(&id, env).is_some();
+    let origin = HttpBridgeOrigin { principal, proxied, approving_off };
+    let result = invoke(router, origin, peer, request).await;
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     match result {
         Ok(reply) => {

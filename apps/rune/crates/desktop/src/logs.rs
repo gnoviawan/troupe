@@ -132,13 +132,17 @@ static CRASH_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// The crash screen caught a panic on the app's thread and the window keeps running, so the
 /// crash report its hook just wrote ("Troupe closed unexpectedly" at the next start) is wrong:
-/// set it aside, and let a later panic that does end the app be the first again.
-pub fn recovered_panic() {
+/// set it aside, and let a later panic that does end the app be the first again. Returns its
+/// text.
+pub fn recovered_panic() -> Option<String> {
     FIRST_PANIC.store(true, std::sync::atomic::Ordering::SeqCst);
-    if let Some(path) = CRASH_PATH.get() {
+    let text = CRASH_PATH.get().and_then(|path| {
+        let text = read_crash(path.parent()?);
         clear_crash(path);
-    }
+        text
+    });
     log::info!("[panic] recovered by the crash screen; the window keeps running and no crash report is kept");
+    text
 }
 
 /// Whether a panic on `thread` is the app's crash: it must run on the thread that runs the app

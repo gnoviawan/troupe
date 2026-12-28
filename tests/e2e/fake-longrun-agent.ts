@@ -83,7 +83,8 @@
  * Composer fixture (mobile-composer-row suite, additive): a `session/new`
  * whose cwd contains `composer-row-e2e` advertises two modes plus a model and
  * a thought-level config option (so the composer toolbar has every chip), and
- * answers `session/set_config_option` for them. A `[USAGE]` prompt marker
+ * answers `session/set_config_option` for them. A `session/load` there answers
+ * the same defaults, as an agent that starts again does. A `[USAGE]` prompt marker
  * reports a baseline and a grown context-window snapshot (with a reported
  * cost) so the context ring appears. Any other cwd or prompt behaves as before.
  *
@@ -181,6 +182,15 @@
  *   into an `agent_message_chunk`. `<task>` may itself carry markers
  *   (e.g. `[SPAWN:fake-longrun:[DURATION:6]]`), which the spawned child
  *   fake agent runs.
+ *
+ * `[HANDOFF:<memberId>:<message>]` (Crew hand-offs, only in a crew member's
+ * chat): calls the host's `crew_hand_off` with `{to, title: "E2E hand-off",
+ * message}` through the same `troupe` server, writes
+ * `HANDOFF_RESULT=<tool result JSON>` into an `agent_message_chunk`, and ends
+ * the turn. Several markers in one prompt are called in order. `<message>`
+ * may carry markers of its own, also another HANDOFF: the member that gets it
+ * runs them. Text inside `<troupe-…>…</troupe-…>` blocks is skipped, because
+ * a turn with the answers of other members quotes what they wrote.
  */
 
 import { spawn } from 'node:child_process'
@@ -616,6 +626,22 @@ function composerConfigOptions(values: ComposerOptionValues): JsonValue[] {
       ]
     }
   ]
+}
+
+/** The composer fixture's answer to a session that opens, new or again: on the agent's defaults. */
+function composerSession(sessionId: string): JsonValue {
+  return {
+    sessionId,
+    modes: {
+      currentModeId: 'default',
+      availableModes: [
+        { id: 'default', name: 'Default' },
+        { id: 'plan', name: 'Plan' }
+      ]
+    },
+    models: [],
+    configOptions: composerConfigOptions({})
+  }
 }
 
 /** Report a baseline then a grown context window, so the ring clears its 1% floor. */
@@ -1305,23 +1331,88 @@ interface SpawnMarker {
   parentText: string
 }
 
-/** `[SPAWN:<agentId>:<task>]`, ending at the `]` that balances its `[`. */
-function parseSpawn(text: string): SpawnMarker | null {
-  const head = SPAWN_HEAD.exec(text)
-  if (!head) return null
-  const taskStart = head.index + head[0].length
+const HANDOFF_HEAD = /\[HANDOFF:([^\s:\]]+):/
+
+interface HandOffMarker {
+  to: string
+  /** What the other member is asked; it may carry markers of its own. */
+  message: string
+}
+
+/**
+ * The first marker `head` opens in `text`: what `head` captured, the marker's
+ * body up to the `]` that balances its `[`, and the text without it.
+ */
+function parseBalanced(
+  text: string,
+  head: RegExp
+): { name: string; body: string; rest: string; end: number } | null {
+  const match = head.exec(text)
+  if (!match) return null
+  const start = match.index + match[0].length
   let depth = 1
-  for (let i = taskStart; i < text.length; i++) {
+  for (let i = start; i < text.length; i++) {
     if (text[i] === '[') depth++
     else if (text[i] === ']' && --depth === 0) {
       return {
-        agentId: head[1],
-        task: text.slice(taskStart, i),
-        parentText: text.slice(0, head.index) + text.slice(i + 1)
+        name: match[1],
+        body: text.slice(start, i),
+        rest: text.slice(0, match.index) + text.slice(i + 1),
+        end: i + 1
       }
     }
   }
   return null
+}
+
+/** `[SPAWN:<agentId>:<task>]`, ending at the `]` that balances its `[`. */
+function parseSpawn(text: string): SpawnMarker | null {
+  const found = parseBalanced(text, SPAWN_HEAD)
+  return found && { agentId: found.name, task: found.body, parentText: found.rest }
+}
+
+/** Every `[HANDOFF:<memberId>:<message>]` outside the host's hidden blocks. */
+function parseHandOffs(prompt: string): HandOffMarker[] {
+  let text = prompt.replace(/<(troupe-[a-z-]+)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+  const markers: HandOffMarker[] = []
+  for (;;) {
+    const found = parseBalanced(text, HANDOFF_HEAD)
+    if (!found) return markers
+    markers.push({ to: found.name, message: found.body })
+    text = text.slice(found.end)
+  }
+}
+
+/** Hands off to each marked member in order, then ends the turn. */
+async function runHandOffs(
+  id: number | string,
+  sessionId: string,
+  markers: HandOffMarker[]
+): Promise<void> {
+  inFlightBySession.set(sessionId, {
+    id,
+    sessionId,
+    startedAt: Date.now(),
+    chunks: 0,
+    scripted: true
+  })
+  const server = troupeMcpBySession.get(sessionId)
+  for (const { to, message } of markers) {
+    const result: JsonValue = server
+      ? await callTroupeMcp(server, 'crew_hand_off', { to, title: 'E2E hand-off', message })
+      : { error: { message: 'no troupe stdio MCP server' } }
+    // Cancelled meanwhile: the cancel already answered the prompt.
+    if (inFlightBySession.get(sessionId)?.id !== id) return
+    notify('session/update', {
+      sessionId,
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: `HANDOFF_RESULT=${JSON.stringify(result)}\n` }
+      }
+    })
+  }
+  inFlightBySession.delete(sessionId)
+  respond(id, { stopReason: 'end_turn' })
 }
 
 /** Whether the prompt carries any of the background-work/spawn markers. */
@@ -1699,18 +1790,7 @@ function handle(msg: JsonRpcMessage): void {
       rememberConnectors(sid, p)
       if (String(p.cwd ?? '').includes(COMPOSER_CWD_MARKER)) {
         composerValuesBySession.set(sid, {})
-        respond(id, {
-          sessionId: sid,
-          modes: {
-            currentModeId: 'default',
-            availableModes: [
-              { id: 'default', name: 'Default' },
-              { id: 'plan', name: 'Plan' }
-            ]
-          },
-          models: [],
-          configOptions: composerConfigOptions({})
-        })
+        respond(id, composerSession(sid))
         break
       }
       respond(id, { sessionId: sid, modes: [], models: [] })
@@ -1739,6 +1819,11 @@ function handle(msg: JsonRpcMessage): void {
       if (troupeMcp) troupeMcpBySession.set(sid, troupeMcp)
       rememberCwd(sid, p)
       rememberConnectors(sid, p)
+      if (String(p.cwd ?? '').includes(COMPOSER_CWD_MARKER)) {
+        composerValuesBySession.set(sid, {})
+        respond(id, composerSession(sid))
+        break
+      }
       respond(id, { sessionId: sid, modes: [], models: [] })
       break
     }
@@ -1747,6 +1832,12 @@ function handle(msg: JsonRpcMessage): void {
       const sessionId = String(p.sessionId ?? 'unknown')
       if (inFlightBySession.has(sessionId)) {
         respondError(id, -32000, 'turn already in progress for this session')
+        return
+      }
+      // First: a nested message may carry any other marker.
+      const handOffs = parseHandOffs(promptText(p.prompt))
+      if (handOffs.length > 0 && id !== undefined) {
+        void runHandOffs(id, sessionId, handOffs)
         return
       }
       if (promptText(p.prompt).includes('[COMMANDS]')) {

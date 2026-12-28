@@ -3,6 +3,7 @@ package dev.usetroupe.android.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.core.design.ToastMessage
+import dev.usetroupe.android.core.design.againWithPhoneClock
 import dev.usetroupe.android.core.model.TerminalSetEntry
 import dev.usetroupe.android.core.terminal.ScreenLine
 import dev.usetroupe.android.core.terminal.TerminalLinkState
@@ -35,7 +36,10 @@ import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -46,6 +50,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -53,6 +58,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transform
@@ -88,6 +94,7 @@ private data class HostSide(
     val link: TerminalLinkState?,
     val set: List<TerminalSetEntry>?,
     val glances: Map<String, TerminalGlance>,
+    val closing: Set<String> = emptySet(),
 )
 
 private data class ListUi(val newTerminal: NewTerminalUi? = null, val toast: ToastMessage? = null)
@@ -98,7 +105,6 @@ private data class SnapshotsUi(
     val expandedId: String? = null,
     val saveFirst: Boolean = true,
     val saveDraft: String? = null,
-    val busy: Boolean = false,
     val toast: ToastMessage? = null,
 )
 
@@ -129,6 +135,7 @@ class TerminalViewModel(
 
     /** The notes of every project read so far. A terminal on screen can belong to another project than the one of the header. */
     private val notes = MutableStateFlow<Map<Place, ProjectNotes>>(emptyMap())
+    private val shownNotes = notes.againWithPhoneClock()
     private val fontSize = MutableStateFlow(TerminalSessionUiState.DEFAULT_FONT_SIZE)
     private val listUi = MutableStateFlow(ListUi())
     private val view = MutableStateFlow(SessionView())
@@ -137,6 +144,12 @@ class TerminalViewModel(
 
     /** Terminals closed here that the host still lists until it sweeps an exited PTY. */
     private val closed = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Terminals asked to end, until the computer answered or counts as away. */
+    private val closing = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Projects whose screens are being saved or restored. Going to another project and back does not end that. */
+    private val working = MutableStateFlow<Set<Place>>(emptySet())
     private val exitedAt = HashMap<String, Long>()
     private val trackers = HashMap<String, LineTracker>()
     private var follow: Job? = null
@@ -163,8 +176,8 @@ class TerminalViewModel(
         if (h == null || at == null) {
             flowOf(HostSide(at, h, null, read, emptyMap()))
         } else {
-            combine(h.link, setFor(h, at), glancesFor(h, at.projectId), closed) { link, set, glances, gone ->
-                HostSide(at, h, link, set?.filter { it.terminalId !in gone }, glances)
+            combine(h.link, setFor(h, at), glancesFor(h, at.projectId), closed, closing) { link, set, glances, gone, ending ->
+                HostSide(at, h, link, set?.filter { it.terminalId !in gone }, glances, ending)
             }
         }
     }
@@ -177,7 +190,7 @@ class TerminalViewModel(
         }
     }
 
-    val list: StateFlow<TerminalListUiState> = combine(shell, hostSide, notes, listUi, minutes) { sh, host, n, ui, _ ->
+    val list: StateFlow<TerminalListUiState> = combine(shell, hostSide, shownNotes, listUi, minutes) { sh, host, n, ui, _ ->
         val computer = sh.host?.name ?: "your computer"
         val away = AwayWords.isAway(sh.link.state)
         // The shell and the host's side follow a new project one after the other.
@@ -190,7 +203,7 @@ class TerminalViewModel(
             rows = if (set == null) {
                 emptyList()
             } else {
-                TerminalMapping.rows(TerminalMapping.facts(set, host.glances), own?.names.orEmpty(), projectPath(), clock(), zone, locale)
+                TerminalMapping.rows(TerminalMapping.facts(set, host.glances), own?.names.orEmpty(), projectPath(), clock(), zone, locale, host.closing)
             },
             saved = TerminalMapping.saved(own?.snapshots.orEmpty(), clock(), zone, locale),
             savedCount = own?.snapshots?.size ?: 0,
@@ -210,15 +223,18 @@ class TerminalViewModel(
         if (t == null) {
             flowOf(null)
         } else {
-            combine(t.handle.screen, view, notes, fontSize) { screen, v, n, font -> Frame(screen, v, placeOf(t)?.let(n::get), font) }
+            combine(t.handle.screen, view, shownNotes, fontSize, closing) { screen, v, n, font, ending ->
+                Frame(screen, v, placeOf(t)?.let(n::get), font, t.id in ending)
+            }
                 .mapLatest { frame -> sessionState(t, frame) }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIBED_MS), null)
 
-    val snapshots: StateFlow<SnapshotsUiState> = combine(shell, notes, list, snapUi) { sh, n, l, ui ->
+    val snapshots: StateFlow<SnapshotsUiState> = combine(shell, shownNotes, list, snapUi, working) { sh, n, l, ui, busy ->
+        val at = placeOf(sessions.activeHostId.value, sh.project?.id)
         SnapshotsUiState(
             projectName = sh.project?.name,
-            snapshots = TerminalMapping.snapshots(placeOf(sessions.activeHostId.value, sh.project?.id)?.let(n::get)?.snapshots.orEmpty(), clock(), zone, locale),
+            snapshots = TerminalMapping.snapshots(at?.let(n::get)?.snapshots.orEmpty(), clock(), zone, locale),
             expandedId = ui.expandedId,
             openTerminals = l.rows.size,
             runningNames = l.rows.filter { it.status == TerminalStatusUi.Live }.map { it.name },
@@ -226,7 +242,7 @@ class TerminalViewModel(
             saveDraft = ui.saveDraft,
             readOnly = l.readOnly,
             away = l.away,
-            busy = ui.busy,
+            busy = at in busy,
             toast = ui.toast,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIBED_MS), SnapshotsUiState())
@@ -278,7 +294,10 @@ class TerminalViewModel(
 
     private fun open(terminalId: String) {
         val h = hub.value
-        if (h?.open?.value?.containsKey(terminalId) == true) {
+        val held = h?.open?.value?.get(terminalId)
+        // One that lost its claim is joined again when it may still run; without the computer its last output is there to read.
+        val again = held != null && !isAway() && statusOf(held) is TerminalStatusUi.NotOpen
+        if (held != null && !again) {
             _nav.tryEmit(TerminalNav.OpenSession(terminalId))
             return
         }
@@ -287,6 +306,7 @@ class TerminalViewModel(
             return
         }
         val at = placeNow() ?: return
+        if (again) h.forget(terminalId)
         viewModelScope.launch {
             val result = h.join(at.projectId, terminalId, lastSize.first, lastSize.second)
             if (placeNow() != at) return@launch
@@ -405,18 +425,20 @@ class TerminalViewModel(
         return total
     }
 
-    private data class Frame(val screen: TerminalScreen, val view: SessionView, val notes: ProjectNotes?, val fontSize: Int)
+    private data class Frame(val screen: TerminalScreen, val view: SessionView, val notes: ProjectNotes?, val fontSize: Int, val closing: Boolean)
 
     private suspend fun sessionState(t: OpenTerminal, frame: Frame): TerminalSessionUiState {
         val screen = frame.screen
         val back = frame.view.back.coerceIn(0, screen.scrollbackLines)
         val history = if (back > 0) t.handle.history(screen.scrollbackLines - back, minOf(back, screen.rows)) else emptyList()
         val usedRows = screen.lines.indexOfLast { it.text.isNotBlank() } + 1
+        // This can run before [onScreenUpdate] notes the end.
+        val ended = if (screen.status is TerminalStatus.Exited) exitedAt.getOrPut(t.id) { clock() } else null
         return TerminalSessionUiState(
             id = t.id,
             name = nameOf(t, frame.notes),
             detail = TerminalMapping.detail(screen, null),
-            status = TerminalMapping.status(screen.status, null),
+            status = if (frame.closing) TerminalStatusUi.Closing else statusOf(t),
             cols = screen.cols,
             rows = screen.rows,
             lines = TerminalMapping.window(history, screen, back),
@@ -427,7 +449,7 @@ class TerminalViewModel(
             readOnly = screen.readOnly,
             fontSize = frame.fontSize,
             totalLines = screen.scrollbackLines + usedRows,
-            exited = TerminalMapping.exited(screen, exitedAt[t.id], clock(), zone, locale),
+            exited = TerminalMapping.exited(screen, ended, clock(), zone, locale),
             sheet = frame.view.sheet,
             toast = frame.view.toast,
         )
@@ -506,7 +528,7 @@ class TerminalViewModel(
                 sheet(null)
                 _nav.tryEmit(TerminalNav.NewChat(t.projectId, TerminalMapping.chatDraft(lines)))
             }
-            TerminalSessionEvent.ShowHistory -> sheet(SessionSheet.History(TerminalMapping.history(notesOf(t).history, clock())))
+            TerminalSessionEvent.ShowHistory -> sheet(SessionSheet.History(TerminalMapping.history(notesOf(t).history, clock(), zone, locale)))
             is TerminalSessionEvent.InsertHistory -> {
                 toLatest()
                 t.handle.input(event.command)
@@ -518,8 +540,10 @@ class TerminalViewModel(
                 tracker.control('C')
                 sheet(null)
             }
-            TerminalSessionEvent.CloseTerminal ->
-                if (t.handle.screen.value.status == TerminalStatus.Live) sheet(SessionSheet.ConfirmClose) else close(t)
+            TerminalSessionEvent.CloseTerminal -> when (statusOf(t)) {
+                is TerminalStatusUi.Exited, is TerminalStatusUi.Ended -> close(t)
+                else -> sheet(SessionSheet.ConfirmClose)
+            }
             TerminalSessionEvent.ConfirmClose -> close(t)
             TerminalSessionEvent.ToastShown -> view.update { it.copy(toast = null) }
         }
@@ -531,18 +555,64 @@ class TerminalViewModel(
 
     private fun sheet(sheet: SessionSheet?) = view.update { it.copy(sheet = sheet) }
 
+    /** It stays in the list until the computer has ended it: one that is only gone from the phone runs on there. */
     private fun close(t: OpenTerminal) {
-        t.handle.kill()
-        hub.value?.forget(t.id)
-        closed.update { it + t.id }
-        editNotes(t) { it.copy(names = it.names - t.id) }
         sheet(null)
-        _nav.tryEmit(TerminalNav.Back)
+        val h = hub.value ?: return
+        val at = placeOf(t) ?: return
+        if (t.handle.screen.value.status !is TerminalStatus.Exited) {
+            if (isAway()) return tell(AwayWords.refused(computer()), error = true)
+            if (h.link.value !is TerminalLinkState.Live) tell("Closes once ${computer()} is connected.")
+        }
+        if (t.id in closing.value) return
+        viewModelScope.launch {
+            when {
+                !end(h, at, t) -> tell(notClosed(h, t), error = true)
+                onScreen.value == t.id -> _nav.tryEmit(TerminalNav.Back)
+            }
+        }
+    }
+
+    /**
+     * Ends [t] and takes it off the list; false when it is still there. The wait is over as soon as the computer
+     * counts as away: a close that comes through much later would end a shell the person works in by then.
+     */
+    private suspend fun end(h: TerminalHub, at: Place, t: OpenTerminal): Boolean {
+        closing.update { it + t.id }
+        try {
+            val answer = flow { emit(t.handle.kill()) }
+            val away = shell.filter { AwayWords.isAway(it.link.state) }.map { false }
+            val ended = if (t.handle.screen.value.status is TerminalStatus.Exited) answer.first() else merge(answer, away).first()
+            if (ended) {
+                h.forget(t.id)
+                closed.update { it + t.id }
+                editNotes(at) { it.copy(names = it.names - t.id) }
+            }
+            return ended
+        } finally {
+            closing.update { it - t.id }
+        }
+    }
+
+    private fun notClosed(h: TerminalHub, t: OpenTerminal): String {
+        val away = isAway() || h.link.value !is TerminalLinkState.Live
+        val other = if (onScreen.value == t.id) null else "“${nameOf(t, notesOf(t))}”"
+        return if (away) {
+            "${AwayWords.refused(computer())} ${other ?: "This terminal"} was not closed."
+        } else {
+            "${computer()} did not close ${other ?: "this terminal"}. Try again."
+        }
+    }
+
+    /** Where the person is: on a terminal, or back on the list. */
+    private fun tell(text: String, error: Boolean = false) {
+        if (onScreen.value != null) view.update { it.copy(toast = toast(text, error = error)) } else toastOnList(text, error)
     }
 
     /** A new shell in the exited one's folder under its name; the exited one leaves the list. */
     private fun restart(t: OpenTerminal) {
         val h = hub.value ?: return
+        val at = placeOf(t) ?: return
         val name = nameOf(t, notesOf(t))
         val cwd = t.handle.screen.value.cwd
         sheet(null)
@@ -550,11 +620,9 @@ class TerminalViewModel(
             when (val result = h.spawn(t.projectId, lastSize.first, lastSize.second, cwd)) {
                 is OpenResult.Opened -> {
                     val next = result.terminal
-                    editNotes(t) { it.copy(names = it.names - t.id + (next.id to name)) }
-                    t.handle.kill()
-                    h.forget(t.id)
-                    closed.update { it + t.id }
+                    editNotes(at) { it.copy(names = it.names + (next.id to name)) }
                     _nav.tryEmit(TerminalNav.ReplaceSession(next.id))
+                    if (!end(h, at, t)) tell("The old “$name” was not closed.", error = true)
                 }
                 is OpenResult.Failed -> view.update { it.copy(toast = toast(result.message, error = true)) }
             }
@@ -588,7 +656,7 @@ class TerminalViewModel(
         val draft = snapUi.value.saveDraft ?: return
         val at = placeNow() ?: return
         val rows = list.value.rows
-        busy {
+        busy(at) {
             val saved = capture(draft.trim().ifEmpty { TerminalMapping.savedName(clock(), zone, locale) }, at, rows)
             editNotes(at) { it.copy(snapshots = listOf(saved) + it.snapshots) }
             if (placeNow() == at) snapUi.update { it.copy(saveDraft = null, toast = toast("Saved on this phone")) }
@@ -604,14 +672,14 @@ class TerminalViewModel(
         snapUi.update { it.copy(expandedId = null, toast = toast("Deleted “${oneLine(snapshot.name)}”", action = "Undo")) }
     }
 
-    private fun busy(block: suspend () -> Unit) {
-        if (snapUi.value.busy) return
-        snapUi.update { it.copy(busy = true) }
+    private fun busy(at: Place, block: suspend () -> Unit) {
+        if (at in working.value) return
+        working.update { it + at }
         viewModelScope.launch {
             try {
                 block()
             } finally {
-                snapUi.update { it.copy(busy = false) }
+                working.update { it - at }
             }
         }
     }
@@ -629,30 +697,42 @@ class TerminalViewModel(
         if (isAway()) return
         val rows = list.value.rows
         val saveFirst = snapUi.value.saveFirst
-        busy {
+        busy(at) {
             if (saveFirst && rows.isNotEmpty()) {
                 val before = capture("Before restoring ${snapshot.name}", at, rows)
                 editNotes(at) { it.copy(snapshots = listOf(before) + it.snapshots) }
             }
-            for (row in rows) {
-                val handle = handleFor(h, at.projectId, row.id) ?: continue
-                handle.kill()
-                h.forget(row.id)
-                closed.update { it + row.id }
-            }
+            val gone = coroutineScope {
+                rows.map { row -> async { terminalFor(h, at.projectId, row.id)?.let { end(h, at, it) } == true } }.awaitAll()
+            }.count { it }
+            val left = rows.size - gone
+            var refused = if (isAway()) AwayWords.refused(computer()) else null
             val names = HashMap<String, String>()
-            for (saved in snapshot.terminals) {
+            for (saved in snapshot.terminals.takeIf { refused == null }.orEmpty()) {
                 val preface = saved.output.takeIf { it.isNotEmpty() }?.joinToString("\r\n", postfix = "\r\n")
                 val result = h.spawn(at.projectId, lastSize.first, lastSize.second, saved.cwd, preface)
-                if (result is OpenResult.Opened) names[result.terminal.id] = saved.name
+                when (result) {
+                    is OpenResult.Opened -> names[result.terminal.id] = saved.name
+                    is OpenResult.Failed -> refused = result.message
+                }
             }
             editNotes(at) { it.copy(names = it.names + names) }
             if (placeNow() != at) return@busy
+            val why = refused
+            if (why != null && names.isEmpty()) {
+                snapUi.update { it.copy(toast = toast("Nothing was restored${if (gone == 0) "" else ", and ${openCount(gone)} closed"}. $why", error = true)) }
+                return@busy
+            }
             snapUi.update { it.copy(expandedId = null) }
-            toastOnList("Restored “${oneLine(snapshot.name)}”")
+            val part = if (why == null) "" else "${names.size} of ${snapshot.terminals.size} terminals of "
+            val kept = if (left == 0) "" else ". ${openCount(left)} not closed."
+            toastOnList("Restored $part“${oneLine(snapshot.name)}”$kept", error = why != null || left > 0)
             _nav.tryEmit(TerminalNav.Back)
         }
     }
+
+    /** "1 open terminal was", "2 open terminals were". */
+    private fun openCount(count: Int): String = if (count == 1) "1 open terminal was" else "$count open terminals were"
 
     /** [rows] as they are now: names, folders and the last lines of each. */
     private suspend fun capture(name: String, at: Place, rows: List<TerminalRowUi>): Snapshot {
@@ -660,7 +740,7 @@ class TerminalViewModel(
         val saved = ArrayList<SavedTerminal>()
         for (row in rows) {
             val wasOpen = h?.open?.value?.containsKey(row.id) == true
-            val handle = h?.let { handleFor(it, at.projectId, row.id) }
+            val handle = h?.let { terminalFor(it, at.projectId, row.id) }?.handle
             val screen = handle?.screen?.value
             val output = handle?.let { allText(it).takeLast(ProjectNotes.SNAPSHOT_LINES) }.orEmpty()
             val cwd = screen?.cwd ?: lastSets[at]?.firstOrNull { it.terminalId == row.id }?.cwd
@@ -670,12 +750,12 @@ class TerminalViewModel(
         return Snapshot(UUID.randomUUID().toString(), name, clock(), saved)
     }
 
-    /** An open terminal's handle, or one joined for the moment and attached (or given up on after 5 s). */
-    private suspend fun handleFor(h: TerminalHub, project: String, terminalId: String): TerminalHandle? {
-        h.open.value[terminalId]?.let { return it.handle }
+    /** The terminal as it is open here, or one joined for the moment and attached (or given up on after 5 s). */
+    private suspend fun terminalFor(h: TerminalHub, project: String, terminalId: String): OpenTerminal? {
+        h.open.value[terminalId]?.let { return it }
         val joined = h.join(project, terminalId, lastSize.first, lastSize.second) as? OpenResult.Opened ?: return null
         withTimeoutOrNull(ATTACH_WAIT_MS) { joined.terminal.handle.screen.first { it.status != TerminalStatus.Connecting } }
-        return joined.terminal.handle
+        return joined.terminal
     }
 
     // ---- shared -------------------------------------------------------------------------------
@@ -687,6 +767,10 @@ class TerminalViewModel(
     private fun placeOf(t: OpenTerminal): Place? = placeOf(sessions.activeHostId.value, t.projectId)
 
     private fun placeNow(): Place? = placeOf(sessions.activeHostId.value, shell.value.project?.id)
+
+    /** What the list would say of [t], from what the host listed last. */
+    private fun statusOf(t: OpenTerminal): TerminalStatusUi =
+        TerminalMapping.status(t.handle.screen.value.status, placeOf(t)?.let(lastSets::get)?.firstOrNull { it.terminalId == t.id })
 
     private fun isAway(): Boolean = AwayWords.isAway(shell.value.link.state)
 

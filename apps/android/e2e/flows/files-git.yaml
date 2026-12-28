@@ -82,7 +82,7 @@ appId: ${APP_ID}
     commands:
       - tapOn: "Back"
 - extendedWaitUntil:
-    visible: "See changes"
+    visible: "See changes.*"
     timeout: 15000
 - takeScreenshot: file-changed
 

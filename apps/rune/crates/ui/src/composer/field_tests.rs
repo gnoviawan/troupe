@@ -1,6 +1,6 @@
 use rune::TextEdit;
 
-use super::field::{TriggerKind, doc_of, edit_of, put_pill, trigger};
+use super::field::{TriggerKind, doc_of, edit_of, put_pill, remove_pills, trigger};
 use super::{Doc, Part, Pill};
 
 fn typed(text: &str) -> TextEdit {
@@ -33,6 +33,22 @@ fn a_document_survives_the_field() {
     let edit = edit_of(&doc);
     assert_eq!(edit.text, "Use matrix-review on\na.tsBrowser");
     assert_eq!(doc_of(&edit), doc);
+}
+
+#[test]
+fn removing_a_pill_leaves_the_caret_at_the_same_text() {
+    let note = |id: &str| Part::Pill(Pill::Note { title: "Plan".into(), note_id: id.into() });
+    let doc = Doc { parts: vec![note("old"), Part::Text(" one two ".into()), note("new")] };
+    let gone = |pill: &Pill| matches!(pill, Pill::Note { note_id, .. } if note_id == "old");
+    let mut edit = edit_of(&doc);
+    edit.focused = true;
+    edit.set_caret(edit.text.find("two").expect("the text"));
+
+    assert!(remove_pills(&mut edit, gone));
+    edit.insert("and ");
+    assert!(edit.focused, "typing goes on");
+    assert_eq!(doc_of(&edit), Doc { parts: vec![Part::Text(" one and two ".into()), note("new")] });
+    assert!(!remove_pills(&mut edit, gone), "nothing left to remove");
 }
 
 #[test]

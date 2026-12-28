@@ -246,8 +246,11 @@ impl State {
                 servers
             }
         };
-        let additional_directories =
-            self.additional_workspace_roots(&agent_id, &cwd, project_id.as_deref());
+        let additional_directories = if self.lists_models_only(&by) {
+            Vec::new()
+        } else {
+            self.additional_workspace_roots(&agent_id, &cwd, project_id.as_deref())
+        };
         let book = &mut self.book.creates;
         book.seq += 1;
         let create = book.seq;
@@ -428,6 +431,7 @@ impl State {
                 })
                 .unwrap_or_default();
             creation_option_defaults(
+                &created.agent_id,
                 created.modes.clone().or_else(|| carried("modes")).as_ref(),
                 created
                     .models
@@ -497,8 +501,11 @@ impl State {
             return;
         };
         let agent_id = call.agent_id.clone();
+        // A start for a model list may share its process with a chat, whose turn a kill would end.
+        // The host's idle reaper stops the process when nobody uses it.
+        let keeps_process = self.lists_models_only(&call.by);
         match setup_category(&error, None) {
-            SetupCategory::Transport => {
+            SetupCategory::Transport if !keeps_process => {
                 // `evictAgentForTransport`: forget the sign-in, then kill.
                 let book = &mut self.book;
                 book.authenticated_agents.remove(&agent_id);
@@ -506,10 +513,7 @@ impl State {
                 book.auth_flights.retain(|key, _| !key.starts_with(&prefix));
                 book.last_auth_attempt.remove(&agent_id);
                 book.creates.evicting.insert(create, error);
-                return fx.push(Effect::KillAgent {
-                    agent_id,
-                    by: super::Killer::Evict(create),
-                });
+                return self.kill_agent(agent_id, super::Killer::Evict(create), fx);
             }
             SetupCategory::Auth => {
                 self.book.authenticated_agents.remove(&agent_id);

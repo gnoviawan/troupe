@@ -967,6 +967,7 @@ fn run_interactive<R: BufRead, W: Write>(stdin: &mut R, stdout: &mut W) -> ExitC
     if let Err(code) = ensure_state_dir(stdout, &state_dir) {
         return code;
     }
+    let privacy = privacy::ask(stdin, stdout, &state_dir);
     // gh-1105: persist the SAME `<state_dir>/server-config.json` the web
     // onboarding flow writes — the `ServerConfigFile::from(&answers)`
     // conversion mirrors `to_command_args`/`to_env_lines` normalization
@@ -978,6 +979,7 @@ fn run_interactive<R: BufRead, W: Write>(stdin: &mut R, stdout: &mut W) -> ExitC
     if let Err(code) = persist_server_config(stdout, &answers, &state_dir) {
         return code;
     }
+    privacy::save_via_server_or_file(stdout, privacy, &state_dir);
     let env_lines = answers.to_env_lines();
     // Pass the resolved state dir explicitly (`--state-dir`) so the launched
     // server — systemd unit OR setsid child — uses the SAME dir whose
@@ -1096,6 +1098,8 @@ fn run_interactive<R: BufRead, W: Write>(stdin: &mut R, stdout: &mut W) -> ExitC
 // ---------------------------------------------------------------------------
 // Tests — synthesis, detection predicate, unit text, non-TTY path.
 // ---------------------------------------------------------------------------
+
+mod privacy;
 
 #[cfg(test)]
 mod tests;

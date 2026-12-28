@@ -105,6 +105,17 @@ fn the_switcher_lists_working_copies_and_picks_one() {
     assert_eq!(pick(&rt), None, "the project folder clears the pick");
 }
 
+/// A press on the branch chip's start: its end sits under the row's hover actions, as in
+/// React's `ProjectItem`.
+fn tap_chip(rt: &mut Runtime<State>) {
+    let rect = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("worktree-branch") && !e.exiting).expect("the branch chip").rect;
+    let (x, y) = (rect[0] + 12.0, rect[1] + rect[3] / 2.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    rt.frame(0.032);
+}
+
 #[test]
 fn the_branch_chip_opens_the_switcher() {
     let mut rt = desktop();
@@ -113,7 +124,7 @@ fn the_branch_chip_opens_the_switcher() {
         true
     });
     frame(&mut rt);
-    tap(&mut rt, "worktree-branch");
+    tap_chip(&mut rt);
     assert_eq!(rt.state.session.worktrees.switcher.open.as_deref(), Some("p-a"));
 }
 
@@ -126,7 +137,7 @@ fn the_branch_chip_does_not_also_select_its_project() {
         true
     });
     frame(&mut rt);
-    tap(&mut rt, "worktree-branch");
+    tap_chip(&mut rt);
     assert_eq!(rt.state.session.worktrees.switcher.open.as_deref(), Some("p-a"));
     assert_eq!(rt.state.active_project().map(|p| p.id.as_str()), Some("p-b"), "the chip stops at the switcher");
 }

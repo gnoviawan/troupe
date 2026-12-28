@@ -104,6 +104,9 @@ fn a_listed_chat_maps_like_from_persisted_session_summary() {
     assert_eq!(entry["agents"], json!(["claude", "codex"]));
     assert_eq!(entry["messageCount"], json!(4));
     assert!(!entry.contains_key("kind"));
+    let row = json!({ "sessionId": "m", "kind": "crew", "messageCount": 4 });
+    let entry = super::chain::index_entry_from_summary(&row).expect("an entry");
+    assert_eq!((&entry["kind"], &entry["projectId"]), (&json!("crew"), &json!("")));
     // No `discovered` flag: an empty log reads as discovered.
     let bare = json!({ "sessionId": "c", "messageCount": 0, "toolCount": 0, "lastSeq": 0 });
     let entry = super::chain::index_entry_from_summary(&bare).expect("an entry");

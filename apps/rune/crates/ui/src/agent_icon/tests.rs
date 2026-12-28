@@ -260,3 +260,23 @@ fn bundled_icons_resolve_and_sanitize() {
         );
     }
 }
+
+/// The gallery's snapshot waits on this: a logo still decoding would draw over its fallback.
+#[test]
+fn a_followed_logo_decodes_until_it_is_ready() {
+    let icons = AgentIcons::new(std::sync::Arc::new(|| {}));
+    let t = theme::tokens("termul", true);
+    let input = AgentIconInput { agent_id: Some("claude-acp"), ..AgentIconInput::default() };
+    let draw = || icons.view_or_bot(t, input, 16.0, 2.0, t.colors.foreground, true);
+    draw();
+    assert!(!icons.is_decoding(), "a glyph nobody follows is not waited for");
+    // Another size is another raster, so it starts undecoded.
+    icons.following(|| icons.view_or_bot(t, input, 64.0, 2.0, t.colors.foreground, true));
+    for _ in 0..500 {
+        if !icons.is_decoding() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("the bundled logo never decoded");
+}

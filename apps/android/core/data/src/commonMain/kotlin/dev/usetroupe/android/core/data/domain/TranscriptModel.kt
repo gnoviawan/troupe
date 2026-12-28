@@ -56,15 +56,16 @@ data class TranscriptModel(
     val gone: Boolean = false,
     /** Turn ids already ended in this model: a replayed `prompt_complete` for one of them is a no-op. */
     val completedTurns: Set<TurnId> = emptySet(),
-    /** The turn the host echoes as open (`user_prompt` seen, no `prompt_complete` yet). */
+    /** The open turn: `user_prompt` seen and no `prompt_complete` yet, or named by the history page (`turnActive`). */
     val openTurn: TurnId? = null,
     /** `agent_working.working`: busy outside a prompt turn. */
     val agentWorking: Boolean = false,
     /**
-     * The host's `chat_activity` says nothing works on this chat. `agent_working` is live only, so
-     * its end can be missed, and text written after a turn has no other end: both are over then.
+     * What the host's `chat_activity` says of this chat, null until it does. True: something works on it, also a turn
+     * whose start this phone did not see. False: nothing does. `agent_working` is live only, so its end can be missed,
+     * and text written after a turn has no other end: both are over then.
      */
-    val hostIdle: Boolean = false,
+    val hostWorks: Boolean? = null,
     /** The last turn ended because the user stopped it (`prompt_complete` `stopReason` `cancelled`); a new prompt clears it. */
     val stopped: Boolean = false,
     /** The newest `background_commands` list heard live. */
@@ -91,6 +92,10 @@ data class TranscriptModel(
     val commands: List<AvailableCommand>? = null,
     /** The agent's context window as it last reported it; null until it does. */
     val usage: ContextUsage? = null,
+    /** Where in the log [usage] was reported; an older report never replaces it. `0` when unknown. */
+    val usageSeq: Long = 0,
+    /** Where in the log the agent last wrote its plan ([TranscriptItem.Plan]) or took it back; as [usageSeq]. */
+    val planSeq: Long = 0,
     /** The session this chat continues after an in-chat agent switch (`SessionPayloadMetadata.continuedFrom`). */
     val continuedFrom: SessionId? = null,
     /** Agent-switch markers: this chat's own, then those of the earlier sessions it shows ([earlier]). */
@@ -117,10 +122,14 @@ data class TranscriptModel(
             return waiting + restoredPermissions.filter { it.requestId !in inLog }
         }
 
+    /** The agent asked for something and goes on when it has the answer. */
+    val waitsForAnswer: Boolean
+        get() = pendingPermissions.isNotEmpty() || pendingQuestions.isNotEmpty() || pendingElicitations.isNotEmpty() || pendingInstalls.isNotEmpty()
+
     /** True while the agent is writing, thinking or running a tool. */
     val busy: Boolean
         get() = runState == RunState.Running ||
-            !hostIdle && items.any { (it is TranscriptItem.AssistantText && it.streaming) || (it is TranscriptItem.Thought && it.streaming) }
+            hostWorks != false && items.any { (it is TranscriptItem.AssistantText && it.streaming) || (it is TranscriptItem.Thought && it.streaming) }
 
     /** The line above the composer while a turn runs, e.g. "Compacting context". */
     val statusLine: String?

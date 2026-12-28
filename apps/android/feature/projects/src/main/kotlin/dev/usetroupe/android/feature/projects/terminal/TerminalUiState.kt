@@ -16,19 +16,22 @@ sealed interface TerminalStatusUi {
     /** Attaching, or re-attaching after the socket dropped: a muted spinner. */
     data object Connecting : TerminalStatusUi
 
+    /** Asked to close, and the computer has not said yet that the shell ended: a muted spinner. */
+    data object Closing : TerminalStatusUi
+
     /** Attached on this phone and the PTY runs: "Live" with the live dot. */
     data object Live : TerminalStatusUi
 
     /**
      * Listed by the host but not open on this phone, so its state is unknown here. [elsewhere]:
-     * another device holds it ("Open on another device"); otherwise no status word.
+     * another device holds it ("Open on another device"), else "Not open on this phone".
      */
     data class NotOpen(val elsewhere: Boolean) : TerminalStatusUi
 
     /** The PTY ended: "Exited · code n" (destructive when the code is not 0), or "Exited". */
     data class Exited(val code: Int?, val signal: Int?) : TerminalStatusUi
 
-    /** The host refused the attach (claim gone, terminal gone): "Ended". */
+    /** The host refused the attach and does not list the terminal any more: "Ended". */
     data class Ended(val message: String) : TerminalStatusUi
 }
 
@@ -140,7 +143,7 @@ data class HistoryCommandUi(val command: String, val terminalName: String, val w
 data class ExitedUi(
     val code: Int?,
     val signal: Int?,
-    /** "9:38, 3m ago"; null when the phone did not see it end. */
+    /** "3m"; null when the phone did not see it end. */
     val whenLabel: String?,
     /** The last screen row that reads like an error, shown in the code box; null for none. */
     val lastError: String?,
@@ -248,7 +251,7 @@ sealed interface TerminalSessionEvent {
 data class SnapshotUi(
     val id: String,
     val name: String,
-    /** "Today 9:12", "Yesterday 18:40", "12 Dec". */
+    /** As on Home: "2h", "18:40", "12 Dec". */
     val whenLabel: String,
     val terminalNames: List<String>,
 )

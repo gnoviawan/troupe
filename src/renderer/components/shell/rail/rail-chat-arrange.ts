@@ -1,4 +1,8 @@
-import type { SidebarLayoutRecord, SidebarOp } from '@shared/types/sidebar-layout.types'
+import type {
+  SidebarChatSort,
+  SidebarLayoutRecord,
+  SidebarOp
+} from '@shared/types/sidebar-layout.types'
 import { useMemo } from 'react'
 import {
   chatMoveBlocks,
@@ -9,7 +13,10 @@ import {
   planChatMove,
   planChatPin,
   planChatPlace,
-  type SidebarChat
+  railView,
+  type SidebarChat,
+  type SidebarChatLayout,
+  sortChatLayout
 } from '@/lib/sidebar-layout'
 import { dispatchSidebarOp, useSidebarLayout } from '@/stores/sidebar-layout-store'
 import type { ChatCardData } from '../chat-cards'
@@ -43,15 +50,48 @@ const chatsOf = (layout: SidebarLayoutRecord, cards: readonly ChatCardData[]): S
     lastActivityAt: card.entry.lastActivityAt
   }))
 
-/** `cards` in the order the layout gives them (activity order without one). */
+/**
+ * The project's chat layout in the chat sort's order: Recent activity is the
+ * layout's own (manual places over activity); Created and Name sort the
+ * unpinned lists, Pinned stays on top as it is.
+ */
+function sortedChatLayout(
+  layout: SidebarLayoutRecord,
+  projectId: string,
+  cards: readonly ChatCardData[],
+  sort: SidebarChatSort
+): SidebarChatLayout {
+  const arranged = layoutSidebarChats(layout, projectId, chatsOf(layout, cards))
+  if (sort === 'activity') return arranged
+  const sortables = cards.map((card) => ({
+    id: layoutChatId(layout, card),
+    title: card.entry.title,
+    createdAt: card.entry.createdAt ?? 0
+  }))
+  return sortChatLayout(arranged, sort, sortables)
+}
+
+/**
+ * `cards` in the order the layout gives them (activity order without one),
+ * the unpinned in the chat sort's order.
+ */
 export function orderChatCards(
   cards: ChatCardData[],
   layout: SidebarLayoutRecord | null,
-  projectId: string
+  projectId: string,
+  sort: SidebarChatSort = 'activity'
 ): ChatCardData[] {
   if (!layout) return cards
   const byId = new Map(cards.map((card) => [layoutChatId(layout, card), card]))
-  return orderedChatIds(layout, projectId, chatsOf(layout, cards)).flatMap((id) => {
+  const ids =
+    sort === 'activity'
+      ? orderedChatIds(layout, projectId, chatsOf(layout, cards))
+      : (({ pinned, folders, recent }) => [
+          ...pinned,
+          ...folders.flatMap((f) => f.chatIds),
+          ...recent
+        ])(sortedChatLayout(layout, projectId, cards, sort))
+  return ids.flatMap((id) => {
     const card = byId.get(id)
     return card ? [card] : []
   })
@@ -112,7 +152,7 @@ export type RailChatListRow =
  * own name matched, or it is being named), and unfolded.
  * `keepChatId` stays under its folder's row while the folder is folded: the
  * chat being renamed, whose field must show (F2 on the collapsed Rail's flat
- * icons can start it on any chat).
+ * icons can start it on any chat). `sort`: the chat sort the unpinned follow.
  */
 export function railChatListRows(
   cards: readonly ChatCardData[],
@@ -120,7 +160,8 @@ export function railChatListRows(
   projectId: string,
   flat = false,
   keptFolders: readonly string[] | null = null,
-  keepChatId: string | null = null
+  keepChatId: string | null = null,
+  sort: SidebarChatSort = 'activity'
 ): RailChatListRow[] {
   const filtered = keptFolders !== null
   const chat = (card: ChatCardData): RailChatListRow => ({ kind: 'chat', card })
@@ -134,7 +175,7 @@ export function railChatListRows(
   const keepCard =
     keepChatId === null ? undefined : cards.find((card) => card.entry.id === keepChatId)
   const keepId = keepCard ? layoutChatId(layout, keepCard) : null
-  const { pinned, folders, recent } = layoutSidebarChats(layout, projectId, chatsOf(layout, cards))
+  const { pinned, folders, recent } = sortedChatLayout(layout, projectId, cards, sort)
   return [
     ...chatRows(pinned),
     ...folders.flatMap((f): RailChatListRow[] => {
@@ -188,6 +229,11 @@ export interface ChatArrange {
   fileNew: () => void
   canMoveUp: boolean
   canMoveDown: boolean
+  /**
+   * The chat sort is Created or Name, so the unpinned rows have no manual
+   * order: Move up, Move down, Reset position and drops between rows are off.
+   */
+  sortLocked: boolean
   pin: (pinned: boolean) => void
   move: (step: -1 | 1) => void
   reset: () => void
@@ -213,6 +259,8 @@ export function useChatArrange(
     const chats = chatsOf(layout, cards)
     const layoutIds = new Map(cards.map((card, at) => [card.entry.id, chats[at]!.id]))
     const arrangement = layoutSidebarChats(layout, projectId, chats)
+    // Under Created or Name the unpinned rows follow the sort; Pinned keeps its manual order.
+    const sorted = railView(layout).chatSort !== 'activity'
     const folders = arrangement.folders
     const folderList = folders.map((f) => ({ id: f.id, name: f.folder.name }))
     // Whether a row can move comes from its place in its block, so listing
@@ -228,6 +276,7 @@ export function useChatArrange(
       const id = layoutIds.get(chatId) ?? chatId
       const entry = ownEntry(layout.chats, id)
       const inFolder = inHeldFolder(layout, entry)
+      const sortLocked = sorted && entry?.pinKey === undefined
       return {
         pinned: entry?.pinKey !== undefined,
         archived: entry?.archivedAt !== undefined,
@@ -241,8 +290,9 @@ export function useChatArrange(
         fileNew: () => {
           createChatFolder(layout, projectId, id)
         },
-        canMoveUp: room.get(id)?.up ?? false,
-        canMoveDown: room.get(id)?.down ?? false,
+        canMoveUp: !sortLocked && (room.get(id)?.up ?? false),
+        canMoveDown: !sortLocked && (room.get(id)?.down ?? false),
+        sortLocked,
         pin: (pinned) => {
           const op = planChatPin(layout, projectId, chats, id, pinned)
           if (!op) return
@@ -250,18 +300,24 @@ export function useChatArrange(
           dispatchSidebarOp(op)
         },
         move: (step) => {
+          if (sortLocked) {
+            logRailEvent(`move chat ${chatId} ignored: chats sort by ${railView(layout).chatSort}`)
+            return
+          }
           const ops = planChatMove(layout, projectId, chats, id, step)
           if (!ops) return
           logRailEvent(`move chat ${chatId} ${step < 0 ? 'up' : 'down'}`)
           for (const op of ops) dispatchSidebarOp(op)
         },
         reset: () => {
+          if (sortLocked) return
           logRailEvent(`reset chat position ${chatId}`)
           dispatchSidebarOp({ op: 'resetChatPosition', id })
         },
         takes: (draggedId) => {
           const dragged = layoutIds.get(draggedId) ?? draggedId
           return (
+            !sortLocked &&
             entry?.archivedAt === undefined &&
             dragged !== id &&
             chats.some((chat) => chat.id === dragged)
@@ -272,6 +328,7 @@ export function useChatArrange(
           dispatchSidebarOp({ op: 'setArchived', id, archived, at: Date.now() })
         },
         drop: (draggedId, edge) => {
+          if (sortLocked) return false
           const dragged = layoutIds.get(draggedId) ?? draggedId
           const ops = planChatDrop(layout, projectId, chats, dragged, id, edge)
           if (!ops) return false

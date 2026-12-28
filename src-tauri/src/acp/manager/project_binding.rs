@@ -143,7 +143,7 @@ impl AcpManager {
                     AcpCommand::IsTurnActive { reply, .. } => {
                         let _ = reply.send(Ok(false));
                     }
-                    AcpCommand::CloseSession { session_id, reply } => {
+                    AcpCommand::CloseSession { session_id, reply, .. } => {
                         if close_works {
                             live_for_driver.lock().retain(|id| *id != session_id.0);
                             // The real driver announces a close once, itself.
@@ -179,5 +179,43 @@ impl AcpManager {
             },
         );
         live
+    }
+
+    /// Fixture: an agent that says once that it holds the chat, idle, and then
+    /// answers nothing more.
+    pub(crate) fn install_test_agent_that_stops_answering(&self, agent_id: AgentId) {
+        use super::{AcpCommand, AgentEntry, SpawnStamp};
+
+        let (command_tx, mut command_rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let mut unanswered = Vec::new();
+            let mut asked = false;
+            while let Some(command) = command_rx.recv().await {
+                match command {
+                    AcpCommand::OwnsSession { reply, .. } if !asked => {
+                        asked = true;
+                        let _ = reply.send(Ok(true));
+                    }
+                    AcpCommand::IsTurnActive { reply, .. } => {
+                        let _ = reply.send(Ok(false));
+                    }
+                    // Kept, so the caller waits instead of seeing it dropped.
+                    other => unanswered.push(other),
+                }
+            }
+        });
+        self.agents.lock().insert(
+            agent_id,
+            AgentEntry {
+                command_tx,
+                capabilities: Default::default(),
+                stable_namespace: None,
+                name: "test-agent".to_string(),
+                config_id: None,
+                join_handle: None,
+                exit: Default::default(),
+                stamp: SpawnStamp::default(),
+            },
+        );
     }
 }

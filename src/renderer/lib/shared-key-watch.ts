@@ -54,6 +54,8 @@ export class SharedWatchTracker {
   private readonly sending = new Map<string, KeyChange>()
   /** Watches waiting for the first read of their key. */
   private readonly waiting = new Map<string, Set<() => void>>()
+  /** Who hears of each key's remote changes. */
+  private readonly listeners = new Map<string, Set<(change: KeyChange) => void>>()
 
   /** A read of `hostKey` succeeded and returned `current`. */
   read(hostKey: string, current: KeyChange): void {
@@ -82,6 +84,15 @@ export class SharedWatchTracker {
   }
 
   /**
+   * The write was stored over another device's change, which the page may show
+   * by now: the listeners get what the host holds.
+   */
+  sendOverwrote(hostKey: string, stored: KeyChange): void {
+    this.sendSettled(hostKey, stored)
+    for (const listener of Array.from(this.listeners.get(hostKey) ?? [])) listener(stored)
+  }
+
+  /**
    * Watch `hostKey`: `listener` gets each remote change. The host watch starts
    * once the key was read (now, or when the first read succeeds), so its state
    * frame is newer than that read.
@@ -93,6 +104,9 @@ export class SharedWatchTracker {
   ): () => void {
     let stop: (() => void) | null = null
     let cancelled = false
+    const listeners = this.listeners.get(hostKey) ?? new Set()
+    listeners.add(listener)
+    this.listeners.set(hostKey, listeners)
     const start = (): void => {
       if (cancelled || stop) return
       stop = subscribe(hostKey, (change) => this.deliver(hostKey, change, listener))
@@ -107,6 +121,7 @@ export class SharedWatchTracker {
     }
     return () => {
       cancelled = true
+      listeners.delete(listener)
       waiters?.delete(start)
       if (waiters?.size === 0 && this.waiting.get(hostKey) === waiters) this.waiting.delete(hostKey)
       stop?.()

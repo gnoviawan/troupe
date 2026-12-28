@@ -102,8 +102,8 @@ pub(crate) fn user_timezone() -> String {
 }
 
 /// React's `CHAT_GUTTER_X` column around a dock, `pt` above and `pb` below it.
-fn gutter(key: String, phone: bool, narrow: bool, pt: f32, pb: f32, child: El) -> El {
-    col().key(key).w_full().items_center().px(if phone { 16.0 } else { crate::composer::chat_gutter(narrow) }).pt(pt).pb(pb).child(col().w_full().max_w(ui::chat::COLUMN_MAX_W).child(child))
+pub(crate) fn gutter(key: String, phone: bool, narrow: bool, pt: f32, pb: f32, child: El) -> El {
+    col().key(key).w_full().items_center().px(if phone { 16.0 } else { crate::composer::chat_gutter(narrow) }).pt(pt).pb(pb).child(col().w_full().max_w(ui::chat::COLUMN_MAX_W).shrink().min_h(0.0).child(child))
 }
 
 pub(crate) fn closed(s: &State, session_id: &str) -> bool {
@@ -121,15 +121,22 @@ pub(crate) fn strips(s: &State, t: &'static Tokens, session_id: &str, phone: boo
         let stopped = s.browser.control.is_session_stopped(session_id);
         let pending = s.session.strips.browser_stopping.contains(session_id);
         let strip = ui::chat::strips::strip(t, Strip::Browser, session_id, stopped, pending, phone, |s: &mut State, id| s.stop_browser_agent(id));
-        out.push(gutter(format!("browser-strip-{session_id}"), phone, narrow, 8.0, 0.0, strip));
+        out.push(gutter(format!("browser-strip-{session_id}"), phone, narrow, 6.0, 0.0, strip));
     }
     if s.session.strips.comu.drives(session_id) {
         let stopped = s.session.strips.comu.stopped(session_id);
         let pending = s.session.strips.comu_stopping.contains(session_id);
         let strip = ui::chat::strips::strip(t, Strip::Comu, session_id, stopped, pending, phone, |s: &mut State, id| s.stop_comu_agent(id));
-        out.push(gutter(format!("comu-strip-{session_id}"), phone, narrow, 8.0, 0.0, strip));
+        out.push(gutter(format!("comu-strip-{session_id}"), phone, narrow, 6.0, 0.0, strip));
     }
     out
+}
+
+/// The Computer Use consent an open chat's card asks. An overlay covering the workspace hands it to
+/// the corner host (`showComuConsentCard`).
+pub(crate) fn comu_ticket<'s>(s: &'s State, session_id: &str) -> Option<&'s Value> {
+    let ticket = s.session.chat.acp.pending_comu_consents.values().find(|v| v.get("sessionId").and_then(Value::as_str) == Some(session_id));
+    ticket.filter(|_| !closed(s, session_id) && !s.session.strips.overlay_drawn.get())
 }
 
 /// The Computer Use consent card and the automation suggestion card, after the browser
@@ -138,17 +145,14 @@ pub(crate) fn cards(s: &State, t: &'static Tokens, session_id: &str, phone: bool
     if closed(s, session_id) {
         return Vec::new();
     }
-    let narrow = s.composer_narrow(&Host::Chat(session_id.to_owned()));
     let mut out = Vec::new();
-    // An overlay covering the workspace hands the card to the corner host (`showComuConsentCard`).
-    let comu = s.session.chat.acp.pending_comu_consents.values().find(|v| v.get("sessionId").and_then(Value::as_str) == Some(session_id));
-    if let Some(ticket) = comu.filter(|_| !s.session.strips.overlay_drawn.get()) {
+    if let Some(ticket) = comu_ticket(s, session_id) {
         let agent = s.shown_agent_name(&Host::Chat(session_id.to_owned()));
         let armed = ticket.get("requestId").and_then(Value::as_str).is_some_and(|id| s.consent_drawn(Surface::Chat, id));
         let card = ui::chat::comu_consent::card(t, ticket, agent.as_deref(), phone, Place::Chat, armed, |s: &mut State, request, option| {
             s.comu_consent_answer(Surface::Chat, request, option)
         });
-        out.push(gutter(format!("comu-consent-dock-{session_id}"), phone, narrow, 12.0, 8.0, card));
+        out.push(col().key(format!("comu-consent-dock-{session_id}")).w_full().child(card));
     }
     if let Some(shown) = s.shown_suggestion(session_id) {
         let busy = s.session.strips.offers.is_busy(session_id);
@@ -158,7 +162,7 @@ pub(crate) fn cards(s: &State, t: &'static Tokens, session_id: &str, phone: bool
             dismiss: |s: &mut State, id| s.suggestion_dismiss(&id),
         };
         let card = ui::chat::suggestion::card(t, session_id, &suggestion::copy(shown), busy, !s.writes_admitted(), phone, answers);
-        out.push(gutter(format!("automation-suggestion-{session_id}"), phone, narrow, 12.0, 8.0, card));
+        out.push(col().key(format!("automation-suggestion-{session_id}")).w_full().child(card));
     }
     out
 }

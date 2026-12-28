@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -18,7 +17,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -33,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.ButtonRow
 import dev.usetroupe.android.core.design.HeaderAction
+import dev.usetroupe.android.core.design.LocalTextEdge
 import dev.usetroupe.android.core.design.RaisedCard
 import dev.usetroupe.android.core.design.RowDivider
 import dev.usetroupe.android.core.design.RowNote
@@ -44,10 +43,10 @@ import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeLayout
-import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.sheet.ConfirmSheet
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
@@ -64,8 +63,8 @@ fun DevicesScreen(state: DevicesUiState, onEvent: (DevicesEvent) -> Unit) {
         onBack = { onEvent(DevicesEvent.Back) },
         actions = { if (ready != null) HeaderAction(TroupeIcons.Plus, DevicesCopy.ADD, { onEvent(DevicesEvent.Add) }) },
         over = {
-            SheetHost(state.opened) { DeviceSheet(it, state, onEvent) }
-            SheetHost(state.confirm) { ConfirmModal(it, state, onEvent) }
+            SheetHost(state.opened.takeIf { state.confirm == null }) { DeviceSheet(it, state, onEvent) }
+            SheetHost(state.confirm) { DeviceQuestion(it, state, onEvent) }
         },
     ) {
         ComputerLead(state.computer, state.connected, DevicesCopy.LEAD)
@@ -183,6 +182,9 @@ private fun CodePart(ask: DeviceAskUi, onEvent: (DevicesEvent) -> Unit) {
     // The field keeps its own text: an answer of the model that comes late would mix up fast digits.
     var typed by rememberSaveable(ask.id) { mutableStateOf(ask.typed) }
     LaunchedEffect(ask.wrongCode) { if (ask.wrongCode) typed = ask.typed }
+    // The page outlives its model when Android ends the app, and a failed answer clears the model's
+    // text: the digits on the screen are the ones Approve sends.
+    LaunchedEffect(ask.id, ask.busy) { if (!ask.busy && !ask.wrongCode && typed != ask.typed) onEvent(DevicesEvent.TypeCode(ask.id, typed)) }
     Column(Modifier.padding(top = 10.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         HostsTextField(
             value = typed,
@@ -250,7 +252,7 @@ private fun ColumnScope.MayRows(device: DeviceRowUi, state: DevicesUiState, onEv
 }
 
 @Composable
-private fun ConfirmModal(confirm: DeviceConfirm, state: DevicesUiState, onEvent: (DevicesEvent) -> Unit) {
+private fun DeviceQuestion(confirm: DeviceConfirm, state: DevicesUiState, onEvent: (DevicesEvent) -> Unit) {
     val computer = state.computer
     val title: String
     val message: String
@@ -277,13 +279,12 @@ private fun ConfirmModal(confirm: DeviceConfirm, state: DevicesUiState, onEvent:
             label = DevicesCopy.REMOVE_SHORT
         }
     }
-    TroupePhoneModal(
+    ConfirmSheet(
         visible = true,
         onDismissRequest = { onEvent(DevicesEvent.DismissConfirm) },
-        title = title,
+        question = title,
         message = message,
         confirmLabel = label,
-        dismissLabel = DevicesCopy.CANCEL,
         destructive = confirm is DeviceConfirm.Remove || confirm is DeviceConfirm.LowerThisPhone,
         onConfirm = { onEvent(DevicesEvent.Confirm) },
         body = (confirm as? DeviceConfirm.LetIn)?.let { ask -> { LetInBody(ask) } },
@@ -291,14 +292,8 @@ private fun ConfirmModal(confirm: DeviceConfirm, state: DevicesUiState, onEvent:
 }
 
 @Composable
-private fun ColumnScope.LetInBody(confirm: DeviceConfirm.LetIn) {
-    val type = TroupeTheme.typography
-    BigCode(confirm.code, Modifier.padding(top = 6.dp))
+private fun LetInBody(confirm: DeviceConfirm.LetIn) {
     val may = if (confirm.ask.wantsChanges) DeviceMay.MakeChanges else confirm.ask.may
-    Text(may.word, style = type.listTitle, color = TroupeTheme.colors.foreground)
-    Text(
-        if (may == DeviceMay.ViewOnly) DevicesCopy.VIEW_ONLY_DETAIL else DevicesCopy.MAKE_CHANGES_DETAIL,
-        style = type.listSecond,
-        color = TroupeTheme.colors.mutedForeground,
-    )
+    BigCode(confirm.code, Modifier.padding(horizontal = LocalTextEdge.current, vertical = 6.dp))
+    SheetRow(may.word, subtitle = if (may == DeviceMay.ViewOnly) DevicesCopy.VIEW_ONLY_DETAIL else DevicesCopy.MAKE_CHANGES_DETAIL)
 }

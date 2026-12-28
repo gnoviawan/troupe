@@ -18,7 +18,7 @@ use troupe_protocol::ws::{DeviceAccess, DeviceApprovedEvent, DeviceRevokedEvent}
 
 use crate::web::auth::devices::{
     approve_device_as_operator, emit_device_access_changed, list_devices, reject_device, revoke_device, set_device_access_and_wake,
-    ManagementError,
+    set_device_can_approve, ManagementError,
 };
 use crate::web::auth::device_approval::approve_device_by_code;
 use crate::web::auth::principal::RemoteAuth;
@@ -38,6 +38,7 @@ pub(crate) const CONTROL_PATHS: &[&str] = &[
     "/server/devices/reject",
     "/server/devices/revoke",
     "/server/devices/access",
+    "/server/devices/can-approve",
     "/server/devices/approve-code",
     "/server/devices/approval",
 ];
@@ -156,6 +157,13 @@ pub(crate) struct ServerDeviceApprovalSetting {
 pub(crate) struct ServerDeviceAccessBody {
     device_id: String,
     access: DeviceAccess,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ServerDeviceCanApproveBody {
+    device_id: String,
+    can_approve: bool,
 }
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
@@ -312,7 +320,29 @@ pub(crate) async fn control_devices_access(
         Ok(auth) => auth,
         Err(response) => return *response,
     };
-    match set_device_access_and_wake(&auth, &body.device_id, registry_access(body.access), None) {
+    match set_device_access_and_wake(&auth, None, &body.device_id, registry_access(body.access), None) {
+        Ok(device) => {
+            emit_device_access_changed(&auth, &device);
+            Json(ipc_ok(device)).into_response()
+        }
+        Err(error) => management_refusal(error),
+    }
+}
+
+/// `POST /server/devices/can-approve`: the owner's choice whether an approved
+/// device may approve, the same service as `device_set_can_approve`. The host
+/// may turn it on for any device, so the owner always has a way back in.
+pub(crate) async fn control_devices_can_approve(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<ServerDeviceCanApproveBody>,
+) -> Response {
+    let auth = match control_admission(peer, &headers, &state) {
+        Ok(auth) => auth,
+        Err(response) => return *response,
+    };
+    match set_device_can_approve(&auth, &body.device_id, body.can_approve) {
         Ok(device) => {
             emit_device_access_changed(&auth, &device);
             Json(ipc_ok(device)).into_response()

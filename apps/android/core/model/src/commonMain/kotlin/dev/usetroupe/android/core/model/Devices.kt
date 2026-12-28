@@ -42,7 +42,7 @@ data class DevicePublic(
     val origin: DeviceOrigin = DeviceOrigin.Paired,
     val compat: Boolean = false,
     val requiresTokenRotation: Boolean = false,
-    val canApprove: Boolean = false,
+    val canApprove: Boolean? = null,
     val changesRequested: Boolean = false,
 )
 

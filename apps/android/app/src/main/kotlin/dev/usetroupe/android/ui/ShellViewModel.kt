@@ -12,6 +12,7 @@ import dev.usetroupe.android.core.data.domain.RenameProjectResult
 import dev.usetroupe.android.core.data.domain.RenameResult
 import dev.usetroupe.android.core.data.domain.SetDefaultResult
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
+import dev.usetroupe.android.core.design.againWithPhoneClock
 import dev.usetroupe.android.core.model.ChatTurnEnd
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
@@ -154,15 +155,17 @@ class ShellViewModel(
         } else {
             combine(workspace.projects, workspace.chats, workspace.agentEntries, workspace.chatsLoaded, failures.turns) { p, c, e, l, f ->
                 WorkspaceData(p, c, e, l, f)
-            }.combine(combine(workspace.noLayoutYet, workspace.movingChats, workspace.restartingChats, ::Triple)) { all, (noLayout, moving, restarting) ->
-                all.copy(hasLayout = !noLayout, holds = ShellMapping.holds(moving.keys, restarting))
+            }.combine(combine(canPlaceOn(workspace), workspace.movingChats, workspace.restartingChats, ::Triple)) { all, (hasLayout, moving, restarting) ->
+                all.copy(hasLayout = hasLayout, holds = ShellMapping.holds(moving.keys, restarting))
             }
         }
     }
 
+    private fun canPlaceOn(workspace: HostWorkspace) = combine(workspace.noLayoutYet, workspace.newerLayout) { none, newer -> !none && !newer }
+
     private val link = combine(sessions.links, sessions.activeHostId) { links, id -> id?.let { links[it] } }
 
-    private val headerLink: Flow<HostLink> = combine(sessions.shownLink, sessions.activeHostId, hosts.hosts) { shown, id, saved ->
+    private val headerLink: Flow<HostLink> = combine(sessions.shownLink, sessions.activeHostId, hosts.hosts.againWithPhoneClock()) { shown, id, saved ->
         shown.inHeader(saved?.firstOrNull { it.hostId == id }, clock())
     }
 
@@ -187,7 +190,7 @@ class ShellViewModel(
         }
         .distinctUntilChanged()
 
-    private val hostRows = combine(hosts.hosts, hosts.fleet, sessions.links, sessions.activeHostId) { saved, fleet, links, active ->
+    private val hostRows = combine(hosts.hosts.againWithPhoneClock(), hosts.fleet, sessions.links, sessions.activeHostId) { saved, fleet, links, active ->
         saved.orEmpty().filter { !it.archived }.map { ShellMapping.hostRow(it, links[it.hostId], fleet, active, clock()) }
     }
 
@@ -271,7 +274,7 @@ class ShellViewModel(
         viewModelScope.launch {
             found.subscriptionCount.map { it > 0 }.distinctUntilChanged().collectLatest { shows ->
                 if (!shows) return@collectLatest
-                combine(state, asked, ::Pair).collect { (ui, ask) ->
+                combine(state.againWithPhoneClock(), asked, ::Pair).collect { (ui, ask) ->
                     if (ask == asked.value) {
                         found.value = ask.copy(rows = SearchModel.build(ui.chats, ask.query, ask.filter, ui.nowMs), loaded = ui.loaded)
                     }
@@ -552,10 +555,16 @@ class ShellViewModel(
             return
         }
         leave(chatId, before)
+        // They stay in the chat until its person sends them or takes them away.
+        val kept = when (val waiting = workspace.prompt(SessionId(chatId)).value.queued.size) {
+            0 -> ""
+            1 -> ". Its waiting message is kept."
+            else -> ". Its $waiting waiting messages are kept."
+        }
         viewModelScope.launch {
             val result = workspace.closeChat(SessionId(chatId))
             val lost = result is CloseResult.Failed && result.code == null
-            toast(if (lost) CLOSE_FAILED else "Chat closed", error = lost, about = workspace)
+            toast(if (lost) CLOSE_FAILED else "Chat closed$kept", error = lost, about = workspace)
         }
     }
 

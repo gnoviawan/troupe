@@ -39,7 +39,9 @@ app=$!
 cleanup() {
   kill "$app" 2>/dev/null || true
   wait "$app" 2>/dev/null || true
-  rm -rf "$tmp"
+  # The app's own troupe-server can outlive the launcher for a moment and still be writing
+  # under $data, so a failed removal of the throwaway dir must not fail a passing smoke.
+  rm -rf "$tmp" 2>/dev/null || true
 }
 trap cleanup EXIT
 fail() {

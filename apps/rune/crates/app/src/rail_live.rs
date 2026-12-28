@@ -295,6 +295,7 @@ impl State {
             return;
         };
         log::info!("[rail] open a needs-you chat outside the visible rows");
+        self.chat_open_asked(session_id);
         // The rail also shows over Snapshots: the chat opens on the workspace.
         self.route = crate::Route::Workspace;
         self.leave_quick_view("project-rail.needs-you");
@@ -437,6 +438,11 @@ impl<'a> RailIndex<'a> {
     /// [`State::project_status`].
     pub(crate) fn project_status(&self, project_id: &str) -> ProjectStatus {
         self.s.project_status_in(project_id, &self.needs_you, &self.working)
+    }
+
+    /// [`State::chat_turn_busy`].
+    pub(crate) fn chat_busy(&self, session_id: &str) -> bool {
+        self.s.chat_turn_busy(session_id)
     }
 
     /// [`State::needs_you_chats`].

@@ -11,6 +11,7 @@ struct Host {
     client: TerminalClient,
     now: f64,
     socket: Option<Attempt>,
+    opens: Vec<String>,
     sent: Vec<Value>,
     closed: Vec<Attempt>,
 }
@@ -21,6 +22,7 @@ impl Host {
             client: TerminalClient::new(config()),
             now: 0.0,
             socket: None,
+            opens: Vec::new(),
             sent: Vec::new(),
             closed: Vec::new(),
         }
@@ -31,7 +33,7 @@ impl Host {
         for effect in self.client.step(event, self.now) {
             match effect {
                 Effect::Open { socket, url } => {
-                    assert_eq!(url, "ws://127.0.0.1:8190/terminal/ws");
+                    self.opens.push(url);
                     self.socket = Some(socket);
                 }
                 Effect::Send { text, .. } => self.sent.push(serde_json::from_str(&text).unwrap()),
@@ -62,6 +64,10 @@ impl Host {
         self.step(Event::Socket(SocketEvent::Opened(self.socket.unwrap())));
         let id = self.request("authenticate")["id"].clone();
         self.frame(json!({ "id": id, "success": true, "data": {} }));
+    }
+
+    fn route(&mut self, base_url: &str) {
+        self.step(Event::Command(Command::Route { host_id: "host-1".into(), base_url: base_url.into() }));
     }
 
     fn attach(&mut self) -> Value {
@@ -167,6 +173,63 @@ fn a_call_handle_already_in_use_is_refused() {
         matches!(&out[..], [Output::Reply { call: 2, result: Err(e) }] if e.code == "DUPLICATE_CALL"),
         "{out:?}"
     );
+}
+
+const FIRST: &str = "ws://127.0.0.1:8190/terminal/ws";
+const SECOND: &str = "ws://192.168.1.20:8190/terminal/ws";
+
+#[test]
+fn a_new_route_while_dialing_gives_up_that_socket_and_dials_the_new_address() {
+    let mut host = Host::new();
+    host.step(Event::Start);
+    let dialing = host.socket.unwrap();
+
+    host.route("http://192.168.1.20:8190");
+
+    assert_eq!(host.closed, [dialing]);
+    assert_eq!(host.opens, [FIRST, SECOND]);
+}
+
+#[test]
+fn a_new_route_leaves_a_live_socket_and_the_next_dial_uses_it() {
+    let mut host = Host::new();
+    host.connect();
+
+    host.route("http://192.168.1.20:8190");
+
+    assert_eq!(host.closed, vec![]);
+    assert_eq!(host.opens, [FIRST]);
+
+    host.step(Event::Socket(SocketEvent::Closed { socket: host.socket.unwrap(), code: Some(1006) }));
+    host.now = 10.0;
+    host.step(Event::Tick);
+    assert_eq!(host.opens, [FIRST, SECOND]);
+}
+
+#[test]
+fn a_route_the_next_dial_already_uses_changes_nothing() {
+    let mut host = Host::new();
+    host.step(Event::Start);
+
+    host.route("http://127.0.0.1:8190");
+    assert_eq!(host.opens, [FIRST]);
+
+    host.route("http://192.168.1.20:8190");
+    host.route("http://192.168.1.20:8190");
+    assert_eq!(host.opens, [FIRST, SECOND]);
+}
+
+#[test]
+fn a_terminal_that_waits_for_the_link_dials_only_the_address_it_reports() {
+    let mut host = Host::new();
+    host.client = TerminalClient::new(config()).awaiting_route(true);
+    host.step(Event::Start);
+    host.now = 60.0;
+    host.step(Event::Tick);
+    assert!(host.opens.is_empty(), "{:?}", host.opens);
+
+    host.route("http://192.168.1.20:8190");
+    assert_eq!(host.opens, [SECOND]);
 }
 
 /// The host side of a relay `/terminal/ws` channel: signs the E2EE hello with
@@ -283,12 +346,16 @@ mod relay {
 
     fn enrolled_device(host_spki: &str) -> DeviceAuth {
         let store = std::sync::Arc::new(MemoryDeviceStore::default());
+        enroll(&store, HOST, host_spki);
+        DeviceAuth::new(store)
+    }
+
+    fn enroll(store: &MemoryDeviceStore, host_id: &str, host_spki: &str) {
         let mut record = generate_device_key().unwrap();
         record.host_public_spki = Some(host_spki.to_owned());
         record.credential = Some("device-credential".into());
         record.device_id = Some("registry-device".into());
-        store.try_save(HOST, &record).unwrap();
-        DeviceAuth::new(store)
+        store.try_save(host_id, &record).unwrap();
     }
 
     fn effects(client: &mut TerminalClient, event: Event<crate::terminal::Command>) -> Vec<Effect<crate::terminal::Output>> {
@@ -360,14 +427,33 @@ mod relay {
         assert!(auth["payload"].get("token").is_none());
     }
 
-    /// The terminal never redeems a pairing code: an unenrolled device closes the
-    /// relay socket at the hello and retries once `/ws` has enrolled it.
+    /// The terminal never redeems a pairing code or a grant: `/ws` enrolls the device. Until then
+    /// it stays off the relay, which counts each socket against this device's address.
     #[test]
-    fn an_unenrolled_device_sends_nothing_on_a_relay_terminal_socket() {
+    fn an_unenrolled_device_dials_the_relay_once_ws_has_enrolled_it() {
+        let store = std::sync::Arc::new(MemoryDeviceStore::default());
+        let mut client = TerminalClient::new(relay_config(DeviceAuth::new(store.clone())));
+        let mut dials = |event, now| {
+            client.step(event, now).into_iter().filter(|e| matches!(e, Effect::Open { .. })).count()
+        };
+        assert_eq!(dials(Event::Start, 0.0), 0);
+        let before: usize = (1..60).map(|second| dials(Event::Tick, f64::from(second))).sum();
+        assert_eq!(before, 0);
+
+        enroll(&store, HOST, &RelayHost::new().spki);
+
+        let after: usize = (60..72).map(|second| dials(Event::Tick, f64::from(second))).sum();
+        assert_eq!(after, 1);
+    }
+
+    /// A key refused on `/ws` while this socket was opening is gone by the hello.
+    #[test]
+    fn a_key_dropped_while_the_relay_socket_opened_sends_nothing() {
         let host = RelayHost::new();
-        let device = DeviceAuth::new(std::sync::Arc::new(MemoryDeviceStore::default()));
-        let mut client = TerminalClient::new(relay_config(device));
+        let device = enrolled_device(&host.spki);
+        let mut client = TerminalClient::new(relay_config(device.clone()));
         let socket = open(&mut client);
+        device.refused(HOST, "DEVICE_REVOKED");
         let (_, hello) = host.hello();
         let fx = effects(&mut client, Event::Socket(SocketEvent::Text(socket, hello)));
         assert!(fx.iter().any(|e| matches!(e, Effect::Close { socket: s } if *s == socket)));
@@ -385,6 +471,124 @@ mod relay {
         let fx = effects(&mut client, Event::Socket(SocketEvent::Text(socket, hello)));
         assert!(fx.iter().any(|e| matches!(e, Effect::Close { .. })));
         assert!(!fx.iter().any(|e| matches!(e, Effect::Send { .. })), "{fx:?}");
+    }
+
+    /// Move the client to [`HOST`] at `base_url`; the socket it dials there, the URL and the
+    /// sockets it closed.
+    fn reroute(client: &mut TerminalClient, base_url: &str) -> (Attempt, String, Vec<Attempt>) {
+        let route = crate::terminal::Command::Route { host_id: HOST.into(), base_url: base_url.into() };
+        let (mut dialed, mut closed) = (None, Vec::new());
+        for effect in effects(client, Event::Command(route)) {
+            match effect {
+                Effect::Open { socket, url } => dialed = Some((socket, url)),
+                Effect::Close { socket } => closed.push(socket),
+                _ => {}
+            }
+        }
+        let (socket, url) = dialed.expect("the client dials the new address");
+        (socket, url, closed)
+    }
+
+    /// Open `socket` and run the host's side of the E2EE handshake on it.
+    fn handshake(host: &RelayHost, client: &mut TerminalClient, socket: Attempt) -> Keys {
+        effects(client, Event::Socket(SocketEvent::Opened(socket)));
+        let (eph, hello) = host.hello();
+        let fx = effects(client, Event::Socket(SocketEvent::Text(socket, hello)));
+        let Some(Effect::Send { text: reply, .. }) = fx.first() else {
+            panic!("expected the e2ee_client reply, got {fx:?}");
+        };
+        keys(eph, reply)
+    }
+
+    fn challenge(host: &RelayHost) -> String {
+        challenge_of(HOST, host)
+    }
+
+    fn challenge_of(host_id: &str, host: &RelayHost) -> String {
+        json!({
+            "type": "authChallenge",
+            "payload": {
+                "version": 2,
+                "hostId": host_id,
+                "publicSpki": host.spki,
+                "nonce": "nonce-1",
+                "expiresAt": u64::MAX,
+                "carrier": "terminal/ws",
+            }
+        })
+        .to_string()
+    }
+
+    /// The one frame the client sends when `text` arrives on `socket`.
+    fn answer(client: &mut TerminalClient, socket: Attempt, text: String) -> String {
+        let fx = effects(client, Event::Socket(SocketEvent::Text(socket, text)));
+        match &fx[..] {
+            [Effect::Send { socket: on, text }] if *on == socket => text.clone(),
+            _ => panic!("expected one frame on {socket:?}, got {fx:?}"),
+        }
+    }
+
+    #[test]
+    fn a_route_onto_a_relay_and_off_it_changes_how_the_terminal_authenticates() {
+        let host = RelayHost::new();
+        let relay = relay_config(enrolled_device(&host.spki));
+        let relay_url = relay.base_url.clone();
+        let mut client = TerminalClient::new(crate::machine::Config {
+            base_url: "http://192.168.1.20:8190".into(),
+            ..relay
+        });
+        client.step(Event::Start, 0.0);
+
+        let (on_relay, url, _) = reroute(&mut client, &relay_url);
+        assert_eq!(url, format!("wss://connect.example.com/v1/relay/{HOST}/terminal/ws"));
+        let keys = handshake(&host, &mut client, on_relay);
+        let sealed = answer(&mut client, on_relay, keys.seal(0, &challenge(&host)));
+        assert_eq!(keys.open(&sealed)["type"], "authenticate");
+
+        let (direct, url, closed) = reroute(&mut client, "http://192.168.1.20:8190");
+        assert_eq!(url, "ws://192.168.1.20:8190/terminal/ws");
+        assert_eq!(closed, [on_relay]);
+        effects(&mut client, Event::Socket(SocketEvent::Opened(direct)));
+        let plain: Value = serde_json::from_str(&answer(&mut client, direct, challenge(&host))).unwrap();
+        assert_eq!(plain["type"], "authenticate");
+    }
+
+    /// The relay's path names the computer. A direct address does not, and it can come to belong
+    /// to another computer this device is enrolled with.
+    #[test]
+    fn a_terminal_moved_off_the_relay_signs_for_no_other_computer() {
+        let (host, other) = (RelayHost::new(), RelayHost::new());
+        let store = std::sync::Arc::new(MemoryDeviceStore::default());
+        enroll(&store, HOST, &host.spki);
+        enroll(&store, "host-other", &other.spki);
+        let mut client = TerminalClient::new(relay_config(DeviceAuth::new(store)));
+        client.step(Event::Start, 0.0);
+        let (direct, _, _) = reroute(&mut client, "http://192.168.1.20:8190");
+        effects(&mut client, Event::Socket(SocketEvent::Opened(direct)));
+
+        let sent = answer(&mut client, direct, challenge_of("host-other", &other));
+
+        let payload = &serde_json::from_str::<Value>(&sent).unwrap()["payload"];
+        assert!(payload.get("credential").is_none() && payload.get("signature").is_none(), "{payload}");
+    }
+
+    #[test]
+    fn a_given_up_socket_that_opens_late_does_not_disturb_the_relay_socket() {
+        let host = RelayHost::new();
+        let mut client = TerminalClient::new(relay_config(enrolled_device(&host.spki)));
+        let given_up = client.step(Event::Start, 0.0).into_iter().find_map(|e| match e {
+            Effect::Open { socket, .. } => Some(socket),
+            _ => None,
+        });
+        let (socket, _, closed) =
+            reroute(&mut client, &format!("https://relay-2.example.com/v1/relay/{HOST}"));
+        assert_eq!(Some(closed), given_up.map(|socket| vec![socket]));
+        let keys = handshake(&host, &mut client, socket);
+
+        effects(&mut client, Event::Socket(SocketEvent::Opened(given_up.unwrap())));
+
+        let sealed = answer(&mut client, socket, keys.seal(0, &challenge(&host)));
+        assert_eq!(keys.open(&sealed)["type"], "authenticate");
     }
 
     /// #2844 review: a late signature for an earlier attempt must not consume
@@ -415,7 +619,7 @@ mod direct {
 
     use crate::device::{DeviceAuth, DeviceCredentialStore, MemoryDeviceStore, generate_device_key, transcript};
     use crate::machine::{Effect, Event, Machine, SocketEvent};
-    use crate::terminal::TerminalClient;
+    use crate::terminal::{Command, TerminalClient};
 
     const HOST: &str = "host-1";
     const HOST_SPKI: &str = "host-key";
@@ -537,6 +741,23 @@ mod direct {
         assert!(payload.get("credential").is_none() && payload.get("signature").is_none(), "{payload}");
         assert!(!fx.iter().any(|e| matches!(e, Effect::Sign { .. })), "no signature asked for");
         assert_eq!(payload["token"], "t0ken", "only this route's own token goes");
+    }
+
+    /// A page knows only its address. The `/ws` link says whose it is, also when nothing moves.
+    #[test]
+    fn a_direct_terminal_learns_from_the_link_which_host_it_is_for() {
+        let (device, _) = device(true);
+        let mut client = TerminalClient::new(direct_config(device));
+        let (socket, _) = open(&mut client);
+        let route = Command::Route { host_id: "host-x".into(), base_url: "http://127.0.0.1:8190".into() };
+        let fx: Vec<_> = client.step(Event::Command(route), 0.05).into_iter().collect();
+        assert!(fx.is_empty(), "the socket is at that address already: {fx:?}");
+
+        let fx: Vec<_> =
+            client.step(Event::Socket(SocketEvent::Text(socket, challenge_frame())), 0.1).into_iter().collect();
+
+        let payload = &sends(&fx)[0]["payload"];
+        assert!(payload.get("credential").is_none() && payload.get("signature").is_none(), "{payload}");
     }
 
     #[test]

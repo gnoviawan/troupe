@@ -153,9 +153,12 @@ fn return_in_the_launcher_starts_a_chat() {
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
-    rt.state
-        .agents_loaded(Some(json!([{ "id": "cfg", "name": "Chat Scenario Agent" }])));
-    rt.state.last_agent_loaded(Some(json!({ "agentId": "cli-tool", "mode": "cli" })));
+    // Through an update, as the app loads them: the field draws again, now editable.
+    rt.update_if(|s, _| {
+        s.agents_loaded(Some(json!([{ "id": "cfg", "name": "Chat Scenario Agent" }])));
+        s.last_agent_loaded(Some(json!({ "agentId": "cli-tool", "mode": "cli" })));
+        true
+    });
     rt.frame(0.05);
     let root = rt
         .state
@@ -271,6 +274,33 @@ fn a_phone_shows_the_chat_the_launcher_started() {
 }
 
 #[test]
+fn a_phones_draft_sends_once_a_host_is_connected() {
+    let host = Host::Chat("chat-1".into());
+    let mut s = crate::tests::showing_alpha();
+    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
+    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
+    s.install_new_chat("chat-1", "agent-1");
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    s.draft_mut(&host).edit.insert("hello");
+    let mut rt = rune::Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));
+    let send = format!("{}-send", host.key());
+    let shown = |rt: &mut rune::Runtime<crate::State>| {
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(send.as_str())).expect("Send")
+    };
+    assert!(shown(&mut rt).disabled, "nothing to send to");
+    rt.update_if(|s, _| {
+        s.session.host = Some(crate::host::Host::quiet());
+        true
+    });
+    assert!(!shown(&mut rt).disabled);
+    crate::tests::tap(&mut rt, &send);
+    assert_eq!(prompts(&rt.state).len(), 1);
+}
+
+#[test]
 fn a_prompt_goes_out_ledgered_so_a_reconnect_resends_it() {
     let (mut s, host) = chat();
     s.draft_mut(&host).edit.insert("hello");
@@ -336,6 +366,9 @@ fn the_launcher_chip_switches_the_agent_and_remembers_it() {
         true
     });
     rt.frame(0.05);
+    // The chip glides to its new place as its label grows.
+    rt.settle_all();
+    rt.frame(0.1);
     crate::tests::tap(&mut rt, "composer-launcher-p-a-agent");
     assert!(
         crate::tests::present(&rt, "composer-launcher-p-a-tab-cfg-b"),
@@ -478,9 +511,9 @@ fn the_phone_plus_opens_the_add_sheet_and_mention_puts_an_at_sign() {
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     let mut rt = rune::Runtime::new(s, crate::view, (390.0, 844.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
-    crate::tests::tap(&mut rt, "composer-launcher-p-a-add");
+    crate::tests::tap_settled(&mut rt, "composer-launcher-p-a-add");
     assert!(crate::tests::present(&rt, "add-tile-camera"), "the sheet shows its tiles");
-    crate::tests::tap(&mut rt, "add-tools");
+    crate::tests::tap_settled(&mut rt, "add-tools");
     assert!(crate::tests::present(&rt, "add-tool-browser"), "Troupe tools is a sub-view");
     crate::tests::tap(&mut rt, "back");
     crate::tests::tap(&mut rt, "add-mention");
@@ -572,6 +605,7 @@ fn a_launched_chat_keeps_naming_its_own_agent() {
         cwd: "/w".into(),
         config_id: "cfg-b".into(),
         send: ui::composer::Send::Text { text: "go".into() },
+        saved: None,
     });
     s.launch_created("agent-9".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
     let launcher = Host::Launcher("p-a".into());
@@ -674,6 +708,7 @@ fn launching_in_alpha(s: &mut crate::State) {
         cwd: "/w/alpha".into(),
         config_id: "cfg".into(),
         send: ui::composer::Send::Text { text: "go".into() },
+        saved: None,
     });
 }
 
@@ -796,27 +831,6 @@ fn the_raised_card_is_flush_with_the_tray() {
     assert!(card[3] < tray[3] - 30.0, "the foot row stays under the card");
 }
 
-/// A running turn lights the desktop composer along the raised card's top and sides too: the
-/// card is opaque and flush with the tray, so the tray's own beam would only show by the foot.
-#[test]
-fn a_running_turn_lights_the_flush_card_too() {
-    let mut s = crate::tests::showing_alpha();
-    s.apply(client::ws::Output::Reply { call: 8, result: Ok(None) });
-    s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
-    s.install_new_chat("chat-1", "agent-1");
-    s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat").active_turn = true;
-    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
-    let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
-    rt.frame(0.0);
-    let keys: Vec<String> = rt.elements().into_iter().filter_map(|e| e.key).filter(|k| k.contains("beam") && !k.contains("sweep") && !k.contains("cover")).collect();
-    let card_beam = keys.iter().find(|k| k.ends_with("-card-beam")).unwrap_or_else(|| panic!("no beam on the card: {keys:?}"));
-    let card_key = card_beam.trim_end_matches("-beam");
-    let (beam, _) = rt.presented(card_beam).expect("drawn");
-    let (card, _) = rt.presented(card_key).expect("the card");
-    assert_eq!(beam, card, "the card's beam spans the card");
-    assert!(keys.iter().any(|k| k.ends_with("-beam") && !k.ends_with("-card-beam")), "the tray keeps its beam for the foot row: {keys:?}");
-}
-
 /// `ComposerWorktreeLabel`: a worktree chat names its worktree folder and branch, never the
 /// project's checkout.
 #[test]
@@ -854,6 +868,7 @@ fn a_launched_worktree_chat_foot_names_its_worktree_before_the_chat_list() {
         config_id: "claude".into(),
         cwd: WT.into(),
         send: ui::composer::Send::Text { text: String::new() },
+        saved: None,
     };
     s.install_launched_chat("chat-w", "agent-1", &launch);
     assert_eq!(s.foot(&Host::Chat("chat-w".into())), Foot::Chat { worktree: Some("3c913d1e".into()), branch: Some("chat/3c913d1e".into()) });

@@ -64,14 +64,26 @@ use crate::web::store::WebStore;
 mod access;
 mod agents;
 mod antigravity_accounts;
+mod approval_gate;
+#[cfg(test)]
+mod approving_off_tests;
 mod browser_pane;
 mod canvas;
 pub mod channel;
+mod chat_mcp;
 mod chat_reads;
 mod claude_accounts;
 mod codex_accounts;
 mod commands;
 mod connect;
+mod crew;
+mod crew_app_checks;
+mod crew_approvals;
+mod crew_initiative;
+mod crew_offers;
+mod crew_rooms;
+mod crew_routines;
+mod crew_steps;
 mod devices;
 mod http_invoke;
 mod push;
@@ -101,11 +113,13 @@ use access::*;
 use agents::*;
 use antigravity_accounts::*;
 use canvas::*;
+use chat_mcp::*;
 use chat_reads::*;
 use claude_accounts::*;
 use codex_accounts::*;
 use commands::*;
 use connect::*;
+use crew::*;
 use http_invoke::*;
 use devices::*;
 use dispatch::*;
@@ -707,6 +721,8 @@ mod canvas_tests;
 #[cfg(test)]
 mod capability_tests;
 #[cfg(test)]
+mod crew_chat_list_tests;
+#[cfg(test)]
 pub(crate) mod harness;
 #[cfg(test)]
 mod host_local_tests;
@@ -736,6 +752,8 @@ mod registry_check_tests;
 mod spawn_rejection_tests;
 #[cfg(test)]
 mod ssh_tests;
+#[cfg(test)]
+mod stop_before_sent_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

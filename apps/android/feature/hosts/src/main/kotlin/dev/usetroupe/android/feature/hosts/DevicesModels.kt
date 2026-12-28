@@ -165,7 +165,6 @@ object DevicesCopy {
     const val OLD_LINK_DETAIL = "It came in through an old link. To change what it may do, remove it and add it again."
     const val REMOVE = "Remove this device"
     const val REMOVE_SHORT = "Remove"
-    const val CANCEL = "Cancel"
 
     const val NOT_ALLOWED = "This phone can only look, so it cannot see or change who else can open this computer."
     const val UNSUPPORTED = "Update Troupe on this computer to manage its devices from here."
@@ -197,6 +196,7 @@ object DevicesCopy {
     const val ADD_LEAD = "Lets one new device connect."
     const val ADD_STEP_SCAN = "Scan this with the other phone, or open the link on the other device."
     const val ADD_STEP_APPROVE = "If it shows a code, compare and approve it here. If it shows none, it is already in, and can only look."
+    const val ADD_OFFLINE = "Not connected. A new device can connect when this computer is back."
     const val QR_LABEL = "QR code for the other device"
     const val COPY_LINK = "Copy link"
     const val SHARE_LINK = "Share link"

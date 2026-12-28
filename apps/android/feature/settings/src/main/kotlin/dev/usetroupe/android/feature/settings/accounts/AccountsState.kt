@@ -179,6 +179,7 @@ object AccountsCopy {
     const val STARTED_AGAIN = "Started again"
     const val NO_WINDOWS = "This login has no limits to show."
     const val NOT_READ = "How much is used could not be read."
+    const val NOT_SET_UP = "{agent} is not installed on this computer. Install it under Agents to see how much is used."
     const val NOT_ASKED = "How much is used is not known yet."
     const val CHECK_USAGE = "Check usage"
     const val CHECKING = "Checking usage…"

@@ -10,6 +10,7 @@ import dev.usetroupe.android.core.data.domain.TranscriptError
 import dev.usetroupe.android.core.data.domain.UsageLevel
 import dev.usetroupe.android.core.data.domain.UsageWindow
 import dev.usetroupe.android.core.data.domain.isUsageLimit
+import dev.usetroupe.android.core.design.clockTime
 import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AccountUsageStatus
 import dev.usetroupe.android.core.model.ProjectId
@@ -21,7 +22,6 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -34,7 +34,17 @@ internal data class LimitAnswer(
     val way: LimitWay? = null,
     /** The last way on: when no account is left to offer. */
     val otherwise: LimitWay? = null,
+    /** What it takes to go on after all; the words go once it is there. */
+    val needs: Need? = null,
 ) {
+    sealed interface Need {
+        /** This phone may change things. */
+        data object Rights : Need
+
+        /** [account] is signed in. */
+        data class SignIn(val account: AccountId) : Need
+    }
+
     override fun toString(): String = "LimitAnswer(way=$way)"
 }
 
@@ -123,8 +133,9 @@ internal class UsageWords(
         is MoveResult.Moved -> LimitAnswer(limit.prompt, null, LimitWay.Moving(to.name))
         is MoveResult.MovedElsewhere ->
             LimitAnswer(limit.prompt, "This chat is on ${result.account?.name ?: "another account"} already. Open it again there to go on.", LimitWay.Reopen)
-        MoveResult.ViewOnly -> LimitAnswer(limit.prompt, "This phone may only look, so it cannot move the chat.")
-        is MoveResult.SignedOut -> LimitAnswer(limit.prompt, "${to.name} was signed out. Sign in to it, then go on.", otherwise = LimitWay.SignIn)
+        MoveResult.ViewOnly -> LimitAnswer(limit.prompt, "This phone may only look, so it cannot move the chat.", needs = LimitAnswer.Need.Rights)
+        is MoveResult.SignedOut ->
+            LimitAnswer(limit.prompt, "${to.name} was signed out. Sign in to it, then go on.", otherwise = LimitWay.SignIn, needs = LimitAnswer.Need.SignIn(to.id))
         is MoveResult.Failed -> {
             val what = if (result.started) "The move to ${to.name} stopped half way." else "The chat did not move to ${to.name}."
             LimitAnswer(limit.prompt, "$what ${result.message ?: "You can try again."}")
@@ -156,7 +167,7 @@ internal class UsageWords(
         return words(time, time.toLocalDate().toEpochDay() - Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate().toEpochDay())
     }
 
-    private fun clock(time: ZonedDateTime): String = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(time)
+    private fun clock(time: ZonedDateTime): String = clockTime(time, locale)
 
     private companion object {
         val WEEKDAY: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH)

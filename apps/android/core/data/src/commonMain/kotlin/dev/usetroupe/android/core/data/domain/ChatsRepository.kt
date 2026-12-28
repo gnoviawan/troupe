@@ -162,6 +162,11 @@ class ChatsRepository(
     /** The chats something works on, by the `chat_activity` watch; null until its first state, or on a host without it. */
     val busyChats: StateFlow<Set<String>?> = _busyChats
 
+    private val _workStarts = MutableStateFlow(0)
+
+    /** Counts up when a chat starts to work. [busyChats] does not show it when that chat ended just before. */
+    val workStarts: StateFlow<Int> = _workStarts
+
     /** The chats are known, from the host or from what this phone kept: an empty [chats] now means no chats, not "not yet". */
     val loaded: StateFlow<Boolean> = historyLoaded
 
@@ -171,6 +176,11 @@ class ChatsRepository(
     /** The host itself said which chats there are and what they do. Until then [chats] is what this phone kept. */
     val live: StateFlow<Boolean> = combine(historyAnswered, activityAnswered) { history, activity -> history && activity }
         .stateIn(scope, SharingStarted.Eagerly, false)
+
+    private val _complete = MutableStateFlow(false)
+
+    /** The last list came from a host that keeps its chats ([HostLink.keepsChats]). Only such a list says that a chat is gone. */
+    val complete: StateFlow<Boolean> = _complete
 
     /** The index as the host gave it; null before it did. */
     internal val index: Flow<List<PersistedSessionSummary>?> =
@@ -194,6 +204,9 @@ class ChatsRepository(
     /** True when no chat can be pinned or archived yet ([SidebarLayoutRepository.noLayoutYet]). */
     val noLayoutYet: StateFlow<Boolean> = places?.noLayoutYet ?: MutableStateFlow(false)
 
+    /** True when this app is too old to pin or archive on this computer ([SidebarLayoutRepository.isNewer]). */
+    val newerLayout: StateFlow<Boolean> = places?.isNewer ?: MutableStateFlow(false)
+
     init {
         scope.launch {
             link.watch(WsWatchName.ChatHistory)
@@ -201,6 +214,7 @@ class ChatsRepository(
                 .collect { update ->
                     when (update) {
                         is WatchUpdate.ChatHistoryState -> {
+                            _complete.value = link.keepsChats
                             sessions.value = update.sessions.associateBy { it.sessionId.value }
                             historyLoaded.value = true
                             historyAnswered.value = true
@@ -223,11 +237,14 @@ class ChatsRepository(
                             activity.value = update.state.sessions
                             activityStates.update { it + 1 }
                             activityAnswered.value = true
-                            _busyChats.value = update.state.sessions.filterValues { it.busy }.keys
+                            val busy = update.state.sessions.filterValues { it.busy }.keys
+                            _busyChats.value = busy
+                            if (busy.isNotEmpty()) _workStarts.update { it + 1 }
                         }
                         is WatchUpdate.ChatActivityChanged -> {
                             val delta = update.delta
                             activity.update { it + (delta.sessionId.value to delta.record) }
+                            if (delta.busy && _busyChats.value?.contains(delta.sessionId.value) == false) _workStarts.update { it + 1 }
                             _busyChats.update { busy -> if (delta.busy) busy?.plus(delta.sessionId.value) else busy?.minus(delta.sessionId.value) }
                         }
                         is WatchUpdate.Malformed -> DataLog.warn("chat_activity frame did not decode: ${update.reason}")
@@ -246,6 +263,7 @@ class ChatsRepository(
         val reply = link.request(WsMethods.ListPersistedSessions, Empty)
         val list = reply.okOrNull()
         if (list != null) {
+            _complete.value = link.keepsChats
             sessions.value = list.associateBy { it.sessionId.value }
         } else {
             DataLog.warn("list_persisted_sessions failed: ${reply.failureLabel()}")

@@ -11,7 +11,7 @@
 //!
 //! `Create` and `Command` carry a [`Replay`] policy: `Payload` replays the
 //! stored (sanitized) reply, `Entity` rebuilds it from the entity the command
-//! stamped, `ReceiptOnly` never stores a payload (credential-bearing kinds),
+//! stamped, `ReceiptOnly` never stores a payload (kinds that carry credentials or drafts),
 //! `Never` keeps the command out of the ledger (one-shot kinds whose reply
 //! carries secrets).
 //! `send_prompt` is `Command` + `Entity`: its `turnId` is its `commandId` and
@@ -111,6 +111,62 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("stop_subagent", CommandClass::idempotent()),
     ("subagent_settings_get", CommandClass::read()),
     ("subagent_settings_set", CommandClass::idempotent()),
+    ("get_chat_mcp_servers", CommandClass::read()),
+    ("set_chat_mcp_servers", CommandClass::idempotent()),
+    ("crew_requests", CommandClass::read()),
+    ("crew_rules", CommandClass::read()),
+    ("crew_always_asks", CommandClass::read()),
+    // The reply lists the pending requests with their drafts, which must not
+    // outlive them.
+    ("crew_request_edit", CommandClass::command(Replay::ReceiptOnly)),
+    ("crew_rule_set_enabled", CommandClass::command(Replay::Payload)),
+    ("crew_rule_delete", CommandClass::command(Replay::Payload)),
+    ("crew_rule_from_request", CommandClass::command(Replay::Payload)),
+    ("crew_rule_offers", CommandClass::read()),
+    ("crew_rule_offer_answer", CommandClass::command(Replay::Payload)),
+    ("crew_done_alone", CommandClass::read()),
+    ("crew_routines", CommandClass::read()),
+    ("crew_routine_runs", CommandClass::read()),
+    ("crew_routine_save", CommandClass::command(Replay::Payload)),
+    ("crew_routine_approve", CommandClass::command(Replay::Payload)),
+    ("crew_routine_set_enabled", CommandClass::idempotent()),
+    ("crew_routine_seen", CommandClass::idempotent()),
+    ("crew_routine_run_now", CommandClass::command(Replay::Payload)),
+    ("crew_routine_cancel_run", CommandClass::idempotent()),
+    ("crew_routine_delete", CommandClass::idempotent()),
+    ("crew_routine_ask", CommandClass::command(Replay::Payload)),
+    // They change nothing here, but start the member's apps: Write access.
+    ("crew_app_checks", CommandClass::read()),
+    ("crew_app_sample", CommandClass::read()),
+    ("crew_initiative", CommandClass::read()),
+    ("crew_initiative_set", CommandClass::command(Replay::Payload)),
+    ("crew_look_save", CommandClass::command(Replay::Payload)),
+    ("crew_look_delete", CommandClass::idempotent()),
+    ("crew_idea_start", CommandClass::command(Replay::Payload)),
+    ("crew_idea_answer", CommandClass::idempotent()),
+    ("crew_topic_unmute", CommandClass::idempotent()),
+    ("crew_list", CommandClass::read()),
+    ("crew_member_memory", CommandClass::read()),
+    ("crew_member_memory_add", CommandClass::command(Replay::Payload)),
+    ("crew_member_memory_remove", CommandClass::command(Replay::Payload)),
+    ("crew_member_upsert", CommandClass::idempotent()),
+    // The first run moves the home folder; a resend of the same commandId
+    // must replay that outcome, not answer `not_found`.
+    ("crew_member_let_go", CommandClass::command(Replay::Payload)),
+    ("crew_group_upsert", CommandClass::idempotent()),
+    ("crew_group_delete", CommandClass::idempotent()),
+    ("crew_group_messages", CommandClass::read()),
+    ("crew_turn_steps", CommandClass::read()),
+    // A resend after a lost reply must not post the message again.
+    ("crew_group_send", CommandClass::command(Replay::Payload)),
+    ("crew_turn_stop", CommandClass::idempotent()),
+    ("crew_turn_retry", CommandClass::command(Replay::Payload)),
+    ("crew_turn_continue", CommandClass::command(Replay::Payload)),
+    ("crew_handoffs", CommandClass::read()),
+    ("crew_set_paused", CommandClass::idempotent()),
+    // Answers the member's one home chat; a repeat finds the chat the first
+    // opened.
+    ("crew_member_open_chat", CommandClass::idempotent()),
     ("set_config_option", CommandClass::idempotent()),
     ("set_mode", CommandClass::idempotent()),
     ("set_model", CommandClass::idempotent()),
@@ -229,6 +285,9 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
     ("devices.approve", CommandClass::command(Replay::Never)),
     ("devices.reject", CommandClass::idempotent()),
     ("devices.set_access", CommandClass::idempotent()),
+    // The owner expects every capability flip to be acknowledged exactly
+    // once; a resend of the same commandId replays the first outcome.
+    ("device_set_can_approve", CommandClass::command(Replay::Payload)),
     ("devices.restore", CommandClass::idempotent()),
     ("devices.forget", CommandClass::idempotent()),
     // The reply carries the comparison code, so not even a receipt keeps it.
@@ -376,7 +435,20 @@ fn identifying_fields(request_type: &str) -> &'static [&'static str] {
             &["agentId", "sessionId", "cwd", "projectId"]
         }
         "record_agent_switch" => &["sessionId", "fromConfigId", "toConfigId", "newSessionId"],
+        "crew_request_edit" | "crew_rule_from_request" => &["requestId"],
+        "crew_rule_set_enabled" | "crew_rule_delete" => &["ruleId"],
+        "crew_rule_offer_answer" => &["offerId", "answer"],
+        "crew_routine_save" => &["memberId", "routineId", "baseRevision"],
+        "crew_routine_approve" => &["routineId", "revision", "enabled"],
+        "crew_routine_run_now" => &["routineId", "revision"],
+        "crew_routine_ask" => &["memberId"],
+        "crew_group_send" => &["groupId"],
+        "crew_turn_retry" | "crew_turn_continue" => &["turnId"],
+        "crew_initiative_set" => &["memberId", "baseRevision"],
+        "crew_look_save" => &["memberId", "lookId", "baseRevision"],
+        "crew_idea_start" => &["ideaId"],
         "respond_permission" => &["agentId", "requestId", "optionId"],
+        "device_set_can_approve" => &["deviceId", "canApprove"],
         "answer_question" => &["agentId", "questionId"],
         "answer_mcp_install" => &["requestId"],
         "browser_stop" => &["sessionId"],

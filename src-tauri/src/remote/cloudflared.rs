@@ -381,10 +381,10 @@ async fn start_quick_tunnel_on(port: u16, config: &std::path::Path) -> Result<Qu
 /// Start the configured tunnel mode. Quick and Named both use the isolated
 /// config; External is already a complete public URL and spawns nothing.
 pub async fn start_configured_tunnel(mode: &TunnelMode, port: u16) -> Result<TunnelStart, String> {
-    start_configured_tunnel_inner(mode, port, None).await
+    start_configured_tunnel_with(mode, port, None).await
 }
 
-async fn start_configured_tunnel_inner(
+pub(crate) async fn start_configured_tunnel_with(
     mode: &TunnelMode,
     port: u16,
     binary_path: Option<&str>,

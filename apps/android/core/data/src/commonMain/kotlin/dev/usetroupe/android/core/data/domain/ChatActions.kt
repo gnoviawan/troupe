@@ -82,8 +82,17 @@ sealed interface ReopenResult {
     /** The agent cannot replay history: the cached transcript is all there is, and the chat is read-only. */
     data class ReadOnly(val agentId: AgentId) : ReopenResult
 
-    /** [spawned] is the agent that was started for the chat and did not get it. */
-    data class Failed(val code: String?, val message: String?, val spawned: AgentId? = null) : ReopenResult
+    /**
+     * [spawned] is the agent that was started for the chat and did not get it. With [reopened] the chat
+     * did open, but its agent did not take everything the reader saw it on ([ChatActions.PICK_REFUSED]):
+     * nothing may be sent before they know. The next call finds the chat live.
+     */
+    data class Failed(
+        val code: String?,
+        val message: String?,
+        val spawned: AgentId? = null,
+        val reopened: Reopened? = null,
+    ) : ReopenResult
 }
 
 /** The result of [ChatActions.stop]. */
@@ -203,7 +212,10 @@ internal suspend fun <T : Any> Deferred<T>.awaitOrNull(): T? = try {
  * - **Send, queue, steer and stop** are the [PromptQueue]'s.
  * - **Reopen** spawns the chat's stored config with `sessionId`, then `resume_session` or
  *   `load_session` per the agent's capabilities (`acp-resume-policy.ts:24-30`). An agent that can
- *   do neither leaves the chat read-only over its history.
+ *   do neither leaves the chat read-only over its history. The new agent gets the model, the mode and
+ *   the options the chat had, before anything is sent ([startAgentFor]).
+ * - **Picks** show at once and go to the agent the chat has. A chat that rests, starts or moves keeps
+ *   them for the agent it gets ([pick]).
  * - **Permissions** are answered by ticket, so this device need not be subscribed; an answer the
  *   host takes removes the card by `permission_resolved`, never by our own reply (protocol.md §3.8).
  *   A request the host no longer holds leaves through [onPermissionSettled]: it may have sent no event.
@@ -226,7 +238,7 @@ class ChatActions(
     /** The host's busy flag for a chat (`chat_activity.busy`); a busy chat queues instead of sending. */
     private val hostBusy: (SessionId) -> Boolean = { false },
     /** Whether the host recorded a steer as part of the chat ([PromptQueue]). */
-    steerLanded: suspend (chatId: SessionId, steerId: String) -> Boolean? = { _, _ -> false },
+    steerLanded: suspend (chatId: SessionId, steerId: String) -> Recorded? = { _, _ -> Recorded(emptySet()) },
     /** The chat list a rename or delete shows at once; null leaves the list to the host's watch. */
     private val chats: ChatsRepository? = null,
     /** Takes a permission request the host no longer holds off the transcript that shows it ([TranscriptRepository.settlePermission]). */
@@ -240,7 +252,16 @@ class ChatActions(
     /** Keeps what an agent's new session started with, by config id ([AgentCatalogs.keep]). */
     private val onAgentControls: suspend (configId: String, controls: SessionControls) -> Unit = { _, _ -> },
 ) {
-    private val queue = PromptQueue(link, agents, scope, clock, idFactory, turnEnds, hostBusy, steerLanded)
+    private val queue = PromptQueue(link, agents, scope, clock, idFactory, turnEnds, hostBusy, steerLanded, picker::hasPending, ::pickRefusal)
+
+    private val settler = PickSettler(picker, agents)
+
+    /** By chat: the last time its agent did not take a pick. Who waited for that agent has to hear it too. */
+    private val refusals = ConcurrentMap<SessionId, Refusal>()
+
+    private class Refusal(val problems: List<PickProblem>, reopened: ReopenResult.Reopened?) {
+        val result = ReopenResult.Failed(PICK_REFUSED, problems.joinToString(" ") { it.text }, reopened = reopened)
+    }
 
     /** The newest rename per chat and the title the host last stored before it, for a rollback. */
     private val renames = ConcurrentMap<String, PendingRename>()
@@ -271,11 +292,14 @@ class ChatActions(
         queue.submit(chatId, agentId, text, blocks, turnId)
 
     /** [PromptQueue.steer]. */
-    fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null): SubmitResult? =
-        queue.steer(chatId, agentId, text, blocks)
+    fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null, id: TurnId? = null): SubmitResult? =
+        queue.steer(chatId, agentId, text, blocks, id)
 
     /** [PromptQueue.steerQueued]. */
     fun steerQueued(chatId: SessionId, queuedId: String) = queue.steerQueued(chatId, queuedId)
+
+    /** [PromptQueue.idle]. */
+    internal fun idle(chatId: SessionId) = queue.idle(chatId)
 
     /** [PromptQueue.hold]. */
     internal fun hold(chatId: SessionId) = queue.hold(chatId)
@@ -430,6 +454,7 @@ class ChatActions(
             return DeleteResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
         }
         renames.remove(chatId.value)
+        refusals.remove(chatId)
         queue.forget(chatId)
         chats?.forget(chatId)
         return DeleteResult.Deleted
@@ -472,7 +497,8 @@ class ChatActions(
      * comes from what this phone knew last, so it is set only when the agent starts in one that
      * [goesPast] it. When the agent refuses the mode nothing is sent and the chat goes again: it
      * could otherwise do more, or less, than the user allowed.
-     * [turnId] is the caller's id for the first prompt, as in [submit].
+     * [turnId] is the caller's id for the first prompt, as in [submit]; [onCreated] runs once the
+     * chat is there and before that prompt is on its way.
      */
     suspend fun newChat(
         project: Project?,
@@ -485,9 +511,10 @@ class ChatActions(
         turnId: TurnId? = null,
         cwd: String? = null,
         modePicked: Boolean = true,
+        onCreated: suspend (SessionId) -> Unit = {},
     ): NewChatResult {
         if (project != null && project.path == null) {
-            return NewChatResult.Failed("project_has_no_path", "${project.name} has no folder on the host.")
+            return NewChatResult.Failed("project_has_no_path", "${project.name} has no folder on the computer.")
         }
         val spawned = agentOf(entry, project?.id)
         val agent = spawned.valueOrNull() ?: return NewChatResult.Failed(spawned.failureCode(), spawned.failureMessage())
@@ -515,15 +542,24 @@ class ChatActions(
         val offered = SessionControls(models = created.models, modes = created.modes, configOptions = created.configOptions.orEmpty())
         scope.launch { onAgentControls(entry.configId, offered) }
         picker.seed(created.sessionId, agentId, created.models, created.modes, created.configOptions)
-        val refusal = applyPicks(created.sessionId, agentId, modelId, configOption) { real ->
-            modeId?.takeIf { modePicked || (!real.isNullOrEmpty() && goesPast(entry.templateId, real, shown = it)) }
+        // One by one: these come from what the phone knew, and only the mode has to be right.
+        suspend fun set(pick: ControlPick?, picked: Boolean): PickProblem? {
+            if (pick == null) return null
+            if (picked) picker.pick(created.sessionId, pick) else picker.show(created.sessionId, pick)
+            return settler.settle(created.sessionId, agentId, entry.name, entry.templateId).firstOrNull()
         }
+        set(modelId?.let(ControlPick::Model), picked = false)
+        val real = picker.reported(created.sessionId).currentModeId
+        val mode = modeId?.takeIf { modePicked || (!real.isNullOrEmpty() && goesPast(entry.templateId, real, shown = it)) }
+        val refusal = set(mode?.let(ControlPick::Mode), picked = modePicked)
         if (refusal != null) {
             val left = if (delete(created.sessionId) is DeleteResult.Failed) " An empty chat stayed on the computer." else ""
-            val mode = if (modePicked) "the mode you picked" else "the mode shown"
-            return NewChatResult.Failed("mode_refused", "${entry.name} did not switch to $mode, so nothing was sent. $refusal".trim() + left)
+            return NewChatResult.Failed("mode_refused", refusal.nothingSent + left)
         }
+        // After the model, which can change the options the session has.
+        set(configOption?.let { (id, value) -> ControlPick.Option(id, value) }, picked = false)
         val hasPrompt = !draft.isNullOrBlank() || blocks?.wire?.isNotEmpty() == true
+        if (hasPrompt) onCreated(created.sessionId)
         val prompt = if (hasPrompt) submit(created.sessionId, agentId, draft.orEmpty(), blocks, turnId) else null
         return NewChatResult.Started(created.sessionId, agentId, created.cwd, prompt, launch)
     }
@@ -610,13 +646,69 @@ class ChatActions(
      * chat's `config:` namespace; when null it is looked up, and a missing config is a failure
      * (the chat stays readable from history). A caller that had to wait looks for the agent itself:
      * it finds the one the other caller started, or tries again when that did not work.
+     *
+     * The answer comes when the agent has everything the reader sees the chat on, also the picks of a
+     * moment ago. When it did not take one, the answer is a failure with the reason.
      */
-    suspend fun openChat(chat: ChatSummary, entry: ComposerAgentEntry? = null): ReopenResult =
-        decideAgent(chat, entry) { start ->
-            fun live() = agents.agentFor(chat.id)?.let { ReopenResult.AlreadyLive(it.id) }
+    suspend fun openChat(chat: ChatSummary, entry: ComposerAgentEntry? = null): ReopenResult {
+        val known = refusals[chat.id]
+        return decideAgent(chat, entry) { start ->
             // The list may only not show yet which agent this phone or another device put the chat on.
-            live() ?: if (agents.refresh() == null) noAnswer else live() ?: start()
+            live(chat.id, known) ?: if (agents.refresh() == null) noAnswer else live(chat.id, known) ?: start()
         } ?: noAnswer
+    }
+
+    /**
+     * The agent that has [chat], with the picks it did not have yet. Null when there is none. A refusal
+     * since [known] is one the caller has to hear, as the chat no longer runs on what they saw. The
+     * caller holds the chat's right.
+     */
+    private suspend fun live(chat: SessionId, known: Refusal?): ReopenResult? {
+        refusals[chat]?.takeIf { it !== known }?.let { return it.result }
+        val agent = agents.agentFor(chat) ?: return null
+        val problems = settler.settle(chat, agent.id, agent.name, agent.configId, keepIfGone = true)
+        if (problems.isNotEmpty()) return refused(chat, problems, reopened = null)
+        return agents.agentFor(chat)?.let { ReopenResult.AlreadyLive(it.id) }
+    }
+
+    /** Has the agent of [chat] take the picks it does not have yet. Why it did not, or null. The caller holds the chat's right. */
+    internal suspend fun settlePicks(chat: SessionId): String? =
+        if (picker.hasPending(chat)) (live(chat, refusals[chat]) as? ReopenResult.Failed)?.message else null
+
+    private fun refused(chat: SessionId, problems: List<PickProblem>, reopened: ReopenResult.Reopened?): ReopenResult.Failed =
+        Refusal(problems, reopened).also { refusals[chat] = it }.result
+
+    /**
+     * The reader picked a model, a mode or an option for [chat]. It shows at once. The agent the chat has
+     * gets it now, or once it is certain which one that is; a chat without one keeps it for the next.
+     * A failure says why the agent did not take it, and then the chat shows again what it runs on. When
+     * the pick went along with a start, who asked for the start hears that.
+     */
+    suspend fun pick(chat: SessionId, pick: ControlPick): ControlResult {
+        // Before the wait: whoever has the right now sets this one along with their own.
+        val known = refusals[chat]
+        fun refusal() = refusals[chat]?.takeIf { it !== known }?.problems?.firstOrNull { it.pick === pick }
+        picker.pick(chat, pick)
+        return scope.async {
+            holdingRight(chat) {
+                val refused = refusal() ?: run {
+                    live(chat, known = refusals[chat])
+                    refusal()
+                }
+                if (refused == null) ControlResult.Ok else ControlResult.Failed(PICK_REFUSED, refused.text)
+            }.await()
+        }.awaitOrNull() ?: ControlResult.Failed(null, NO_ANSWER)
+    }
+
+    /** The agent a message for [chat] can go to right now. Null also while a pick is on its way to it: then [openChat] waits for that. */
+    fun readyAgent(chat: SessionId): AgentId? = agents.agentFor(chat)?.id?.takeUnless { picker.hasPending(chat) }
+
+    /** Waits until the agent of [chat] has every pick. Why the next message may not go to it, when it may not. */
+    private suspend fun pickRefusal(chat: SessionId): String? {
+        val known = refusals[chat]
+        val now = holdingRight(chat) { live(chat, known) ?: ReopenResult.Failed(null, NO_AGENT) }.awaitOrNull()
+        return (now as? ReopenResult.Failed)?.message
+    }
 
     private val noAnswer = ReopenResult.Failed(null, NO_ANSWER)
 
@@ -633,7 +725,10 @@ class ChatActions(
         chat: ChatSummary,
         entry: ComposerAgentEntry? = null,
         decide: suspend (start: suspend () -> ReopenResult) -> T,
-    ): T? = holdingRight(chat.id) { decide { startAgentFor(chat, entry) } }.awaitOrNull()
+    ): T? {
+        val seen = picker.controlsFor(chat.id).value.currentModeId
+        return holdingRight(chat.id) { decide { startAgentFor(chat, entry, seen) } }.awaitOrNull()
+    }
 
     /** Waits for the right to say which agent [chat] runs on, then starts [work] with it, as [decideAgent] says. */
     private suspend fun <T> holdingRight(chat: SessionId, work: suspend () -> T): Deferred<T> {
@@ -645,9 +740,17 @@ class ChatActions(
         return running
     }
 
-    private suspend fun startAgentFor(chat: ChatSummary, entry: ComposerAgentEntry?): ReopenResult {
-        val config = (entry ?: picker.entryForConfig(chat.agentConfigId))?.config
-            ?: return ReopenResult.Failed("agent_missing", "This chat's agent is no longer configured.")
+    /**
+     * A new agent starts on its own model and in its own mode. So it gets what the chat had before, and
+     * the reader's picks since then, while the right to the chat is still held: whatever is sent to the
+     * chat, by a typed message, a restart or a move to another account, comes after that. A mode that
+     * never asks was confirmed when it was picked, so putting it back asks nothing. But when the chat
+     * was put in a mode that asks less than [seen], the one shown here when this was asked for, the
+     * chat opens in it and the answer is a failure that says so: nothing goes out in a mode nobody saw.
+     */
+    private suspend fun startAgentFor(chat: ChatSummary, entry: ComposerAgentEntry?, seen: String?): ReopenResult {
+        val stored = entry ?: picker.entryForConfig(chat.agentConfigId)
+        val config = stored?.config ?: return ReopenResult.Failed("agent_missing", "This chat's agent is no longer configured.")
         val spawnReply = spawn(config, chat.projectId, sessionId = chat.id)
         val spawned = spawnReply.valueOrNull()
             ?: return ReopenResult.Failed(spawnReply.failureCode(), spawnReply.failureMessage())
@@ -661,10 +764,25 @@ class ChatActions(
             // Left out when the list could not be read: the host then connects the ones the chat had.
             mcpServers = launch?.takeUnless { it.listUnread }?.servers,
         )
-        return reopen(spawned.agentId, method, payload, launch ?: LaunchConnectors.None)
+        // Before the agent has the chat: from then on the computer knows only what that one starts on.
+        picker.reopening(chat.id, link.pageTail(chat.id, limit = 1), seen, stored.templateId)
+        try {
+            val opened = reopen(spawned.agentId, method, payload, launch ?: LaunchConnectors.None, stored)
+            if (opened !is ReopenResult.Failed || opened.reopened != null || !picker.hasUnseenMode(chat.id)) return opened
+            // The chat shows the other mode from now on, so the next try would not know that it is news.
+            return opened.copy(message = listOfNotNull(opened.message, "$MODE_CHANGED.").joinToString(" "))
+        } finally {
+            picker.reopenEnded(chat.id)
+        }
     }
 
-    private suspend fun reopen(agentId: AgentId, method: ReopenMethod, payload: SessionReopenPayload, launch: LaunchConnectors): ReopenResult {
+    private suspend fun reopen(
+        agentId: AgentId,
+        method: ReopenMethod,
+        payload: SessionReopenPayload,
+        launch: LaunchConnectors,
+        entry: ComposerAgentEntry,
+    ): ReopenResult {
         val reply = when (method) {
             ReopenMethod.Resume -> attempt(WsMethods.ResumeSession, payload, CommandId(idFactory()))
             ReopenMethod.Load -> attempt(WsMethods.LoadSession, payload, CommandId(idFactory()))
@@ -674,49 +792,13 @@ class ChatActions(
             ?: return ReopenResult.Failed(reply.failureCode(), reply.failureMessage(), spawned = agentId)
         agents.opened(payload.sessionId, agentId)
         if (payload.mcpServers != null) connectors?.gave(payload.sessionId, agentId, launch)
-        picker.seed(payload.sessionId, agentId, outcome.models, outcome.modes, outcome.configOptions)
+        picker.reopened(payload.sessionId, agentId, outcome)
         // Read before the right to this chat goes back, so the next caller finds the agent.
         agents.refresh()
-        return ReopenResult.Reopened(agentId, method, launch)
-    }
-
-    /**
-     * Applies the picks to a new session; [modeFor] says which mode to set, if any, on one that runs
-     * in the given mode. Why the mode was not set, when it was not; the other two may fail without harm.
-     */
-    private suspend fun applyPicks(
-        chatId: SessionId,
-        agentId: AgentId,
-        modelId: String?,
-        configOption: Pair<String, JsonPrimitive>?,
-        modeFor: (real: String?) -> String?,
-    ): String? {
-        val controls = picker.controlsFor(chatId)
-        if (modelId != null && controls.value.accepts(modelId)) picker.setModel(chatId, agentId, modelId)
-        val real = controls.value.currentModeId
-        val modeId = modeFor(real)
-        if (modeId != null && modeId != real) {
-            val set = picker.setMode(chatId, agentId, modeId)
-            if (set is ControlResult.Failed) return set.message.orEmpty()
-        }
-        // Read again: picking the model can change which options the session has.
-        if (configOption != null && controls.value.accepts(configOption)) {
-            picker.setConfigOption(chatId, agentId, configOption.first, configOption.second)
-        }
-        return null
-    }
-
-    /**
-     * False when the new session already runs the pick or does not offer it. A pick can come from
-     * the agent's last chat, and the agent may have dropped that model since.
-     */
-    private fun SessionControls.accepts(modelId: String): Boolean =
-        modelId != currentModelId && (modelChoices.isEmpty() || modelChoices.any { it.first == modelId })
-
-    private fun SessionControls.accepts(pick: Pair<String, JsonPrimitive>): Boolean {
-        if (configOptions.isEmpty()) return true
-        val option = configOptions.firstOrNull { it.id == pick.first } ?: return false
-        return option.currentValue != pick.second && (option.flatOptions.isEmpty() || option.flatOptions.any { it.value == pick.second.content })
+        // Last, so that nobody can pick something between this and what the caller sends.
+        val problems = settler.settle(payload.sessionId, agentId, entry.name, entry.templateId)
+        val reopened = ReopenResult.Reopened(agentId, method, launch)
+        return if (problems.isEmpty()) reopened else refused(payload.sessionId, problems, reopened)
     }
 
     private suspend fun spawn(config: StoredAgentConfig, projectId: ProjectId?, sessionId: SessionId?): Attempt<SpawnOutcome> =
@@ -763,6 +845,11 @@ class ChatActions(
         const val KIND_QUICK: String = "quick"
 
         internal const val NO_ANSWER = "The computer did not answer."
+
+        /** The code of a failure that is only a pick the agent did not take. */
+        const val PICK_REFUSED: String = "pick_refused"
+
+        private const val NO_AGENT = "No agent on the computer has this chat."
 
         /** Refusals that mean the host no longer holds the request (`RespondError` and `QuestionRespondError` `wire_code`). */
         private val UNANSWERABLE: Set<String> = setOf("already_resolved", "stale", "duplicate")

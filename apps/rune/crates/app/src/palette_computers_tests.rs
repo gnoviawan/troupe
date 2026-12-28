@@ -16,7 +16,7 @@ fn saved(id: &str, title: &str) -> OfflineCachedChat {
     OfflineCachedChat { chat_id: id.into(), title: title.into(), updated_at: Some(1), preview: String::new(), messages: Vec::new() }
 }
 
-/// This computer shown, `host-b` reachable with three chats, `host-c` offline with two saved.
+/// This computer shown, `host-b` reachable with three chats and a crew member's, `host-c` offline with two saved.
 fn three_computers(query: &str) -> State {
     let mut s = loaded();
     s.host_switcher.active_host_id = LOCAL_HOST_ID.to_owned();
@@ -26,6 +26,7 @@ fn three_computers(query: &str) -> State {
     b.session.chats.replace(vec![
         chat("b-1", Some("p-b"), "Login on b", json!({})),
         chat("b-q", None, "Login notes on b", json!({ "kind": "quick" })),
+        chat("b-crew", None, "Login helper", json!({ "kind": "crew" })),
         chat("b-found", Some("p-b"), "Login found on disk", json!({ "discovered": true })),
     ]);
     s.fleet.parked.insert("host-b".into(), Box::new(b));

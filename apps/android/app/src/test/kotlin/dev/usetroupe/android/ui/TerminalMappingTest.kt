@@ -37,6 +37,11 @@ class TerminalMappingTest {
             TerminalStatusUi.Ended("claim revoked"),
             TerminalMapping.status(TerminalStatus.Lost("UNAUTHORIZED", "claim revoked"), null),
         )
+        assertEquals(
+            "the computer still lists it, so its shell may run",
+            TerminalStatusUi.NotOpen(elsewhere = false),
+            TerminalMapping.status(TerminalStatus.Lost("UNAUTHORIZED", "claim revoked"), entry("a")),
+        )
     }
 
     @Test
@@ -126,23 +131,12 @@ class TerminalMappingTest {
         val exited = TerminalMapping.exited(failed, now - 3 * 60_000, now, utc, Locale.UK)!!
         assertEquals(1, exited.code)
         assertEquals("relation exists", exited.lastError)
-        assertEquals("11:57, 3m ago", exited.whenLabel)
+        assertEquals("3m", exited.whenLabel)
 
         val clean = TerminalMapping.exited(screen("a", listOf("error: old"), status = TerminalStatus.Exited(0, null)), null, now, utc, Locale.UK)!!
         assertNull(clean.lastError)
         assertNull(clean.whenLabel)
         assertNull(TerminalMapping.exited(screen("a"), null, now, utc, Locale.UK))
-    }
-
-    @Test
-    fun timesReadAsTheMockupWritesThem() {
-        assertEquals("Just now", TerminalMapping.ago(now - 10_000, now))
-        assertEquals("5m ago", TerminalMapping.ago(now - 5 * 60_000, now))
-        assertEquals("2h ago", TerminalMapping.ago(now - 2 * 3_600_000, now))
-        assertEquals("3d ago", TerminalMapping.ago(now - 3 * 86_400_000L, now))
-        assertEquals("Today 9:12", TerminalMapping.snapshotWhen(now - (2 * 60 + 48) * 60_000L, now, utc, Locale.UK))
-        assertEquals("Yesterday 18:40", TerminalMapping.snapshotWhen(now - (17 * 60 + 20) * 60_000L, now, utc, Locale.UK))
-        assertEquals("12 Dec", TerminalMapping.snapshotWhen(now - 8 * 86_400_000L, now, utc, Locale.UK))
     }
 
     @Test

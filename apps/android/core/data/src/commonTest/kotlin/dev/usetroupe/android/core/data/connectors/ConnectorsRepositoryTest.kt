@@ -34,6 +34,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
@@ -342,6 +343,28 @@ class ConnectorsRepositoryTest : PlatformTest() {
         answer.complete(Unit)
 
         assertEquals(listOf("http"), launch.await().ids)
+    }
+
+    @Test
+    fun `a start that waits a while for a list nobody knows says so until it goes on`() = runTest {
+        StoreScript(link, list(FILES))
+        val repository = repository()
+        val answer = link.hold(WsRequestType.StoreRead)
+        val said = mutableListOf<Boolean>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { repository.holdsStart.collect { said += it } }
+
+        val launch = async { repository.forLaunch(null) }
+        advanceTimeBy(3_900)
+        runCurrent()
+        assertEquals(listOf(false), said)
+        advanceTimeBy(200)
+        runCurrent()
+        assertEquals(listOf(false, true), said)
+
+        answer.complete(Unit)
+        assertEquals(listOf("stdio"), launch.await().ids)
+        runCurrent()
+        assertEquals(listOf(false, true, false), said)
     }
 
     @Test

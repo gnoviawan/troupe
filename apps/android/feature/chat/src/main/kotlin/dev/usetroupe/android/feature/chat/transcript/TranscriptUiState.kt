@@ -79,6 +79,9 @@ sealed interface ThinkingStep {
     /** The chats the message names are being read for it. */
     data object ReadingChats : ThinkingStep
 
+    /** The agent starts once the computer has said which connectors there are, which takes long. */
+    data object ReadingConnectors : ThinkingStep
+
     data object Replying : ThinkingStep
 }
 
@@ -210,7 +213,7 @@ sealed interface TranscriptEvent {
     /** The reader came back to the live edge: the retained backfill can be trimmed. */
     data object ReachedLiveEdge : TranscriptEvent
 
-    /** The reader confirmed "Open external link?". */
+    /** The reader confirmed "Open this link?". */
     data class OpenExternalLink(val url: String) : TranscriptEvent
 
     /** A file-path link was tapped: open it in the editor. */

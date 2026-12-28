@@ -3,6 +3,9 @@ package dev.usetroupe.android.feature.chat.connectors
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -14,6 +17,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -114,6 +118,13 @@ class ConnectorsPageTest {
         assertEquals(listOf(ConnectorEvent.Switch("id-linear", false), ConnectorEvent.Switch("id-notion", true)), sent())
     }
 
+    @Test
+    fun addStandsUnderTheNames() {
+        sheet(ConnectorFakes.page(ConnectorFakes.state()))
+        fun left(words: String) = composeRule.onNodeWithText(words, useUnmergedTree = true).getUnclippedBoundsInRoot().left.value
+        assertEquals(left("Linear"), left("Add a connector"), 0.5f)
+    }
+
     @Test fun onAndOffLight() = picture("p-conns-light", ConnectorFakes.state(), dark = false)
 
     @Test
@@ -174,6 +185,29 @@ class ConnectorsPageTest {
         composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/connectors/restart-confirm.png")
         composeRule.onNodeWithTag("connectors-restart-confirm").performClick()
         assertEquals(listOf<ConnectorEvent>(ConnectorEvent.RestartChat(mayStopWork = true)), sent())
+    }
+
+    @Test
+    fun aRestartThatMetNewWorkAsksUntilTheAnswer() {
+        sheet(ConnectorFakes.page(ConnectorFakes.state(chat = ChatConnectorsUi.Previous(RestartUi.Ready(stopsBackgroundWork = true, asks = true)))))
+        says("A restart stops the work this chat still does in the background.")
+        composeRule.onNodeWithText("Cancel").performClick()
+        assertEquals(listOf<ConnectorEvent>(ConnectorEvent.KeepChat), sent())
+    }
+
+    @Test
+    fun theQuestionDoesNotComeBackForWorkThatStartsLater() {
+        var restart by mutableStateOf<RestartUi>(RestartUi.Ready(stopsBackgroundWork = true))
+        composeRule.setContent { TroupeTheme(dark = true, reducedMotion = true) { RestartFooter(restart) {} } }
+        composeRule.onNodeWithTag("connectors-restart").performClick()
+        composeRule.onNodeWithTag("connectors-restart-confirm").assertExists()
+
+        restart = RestartUi.Blocked("Wait until this reply finishes.")
+        composeRule.waitForIdle()
+        restart = RestartUi.Ready(stopsBackgroundWork = true)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("connectors-restart-confirm").assertDoesNotExist()
+        composeRule.onNodeWithTag("connectors-restart").assertExists()
     }
 
     @Test

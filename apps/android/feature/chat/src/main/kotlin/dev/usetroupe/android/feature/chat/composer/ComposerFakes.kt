@@ -207,15 +207,10 @@ object ComposerFakes {
     val launcherInstall = launcher.copy(
         agentReady = false,
         picker = claude.copy(label = "Gemini CLI", agentName = "Gemini CLI", effortLabel = null, modeId = null),
-        banner = LauncherBanner.installRequired("Gemini CLI", npmPackage = "@google/gemini-cli"),
+        banner = LauncherBanner.installRequired("Gemini CLI"),
     )
 
-    val launcherAuth = launcher.copy(
-        agentReady = false,
-        banner = LauncherBanner.authRequired("Claude Agent", "Sign in to start chats with Claude Agent.", listOf("Use API key", "Sign in with Claude")),
-    )
-
-    val launcherSavedIn = launcherTyping.copy(banner = LauncherBanner.savedIn("docs-site"))
+    val launcherSavedIn = launcherTyping.copy(banner = LauncherBanner.savedIn(listOf("docs-site")))
 
     val launcherWorkspace = launcher.copy(sheet = LauncherSheet.Workspace)
     val launcherQuick = launcher.copy(projectName = null, workspace = null)
@@ -389,6 +384,10 @@ object ComposerFakes {
         val words = listOf("Use 429, not 503", "Add a test for a burst of 50", "Then write one line in the changelog", "Check the docs of the upload route too")
         return working.copy(queue = List(count) { QueuedPrompt("w$it", words[it % words.size]) }, canSteer = steer)
     }
+
+    /** [count] messages that wait since the app was closed; with [asking] nobody knows yet whether they went out, with [doubt] the computer cannot say it. */
+    fun paused(count: Int, asking: Boolean = false, doubt: Boolean = false): ComposerUiState =
+        waiting(count).run { copy(busy = false, queue = queue.map { it.copy(held = true, asking = asking, doubt = doubt, textOnly = !asking) }) }
 
     /** v2 `I1`: the turn failed with the provider's reason. */
     val turnFailed = mockupChat.copy(

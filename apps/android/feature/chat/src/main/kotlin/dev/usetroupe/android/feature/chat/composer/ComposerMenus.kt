@@ -211,7 +211,7 @@ internal fun SkillsNote(assist: ComposerAssist, onAssist: (AssistEvent) -> Unit)
 private fun FailureNote(failure: AssistFailure, failed: String, tooOld: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
     when (failure) {
         AssistFailure.HostTooOld -> MenuNote(tooOld, modifier.padding(horizontal = 16.dp, vertical = 14.dp))
-        AssistFailure.Failed -> MenuNoteWithAction(failed, "Retry", onRetry, modifier)
+        AssistFailure.Failed -> MenuNoteWithAction(failed, "Try again", onRetry, modifier)
     }
 }
 
@@ -370,36 +370,34 @@ private fun boldMatches(text: String, query: String): AnnotatedString {
 private val FileSide = 52.dp
 
 /**
- * The picked photos and files over the draft: a thumbnail for each photo and a name chip for each file, each with a remove button, then the refusal of the last pick. A
+ * The picked photos and files over the draft: a thumbnail for each photo and a name chip for each file, each with a remove button. A
  * tap opens it as the sent message will.
  */
 @Composable
-internal fun AttachmentStrip(attachments: List<PendingAttachment>, notice: String?, enabled: Boolean, onAssist: (AssistEvent) -> Unit) {
-    if (attachments.isEmpty() && notice == null) return
-    Column(Modifier.fillMaxWidth()) {
-        if (attachments.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 20.dp, end = 14.dp).testTag("composer-attachments")) {
-                attachments.forEach { attachment ->
-                    androidx.compose.runtime.key(attachment.id) {
-                        AttachmentChip(
-                            attachment,
-                            enabled = enabled,
-                            onOpen = { onAssist(AssistEvent.OpenAttachment(attachment.id)) },
-                            onRemove = { onAssist(AssistEvent.RemoveAttachment(attachment.id)) },
-                        )
-                    }
-                }
+internal fun AttachmentStrip(attachments: List<PendingAttachment>, enabled: Boolean, onAssist: (AssistEvent) -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 20.dp, end = 14.dp).testTag("composer-attachments")) {
+        attachments.forEach { attachment ->
+            androidx.compose.runtime.key(attachment.id) {
+                AttachmentChip(
+                    attachment,
+                    enabled = enabled,
+                    onOpen = { onAssist(AssistEvent.OpenAttachment(attachment.id)) },
+                    onRemove = { onAssist(AssistEvent.RemoveAttachment(attachment.id)) },
+                )
             }
         }
-        if (notice != null) {
-            Text(
-                notice,
-                style = TroupeTheme.typography.row.copy(fontSize = 13.sp, lineHeight = 18.sp),
-                color = TroupeTheme.colors.destructive,
-                modifier = Modifier.padding(start = 20.dp, top = if (attachments.isEmpty()) 12.dp else 6.dp, end = 14.dp).testTag("composer-attach-notice"),
-            )
-        }
     }
+}
+
+/** Why the last pick was not attached, under the strip. */
+@Composable
+internal fun AttachmentRefusal(words: String, alone: Boolean) {
+    Text(
+        words,
+        style = TroupeTheme.typography.row.copy(fontSize = 13.sp, lineHeight = 18.sp),
+        color = TroupeTheme.colors.destructive,
+        modifier = Modifier.padding(start = 20.dp, top = if (alone) 12.dp else 6.dp, end = 14.dp).testTag("composer-attach-notice"),
+    )
 }
 
 @Composable

@@ -32,6 +32,7 @@ import dev.usetroupe.android.session.ComposerConnectors
 import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -42,6 +43,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -144,9 +146,17 @@ class ConnectorsViewModel internal constructor(
 
     fun toastGone() {
         _toast.value = null
+        val ended = action ?: return
+        viewModelScope.launch {
+            delay(ACTION_FOLLOWS)
+            if (action === ended) action = null
+        }
     }
 
-    /** What the toast's action does. It outlives the toast, which is gone before its action comes. */
+    /**
+     * What the toast's action does. It outlives the toast by a moment, because a tap ends the toast before its
+     * action comes. No longer: the Undo of a removed connector has its keys.
+     */
     private var action: (() -> Unit)? = null
 
     fun toastAction() {
@@ -276,7 +286,7 @@ class ConnectorsViewModel internal constructor(
             ConnectorEvent.AskForAccess -> sessions.askToMakeChanges(host.hostId)
             ConnectorEvent.Manage, ConnectorEvent.Add -> _pages.trySend(event)
             // Only the model of the chat knows what the chat is doing.
-            is ConnectorEvent.RestartChat -> Unit
+            is ConnectorEvent.RestartChat, ConnectorEvent.KeepChat -> Unit
         }
     }
 
@@ -404,7 +414,7 @@ class ConnectorsViewModel internal constructor(
         viewModelScope.launch {
             when (val result = connectors.restart(chat, gate, mayStopWork)) {
                 is RestartResult.Restarted -> {
-                    say(host, "Chat restarted")
+                    say(host, listOfNotNull("Chat restarted", result.notice).joinToString(". "), error = result.notice != null)
                     started(host, agentName, result.connectors)
                 }
                 is RestartResult.Blocked -> say(host, result.block.reason)
@@ -441,6 +451,7 @@ class ConnectorsViewModel internal constructor(
 
     private companion object {
         const val THE_COMPUTER = "the computer"
+        val ACTION_FOLLOWS = 100.milliseconds
         val RECONNECT_WAIT = 30.seconds
 
         /** `src-tauri/src/web/mcp_oauth_api.rs` keeps a sign-in as long. */
@@ -448,12 +459,15 @@ class ConnectorsViewModel internal constructor(
     }
 }
 
-/** [this] with what the open chat's restart needs: only its own model knows what the chat is doing. */
-internal fun ConnectorsUiState.restartable(check: () -> RestartCheck): ConnectorsUiState {
+/**
+ * [this] with what the open chat's restart needs: only its own model knows what the chat is doing. [asks]: a restart
+ * just found work in the background, which [check] can still miss.
+ */
+internal fun ConnectorsUiState.restartable(asks: Boolean, check: () -> RestartCheck): ConnectorsUiState {
     val previous = chat as? ChatConnectorsUi.Previous ?: return this
     if (previous.restart == RestartUi.Restarting) return this
     val restart = when (val now = check()) {
-        is RestartCheck.Ready -> RestartUi.Ready(now.stopsBackgroundWork)
+        is RestartCheck.Ready -> RestartUi.Ready(now.stopsBackgroundWork || asks, asks)
         is RestartCheck.Blocked -> RestartUi.Blocked(now.block.reason)
     }
     return copy(chat = ChatConnectorsUi.Previous(restart))

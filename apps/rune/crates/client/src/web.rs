@@ -20,7 +20,7 @@ use web_sys::{
 
 use crate::browser_device;
 use crate::device::{WEBCRYPTO_SIGNATURE_PENDING, transcript};
-use crate::http::{COMMAND_ID_HEADER, HttpError, HttpRequest, Method, parse_body};
+use crate::http::{COMMAND_ID_HEADER, HttpError, HttpRequest, Method, RawWindow, parse_body, raw_body, raw_window};
 use crate::machine::{Config, Effect, Event, Machine, SocketEvent};
 
 type Queue = Rc<RefCell<VecDeque<SocketEvent>>>;
@@ -387,9 +387,24 @@ pub async fn http_get_bytes_with(
 ) -> Result<Vec<u8>, HttpError> {
     // `/health` is public, and a probe must not wait on a session exchange.
     if path == "/health" {
-        return bytes_once(config, path, extra, None).await;
+        return bytes_once(config, path, extra, None).await.and_then(|(status, body)| raw_body(status, body));
     }
-    with_session(config, extra, |session| bytes_once(config, path, extra, session)).await
+    with_session(config, extra, |session| async move {
+        bytes_once(config, path, extra, session).await.and_then(|(status, body)| raw_body(status, body))
+    })
+    .await
+}
+
+/// `GET` one `/fs/raw` byte window (`path` carries its `offset` and `length`).
+pub async fn http_get_window_with(
+    config: &Config,
+    path: &str,
+    extra: &[(String, String)],
+) -> Result<RawWindow, HttpError> {
+    with_session(config, extra, |session| async move {
+        bytes_once(config, path, extra, session).await.and_then(|(status, body)| raw_window(status, body))
+    })
+    .await
 }
 
 /// The bearer a request carries: the legacy token, else the device session (`crate::session`).
@@ -457,7 +472,7 @@ async fn bytes_once(
     path: &str,
     extra: &[(String, String)],
     session: Option<String>,
-) -> Result<Vec<u8>, HttpError> {
+) -> Result<(u16, Vec<u8>), HttpError> {
     let js = |e: JsValue| HttpError::Network(format!("{e:?}"));
     let url = format!("{}{}", config.base_url.trim_end_matches('/'), path);
     let headers = Headers::new().map_err(js)?;
@@ -476,11 +491,7 @@ async fn bytes_once(
     let response: Response = JsFuture::from(window.fetch_with_request(&req)).await.map_err(js)?.dyn_into().map_err(js)?;
     let status = response.status();
     let buffer = JsFuture::from(response.array_buffer().map_err(js)?).await.map_err(js)?;
-    let bytes = js_sys::Uint8Array::new(&buffer).to_vec();
-    if (200..300).contains(&status) {
-        return Ok(bytes);
-    }
-    parse_body(status, &bytes).and(Err(HttpError::Network(format!("HTTP {status}"))))
+    Ok((status, js_sys::Uint8Array::new(&buffer).to_vec()))
 }
 
 /// Send one HTTP request with `fetch` and read the Troupe body.
@@ -494,6 +505,7 @@ pub async fn http_send_with(
     request: &HttpRequest,
     extra: &[(String, String)],
 ) -> Result<Value, HttpError> {
+    request.check_transport(&config.base_url)?;
     with_session(config, extra, |session| send_once(config, request, extra, session)).await
 }
 
@@ -507,23 +519,18 @@ async fn send_once(
     let url = format!("{}{}", config.base_url.trim_end_matches('/'), request.path);
     let headers = Headers::new().map_err(js)?;
     headers.set("Accept", "application/json").map_err(js)?;
-    if let Some(bearer) = bearer_header(config, session.as_deref()) {
-        headers.set("Authorization", &bearer).map_err(js)?;
-    }
-    for (name, value) in extra {
+    let bearer = bearer_header(config, session.as_deref()).map(|bearer| ("Authorization".to_owned(), bearer));
+    let host_local = config
+        .host_local
+        .as_ref()
+        .and_then(|credential| credential.read())
+        .map(|token| (troupe_protocol::HOST_LOCAL_HEADER.to_owned(), token));
+    let credentials: Vec<(String, String)> = bearer.into_iter().chain(extra.iter().cloned()).chain(host_local).collect();
+    for (name, value) in &credentials {
         headers.set(name, value).map_err(js)?;
     }
     if let Some(id) = &request.command_id {
         headers.set(COMMAND_ID_HEADER, id).map_err(js)?;
-    }
-    if let Some(host_local) = config
-        .host_local
-        .as_ref()
-        .and_then(|credential| credential.read())
-    {
-        headers
-            .set(troupe_protocol::HOST_LOCAL_HEADER, &host_local)
-            .map_err(js)?;
     }
     let init = RequestInit::new();
     init.set_method(request.method.as_str());
@@ -544,6 +551,9 @@ async fn send_once(
         .dyn_into()
         .map_err(js)?;
     let status = response.status();
+    if response.ok() {
+        crate::report_target::accepted(config, credentials);
+    }
     let buffer = JsFuture::from(response.array_buffer().map_err(js)?)
         .await
         .map_err(js)?;

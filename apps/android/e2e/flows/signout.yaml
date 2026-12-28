@@ -13,6 +13,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Sign out of Troupe?"
     timeout: 10000
+- waitForAnimationToEnd
 - takeScreenshot: signout-confirm
 - tapOn:
     text: "Sign out"

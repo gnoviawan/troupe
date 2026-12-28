@@ -14,8 +14,10 @@ import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
+import dev.usetroupe.android.fakes.FakeConnectors
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.feature.chat.composer.BannerAction
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
@@ -27,6 +29,8 @@ import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
 import dev.usetroupe.android.feature.chat.transcript.ThinkingStep
 import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
+import dev.usetroupe.android.feature.chat.work.TurnActivityItem
+import dev.usetroupe.android.feature.chat.work.WorkTranscriptItem
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.session.LinkState
@@ -77,6 +81,12 @@ class SendFeedbackTest {
         val transcript get() = chat.transcript.value
         val composer get() = chat.composer.value
         val step get() = transcript.thinking?.step
+
+        /** The turns that read as running. */
+        val openWork get() = transcript.rows.count { row ->
+            val item = ((row as? TranscriptRow.AgentWork)?.work as? WorkTranscriptItem)?.item
+            (item as? TurnActivityItem)?.active == true
+        }
         val notice get() = (composer.notice as? ComposerNotice.TurnError)?.message
 
         fun open(id: String) {
@@ -207,18 +217,18 @@ class SendFeedbackTest {
         val phone = Phone(this, FakeWorkspace().apply { agentStart = up::await })
         val status = mutableListOf<ChatHeaderStatus?>()
         backgroundScope.launch { phone.chat.status.collect { status += it } }
-        fun hostSays(idle: Boolean) {
-            phone.ws.transcriptOf("c2").update { TranscriptFold.hostActivity(it, idle) }
+        fun hostSays(works: Boolean?) {
+            phone.ws.transcriptOf("c2").update { TranscriptFold.hostActivity(it, works) }
             runCurrent()
         }
-        hostSays(idle = true)
+        hostSays(works = false)
         phone.open("c2")
         phone.send("Keep going")
         assertEquals(ChatHeaderStatus.Working, phone.chat.status.value)
         status.clear()
 
-        for (idle in listOf(true, false, true)) {
-            hostSays(idle)
+        for (works in listOf(false, null, false)) {
+            hostSays(works)
             assertEquals(1, phone.bubbles("Keep going").size)
             assertEquals(ThinkingStep.StartingAgent(claude), phone.step)
             assertEquals(SendMode.Sending, phone.composer.sendMode)
@@ -226,9 +236,10 @@ class SendFeedbackTest {
 
         up.complete(Unit)
         runCurrent()
-        for (idle in listOf(false, true)) {
-            hostSays(idle)
+        for (works in listOf(true, false)) {
+            hostSays(works)
             assertEquals(1, phone.bubbles("Keep going").size)
+            assertEquals("the turn before it stays over", 0, phone.openWork)
             assertEquals(ThinkingStep.Replying, phone.step)
             assertEquals(SendMode.Stop, phone.composer.sendMode)
         }
@@ -518,6 +529,29 @@ class SendFeedbackTest {
     }
 
     @Test
+    fun aStartThatWaitsForTheConnectorsSaysSo() = runTest(main.dispatcher) {
+        val up = CompletableDeferred<Unit>()
+        val computer = FakeConnectors()
+        val phone = Phone(
+            this,
+            FakeWorkspace().apply {
+                agentStart = up::await
+                composerConnectors = computer
+            },
+        )
+        phone.open("c2")
+        phone.send("Take your time")
+        assertEquals(ThinkingStep.StartingAgent(claude), phone.step)
+
+        computer.holdsStart.value = true
+        runCurrent()
+        assertEquals(ThinkingStep.ReadingConnectors, phone.step)
+        computer.holdsStart.value = false
+        runCurrent()
+        assertEquals(ThinkingStep.StartingAgent(claude), phone.step)
+    }
+
+    @Test
     fun aMessageOnItsWayIsStillThereAfterAVisitElsewhere() = runTest(main.dispatcher) {
         val up = CompletableDeferred<Unit>()
         val phone = Phone(this, FakeWorkspace().apply { agentStart = up::await })
@@ -650,7 +684,7 @@ class SendFeedbackTest {
         assertEquals("npx not found", launcher.banner?.body)
         assertTrue(launcher.canLaunch)
 
-        phone.launcher.onEvent(LauncherEvent.BannerActionTapped("Retry"))
+        phone.launcher.onEvent(LauncherEvent.BannerActionTapped(BannerAction.TryAgain))
         runCurrent()
         assertEquals("Retry sends what came back", 2, ws.newChats.size)
     }

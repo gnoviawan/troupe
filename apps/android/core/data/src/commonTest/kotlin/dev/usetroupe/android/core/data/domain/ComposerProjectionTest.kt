@@ -170,6 +170,28 @@ class ComposerProjectionTest : PlatformTest() {
     }
 
     @Test
+    fun `a list that did not come is unread until the next answer`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.refuse(WsRequestType.StoreRead, "not_found")
+        link.failWith(WsRequestType.ListAcpCatalog, RequestFailure.Timeout)
+        val picker = PickerRepository(link, backgroundScope)
+        runCurrent()
+        assertTrue(picker.unread.value, "nobody answered for the catalog")
+
+        link.failWith(WsRequestType.ListAcpCatalog, RequestFailure.Closed)
+        picker.refresh()
+        assertFalse(picker.unread.value, "the connection went away, which the app shows by itself")
+
+        link.refuse(WsRequestType.ListAcpCatalog, "internal")
+        picker.refresh()
+        assertTrue(picker.unread.value, "the computer refused the catalog")
+
+        link.respond(WsRequestType.ListAcpCatalog, TroupeJson.decodeFromJsonElement(AcpCatalog.serializer(), Fixtures.json(Fixtures.CATALOG)))
+        picker.refresh()
+        assertFalse(picker.unread.value)
+    }
+
+    @Test
     fun `the host overlay rides on the entry it names`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         link.respond(

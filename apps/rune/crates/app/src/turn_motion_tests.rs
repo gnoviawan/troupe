@@ -2,7 +2,7 @@
 //! them: the chevron turns over 250 ms, the reader can fold a running turn, a running turn shows
 //! the live compaction or retry line, a long turn windows its steps under "Show N earlier steps",
 //! a step that arrived live rises in (`RowReveal`) and one already seen mounts in place, a
-//! folded turn's subagents show once its steps have left, and a tool card's result glides open
+//! subagent draws no card in the turn (the agents tray holds it), and a tool card's result glides open
 //! and shut. Reduced motion lands each at once.
 
 use client::ws::Output;
@@ -298,28 +298,18 @@ fn launch_subagent(rt: &mut Runtime<State>) {
 }
 
 #[test]
-fn a_folded_turn_shows_its_subagents_once_its_steps_have_left() {
-    let mut rt = chat(false);
-    launch_subagent(&mut rt);
-    let toggle = header(&rt);
-    tap(&mut rt, &toggle);
-    rt.frame(0.06);
-    let pinned = key_starting(&rt, "turn-subagents-");
-    assert!(body_shown(&rt) || rt.elements().iter().any(|e| e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("activity-body-"))), "the steps are leaving");
-    assert!(opacity(&rt, &pinned) < 0.001, "the pinned copy waits for them: {}", opacity(&rt, &pinned));
-    settle(&mut rt);
-    assert!(opacity(&rt, &pinned) > 0.999, "then shows");
-}
-
-#[test]
-fn under_reduced_motion_a_folded_turn_shows_its_subagents_at_once() {
-    let mut rt = chat(true);
-    launch_subagent(&mut rt);
-    let toggle = header(&rt);
-    tap(&mut rt, &toggle);
-    rt.frame(0.016);
-    let pinned = key_starting(&rt, "turn-subagents-");
-    assert!(opacity(&rt, &pinned) > 0.999);
+fn a_turn_with_a_subagent_draws_no_card_for_it_folded_or_open() {
+    for still in [false, true] {
+        let mut rt = chat(still);
+        launch_subagent(&mut rt);
+        let toggle = header(&rt);
+        let cards = |rt: &Runtime<State>| rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.key).filter(|k| k.starts_with("turn-subagents-") || k.starts_with("subagent-group-") || k.starts_with("subagent-row-")).count();
+        assert_eq!(cards(&rt), 0, "an open turn draws none: its row is in the agents tray");
+        tap(&mut rt, &toggle);
+        settle(&mut rt);
+        assert_eq!(cards(&rt), 0, "nor does the folded turn once its steps have left");
+        assert!(rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("agents-tray-chat-1-toggle")), "the tray above the composer holds it");
+    }
 }
 
 #[test]

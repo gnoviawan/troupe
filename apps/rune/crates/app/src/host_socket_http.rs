@@ -14,25 +14,26 @@ use std::collections::HashMap;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use client::CallId;
-use client::http::{HttpError, HttpRequest, NdjsonLines, is_ndjson, parse_body, stream_result};
+use client::http::{HttpError, HttpRequest, NdjsonLines, is_ndjson, parse_body, raw_window, stream_result};
 use client::ws::Output;
 use serde_json::{Map, Value, json};
 use troupe_protocol::ws::{HttpInvokeReply, WsError, http_invoke_path_allowed};
 
 use crate::host::{Fetch, Fetched, MediaFetched, Streamed};
 use crate::host_plaintext::{GatedHost, Held, e2ee_only_refusal};
+use crate::media_read::{MediaRead, Step};
 
 /// Call handles of bridged requests: far above the app's own (`sync::next_call`), so a reply
 /// is recognized here and never reaches the app.
 pub(crate) const SOCKET_CALLS: CallId = 1 << 61;
 
 /// What a bridged call answers.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub(crate) enum Bridged {
     Request(Fetch),
     Stream(Fetch),
-    /// A `GET /fs/raw` of this path.
-    Media(String),
+    /// The next `GET /fs/raw` window of this read.
+    Media(MediaRead),
 }
 
 /// A bridged reply, ready for the host's queues.
@@ -40,6 +41,8 @@ pub(crate) enum Bridged {
 pub(crate) enum Delivered {
     Fetched(Fetched),
     Media(MediaFetched),
+    /// A media read that wants its next window.
+    Window(MediaRead),
     /// The frames before the outcome, then the outcome.
     Stream(Vec<Streamed>, Fetched),
 }
@@ -51,19 +54,8 @@ pub(crate) struct SocketReplies {
     pub(crate) fetched: Vec<Fetched>,
     pub(crate) media: Vec<MediaFetched>,
     pub(crate) streamed: Vec<Streamed>,
-}
-
-impl SocketReplies {
-    fn push(&mut self, delivered: Delivered) {
-        match delivered {
-            Delivered::Fetched(fetched) => self.fetched.push(fetched),
-            Delivered::Media(media) => self.media.push(media),
-            Delivered::Stream(frames, outcome) => {
-                self.streamed.extend(frames);
-                self.fetched.push(outcome);
-            }
-        }
-    }
+    /// `http.invoke` calls for media reads' next windows, for the host to send.
+    pub(crate) calls: Vec<(CallId, Value)>,
 }
 
 /// The bridged calls still waiting for their reply.
@@ -100,7 +92,7 @@ impl SocketHttp {
             .filter_map(|output| match output {
                 Output::Reply { call, result } if self.pending.contains_key(&call) => {
                     if let Some(bridged) = self.pending.remove(&call) {
-                        replies.push(deliver(bridged, result));
+                        self.receive(&mut replies, deliver(bridged, result));
                     }
                     None
                 }
@@ -109,6 +101,29 @@ impl SocketHttp {
             .collect();
         (rest, replies)
     }
+
+    /// File a delivered reply; a media read that wants its next window asks for it.
+    fn receive(&mut self, replies: &mut SocketReplies, delivered: Delivered) {
+        match delivered {
+            Delivered::Fetched(fetched) => replies.fetched.push(fetched),
+            Delivered::Media(media) => replies.media.push(media),
+            Delivered::Window(read) => match media_payload(&read) {
+                Some(payload) => {
+                    let call = self.start(Bridged::Media(read));
+                    replies.calls.push((call, payload));
+                }
+                None => replies.media.push(read.fail(e2ee_only_refusal())),
+            },
+            Delivered::Stream(frames, outcome) => {
+                replies.streamed.extend(frames);
+                replies.fetched.push(outcome);
+            }
+        }
+    }
+}
+
+fn media_payload(read: &MediaRead) -> Option<Value> {
+    request_payload(&HttpRequest::get(&read.window_path()))
 }
 
 /// The `http.invoke` payload for `request`, `None` for a route the computer does not carry.
@@ -136,11 +151,11 @@ pub(crate) fn bridge<H: GatedHost>(host: &mut H, held: Held) -> Option<Held> {
     let (payload, bridged) = match &held {
         Held::Request(request, tag) => (request_payload(request), Bridged::Request(tag.clone())),
         Held::Stream(request, tag) => (request_payload(request), Bridged::Stream(tag.clone())),
-        Held::Media(path) => (
-            request_payload(&HttpRequest::get(&crate::host::raw_path(path))),
-            Bridged::Media(path.clone()),
-        ),
-        Held::WebImage(_) => (None, Bridged::Media(String::new())),
+        Held::Media(path) => {
+            let read = MediaRead::new(path.clone());
+            (media_payload(&read), Bridged::Media(read))
+        }
+        Held::WebImage(_) => return Some(held),
     };
     let Some(payload) = payload else {
         return Some(held);
@@ -199,17 +214,12 @@ fn deliver(bridged: Bridged, result: Result<Option<Value>, WsError>) -> Delivere
             let result = reply.and_then(|(status, _, body)| parse_body(status, &body));
             Delivered::Fetched((tag, result))
         }
-        Bridged::Media(path) => {
-            let result = reply.and_then(|(status, _, body)| {
-                if (200..300).contains(&status) {
-                    return Ok(body);
-                }
-                match parse_body(status, &body) {
-                    Err(error) => Err(error),
-                    Ok(_) => Err(HttpError::Network(format!("HTTP {status}"))),
-                }
-            });
-            Delivered::Media((path, result))
+        Bridged::Media(read) => {
+            let window = reply.and_then(|(status, _, body)| raw_window(status, body));
+            match read.advance(window) {
+                Step::Next(read) => Delivered::Window(read),
+                Step::Done(media) => Delivered::Media(media),
+            }
         }
         Bridged::Stream(tag) => match reply {
             Err(error) => Delivered::Stream(Vec::new(), (tag, Err(error))),

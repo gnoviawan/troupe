@@ -17,6 +17,7 @@ import dev.usetroupe.android.core.data.github.GithubStateFilter
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.data.workspace.isReadOnly
 import dev.usetroupe.android.core.design.ToastMessage
+import dev.usetroupe.android.core.design.againWithPhoneClock
 import dev.usetroupe.android.feature.chat.github.CheckTone
 import dev.usetroupe.android.feature.chat.github.GithubChecksBody
 import dev.usetroupe.android.feature.chat.github.GithubChecksEvent
@@ -79,6 +80,7 @@ class GithubViewModel(
     private val locale: Locale = Locale.getDefault(),
 ) : ViewModel() {
     private val model = MutableStateFlow(GithubModel())
+    private val shownModel = model.againWithPhoneClock()
     private var opened = false
     private var searching: Job? = null
     private var toastSeq = 0L
@@ -105,6 +107,11 @@ class GithubViewModel(
     private fun blocked(m: GithubModel, rights: Rights): String? =
         away(rights) ?: GithubMapping.READ_ONLY.takeIf { !rights.write || m.refusedWrites }
 
+    /** A project is chosen, and the computer keeps no folder for it. */
+    private val folderless: Flow<Boolean> = sessions.workspace.flatMapLatest { workspace ->
+        workspace?.projects?.map { all -> all.projects.any { it.id == all.activeProjectId && it.path == null } } ?: flowOf(false)
+    }.distinctUntilChanged()
+
     private val checkouts: Flow<Checkout?> = sessions.workspace.flatMapLatest { workspace ->
         workspace?.projects?.map { projects ->
             val project = projects.projects.firstOrNull { it.id == projects.activeProjectId }
@@ -112,7 +119,7 @@ class GithubViewModel(
         } ?: flowOf(null)
     }.distinctUntilChanged()
 
-    val state: StateFlow<GithubHomeUiState> = combine(model, rights, ::homeUi)
+    val state: StateFlow<GithubHomeUiState> = combine(shownModel, rights, folderless, ::homeUi)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GithubHomeUiState())
 
     init {
@@ -334,11 +341,16 @@ class GithubViewModel(
         }
     }
 
-    private fun homeUi(m: GithubModel, rights: Rights): GithubHomeUiState {
+    private fun homeUi(m: GithubModel, rights: Rights, folderless: Boolean): GithubHomeUiState {
         val now = clock()
         val away = away(rights)
         if (m.checkout == null) {
-            return GithubHomeUiState(body = GithubHomeBody.Note("Choose a project to see its pull requests and issues.", GithubHelp.ChooseProject))
+            val note = if (folderless) {
+                GithubHomeBody.Note("This project has no folder on ${computer()}.", GithubHelp.OtherProject)
+            } else {
+                GithubHomeBody.Note("Choose a project to see its pull requests and issues.", GithubHelp.ChooseProject)
+            }
+            return GithubHomeUiState(body = note)
         }
         val nothingRead = GithubHomeBody.Note(AwayWords.instead("Pull requests and issues", computer()))
         val context = m.context
@@ -392,7 +404,7 @@ class GithubViewModel(
             loadItem(key, refresh = false)
             if (kind == GithubItemKind.Pr) loadChecks(number, refresh = false)
         }
-        return combine(model, rights) { m, rights -> itemUi(m, key, rights) }.distinctUntilChanged()
+        return combine(shownModel, rights) { m, rights -> itemUi(m, key, rights) }.distinctUntilChanged()
     }
 
     private fun loadItem(key: ItemKey, refresh: Boolean) {

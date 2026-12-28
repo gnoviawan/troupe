@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -33,13 +34,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.AgentLogoSpec
+import dev.usetroupe.android.core.design.HeaderAction
+import dev.usetroupe.android.core.design.PAGE_HEADER
 import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.TroupeTouch
 import dev.usetroupe.android.core.design.TroupeTypography
 import dev.usetroupe.android.core.design.fadeEnd
+import dev.usetroupe.android.core.design.mirrorInRtl
 
 /**
  * The one status after the chat's place (mockup `header()`). Working is a muted spinner and the
@@ -119,12 +124,14 @@ fun ChatHeaderBar(
     val colors = TroupeTheme.colors
     Row(
         modifier
+            .testTag(PAGE_HEADER)
             .fillMaxWidth()
-            .heightIn(min = 60.dp)
-            .padding(horizontal = 4.dp),
+            .heightIn(min = TroupeLayout.PageHeaderTwoLines)
+            .padding(start = 6.dp, end = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TroupeIconButton(icon = TroupeIcons.ArrowLeft, contentDescription = "Back", onClick = onBack, iconSize = 22.dp)
+        HeaderAction(TroupeIcons.ArrowLeft, "Back", onBack, Modifier.mirrorInRtl())
         if (waiting > 0) Waiting(waiting, onWaiting)
         Column(Modifier.weight(1f).padding(end = if (trailing == null) 18.dp else 4.dp)) {
             FadingLine(

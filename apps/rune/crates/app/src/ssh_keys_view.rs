@@ -5,23 +5,23 @@
 use rune::{El, col, row, text, text_input};
 use theme::Tokens;
 use ui::overlay::{FieldMenu as _, Select};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
 use crate::ssh_keys::{KeyHelpLine, key_help_line, key_option_label, secret_copy, shows_passphrase};
-use crate::ssh_view::{field, glyph};
+use crate::ssh_view::glyph;
 
 /// The picker's key (its listbox is `ssh-form-key-picker-listbox`).
 pub const PICKER: &str = "ssh-form-key-picker";
 
 fn label(t: &Tokens, words: &str) -> El {
-    text(words.to_owned()).font(sans(12.0, 500.0, 16.0)).color(t.colors.muted_foreground)
+    text(words.to_owned()).font(TEXT_XS_MEDIUM).color(t.colors.muted_foreground)
 }
 
 fn help(t: &Tokens, key: &str, words: impl Into<String>, problem: bool) -> El {
     let ink = if problem { t.colors.destructive } else { t.colors.muted_foreground };
-    text(words.into()).key(key.to_owned()).font(sans(12.0, 400.0, 16.0)).color(ink).wrap()
+    text(words.into()).key(key.to_owned()).font(TEXT_XS).color(ink).wrap()
 }
 
 fn has_stored(s: &State, passphrase: bool) -> bool {
@@ -52,7 +52,7 @@ fn picker(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
 fn path_row(t: &'static Tokens, s: &State) -> El {
     let c = &t.colors;
     let invalid = s.ssh.form.keys.info.as_ref().and_then(crate::ssh_keys::key_problem).is_some();
-    let input = text_input(&s.ssh.form.key_path, mono(12.0, 400.0, 16.0))
+    let input = text_input(&s.ssh.form.key_path, MONO_XS)
         .single_line()
         .align_y(rune::Align::Center)
         .key("ssh-form-key")
@@ -74,7 +74,6 @@ fn path_row(t: &'static Tokens, s: &State) -> El {
         .icon(glyph("FolderOpen"))
         .build(t)
         .key("ssh-form-key-browse")
-        .h(34.0)
         .on_press(|s: &mut State, tx: &mut rune::Tx| s.ssh_browse_key(tx));
     row().w_full().gap(8.0).child(input).child(browse)
 }
@@ -134,7 +133,7 @@ fn secret_input(
     placeholder: &str,
 ) -> El {
     let c = &t.colors;
-    let input = text_input(edit, sans(14.0, 400.0, 20.0))
+    let input = text_input(edit, TEXT_SM)
         .single_line()
         .align_y(rune::Align::Center)
         .secure()
@@ -152,18 +151,16 @@ fn secret_input(
         .focus_ring(1.0, 0.0, c.focus_ring)
         .placeholder(placeholder.to_owned(), c.muted_foreground)
         .on_edit_menu(on_edit);
-    let button = row()
+    // A ghost `icon-sm` at 28 px, inside the field's right edge; `icon-sm` is never wrapped, so
+    // the pin lands on the drawing.
+    let button = Button::icon_only(glyph(if shown { "EyeOff" } else { "Eye" }), if shown { "Hide" } else { "Show" }, ButtonSize::IconSm)
+        .variant(ButtonVariant::Ghost)
+        .side(28.0)
+        .glyph(14.0)
+        .rest_ink(c.muted_foreground)
+        .build(t)
         .key(format!("{key}-toggle"))
-        .role("button")
-        .label(if shown { "Hide" } else { "Show" })
         .checked(shown)
-        .size(28.0, 28.0)
-        .radius(6.0)
-        .center()
-        .focusable(true)
-        .focus_ring(2.0, 0.0, c.focus_ring)
-        .hover(c.row_hover)
-        .child(rune::icon(glyph(if shown { "EyeOff" } else { "Eye" }), 14.0).color(c.muted_foreground).a11y_hidden())
         .on_press(move |s: &mut State| toggle(s))
         .pin(None, Some(3.0), Some(4.0), None);
     col()

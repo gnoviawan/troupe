@@ -48,9 +48,10 @@ import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeLayout
-import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.sheet.ConfirmSheet
+import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.core.model.BackgroundCommandState
@@ -77,6 +78,7 @@ internal fun WorkSheetView(
     // The plan goes with its turn, and its page with it.
     val planGone = sheet.page == WorkPage.Plan && state.plan.isEmpty()
     LaunchedEffect(planGone) { if (planGone) onSheet(sheet.back()) }
+    var stopping by remember { mutableStateOf<SubagentRowState?>(null) }
     TroupeMobileSheet(
         visible = sheet.open,
         onDismissRequest = { onSheet(sheet.close()) },
@@ -90,7 +92,7 @@ internal fun WorkSheetView(
         bodyPadding = PaddingValues(0.dp),
         bodySpacing = 0.dp,
         footer = when {
-            sheet.page == WorkPage.Discard -> ({ _ -> DiscardButtons(sheet, onSheet, onEvent) })
+            sheet.page == WorkPage.Discard -> ({ _ -> DiscardButtons(changes.turnActive, sheet, onSheet, onEvent) })
             sheet.page == null && sheet.tab == WorkTab.Changes && count > 0 && (state.canOpenGit || changes.discardable) ->
                 ({ _ -> ChangesButtons(changes, state.canOpenGit, onEvent) { onSheet(sheet.show(WorkPage.Discard)) } })
             else -> null
@@ -110,13 +112,31 @@ internal fun WorkSheetView(
                 )
                 when (sheet.tab) {
                     WorkTab.Changes -> ChangesTab(changes, onEvent)
-                    WorkTab.Subagents -> SubagentsTab(state, onEvent)
+                    WorkTab.Subagents -> SubagentsTab(state, onEvent) { stopping = it }
                     WorkTab.Background -> BackgroundTab(state)
                 }
             }
         }
     }
+    SheetHost(stopping) { row ->
+        StopSubagentSheet(row.title, onDismiss = { stopping = null }) {
+            stopping = null
+            onEvent(WorkEvent.StopSubagent(row.toolCallId))
+        }
+    }
 }
+
+/** Asks before a subagent stops, from its row and from its own page. */
+@Composable
+fun StopSubagentSheet(name: String, onDismiss: () -> Unit, visible: Boolean = true, onStop: () -> Unit) = ConfirmSheet(
+    visible = visible,
+    onDismissRequest = onDismiss,
+    question = "Stop “$name”?",
+    message = "Its work so far is kept.",
+    confirmLabel = "Stop",
+    destructive = true,
+    onConfirm = onStop,
+)
 
 // ---- Changes -----------------------------------------------------------------------------------
 
@@ -140,7 +160,7 @@ private fun ChangesTab(changes: ChangesUiState, onEvent: (WorkEvent) -> Unit) {
             color = TroupeTheme.colors.destructive,
             modifier = Modifier.padding(horizontal = TroupeLayout.SheetInset, vertical = 6.dp),
         )
-        changes.discardable && changes.turnActive -> RowNote("Stop the turn to discard.")
+        changes.discardable && changes.turnActive -> RowNote(STOP_TO_DISCARD)
         files.any { it.unseen } -> RowNote("A blue dot marks changes you have not opened yet.")
     }
 }
@@ -171,19 +191,32 @@ private fun ChangesButtons(changes: ChangesUiState, canOpenGit: Boolean, onEvent
 }
 
 @Composable
-private fun DiscardButtons(sheet: WorkSheet, onSheet: (WorkSheet) -> Unit, onEvent: (WorkEvent) -> Unit) = ButtonRow(equal = true) {
-    TroupeButton(
-        "Discard",
-        onClick = {
-            onSheet(sheet.back())
-            onEvent(WorkEvent.DiscardAll)
-        },
-        variant = TroupeButtonVariant.Destructive,
-        size = TroupeButtonSize.Phone,
-        modifier = Modifier.testTag("discard-confirm"),
-    )
-    TroupeButton("Cancel", onClick = { onSheet(sheet.back()) }, variant = TroupeButtonVariant.Secondary, size = TroupeButtonSize.Phone)
+private fun DiscardButtons(turnActive: Boolean, sheet: WorkSheet, onSheet: (WorkSheet) -> Unit, onEvent: (WorkEvent) -> Unit) = Column {
+    ButtonRow(equal = true) {
+        TroupeButton(
+            "Discard",
+            onClick = {
+                onSheet(sheet.back())
+                onEvent(WorkEvent.DiscardAll)
+            },
+            variant = TroupeButtonVariant.Destructive,
+            size = TroupeButtonSize.Phone,
+            enabled = !turnActive,
+            modifier = Modifier.testTag("discard-confirm"),
+        )
+        TroupeButton("Cancel", onClick = { onSheet(sheet.back()) }, variant = TroupeButtonVariant.Secondary, size = TroupeButtonSize.Phone)
+    }
+    if (turnActive) {
+        Text(
+            STOP_TO_DISCARD,
+            style = TroupeTheme.typography.listSecond,
+            color = TroupeTheme.colors.mutedForeground,
+            modifier = Modifier.padding(start = 4.dp, top = 8.dp, end = 4.dp),
+        )
+    }
 }
+
+private const val STOP_TO_DISCARD = "Stop the turn to discard."
 
 /** Git's letter for what happened to a file. */
 private fun ChangedFileStatus.letter(): String = when (this) {
@@ -254,8 +287,7 @@ private fun SubagentRowState.words(): AnnotatedString {
 }
 
 @Composable
-private fun SubagentsTab(state: ChatWorkUiState, onEvent: (WorkEvent) -> Unit) {
-    var confirmStop by remember { mutableStateOf<SubagentRowState?>(null) }
+private fun SubagentsTab(state: ChatWorkUiState, onEvent: (WorkEvent) -> Unit, onStop: (SubagentRowState) -> Unit) {
     val rows = state.subagents
     if (rows.isEmpty()) {
         RowNote("No subagents in this turn.")
@@ -271,26 +303,13 @@ private fun SubagentsTab(state: ChatWorkUiState, onEvent: (WorkEvent) -> Unit) {
                 row.agentLogo?.let { AgentLogo(spec = it, size = 20.dp, placeholder = bot) } ?: bot()
             },
             chevron = true,
-            onLongClick = if (row.canStop && !row.stopping) ({ confirmStop = row }) else null,
+            onLongClick = if (row.canStop && !row.stopping) ({ onStop(row) }) else null,
             onLongClickLabel = "Stop",
             onClick = { onEvent(WorkEvent.OpenSubagent(row.toolCallId, ids)) },
         )
     }
     subagentWaitingLabel(state.waitingBackground)?.let { RowNote(it) }
     if (rows.any { it.canStop && !it.stopping }) RowNote("Hold a running one to stop it.")
-    val target = confirmStop
-    TroupePhoneModal(
-        visible = target != null,
-        onDismissRequest = { confirmStop = null },
-        title = "Stop agent?",
-        message = "Its work so far is kept.",
-        confirmLabel = "Stop",
-        destructive = true,
-        onConfirm = {
-            target?.let { onEvent(WorkEvent.StopSubagent(it.toolCallId)) }
-            confirmStop = null
-        },
-    )
 }
 
 // ---- Background --------------------------------------------------------------------------------

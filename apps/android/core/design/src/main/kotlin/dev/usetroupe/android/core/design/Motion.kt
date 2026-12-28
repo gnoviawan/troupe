@@ -21,10 +21,10 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
@@ -33,11 +33,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,13 +100,11 @@ object TroupeDurations {
     const val ROW_FILL_AFTER = 50
     const val ROW_FILL_IN = 60
 
-    const val DIALOG_IN = 200
-    const val DIALOG_OUT = 140
     const val PRESS = 150
     const val SHIMMER = 2000
     const val TYPING_DOTS = 1000
     const val CARET = 1000
-    const val SPINNER = 1000
+    const val SPINNER = 900
 }
 
 /**
@@ -196,7 +198,10 @@ fun ShimmerText(
     )
 }
 
-/** The spinner (`Loader2`, Tailwind `animate-spin`: 1s linear). Still under reduced motion. */
+/**
+ * The spinner: a ring 12% of its size thick that fades from nothing round to a solid head (`ui/spinner.tsx`),
+ * one lap per 900ms. Still under reduced motion.
+ */
 @Composable
 fun TroupeSpinner(
     modifier: Modifier = Modifier,
@@ -214,13 +219,29 @@ fun TroupeSpinner(
             label = "spinner-angle",
         )
     }
-    Icon(
-        imageVector = TroupeIcons.Loader2,
-        contentDescription = null,
-        tint = tint,
-        modifier = modifier
+    Spacer(
+        modifier
             .size(size)
-            .graphicsLayer { rotationZ = angle?.value ?: 0f },
+            .graphicsLayer { rotationZ = angle?.value ?: 0f }
+            .drawWithCache {
+                val ring = this.size.minDimension
+                val stroke = ring * 0.12f
+                // The head is a dot a little wider than the ring; it stays inside the box.
+                val head = stroke * 0.75f
+                val radius = ring / 2f - head
+                val center = this.size.center
+                val tail = Brush.sweepGradient(
+                    0f to tint.copy(alpha = 0f),
+                    0.25f to tint.copy(alpha = 0f),
+                    1f to tint,
+                    center = center,
+                )
+                onDrawBehind {
+                    drawCircle(tail, radius, center, style = Stroke(stroke))
+                    // A sweep starts at 3 o'clock: there the tail ends.
+                    drawCircle(tint, head, Offset(center.x + radius, center.y))
+                }
+            },
     )
 }
 

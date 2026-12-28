@@ -134,13 +134,17 @@ fun TroupeApp(
                 ShellOverlays(shell, app.onShell, changes = { vms.shell.projectChanges.collectAsStateWithLifecycle().value })
                 val notice by vms.connectors.toast.collectAsStateWithLifecycle()
                 TroupeToast(notice, vms.connectors::toastGone, Modifier.align(Alignment.BottomCenter).overToastFloor(), vms.connectors::toastAction)
+                val unstarted by vms.launcher.toast.collectAsStateWithLifecycle()
+                val atHome = top == Route.TabRoot(Tab.Chats)
+                LaunchedEffect(unstarted, atHome) { if (atHome && unstarted != null) vms.launcher.toastGone() }
+                TroupeToast(unstarted.takeUnless { atHome }, vms.launcher::toastGone, Modifier.align(Alignment.BottomCenter).overToastFloor())
             }
         }
     }
 }
 
 @Composable
-private fun Page(app: NavScope, route: Route) {
+internal fun Page(app: NavScope, route: Route) {
     when (route) {
         is Route.TabRoot -> TabPage(app, route.tab)
         is HostsRoute -> HostsPage(app, route)

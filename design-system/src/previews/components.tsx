@@ -25,6 +25,7 @@ import { Bubble, BubbleContent, BubbleGroup, BubbleReactions } from '@/component
 import { Button } from '@/components/ui/button'
 import { CollapseExpandMotion } from '@/components/ui/collapse-expand-motion'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { CopyAction } from '@/components/ui/copy-action'
 import { CountBadge } from '@/components/ui/count-badge'
 import { DiffStatCounts } from '@/components/ui/diff-stat-counts'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
@@ -32,7 +33,6 @@ import { IconActionButton, IconActionGroup } from '@/components/ui/icon-action-b
 import { IconSwap } from '@/components/ui/icon-swap'
 import { ImageLightbox } from '@/components/ui/image-lightbox'
 import { Input } from '@/components/ui/input'
-import { Kbd } from '@/components/ui/kbd'
 import { Label } from '@/components/ui/label'
 import { Marker, MarkerContent, MarkerIcon } from '@/components/ui/marker'
 import { MarqueeText } from '@/components/ui/marquee-text'
@@ -190,11 +190,6 @@ export function Badges() {
       <Row label="DiffStat">
         <DiffStatCounts added={128} removed={14} />
         <DiffStatCounts added={7} removed={0} omitZero />
-      </Row>
-      <Row label="Kbd">
-        <Kbd className="px-1.5 py-0.5">Ctrl+K</Kbd>
-        <Kbd className="px-1.5 py-0.5">Esc</Kbd>
-        <Kbd className="px-1.5 py-0.5">⌘ ⇧ P</Kbd>
       </Row>
     </Pad>
   )
@@ -663,7 +658,7 @@ export function ResizablePreview() {
 export function IconActions() {
   return (
     <Pad className="gap-4">
-      <Row label="group">
+      <Row label="group" center>
         <IconActionGroup>
           <IconActionButton label="Copy" onClick={() => undefined}>
             <Copy aria-hidden />
@@ -676,7 +671,7 @@ export function IconActions() {
           </IconActionButton>
         </IconActionGroup>
       </Row>
-      <Row label="dense, sm">
+      <Row label="dense, sm" center>
         <IconActionGroup dense>
           <IconActionButton label="Copy" size="sm" onClick={() => undefined}>
             <Copy aria-hidden />
@@ -688,6 +683,10 @@ export function IconActions() {
             <Trash2 aria-hidden />
           </IconActionButton>
         </IconActionGroup>
+      </Row>
+      <Row label="CopyAction" center>
+        <CopyAction text={() => 'bun run test'} />
+        <CopyAction text={() => ''} disabled />
       </Row>
     </Pad>
   )

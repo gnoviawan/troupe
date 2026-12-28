@@ -65,26 +65,39 @@ mod canvas_host;
 #[cfg(test)]
 mod canvas_host_tests;
 mod canvas_web;
+mod card_calls;
+mod card_pages;
 #[cfg(test)]
 mod cards_tests;
 mod chat;
-mod chat_changes;
 mod chat_chips;
+mod chat_cards;
 mod chat_diagrams;
+mod chat_docks;
+#[cfg(test)]
+mod chat_docks_tests;
 mod chat_clips;
+#[cfg(test)]
+mod panel_motion_tests;
 mod pending_prompts;
 #[cfg(test)]
 mod pending_prompts_tests;
 #[cfg(test)]
 mod chat_effects_tests;
-mod chat_changes_seen;
-#[cfg(test)]
-mod chat_changes_seen_tests;
+mod chat_selection;
+mod chat_agents_tray;
 mod chat_images;
+mod chat_follows;
+#[cfg(test)]
+mod chat_follows_tests;
 mod chat_lifecycle;
 #[cfg(test)]
 mod chat_lifecycle_tests;
 mod chat_lightbox;
+mod chat_notices;
+mod chat_reopen_events;
+#[cfg(test)]
+mod chat_reopen_events_tests;
 mod chat_restore;
 #[cfg(test)]
 mod chat_restore_tests;
@@ -93,6 +106,8 @@ mod chat_route;
 mod chat_route_tests;
 mod chat_select;
 mod chat_snapshot;
+#[cfg(test)]
+mod chat_snapshot_props_tests;
 #[cfg(test)]
 mod chat_snapshot_tests;
 mod chat_start;
@@ -104,12 +119,13 @@ mod chat_start_pick;
 mod chat_start_pick_tests;
 #[cfg(test)]
 mod chat_start_tests;
+mod screen_swap;
 mod shell_frame;
-mod chat_status_rail;
 mod chat_strips;
 #[cfg(test)]
 mod chat_strips_tests;
 mod chat_view;
+mod client_reports;
 mod client_switch;
 #[cfg(test)]
 mod client_switch_tests;
@@ -134,6 +150,8 @@ mod composer_connectors;
 #[cfg(test)]
 mod composer_connectors_tests;
 mod composer_drafts;
+#[cfg(test)]
+mod composer_drafts_props_tests;
 #[cfg(test)]
 mod composer_drafts_tests;
 mod composer_fold;
@@ -173,6 +191,8 @@ mod composer_view;
 mod consent_host;
 #[cfg(test)]
 mod consent_host_tests;
+#[cfg(test)]
+mod consent_props_tests;
 mod controls;
 #[cfg(test)]
 mod controls_tests;
@@ -199,6 +219,8 @@ mod editor_diagrams;
 #[cfg(test)]
 mod editor_diagrams_tests;
 mod editor_host;
+#[cfg(test)]
+mod editor_host_props_tests;
 #[cfg(test)]
 mod editor_host_tests;
 mod editor_images;
@@ -242,12 +264,15 @@ mod first_run;
 #[cfg(test)]
 mod first_run_tests;
 mod first_run_view;
+mod first_run_privacy;
 mod first_run_fleet;
 mod first_run_direct;
 #[cfg(test)]
 mod first_run_fleet_tests;
 #[cfg(test)]
 mod first_run_direct_tests;
+#[cfg(test)]
+mod first_run_direct_props_tests;
 mod fs_watch;
 #[cfg(test)]
 mod fs_watch_tests;
@@ -297,6 +322,7 @@ mod host;
 mod host_motion;
 mod host_fetch;
 mod host_plaintext;
+mod host_route;
 mod host_session_backstop;
 mod host_session_wait;
 mod host_socket_http;
@@ -322,6 +348,10 @@ mod launch_claim_tests;
 #[cfg(test)]
 mod launch_saved_picks_tests;
 #[cfg(test)]
+mod launch_model_props_tests;
+#[cfg(test)]
+mod rail_rows_props_tests;
+#[cfg(test)]
 mod launch_tests;
 mod launcher_saved_picks;
 mod limits;
@@ -339,7 +369,10 @@ mod sidebar_sync;
 mod mcp_icons;
 mod mcp_install;
 mod mcp_install_view;
+mod media_read;
 mod model_sheet;
+#[cfg(test)]
+mod model_sheet_install_tests;
 #[cfg(test)]
 mod model_sheet_tests;
 mod new_chat;
@@ -373,6 +406,8 @@ mod palette_launch;
 mod phone;
 mod phone_editors;
 mod phone_files;
+mod phone_header;
+mod phone_header_sheets;
 mod phone_recents;
 mod phone_terminal_sheet;
 mod phone_terminals;
@@ -382,11 +417,17 @@ mod plan_motion_tests;
 mod poll_idle_tests;
 #[cfg(test)]
 mod pointer_cursor_tests;
+mod privacy;
+mod privacy_notice;
 mod project_secrets;
 mod project_accounts;
 #[cfg(test)]
 mod project_accounts_tests;
 mod project_busy;
+mod project_custom_icons;
+mod project_icon_upload;
+#[cfg(target_arch = "wasm32")]
+mod project_icon_upload_web;
 mod project_icons;
 mod project_settings;
 mod project_settings_view;
@@ -407,10 +448,12 @@ mod rail_menus;
 mod rail_peek;
 mod rail_peek_view;
 mod rail_project_drag;
+mod rail_sections;
 mod rail_read;
 mod rail_stamp;
 mod rail_view;
-mod thread_window;
+mod rail_view_options;
+pub mod thread_window;
 mod relay_pairing;
 mod remote_hosts;
 mod remote_policy;
@@ -448,6 +491,8 @@ mod settings_troupe_connect_launch_tests;
 mod settings_troupe_connect_oauth_route;
 #[cfg(test)]
 mod settings_troupe_connect_oauth_route_tests;
+#[cfg(test)]
+mod settings_troupe_connect_oauth_route_vectors_tests;
 mod settings_troupe_connect_restore;
 #[cfg(test)]
 mod settings_troupe_connect_restore_tests;
@@ -483,6 +528,7 @@ mod settings_remote_access_view;
 #[cfg(test)]
 mod settings_pairing_tests;
 mod settings_policy;
+mod settings_privacy;
 mod settings_policy_view;
 mod settings_profiles;
 mod settings_search;
@@ -509,7 +555,13 @@ mod ssh_keys;
 mod ssh_keys_view;
 mod ssh_view;
 #[cfg(test)]
+mod subagent_detail_tests;
+#[cfg(test)]
 mod subagent_panel_tests;
+#[cfg(test)]
+mod past_agents_tests;
+#[cfg(test)]
+mod subagent_update_tests;
 mod subagent_panel_view;
 mod subagent_tick;
 #[cfg(test)]
@@ -522,9 +574,18 @@ mod sync;
 mod sync_legacy;
 #[cfg(test)]
 mod sync_legacy_tests;
+#[cfg(test)]
+mod sync_replaced_tests;
+mod sync_lost_write;
+#[cfg(test)]
+mod sync_lost_write_props_tests;
+#[cfg(test)]
+mod sync_agents_props_tests;
 mod sync_unread;
 #[cfg(test)]
 mod sync_unread_tests;
+#[cfg(test)]
+mod sync_unread_props_tests;
 mod term_close;
 mod term_host;
 mod term_input;
@@ -728,6 +789,8 @@ pub struct State {
     pub device_trust: device_trust::DeviceTrustUi,
     /// The Report a Bug dialog.
     pub bug: bug_report::BugReportUi,
+    /// Crashes the host has not taken yet.
+    pub(crate) client_reports: client_reports::ClientReports,
     /// Settings → About: the web client's server settings and the log copy.
     pub about: settings_server::AboutUi,
     /// The web client's setup wizard, token screen and first-run onboarding.
@@ -748,6 +811,8 @@ pub struct State {
     pub updater: model::updater::Updater,
     /// The window's waker, kept for `reload`.
     pub(crate) waker: Option<Waker>,
+    /// This window's part in the formulas its cards draw.
+    pub(crate) formulas: ui::markdown::Formulas,
     /// The other computers this window has shown, parked with their links.
     pub(crate) fleet: fleet::Fleet,
 }
@@ -829,6 +894,7 @@ impl Default for State {
                 project_ui: project_settings::ProjectSettingsUi::default(),
                 snapshots: snapshots::SnapshotsUi::default(),
                 sidebar: sidebar_sync::SidebarSync::default(),
+                privacy: privacy::PrivacyUi::default(),
                 #[cfg(test)]
                 race_host: None,
             },
@@ -879,6 +945,7 @@ impl Default for State {
             troupe_mcp: settings_troupe_mcp::TroupeMcpUi::default(),
             agent_auth: agent_auth::AgentAuthUi::default(),
             bug: bug_report::BugReportUi::default(),
+            client_reports: client_reports::ClientReports::default(),
             about: settings_server::AboutUi::default(),
             first_run: first_run::FirstRun::default(),
             ssh: ssh::SshUi::default(),
@@ -889,6 +956,7 @@ impl Default for State {
             whats_new: whats_new::WhatsNewUi::default(),
             updater: model::updater::Updater::default(),
             waker: None,
+            formulas: ui::markdown::Formulas::default(),
             fleet: fleet::Fleet::default(),
         };
         // The Rune client draws the server's browser pane on desktop and on the
@@ -999,6 +1067,11 @@ pub fn reload(state: &mut State) {
         return;
     };
     log::info!("[app] reload");
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Route::ThreadWindow(session) = state.route.clone() {
+        thread_window::native::reload(state, &session, wake);
+        return;
+    }
     *state = State::default();
     setup(state, wake);
 }
@@ -1051,11 +1124,15 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
     let cleaned_hash = state.remote_access_setup_boot(&cleaned_hash);
     if let Some(launch) = LAUNCH.get() {
         state.chat_route_start(&cleaned_hash);
+        if let Some(load) = chat_route::load_type() {
+            state.chat_route_linked(&load);
+        }
         state.push_start(&launch.search);
     }
     state.whats_new_start();
     ui::overlay::history::install(wake.clone());
     ui::markdown::wake_on_web_diagrams(wake.clone());
+    state.formulas.set_waker(wake.clone());
     #[cfg(target_arch = "wasm32")]
     composer_attach_web::install_drop(wake.clone());
     if let Some(config) = config {
@@ -1084,15 +1161,8 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
 pub(crate) fn setup_host(state: &mut State, wake: Waker, config: Config, host_id: Option<&str>, terminals: bool) {
     setup_host_caches(state, &wake);
     state.remember_launch_config(&config);
-    if terminals {
-        state.session.terms.host = Some(term_host::TermHost::connect(config.clone(), wake.clone()));
-    }
     let race = state.route_race_config_for(host_id, &config);
-    #[cfg(test)]
-    {
-        state.session.race_host = race.as_ref().map(|r| r.host_id.clone());
-    }
-    state.connect(Host::connect_with_race(config, wake, race));
+    state.connect_links(config, wake, race, terminals);
 }
 
 fn setup_host_caches(state: &mut State, wake: &Waker) {
@@ -1113,6 +1183,11 @@ fn setup_host_caches(state: &mut State, wake: &Waker) {
 }
 
 fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
+    ui::window::enter(tx.window_key());
+    #[cfg(not(target_arch = "wasm32"))]
+    if state.thread_window_ended() {
+        return false;
+    }
     state.now = now;
     // sonner's timers stop while the pointer rests on the stack and while the page is hidden.
     state.toasts.hold(Hold::Pointer, tx.is_hovered("toaster"), now);
@@ -1148,6 +1223,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.launcher_warm();
     state.selector_rejected_tick();
     state.link_previews_tick();
+    state.custom_icons_tick();
+    changed |= state.project_icon_inbox_tick();
     state.project_icons_tick();
     state.mcp_icons_tick();
     state.read_agents();
@@ -1155,7 +1232,9 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= mention_search_changed;
     state.custom_agent_icon_tick();
     state.subagents_tick();
-    state.sync_subagent_sheet();
+    if let Some(row) = state.sync_subagent_sheet() {
+        tx.focus_when_shown(row, tx.focus_visible());
+    }
     state.approval_guard_tick(tx.window_visible());
     state.agent_auth_tick(tx);
     changed |= state.chat_tick(tx);
@@ -1174,13 +1253,14 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         changed |= state.explorer_name_blur(focused.as_deref());
         changed |= state.session.editors.frontmatter_blur(focused.as_deref());
     }
-    changed |= state.composer_fold_tick(focused.as_deref(), tx);
     changed |= state.selector_flyout_focus_tick(focused.as_deref());
+    changed |= state.selector_setup_tick();
+    changed |= state.selector_search_tick();
     changed |= state.drain_attachments();
     // A web picker answered this poll: the prompt takes focus back now that the browser has
     // closed it, as React's add menu does when it closes.
     if let Some(host) = state.take_pick_refocus() {
-        state.refocus_field_quietly(&host, tx);
+        state.refocus_field(&host, tx);
     }
     changed |= state.new_project_tick();
     state.new_project_flush();
@@ -1217,13 +1297,21 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_explorer = state.sync_explorer();
     let next_fs = state.sync_fs_watch();
     let next_git = state.git_tick();
-    let (tables_changed, next_changes) = state.chat_changes_tick();
+    // After `pump`, which hands over the answers whose next steps run here.
+    let next_card_call = state.card_calls_tick(now, tx);
+    if let Some(at) = next_card_call {
+        tx.wake_at(at);
+    }
+    let (tables_changed, next_card) = state.selection_tick();
     changed |= tables_changed;
     changed |= state.github_reap_owner();
     let next_github = state.github_tick();
     let next_mcp = state.mcp_tick(now);
     let next_catalog = state.catalog_tick(now);
     let next_troupe_mcp = state.troupe_mcp_tick(now);
+    let (privacy_changed, next_privacy) = state.privacy_tick(now);
+    changed |= privacy_changed;
+    let next_client_report = state.client_reports_tick(now);
     let (troupe_connect_changed, next_troupe_connect) = state.troupe_connect_tick(now, tx);
     changed |= troupe_connect_changed;
     let (remote_access_changed, next_remote_access) = state.remote_access_tick(now, tx);
@@ -1245,7 +1333,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_sheet = state.model_sheet_tick(now);
     let next_completion = state.pump_command_editors(tx);
     state.history_tick();
-    let next_first_run = state.first_run_tick(now);
+    let (first_run_changed, next_first_run) = state.first_run_tick(now);
+    changed |= first_run_changed;
     let (device_trust_changed, next_device_trust) = state.device_trust_tick(now, tx);
     changed |= device_trust_changed;
     state.bug_report_tick(tx);
@@ -1273,16 +1362,20 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= drag_changed;
     let (peek_changed, next_peek) = state.rail_peek_tick(now, focused.as_deref());
     changed |= peek_changed;
+    let (hold_changed, next_hold) = state.rail_hold_tick(now);
+    changed |= hold_changed;
     state.rail_read_marker();
     state.end_unseen_history();
     let next_read = state.rail_read_tick(now);
     changed |= live_changed;
     let waits = [
         next_saved_draft,
+        next_card,
         next_terminal_layout,
         next_live,
         next_drag_lift,
         next_peek,
+        next_hold,
         next_read,
         next_html_preview,
         next_worktrees,
@@ -1299,7 +1392,6 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         state.next_draft_sync(),
         state.next_auto_save(),
         next_git,
-        next_changes,
         next_explorer,
         next_fs,
         next_github,
@@ -1308,6 +1400,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_device_trust,
         next_catalog,
         next_troupe_mcp,
+        next_privacy,
+        next_client_report,
         next_troupe_connect,
         next_remote_access,
         next_add_computer,
@@ -1354,6 +1448,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     // Last: the route the app moved to this poll, after the store effects wrote theirs.
     state.chat_route_sync();
+    #[cfg(not(target_arch = "wasm32"))]
+    state.thread_window_tick(tx);
     changed
 }
 
@@ -1375,6 +1471,11 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
     if LAUNCH.set(launch).is_err() {
         log::warn!("[app] launched twice; keeping the first launch");
     }
+    window_spec()
+}
+
+/// The spec every window of the app has in common: the shell's, and each chat popped out of it.
+fn window_spec() -> AppSpec<State> {
     AppSpec {
         fonts: theme::FONTS,
         families: theme::FAMILIES,

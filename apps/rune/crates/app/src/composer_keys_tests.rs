@@ -233,6 +233,42 @@ fn a_menu_pick_on_a_recalled_prompt_ends_the_browse() {
 }
 
 #[test]
+fn a_prompt_that_lands_mid_browse_does_not_shift_it() {
+    let mut rt = desktop();
+    with_history(&mut rt);
+    assert!(recall(&mut rt, Key::Up));
+    rt.update_if(|s, _| {
+        s.session.chat.acp.messages.entry("chat-1".into()).or_default().push(message("4", "user", "third"));
+        true
+    });
+    assert!(recall(&mut rt, Key::Up));
+    assert_eq!(draft(&rt), "first", "the next older one, not the same again");
+    assert_eq!(rt.state.history_position(&host()), Some((2, 2)));
+    assert!(recall(&mut rt, Key::Down) && recall(&mut rt, Key::Down));
+    assert!(recall(&mut rt, Key::Up));
+    assert_eq!(draft(&rt), "third", "a new browse has it");
+}
+
+#[test]
+fn two_arrows_in_one_frame_read_the_recalled_prompts_own_lines() {
+    let mut rt = desktop();
+    let long = wrapped_prompt();
+    rt.update_if(|s, _| {
+        let messages = vec![message("1", "user", "first"), message("2", "user", &long)];
+        s.session.chat.acp.messages.insert("chat-1".into(), messages);
+        true
+    });
+    rt.frame(1.0);
+    focus_field(&mut rt, FIELD);
+    for _ in 0..2 {
+        rt.key(KeyEvent { key: Key::Up, mods: Mods::default() });
+    }
+    rt.frame(0.1);
+    assert_eq!(rt.state.history_position(&host()), Some((1, 2)), "the second Up goes up a line of the long prompt");
+    assert!(caret_at(&rt) < draft(&rt).len(), "and it did move the caret");
+}
+
+#[test]
 fn undoing_a_note_pill_does_not_revive_the_browse() {
     let mut rt = desktop();
     with_history(&mut rt);
@@ -266,7 +302,7 @@ fn undoing_a_selection_pill_does_not_revive_the_browse() {
     with_history(&mut rt);
     assert!(recall(&mut rt, Key::Up));
     rt.update_if(|s, tx| {
-        s.session.chat.selection.held = Some(crate::chat_changes::Held {
+        s.session.chat.selection.held = Some(crate::chat_selection::Held {
             session: "chat-1".into(),
             context: ui::composer::Context { text: "selected line".into(), language: None },
             source: None,
@@ -300,25 +336,27 @@ fn arrow_up_off_the_first_line_moves_the_caret_instead() {
     assert_eq!(draft(&rt), "one\ntwo");
 }
 
-const LONG: &str = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo";
-
-/// Long enough to wrap in the desktop composer, which is wider than `LONG`.
+/// Long enough to wrap in the desktop composer, which is wide.
 fn wrapped_prompt() -> String {
     "alpha bravo charlie delta echo foxtrot ".repeat(40)
 }
 
 #[test]
-fn a_soft_wrapped_line_is_not_the_first_or_last_visual_line() {
-    let style = ui::composer::view::chat_field_style();
-    let width = 120.0;
-    let second = super::line_start_past(LONG, width, style, super::text_height("M", width, style) + super::LINE_SLOP).expect("the text wraps");
-    assert!(second > 0 && second < LONG.len());
-    assert!(super::on_visual_edge(LONG, 0, width, style, false), "the start is the first visual line");
-    assert!(!super::on_visual_edge(LONG, second, width, style, false), "the next line is not the first");
-    assert!(super::on_visual_edge(LONG, LONG.len(), width, style, true), "the end is the last visual line");
-    assert!(!super::on_visual_edge(LONG, 0, width, style, true), "the start is not the last visual line");
-    assert!(super::on_visual_edge("one line", 4, width, style, false));
-    assert!(super::on_visual_edge("one line", 4, width, style, true));
+fn arrow_up_on_a_wrapped_line_with_a_pill_moves_by_the_visual_line_first() {
+    let mut rt = desktop();
+    with_history(&mut rt);
+    rt.update_if(|s, tx| {
+        s.draft_mut(&host()).edit.insert(&wrapped_prompt());
+        let note = model::notes::ThreadNote { id: "n1".into(), comment: "Remember this".into(), ..Default::default() };
+        s.session.chat.notes.by_chat.insert("chat-1".into(), vec![note]);
+        s.mention_note("chat-1", "n1", tx);
+        true
+    });
+    rt.frame(1.0);
+    let (text, end) = (draft(&rt), caret_at(&rt));
+    assert!(!recall(&mut rt, Key::Up), "the caret is on the last line, not the first");
+    assert_eq!(draft(&rt), text);
+    assert!(caret_at(&rt) < end, "it goes up a line");
 }
 
 #[test]
@@ -328,12 +366,8 @@ fn arrow_up_on_a_soft_wrapped_line_moves_by_the_visual_line_first() {
     crate::tests::tap(&mut rt, FIELD);
     let long = wrapped_prompt();
     typed(&mut rt, &long);
-    let width = rt.state.draft(&host()).map(|d| d.wrap_width).unwrap_or(0.0);
-    let style = ui::composer::view::chat_field_style();
-    let lines = super::text_height(&long, width, style);
-    let one = super::text_height("M", width, style);
-    assert!(width > 1.0, "the field has a laid-out width");
-    assert!(lines > one + super::LINE_SLOP, "the prompt wraps at {width} points ({lines} vs {one})");
+    let (line, lines) = rt.input_visual_line(FIELD).expect("the field is laid out");
+    assert!(lines > 1 && line + 1 == lines, "the prompt wraps, and the caret is on its last line");
     let end = caret_at(&rt);
     assert!(!recall(&mut rt, Key::Up), "ArrowUp moves up a visual line");
     assert_eq!(draft(&rt), long, "history stays put");
@@ -413,6 +447,64 @@ fn queued() -> Runtime<State> {
     }
     assert_eq!(queue_ids(&rt.state), ["second", "third"]);
     rt
+}
+
+fn opacity(rt: &Runtime<State>, key: &str) -> f32 {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no element keyed {key}")).opacity
+}
+
+/// Issue 3335: an agent that steers mid-turn shows Steer without a hover; Edit and Remove, and
+/// Steer on an agent it would stop, still wait for one.
+#[test]
+fn steer_shows_at_rest_when_the_agent_joins_the_running_turn() {
+    let steer = "composer-chat-chat-1-queue-steer-0";
+    let remove = "composer-chat-chat-1-queue-remove-0";
+    let mut rt = queued();
+    rt.pointer_move(1.0, 1.0);
+    rt.settle_all();
+    assert_eq!((opacity(&rt, steer), opacity(&rt, remove)), (0.0, 0.0), "a Steer that stops the turn waits for a hover");
+
+    rt.update_if(|s, _| {
+        let agent = s.session.chat.acp.sessions["chat-1"].agent_id.clone();
+        s.session.chat.acp.agents.insert(agent.clone(), json!({ "id": agent, "capabilities": { "_meta": { "steering": { "supported": true } } } }));
+        true
+    });
+    rt.frame(0.2);
+    rt.settle_all();
+    assert!(rt.state.session.chat.acp.session_can_steer("chat-1"));
+    assert_eq!((opacity(&rt, steer), opacity(&rt, remove)), (1.0, 0.0));
+
+    let (x, y) = rt.find(steer).expect("Steer");
+    rt.pointer_move(x, y);
+    rt.frame(0.25);
+    rt.settle_all();
+    assert_eq!((opacity(&rt, steer), opacity(&rt, remove)), (1.0, 1.0), "the row's hover shows the rest");
+}
+
+/// The handle waits with Edit and Remove: for the row's hover, or for keyboard focus.
+#[test]
+fn a_queue_handle_shows_on_the_rows_hover_or_its_own_focus() {
+    let mut rt = queued();
+    let grip = rt.elements().into_iter().filter_map(|e| e.key).find(|k| k.starts_with("composer-chat-chat-1-queue-grip-")).expect("a handle");
+    rt.pointer_move(1.0, 1.0);
+    rt.settle_all();
+    assert_eq!(opacity(&rt, &grip), 0.0);
+
+    let (x, y) = rt.find("composer-chat-chat-1-queue-steer-0").expect("the row");
+    rt.pointer_move(x, y);
+    rt.frame(0.25);
+    rt.settle_all();
+    assert_eq!(opacity(&rt, &grip), 1.0);
+
+    rt.pointer_move(1.0, 1.0);
+    let to = grip.clone();
+    rt.update_if(|_, tx| {
+        tx.focus(to, true);
+        true
+    });
+    rt.frame(0.25);
+    rt.settle_all();
+    assert_eq!(opacity(&rt, &grip), 1.0, "keyboard focus shows it too");
 }
 
 #[test]
@@ -645,3 +737,6 @@ fn the_phone_adds_a_line_on_return_under_the_start_screen_strip() {
     assert_eq!(draft(&rt), "a\nb", "Return adds a new line");
     assert!(calls(&rt.state, WsRequestType::SendPrompt).is_empty(), "nothing is sent");
 }
+
+#[path = "composer_keys_props_tests.rs"]
+mod props;

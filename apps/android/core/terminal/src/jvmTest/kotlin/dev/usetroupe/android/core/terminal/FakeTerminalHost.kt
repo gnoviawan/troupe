@@ -49,6 +49,12 @@ class FakeTerminalHost(val hostId: String = "host-fixture") : SocketFactory {
     var refuseAuth: String? = null
     var answerWrites = true
 
+    /** False: every socket closes as soon as it opens, as when the computer is gone. */
+    var reachable = true
+
+    /** False once the shell ended and the host swept it: no listing has it, no claim fits. */
+    var keeps = true
+
     private val output = mutableListOf<Pair<Long, ByteArray>>()
     private val ledger = mutableMapOf<String, String>()
     private val claims = mutableSetOf<String>()
@@ -61,11 +67,15 @@ class FakeTerminalHost(val hostId: String = "host-fixture") : SocketFactory {
     /** A claim the host accepts, as `list_preserved` would hand out. */
     fun issueClaim(claim: String = "e".repeat(64)): String = claim.also { claims += it }
 
+    /** Another connection listed the terminal: every claim given out before is void. */
+    fun rotateClaims() = claims.clear()
+
     override fun open(url: String, headers: Map<String, String>, listener: SocketListener): FrameSocket {
         urls += url
         val conn = Conn(conns.size, listener)
         conns += conn
         listener.onOpen()
+        if (!reachable) return conn.also { it.drop() }
         // `WebTerminalAuthChallenge` (terminal.rs:340-345), payload as `handwritten.json` `auth_challenge`.
         conn.push(
             """{"type":"authChallenge","payload":{"version":2,"hostId":"$hostId","publicSpki":"${identity.publicSpki}",""" +
@@ -160,8 +170,11 @@ class FakeTerminalHost(val hostId: String = "host-fixture") : SocketFactory {
                 val data = payload.str("data").orEmpty()
                 if (data == "exit\r") exit(0) else emit(data.replace("\r", "\r\n") + echoOf(data))
             }
-            "resize", "detach", "set_visibility", "kill" -> answer(c, id, commandId, "null")
+            // Only a connection that is attached may end the terminal.
+            "kill" -> if (c.attached) answer(c, id, commandId, "null") else c.err(id, "UNAUTHORIZED", "Unauthorized")
+            "resize", "detach", "set_visibility" -> answer(c, id, commandId, "null")
             "list_preserved" -> {
+                if (!keeps) return c.ok(id, """{"projectId":"${payload.str("projectId")}","terminals":[]}""")
                 val claim = "d".repeat(64)
                 claims += claim
                 c.ok(id, """{"projectId":"${payload.str("projectId")}","terminals":[{"id":"$terminalId","shell":"/bin/bash","cwd":"/work/alpha","pid":4242,"cols":80,"rows":24,"claim":"$claim","hasLiveAttachment":true}]}""")

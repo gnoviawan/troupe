@@ -31,6 +31,16 @@ impl Kind {
     }
 }
 
+/// The approval-specific metadata a permission push needs. The option ids
+/// are the immutable ids of the original request; push tokens bind to them so
+/// an answer cannot be swapped for another choice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PermissionDetails {
+    pub tool_title: Option<String>,
+    pub allow_once: Option<String>,
+    pub reject_once: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
     pub id: String,
@@ -41,6 +51,7 @@ pub struct Event {
     pub kind: Kind,
     pub created: u64,
     pub excluded_device: Option<String>,
+    pub permission: Option<PermissionDetails>,
 }
 
 pub trait Listener: Send + Sync {
@@ -147,6 +158,28 @@ fn agent_event_lazy(
         .filter(|value| !value.is_empty())
         .map(str::to_owned);
     let chat_title = chat_title().and_then(|title| super::payload::sanitize_title(&title));
+    let permission = (kind == Kind::PermissionNeeded).then(|| {
+        let option_id = |wanted: &str| {
+            payload
+                .get("options")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .find(|option| option.get("kind").and_then(serde_json::Value::as_str) == Some(wanted))
+                .and_then(|option| option.get("optionId"))
+                .and_then(serde_json::Value::as_str)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+        };
+        PermissionDetails {
+            tool_title: payload
+                .pointer("/toolCall/title")
+                .and_then(serde_json::Value::as_str)
+                .and_then(super::payload::sanitize_title),
+            allow_once: option_id("allow_once"),
+            reject_once: option_id("reject_once"),
+        }
+    });
     Some(Event {
         id,
         host_id: None,
@@ -156,6 +189,7 @@ fn agent_event_lazy(
         kind,
         created: now(),
         excluded_device: None,
+        permission,
     })
 }
 

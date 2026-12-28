@@ -6,6 +6,10 @@ const NUL: char = '\0';
 const PROJECT_SEGMENT: &str = "project";
 const CHAT_SEGMENT: &str = "chat";
 
+/// The cwd a quick chat's agent is spawned under (`QUICK_CHAT_AGENT_CWD`). It is
+/// not a folder: the host picks the quick chat's folder at `session/new`.
+pub(crate) const QUICK_CHAT_AGENT_CWD: &str = "quick-chat";
+
 /// `agentReuseKey`.
 pub(crate) fn agent_reuse_key(
     config_id: &str,

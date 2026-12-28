@@ -70,7 +70,7 @@ class CardToolRowsTest {
     ) {
         composeRule.setContent {
             Framed(dark, fontScale) {
-                CardToolRows(held, needed, running, onAgain = { again += it }, onDecide = { call, allow -> decided += call to allow })
+                CardToolRows(held, needed, running, waits = { false }, onAgain = { again += it }, onDecide = { call, allow -> decided += call to allow })
             }
         }
     }

@@ -102,7 +102,7 @@ fn keys_encode_as_xterm_sends_them() {
         (key(Key::Function(5), false, false, false), false, b"\x1b[15~"),
     ];
     for (e, app, want) in cases {
-        assert_eq!(keys::encode(&e, app).as_deref(), Some(want), "{e:?}");
+        assert_eq!(keys::encode_on(&e, app, false).as_deref(), Some(want), "{e:?}");
     }
 }
 
@@ -112,10 +112,10 @@ fn keys_encode_as_xterm_sends_them() {
 fn altgr_text_from_the_web_page_types_as_itself() {
     for t in ["@", "{", "[", "\\", "€", "ą"] {
         let e = key(Key::Text(t.into()), false, false, false);
-        assert_eq!(keys::encode(&e, false).as_deref(), Some(t.as_bytes()), "{t}");
+        assert_eq!(keys::encode_on(&e, false, false).as_deref(), Some(t.as_bytes()), "{t}");
     }
     // A real Ctrl+Alt chord still sends Escape and the control byte, as xterm does.
-    assert_eq!(keys::encode(&key(Key::Command('a'), true, true, false), false).as_deref(), Some(&b"\x1b\x01"[..]));
+    assert_eq!(keys::encode_on(&key(Key::Command('a'), true, true, false), false, false).as_deref(), Some(&b"\x1b\x01"[..]));
 }
 
 #[test]

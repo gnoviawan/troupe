@@ -18,6 +18,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -25,9 +27,13 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.AgentLogoSpec
+import dev.usetroupe.android.core.design.PageHeader
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.model.ToolCallContent
 import dev.usetroupe.android.core.model.ToolCallStatus
@@ -35,6 +41,7 @@ import dev.usetroupe.android.feature.chat.composer.ComposerFakes
 import dev.usetroupe.android.feature.chat.composer.ComposerScreen
 import dev.usetroupe.android.feature.chat.composer.ComposerUiState
 import dev.usetroupe.android.feature.chat.composer.QueuedPrompt
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -80,7 +87,7 @@ class WorkScreenshotTest {
         before: () -> Unit = {},
     ) = capture(name, dark, before) {
         Column(Modifier.fillMaxSize()) {
-            BackTopBar(title = title, subtitle = subtitle, onBack = {})
+            PageHeader(title = title, line = subtitle, onBack = {})
             ChatWorkScreen(fake.state, onEvent = {}, modifier = Modifier.weight(1f), initialSheet = sheet) { dock ->
                 ComposerScreen(composer, onEvent = {}, transcript = { FakeTranscript(fake, from) }, dock = dock)
             }
@@ -183,6 +190,20 @@ class WorkScreenshotTest {
     @Test fun failedTurn() = chat("d-failed-turn", WorkFakes.failedTurn, busy = false, before = ::openFailedTurn)
 
     @Test fun failedTurnLight() = chat("d-failed-turn_light", WorkFakes.failedTurn, busy = false, dark = false, before = ::openFailedTurn)
+
+    @Test
+    @Config(qualifiers = "w320dp-h740dp-xxhdpi")
+    fun failedTurnNarrow() {
+        val label = "Ask Claude Code to fix"
+        chat("d-failed-turn_320", WorkFakes.failedTurn, busy = false) {
+            openFailedTurn()
+            composeRule.onNodeWithText(label).performScrollTo()
+        }
+        composeRule.onNodeWithText("Try again").assertIsDisplayed()
+        val drawn = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithText(label, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(drawn) }
+        assertEquals("the button shows all its words", label.length, drawn.single().getLineEnd(0, visibleEnd = true))
+    }
 
     @Test fun failedTurnFolded() = chat("d-failed-turn_folded", WorkFakes.failedTurn, busy = false)
 

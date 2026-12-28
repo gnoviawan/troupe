@@ -36,10 +36,10 @@ import androidx.compose.ui.unit.toSize
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import dev.usetroupe.android.core.design.PageHeader
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
 import dev.usetroupe.android.feature.chat.transcript.TranscriptFakes
-import dev.usetroupe.android.feature.chat.work.BackTopBar
 import dev.usetroupe.android.feature.chat.work.ChatWorkScreen
 import dev.usetroupe.android.feature.chat.work.ChatWorkUiState
 import dev.usetroupe.android.feature.chat.work.PlanItem
@@ -95,16 +95,17 @@ class DecisionRoomTest {
     private var ask by mutableStateOf(Ask("nothing", ComposerFakes.working, emptyList()))
     private val events = mutableListOf<ComposerEvent>()
     private var opened = false
+    private var still = true
     private lateinit var view: View
 
     @OptIn(ExperimentalLayoutApi::class)
     private fun chat() = composeRule.setContent {
         view = LocalView.current
         CompositionLocalProvider(LocalDensity provides Density(1f, room.text)) {
-            TroupeTheme(dark = true, reducedMotion = true) {
+            TroupeTheme(dark = true, reducedMotion = still) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
                     Column(Modifier.requiredSize(room.width.dp, (room.height + if (room.keyboard) KEYBOARD else 0).dp)) {
-                        BackTopBar(title = "Fix footer overlap on login", subtitle = "troupe-web · main", onBack = {})
+                        PageHeader(title = "Fix footer overlap on login", line = "troupe-web · main", onBack = {})
                         ChatWorkScreen(ask.work.copy(stripHidden = room.keyboard), onEvent = {}, modifier = Modifier.weight(1f)) { strip ->
                             ChatTranscriptScreen(
                                 state = TranscriptFakes.LoginTestReply,
@@ -131,7 +132,9 @@ class DecisionRoomTest {
         }
     }
 
-    private fun check(vararg asks: Ask) {
+    private fun check(vararg asks: Ask) = checkIn(rooms, asks.toList()) { problems() }
+
+    private fun checkIn(rooms: List<Room>, asks: List<Ask>, look: () -> List<String>) {
         chat()
         val problems = rooms.flatMap { next ->
             room = next
@@ -149,14 +152,22 @@ class DecisionRoomTest {
                 ask = asked
                 composeRule.waitForIdle()
                 assertEquals("the card is open in $next", next.keyboard || asked.listening != null, opened)
-                problems().map { "${asked.name} in $next: $it" }
+                look().map { "${asked.name} in $next: $it" }
             }
         }
         assertEquals("${problems.size} problems in ${rooms.size * asks.size} layouts\n${problems.take(40).joinToString("\n")}\n", 0, problems.size)
     }
 
-    private fun problems(): List<String> {
-        val nodes = composeRule.onAllNodes(SemanticsMatcher("any") { true }).fetchSemanticsNodes().filter { it.layoutInfo.isPlaced }
+    /** A request without room is not there at all, so nobody answers what they cannot read. The composer is whole all the same. */
+    private fun lowProblems(): List<String> {
+        val some = placed().any { node -> ask.buttons.any { node.words().startsWith(it) } }
+        return problems(if (some) ask else ask.copy(buttons = emptyList(), shows = emptyList(), question = null))
+    }
+
+    private fun placed() = composeRule.onAllNodes(SemanticsMatcher("any") { true }).fetchSemanticsNodes().filter { it.layoutInfo.isPlaced }
+
+    private fun problems(ask: Ask = this.ask): List<String> {
+        val nodes = placed()
         val tappable = nodes.filter { SemanticsActions.OnClick in it.config }
         val pinned = tappable.filterNot { it.scrolls() }
         val own = if (ask.listening == null) listOf("Add to chat") + ask.others else listOf("Cancel dictation", "Use dictated text") + ask.others
@@ -218,8 +229,8 @@ class DecisionRoomTest {
 
     @Test
     fun aBrowser() = check(
-        Ask("a browser", ComposerFakes.browserConsent, listOf("Allow", "Not now"), question = "Open a browser on this computer?"),
-        Ask("words under a browser", ComposerFakes.browserConsent.copy(draft = typed), listOf("Allow", "Not now"), others = send, question = "Open a browser on this computer?"),
+        Ask("a browser", ComposerFakes.browserConsent, listOf("Allow", "Reject"), question = "Open a browser on this computer?"),
+        Ask("words under a browser", ComposerFakes.browserConsent.copy(draft = typed), listOf("Allow", "Reject"), others = send, question = "Open a browser on this computer?"),
     )
 
     @Test
@@ -332,6 +343,68 @@ class DecisionRoomTest {
             Ask("a command while dictating", long, answers, listening = words, others = emptyList()),
             Ask("a command while dictation stopped", long, answers, listening = words.copy(problem = VoiceProblem.Microphone), others = listOf("Try again")),
         )
+    }
+
+    private val inLowRooms = listOf(
+        Ask("a command", command("low", lines(37)), answers, work = ChatWorkUiState(), shows = oneLine, question = RUN),
+        Ask("a question", question(12), listOf("Answer", "Skip"), work = ChatWorkUiState()),
+        Ask("a form", form(9), listOf("Save", "Skip"), work = ChatWorkUiState()),
+        Ask("an install", ComposerFakes.install, listOf("Review", "Decline"), work = ChatWorkUiState(), question = "Add the Linear connector?"),
+        Ask("words", ComposerFakes.working.copy(busy = false, draft = typed), emptyList(), work = ChatWorkUiState(), others = send),
+    )
+
+    /** A small window beside another one, and a keyboard with a row of its own. */
+    @Test
+    fun everyRoomBetweenTheLowestAndTheFirst() = checkIn(
+        (300 downTo 140 step 10).flatMap { height ->
+            listOf(360, 412).flatMap { width -> listOf(false, true).map { Room(width, height, 1f, keyboard = it) } }
+        },
+        inLowRooms,
+    ) { lowProblems() }
+
+    /** Turned, a phone has 330 dp, and about 140 over its keyboard. */
+    @Test
+    @Config(qualifiers = "w920dp-h1200dp-mdpi")
+    fun aTurnedPhone() = checkIn(
+        listOf(640, 915).flatMap { width ->
+            listOf(300, 330).map { Room(width, it, 1f, keyboard = false) } + listOf(140, 160, 200).map { Room(width, it, 1f, keyboard = true) }
+        },
+        inLowRooms,
+    ) { lowProblems() }
+
+    @Test
+    fun theButtonsAreWholeInEveryFrameOfAMove() {
+        still = false
+        composeRule.mainClock.autoAdvance = false
+        room = Room(412, 640, 1f, keyboard = false)
+        ask = Ask("nothing", ComposerFakes.working, emptyList())
+        chat()
+        composeRule.mainClock.advanceTimeBy(1_000)
+        val asked = Ask("it arrives", command("moves", lines(37)), answers, others = emptyList())
+        listOf(asked, asked.copy(name = "words fold it", composer = asked.composer.copy(draft = typed)), asked.copy(name = "it opens again")).forEach { next ->
+            ask = next
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.mainClock.advanceTimeByFrame()
+            repeat(30) { frame ->
+                assertEquals("${next.name}, frame $frame", emptyList<String>(), problems())
+                composeRule.mainClock.advanceTimeByFrame()
+            }
+        }
+    }
+
+    /** What went wrong is one tap away as long as the command can still show its least over its answers. */
+    @Test
+    fun aFailureBehindALongCommandKeepsItsRow() {
+        ask = Ask("37 lines", command("behind", lines(37)).copy(notice = failure), answers, plan(30), shows = oneLine, question = RUN)
+        room = Room(412, 915, 1f, keyboard = false)
+        chat()
+        listOf(915, 640, 480).forEach { height ->
+            room = room.copy(height = height)
+            composeRule.waitForIdle()
+            val row = composeRule.onAllNodes(hasText("The agent stopped")).fetchSemanticsNodes().filter { it.layoutInfo.isPlaced }
+            assertEquals("the failure at $height", 1, row.size)
+            assertEquals("at $height", emptyList<String>(), problems())
+        }
     }
 
     /** Down to a room with no Allow. The lowest ones before it have one row for the question and the first line. */

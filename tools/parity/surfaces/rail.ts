@@ -21,7 +21,7 @@ import {
 const betaMenu = rclick(id('project-item-matrix-beta'))
 const collapse = click(label('Expand or collapse projects'))
 const addMenu = click(label('Add project or folder group'))
-const foldMenu = click(label('Fold project chats'))
+const viewMenu = click(label('View options'))
 const switchWorktree = [
   rclick(id('project-item-matrix-alpha')),
   click(txt('Switch worktree', false))
@@ -140,12 +140,37 @@ export const RAIL: Surface[] = [
     steps: []
   },
   {
-    id: 'rail.fold-menu',
+    id: 'rail.view-menu',
     area: 'rail',
-    title: 'Fold project chats menu (Collapse all, Expand all, Focus mode)',
-    source: { overlay: ['components/sidebar/rail-fold-menu.tsx'] },
+    title: 'View options menu (sorts, Show only, folds, Mark all as read, Reset)',
+    source: { overlay: ['components/sidebar/rail-view-menu.tsx'] },
     roi: '[role="menu"]',
-    steps: [DASHBOARD, step('b-menu', [foldMenu], see('Collapse all', 'Expand all', 'Focus mode'))]
+    steps: [
+      DASHBOARD,
+      step(
+        'b-menu',
+        [viewMenu],
+        see('Sort projects', 'Sort chats', 'Show only', 'Collapse all', 'Reset to defaults')
+      ),
+      step('c-sort-projects', [hover(txt('Sort projects', false))], see('Manual', 'Name'))
+    ]
+  },
+  {
+    id: 'rail.view-filtered-empty',
+    area: 'rail',
+    title: 'Show only with no match: the empty state and Show all',
+    source: { journey: 'rail-view-options' },
+    roi: '[data-testid="shell-rail"]',
+    steps: [
+      DASHBOARD,
+      step(
+        'b-running',
+        [viewMenu, hover(txt('Show only', false)), click(txt('Running', false))],
+        see('Nothing running', 'Show all')
+      ),
+      // Show only is shared on the host: put it back for the surfaces after this one.
+      step('c-show-all', [click(txt('Show all', false))], gone('Nothing running'))
+    ]
   },
   {
     id: 'rail.new-project',
@@ -273,6 +298,20 @@ export const RAIL: Surface[] = [
       // The pin shows as the row's pin mark (its name says "pinned", which no check reads).
       step('e-pin', [press('p')]),
       step('f-archive', [press('e')], see('Archived (1)'))
+    ]
+  },
+  {
+    id: 'rail.section-fold',
+    area: 'rail',
+    title: 'Fold the Projects and Quick chats sections from their headers',
+    source: { journey: 'starter' },
+    roi: '[data-testid="shell-rail"]',
+    steps: [
+      DASHBOARD,
+      // Folded, the header keeps its project count; the rows are gone.
+      step('b-fold-projects', [click(label('Projects', 'button'))], [gone('gamma'), ...see('4')]),
+      step('c-fold-quick-chats', [click(label('Quick chats', 'button'))]),
+      step('d-unfold-projects', [click(label('Projects', 'button'))], see('gamma'))
     ]
   },
   {

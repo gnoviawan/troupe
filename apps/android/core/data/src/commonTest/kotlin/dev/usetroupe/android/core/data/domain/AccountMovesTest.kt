@@ -14,12 +14,17 @@ import dev.usetroupe.android.core.model.ChatAccountPayload
 import dev.usetroupe.android.core.model.ChatActivityDelta
 import dev.usetroupe.android.core.model.Empty
 import dev.usetroupe.android.core.model.KillAgentPayload
+import dev.usetroupe.android.core.model.MaterializedSessionPayload
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.ScheduleResumePayload
 import dev.usetroupe.android.core.model.SendPromptPayload
 import dev.usetroupe.android.core.model.SendPromptReply
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.SessionMode
+import dev.usetroupe.android.core.model.SessionModeState
+import dev.usetroupe.android.core.model.SessionPayloadMetadata
 import dev.usetroupe.android.core.model.SessionReopenOutcome
+import dev.usetroupe.android.core.model.SetModePayload
 import dev.usetroupe.android.core.model.SpawnAgentPayload
 import dev.usetroupe.android.core.model.StopReason
 import dev.usetroupe.android.core.model.TurnId
@@ -221,6 +226,62 @@ class AccountMovesTest : PlatformTest() {
         )
         assertEquals(emptyMap(), s.h.moves.moving.value)
         assertNull(s.h.agents.agentForConfig(claude.configId), "no new chat joins the chat's own account")
+    }
+
+    /** The computer has the chat in plan mode; the agent on the new account starts in its own. */
+    private fun FakeHostLink.startsOutsidePlanMode(state: HostState) {
+        fun modes(current: String) = SessionModeState(current, listOf(SessionMode("default", "Default"), SessionMode("plan", "Plan")))
+        respond(
+            WsRequestType.GetSessionPayloadTail,
+            MaterializedSessionPayload(SessionPayloadMetadata(chat, messageCount = 0, lastSeq = 1), messages = emptyList(), modes = modes("plan")),
+        )
+        on(WsRequestType.LoadSession) {
+            state.owner = NEW_AGENT
+            WsResult.Ok(SessionReopenOutcome(modes = modes("default")))
+        }
+        respond(WsRequestType.SetMode, Empty)
+    }
+
+    @Test
+    fun `the new agent gets the mode the chat had before the notice`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped { startsOutsidePlanMode(it) }
+
+        assertIs<MoveResult.Moved>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+
+        assertEquals(listOf("load_session", "set_mode", "send_prompt"), s.h.frames(setOf("load_session", "set_mode", "send_prompt")))
+        assertEquals(SetModePayload(newAgent, chat, "plan"), s.h.link.callsOf(WsRequestType.SetMode).single().payload)
+    }
+
+    @Test
+    fun `a refused mode holds the notice until the next call`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped { startsOutsidePlanMode(it) }
+        s.h.link.refuse(WsRequestType.SetMode, "acp_error", "Plan mode is off.")
+
+        val failed = assertIs<MoveResult.Failed>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+
+        assertTrue(failed.message.orEmpty().endsWith("Plan mode is off."), failed.message)
+        assertTrue(s.h.link.sentPrompts.isEmpty())
+
+        assertIs<MoveResult.Moved>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        assertEquals(newAgent, s.h.link.sentPrompts.single().agentId)
+        assertEquals(1, s.h.link.callsOf(WsRequestType.SpawnAgent).size)
+    }
+
+    @Test
+    fun `a mode picked while a second call finds the agent there is set before the notice`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped { startsOutsidePlanMode(it) }
+        s.h.link.refuse(WsRequestType.SetMode, "acp_error", "Plan mode is off.")
+        assertIs<MoveResult.Failed>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        s.h.link.respond(WsRequestType.SetMode, Empty)
+        val reads = s.h.link.hold(claude.methods.listAccounts.type)
+
+        val moved = async { s.h.moves.goOn(chat, s.limit, AccountFrames.WORK) }
+        val picked = async { s.h.actions.pick(chat, ControlPick.Mode("plan")) }
+        reads.complete(Unit)
+
+        assertIs<MoveResult.Moved>(moved.await())
+        assertEquals(ControlResult.Ok, picked.await())
+        assertEquals(listOf("set_mode", "set_mode", "send_prompt"), s.h.frames(setOf("set_mode", "send_prompt")))
     }
 
     @Test
@@ -671,7 +732,9 @@ class AccountMovesTest : PlatformTest() {
         s.h.link.refuse(setChat, "forbidden", "`set_chat_claude_account` requires write capability; this connection is view-only")
         assertEquals(MoveResult.ViewOnly, s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
         s.h.link.refuse(setChat, "claude_account_signed_out", "Work is not signed in.")
+        val reads = s.h.link.callsOf(claude.methods.listAccounts.type).size
         assertEquals(MoveResult.SignedOut("Work is not signed in."), s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        assertEquals(2, s.h.link.callsOf(claude.methods.listAccounts.type).size - reads, "the list was wrong, so it is read again")
 
         assertEquals(listOf("set_chat_claude_account", "set_chat_claude_account"), s.moveFrames)
     }

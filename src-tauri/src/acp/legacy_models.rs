@@ -31,6 +31,8 @@ use crate::acp::events::{models_from_config_options, SessionModel, SessionModelS
 pub(crate) struct WithLegacyModels<T> {
     pub response: T,
     pub legacy: Option<SessionModelState>,
+    /// The agent's round trip alone: the host's encode and parse are not in it (#2950).
+    pub agent_elapsed: std::time::Duration,
 }
 
 /// The model list a session ends up with, and where it came from.
@@ -167,10 +169,16 @@ where
 {
     let method = request.method().to_string();
     let message = request.to_untyped_message()?;
+    let sent_at = std::time::Instant::now();
     let value = cx.send_request(message).block_task().await?;
+    let agent_elapsed = sent_at.elapsed();
     let legacy = legacy_models_from_value(&value);
     let response = <Req::Response as JsonRpcResponse>::from_value(&method, value)?;
-    Ok(WithLegacyModels { response, legacy })
+    Ok(WithLegacyModels {
+        response,
+        legacy,
+        agent_elapsed,
+    })
 }
 
 /// JSON-RPC method of the pre-1.3 model switch, which the pinned schema no

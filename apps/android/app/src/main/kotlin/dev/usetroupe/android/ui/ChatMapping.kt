@@ -9,8 +9,8 @@ import dev.usetroupe.android.core.data.domain.ElicitationCard
 import dev.usetroupe.android.core.data.domain.FormFieldKind
 import dev.usetroupe.android.core.data.domain.PermissionCard
 import dev.usetroupe.android.core.data.domain.PromptState
-import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.QuestionCard
+import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.TranscriptItem
@@ -25,16 +25,12 @@ import dev.usetroupe.android.core.model.AgentBrandColor
 import dev.usetroupe.android.core.model.PermissionOptionKind
 import dev.usetroupe.android.core.model.SessionConfigOption
 import dev.usetroupe.android.core.model.ToolKind
+import dev.usetroupe.android.drafts.Outbox
 import dev.usetroupe.android.feature.chat.composer.AgentChoice
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
 import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.AgentQuestion
-import dev.usetroupe.android.feature.chat.composer.BannerAction
 import dev.usetroupe.android.feature.chat.composer.ChangesRequest
-import dev.usetroupe.android.feature.chat.composer.ViewOnlyCard
-import dev.usetroupe.android.feature.hosts.ChangesRequestStatus
-import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
-import dev.usetroupe.android.feature.hosts.HostsLogic
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
 import dev.usetroupe.android.feature.chat.composer.DecisionTool
 import dev.usetroupe.android.feature.chat.composer.ElicitationForm
@@ -51,7 +47,9 @@ import dev.usetroupe.android.feature.chat.composer.PermissionKind
 import dev.usetroupe.android.feature.chat.composer.PermissionRequest
 import dev.usetroupe.android.feature.chat.composer.QuestionOption as UiQuestionOption
 import dev.usetroupe.android.feature.chat.composer.QuestionStep
+import dev.usetroupe.android.feature.chat.composer.preselect
 import dev.usetroupe.android.feature.chat.composer.QueuedPrompt as UiQueuedPrompt
+import dev.usetroupe.android.feature.chat.composer.ViewOnlyCard
 import dev.usetroupe.android.feature.chat.transcript.ChatPhase
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
 import dev.usetroupe.android.feature.chat.transcript.EmptyHero
@@ -61,6 +59,9 @@ import dev.usetroupe.android.feature.chat.transcript.Thinking
 import dev.usetroupe.android.feature.chat.transcript.ThinkingStep
 import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
+import dev.usetroupe.android.feature.hosts.ChangesRequestStatus
+import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
+import dev.usetroupe.android.feature.hosts.HostsLogic
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -139,7 +140,7 @@ object ChatMapping {
             olderHistory = OlderHistory(phase = olderPhase, atHead = !model.canLoadOlder),
             hero = hero,
             notesEnabled = false,
-            // Paths in replies open the file viewer (`Route.FileView`), resolved against the chat's folder.
+            // Paths in replies open the file viewer (`FilesRoute.FileView`), resolved against the chat's folder.
             filePathLinks = true,
             editEnabled = writable,
             agent = agent,
@@ -151,16 +152,17 @@ object ChatMapping {
     /**
      * [state] with [pending], the message the host has not echoed yet: the last row until its echo
      * has the same key, with what it waits for under it ([linked] is false while that is the
-     * connection). [startKey] is the key of the prompt that started this chat: nothing is older.
+     * connection, [connectorsLate] while a start waits long for the list of connectors). [startKey] is
+     * the key of the prompt that started this chat: nothing is older.
      */
-    fun sending(state: ChatTranscriptUiState, pending: PendingSend?, linked: Boolean, startKey: String?): ChatTranscriptUiState {
+    fun sending(state: ChatTranscriptUiState, pending: PendingSend?, linked: Boolean, startKey: String?, connectorsLate: Boolean = false): ChatTranscriptUiState {
         if (state.phase != ChatPhase.Ready) return state
-        val shown = if (pending == null) state else state.withPending(pending, linked)
+        val shown = if (pending == null) state else state.withPending(pending, thinking(pending, linked, connectorsLate))
         val started = startKey != null && shown.rows.firstOrNull()?.key == startKey
         return if (started && !shown.olderHistory.atHead) shown.copy(olderHistory = shown.olderHistory.copy(atHead = true)) else shown
     }
 
-    private fun ChatTranscriptUiState.withPending(pending: PendingSend, linked: Boolean): ChatTranscriptUiState {
+    private fun ChatTranscriptUiState.withPending(pending: PendingSend, waits: Thinking): ChatTranscriptUiState {
         val unsent = rows.none { it.key == pending.key }
         // The message is about to be the last one, so nothing before it can be edited or tried again.
         val still = rows.map { row ->
@@ -172,7 +174,7 @@ object ChatMapping {
         }
         return copy(
             rows = if (unsent) still + pending.row() else still,
-            thinking = if (unsent) thinking(pending, linked) else thinking,
+            thinking = if (unsent) waits else thinking,
             editEnabled = false,
         )
     }
@@ -180,19 +182,23 @@ object ChatMapping {
     private fun PendingSend.row() = TranscriptRow.User(key, turnId.value, text, pending = true, attachments = attachments)
 
     /** What a message the host has not echoed waits for. */
-    private fun thinking(send: PendingSend, linked: Boolean): Thinking = when (val stage = send.stage) {
-        is PendingSend.Stage.Starting -> Thinking(null, if (linked) ThinkingStep.StartingAgent(stage.agent) else ThinkingStep.Connecting)
-        PendingSend.Stage.Reading -> Thinking(null, if (linked) ThinkingStep.ReadingChats else ThinkingStep.Connecting)
-        is PendingSend.Stage.Sent -> if (linked) Thinking(stage.atMs) else Thinking(null, ThinkingStep.Connecting)
+    private fun thinking(send: PendingSend, linked: Boolean, connectorsLate: Boolean): Thinking {
+        val stage = send.stage
+        return when {
+            !linked -> Thinking(null, ThinkingStep.Connecting)
+            stage is PendingSend.Stage.Starting -> Thinking(null, if (connectorsLate) ThinkingStep.ReadingConnectors else ThinkingStep.StartingAgent(stage.agent))
+            stage is PendingSend.Stage.Sent -> Thinking(stage.atMs)
+            else -> Thinking(null, ThinkingStep.ReadingChats)
+        }
     }
 
     /**
      * The thinking row (mockup `c-thinking`): the open turn has its prompt (`user_prompt`) and
-     * nothing after it yet but empty text. The first reply text, thought, tool call or permission
-     * ends it. Its time counts from the prompt's arrival.
+     * nothing after it yet but empty text. The first reply text, thought, tool call or permission,
+     * and a request that waits for an answer, ends it. Its time counts from the prompt's arrival.
      */
     fun thinking(model: TranscriptModel): Thinking? {
-        if (model.runState != RunState.Running) return null
+        if (model.runState != RunState.Running || model.waitsForAnswer) return null
         val turn = model.lastTurn ?: return null
         val prompt = turn.items.firstOrNull() as? TranscriptItem.UserMessage ?: return null
         val answered = turn.items.drop(1).any { item ->
@@ -279,7 +285,7 @@ object ChatMapping {
     /**
      * An agent question as the composer's question panel draws it: one step, since a
      * `question_request` carries one question (`AskUserQuestion.tsx` renders it as a one-step
-     * stepper). The panel reads a "(Recommended)" label suffix itself.
+     * stepper). The panel reads a "(Recommended)" label suffix itself. A single choice comes with a pick.
      */
     fun question(card: QuestionCard): AgentQuestion = AgentQuestion(
         requestId = card.questionId,
@@ -289,7 +295,7 @@ object ChatMapping {
                 options = card.options.map { UiQuestionOption(it.value, it.label, it.description) },
                 multiSelect = card.multiSelect,
                 allowFreeText = card.allowFreeText,
-            ),
+            ).preselect(),
         ),
     )
 
@@ -361,12 +367,22 @@ object ChatMapping {
                 data = turnError.providerCode,
             )
         }
-        val sendError = prompt.lastError ?: return null
-        return ComposerNotice.TurnError(message = sendError.message, code = sendError.code)
+        // What nobody refused is asked about ([Outbox]), and its row says so.
+        val sendError = prompt.lastError?.takeUnless { it.unsure } ?: return null
+        val notice = ComposerNotice.TurnError(message = sendError.message, code = sendError.code)
+        return if (sendError.queued) notice.copy(title = ChatViewModel.SEND_FAILED, canRetry = false) else notice
     }
 
-    /** The queue of [prompt], and behind it the messages whose named chats are still being read. */
-    fun queue(prompt: PromptState, reading: List<QueuedPrompt>): List<UiQueuedPrompt> = prompt.queued.map { it.row() } + reading.map { it.row(reading = true) }
+    /** The queue of [prompt] between what is [held] because it is not on its way and the messages whose named chats are still being read. */
+    fun queue(prompt: PromptState, reading: List<QueuedPrompt>, held: List<Outbox.Message> = emptyList()): List<UiQueuedPrompt> =
+        held.map { it.row() } + prompt.queued.map { it.row() } + reading.map { it.row(reading = true) }
+
+    private fun Outbox.Message.row(): UiQueuedPrompt {
+        val asking = wait == Outbox.Wait.Computer
+        val textOnly = draft.attachments.isEmpty()
+        val row = prompt?.let { QueuedPrompt(id, it.text, createdAt = 0, blocks = it.blocks).row() } ?: UiQueuedPrompt(id, summary = draft.readableText())
+        return row.copy(textOnly = textOnly && !asking, editText = draft.displayText(), held = true, asking = asking, doubt = wait == Outbox.Wait.Doubt)
+    }
 
     private fun QueuedPrompt.row(reading: Boolean = false) =
         UiQueuedPrompt(id = id, summary = preview, textOnly = textOnly, editText = displayText, reading = reading)
@@ -496,10 +512,9 @@ object ChatMapping {
         entry == null -> null
         entry.ready -> null
         entry.status == AgentStatus.InstallRequired ->
-            LauncherBanner.installRequired(entry.name).copy(body = "${entry.name} is not on this computer yet.", actions = listOf(BannerAction(OPEN_AGENTS)))
+            LauncherBanner.installRequired(entry.name)
         entry.status == AgentStatus.NeedsRuntime ->
-            LauncherBanner.runtimeRequired(entry.unavailableReason ?: "${entry.name} needs a runtime.", uv = entry.runtimeLauncher == "uvx")
-                .copy(actions = emptyList())
+            LauncherBanner.runtimeRequired(entry.unavailableReason ?: "${entry.name} needs a runtime.")
         else -> LauncherBanner.unavailable(entry.unavailableReason)
     }
 }

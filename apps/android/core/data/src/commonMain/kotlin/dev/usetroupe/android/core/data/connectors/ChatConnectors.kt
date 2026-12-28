@@ -73,7 +73,8 @@ sealed interface RestartCheck {
 
 /** What came of [ChatConnectors.restart]. */
 sealed interface RestartResult {
-    data class Restarted(val agentId: AgentId, val connectors: LaunchConnectors) : RestartResult
+    /** [notice] says what the agent did not take of what the chat ran on before; then the queue waits for the reader. */
+    data class Restarted(val agentId: AgentId, val connectors: LaunchConnectors, val notice: String? = null) : RestartResult
 
     /** Nothing was touched. */
     data class Blocked(val block: RestartBlock) : RestartResult
@@ -158,11 +159,12 @@ class ChatConnectors(
         actions.hold(chat.id)
         try {
             return actions.decideAgent(chat) { start ->
+                var result: RestartResult? = null
                 try {
-                    decided(chat.id, asked.id, mayStopWork, start)
+                    decided(chat.id, asked.id, mayStopWork, start).also { result = it }
                 } finally {
                     // The next one in line may send at once, so the queue has to know by then.
-                    actions.release(chat.id)
+                    if ((result as? RestartResult.Restarted)?.notice == null) actions.release(chat.id) else actions.pause(chat.id)
                 }
             } ?: noAnswer(chat.id)
         } finally {
@@ -194,7 +196,8 @@ class ChatConnectors(
         return when (val opened = start()) {
             is ReopenResult.Reopened -> RestartResult.Restarted(opened.agentId, opened.connectors)
             is ReopenResult.AlreadyLive, is ReopenResult.ReadOnly -> RestartResult.Failed(null, RestartBlock.CannotReopen.reason, closed = true)
-            is ReopenResult.Failed -> RestartResult.Failed(opened.code, opened.message, closed = true)
+            is ReopenResult.Failed -> opened.reopened?.let { RestartResult.Restarted(it.agentId, it.connectors, notice = opened.message) }
+                ?: RestartResult.Failed(opened.code, opened.message, closed = true)
         }
     }
 

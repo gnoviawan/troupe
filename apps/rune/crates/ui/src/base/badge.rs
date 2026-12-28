@@ -1,4 +1,4 @@
-//! `Badge` (`components/ui/badge.tsx`): a 12 px semibold pill in four variants.
+//! `Badge` (`components/ui/badge.tsx`): a 12 px semibold pill in five variants.
 
 use rune::{Color, El, row, text};
 use theme::Tokens;
@@ -13,14 +13,17 @@ pub enum BadgeVariant {
     Secondary,
     Destructive,
     Outline,
+    /// A quiet state beside a row's name, on any ground: a muted fill and the row's own weight.
+    Neutral,
 }
 
 impl BadgeVariant {
-    pub const ALL: [BadgeVariant; 4] = [
+    pub const ALL: [BadgeVariant; 5] = [
         BadgeVariant::Default,
         BadgeVariant::Secondary,
         BadgeVariant::Outline,
         BadgeVariant::Destructive,
+        BadgeVariant::Neutral,
     ];
 
     pub fn name(self) -> &'static str {
@@ -29,6 +32,7 @@ impl BadgeVariant {
             BadgeVariant::Secondary => "secondary",
             BadgeVariant::Destructive => "destructive",
             BadgeVariant::Outline => "outline",
+            BadgeVariant::Neutral => "neutral",
         }
     }
 }
@@ -60,12 +64,14 @@ impl Badge {
                 (Some(c.destructive_fill), c.destructive_foreground, Color::TRANSPARENT)
             }
             BadgeVariant::Outline => (None, c.foreground, c.border),
+            BadgeVariant::Neutral => (Some(c.muted), c.muted_foreground, Color::TRANSPARENT),
         };
+        let (px, weight) = if self.variant == BadgeVariant::Neutral { (8.0, 400.0) } else { (11.0, 600.0) };
         // The 1 px border takes layout space in CSS and none in Rune: it joins the padding.
-        let mut e = pad(row(), [3.0, 11.0, 3.0, 11.0])
+        let mut e = pad(row(), [3.0, px, 3.0, px])
             .radius(PILL)
             .border(1.0, edge)
-            .child(text(self.label).font(sans(12.0, 600.0, 16.0)).color(ink));
+            .child(text(self.label).font(sans(12.0, weight, 16.0)).color(ink));
         if let Some(f) = fill {
             e = e.fill(f);
         }

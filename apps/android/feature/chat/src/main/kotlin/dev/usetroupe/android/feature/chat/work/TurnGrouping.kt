@@ -196,7 +196,8 @@ fun groupTurnActivity(items: List<TimelineItem>, activeTurn: Boolean): List<Turn
                 durationMs = durationMs,
                 attentionRequired = activityNeedsAttention(activityItems),
                 hasFinalResponse = visibleResponses.isNotEmpty(),
-                startedAt = startedAt ?: activityItems.firstNotNullOfOrNull(::itemTimestamp),
+                // A running turn whose prompt is above the loaded page began before anything known here.
+                startedAt = startedAt ?: activityItems.firstNotNullOfOrNull(::itemTimestamp).takeUnless { active && currentUser == null },
             )
         }
 

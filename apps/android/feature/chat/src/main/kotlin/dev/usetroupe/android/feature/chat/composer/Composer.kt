@@ -52,6 +52,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.usetroupe.android.core.data.composer.PendingAttachment
 import dev.usetroupe.android.core.data.composer.sent
 import dev.usetroupe.android.core.design.LocalOnRaised
@@ -104,17 +106,15 @@ internal sealed interface ComposerCardEvent {
 /**
  * The one composer. At rest it is a line: `+`, the placeholder or the first words of the draft, the
  * microphone. A tap opens it with the keyboard ([ComposerOpening]): where the chat goes, the picked
- * files, the draft, and the model, mode and Send around it. Back, a tap on the page and the keyboard
- * leaving close it, and the draft stays. Chat and Home both render this, so they cannot drift; what
+ * files, the draft, and the model, mode and Send around it. Back ([ClosesOnBack]), a tap on the page and
+ * the keyboard leaving close it, and the draft stays. Chat and Home both render this, so they cannot drift; what
  * differs comes in through [state] and the slots.
  *
  * On a short screen the card keeps its place and the rest gives way ([ComposerStack]). While
  * dictating it shows the words as they come and the waveform; a refused microphone puts a banner
  * above it.
  *
- * @param above over the menu: a chat's queue and notices, the most important first
  * @param tray what the agent waits on, on one surface with the card
- * @param dock attached to the card's top edge: a chat's work strip
  * @param band the card's first rows, in the line too: a notice, the edit label, a launch banner
  * @param context over the draft of the open card: where a new chat goes
  */
@@ -127,24 +127,19 @@ internal fun Composer(
     editor: ComposerEditor = PlainTextComposerEditor,
     focusRequester: FocusRequester = remember { FocusRequester() },
     opening: ComposerOpening = rememberComposerOpening(),
-    above: @Composable () -> Unit = {},
     tray: (@Composable () -> Unit)? = null,
-    dock: @Composable () -> Unit = {},
     band: (@Composable ColumnScope.() -> Unit)? = null,
     context: (@Composable () -> Unit)? = null,
 ) {
     val onAssist: (AssistEvent) -> Unit = { onEvent(ComposerCardEvent.Assist(it)) }
     val onPicker: (ModelPickerEvent) -> Unit = { onEvent(ComposerCardEvent.Picker(it)) }
     val listening = voice.phase as? VoicePhase.Listening
-    BackHandler(enabled = opening.isOpen) { opening.close() }
     OpensByItself(opening, state, listening != null)
     val menu = state.menu.takeIf { opening.isOpen }
     Layout(
         contents = listOf(
-            above,
             { if (menu != null) Box(with(opening) { Modifier.composerPart("menu") }) { InlineMenuPanel(menu, state.assist, onAssist, onPicker) } },
             { if (voice.phase == VoicePhase.Blocked) Box(with(opening) { Modifier.composerPart("banner") }) { MicBlockedBanner(onAllow = voice::allow) } },
-            dock,
             {
                 CompositionLocalProvider(LocalOnRaised provides (tray != null)) {
                     ComposerCard(state, onEvent, voice, listening, editor, focusRequester, opening, band, context)
@@ -157,6 +152,13 @@ internal fun Composer(
         measurePolicy = ComposerStack,
     )
 }
+
+/**
+ * Back closes the open composer. It stands where the composer is, also while a card takes the composer's
+ * place: the last one to come takes Back first, and this one may never come after a sheet over it.
+ */
+@Composable
+internal fun ClosesOnBack(opening: ComposerOpening, shown: Boolean = true) = BackHandler(enabled = shown && opening.isOpen) { opening.close() }
 
 /** Dictation, a pick from the `+` sheet and a refused file go on in the open card, so they open it. A draft that comes back does not. */
 @Composable
@@ -187,6 +189,8 @@ private fun ComposerCard(
     val shown = rememberOpenParts(opening)
     val style = TroupeTheme.typography.field
     val use = { voice.use().takeIf { it.isNotBlank() }?.let { onEvent(ComposerCardEvent.DraftChanged(state.draft.insertDictation(it))) } }
+    // The page can be made anew after this (a turned phone) or never come back, and the words are only here.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (!listening?.words.isNullOrEmpty()) use() }
     var refocus by remember { mutableStateOf(false) }
     LaunchedEffect(listening == null, refocus) {
         // The field is back once dictation has ended, with the words in it.
@@ -222,10 +226,12 @@ private fun ComposerCard(
         band = { if (band != null) Column(content = band) },
         context = { if (context != null) shown.Part { context() } },
         files = {
-            if (state.draft.attachments.isNotEmpty() || state.assist.local.notice != null) {
-                shown.Part { AttachmentStrip(state.draft.attachments, state.assist.local.notice, state.enabled) { onEvent(ComposerCardEvent.Assist(it)) } }
+            if (state.draft.attachments.isNotEmpty()) {
+                shown.Part { AttachmentStrip(state.draft.attachments, state.enabled) { onEvent(ComposerCardEvent.Assist(it)) } }
             }
         },
+        refusal = { state.assist.local.notice?.let { shown.Part { AttachmentRefusal(it, alone = state.draft.attachments.isEmpty()) } } },
+        refused = { state.assist.local.notice?.let { NotAttached(it) } },
         text = {
             if (listening != null) DictatedWords(listening) else ComposerField(state, onEvent, editor, focusRequester, opening)
         },
@@ -390,30 +396,40 @@ private fun FilesCount(files: List<PendingAttachment>) {
     )
 }
 
+/** In the place of [FilesCount] when [why] the last pick was refused has no room either. A screen reader still says it. */
+@Composable
+private fun NotAttached(why: String) {
+    Text(
+        "Not attached",
+        style = TroupeTheme.typography.control,
+        color = TroupeTheme.colors.destructive,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(end = 8.dp).testTag("composer-refused").semantics { contentDescription = why },
+    )
+}
+
 internal fun filesInWords(files: List<PendingAttachment>): String {
     val one = if (files.all { it.mimeType.startsWith("image/") }) "photo" else "file"
     return "${files.size} $one${if (files.size == 1) "" else "s"}"
 }
 
 /**
- * Above, menu, banner and dock over the card, 8dp apart, less when there is no room for that; the dock
- * touches the card. The tray is right on the card, and one surface is behind the two. The card is measured
- * first and leaves the tray, or else the first thing above it, room for its buttons. A tray that gets less
- * than that is left out: nobody may allow what is not there to read.
+ * Menu and banner over the card, 8dp apart, less when there is no room for that. The tray is right on the
+ * card, and one surface is behind the two. The card is measured first and leaves the tray room for its
+ * buttons. A tray that gets less than that is left out: nobody may allow what is not there to read.
  * The rest gets what is left, most important first, and what cannot show its own buttons any more is
  * left out until there is room.
  */
 private object ComposerStack : MultiContentMeasurePolicy {
     override fun MeasureScope.measure(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult {
-        val (above, menu, banner, dock, card) = measurables
+        val (menu, banner, card, surface, tray) = measurables
         val width = constraints.maxWidth
         var left = constraints.maxHeight.coerceAtMost(MAX_ROOM)
-        val (surface, tray) = measurables.drop(5)
         val asks = tray.firstOrNull()
-        val first = asks ?: above.firstOrNull()
-        val leastFirst = first?.minIntrinsicHeight(width) ?: 0
-        val leastCard = if (first == null) 0 else card.single().minIntrinsicHeight(width)
-        val gap = (left - leastCard - leastFirst).coerceIn(0, 8.dp.roundToPx())
+        val leastAsks = asks?.minIntrinsicHeight(width) ?: 0
+        val leastCard = if (asks == null) 0 else card.single().minIntrinsicHeight(width)
+        val gap = (left - leastCard - leastAsks).coerceIn(0, 8.dp.roundToPx())
         fun Measurable.take(height: Int, space: Int = gap) =
             measure(Constraints(maxWidth = width, maxHeight = height.coerceAtLeast(0))).also { left -= it.height + space }
 
@@ -421,17 +437,14 @@ private object ComposerStack : MultiContentMeasurePolicy {
         fun Measurable.leaveOut(height: Int = Constraints.Infinity): Placeable? = null.also { measure(Constraints(width, width, 0, height)) }
         fun Measurable.takeIfItFits() = measureIfItFits(width, left - gap)?.also { left -= it.height + gap }
 
-        val held = leastFirst + if (first == null || first === asks) 0 else gap
-        val composer = card.single().take(maxOf(left - held, leastCard), space = 0)
-        val asked = if (leastFirst <= left) asks?.take(left, space = 0) else asks?.leaveOut(height = 0)
-        val cards = above.mapNotNull { if (it === first) it.take(left - gap) else it.takeIfItFits() }
+        val composer = card.single().take(maxOf(left - leastAsks, leastCard), space = 0)
+        val asked = if (leastAsks <= left) asks?.take(left, space = 0) else asks?.leaveOut(height = 0)
         val banners = banner.mapNotNull { it.takeIfItFits() }
-        val docked = dock.map { it.take(left, space = 0) }
         // The menu is a lazy list, which has no least height to ask for: it scrolls in whatever is left.
         val menus = if (left > gap) menu.map { it.take(left - gap) } else emptyList()
 
-        val spaced = cards + menus + banners
-        val rest = docked + listOfNotNull(asked, composer)
+        val spaced = menus + banners
+        val rest = listOfNotNull(asked, composer)
         val under = surface.map { it.measure(Constraints.fixed(width, (asked?.height ?: 0) + composer.height)) }
         val height = spaced.sumOf { it.height + gap } + rest.sumOf { it.height }
         return layout(width, height) {

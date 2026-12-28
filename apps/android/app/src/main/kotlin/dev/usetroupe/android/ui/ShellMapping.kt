@@ -6,6 +6,7 @@ import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.host.SavedHost
+import dev.usetroupe.android.core.design.clockTime
 import dev.usetroupe.android.core.model.ChatTurnEnd
 import dev.usetroupe.android.core.model.PersistedSessionStatus
 import dev.usetroupe.android.core.model.SessionId
@@ -128,10 +129,11 @@ object ShellMapping {
         chat?.projectId?.let { id -> all.projects.firstOrNull { it.id == id && !it.archived } }
 
     /**
-     * Whether the shown host takes this device's writes: false only once a connection said
-     * view-only (`capabilities.write`). Offline the rows stay, so a rename can fail visibly.
+     * Whether the shown host takes this device's writes: false once a connection said view-only
+     * (`capabilities.write`), also while that connection comes back. Offline the rows stay, so a
+     * rename can fail visibly.
      */
-    fun canWrite(link: LinkState?): Boolean = (link as? LinkState.Connected)?.write != false
+    fun canWrite(link: LinkState?): Boolean = link?.mayWrite != false
 
     /** Chats that wait for the user, other than the one on screen: the amber count on Chats. */
     fun attention(chats: List<HomeChat>): Int = chats.count { it.waits && !it.archived && !it.open }
@@ -251,7 +253,7 @@ object ShellMapping {
             today.minusDays(1) -> "yesterday"
             else -> return shortDate(atMs, nowMs, zone)
         }
-        return "$day, ${DateTimeFormatter.ofPattern("HH:mm", Locale.US).format(at)}"
+        return "$day, ${clockTime(at, Locale.US)}"
     }
 
     /** When a device was last there, at the end of its row: `now`, `5m`, `2h`, then `3 Dec`. */

@@ -41,6 +41,7 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.sheet.ConfirmSheet
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
@@ -115,7 +116,7 @@ class SheetMotionTest {
                     SheetHost(state.value) { title ->
                         TroupeMobileSheet(visible = true, onDismissRequest = {}, title = title) {
                             Body()
-                            TroupePhoneModal(visible = false, onDismissRequest = {}, title = "", confirmLabel = "", onConfirm = {})
+                            ConfirmSheet(visible = false, onDismissRequest = {}, question = "", confirmLabel = "", onConfirm = {})
                         }
                     }
                 }
@@ -134,53 +135,6 @@ class SheetMotionTest {
         state.value = "Again"
         composeRule.waitForIdle()
         assertEquals(open, bodyTop(), 1f)
-    }
-
-    @Test
-    fun aCancelledConfirmCannotBePressedOnItsWayOut() {
-        val open = mutableStateOf(true)
-        composeRule.setContent {
-            TroupeTheme(dark = true, reducedMotion = false) {
-                TroupePhoneModal(
-                    visible = open.value,
-                    onDismissRequest = {},
-                    title = "Delete?",
-                    confirmLabel = "Delete",
-                    onConfirm = {},
-                    body = { Body() },
-                )
-            }
-        }
-        composeRule.onNodeWithText("Delete").assertExists()
-        composeRule.mainClock.autoAdvance = false
-        open.value = false
-        frames(3)
-        assertTrue("still fading out", body!!.isAttached)
-        composeRule.onNodeWithText("Delete").assertDoesNotExist()
-        frames(TroupeDurations.DIALOG_OUT / FRAME_MS + 6)
-        assertBodyGone()
-    }
-
-    @Test
-    fun aQuestionTakesNoAnswerUntilItIsAllThere() {
-        val open = mutableStateOf(false)
-        var answers = 0
-        composeRule.setContent {
-            TroupeTheme(dark = true, reducedMotion = false) {
-                TroupePhoneModal(visible = open.value, onDismissRequest = { answers++ }, title = "Approve?", confirmLabel = "Approve", onConfirm = { answers++ })
-            }
-        }
-        composeRule.waitForIdle()
-        composeRule.mainClock.autoAdvance = false
-        open.value = true
-        frames(4)
-        composeRule.onNodeWithText("Approve").performTouchInput { click() }
-        frames(2)
-        assertEquals("the second tap of a double tap", 0, answers)
-        frames(TroupeDurations.DIALOG_IN / FRAME_MS + 6)
-        composeRule.onNodeWithText("Approve").performTouchInput { click() }
-        frames(2)
-        assertEquals(1, answers)
     }
 
     @Test

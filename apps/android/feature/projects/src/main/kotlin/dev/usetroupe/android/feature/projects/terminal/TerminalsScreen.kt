@@ -45,6 +45,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.HeaderAction
 import dev.usetroupe.android.core.design.ListRow
+import dev.usetroupe.android.core.design.PageLoading
+import dev.usetroupe.android.core.design.PageNote
 import dev.usetroupe.android.core.design.PaperMonoFamily
 import dev.usetroupe.android.core.design.RowMark
 import dev.usetroupe.android.core.design.RowNote
@@ -63,7 +65,6 @@ import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.feature.projects.shell.ScopeHeader
 import dev.usetroupe.android.feature.projects.shell.ScopeUi
 import dev.usetroupe.android.feature.projects.shell.ShellText
-import dev.usetroupe.android.feature.projects.shell.TabNote
 import dev.usetroupe.android.feature.projects.shell.selectableRowFill
 
 /** Recent commands the New terminal sheet offers at most. */
@@ -96,15 +97,13 @@ fun TerminalsScreen(
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (val phase = state.phase) {
-                    TerminalListPhase.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        TroupeSpinner(size = 20.dp, tint = TroupeTheme.colors.mutedForeground)
-                    }
-                    TerminalListPhase.NoProject -> TabNote(
+                    TerminalListPhase.Loading -> PageLoading("Loading terminals")
+                    TerminalListPhase.NoProject -> PageNote(
                         text = "Choose a project to see its terminals.",
                         action = "Choose a project",
                         onAction = { onEvent(TerminalListEvent.OpenProjects) },
                     )
-                    is TerminalListPhase.Unavailable -> TabNote(phase.message)
+                    is TerminalListPhase.Unavailable -> PageNote(phase.message)
                     TerminalListPhase.Ready -> ReadyList(state, onEvent)
                 }
                 TroupeToast(
@@ -138,7 +137,7 @@ private fun ReadyList(state: TerminalListUiState, onEvent: (TerminalListEvent) -
 @Composable
 private fun EmptyTerminals(state: TerminalListUiState, onEvent: (TerminalListEvent) -> Unit) {
     val canStart = !state.readOnly && state.away == null
-    TabNote(
+    PageNote(
         text = listOfNotNull(noTerminals(state), state.away).joinToString(" "),
         action = if (canStart) TerminalLabels.NEW_TERMINAL else null,
         onAction = { onEvent(TerminalListEvent.NewTerminal) },
@@ -173,6 +172,7 @@ private fun TerminalRow(row: TerminalRowUi, away: Boolean, onClick: () -> Unit) 
         onClick = onClick,
         mark = when (val status = row.status) {
             TerminalStatusUi.Connecting -> if (away) null else RowMark.Spinner("Connecting")
+            TerminalStatusUi.Closing -> RowMark.Spinner("Closing")
             TerminalStatusUi.Live -> if (away) null else RowMark.Dot(colors.success, "Running")
             is TerminalStatusUi.Exited -> if (exitFailed(status.code)) RowMark.Glyph(TroupeIcons.AlertCircle, colors.destructive) else null
             is TerminalStatusUi.Ended, is TerminalStatusUi.NotOpen -> null
@@ -188,6 +188,7 @@ private fun TerminalRow(row: TerminalRowUi, away: Boolean, onClick: () -> Unit) 
 internal fun TerminalRowUi.words(colors: TroupeColors): AnnotatedString? {
     val word = when (val status = status) {
         TerminalStatusUi.Connecting, TerminalStatusUi.Live -> if (lastLine == null) "No output yet" else null
+        TerminalStatusUi.Closing -> "Closing"
         is TerminalStatusUi.Exited -> exitedWord(status.code)
         is TerminalStatusUi.Ended -> "Ended"
         is TerminalStatusUi.NotOpen -> when {

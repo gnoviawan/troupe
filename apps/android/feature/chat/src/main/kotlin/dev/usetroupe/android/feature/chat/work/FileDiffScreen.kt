@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
@@ -55,7 +54,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -66,17 +67,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.HeaderToggle
+import dev.usetroupe.android.core.design.PageHeader
+import dev.usetroupe.android.core.design.PageNote
 import dev.usetroupe.android.core.design.TroupeButton
+import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeHairline
-import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
-import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.TroupeTouch
-import dev.usetroupe.android.core.design.hairlineBottom
 import dev.usetroupe.android.core.design.hairlineTop
-import dev.usetroupe.android.core.design.keycap
 import kotlin.math.roundToInt
 
 /**
@@ -94,6 +95,8 @@ data class FileDiffUiState(
     val file: ChangedFile,
     /** One list of hunks per edit with text on this phone, oldest first. */
     val edits: List<List<DiffHunk>>,
+    /** What stands over each of [edits]; without them they are numbered, and one alone has no line of its own. */
+    val labels: List<String> = emptyList(),
     /** Edits to this file whose lines never reached this phone. */
     val missing: Int = 0,
     /** 1-based place of [file] in the chat's changed files, and how many there are. */
@@ -133,21 +136,13 @@ fun FileDiffScreen(
             .navigationBarsPadding()
             .testTag("file-diff"),
     ) {
-        BackTopBar(
-            title = changedFileName(path),
-            subtitle = state?.file?.dir?.ifEmpty { null },
-            onBack = { onEvent(FileDiffEvent.Back) },
-            trailingStat = state?.file?.let { it.added to it.removed },
-            trailing = if (hasLines) {
-                { WrapToggle(wrap) { wrap = it } }
-            } else {
-                null
-            },
-        )
+        PageHeader(title = changedFileName(path), onBack = { onEvent(FileDiffEvent.Back) }, line = state?.file?.let { diffLine(it) }) {
+            if (hasLines) HeaderToggle(TroupeIcons.AlignLeft, "Wrap lines", wrap) { wrap = it }
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
-                state == null -> DiffNote("This file is not in the chat's changes.")
-                state.edits.isEmpty() -> DiffNote(
+                state == null -> PageNote("This file is not in the chat's changes.")
+                state.edits.isEmpty() -> PageNote(
                     if (state.file.status == ChangedFileStatus.Deleted) {
                         "This file was deleted."
                     } else {
@@ -161,92 +156,16 @@ fun FileDiffScreen(
     }
 }
 
-/**
- * A detail screen's top bar: back, then the title over an optional subtitle, 56dp tall. [trailingStat]
- * puts the file's `+a −b` after the subtitle; [trailing] sits at the end of the bar.
- */
+/** "src/settings · +18 −4", or the part of it there is. */
 @Composable
-fun BackTopBar(
-    title: String,
-    subtitle: String?,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
-    trailingStat: Pair<Int, Int>? = null,
-    trailing: (@Composable () -> Unit)? = null,
-) {
-    val colors = TroupeTheme.colors
-    val type = TroupeTheme.typography
-    Row(
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(horizontal = 4.dp)
-            .hairlineBottom(colors.border.copy(alpha = 0.6f), TroupeHairline.Regular),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        TroupeIconButton(icon = TroupeIcons.ArrowLeft, contentDescription = "Back", onClick = onBack, size = 48.dp)
-        Column(Modifier.weight(1f).padding(end = if (trailing == null) 12.dp else 0.dp)) {
-            Text(
-                title,
-                style = type.sheetRowTitle,
-                color = colors.foreground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.semantics { heading() },
-            )
-            if (subtitle != null || trailingStat != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (subtitle != null) {
-                        Text(
-                            subtitle,
-                            style = type.sheetRowSubtitle,
-                            color = colors.mutedForeground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                    }
-                    if (subtitle != null && trailingStat != null) {
-                        Text("·", style = type.sheetRowSubtitle, color = colors.mutedForeground.copy(alpha = 0.5f))
-                    }
-                    trailingStat?.let { (added, removed) -> DiffStat(added, removed) }
-                }
-            }
-        }
-        trailing?.invoke()
-    }
-}
-
-/** The wrap toggle: the neutral keycap while lines wrap. */
-@Composable
-private fun WrapToggle(wrap: Boolean, onWrap: (Boolean) -> Unit) {
-    val colors = TroupeTheme.colors
-    Box(
-        Modifier
-            .size(TroupeTouch.Target)
-            .toggleable(
-                value = wrap,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                role = Role.Switch,
-                onValueChange = onWrap,
-            )
-            .semantics { contentDescription = "Wrap lines" },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            Modifier
-                .size(TroupeTouch.Floor)
-                .then(if (wrap) Modifier.keycap(TroupeRadii.XlShape) else Modifier),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                TroupeIcons.AlignLeft,
-                contentDescription = null,
-                tint = if (wrap) colors.foreground else colors.mutedForeground,
-                modifier = Modifier.size(18.dp),
-            )
+private fun diffLine(file: ChangedFile): AnnotatedString? {
+    val stat = diffStatText(file.added, file.removed)
+    if (file.dir.isEmpty()) return stat
+    return buildAnnotatedString {
+        append(file.dir)
+        if (stat != null) {
+            append(" · ")
+            append(stat)
         }
     }
 }
@@ -262,7 +181,7 @@ private const val MAX_HANG = 12
 private sealed interface DiffItem {
     val key: String
 
-    data class Label(override val key: String, val index: Int, val total: Int) : DiffItem
+    data class Label(override val key: String, val text: String, val first: Boolean) : DiffItem
 
     data class Fold(override val key: String, val count: Int) : DiffItem
 
@@ -272,9 +191,10 @@ private sealed interface DiffItem {
 }
 
 /** Each edit's hunks in order; a hunk's unchanged run above it is a fold until [opened] names it. */
-private fun diffItems(edits: List<List<DiffHunk>>, opened: Set<String>): List<DiffItem> = buildList {
+private fun diffItems(edits: List<List<DiffHunk>>, labels: List<String>, opened: Set<String>): List<DiffItem> = buildList {
     edits.forEachIndexed { e, hunks ->
-        if (edits.size > 1) add(DiffItem.Label("e$e", e, edits.size))
+        val label = labels.getOrNull(e) ?: "Change ${e + 1} of ${edits.size}".takeIf { edits.size > 1 }
+        if (label != null) add(DiffItem.Label("e$e", label, first = e == 0))
         hunks.forEachIndexed { h, hunk ->
             val id = "e$e-h$h"
             when {
@@ -320,7 +240,7 @@ private class CodeScroll {
 @Composable
 private fun DiffBody(path: String, state: FileDiffUiState, wrap: Boolean) {
     var opened by remember(path) { mutableStateOf(emptySet<String>()) }
-    val rows = remember(state.edits, opened) { diffItems(state.edits, opened) }
+    val rows = remember(state.edits, state.labels, opened) { diffItems(state.edits, state.labels, opened) }
     val (longest, lastLine) = remember(state.edits) {
         var chars = 0
         var number = 0
@@ -391,12 +311,12 @@ private fun DiffBody(path: String, state: FileDiffUiState, wrap: Boolean) {
 private fun EditLabel(item: DiffItem.Label) {
     val colors = TroupeTheme.colors
     Text(
-        "Change ${item.index + 1} of ${item.total}",
+        item.text,
         style = TroupeTheme.typography.caption,
         color = colors.mutedForeground,
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (item.index > 0) Modifier.hairlineTop(colors.border.copy(alpha = 0.6f), TroupeHairline.Regular) else Modifier)
+            .then(if (!item.first) Modifier.hairlineTop(colors.border.copy(alpha = 0.6f), TroupeHairline.Regular) else Modifier)
             .padding(horizontal = 14.dp, vertical = 10.dp)
             .semantics { heading() },
     )
@@ -546,17 +466,6 @@ private fun lineDescription(line: DiffLine): String {
     }
 }
 
-@Composable
-private fun DiffNote(text: String) {
-    Text(
-        text,
-        style = TroupeTheme.typography.body,
-        color = TroupeTheme.colors.mutedForeground,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp),
-    )
-}
-
 /** Previous · "i of n" · Next across the chat's changed files. */
 @Composable
 private fun DiffPager(state: FileDiffUiState, onEvent: (FileDiffEvent) -> Unit) {
@@ -564,8 +473,8 @@ private fun DiffPager(state: FileDiffUiState, onEvent: (FileDiffEvent) -> Unit) 
     Row(
         Modifier
             .fillMaxWidth()
-            .hairlineTop(colors.border.copy(alpha = 0.6f), TroupeHairline.Regular)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .hairlineTop(colors.border, TroupeHairline.Thin)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -574,6 +483,7 @@ private fun DiffPager(state: FileDiffUiState, onEvent: (FileDiffEvent) -> Unit) 
             onClick = { state.previous?.let { onEvent(FileDiffEvent.Open(it)) } },
             modifier = Modifier.weight(1f),
             variant = TroupeButtonVariant.Secondary,
+            size = TroupeButtonSize.Phone,
             enabled = state.previous != null,
             leadingIcon = TroupeIcons.ChevronLeft,
         )
@@ -587,6 +497,7 @@ private fun DiffPager(state: FileDiffUiState, onEvent: (FileDiffEvent) -> Unit) 
             onClick = { state.next?.let { onEvent(FileDiffEvent.Open(it)) } },
             modifier = Modifier.weight(1f),
             variant = TroupeButtonVariant.Secondary,
+            size = TroupeButtonSize.Phone,
             enabled = state.next != null,
         ) {
             Text("Next", style = LocalTextStyle.current, color = LocalContentColor.current, maxLines = 1)

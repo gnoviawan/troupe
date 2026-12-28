@@ -353,6 +353,57 @@ class ComposerOpeningTest {
     }
 
     @Test
+    fun backClosesTheSheetFirstAlsoWhenTheComposerCameAfterIt() {
+        val open = PickerFakes.agentPicker
+        state = open.copy(viewOnly = ViewOnlyCard("Studio"))
+        composeRule.setContent {
+            back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher::onBackPressed
+            TroupeTheme(dark = true, reducedMotion = true) {
+                ComposerScreen(state, onEvent = { state = state.reduce(it) }, voice = voice, opening = rememberComposerOpening(open = true))
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { state = open }
+        assertTrue(isOpen())
+
+        composeRule.runOnIdle { back() }
+        composeRule.waitForIdle()
+        assertTrue("the sheet is closed", !state.picker.sheetOpen)
+        assertTrue("the composer under it stays open", isOpen())
+        composeRule.runOnIdle { back() }
+        assertTrue(!isOpen())
+    }
+
+    /** On a short screen the files leave first, and then the words why one was refused leave a short word behind. */
+    @Test
+    fun aRefusalOutlivesTheStripOfFiles() {
+        val files = MenuFakes.attachments.draft.attachments.filterNot { it.mimeType.startsWith("image/") }.take(1)
+        val why = "too large.mov is over 10 MB."
+        state = state.copy(draft = ComposerDraft("Fix the footer", attachments = files))
+        height = 150
+        chat()
+        composeRule.runOnIdle { state = state.reduce(ComposerEvent.Assist(AssistEvent.Refused(why))) }
+        composeRule.waitForIdle()
+        assertTrue(isOpen())
+        composeRule.onNodeWithTag("composer-attachments").assertIsNotDisplayed()
+        composeRule.onNodeWithText(why, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("1 file", useUnmergedTree = true).assertIsDisplayed()
+        val said = place("composer-attach-notice")
+        assertTrue("over the draft: $said", said.bottom <= place("composer-input").top)
+
+        composeRule.runOnIdle { height = 100 }
+        composeRule.onNodeWithTag("composer-attach-notice").assertIsNotDisplayed()
+        composeRule.onNodeWithText("Not attached", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(why).assertIsDisplayed()
+        composeRule.onNodeWithTag("composer-send").assertIsDisplayed()
+
+        composeRule.runOnIdle { height = 915 }
+        composeRule.onNodeWithTag("composer-attachments").assertIsDisplayed()
+        composeRule.onNodeWithText(why, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("composer-refused").assertIsNotDisplayed()
+    }
+
+    @Test
     fun theDraftGrowsToSixLinesAndThenScrolls() {
         chat()
         field().performClick()

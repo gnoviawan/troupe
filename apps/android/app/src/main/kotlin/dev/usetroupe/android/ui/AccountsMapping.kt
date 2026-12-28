@@ -10,6 +10,8 @@ import dev.usetroupe.android.core.data.domain.SetupResult
 import dev.usetroupe.android.core.data.domain.SignInState
 import dev.usetroupe.android.core.data.domain.UsageLevel
 import dev.usetroupe.android.core.data.domain.UsageWindow
+import dev.usetroupe.android.core.design.againWithPhoneClock
+import dev.usetroupe.android.core.design.clockTime
 import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.core.model.AccountUsageStatus
 import dev.usetroupe.android.core.model.ProjectId
@@ -34,7 +36,6 @@ import dev.usetroupe.android.session.HostWorkspace
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -48,13 +49,13 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-/** The time now and again each minute, for a page that says when something is or was. */
+/** The time now and again each minute, and when the phone's clock setting changed, for a page that says when something is or was. */
 internal fun everyMinute(clock: () -> Long): Flow<Long> = flow {
     while (true) {
         emit(clock())
         delay(60_000)
     }
-}
+}.againWithPhoneClock()
 
 /** What the computer says of its agents, accounts and subagents, in the words of those pages. */
 object AccountsMapping {
@@ -225,11 +226,21 @@ object AccountsMapping {
 
     /** "Updated 3h ago" under usage that is not from now: Antigravity's is only read when somebody asks. */
     private fun howOld(account: Account, nowMs: Long): String? =
-        account.checkedAt?.takeIf { nowMs - it > OLD_USAGE_MS }?.let { AccountsCopy.UPDATED.replace("{ago}", TerminalMapping.ago(it, nowMs)) }
+        account.checkedAt?.takeIf { nowMs - it > OLD_USAGE_MS }?.let { AccountsCopy.UPDATED.replace("{ago}", ago(nowMs - it)) }
+
+    private fun ago(ms: Long): String = when {
+        ms < HOUR_MS -> "${ms / 60_000L}m ago"
+        ms < 24 * HOUR_MS -> "${ms / HOUR_MS}h ago"
+        else -> "${ms / (24 * HOUR_MS)}d ago"
+    }
 
     private fun whyNoWindows(account: Account): String? = when (account.usage) {
         AccountUsageStatus.Unavailable -> account.message ?: AccountsCopy.NO_WINDOWS
-        AccountUsageStatus.Error -> account.message ?: AccountsCopy.NOT_READ
+        AccountUsageStatus.Error -> when (account.message) {
+            null -> AccountsCopy.NOT_READ
+            CLAUDE_NOT_SET_UP -> AccountsCopy.NOT_SET_UP.replace("{agent}", CLAUDE_AGENT)
+            else -> account.message
+        }
         AccountUsageStatus.NotChecked -> AccountsCopy.NOT_ASKED.takeIf { account.provider == AccountProvider.Antigravity }
         AccountUsageStatus.Ok, AccountUsageStatus.SignedOut -> null
     }
@@ -252,19 +263,30 @@ object AccountsMapping {
     /** "18:40" within a day, "Thu" within a week, "4 Jan" after that, in the phone's own way of writing them. */
     internal fun resetTime(at: Long, nowMs: Long, zone: ZoneId, locale: Locale): String {
         val time = Instant.ofEpochMilli(at).atZone(zone)
-        val format = when {
-            at - nowMs < DAY_MS -> DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale)
-            at - nowMs < 7 * DAY_MS -> DateTimeFormatter.ofPattern("EEE", locale)
-            else -> DateTimeFormatter.ofPattern("d MMM", locale)
+        return when {
+            at - nowMs < DAY_MS -> clockTime(time, locale)
+            at - nowMs < 7 * DAY_MS -> DateTimeFormatter.ofPattern("EEE", locale).format(time)
+            else -> DateTimeFormatter.ofPattern("d MMM", locale).format(time)
         }
-        return format.format(time)
     }
+
+    /** The computer's words when its Claude agent is not installed (`src-tauri/src/acp/claude_agent/usage.rs`); they name a package. */
+    private const val CLAUDE_NOT_SET_UP = "Install Claude Agent ACP to read usage"
+    private const val CLAUDE_AGENT = "Claude Code"
 
     private const val DAY_MS = 86_400_000L
     private const val OLD_USAGE_MS = 900_000L
+    private const val HOUR_MS = 3_600_000L
 
     fun subagents(settings: SubagentSettings): SubagentRules =
-        SubagentRules(settings.enabled, settings.maxRunning, settings.maxDepth, settings.profiles.map(::subagentKind))
+        SubagentRules(
+            on = settings.enabled,
+            atOnce = settings.maxRunning,
+            levels = settings.maxDepth,
+            profiles = settings.profiles.map(::subagentKind),
+            // `asks_less` (`src-tauri/src/web/ws/subagents.rs`) reads the saved kinds only.
+            asksLess = settings.profiles.any { !it.implicit && ApprovalReach.asksLess(it) },
+        )
 
     private fun subagentKind(profile: SubagentProfile): SubagentKind {
         val agent = profile.agentName ?: profile.agentId

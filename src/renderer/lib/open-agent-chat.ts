@@ -1,4 +1,5 @@
 import { toast } from 'sonner'
+import { chatOpenAsked } from '@/lib/chat-open-timing'
 import { logFrontendError } from '@/lib/log-api'
 import { leaveQuickChatView, noProjectChatKind, showNoProjectChat } from '@/lib/no-project-chat'
 import { projectSwitch } from '@/lib/project-switch/coordinator'
@@ -74,6 +75,18 @@ export function openAgentChatInOwnProject(
   source: string,
   placement?: AgentChatPlacement
 ): OpenAgentChatOutcome {
+  const at = performance.now()
+  const outcome = showAgentChatInOwnProject(sessionId, source, placement)
+  if (outcome !== 'rejected') chatOpenAsked(sessionId, at)
+  return outcome
+}
+
+/** {@link openAgentChatInOwnProject} for a chat that comes back without a press of the user. */
+export function showAgentChatInOwnProject(
+  sessionId: string,
+  source: string,
+  placement?: AgentChatPlacement
+): OpenAgentChatOutcome {
   // The SSH workspace owns the main area while open; it is left only on the
   // paths that actually open the chat below — a rejected placement must not
   // dismiss it.
@@ -124,6 +137,29 @@ export function openAgentChatInOwnProject(
   // put it on screen.
   openProjectThen(owner, () => useWorkspaceStore.getState().addAgentChatTab(sessionId))
   return 'switched-project'
+}
+
+/**
+ * Open `sessionId`, a chat of `projectId` (not the active project), in one
+ * press: the Rail's needs-you pills know the owner from the chat signals, not
+ * from the session index. The chat is retained and focused for the owner, and
+ * an explicit open switch adds its tab once the owner's tree is on screen.
+ * Focus alone was not enough: a project with no retained copy of the chat
+ * showed its launcher, and only a second press opened the chat.
+ */
+export function openChatInOtherProject(projectId: string, sessionId: string, source: string): void {
+  chatOpenAsked(sessionId)
+  leaveSshWorkspaceIfOpen()
+  leaveQuickChatView(source)
+  const lifetime = useAgentChatLifetimeStore.getState()
+  lifetime.retainProjectChats(projectId, [sessionId])
+  lifetime.requestFocus(projectId, sessionId)
+  void logFrontendError({
+    level: 'info',
+    source,
+    message: `Opening needs-you chat ${sessionId} switches to project ${projectId}`
+  })
+  openProjectThen(projectId, () => useWorkspaceStore.getState().addAgentChatTab(sessionId))
 }
 
 /**

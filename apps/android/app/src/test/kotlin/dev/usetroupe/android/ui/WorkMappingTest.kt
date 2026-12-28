@@ -68,7 +68,7 @@ class WorkMappingTest {
             items = listOf(TranscriptItem.AssistantText("late", 9, "late", "The build is done.", streaming = true)),
         )
         assertTrue(WorkMapping.messages(late).single().streaming)
-        assertFalse(WorkMapping.messages(TranscriptFold.hostActivity(late, idle = true)).single().streaming)
+        assertFalse(WorkMapping.messages(TranscriptFold.hostActivity(late, works = false)).single().streaming)
     }
 
     @Test

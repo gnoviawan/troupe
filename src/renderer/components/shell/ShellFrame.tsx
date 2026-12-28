@@ -1,7 +1,8 @@
 import type { ShellInfo } from '@shared/types/ipc.types'
-import { type ReactNode, useMemo } from 'react'
+import { lazy, type ReactNode, useMemo } from 'react'
 import { useLocation } from 'react-router-dom'
 import { ResizeEdges } from '@/components/ResizeEdges'
+import { quickPanelKey } from '@/components/shell/column-tab-focus'
 import { ShellRail } from '@/components/shell/ShellRail'
 import { SidePanelColumn } from '@/components/shell/SidePanelColumn'
 import { WindowControls } from '@/components/shell/TopRowChrome'
@@ -24,11 +25,16 @@ import {
 } from '@/lib/top-row'
 import { isWorkspaceRoutePath } from '@/lib/workspace-route'
 import { useFileExplorerVisible } from '@/stores/file-explorer-store'
-import { useQuickChatOpen } from '@/stores/quick-chat-store'
+import { useQuickChatOpen, useQuickChatSessionId } from '@/stores/quick-chat-store'
+import { useLastColumnTab } from '@/stores/shell-layout-store'
 import { useSidebarVisible } from '@/stores/sidebar-store'
 import { useThemePickerOpen } from '@/stores/theme-picker-store'
 import { useFullscreenPaneId, usePaneRoot } from '@/stores/workspace-store'
 import type { Project } from '@/types/project'
+
+const NotesPanel = lazy(() =>
+  import('@/components/notes/NotesPanel').then((m) => ({ default: m.NotesPanel }))
+)
 
 export interface ShellFrameProps {
   projects: Project[]
@@ -120,18 +126,26 @@ export function ShellFrame({
       ? 'fallback'
       : 'panes'
   const quickChatTitle = useQuickChatTitle()
+  // The right panel of a quick chat has one view, Notes. It shows when the tool
+  // strip picked it, so an open Explorer does not become a Notes panel.
+  const quickChatId = useQuickChatSessionId()
+  const quickKey = quickPanelKey(activeProject?.id)
+  const quickNotes =
+    useLastColumnTab(quickKey) === 'notes' && quickChatId !== null && !ssh.workspaceOpen
   // Same rule as `ExplorerColumn`: is the right panel on screen?
   const isExplorerVisible = useFileExplorerVisible()
   const panelBlocks = getExplorerColumnBlocks({
     isExplorerVisible,
     activeProject,
     ssh,
-    hasSidePanel: Boolean(activeProject)
+    hasSidePanel: Boolean(activeProject) || quickNotes,
+    quickPanel: quickNotes
   })
-  // The quick view hides the right panel, so its header cannot own the
-  // window controls.
+  // Without its Notes the quick view hides the right panel, so the panel's
+  // header cannot own the window controls.
+  const showRightPanel = !quickChatOpen || quickNotes
   const rightPanelOpen =
-    !quickChatOpen && (panelBlocks.showFileColumn || panelBlocks.sftpSession !== null)
+    showRightPanel && (panelBlocks.showFileColumn || panelBlocks.sftpSession !== null)
   const roles = useMemo(
     () => selectTopRowRoles({ root: paneRoot, fullscreenPaneId, mode, rightPanelOpen }),
     [paneRoot, fullscreenPaneId, mode, rightPanelOpen]
@@ -179,14 +193,19 @@ export function ShellFrame({
                 {workspaceMain}
               </main>
 
-              {/* A quick chat has no project side panel. Otherwise
+              {/* A quick chat has no project views, only its Notes. Otherwise
                   `ExplorerColumn` owns the right panel. */}
-              {!quickChatOpen && (
+              {showRightPanel && (
                 <ExplorerColumn
                   activeProject={activeProject}
                   ssh={ssh}
+                  quickPanel={quickNotes}
                   sidePanel={
-                    activeProject ? <SidePanelColumn activeProject={activeProject} /> : undefined
+                    quickNotes ? (
+                      <NotesPanel projectId={quickKey} />
+                    ) : activeProject ? (
+                      <SidePanelColumn activeProject={activeProject} />
+                    ) : undefined
                   }
                 />
               )}

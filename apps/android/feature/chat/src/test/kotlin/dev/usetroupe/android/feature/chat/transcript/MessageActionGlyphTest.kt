@@ -7,6 +7,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.unit.Dp
@@ -14,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.TroupeTheme
 import kotlin.math.abs
 import kotlin.math.max
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -23,8 +27,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * A reply's Copy, Retry and More glyphs draw at the PWA's 14px (`icon-action-button.tsx:53,61`):
- * at 18dp the dashed Retry circle read as a loading spinner. Measured from the drawn pixels.
+ * The icons under a reply: 18dp glyphs, 40dp from one to the next (`c-chat`). Measured from the drawn pixels.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -57,8 +60,7 @@ class MessageActionGlyphTest {
     private fun differs(a: Color, b: Color): Boolean =
         abs(a.red - b.red) > 0.1f || abs(a.green - b.green) > 0.1f || abs(a.blue - b.blue) > 0.1f
 
-    @Test
-    fun `the Retry glyph is 14dp`() {
+    private fun show() {
         composeRule.setContent {
             TroupeTheme(dark = true, reducedMotion = true) {
                 Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) {
@@ -67,7 +69,24 @@ class MessageActionGlyphTest {
             }
         }
         composeRule.waitForIdle()
-        val ink = inkSize("Retry")
-        assertTrue("Retry glyph is $ink, over 14dp", ink <= 14.dp)
+    }
+
+    @Test
+    fun theGlyphsAreAsLargeAsTheMockups() {
+        show()
+        val ink = inkSize("Try again")
+        assertTrue("Try again is $ink", ink in 14.5.dp..18.dp)
+    }
+
+    @Test
+    fun theyStandCloseAndAreStillHighEnoughToHit() {
+        show()
+        val (copy, retry, more) = listOf("Copy", "Try again", "More actions").map { label ->
+            composeRule.onNode(hasContentDescription(label) and hasClickAction()).getUnclippedBoundsInRoot()
+        }
+        assertEquals(40f, (retry.left - copy.left).value, 0.5f)
+        assertEquals(40f, (more.left - retry.left).value, 0.5f)
+        assertEquals(48f, (copy.bottom - copy.top).value, 0.5f)
+        assertEquals("the first glyph is 2dp in from the text", 22f, copy.left.value + 11f, 0.5f)
     }
 }

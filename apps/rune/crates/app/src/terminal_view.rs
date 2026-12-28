@@ -4,10 +4,10 @@
 use ui::overlay::FieldMenu as _;
 use model::terminal::Status;
 use model::workspace::Tab;
-use rune::{Cursor, El, Key, col, icon, row, text, text_input};
+use rune::{Cursor, El, Key, col, row, text, text_input};
 use theme::Tokens;
 use ui::terminal::{PAD, PAD_PHONE, Palette, Screen};
-use ui::type_::mono;
+use ui::type_::{MONO_XS, mono};
 
 use crate::State;
 use crate::term_select::{self, Find, find_field_key};
@@ -116,15 +116,12 @@ type FindAction = dyn Fn(&mut State, &mut rune::Tx);
 fn find_bar(t: &'static Tokens, id: &str, find: &Find) -> El {
     let c = &t.colors;
     let button = |glyph: &'static str, label: &str, key: &str, f: Box<FindAction>| {
-        row()
+        ui::Button::icon_only(theme::icons::named(glyph).unwrap_or(&theme::icons::X), label, ui::ButtonSize::IconXs)
+            .variant(ui::ButtonVariant::Ghost)
+            .rest_ink(c.muted_foreground)
+            .glyph(14.0)
+            .build(t)
             .key(format!("terminal-find-{key}-{id}"))
-            .role("button")
-            .label(label.to_owned())
-            .w(24.0)
-            .h(24.0)
-            .center()
-            .radius(4.0)
-            .child(icon(theme::icons::named(glyph).unwrap_or(&theme::icons::X), 14.0).color(c.muted_foreground))
             .on_press(move |s: &mut State, tx: &mut rune::Tx| f(s, tx))
     };
     let (next, prev, close, submit, keyed) = (id.to_owned(), id.to_owned(), id.to_owned(), id.to_owned(), id.to_owned());
@@ -167,7 +164,7 @@ fn find_bar(t: &'static Tokens, id: &str, find: &Find) -> El {
         .fill(c.popover)
         .border(1.0, c.border)
         .child(field)
-        .child(text(count).font(mono(12.0, 400.0, 16.0)).color(c.muted_foreground).min_w(64.0).px(4.0))
+        .child(text(count).font(MONO_XS).color(c.muted_foreground).min_w(64.0).px(4.0))
         .child(button("ChevronUp", "Previous match", "prev", Box::new(move |s, _| s.terminal_find_step(&prev, false))))
         .child(button("ChevronDown", "Next match", "next", Box::new(move |s, _| s.terminal_find_step(&next, true))))
         .child(button("X", "Close find", "close", Box::new(move |s, tx| s.close_terminal_find(&close, tx))))

@@ -47,7 +47,7 @@ const OVERLAP_READS = 3
 
 /**
  * The ops a view-only connection keeps on this device when the host refuses
- * them: how the Rail is folded, not what it holds (the server lets only a
+ * them: how the Rail is folded and viewed, not what it holds (the server lets only a
  * device that can make changes write the shared record).
  */
 export function isDeviceOnlyOp(op: SidebarOp): boolean {
@@ -55,7 +55,8 @@ export function isDeviceOnlyOp(op: SidebarOp): boolean {
     op.op === 'setCollapsed' ||
     op.op === 'setShowAll' ||
     op.op === 'foldProjects' ||
-    op.op === 'setFocusMode'
+    op.op === 'setFocusMode' ||
+    op.op === 'setView'
   )
 }
 

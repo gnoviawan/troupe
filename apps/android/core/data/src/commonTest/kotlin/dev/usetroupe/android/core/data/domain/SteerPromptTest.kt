@@ -33,6 +33,9 @@ class SteerPromptTest : PlatformTest() {
 
     /** False while the chat cannot be read. */
     private var readable = true
+
+    /** False when the host says that it cannot read the chat. */
+    private var known = true
     private val turn = PromptGate()
     private var hostBusy = false
 
@@ -53,7 +56,7 @@ class SteerPromptTest : PlatformTest() {
             scope = backgroundScope,
             turnEnds = ends,
             hostBusy = { hostBusy },
-            steerLanded = { _, id -> if (readable) id in recorded else null },
+            steerLanded = { _, id -> Recorded(setOf(id).filter { it in recorded }.mapTo(HashSet(), TranscriptFold::steerKey), known = known).takeIf { readable } },
         )
         runCurrent()
         actions.submit(chat, agent, "long turn", turnId = TurnId("t1"))
@@ -177,6 +180,26 @@ class SteerPromptTest : PlatformTest() {
     }
 
     @Test
+    fun `an agent that neither steers nor stops says so and the message goes out later`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val actions = running(link)
+        link.refuse(WsRequestType.SteerPrompt, "unsupported")
+        link.refuse(WsRequestType.CancelPrompt, "acp_error", "The agent hangs.")
+        actions.steer(chat, agent, "now")
+        runCurrent()
+
+        assertEquals(
+            "This agent takes no message while it works, and it could not be stopped. The message goes out when the agent is done. The agent hangs.",
+            actions.prompt(chat).value.lastError?.message,
+        )
+        assertEquals(listOf<String?>("long turn"), link.sent())
+
+        endTurn()
+        assertEquals(listOf<String?>("long turn", "now"), link.sent())
+        assertNull(actions.prompt(chat).value.lastError)
+    }
+
+    @Test
     fun `a lost answer shows no failure and the message goes out when the turn ends`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         val actions = running(link)
@@ -233,6 +256,24 @@ class SteerPromptTest : PlatformTest() {
     }
 
     @Test
+    fun `a lost answer in a chat the host cannot read stays in doubt and the queue goes on`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val actions = running(link)
+        link.failWith(WsRequestType.SteerPrompt, RequestFailure.Closed)
+        val steer = actions.steer(chat, agent, "maybe") as SubmitResult.Steering
+        actions.submit(chat, agent, "waits")
+        runCurrent()
+        known = false
+
+        endTurn()
+        assertEquals(listOf<String?>("long turn", "waits"), link.sent())
+        assertEquals(listOf("maybe" to SteerStage.Doubt), actions.steers())
+
+        actions.cancelQueued(chat, steer.id)
+        assertEquals(emptyList(), actions.steers())
+    }
+
+    @Test
     fun `a refused steer waits first in the queue with its reason`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         val actions = running(link)
@@ -242,7 +283,7 @@ class SteerPromptTest : PlatformTest() {
         runCurrent()
 
         assertEquals(listOf("refused", "waits"), actions.queue())
-        assertEquals(PromptError("not_found", "That chat has no live agent."), actions.prompt(chat).value.lastError)
+        assertEquals(PromptError("not_found", "That chat has no live agent.", queued = true), actions.prompt(chat).value.lastError)
         assertEquals(emptyList(), actions.steers())
     }
 
