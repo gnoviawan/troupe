@@ -8,9 +8,9 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::acp::claude_agent::SignInCheck;
 use crate::acp::claude_limit::real_loop_tests::{has_config_dir_chunk, texts, Host};
 use crate::acp::session_persistence::SessionKind;
+use crate::acp::SignInCheck;
 use crate::crew::test_member;
 
 fn hire(store: &CrewStore, id: &str) {
