@@ -31,7 +31,6 @@ import dev.usetroupe.android.feature.chat.work.ParentTurn
 import dev.usetroupe.android.feature.chat.work.PlanItem
 import dev.usetroupe.android.feature.chat.work.PlanPriority
 import dev.usetroupe.android.feature.chat.work.PlanStatus
-import dev.usetroupe.android.feature.chat.work.STRIP_WORD_WAITING
 import dev.usetroupe.android.feature.chat.work.StripStatus
 import dev.usetroupe.android.feature.chat.work.SubagentActivity
 import dev.usetroupe.android.feature.chat.work.SubagentEndReason
@@ -679,7 +678,7 @@ object WorkMapping {
     // ---- the chrome ----------------------------------------------------------------------------
 
     /**
-     * The live strip and the Work sheet of the open chat. This client has no editor, so file
+     * The work line and the Work sheet of the open chat. This client has no editor, so file
      * opening stays off. The Changes list reads [git] ([chatChangedFiles]). [seen] maps a file path
      * to the [fileStamp] it had when its diff was last opened. [background] is the newest list the
      * chat's live agent sent ([backgroundCommandsFor]).
@@ -694,7 +693,6 @@ object WorkMapping {
         stopping: Set<String> = emptySet(),
         background: HeldBackgroundCommands? = null,
         agentName: String? = null,
-        parent: String? = null,
         projection: WorkProjection? = model?.let(::project),
         entries: List<ComposerAgentEntry> = emptyList(),
         agentLogo: AgentLogoSpec? = null,
@@ -702,7 +700,7 @@ object WorkMapping {
         discard: DiscardState = DiscardState(),
     ): ChatWorkUiState {
         if (model == null || projection == null) {
-            return ChatWorkUiState(nowMs = nowMs, agentLive = agentLive, canOpenFiles = false, agentName = agentName, parent = parent)
+            return ChatWorkUiState(nowMs = nowMs, agentLive = agentLive, canOpenFiles = false, agentName = agentName)
         }
         val (listed, source) = chatChangedFiles(projection.calls, chat?.cwd.orEmpty(), git)
         val files = listed.map { it.copy(unseen = seen[it.path] != fileStamp(it)) }
@@ -710,10 +708,11 @@ object WorkMapping {
         val logos = subagentLogos(projection.calls, entries, agentLogo)
         val status = stripStatus(model, projection)
         val subagents = subagents(model, projection.calls, agentLive, canControl, nowMs, stopping, logos)
+        val plan = runningPlan(model, status)
         return ChatWorkUiState(
-            plan = plan(model),
+            plan = plan,
             status = status,
-            working = workingLine(model, status, projection.calls, subagents, chat?.cwd.orEmpty()),
+            working = workingLine(model, status, plan, projection.calls, subagents, chat?.cwd.orEmpty()),
             subagents = subagents,
             subagentLogos = logos,
             background = background?.commands.orEmpty().map { command ->
@@ -729,7 +728,6 @@ object WorkMapping {
                 discarding = discard.running,
                 discardError = discard.error,
             ),
-            parent = parent,
             agentName = agentName,
             nowMs = nowMs,
             agentLive = agentLive,
@@ -738,9 +736,9 @@ object WorkMapping {
     }
 
     /**
-     * The strip's left side (v2 `C1`): while the turn runs, a short word for what runs now
+     * What the turn does: while the turn runs, a short word for what runs now
      * ([stripWord]) and since when; once it ended on a failed step, that step. A turn that ended
-     * well says nothing. The step's full sentence is in the transcript, never cut in the strip.
+     * well says nothing. The step's full sentence is in the transcript.
      */
     fun stripStatus(model: TranscriptModel, projection: WorkProjection): StripStatus {
         val timeline = projection.timeline
@@ -756,7 +754,7 @@ object WorkMapping {
             val running = tools.lastOrNull { it.isRunning && !it.planTool && !it.isSubagentCall }
             if (running != null) return StripStatus.Working(stripWord(running), running.timestamp)
             val subagents = tools.count { it.isSubagentCall && it.subagent?.activity == SubagentActivity.Running }
-            if (subagents > 0) return StripStatus.Working(subagentsWorking(subagents), startedAt, short = STRIP_WORD_WAITING)
+            if (subagents > 0) return StripStatus.Working(subagentsWorking(subagents), startedAt)
             val thinking = activity?.items?.lastOrNull() is TimelineItem.ThoughtGroup
             return StripStatus.Working(if (thinking) "Thinking" else WORKING, startedAt)
         }

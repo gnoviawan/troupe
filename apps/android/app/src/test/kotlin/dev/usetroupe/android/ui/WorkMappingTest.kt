@@ -50,9 +50,8 @@ import dev.usetroupe.android.core.data.workspace.GitFileStatus
 import dev.usetroupe.android.core.data.workspace.GitStatusEntry
 import dev.usetroupe.android.core.data.workspace.LineCounts
 import dev.usetroupe.android.core.model.StopReason
-import dev.usetroupe.android.feature.chat.work.ChangesCount
 import dev.usetroupe.android.feature.chat.work.ChangesSource
-import dev.usetroupe.android.feature.chat.work.SegmentCount
+import dev.usetroupe.android.feature.chat.work.workLine
 
 /** W2's transcript model onto F3b's work models: rows, plan, strip, changes, and the `_meta` records. */
 class WorkMappingTest {
@@ -239,8 +238,7 @@ class WorkMappingTest {
         assertFalse(work.canOpenFiles)
         assertTrue("files never opened carry the blue dot", changes.files.all { it.unseen })
         assertEquals(StripStatus.Idle, work.status)
-        assertEquals(SegmentCount(1, running = false), work.strip.subagents)
-        assertEquals(changes.files.size, work.strip.changes?.files)
+        assertEquals("the way into Work once the turn is over", "2 files changed", work.workLine()?.text)
 
         val first = changes.files.first()
         val seen = mapOf(first.path to WorkMapping.fileStamp(first))
@@ -250,8 +248,8 @@ class WorkMappingTest {
         val stale = mapOf(first.path to WorkMapping.fileStamp(first.copy(added = first.added - 1)))
         assertTrue(WorkMapping.work(settled, chat(), agentLive = true, canControl = true, nowMs = Fixtures.NOW, seen = stale).changes.files.first().unseen)
         val quick = WorkMapping.work(settled, chat().copy(quick = true), agentLive = true, canControl = true, nowMs = Fixtures.NOW)
-        assertTrue("quick chats hide the Changes segment", quick.changes.hidden)
-        assertEquals(null, quick.strip.changes)
+        assertTrue("quick chats hide Changes", quick.changes.hidden)
+        assertEquals("1 subagent", quick.workLine()?.text)
     }
 
     @Test
@@ -416,7 +414,8 @@ class WorkMappingTest {
         // The chat also created use-theme-choice.ts, but git no longer lists it (committed): it drops out.
         assertEquals(listOf(WorkFixtures.SETTINGS), work.changes.files.map { it.path })
         assertEquals(3 to 1, work.changes.added to work.changes.removed)
-        assertEquals(ChangesCount(1, 3, 1, unseen = true), work.strip.changes)
+        assertEquals(listOf(true), work.changes.files.map { it.unseen })
+        assertEquals("1 file changed", work.workLine()?.text)
         assertTrue(work.changes.canDiscard)
         assertFalse("a viewer cannot discard", WorkMapping.work(settled, chat(), agentLive = true, canControl = false, nowMs = Fixtures.NOW, git = git).changes.canDiscard)
     }
@@ -425,7 +424,7 @@ class WorkMappingTest {
     fun whileGitIsReadTheListIsEmptyAndWithoutARepositoryItIsTheChatsOwnEdits() {
         val loading = WorkMapping.work(settled, chat(), agentLive = true, canControl = true, nowMs = Fixtures.NOW, git = GitChanges.Loading)
         assertTrue(loading.changes.files.isEmpty())
-        assertNull(loading.strip.changes)
+        assertEquals(0, loading.workLine()?.files)
         val none = WorkMapping.work(settled, chat(), agentLive = true, canControl = true, nowMs = Fixtures.NOW, git = GitChanges.Unavailable)
         assertEquals(ChangesSource.Session, none.changes.source)
         assertEquals(listOf(WorkFixtures.SETTINGS, WorkFixtures.THEME_CHOICE), none.changes.files.map { it.path })

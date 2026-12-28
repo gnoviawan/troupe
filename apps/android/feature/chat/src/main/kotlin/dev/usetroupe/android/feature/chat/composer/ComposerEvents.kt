@@ -75,13 +75,16 @@ sealed interface ComposerEvent {
     data class MoveQueued(val from: Int, val to: Int) : ComposerEvent
     data object ClearQueue : ComposerEvent
 
+    /** All the messages that wait, in a sheet. */
+    data object ShowQueue : ComposerEvent
+
     /** [optionId] null rejects by cancelling the request (the agent offered no reject option). */
     data class RespondPermission(val requestId: String, val optionId: String?) : ComposerEvent
 
     /** "Always allow" opens a confirm naming [scope] before it answers. */
     data class AskAlways(val requestId: String, val optionId: String, val label: String, val scope: String) : ComposerEvent
 
-    /** "Show all": the whole command of this request in a sheet. */
+    /** "Show all": the whole command of this request, or its plan, in a sheet. */
     data class ShowCommand(val requestId: String) : ComposerEvent
 
     /** "Review" on an install request: all of it in a sheet. */
@@ -119,6 +122,7 @@ fun ComposerUiState.reduce(event: ComposerEvent): ComposerUiState = when (event)
     }
     is ComposerEvent.AskAlways -> copy(sheet = ComposerSheet.ConfirmAlways(event.requestId, event.optionId, event.label, event.scope))
     is ComposerEvent.ShowCommand -> copy(sheet = ComposerSheet.Command(event.requestId))
+    ComposerEvent.ShowQueue -> copy(sheet = ComposerSheet.Queue)
     is ComposerEvent.ShowInstall -> copy(sheet = ComposerSheet.Install(event.requestId))
     is ComposerEvent.Install -> copy(install = install?.reduce(event.event))
     is ComposerEvent.CloseOutcome -> if (installOutcome?.requestId == event.requestId) copy(installOutcome = null) else this
@@ -136,6 +140,7 @@ fun ComposerUiState.reduce(event: ComposerEvent): ComposerUiState = when (event)
             copy(
                 draft = draft.appendBlock(ComposerDraft.fromDisplay(item.editText)),
                 assist = assist.copy(local = assist.local.copy(untouched = true)),
+                sheet = null,
             )
         }
     }

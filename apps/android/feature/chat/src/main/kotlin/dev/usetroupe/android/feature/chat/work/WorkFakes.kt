@@ -471,7 +471,6 @@ object WorkFakes {
         WorkFake(
             state = ChatWorkUiState(
                 status = StripStatus.Working("Reading signup.spec.ts", sinceMs = NOW - 4_000),
-                parent = CHAT_TITLE,
                 agentName = AGENT,
                 nowMs = NOW,
             ),
