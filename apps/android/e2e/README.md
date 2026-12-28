@@ -63,13 +63,15 @@ gh run download <run-id> -n android-e2e-screenshots -D evidence/
 ### The picture tour
 
 The `tour-*` flows take every screen of the design in dark and light, with data like the design's (`tour-world.ts`). They replace the
-data of the other flows, so a full round leaves them out. Run them alone and by name, in three runs of about 21 minutes, since a job has 30.
+data of the other flows, so a full round leaves them out. Run them alone and by name, in four runs of at most 22 minutes, since a job has 30
+and a slow runner can lose half of them before the first flow. A job that is cut uploads nothing: `tour-chats` and `tour-tabs` never share a run.
 `tour-connectors` is the last of its run: it leaves the app without a computer.
 
 ```sh
 gh workflow run android-e2e.yml --ref <branch> -f flows="tour-home tour-decisions"
 gh workflow run android-e2e.yml --ref <branch> -f flows="tour-composer tour-settings tour-connectors"
-gh workflow run android-e2e.yml --ref <branch> -f flows="tour-chats tour-tabs"
+gh workflow run android-e2e.yml --ref <branch> -f flows="tour-chats"
+gh workflow run android-e2e.yml --ref <branch> -f flows="tour-tabs"
 ```
 
 ## Artifacts
