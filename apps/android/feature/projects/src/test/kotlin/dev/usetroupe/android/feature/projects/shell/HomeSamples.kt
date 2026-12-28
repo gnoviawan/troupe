@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.projects.shell
 
+import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.model.ChatAsk
 import dev.usetroupe.android.core.model.ChatAskKind
 import dev.usetroupe.android.core.model.ChatDetail
@@ -33,7 +34,15 @@ object HomeSamples {
         unread = unread,
         updatedAt = now - ago,
         branch = branch,
+        agentName = agent(project).first,
+        agentLogo = AgentLogoSpec(agent(project).second),
     )
+
+    private fun agent(project: String?) = when (project) {
+        "api-server" -> "Codex" to "codex-acp"
+        "docs-site" -> "Gemini CLI" to "gemini"
+        else -> "Claude Code" to "claude-acp"
+    }
 
     fun command(id: String, text: String?, cut: Boolean = false) = ChatAsk(
         kind = ChatAskKind.Permission,

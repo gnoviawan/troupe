@@ -1,0 +1,185 @@
+package dev.usetroupe.android.core.design
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PixelMap
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.Base64
+import kotlin.math.abs
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** What a project's tile shows: its icon, else its letter. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
+class ProjectTileTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private var look by mutableStateOf(ProjectLook())
+    private val looks = object : ProjectLooks {
+        @Composable
+        override fun of(projectId: String) = look
+    }
+
+    private fun show(dark: Boolean = true, name: String = "web") = composeRule.setContent {
+        TroupeTheme(dark = dark, reducedMotion = true) {
+            CompositionLocalProvider(LocalProjectLooks provides looks) { Box(Modifier.testTag("tile")) { ProjectTile("p1", name) } }
+        }
+    }
+
+    /** The tile once its icon had the time to be drawn, off the main thread. */
+    private fun tile(of: ProjectLook): PixelMap {
+        look = of
+        repeat(3) {
+            composeRule.waitForIdle()
+            Thread.sleep(100)
+        }
+        return composeRule.onNodeWithTag("tile").captureToImage().toPixelMap()
+    }
+
+    private fun data(mime: String, bytes: ByteArray) = "data:$mime;base64," + Base64.getEncoder().encodeToString(bytes)
+
+    private fun svg(body: String, box: String = "0 0 32 32") =
+        data("image/svg+xml", """<svg xmlns="http://www.w3.org/2000/svg" viewBox="$box">$body</svg>""".toByteArray())
+
+    private fun png(side: Int, color: Int) = data(
+        "image/png",
+        ByteArrayOutputStream().also { Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray(),
+    )
+
+    /** An icon file as old tools write it: one picture of 32 bits a pixel, blue green red alpha, no PNG inside. */
+    private fun ico(side: Int, red: Int, green: Int, blue: Int): String {
+        val pixels = side * side * 4
+        val mask = side * 4
+        val file = ByteBuffer.allocate(6 + 16 + 40 + pixels + mask).order(ByteOrder.LITTLE_ENDIAN)
+        file.putShort(0).putShort(1).putShort(1)
+        file.put(side.toByte()).put(side.toByte()).put(0).put(0).putShort(1).putShort(32).putInt(40 + pixels + mask).putInt(22)
+        file.putInt(40).putInt(side).putInt(side * 2).putShort(1).putShort(32).putInt(0).putInt(pixels).putInt(0).putInt(0).putInt(0).putInt(0)
+        repeat(side * side) { file.put(blue.toByte()).put(green.toByte()).put(red.toByte()).put(-1) }
+        return data("image/x-icon", file.array())
+    }
+
+    private operator fun PixelMap.get(x: Float, y: Float): Color = this[(width * x).toInt(), (height * y).toInt()]
+
+    private fun assertColor(expected: Color, actual: Color, about: String = "") =
+        assertTrue("$about: expected $expected, was $actual", maxOf(abs(expected.red - actual.red), abs(expected.green - actual.green), abs(expected.blue - actual.blue)) < 0.02f)
+
+    private fun PixelMap.all() = (0 until height).flatMap { y -> (0 until width).map { x -> this[x, y] } }
+
+    private val orange = Color(0xFFFF6600)
+
+    @Test
+    fun aProjectWithAnIconShowsItAndOneWithoutItsLetter() {
+        show()
+        val letter = tile(ProjectLook())
+        assertEquals("a letter on the plain tile", TroupeColors.Dark.muted, letter[0.1f, 0.5f])
+        assertTrue("something is written on it", letter.all().any { it.red > 0.6f })
+
+        val icon = tile(ProjectLook(png(64, 0xFFFF6600.toInt())))
+        assertEquals("the swap moves nothing", letter.width to letter.height, icon.width to icon.height)
+        listOf(0.02f to 0.5f, 0.98f to 0.5f, 0.5f to 0.02f, 0.5f to 0.98f, 0.5f to 0.5f).forEach { (x, y) -> assertColor(orange, icon[x, y], "the icon fills the tile at $x, $y") }
+        assertTrue("its corners are round", icon[0f, 0f].let { abs(it.red - orange.red) > 0.2f })
+
+        assertEquals("the icon went away on the computer", letter.all(), tile(ProjectLook()).all())
+    }
+
+    @Test
+    fun whatCannotBeDrawnIsTheLetter() {
+        show()
+        val letter = tile(ProjectLook()).all()
+        listOf(
+            "not a png" to data("image/png", byteArrayOf(1, 2, 3)),
+            "not base64" to "data:image/png;base64,%%%",
+            "no picture" to data("text/html", "<b>x</b>".toByteArray()),
+            "broken svg" to data("image/svg+xml", "<svg".toByteArray()),
+            "empty svg" to svg(""),
+            "svg with a script" to svg("<script>1</script><rect width='32' height='32' fill='#ff6600'/>"),
+            "an address" to "https://example.com/favicon.ico",
+        ).forEach { (what, icon) -> assertEquals(what, letter, tile(ProjectLook(icon)).all()) }
+    }
+
+    @Test
+    fun anOldIconFileIsDrawn() {
+        show()
+        assertColor(orange, tile(ProjectLook(ico(16, 0xFF, 0x66, 0x00)))[0.5f, 0.5f])
+    }
+
+    @Test
+    fun aBlackMarkOnNothingStandsOnALightTileInTheDark() {
+        show(dark = true)
+        val tile = tile(ProjectLook(svg("<circle cx='16' cy='16' r='8' fill='#000'/>")))
+        assertColor(Color.Black, tile[0.5f, 0.5f], "the mark")
+        assertColor(TroupeColors.Dark.foreground, tile[0.1f, 0.5f], "beside it")
+    }
+
+    @Test
+    fun aWhiteMarkOnNothingStandsOnADarkTileInTheLight() {
+        show(dark = false)
+        val tile = tile(ProjectLook(svg("<circle cx='16' cy='16' r='8' fill='#fff'/>")))
+        assertColor(Color.White, tile[0.5f, 0.5f], "the mark")
+        assertColor(TroupeColors.Light.foreground, tile[0.1f, 0.5f], "beside it")
+    }
+
+    @Test
+    fun aWideLogoIsWhole() {
+        show()
+        val tile = tile(ProjectLook(svg("<rect width='30' height='30' fill='#ff6600'/><rect x='90' width='30' height='30' fill='#ff6600'/>", box = "0 0 120 30")))
+        assertColor(orange, tile[0.1f, 0.5f], "its start")
+        assertColor(orange, tile[0.9f, 0.5f], "its end")
+        assertColor(TroupeColors.Dark.muted, tile[0.1f, 0.2f], "over it")
+    }
+
+    private val themed = svg("<style>path{fill:#ff6600}@media (prefers-color-scheme: dark){path{fill:#00ff66}}</style><path d='M0 0h32v32H0z'/>")
+
+    @Test
+    fun anIconWithAStyleForTheDarkThemeHasItThere() {
+        show(dark = true)
+        assertColor(Color(0xFF00FF66), tile(ProjectLook(themed))[0.5f, 0.5f])
+    }
+
+    @Test
+    fun andNotInTheLightOne() {
+        show(dark = false)
+        assertColor(orange, tile(ProjectLook(themed))[0.5f, 0.5f])
+    }
+
+    @Test
+    fun aPickedColourIsUnderTheLetterAndNeverUnderAnIcon() {
+        show()
+        val plain = tile(ProjectLook()).all()
+        assertColor(Color(0xFF4D1E7D), tile(ProjectLook(color = "purple"))[0.1f, 0.5f])
+        assertEquals("every project starts out blue", plain, tile(ProjectLook(color = "blue")).all())
+        assertEquals("a colour this app does not know", plain, tile(ProjectLook(color = "teal")).all())
+        assertColor(TroupeColors.Dark.muted, tile(ProjectLook(svg("<circle cx='16' cy='16' r='8' fill='#ff6600'/>"), color = "purple"))[0.1f, 0.5f])
+    }
+
+    @Test
+    fun theLetterIsTheFirstOneAPersonReads() {
+        assertEquals("W", projectLetter("  web"))
+        assertEquals("U\u0308", projectLetter("u\u0308ber"))
+        assertEquals("\uD83D\uDE80", projectLetter("\uD83D\uDE80 launch"))
+        assertEquals("?", projectLetter(" "))
+    }
+}
