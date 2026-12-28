@@ -332,6 +332,7 @@ impl State {
                     let auto = self.auto_save_failed(&path);
                     let overwrite = self.session.editor_host.overwriting.remove(&path);
                     let closing = self.session.editor_host.closing.remove(&path);
+                    self.session.workspace.save_failed(&path);
                     let quiet = self.session.editor_host.quiet.contains(&path);
                     let bulk = match self.session.editor_host.bulk.take_if(|bulk| bulk.paths.contains(&path)) {
                         Some(bulk) => {
@@ -362,6 +363,7 @@ impl State {
                 Effect::ExternalChange { path } => {
                     self.editor_images_forget(&path);
                     self.session.editor_host.closing.remove(&path);
+                    self.session.workspace.save_failed(&path);
                     // The bulk's other saves stay silent (React stops at the first failure), but
                     // the changed file itself always offers Overwrite and Reload.
                     self.session.editor_host.quiet.remove(&path);
@@ -487,6 +489,7 @@ impl State {
             self.session.workspace.saved(&path);
         } else {
             self.session.editor_host.closing.remove(&path);
+            self.session.workspace.save_failed(&path);
             log::warn!("[editor] save and close: a draft has no open file to save it with");
             self.toast_error(DIALOG_SAVE_FAILED, "");
         }

@@ -556,3 +556,51 @@ fn a_bulk_closes_conflict_still_asks_the_user_about_the_changed_file() {
     s.editor_fetched(Fetch::FileWrite { path: "/p/b.md".into(), content: "ab".into() }, Ok(Value::Null));
     assert_eq!(titles(&s).len(), 2, "the bulk's other saves stay silent, as React stopping at the first failure would");
 }
+
+/// Two unsaved files side by side, `a.md` in both panes. The first pane's `a.md` is closed with
+/// Save, and its write is on the way. Returns the panes.
+fn closing_in_the_first_pane(s: &mut State) -> [String; 2] {
+    use model::workspace::{Direction, Event as Pane, Tab, editor_tab_id, leaves};
+    let tab = |path: &str| Tab::Editor { id: editor_tab_id(path), file_path: path.into() };
+    let files = vec![file("/p/a.md", true), file("/p/b.md", true)];
+    activate_project(s, "project-a", "/p", vec![json!({ "type": "editor", "filePath": "/p/a.md" })], files, "edit-/p/a.md");
+    dirty_editor(s, "/p/a.md");
+    dirty_editor(s, "/p/b.md");
+    let first = leaves(s.session.workspace.root())[0].id.clone();
+    s.session.workspace.step(Pane::AddTabToPane(first.clone(), tab("/p/c.md"), None));
+    s.session.workspace.step(Pane::SplitPane(first.clone(), Direction::Horizontal, tab("/p/a.md"), None, None));
+    let second = leaves(s.session.workspace.root())[1].id.clone();
+    s.session.workspace.step(Pane::AddTabToPane(second.clone(), tab("/p/b.md"), None));
+    s.session.workspace.close_in_pane(&first, &editor_tab_id("/p/a.md"));
+    s.session.workspace.save_and_close();
+    s.session.workspace.requests.clear();
+    s.save_and_close("/p/a.md".into());
+    [first, second]
+}
+
+fn tabs(s: &State) -> Vec<Vec<String>> {
+    let leaves = model::workspace::leaves(s.session.workspace.root());
+    leaves.into_iter().map(|leaf| leaf.tabs.iter().map(|tab| tab.id().to_owned()).collect()).collect()
+}
+
+#[test]
+fn a_tab_that_waits_for_its_save_closes_in_its_pane_though_another_close_asks_meanwhile() {
+    let mut s = State::default();
+    let [_, second] = closing_in_the_first_pane(&mut s);
+    s.session.workspace.close_in_pane(&second, "edit-/p/b.md");
+    assert_eq!(s.session.workspace.confirm_close.as_deref(), Some("/p/b.md"), "b.md asks");
+    s.editor_fetched(Fetch::FileWrite { path: "/p/a.md".into(), content: "ab".into() }, Ok(Value::Null));
+    assert_eq!(tabs(&s), [vec!["edit-/p/c.md"], vec!["edit-/p/a.md", "edit-/p/b.md"]]);
+    s.session.workspace.discard_and_close();
+    assert_eq!(tabs(&s), [vec!["edit-/p/c.md"], vec!["edit-/p/a.md"]], "b.md closes in its own pane too");
+}
+
+#[test]
+fn a_tab_whose_save_failed_does_not_close_with_a_later_save() {
+    let mut s = State::default();
+    closing_in_the_first_pane(&mut s);
+    let before = tabs(&s);
+    s.editor_fetched(Fetch::FileWrite { path: "/p/a.md".into(), content: "ab".into() }, refused());
+    s.session.workspace.saved("/p/a.md");
+    assert_eq!(tabs(&s), before);
+}
