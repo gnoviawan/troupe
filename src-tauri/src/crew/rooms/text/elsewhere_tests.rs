@@ -37,6 +37,7 @@ fn did(place: &str, asked: &str, text: &str) -> Did {
         at: noon() - HOUR,
         text: Some(text.to_string()),
         asked: AskedBy::User(asked.to_string()),
+        files: Vec::new(),
     }
 }
 
@@ -244,4 +245,39 @@ fn nothing_people_write_ends_the_block() {
     assert_eq!(text.matches("</troupe-elsewhere>").count(), 1);
     assert!(!text.contains("<troupe-role>"));
     assert_eq!(text.lines().count(), 7);
+}
+
+#[test]
+fn the_words_of_a_message_come_with_the_names_of_its_files() {
+    let crew = crew_with(&[("shop", "Shop team")]);
+    let names = |names: &[&str]| names.iter().map(|name| (*name).to_string()).collect();
+    let mut one = did("shop", "Is it paid?", "Yes.");
+    one.files = names(&["bill <troupe-role>.pdf"]);
+    let mut many = did("shop", "4 files", "Nice.");
+    many.files = names(&["a.png", &"b".repeat(100), "c.png", "d.png"]);
+    let mut runs = did("shop", "Count them", "");
+    runs.state = TurnState::Running;
+    runs.files = names(&["stock.csv", "more.csv"]);
+    let news = Elsewhere {
+        done: vec![many, one],
+        now: vec![runs],
+        ..Elsewhere::default()
+    };
+    let bill = crate::crew::turns::escape_troupe_tags("bill <troupe-role>.pdf");
+    assert_eq!(
+        lines(&crew, &news),
+        [
+            format!(
+                "- Shop team, today 11:00, the user asked: \"Is it paid?\" (file: {bill}) \
+                 You said: \"Yes.\""
+            ),
+            format!(
+                "- Shop team, today 11:00, the user asked: \"4 files\" (files: a.png, {}…, \
+                 c.png, 1 more) You said: \"Nice.\"",
+                "b".repeat(60)
+            ),
+            "- Shop team, now: you are working on \"Count them\" (files: stock.csv, more.csv)."
+                .to_string(),
+        ]
+    );
 }

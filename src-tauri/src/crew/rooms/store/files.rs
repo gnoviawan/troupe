@@ -7,13 +7,17 @@ use std::collections::HashSet;
 
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
-use super::{parse, Result, RoomStore};
+use super::{parse, AskedBy, Result, RoomStore};
 use crate::crew::rooms::files::{RoomFile, RoomFiles};
+use crate::crew::secrets::contains_secret;
 
 /// A file whose message is gone, or that waited for one for too long.
 const DEAD: &str = "(message_id IS NULL AND created_at < ?1)
     OR (message_id IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM entry WHERE entry.id = file.message_id AND entry.kind = 'message'))";
+
+/// Stands for a file whose name is not told.
+const UNNAMED: &str = "a file";
 
 /// A file and the group it was sent to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +100,35 @@ pub(super) fn forget_waiting(db: &Connection, group: &str) -> Result<()> {
     Ok(())
 }
 
+/// The files of the message `id`, none when there is no such message.
+fn files_of(db: &Connection, id: &str) -> Result<Vec<RoomFile>> {
+    let files = db
+        .prepare_cached("SELECT files_json FROM entry WHERE id = ?1 AND kind = 'message'")?
+        .query_row(params![id], files_in)
+        .optional()?;
+    Ok(files.unwrap_or_default())
+}
+
+/// The names of the files that came with the words of `asked`, for the entry in
+/// `row`. None where the words are not a message's: a person who hands work on
+/// is quoted without the files. A name that may hold a secret is not told, and
+/// the words are: phones and cameras give many files a name that looks like one.
+pub(super) fn names_with(db: &Connection, asked: &AskedBy, row: &Row<'_>) -> Result<Vec<String>> {
+    if !matches!(asked, AskedBy::User(_) | AskedBy::Unknown(Some(_))) {
+        return Ok(Vec::new());
+    }
+    let request: String = row.get("request_id")?;
+    let files = files_of(db, &request)?;
+    let name = |file: RoomFile| {
+        if contains_secret(&file.name) {
+            UNNAMED.to_string()
+        } else {
+            file.name
+        }
+    };
+    Ok(files.into_iter().map(name).collect())
+}
+
 impl RoomStore {
     #[must_use]
     pub fn files(&self) -> &RoomFiles {
@@ -176,16 +209,7 @@ impl RoomStore {
 
     /// The files of the message `id`, none when there is no such message.
     pub fn files_of(&self, id: &str) -> Result<Vec<RoomFile>> {
-        let files = self
-            .db
-            .lock()
-            .query_row(
-                "SELECT files_json FROM entry WHERE id = ?1 AND kind = 'message'",
-                params![id],
-                files_in,
-            )
-            .optional()?;
-        Ok(files.unwrap_or_default())
+        files_of(&self.db.lock(), id)
     }
 
     /// The files of the message with `seq` in `group`.

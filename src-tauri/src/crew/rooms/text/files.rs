@@ -6,6 +6,10 @@ use crate::crew::rooms::files::RoomFile;
 
 /// The tag of what the host says about files.
 const FILES: &str = "troupe-files";
+/// The files of one message that a line about it names.
+const MAX_NAMED: usize = 3;
+/// One name in such a line, in characters.
+const MAX_NAME: usize = 60;
 
 /// A file a member is told of.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +28,32 @@ pub struct Given {
 pub fn names_line(files: &[RoomFile]) -> String {
     let names: Vec<String> = files.iter().map(|file| one_line(&file.name)).collect();
     format!("Files: {}", names.join(", "))
+}
+
+/// The words of a message as they are `quoted` where its group is not, with the
+/// names of the `files` that came with it. No paths: a copy is the group's.
+#[must_use]
+pub(super) fn with_names(quoted: String, files: &[String]) -> String {
+    if files.is_empty() {
+        return quoted;
+    }
+    let mut names: Vec<String> = files
+        .iter()
+        .take(MAX_NAMED)
+        .map(|name| short_name(name))
+        .collect();
+    if let Some(more @ 1..) = files.len().checked_sub(MAX_NAMED) {
+        names.push(format!("{more} more"));
+    }
+    let what = if files.len() == 1 { "file" } else { "files" };
+    format!("{quoted} ({what}: {})", names.join(", "))
+}
+
+/// The start of a long name, on one line.
+fn short_name(name: &str) -> String {
+    let short: String = name.chars().take(MAX_NAME).collect();
+    let more = if short.len() < name.len() { "…" } else { "" };
+    format!("{}{more}", one_line(&short))
 }
 
 /// The hidden block about the files of the message the turn is for, and about

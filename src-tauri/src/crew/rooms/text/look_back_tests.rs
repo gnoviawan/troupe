@@ -37,6 +37,7 @@ fn piece(place: Place, asked: AskedBy, text: Option<&str>) -> Piece {
         state: TurnState::Done,
         reason: None,
         asked,
+        files: Vec::new(),
         ask: None,
         text: text.map(str::to_string),
     }

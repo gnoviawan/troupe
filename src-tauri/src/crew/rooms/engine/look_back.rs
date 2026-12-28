@@ -374,6 +374,7 @@ impl RoomsEngine {
             },
             reason: None,
             asked,
+            files: Vec::new(),
             ask: None,
             text: talk.said,
         })

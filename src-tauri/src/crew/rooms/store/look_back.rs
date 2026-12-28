@@ -6,6 +6,7 @@ use std::ops::ControlFlow;
 use rusqlite::{named_params, Connection, OptionalExtension, Row};
 
 use super::elsewhere::asked_by;
+use super::files::names_with;
 use super::{change_turn, parse, read_turn, word, AskedBy, Result, RoomStore, Turn};
 use crate::crew::place::Place;
 use crate::crew::rooms::model::TurnState;
@@ -58,6 +59,8 @@ pub struct Piece {
     pub state: TurnState,
     pub reason: Option<String>,
     pub asked: AskedBy,
+    /// The names of the files that came with the message in `asked`.
+    pub files: Vec<String>,
     /// The whole of what a teammate asked for.
     pub ask: Option<String>,
     pub text: Option<String>,
@@ -66,13 +69,13 @@ pub struct Piece {
 impl Piece {
     /// Everything in it that somebody wrote.
     pub fn words(&self) -> impl Iterator<Item = &str> {
-        [
+        let said = [
             self.asked.request(),
             self.ask.as_deref(),
             self.text.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
+        ];
+        let names = self.files.iter().map(String::as_str);
+        said.into_iter().flatten().chain(names)
     }
 }
 
@@ -285,6 +288,12 @@ fn piece(db: &Connection, row: &Row<'_>) -> Result<Piece> {
         (None, AskedBy::Nobody) => Place::Initiative,
         (None, _) => Place::Personal,
     };
+    // What others posted is told in the group itself, which has the files.
+    let files = if is_own {
+        names_with(db, &asked, row)?
+    } else {
+        Vec::new()
+    };
     Ok(Piece {
         id: PieceId::Entry(row.get("seq")?),
         at: row.get("at")?,
@@ -293,6 +302,7 @@ fn piece(db: &Connection, row: &Row<'_>) -> Result<Piece> {
         state: word(row, "state")?.unwrap_or(TurnState::Done),
         reason: row.get("reason")?,
         asked,
+        files,
         ask: if is_own { row.get("ask")? } else { None },
         text: row.get("text")?,
     })
