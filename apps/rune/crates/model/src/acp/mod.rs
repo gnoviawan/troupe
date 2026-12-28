@@ -452,6 +452,9 @@ pub struct Book {
     /// credential.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub remembered_auth_methods: BTreeMap<String, String>,
+    /// Agents whose stop the host hasn't answered yet (`stoppingAgentIds`).
+    #[serde(skip)]
+    pub(crate) stopping_agents: BTreeSet<String>,
     /// `agent\0method` to the authenticate in flight.
     #[serde(skip)]
     pub(crate) auth_flights: BTreeMap<String, FlightId>,

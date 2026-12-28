@@ -40,7 +40,7 @@ import {
   parseReuseKey
 } from '../acp-reuse-keys'
 import { _resetComposerSessionsForTesting } from './composer-options'
-import { ephemeralSessionIds } from './ephemeral-ids'
+import { ephemeralSessionIds, stoppingAgentIds } from './ephemeral-ids'
 import {
   isReusableStatus,
   keepCreatedAt,
@@ -1012,7 +1012,11 @@ export function ensureLiveAgent(
   }
 
   const existing = get().configToLiveAgent[reuseKey]
-  if (existing && isReusableStatus(get().agentStatus[existing])) {
+  if (
+    existing &&
+    isReusableStatus(get().agentStatus[existing]) &&
+    !stoppingAgentIds.has(existing)
+  ) {
     if (options.holder) holdAgent(existing, options.holder)
     return Promise.resolve(existing)
   }

@@ -940,7 +940,11 @@ export function isLivePreparedSession(
   sessionId: SessionId
 ): boolean {
   const session = state.sessions[sessionId]
-  return session?.status === 'active' && state.agentStatus[session.agentId] === 'connected'
+  return (
+    session?.status === 'active' &&
+    state.agentStatus[session.agentId] === 'connected' &&
+    !stoppingAgentIds.has(session.agentId)
+  )
 }
 
 /**

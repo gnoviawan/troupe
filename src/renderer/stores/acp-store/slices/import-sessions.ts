@@ -10,6 +10,7 @@ import { acpApi } from '@/lib/acp-api'
 import { AcpTransportError } from '@/lib/acp-transport'
 import { logFrontendError } from '@/lib/log-api'
 import { agentReuseKey } from '../../acp-reuse-keys'
+import { stoppingAgentIds } from '../ephemeral-ids'
 import { ensureLiveAgent, resolveSpawnProject, runsCurrentLaunch } from '../shared-state'
 import type { AcpState, ImportSessionOutcome } from '../types'
 import { withAuthRetry } from './agent'
@@ -37,6 +38,7 @@ export const createImportSlice: StateCreator<AcpState, [], [], ImportSliceState>
     const agentId =
       live &&
       get().agentStatus[live] === 'connected' &&
+      !stoppingAgentIds.has(live) &&
       runsCurrentLaunch(get(), live, configId, trimmedCwd, projectId)
         ? live
         : await ensureLiveAgent(get, set, configId, trimmedCwd, { projectId })

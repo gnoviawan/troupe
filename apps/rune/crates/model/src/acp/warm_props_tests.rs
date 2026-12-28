@@ -34,8 +34,7 @@ enum Step {
     Cancel(usize, usize),
     /// The user closes one of the chats.
     Close(Index),
-    /// The app closes a session of the pool, or stops an agent, by itself (#792). The host does
-    /// so at once: until it has, the app still counts on the agent (#3721).
+    /// The app closes a session of the pool, or stops an agent, by itself (#792).
     ClosePooled(Index),
     Kill(Index),
     /// The project gets another account for the config.
@@ -89,6 +88,8 @@ struct World {
     accounts: BTreeMap<(String, String), usize>,
     /// The commands the host has carried out and not answered.
     replies: Vec<(Effect, Result<Value, String>)>,
+    /// The chats of the agents that the app stopped.
+    given_up: Vec<String>,
     /// The sessions that were in the pool.
     pooled: BTreeSet<String>,
     /// The claim that runs: what it asked for.
@@ -119,6 +120,7 @@ impl World {
             sessions: BTreeMap::new(),
             accounts: BTreeMap::new(),
             replies: Vec::new(),
+            given_up: Vec::new(),
             pooled: BTreeSet::new(),
             claim: None,
         };
@@ -169,6 +171,7 @@ impl World {
             }
             Effect::NewSession { agent_id, cwd, ephemeral, promotable, .. } => {
                 prop_assert!(*ephemeral && *promotable, "a warm session is not saved before a chat has it");
+                prop_assert!(!self.state.book.stopping_agents.contains(agent_id), "a session is asked for on {}, which is being stopped", agent_id);
                 if self.agent_runs(agent_id) {
                     let id = format!("s{}", self.sessions.len());
                     self.sessions.insert(id.clone(), Session { agent: agent_id.clone(), cwd: cwd.clone(), open: true, promoted: false, chat: false });
@@ -261,14 +264,18 @@ impl World {
                     return Ok(());
                 }
                 self.apply(event("closeSession", json!(at.get(&pooled))))?;
-                self.answer_last()
+                // Nobody can ask for it meanwhile.
+                self.answer(self.replies.len() - 1, true)
             }
             Step::Kill(at) => {
                 let Some(id) = self.known_agent(*at) else { return Ok(()) };
                 // Its chats are given up with it.
-                self.sessions.values_mut().filter(|session| session.agent == id).for_each(|session| session.chat = false);
-                self.apply(event("killAgent", json!(id)))?;
-                self.answer_last()
+                for (session, state) in self.sessions.iter_mut().filter(|(_, session)| session.agent == id) {
+                    if std::mem::take(&mut state.chat) {
+                        self.given_up.push(session.clone());
+                    }
+                }
+                self.apply(event("killAgent", json!(id)))
             }
             Step::Renew(config, place) => {
                 let project = PLACES[*place].1;
@@ -294,10 +301,6 @@ impl World {
         }
     }
 
-    fn answer_last(&mut self) -> Result<(), TestCaseError> {
-        self.answer(self.replies.len() - 1, true)
-    }
-
     fn answer(&mut self, at: usize, ok: bool) -> Result<(), TestCaseError> {
         let (effect, mut reply) = self.replies.remove(at);
         if !ok {
@@ -310,6 +313,14 @@ impl World {
                 (Effect::NewSession { .. }, Ok(session)) => {
                     self.sessions.get_mut(session["sessionId"].as_str().expect("a session")).expect("a session").open = false;
                     reply = Err("no session".into());
+                }
+                // It runs on, with its chats.
+                (Effect::KillAgent { agent_id, .. }, Ok(_)) => {
+                    self.agents.get_mut(agent_id).expect("an agent").runs = true;
+                    for (id, session) in self.sessions.iter_mut().filter(|(_, session)| session.agent == *agent_id) {
+                        session.chat = session.chat || self.given_up.contains(id);
+                    }
+                    reply = Err("it can't stop".into());
                 }
                 _ => {}
             }
@@ -328,12 +339,16 @@ impl World {
     /// session is on the project's account of now; later the next use sees to that.
     fn check(&mut self) -> Result<(), TestCaseError> {
         for (key, id) in &self.state.prepared_sessions {
-            prop_assert!(self.lives(id), "the slot {:?} holds {}, which is gone", key, id);
-            prop_assert!(!self.sessions[id].chat, "the slot {:?} holds {}, which a chat has", key, id);
             if self.pooled.insert(id.clone()) {
                 let agent = &self.agents[&self.sessions[id].agent];
                 prop_assert_eq!(agent.account, self.account(&agent.config, &agent.project), "{} enters the pool on an old account", id);
             }
+            // It isn't given out while its agent is being stopped (#3721), and goes with it.
+            if self.state.book.stopping_agents.contains(&self.sessions[id].agent) {
+                continue;
+            }
+            prop_assert!(self.lives(id), "the slot {:?} holds {}, which is gone", key, id);
+            prop_assert!(!self.sessions[id].chat, "the slot {:?} holds {}, which a chat has", key, id);
         }
         Ok(())
     }
@@ -349,6 +364,7 @@ impl World {
         prop_assert!(self.replies.is_empty(), "it never comes to rest");
         prop_assert!(self.state.prepare_keys_in_flight().is_empty(), "{:?} still start", self.state.prepare_keys_in_flight());
         prop_assert!(self.state.preparing_chat_keys.is_empty(), "the launcher still waits");
+        prop_assert!(self.state.book.stopping_agents.is_empty(), "an agent is still being stopped");
         for (id, session) in &self.sessions {
             let pooled = self.state.prepared_sessions.values().any(|held| held == id);
             prop_assert!(!self.lives(id) || pooled || session.chat, "{} lives and nobody has it", id);
@@ -359,7 +375,7 @@ impl World {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(1024))]
+    #![proptest_config(ProptestConfig::with_cases(2048))]
 
     /// A warm session goes to one chat at most, of its own agent, folder, project and account, and
     /// is never taken from it. One that no chat takes is in the pool or closed.
