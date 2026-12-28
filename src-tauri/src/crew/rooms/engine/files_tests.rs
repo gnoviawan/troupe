@@ -411,3 +411,25 @@ async fn who_was_let_go_meanwhile_gets_no_file_and_no_new_folder() {
     assert!(!host.crew.homes().home_dir(&ben).exists());
     assert!(host.engine.store.copies_for("ben").unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_look_that_panicked_does_not_keep_the_next_ones_from_removing() {
+    let host = host(&["ana"], Some("ana"));
+    host.agent("ana", vec![]);
+    let photo = file(&host, "photo.png", PNG);
+    let (_, turns) = send(&host, "Go", &[&photo], &[]);
+    host.ended(&turns[0].id).await;
+    let breaks = &host.engine.store.files().breaks;
+    breaks.store(true, Ordering::SeqCst);
+    host.engine.store.delete_group(GROUP).unwrap();
+    let mut had_panicked = false;
+    for _ in 0..400 {
+        host.engine.wake();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        had_panicked |= !breaks.load(Ordering::SeqCst);
+        if !has_bytes(&host, &photo) {
+            break;
+        }
+    }
+    assert!(had_panicked && !has_bytes(&host, &photo));
+}

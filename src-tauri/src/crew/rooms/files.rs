@@ -238,6 +238,9 @@ pub struct RoomFiles {
     /// The threads that wrote or read bytes.
     #[cfg(test)]
     pub(crate) used_on: parking_lot::Mutex<Vec<std::thread::ThreadId>>,
+    /// The next one that reads bytes panics.
+    #[cfg(test)]
+    pub(crate) breaks: std::sync::atomic::AtomicBool,
 }
 
 impl RoomFiles {
@@ -248,6 +251,8 @@ impl RoomFiles {
             folder: store.with_file_name(FOLDER),
             #[cfg(test)]
             used_on: parking_lot::Mutex::default(),
+            #[cfg(test)]
+            breaks: std::sync::atomic::AtomicBool::default(),
         }
     }
 
@@ -323,7 +328,11 @@ impl RoomFiles {
 
     fn read_at(&self, path: &Path) -> io::Result<Vec<u8>> {
         #[cfg(test)]
-        self.used_on.lock().push(std::thread::current().id());
+        {
+            self.used_on.lock().push(std::thread::current().id());
+            let breaks = self.breaks.swap(false, std::sync::atomic::Ordering::SeqCst);
+            assert!(!breaks, "a test wants a panic here");
+        }
         if !fs::symlink_metadata(path)?.is_file() {
             return Err(io::Error::other("not a regular file"));
         }

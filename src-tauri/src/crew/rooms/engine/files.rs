@@ -36,6 +36,20 @@ pub(super) enum Removing {
     RunsAgain,
 }
 
+/// The engine on the thread that removes files. When that thread panics, the
+/// next look starts another one.
+struct Remover(Arc<RoomsEngine>);
+
+impl Drop for Remover {
+    fn drop(&mut self) {
+        // Every other end says so itself, and another one may run by now.
+        if std::thread::panicking() {
+            log::error!("[crew-rooms] removing files stopped; the next look goes on");
+            *self.0.removing.lock() = Removing::Nothing;
+        }
+    }
+}
+
 /// What became of a file that was dead when it was looked up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Removed {
@@ -220,10 +234,10 @@ impl RoomsEngine {
             return false;
         }
         *removing = Removing::Runs;
-        let engine = Arc::clone(self);
+        let remover = Remover(Arc::clone(self));
         runtime.spawn_blocking(move || loop {
-            engine.remove_files();
-            let mut removing = engine.removing.lock();
+            remover.0.remove_files();
+            let mut removing = remover.0.removing.lock();
             if *removing == Removing::Runs {
                 *removing = Removing::Nothing;
                 return;
