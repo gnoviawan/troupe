@@ -286,10 +286,10 @@ class FilesViewModel(
 
     // ---- root --------------------------------------------------------------------------------
 
-    /** The Files tab comes on screen: read its folder and Git, and pick the page again unless the person did. */
+    /** The Files tab comes on screen: read its folder and Git, drop an old error, and pick the page again unless the person did. */
     fun open() {
         opened = true
-        model.update { it.copy(pickAgain = !it.picked) }
+        model.update { it.copy(pickAgain = !it.picked, notice = null, changes = it.changes.copy(trouble = null)) }
         reload()
     }
 
