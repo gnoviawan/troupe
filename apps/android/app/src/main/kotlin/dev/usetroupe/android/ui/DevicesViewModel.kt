@@ -68,7 +68,11 @@ class DevicesViewModel(
         val confirm: DeviceConfirm? = null,
         val busy: Boolean = false,
         val error: String? = null,
+        val cameIn: String? = null,
     )
+
+    /** Computers whose Troupe cannot change what a device may do, until they connect again. */
+    private val tooOld = MutableStateFlow<Set<String>>(emptySet())
 
     private val local = MutableStateFlow(Local())
     private val _nav = MutableSharedFlow<DevicesNav>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -84,22 +88,32 @@ class DevicesViewModel(
         ws?.devices?.state?.map { Source(ws.hostId, it) } ?: flowOf(Source(ws?.hostId, DevicesState.Unknown))
     }
 
-    val state: StateFlow<DevicesUiState> = combine(source, sessions.links, hosts.hosts, local) { source, links, saved, all ->
+    val state: StateFlow<DevicesUiState> = combine(source, sessions.links, hosts.hosts, local, tooOld) { source, links, saved, all, tooOld ->
         val link = links[source.hostId] as? LinkState.Connected
         if (source.hostId != null && link?.deviceId != null) phoneIds[source.hostId] = link.deviceId
         val mine = all.takeIf { it.hostId == source.hostId } ?: Local(source.hostId)
         val body = body(source, mine, connected = link != null)
+        val computer = saved?.firstOrNull { it.hostId == source.hostId }?.name.orEmpty()
         DevicesUiState(
-            computer = saved?.firstOrNull { it.hostId == source.hostId }?.name.orEmpty(),
+            computer = computer,
             connected = link != null,
             body = body,
             changesAllowed = link?.write != false,
+            accessLocked = DevicesCopy.updateToChange(computer).takeIf { source.hostId in tooOld },
             opened = (body as? DevicesBody.Ready)?.devices?.firstOrNull { it.id == mine.openedId },
             confirm = mine.confirm,
             busy = mine.busy || link == null,
             error = mine.error ?: DevicesCopy.OFFLINE.takeIf { link == null && body is DevicesBody.Ready },
+            cameIn = mine.cameIn,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DevicesUiState())
+
+    init {
+        // A computer that was updated comes back over a new connection.
+        viewModelScope.launch {
+            sessions.links.collect { links -> tooOld.update { ids -> ids.filterTo(mutableSetOf()) { links[it] is LinkState.Connected } } }
+        }
+    }
 
     private fun body(source: Source, mine: Local, connected: Boolean): DevicesBody = when (val devices = source.devices) {
         DevicesState.Unknown -> if (connected) DevicesBody.Loading else DevicesBody.Note(DevicesCopy.OFFLINE)
@@ -123,10 +137,17 @@ class DevicesViewModel(
         return copy(may = answer.may, typed = answer.typed, wrongCode = answer.wrongCode, busy = answer.busy || !connected)
     }
 
-    /** The page opened: what changed while nobody looked. */
+    /** The page opened: what changed while nobody looked. What went wrong before is old news. */
     fun refresh() {
+        edit { it.copy(error = null) }
         viewModelScope.launch { sessions.workspace.value?.devices?.refresh() }
     }
+
+    /** [name] got in over a link made here, without being asked about. */
+    fun cameIn(name: String) = edit { it.copy(cameIn = name) }
+
+    /** The page is gone from the screen, and its news with it. */
+    fun left() = edit { it.copy(cameIn = null) }
 
     fun onEvent(event: DevicesEvent) {
         when (event) {
@@ -155,7 +176,7 @@ class DevicesViewModel(
             device.may == may || device.oldLink -> Unit
             may == DeviceMay.MakeChanges -> edit { it.copy(confirm = DeviceConfirm.Raise(device), error = null) }
             device.thisPhone -> edit { it.copy(confirm = DeviceConfirm.LowerThisPhone(device), error = null) }
-            else -> change { it.setAccess(DeviceId(device.id), DevicesMapping.access(may)) }
+            else -> setAccess(device, may)
         }
     }
 
@@ -167,39 +188,51 @@ class DevicesViewModel(
                 val may = if (confirm.ask.wantsChanges) DeviceMay.MakeChanges else confirm.ask.may
                 answering(confirm.ask.id) { it.approve(DeviceId(confirm.ask.id), confirm.code, DevicesMapping.access(may)) }
             }
-            is DeviceConfirm.Raise -> change { it.setAccess(confirm.device.deviceId, DevicesMapping.access(DeviceMay.MakeChanges)) }
-            is DeviceConfirm.LowerThisPhone -> change { it.setAccess(confirm.device.deviceId, DevicesMapping.access(DeviceMay.ViewOnly)) }
-            is DeviceConfirm.Remove -> change(leaves = confirm.device.thisPhone) { it.remove(confirm.device.deviceId) }
+            is DeviceConfirm.Raise -> setAccess(confirm.device, DeviceMay.MakeChanges)
+            is DeviceConfirm.LowerThisPhone -> setAccess(confirm.device, DeviceMay.ViewOnly)
+            is DeviceConfirm.Remove -> change(confirm.device, leaves = confirm.device.thisPhone) { it.remove(DeviceId(confirm.device.id)) }
         }
     }
 
-    private val DeviceRowUi.deviceId get() = DeviceId(id)
+    private fun setAccess(device: DeviceRowUi, may: DeviceMay) {
+        val hostId = sessions.workspace.value?.hostId ?: return
+        change(device) { api ->
+            api.setAccess(DeviceId(device.id), DevicesMapping.access(may)).also { if (it == DeviceResult.TooOld) tooOld.update { ids -> ids + hostId } }
+        }
+    }
 
     /** A change to the device whose sheet is open; it closes once the computer took it. */
-    private fun change(leaves: Boolean = false, call: suspend (DevicesApi) -> DeviceResult) {
-        val api = sessions.workspace.value?.devices ?: return
+    private fun change(device: DeviceRowUi, leaves: Boolean = false, call: suspend (DevicesApi) -> DeviceResult) {
+        val workspace = sessions.workspace.value ?: return
+        val api = workspace.devices ?: return
+        val computer = state.value.computer
         if (current().busy) return
         edit { it.copy(busy = true, error = null) }
         viewModelScope.launch {
             val result = call(api)
-            edit { it.copy(busy = false, openedId = if (result == DeviceResult.Done) null else it.openedId, error = DevicesMapping.error(result)) }
-            if (leaves && result == DeviceResult.Done) _nav.emit(DevicesNav.Left)
+            val done = result == DeviceResult.Done
+            settle(workspace.hostId) {
+                it.copy(busy = false, openedId = it.openedId.takeUnless { id -> done && id == device.id }, error = DevicesMapping.error(result, computer))
+            }
+            if (leaves && done && sessions.workspace.value.let { it == null || it.hostId == workspace.hostId }) _nav.emit(DevicesNav.Left)
         }
     }
 
     /** An answer to a waiting device. */
     private fun answering(id: String, call: suspend (DevicesApi) -> DeviceResult) {
-        val api = sessions.workspace.value?.devices ?: return
+        val workspace = sessions.workspace.value ?: return
+        val api = workspace.devices ?: return
+        val computer = state.value.computer
         if (current().answers[id]?.busy == true) return
         answer(id) { it.copy(busy = true) }
         edit { it.copy(error = null) }
         viewModelScope.launch {
             val result = call(api)
             // Without its code the card asks for it: the device shows a new one.
-            edit {
+            settle(workspace.hostId) {
                 it.copy(
                     answers = if (result == DeviceResult.WrongCode) it.answers + (id to Answer(forCode = null, wrongCode = true)) else it.answers - id,
-                    error = DevicesMapping.error(result),
+                    error = DevicesMapping.error(result, computer),
                 )
             }
         }
@@ -215,4 +248,7 @@ class DevicesViewModel(
     private fun current(): Local = local.value.takeIf { it.hostId == sessions.workspace.value?.hostId } ?: Local(sessions.workspace.value?.hostId)
 
     private fun edit(change: (Local) -> Local) = local.update { change(current()) }
+
+    /** What came of a request to [hostId]. It can take a minute, and another computer may be on the screen by then. */
+    private fun settle(hostId: String, change: (Local) -> Local) = local.update { if (it.hostId == hostId) change(it) else it }
 }

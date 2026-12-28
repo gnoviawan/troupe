@@ -60,7 +60,7 @@ fun AddHostScreen(
         },
         contentPadding = PaddingValues(0.dp),
     ) {
-        Segment(TABS, state.tab, { onEvent(AddHostEvent.SelectTab(it)) }, ConnectCopy.ADD_TITLE, Modifier.padding(horizontal = FormEdge, vertical = 4.dp))
+        Segment(TABS, state.tab, { onEvent(AddHostEvent.SelectTab(it)) }, ConnectCopy.ADD_TITLE, Modifier.padding(horizontal = FormEdge, vertical = 4.dp), wrap = true)
         val steps = Modifier.padding(start = TroupeLayout.TextEdge, end = TroupeLayout.TextEdge, top = 16.dp, bottom = 16.dp)
         when (state.tab) {
             AddComputerTab.Screen -> Column(steps) { ScreenTab(state.login, state.watching, onEvent) }

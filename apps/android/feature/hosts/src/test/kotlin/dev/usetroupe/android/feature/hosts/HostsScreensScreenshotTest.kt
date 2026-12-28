@@ -10,13 +10,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.PopoverAnchor
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.popoverAnchor
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -165,8 +170,13 @@ class HostsScreensScreenshotTest {
 
     @Test
     @Config(qualifiers = "w360dp-h740dp-xxhdpi", fontScale = 2f)
-    fun aAddComputerLargeText() = capture("a_add_computer_link_text200_360_dark") {
-        AddHostScreen(HostsFakes.addComputerLink, HostsFakes.pairingEntryError, {}, {})
+    fun aAddComputerLargeText() {
+        capture("a_add_computer_link_text200_360_dark") { AddHostScreen(HostsFakes.addComputerLink, HostsFakes.pairingEntryError, {}, {}) }
+        for (tab in listOf("It has a screen", "It's a server", "I have a link")) {
+            val drawn = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithText(tab, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(drawn) }
+            assertFalse("$tab is cut", drawn.single().hasVisualOverflow)
+        }
     }
 
     @Test

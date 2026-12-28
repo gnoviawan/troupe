@@ -82,6 +82,8 @@ data class DevicesUiState(
     val body: DevicesBody = DevicesBody.Loading,
     /** False when the computer lets every device only look. */
     val changesAllowed: Boolean = true,
+    /** Why this computer takes no change of what a device may do from here: its Troupe is older. */
+    val accessLocked: String? = null,
     /** The device whose sheet is open. */
     val opened: DeviceRowUi? = null,
     val confirm: DeviceConfirm? = null,
@@ -89,6 +91,8 @@ data class DevicesUiState(
     val busy: Boolean = false,
     /** What went wrong with the last change. */
     val error: String? = null,
+    /** Who just came in over a link made on this phone. */
+    val cameIn: String? = null,
 )
 
 sealed interface DevicesEvent {
@@ -169,6 +173,9 @@ object DevicesCopy {
 
     const val GONE = "This device was already answered or removed somewhere else."
     const val NOT_ANSWERED = "The computer did not answer. Check the list before you try again."
+    fun updateToChange(computer: String): String = "Update Troupe on ${computer.ifEmpty { "this computer" }} to change this from here."
+    fun updateToAdd(computer: String): String = "Update Troupe on ${computer.ifEmpty { "this computer" }} to add a device from here."
+    fun cameIn(name: String): String = "$name can now open this computer. It can only look."
     const val LOST_ACCESS = "This phone may no longer manage devices."
 
     fun letInTitle(name: String): String = "Approve $name?"

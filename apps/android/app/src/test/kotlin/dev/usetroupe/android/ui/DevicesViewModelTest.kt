@@ -230,6 +230,37 @@ class DevicesViewModelTest {
     }
 
     @Test
+    fun aComputerThatIsTooOldToChangeAccessSaysSoAndTheRowsStayOff() = runTest(main.dispatcher) {
+        val update = "Update Troupe on Studio to change this from here."
+        val vm = model()
+        devices.result = DeviceResult.TooOld
+        send(vm, DevicesEvent.Open("tablet"), DevicesEvent.SetMay(DeviceMay.MakeChanges), DevicesEvent.Confirm)
+        assertEquals(update, vm.state.value.error)
+        assertEquals(update, vm.state.value.accessLocked)
+        send(vm, DevicesEvent.CloseDevice, DevicesEvent.Open("laptop"))
+        assertNull(vm.state.value.error)
+        assertEquals("still off for the next device", update, vm.state.value.accessLocked)
+
+        sessions.setLink(LinkState.Reconnecting(1))
+        runCurrent()
+        sessions.setLink(LinkState.Connected(write = true, deviceId = "phone"))
+        runCurrent()
+        assertNull("it may be updated by now", vm.state.value.accessLocked)
+    }
+
+    @Test
+    fun whoCameInIsSaidUntilThePageIsLeft() = runTest(main.dispatcher) {
+        val vm = model()
+        vm.cameIn("Firefox on Linux")
+        vm.refresh()
+        runCurrent()
+        assertEquals("Firefox on Linux", vm.state.value.cameIn)
+        vm.left()
+        runCurrent()
+        assertNull(vm.state.value.cameIn)
+    }
+
+    @Test
     fun anOldErrorIsGoneWhenThePageOpensAgain() = runTest(main.dispatcher) {
         val vm = model()
         devices.result = DeviceResult.Gone

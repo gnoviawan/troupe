@@ -75,6 +75,9 @@ sealed interface DeviceResult {
     /** The computer lets every device only look. */
     data object ViewOnlyPolicy : DeviceResult
 
+    /** The computer is older than the app and does not know this change. */
+    data object TooOld : DeviceResult
+
     /** [message] is the computer's own words, or null when it did not answer. */
     data class Failed(val message: String?) : DeviceResult
 }
@@ -91,6 +94,9 @@ sealed interface PairingResult {
     data object NoRoute : PairingResult
 
     data object TooManyWaiting : PairingResult
+
+    /** The computer is older than the app and makes no link for a phone. */
+    data object TooOld : PairingResult
 
     data class Failed(val message: String?) : PairingResult
 
@@ -151,7 +157,7 @@ class DevicesRepository(private val link: HostLink, private val scope: Coroutine
             when {
                 list != null -> _state.value = DevicesState.Ready(list.mapNotNull { it.toDevice(codes.value[it.id]) })
                 reply.errOrNull()?.code?.value == FORBIDDEN -> _state.value = DevicesState.NotAllowed
-                reply.errOrNull()?.code == WsErrorCode.Unsupported -> _state.value = DevicesState.Unsupported
+                reply.errOrNull()?.code in setOf(WsErrorCode.NotImplemented, WsErrorCode.Unsupported) -> _state.value = DevicesState.Unsupported
                 else -> DataLog.warn("devices.list failed: ${reply.failureLabel()}")
             }
         }
@@ -159,8 +165,8 @@ class DevicesRepository(private val link: HostLink, private val scope: Coroutine
 
     override suspend fun approve(id: DeviceId, code: String, access: DeviceAccess): DeviceResult {
         val reply = link.request(DeviceMethods.Approve, DevicesApprovePayload(id, code, access))
-        // The device asked again and shows a new code: the old one must not be offered for comparing.
-        if (reply.toDeviceResult() == DeviceResult.WrongCode) codes.update { it - id }
+        // The device asked again and shows a new code: the old one must not be offered for comparing. The new one may be here already.
+        if (reply.toDeviceResult() == DeviceResult.WrongCode) codes.update { if (it[id] == code) it - id else it }
         return settle(reply) { device, changed -> if (device.id == changed.id) changed.toDevice(null) else device }
     }
 
@@ -187,6 +193,7 @@ class DevicesRepository(private val link: HostLink, private val scope: Coroutine
             "PAIRING_NOT_AUTHORIZED", "AUTH_NOT_APPROVED", "AUTH_REVOKED" -> PairingResult.NotAllowed
             "PAIRING_UNAVAILABLE", "AUTH_UNAVAILABLE", "REMOTE_POLICY_OFF" -> PairingResult.NoRoute
             "PAIRING_PENDING_LIMIT" -> PairingResult.TooManyWaiting
+            WsErrorCode.NotImplemented.value -> PairingResult.TooOld
             else -> PairingResult.Failed(reply.errOrNull()?.message?.ifBlank { null })
         }
     }
@@ -210,6 +217,7 @@ class DevicesRepository(private val link: HostLink, private val scope: Coroutine
             "DEVICE_NOT_FOUND", "DEVICE_NOT_PENDING", "DEVICE_NOT_APPROVED", "DEVICE_REVOKED" -> DeviceResult.Gone
             FORBIDDEN -> DeviceResult.NotAllowed
             "REMOTE_POLICY_VIEW_ONLY" -> DeviceResult.ViewOnlyPolicy
+            WsErrorCode.NotImplemented.value -> DeviceResult.TooOld
             else -> DeviceResult.Failed(error.message.ifBlank { null })
         }
     }

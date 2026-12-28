@@ -21,8 +21,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -68,6 +70,7 @@ fun DevicesScreen(state: DevicesUiState, onEvent: (DevicesEvent) -> Unit) {
     ) {
         ComputerLead(state.computer, state.connected, DevicesCopy.LEAD)
         if (state.error != null && state.opened == null) PageError(state.error)
+        if (state.cameIn != null) RowNote(DevicesCopy.cameIn(state.cameIn), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         when (val body = state.body) {
             DevicesBody.Loading -> Box(Modifier.padding(start = TroupeLayout.TextEdge, top = 12.dp)) { TroupeSpinner(size = 16.dp) }
             is DevicesBody.Note -> RowNote(body.text)
@@ -231,17 +234,19 @@ private fun ColumnScope.MayRows(device: DeviceRowUi, state: DevicesUiState, onEv
         title = DeviceMay.ViewOnly.word,
         subtitle = DevicesCopy.VIEW_ONLY_DETAIL,
         selected = device.may == DeviceMay.ViewOnly,
-        enabled = !state.busy,
+        enabled = !state.busy && state.accessLocked == null,
         onClick = { onEvent(DevicesEvent.SetMay(DeviceMay.ViewOnly)) },
     )
     SheetRow(
         title = DeviceMay.MakeChanges.word,
         subtitle = DevicesCopy.MAKE_CHANGES_DETAIL,
         selected = device.may == DeviceMay.MakeChanges,
-        enabled = state.changesAllowed && !state.busy,
+        enabled = state.changesAllowed && !state.busy && state.accessLocked == null,
         reason = if (state.changesAllowed) null else DevicesCopy.COMPUTER_VIEW_ONLY,
         onClick = { onEvent(DevicesEvent.SetMay(DeviceMay.MakeChanges)) },
     )
+    // The answer to the change says the same words over the rows already.
+    if (state.accessLocked != null && state.accessLocked != state.error) RowNote(state.accessLocked)
 }
 
 @Composable

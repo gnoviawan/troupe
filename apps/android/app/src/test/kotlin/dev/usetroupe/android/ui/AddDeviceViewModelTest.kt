@@ -19,6 +19,8 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -30,12 +32,15 @@ class AddDeviceViewModelTest {
     private fun asking(id: String) = ComputerDevice(DeviceId(id), id, "", 1, DeviceAccess.ViewOnly, ask = DeviceAsk.Connect)
 
     private val devices = FakeDevices(asking("old"))
-    private var arrivals = 0
+    private val arrivals = mutableListOf<AddDeviceViewModel.Arrival>()
+
+    /** What the phone slept: the clock of the coroutines stands still then, the computer's does not. */
+    private var slept = 0L
 
     private fun TestScope.model(): AddDeviceViewModel {
-        val vm = AddDeviceViewModel(FakeSessions(FakeWorkspace().also { it.devices = devices }), FakeHostsPort())
+        val vm = AddDeviceViewModel(FakeSessions(FakeWorkspace().also { it.devices = devices }), FakeHostsPort(), elapsed = { testScheduler.currentTime + slept })
         backgroundScope.launch { vm.state.collect {} }
-        backgroundScope.launch { vm.arrived.collect { arrivals++ } }
+        backgroundScope.launch { vm.arrived.collect { arrivals += it } }
         runCurrent()
         return vm
     }
@@ -57,14 +62,35 @@ class AddDeviceViewModelTest {
     }
 
     @Test
+    fun aCodeRunsOutWhileThePhoneSleeps() = runTest(main.dispatcher) {
+        val vm = model()
+        vm.open()
+        runCurrent()
+        slept = 300_000
+        advanceTimeBy(1_001)
+        assertEquals(AddDeviceStage.Expired, vm.state.value.stage)
+    }
+
+    @Test
+    fun aComputerThatIsTooOldSaysSo() = runTest(main.dispatcher) {
+        devices.pairing = PairingResult.TooOld
+        val vm = model()
+        vm.open()
+        runCurrent()
+        val stage = vm.state.value.stage as AddDeviceStage.Failed
+        assertTrue(stage.message, stage.message.startsWith("Update Troupe on "))
+        assertFalse(stage.canRetry)
+    }
+
+    @Test
     fun theDeviceThatAsksEndsThePageAndOneThatWaitedBeforeDoesNot() = runTest(main.dispatcher) {
         val vm = model()
         vm.open()
         runCurrent()
-        assertEquals(0, arrivals)
+        assertEquals(0, arrivals.size)
         devices.show(asking("old"), asking("new"))
         runCurrent()
-        assertEquals(1, arrivals)
+        assertEquals(listOf(AddDeviceViewModel.Arrival("new", waits = true)), arrivals)
         assertEquals("a used code is gone", AddDeviceStage.Expired, vm.state.value.stage)
     }
 
@@ -73,9 +99,9 @@ class AddDeviceViewModelTest {
         val vm = model()
         vm.open()
         runCurrent()
-        devices.show(asking("old"), asking("new").copy(ask = null))
+        devices.show(asking("old"), asking("new").copy(name = "Firefox on Linux", ask = null))
         runCurrent()
-        assertEquals(1, arrivals)
+        assertEquals(listOf(AddDeviceViewModel.Arrival("Firefox on Linux", waits = false)), arrivals)
     }
 
     @Test
@@ -86,10 +112,10 @@ class AddDeviceViewModelTest {
         runCurrent()
         devices.show(asking("old"))
         runCurrent()
-        assertEquals(0, arrivals)
+        assertEquals(0, arrivals.size)
         devices.show(asking("old"), asking("new"))
         runCurrent()
-        assertEquals(1, arrivals)
+        assertEquals(1, arrivals.size)
     }
 
     @Test

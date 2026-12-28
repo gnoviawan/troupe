@@ -154,6 +154,23 @@ class DevicesScreenTest {
     }
 
     @Test
+    fun aComputerThatIsTooOldTurnsTheAccessRowsOffAndKeepsRemove() {
+        show(state.copy(opened = laptop, accessLocked = DevicesCopy.updateToChange("Studio")))
+        composeRule.onNodeWithText("Update Troupe on Studio to change this from here.").assertIsDisplayed()
+        composeRule.onNodeWithText("It can read chats and files, and change nothing.").assertIsNotEnabled().performClick()
+        composeRule.onNodeWithText("Remove this device").performClick()
+        assertEquals(listOf<DevicesEvent>(DevicesEvent.Remove), events)
+        shot("s-devices_too_old_dark")
+    }
+
+    @Test
+    fun whoCameInIsNamedOverTheList() {
+        show(state.copy(cameIn = "Firefox on Linux", body = DevicesBody.Ready(emptyList(), listOf(phone, laptop))))
+        composeRule.onNodeWithText("Firefox on Linux can now open this computer. It can only look.").assertIsDisplayed()
+        shot("s-devices_came_in_dark")
+    }
+
+    @Test
     fun loweringThisPhoneSaysWhatHappens() {
         show(state.copy(opened = phone, confirm = DeviceConfirm.LowerThisPhone(phone)))
         composeRule.onNodeWithText("Change this phone to View only?").assertIsDisplayed()

@@ -69,12 +69,13 @@ internal object DevicesMapping {
         else -> DeviceKind.Computer
     }
 
-    /** What to say about [result], or null when it did what was asked. */
-    fun error(result: DeviceResult): String? = when (result) {
+    /** What to say about [result] of [computer], or null when it did what was asked. */
+    fun error(result: DeviceResult, computer: String): String? = when (result) {
         DeviceResult.Done, DeviceResult.WrongCode -> null
         DeviceResult.Gone -> DevicesCopy.GONE
         DeviceResult.NotAllowed -> DevicesCopy.LOST_ACCESS
         DeviceResult.ViewOnlyPolicy -> DevicesCopy.COMPUTER_VIEW_ONLY
+        DeviceResult.TooOld -> DevicesCopy.updateToChange(computer)
         is DeviceResult.Failed -> result.message ?: DevicesCopy.NOT_ANSWERED
     }
 }

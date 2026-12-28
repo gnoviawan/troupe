@@ -153,6 +153,17 @@ class DevicesRepositoryTest : PlatformTest() {
         assertEquals(DevicesState.Unsupported, repo.state.value)
     }
 
+    /** v0.7.0 lists devices and cannot change what one may do. */
+    @Test
+    fun `a computer that knows the list but not the change is too old`() = runTest(UnconfinedTestDispatcher()) {
+        link.respond(DeviceMethods.List.type, listOf(device("a")))
+        link.refuse(DeviceMethods.SetAccess.type, "not_implemented")
+        val repo = repository()
+        assertEquals(DeviceResult.TooOld, repo.setAccess(DeviceId("a"), DeviceAccess.FullControl))
+        runCurrent()
+        assertEquals(DeviceAccess.ViewOnly, repo.ready().single().access)
+    }
+
     @Test
     fun `a dropped connection keeps the list and says nothing about what came of a change`() = runTest(UnconfinedTestDispatcher()) {
         link.respond(DeviceMethods.List.type, listOf(device("a")))
@@ -181,6 +192,7 @@ class DevicesRepositoryTest : PlatformTest() {
             "PAIRING_NOT_AUTHORIZED" to PairingResult.NotAllowed,
             "PAIRING_UNAVAILABLE" to PairingResult.NoRoute,
             "PAIRING_PENDING_LIMIT" to PairingResult.TooManyWaiting,
+            "not_implemented" to PairingResult.TooOld,
             "something_new" to PairingResult.Failed("refused"),
         )
         for ((code, result) in expected) {

@@ -1,6 +1,7 @@
 package dev.usetroupe.android.nav
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +59,7 @@ internal fun DevicesPage(app: NavScope) {
     val devices = viewModel { app.vms.hosts.devicesModel() }
     val state by devices.state.collectAsStateWithLifecycle()
     LaunchedEffect(devices) { devices.refresh() }
+    DisposableEffect(devices) { onDispose { devices.left() } }
     LaunchedEffect(devices) {
         devices.nav.collect {
             when (it) {
@@ -73,16 +75,20 @@ internal fun DevicesPage(app: NavScope) {
 @Composable
 internal fun AddDevicePage(app: NavScope) {
     val add = viewModel { app.vms.hosts.addDeviceModel() }
+    val devices = viewModel { app.vms.hosts.devicesModel() }
     val state by add.state.collectAsStateWithLifecycle()
     LaunchedEffect(add) {
         add.open()
-        add.arrived.collect { app.nav.pop() }
+        add.arrived.collect { device ->
+            if (!device.waits) devices.cameIn(device.name)
+            app.nav.pop()
+        }
     }
     AddDeviceScreen(state) { event ->
         when (event) {
             AddDeviceEvent.Back -> app.nav.pop()
             AddDeviceEvent.NewCode -> add.newCode()
-            AddDeviceEvent.Copy -> add.link?.let(app::copy)
+            AddDeviceEvent.Copy -> add.link?.let { app.copy(it, secret = true) }
             AddDeviceEvent.Share -> add.link?.let(app::share)
         }
     }
