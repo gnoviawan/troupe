@@ -16,7 +16,7 @@ use ui::ThinBar as _;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 /// The face beside what a teammate said.
-const FACE: f32 = 32.0;
+pub(super) const FACE: f32 = 32.0;
 
 pub fn view(
     s: &State,
@@ -55,6 +55,7 @@ pub fn view(
     // Tool calls are placed by their host timestamp, ahead of the next message.
     let mut next_tool = 0;
     let mut handed = super::transcript_hand_offs::HandedOff::of(s, t, member, phone);
+    let mut told = super::remembered::Told::of(s, look, session, messages);
     let mut hired = false;
     let shown: Vec<_> = messages.iter().filter(|m| model::crew::simple_message(&m.role)).collect();
     let mut item = super::approval_card::chat_item(s, t, session, phone);
@@ -108,6 +109,9 @@ pub fn view(
             Role::User if after_run => handed.skip(crew_posts::turn_id(&message.id)),
             Role::User => content = content.children(handed.next(crew_posts::turn_id(&message.id))),
             _ => handed_off = handed.before(message.timestamp),
+        }
+        if message.role == Role::User {
+            content = content.children(told.next(message, !after_run));
         }
         if folded.is_none() {
             let from = with.first().map_or(message.timestamp, |first| tool_at(first));
@@ -221,6 +225,9 @@ pub fn view(
     if let Some(first) = later.first() {
         content = content.children(marks.before(tool_at(first), None)).child(steps_alone(s, look, member, session, &later));
         theirs = true;
+    }
+    if now_in.is_none() {
+        content = content.children(told.last());
     }
     let question = s.session.chat.acp.pending_questions.values().any(|q| q.session_id == session) || s.crew_question(session).is_some();
     // Nothing is being worked on while the card or a question waits for the user.

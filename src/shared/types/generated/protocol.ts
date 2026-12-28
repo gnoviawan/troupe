@@ -300,6 +300,37 @@ export type CrewMemberChat = {
 }
 
 /**
+ * Who changed a note, as far as the host can tell: the member, in the chat
+ * that is named beside it, or a person on the page with the notes. `unclear`
+ * when two chats of the member worked in the same moment; only the time is
+ * known then.
+ */
+export type CrewNoteBy = 'member' | 'user' | 'unclear'
+
+export const CrewNoteByValues = ['member', 'user', 'unclear'] as const
+
+/** Where and when a note was written, changed or removed. */
+export type CrewNoteFrom = {
+  /** Epoch ms. */
+  at: number
+  by: CrewNoteBy
+  /**
+   * The chat of the member that did it. Only with `by: "member"`, like all
+   * below.
+   */
+  chatId?: string
+  /** The earlier turn whose work `turnId` goes on with, when it does. */
+  goesOnWith?: string
+  /** What that chat is for. */
+  place?: CrewPlace
+  /**
+   * The turn of that chat, or the newest one before it when the agent went
+   * on by itself.
+   */
+  turnId?: string
+}
+
+/**
  * What one chat of a crew member is for. It never changes for a chat. A
  * client leaves out a chat whose `kind` it does not know.
  */
@@ -317,6 +348,55 @@ export type CrewPlace =
   | {
       kind: 'initiative'
     }
+
+/**
+ * One change of one note of a member: an entry of `changes` in the
+ * `remembered` scope of the `crew` watch, and the reply to
+ * `crew_remembered_set`.
+ */
+export type CrewRemembered = {
+  /** What a changed note said before. Absent like `text`. */
+  before?: string
+  /**
+   * The host still has what it takes to set `undone` to the other value. It
+   * never saves the words of a note that looks like a secret, so they are
+   * gone once it restarted.
+   */
+  canUndo: boolean
+  from: CrewNoteFrom
+  id: string
+  kind: CrewRememberedKind
+  memberId: string
+  /**
+   * Higher for each later change of any entry. Of two with one `id` the
+   * higher one counts.
+   */
+  rev: number
+  /** The note looks like a password or a key. */
+  secret: boolean
+  /**
+   * The words of the note, or those it had when it was removed. Absent when
+   * they look like a secret.
+   */
+  text?: string
+  /** Somebody took the change back. */
+  undone: boolean
+}
+
+/** What happened to a note. */
+export type CrewRememberedKind = 'added' | 'changed' | 'removed'
+
+export const CrewRememberedKindValues = ['added', 'changed', 'removed'] as const
+
+/**
+ * Payload of `crew_remembered_set`: take a change back, or put it in place
+ * again.
+ */
+export type CrewRememberedSetPayload = {
+  /** The `id` of a [`CrewRemembered`]. */
+  changeId: string
+  undone: boolean
+}
 
 /**
  * A chat of a member who was let go: an entry of `retainedChats` in the Crew
@@ -1984,6 +2064,7 @@ export type WsRequestType =
   | 'crew_member_memory'
   | 'crew_member_memory_add'
   | 'crew_member_memory_remove'
+  | 'crew_remembered_set'
   | 'list_claude_accounts'
   | 'list_claude_usage'
   | 'set_default_claude_account'
@@ -2190,6 +2271,7 @@ export const WsRequestTypeValues = [
   'crew_member_memory',
   'crew_member_memory_add',
   'crew_member_memory_remove',
+  'crew_remembered_set',
   'list_claude_accounts',
   'list_claude_usage',
   'set_default_claude_account',

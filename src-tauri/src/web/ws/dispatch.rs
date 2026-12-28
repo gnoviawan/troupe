@@ -545,6 +545,7 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_member_memory_remove" => {
             handle_crew_member_memory(id, &req.type_, &req.payload)
         }
+        "crew_remembered_set" => handle_crew_remembered_set(id, &req.payload).await,
         "crew_member_let_go" => handle_crew_member_let_go(id, &req.payload),
         "crew_group_upsert" => {
             let refusal = approve_capability_refusal(&id, env);

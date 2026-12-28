@@ -240,7 +240,7 @@ fn a_note_added_after_an_unfinished_line_is_a_line_of_its_own() {
         adds += 1;
         append_as_member(&path, "- unfinished");
     });
-    let notes = view(&added.unwrap()).notes;
+    let notes = view(&added.unwrap().0).notes;
     assert_eq!(adds, 1);
     let texts: Vec<_> = notes.iter().map(|note| note.text.as_str()).collect();
     assert_eq!(texts, ["- first", "- unfinished", "from the host"]);

@@ -925,6 +925,24 @@ async function run() {
     return await snapSettled('group-looked-elsewhere')
   })
 
+  await step(
+    'see what Bo remembered in the group, take it back and put it in place again',
+    async () => {
+      const undo = { keyPrefix: 'crew-remembered-undo-' }
+      const note = '\u{201c}Invoices go out on Fridays\u{201d}'
+      await writeInGroup('bo', '[REMEMBER:Invoices go out on Fridays]')
+      await poll('what Bo remembered', { text: `Remembered: ${note}` }, 60_000)
+      await groupAtRest()
+      const told = await snapSettled('group-remembered')
+      await clickElement(await poll('Undo', undo, 10_000))
+      await poll('that it is forgotten', { text: `Forgotten: ${note}` }, 15_000)
+      const forgotten = await snapSettled('group-forgotten')
+      await clickElement(await poll('Undo again', undo, 10_000))
+      await poll('the note in its place', { text: `Remembered: ${note}` }, 15_000)
+      return `${told}, ${forgotten}`
+    }
+  )
+
   await step('show the group in detail', async () => {
     await clickKey('crew-rail-group-shop-team')
     await poll('the conversation again', { keyPrefix: 'crew-group-turn-' }, 15_000)

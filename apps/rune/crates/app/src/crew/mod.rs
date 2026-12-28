@@ -84,6 +84,7 @@ mod chat_wait;
 pub(crate) use chat_wait::instead_of_chat;
 mod code_chat;
 pub(crate) use code_chat::{member_card, member_face, member_speaker};
+pub(crate) use remembered::member_noted;
 pub(crate) mod computer;
 pub(crate) mod code_address;
 pub(crate) mod code_hire;
@@ -211,6 +212,14 @@ pub use rail_scenes::{
     code_rail_folded_scene, code_rail_scene, rail_folded_scene, rail_phone_scene, rail_scene,
 };
 mod refusals;
+mod remembered;
+mod remembered_scenes;
+pub use remembered_scenes::{
+    chat_remembered_scene, chat_remembered_undone_scene, code_chat_remembered_scene, group_remembered_scene, memory_from_scene,
+    work_remembered_scene,
+};
+#[cfg(test)]
+pub(crate) use remembered_scenes::{change as remembered_change, group_silent_scene};
 mod room_scenes;
 pub use room_scenes::{
     activity_hand_offs_scene, chat_group_gone_scene, chat_hand_offs_detailed_scene, chat_hand_offs_phone_scene,

@@ -1,0 +1,176 @@
+//! What differs between two readings of MEMORY.md, and one difference put
+//! back or taken out.
+
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::crew::memory::{line_text, note};
+use crate::crew::secrets::contains_secret;
+
+/// The characters of a note that go to a client.
+const MAX_SAID: usize = 500;
+
+/// One line of MEMORY.md that is a note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Line {
+    /// The line without its end. `None` once a host that restarted no longer
+    /// knows it: a line that looks like a secret is never saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) raw: Option<String>,
+    pub(super) digest: String,
+}
+
+impl Line {
+    fn of(raw: &str) -> Self {
+        Self {
+            raw: Some(raw.to_string()),
+            digest: digest(raw),
+        }
+    }
+
+    pub(super) fn is_secret(&self) -> bool {
+        let raw = self.raw.as_deref();
+        raw.is_none_or(|raw| contains_secret(&note(raw).text))
+    }
+
+    /// The words as a person reads them.
+    pub(super) fn said(&self) -> Option<String> {
+        let text = note(self.raw.as_deref()?).text;
+        let text = text.trim();
+        let marks = ["- ", "* ", "+ "];
+        let text = marks
+            .iter()
+            .find_map(|mark| text.strip_prefix(mark))
+            .unwrap_or(text);
+        Some(text.trim_start().chars().take(MAX_SAID).collect())
+    }
+}
+
+pub(super) fn digest(raw: &str) -> String {
+    format!("{:x}", Sha256::digest(raw.as_bytes()))
+}
+
+/// One note that is not in both readings as it was.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Change {
+    pub(super) before: Option<Line>,
+    pub(super) after: Option<Line>,
+    /// The id of the line above it, where it is or was. `None` at the top.
+    pub(super) below: Option<String>,
+}
+
+/// The lines a person would call notes: no headings and no rules.
+fn is_note(line: &str) -> bool {
+    let line = line.trim();
+    !line.starts_with('#') && line.chars().any(char::is_alphanumeric)
+}
+
+fn lines(text: &str) -> Vec<&str> {
+    let lines = text.split_inclusive('\n').map(line_text);
+    lines.filter(|line| !line.trim().is_empty()).collect()
+}
+
+/// The id of the line above the one at `at`.
+fn above(lines: &[&str], at: usize) -> Option<String> {
+    Some(note(lines[at.checked_sub(1)?]).id)
+}
+
+/// What became of `was`, which is `now` by now: what is gone, changed and new,
+/// in the order of the file. A note that only moved is no change.
+pub(super) fn changes(was: &str, now: &str) -> Vec<Change> {
+    let (was, now) = (lines(was), lines(now));
+    let mut left: HashMap<&str, usize> = HashMap::new();
+    for line in &was {
+        *left.entry(*line).or_default() += 1;
+    }
+    let mut new = Vec::new();
+    for (at, line) in now.iter().enumerate() {
+        match left.get_mut(line).filter(|count| **count > 0) {
+            Some(count) => *count -= 1,
+            None => new.push(at),
+        }
+    }
+    // Of a line that was there more than once, the last ones went.
+    let mut gone = Vec::new();
+    for (at, line) in was.iter().enumerate().rev() {
+        if let Some(count) = left.get_mut(line).filter(|count| **count > 0) {
+            *count -= 1;
+            gone.push(at);
+        }
+    }
+    gone.reverse();
+    let mut changes = Vec::new();
+    for at in gone {
+        let old = was[at];
+        let id = note(old).id;
+        let changed = new.iter().position(|new| note(now[*new]).id == id);
+        let after = changed.map(|found| now[new.remove(found)]);
+        if after.is_some_and(|after| note(after).text == note(old).text) || !is_note(old) {
+            continue;
+        }
+        changes.push(Change {
+            before: Some(Line::of(old)),
+            after: after.map(Line::of),
+            below: above(&was, at),
+        });
+    }
+    let added = new.into_iter().filter(|at| is_note(now[*at]));
+    changes.extend(added.map(|at| Change {
+        before: None,
+        after: Some(Line::of(now[at])),
+        below: above(&now, at),
+    }));
+    changes
+}
+
+/// `text` with `from` replaced by `to`. Without `from`, `to` goes below the
+/// line `below`, or to the end when that is gone. `None` when `from` is not
+/// there as it was, or when a note like `to` is there already.
+pub(super) fn swapped(
+    text: &str,
+    from: Option<&Line>,
+    to: Option<&str>,
+    below: Option<&str>,
+) -> Option<String> {
+    let mut segments: Vec<String> = text.split_inclusive('\n').map(str::to_string).collect();
+    if let Some(from) = from {
+        let is_it = |segment: &String| digest(line_text(segment)) == from.digest;
+        let at = segments.iter().rposition(is_it)?;
+        let end = segments[at][line_text(&segments[at]).len()..].to_string();
+        match to {
+            Some(to) => segments[at] = format!("{to}{end}"),
+            None => {
+                segments.remove(at);
+            }
+        }
+        return Some(segments.concat());
+    }
+    let to = to?;
+    let id = note(to).id;
+    let ids: Vec<String> = segments
+        .iter()
+        .map(|line| note(line_text(line)).id)
+        .collect();
+    if ids.contains(&id) {
+        return None;
+    }
+    let at = match below {
+        None => 0,
+        Some(below) => {
+            let above = ids.iter().rposition(|id| id == below);
+            above.map_or(segments.len(), |above| above + 1)
+        }
+    };
+    let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    if at > 0 && !segments[at - 1].ends_with('\n') {
+        segments[at - 1].push_str(end);
+    }
+    segments.insert(at, format!("{to}{end}"));
+    Some(segments.concat())
+}
+
+#[cfg(test)]
+#[path = "lines_tests.rs"]
+mod tests;

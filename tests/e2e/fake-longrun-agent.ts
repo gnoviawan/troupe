@@ -149,6 +149,9 @@
  * `[LOOK_BACK:<where>]` (only in a crew member's chat): calls the host's
  * `crew_look_back` with `{where}` and answers `Looked back: <n> found.`, not
  * with the words, which other members' prompts would quote.
+ *
+ * `[REMEMBER:<words>]`: appends `<words>` as a note to `MEMORY.md` in the
+ * session's folder, as a crew member's own tools would, and ends the turn.
  */
 
 import { spawn } from 'node:child_process'
@@ -1033,6 +1036,21 @@ async function runLookBack(id: number | string, sessionId: string, where: string
   respond(id, { stopReason: 'end_turn' })
 }
 
+const REMEMBER_MARKER = /\[REMEMBER:([^\]]+)\]/
+
+/** Writes a note without a word to the host about it, which has to find it. */
+function replyRemember(id: number | string | undefined, sessionId: string, words: string): void {
+  appendFileSync(join(cwdBySession.get(sessionId) ?? '', 'MEMORY.md'), `- ${words}\n`)
+  notify('session/update', {
+    sessionId,
+    update: {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: 'I will keep that in mind.' }
+    }
+  })
+  respond(id, { stopReason: 'end_turn' })
+}
+
 const NEXT_HEAD = /\[(NEXT):/
 /** The markers a session keeps for its next prompt. */
 const nextMarkersBySession = new Map<string, string>()
@@ -1473,6 +1491,11 @@ function handle(msg: JsonRpcMessage): void {
       const lookBack = LOOK_BACK_MARKER.exec(outsideHostBlocks(promptText(p.prompt)))
       if (lookBack && id !== undefined) {
         void runLookBack(id, sessionId, lookBack[1])
+        return
+      }
+      const remember = REMEMBER_MARKER.exec(outsideHostBlocks(promptText(p.prompt)))
+      if (remember && cwdBySession.has(sessionId)) {
+        replyRemember(id, sessionId, remember[1])
         return
       }
       if (promptText(p.prompt).includes('[ELSEWHERE]')) {

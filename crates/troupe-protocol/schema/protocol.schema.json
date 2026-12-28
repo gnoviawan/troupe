@@ -628,6 +628,43 @@
       "required": ["chatId", "place", "ended"],
       "type": "object"
     },
+    "CrewNoteBy": {
+      "description": "Who changed a note, as far as the host can tell: the member, in the chat\nthat is named beside it, or a person on the page with the notes. `unclear`\nwhen two chats of the member worked in the same moment; only the time is\nknown then.",
+      "enum": ["member", "user", "unclear"],
+      "type": "string"
+    },
+    "CrewNoteFrom": {
+      "description": "Where and when a note was written, changed or removed.",
+      "properties": {
+        "at": {
+          "description": "Epoch ms.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "$ref": "#/$defs/CrewNoteBy"
+        },
+        "chatId": {
+          "description": "The chat of the member that did it. Only with `by: \"member\"`, like all\nbelow.",
+          "type": "string"
+        },
+        "goesOnWith": {
+          "description": "The earlier turn whose work `turnId` goes on with, when it does.",
+          "type": "string"
+        },
+        "place": {
+          "$ref": "#/$defs/CrewPlace",
+          "description": "What that chat is for."
+        },
+        "turnId": {
+          "description": "The turn of that chat, or the newest one before it when the agent went\non by itself.",
+          "type": "string"
+        }
+      },
+      "required": ["by", "at"],
+      "type": "object"
+    },
     "CrewPlace": {
       "description": "What one chat of a crew member is for. It never changes for a chat. A\nclient leaves out a chat whose `kind` it does not know.",
       "oneOf": [
@@ -679,6 +716,70 @@
           "type": "object"
         }
       ]
+    },
+    "CrewRemembered": {
+      "description": "One change of one note of a member: an entry of `changes` in the\n`remembered` scope of the `crew` watch, and the reply to\n`crew_remembered_set`.",
+      "properties": {
+        "before": {
+          "description": "What a changed note said before. Absent like `text`.",
+          "type": "string"
+        },
+        "canUndo": {
+          "description": "The host still has what it takes to set `undone` to the other value. It\nnever saves the words of a note that looks like a secret, so they are\ngone once it restarted.",
+          "type": "boolean"
+        },
+        "from": {
+          "$ref": "#/$defs/CrewNoteFrom"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/CrewRememberedKind"
+        },
+        "memberId": {
+          "type": "string"
+        },
+        "rev": {
+          "description": "Higher for each later change of any entry. Of two with one `id` the\nhigher one counts.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "secret": {
+          "description": "The note looks like a password or a key.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "The words of the note, or those it had when it was removed. Absent when\nthey look like a secret.",
+          "type": "string"
+        },
+        "undone": {
+          "description": "Somebody took the change back.",
+          "type": "boolean"
+        }
+      },
+      "required": ["id", "rev", "memberId", "kind", "secret", "from", "undone", "canUndo"],
+      "type": "object"
+    },
+    "CrewRememberedKind": {
+      "description": "What happened to a note.",
+      "enum": ["added", "changed", "removed"],
+      "type": "string"
+    },
+    "CrewRememberedSetPayload": {
+      "description": "Payload of `crew_remembered_set`: take a change back, or put it in place\nagain.",
+      "properties": {
+        "changeId": {
+          "description": "The `id` of a [`CrewRemembered`].",
+          "type": "string"
+        },
+        "undone": {
+          "type": "boolean"
+        }
+      },
+      "required": ["changeId", "undone"],
+      "type": "object"
     },
     "CrewRetainedChat": {
       "description": "A chat of a member who was let go: an entry of `retainedChats` in the Crew\nview. The personal one is listed as a quick chat; the others are in no\nchat list.",
@@ -3724,6 +3825,7 @@
         "crew_member_memory",
         "crew_member_memory_add",
         "crew_member_memory_remove",
+        "crew_remembered_set",
         "list_claude_accounts",
         "list_claude_usage",
         "set_default_claude_account",

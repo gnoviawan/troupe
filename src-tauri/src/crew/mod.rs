@@ -20,7 +20,8 @@
 //! apart from quick chats ([`listing`]). The member's MCP server list is
 //! resolved on launch and saved on its chats for host reopens. What is
 //! changed for the member reaches each open chat before its next turn
-//! ([`picks`]).
+//! ([`picks`]). What a member wrote into its notes while it worked is told and
+//! can be undone ([`remembered`]).
 //!
 //! A member's routines are automations in its scope
 //! (`crate::automation::routines`); [`routine_chat`] starts their turns
@@ -59,6 +60,7 @@ mod open_agents;
 pub(crate) mod picks;
 pub mod place;
 pub mod post;
+pub mod remembered;
 pub mod reopen;
 pub mod rooms;
 pub mod routine_chat;
@@ -159,6 +161,13 @@ pub fn attach_watch(store: &CrewStore, relay: Arc<WsRelaySink>) {
     let request_relay = Arc::clone(&relay);
     store.requests.on_change(move |requests| {
         request_relay.watches().publish(WatchKind::Crew, "requests", || requests.clone());
+    });
+    let remembered_relay = Arc::clone(&relay);
+    store.remembered.on_change(move |delta| {
+        let watches = remembered_relay.watches();
+        watches.publish(WatchKind::Crew, remembered::REMEMBERED_SCOPE, || {
+            delta.clone()
+        });
     });
     let listed = parking_lot::Mutex::new(listing::listed_otherwise(&store.view()));
     store.on_change(move |view| {

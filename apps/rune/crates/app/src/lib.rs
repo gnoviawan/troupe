@@ -258,6 +258,8 @@ mod crew_member_initiative_tests;
 #[cfg(test)]
 mod crew_knows_tests;
 #[cfg(test)]
+mod crew_remembered_tests;
+#[cfg(test)]
 mod crew_look_hours_tests;
 #[cfg(test)]
 mod crew_offers_tests;
@@ -1499,6 +1501,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_initiative_poll(tx);
     state.about_tab_poll(tx);
     changed |= state.crew_rooms_tick();
+    state.crew_remembered_tick();
     let (talk_changed, next_talk) = state.crew_talk_tick(now);
     changed |= talk_changed;
     let (read_changed, next_group_read) = state.crew_groups_read_tick(now, tx);
@@ -1906,6 +1909,12 @@ fn window_spec() -> AppSpec<State> {
             ("crew-chat-knows", crew::chat_knows_scene),
             ("crew-chat-knows-text", crew::chat_knows_text_scene),
             ("code-crew-chat-knows", crew::code_chat_knows_scene),
+            ("crew-chat-remembered", crew::chat_remembered_scene),
+            ("crew-chat-remembered-undone", crew::chat_remembered_undone_scene),
+            ("code-crew-chat-remembered", crew::code_chat_remembered_scene),
+            ("crew-group-remembered", crew::group_remembered_scene),
+            ("crew-work-remembered", crew::work_remembered_scene),
+            ("crew-about-memory-from", crew::memory_from_scene),
             ("crew-group-kept", crew::group_kept_scene),
             ("crew-group-looked", crew::group_looked_scene),
             ("crew-chat-handoff", crew::chat_hand_offs_scene),

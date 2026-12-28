@@ -221,7 +221,9 @@ wire_enum! {
         // `group_upsert` `{ group }`, `group_delete` `{ groupId }`,
         // `set_paused` `{ pausedUntil | null }`. A refused change is
         // `VALIDATION_ERROR`, `not_found`, `CREW_READ_ONLY` or
-        // `CREW_WRITE_FAILED`.
+        // `CREW_WRITE_FAILED`. `remembered_set`
+        // ([`super::CrewRememberedSetPayload`]) answers the change of a note
+        // ([`super::CrewRemembered`]), or `CREW_NOTE_CHANGED`.
         CrewList = "crew_list",
         CrewRequests = "crew_requests",
         CrewRequestEdit = "crew_request_edit",
@@ -321,6 +323,7 @@ wire_enum! {
         CrewMemberMemory = "crew_member_memory",
         CrewMemberMemoryAdd = "crew_member_memory_add",
         CrewMemberMemoryRemove = "crew_member_memory_remove",
+        CrewRememberedSet = "crew_remembered_set",
         // Claude Accounts (ADR-0004): list `{}` → `ClaudeAccountsSnapshot`; choose
         // the Default `{ accountId }` → `{}` or a Project Account `{ projectId,
         // accountId | null, expectedAccountId? }` → `{ applied }`, where
