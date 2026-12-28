@@ -18,7 +18,7 @@ import dev.usetroupe.android.feature.settings.agents.AgentsUiState
 import dev.usetroupe.android.feature.settings.agents.SecretActions
 import dev.usetroupe.android.feature.settings.agents.SettingsAgent
 import dev.usetroupe.android.feature.settings.connectors.ConnectorListUi
-import dev.usetroupe.android.feature.settings.connectors.ConnectorStatus
+import dev.usetroupe.android.core.data.connectors.ConnectorStatus
 import dev.usetroupe.android.feature.settings.connectors.ConnectorsScreen
 import dev.usetroupe.android.feature.settings.connectors.ConnectorsUi
 import dev.usetroupe.android.feature.settings.connectors.SettingsConnector
