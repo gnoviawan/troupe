@@ -32,6 +32,7 @@ import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.SteeringPrompt
+import dev.usetroupe.android.core.data.domain.StopResult
 import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.SwitchBlock
 import dev.usetroupe.android.core.data.domain.SwitchChain
@@ -214,6 +215,8 @@ private data class ComposerLocal(
     val answering: Set<String> = emptySet(),
     /** The answers to permission requests that are on their way, by request. */
     val permissionsSent: Map<String, PermissionAnswer> = emptyMap(),
+    /** The last Stop that failed, by chat. */
+    val notStopped: Map<String, NotStopped> = emptyMap(),
     val assist: AssistLocal = AssistLocal(),
     /** The chat's own draft while a sent message is back in [draft] for Edit and resend (v2 G2). */
     val setAside: ComposerDraft? = null,
@@ -294,6 +297,14 @@ private fun ChatInputs.startedFrom(start: ChatStart, id: SessionId): ChatInputs 
 
 /** What [chatId] shows that the host does not have: the messages on their way, and the key of the prompt that started it. */
 private data class Outgoing(val chatId: String?, val pending: PendingSend?, val startKey: String?, val steering: List<SteeringPrompt>)
+
+/** Why [turn] goes on after a Stop. Of the next turn it says nothing. */
+private data class NotStopped(val turn: TurnId?, val why: String)
+
+/** The turn that runs: this phone's own from the tap on, any other by the message that started it. */
+private fun runningTurn(prompt: PromptState, model: TranscriptModel?): TurnId? =
+    prompt.turnId.takeIf { prompt.running }
+        ?: (model?.items?.lastOrNull { it is TranscriptItem.UserMessage && !it.steered } as? TranscriptItem.UserMessage)?.turnId
 
 /** What comes back into a chat's composer when a message does not go out. */
 private data class Returned(val title: String, val message: String, val draft: ComposerDraft? = null)
@@ -765,7 +776,7 @@ class ChatViewModel(
         chatId.value = id
         val back = id?.let { returned.remove(it) }
         val kept = if (continuing) local.value else with(local.value) {
-            ComposerLocal(dismissedError = id?.let(refused::get), permissionsSent = permissionsSent, answering = answering)
+            ComposerLocal(dismissedError = id?.let(refused::get), permissionsSent = permissionsSent, answering = answering, notStopped = notStopped)
         }
         local.value = if (back == null) kept else kept.with(back)
         workLocal.update { it.copy(stopping = emptySet()) }
@@ -973,6 +984,9 @@ class ChatViewModel(
             (event.event as? AssistEvent.Connectors)?.let { onConnectors(it.event) }
         }
         val current = composer.value
+        if (event == ComposerEvent.DismissError && (current.notice as? ComposerNotice.TurnError)?.title == TURN_NOT_STOPPED) {
+            return local.update { it.copy(notStopped = it.notStopped - chatId.value.orEmpty()) }
+        }
         val next = current.reduce(event)
         local.update { l ->
             l.copy(
@@ -1016,7 +1030,7 @@ class ChatViewModel(
                     }
                 }
             }
-            ComposerEvent.Stop -> viewModelScope.launch { ws.stop(id) }
+            ComposerEvent.Stop -> stop(ws, id)
             ComposerEvent.Compact -> sendText(ws, id, "/$COMPACT_COMMAND")
             // Steer it into the turn. An agent that takes no steering is stopped instead, with this prompt at the
             // head of the queue, which goes out when the turn ends (`onSendNow`, `PromptQueuePanel.tsx`).
@@ -1026,7 +1040,7 @@ class ChatViewModel(
                     ws.steerQueued(id, queued.id)
                 } else if (current.busy) {
                     ws.moveQueued(id, queued.id, 0)
-                    viewModelScope.launch { ws.stop(id) }
+                    stop(ws, id)
                 } else if (!current.sending) {
                     ws.cancelQueued(id, queued.id)
                     send(ws, id, OutgoingPrompt(queued.text, queued.blocks), restore = queued.draft())
@@ -1303,6 +1317,18 @@ class ChatViewModel(
         giveBack(id, Returned(SEND_FAILED, refusal, send?.restore))
     }
 
+    /** Ends the turn that runs in [id], or says why it goes on. */
+    private fun stop(ws: HostWorkspace, id: SessionId) {
+        val atTap = runningTurn(ws.prompt(id).value, transcriptModel())
+        local.update { it.copy(notStopped = it.notStopped - id.value) }
+        viewModelScope.launch {
+            val failed = ws.stop(id) as? StopResult.Failed ?: return@launch
+            // The transcript may have come only after the tap.
+            val turn = atTap ?: runningTurn(ws.prompt(id).value, transcriptModel().takeIf { id.value == chatId.value })
+            local.update { it.copy(notStopped = it.notStopped + (id.value to NotStopped(turn, failed.message ?: TRY_AGAIN))) }
+        }
+    }
+
     /** [back] for the composer of [id]: now when that chat is on screen, else when it opens. */
     private fun giveBack(id: String, back: Returned) {
         if (id == chatId.value) return local.update { it.with(back) }
@@ -1533,10 +1559,10 @@ class ChatViewModel(
         val viewOnly = link is LinkState.Connected && !link.write
         // A view-only device cannot stop a turn: the button stays a disabled Send, not Stop.
         val busy = !viewOnly && (i.prompt.running || i.model?.busy == true || chat?.busy == true)
+        val notStopped = i.id?.let(l.notStopped::get)?.takeIf { busy && it.turn == runningTurn(i.prompt, i.model) }
         val notice = (
-            l.localError?.let {
-                ComposerNotice.TurnError(message = it, title = l.localErrorTitle, canRetry = l.localErrorTitle != QUESTION_FAILED && l.localErrorTitle != ANSWERED_ELSEWHERE)
-            }
+            notStopped?.let { ComposerNotice.TurnError(message = it.why, title = TURN_NOT_STOPPED, canRetry = false) }
+                ?: l.localError?.let { ComposerNotice.TurnError(message = it, title = l.localErrorTitle, canRetry = l.localErrorTitle !in NOTHING_TO_SEND_AGAIN) }
                 ?: ChatMapping.notice(i.model, i.prompt)?.takeIf { i.pending == null && (it as? ComposerNotice.TurnError)?.message != l.dismissedError }
             ).let { if (it is ComposerNotice.TurnError) it.copy(detailsOpen = l.errorDetailsOpen) else it }
         val emptyChat = i.pending == null && i.model?.items?.none { it is TranscriptItem.UserMessage } != false
@@ -1659,6 +1685,7 @@ class ChatViewModel(
         const val TRY_AGAIN = "Try again."
         const val WORDS_NOT_SENT = "Your words were not sent."
         const val STOP_FAILED = "Couldn't stop the subagent"
+        const val TURN_NOT_STOPPED = "The agent was not stopped."
         const val DISCARD_FAILED = "Couldn't discard the changes"
         const val SUBAGENT_GONE = "This subagent is not in the part of the chat loaded on this phone."
         const val PARENT_AGENT = "the parent agent"
@@ -1669,6 +1696,10 @@ class ChatViewModel(
         const val HANDOFF_FAILED = "Could not deliver the handoff prompt:"
         const val MARKER_NOT_SAVED = "Could not save the switch marker. The conversation continues on the new agent, " +
             "but reopening this chat reconnects to the original agent."
+
+        /** Failures without a message that Retry could send. */
+        private val NOTHING_TO_SEND_AGAIN =
+            setOf(QUESTION_FAILED, ANSWERED_ELSEWHERE, STOP_FAILED, SWITCH_REFUSED, SWITCH_SAVED_TITLE)
 
         fun switchRefusal(block: SwitchBlock): String = "$SWITCH_PREFIX ${block.reason}"
         const val TICK_MS = 1_000L
