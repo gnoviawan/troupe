@@ -118,7 +118,7 @@ private fun CardBody(card: CardState, drawn: DrawnCard, root: CardElement, strea
             press = { run, form ->
                 reading.touched()
                 val store = currentHooks.store
-                card.press(run, form, store.world, store.clock()).forEach { answer(it, currentHooks, currentActions) }
+                card.press(run, form, store.world, store.clock()).forEach { answer(it, currentHooks, currentActions, reading) }
             },
         )
     }
@@ -137,7 +137,7 @@ private fun CardBody(card: CardState, drawn: DrawnCard, root: CardElement, strea
                     running = card.view.running,
                     onAgain = { card.edit(CardEdit.Retry(it.statement)) },
                     onDecide = { call, allow ->
-                        card.decide(call, allow).forEach { answer(it, currentHooks, currentActions) }
+                        card.decide(call, allow).forEach { answer(it, currentHooks, currentActions, reading) }
                     },
                 )
             }
@@ -152,9 +152,12 @@ private fun Note(words: String) = CardWords(words, TroupeTheme.typography.captio
 /** The place of a card's outermost component. */
 private const val ROOT = "0"
 
-private fun answer(ask: CardAsk, hooks: CardHooks, actions: MarkdownActions): Unit = when (ask) {
-    is CardAsk.Send -> hooks.onSend(ask.text)
+private fun answer(ask: CardAsk, hooks: CardHooks, actions: MarkdownActions, reading: CardReading): Unit = when (ask) {
+    is CardAsk.Send -> {
+        reading.sent()
+        hooks.onSend(ask.text)
+    }
     is CardAsk.OpenUrl -> actions.onExternalLink(ask.url)
     is CardAsk.Copy -> actions.onCopy(ask.text)
-    is CardAsk.Call -> hooks.onCall(ask) { answer(it, hooks, actions) }
+    is CardAsk.Call -> hooks.onCall(ask) { answer(it, hooks, actions, reading) }
 }

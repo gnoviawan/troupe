@@ -238,6 +238,20 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun whatChangedIsReadOnlyInProjectsThatHaveAHead() = runTest(main.dispatcher) {
+        val chats = listOf(Fixtures.chat("a", "Fix the flaky login test"), Fixtures.chat("b", "Billing webhook retries", project = "p-api").copy(archivedAt = Fixtures.NOW))
+        val home = home(FakeWorkspace(chats = chats))
+        home.shell.onEvent(ShellEvent.SetHomeView(HomeView.ByProject))
+        runCurrent()
+        assertEquals(listOf("troupe-web"), (home.body as HomeBody.Projects).groups.map { it.name })
+        assertEquals(setOf("/src/troupe-web"), home.ws.changes.keys)
+
+        home.ws.chats.value += Fixtures.chat("c", "Tax rounding on invoices", project = "p-api")
+        runCurrent()
+        assertEquals(setOf("/src/troupe-web", "/src/billing-api"), home.ws.changes.keys)
+    }
+
+    @Test
     fun aChatThatFailsWhileAnotherTabShowsIsCountedThere() = runTest(main.dispatcher) {
         val ws = FakeWorkspace(chats = listOf(Fixtures.chat("a", "Billing webhook retries", unread = true)))
         val sessions = FakeSessions(ws, LinkState.Connected(write = true))

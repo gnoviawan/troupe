@@ -102,6 +102,52 @@ class ChatMenuViewModelTest {
     }
 
     @Test
+    fun undoWhileTheArchiveIsStillBeingWrittenBringsTheChatBack() = runTest(main.dispatcher) {
+        ws.archiveGate = CompletableDeferred()
+        val vm = shell()
+        send(vm, ShellEvent.SetArchived("c3", true))
+        val undo = vm.state.value.toast!!.undo!!
+        send(vm, ShellEvent.DismissToast, undo)
+        ws.archiveGate!!.complete(Unit)
+        runCurrent()
+        assertEquals("in the order of the taps", listOf("c3" to true, "c3" to false), ws.archives)
+        assertFalse(vm.archived("c3"))
+        assertNull(vm.said())
+    }
+
+    @Test
+    fun undoAfterASecondSwipeMeansItsOwnChat() = runTest(main.dispatcher) {
+        val vm = shell()
+        send(vm, ShellEvent.SetArchived("c3", true))
+        val first = vm.state.value.toast!!.undo!!
+        send(vm, ShellEvent.SetArchived("c4", true))
+        assertEquals(ShellEvent.UndoArchive("c4", Fixtures.HOST_A), vm.state.value.toast!!.undo)
+        // The tap that was already on its way when the second row left.
+        send(vm, first)
+        assertFalse(vm.archived("c3"))
+        assertTrue(vm.archived("c4"))
+    }
+
+    @Test
+    fun aChatThatIsStillStartingIsNotSaidToBeClosed() = runTest(main.dispatcher) {
+        val vm = shell(chatOnScreen = "new:1")
+        send(vm, ShellEvent.OpenChatMenu())
+        assertNull(vm.state.value.sheet)
+        send(vm, ShellEvent.CloseChat)
+        assertNull(vm.said())
+        assertTrue(ws.closes.isEmpty() && navs.isEmpty())
+    }
+
+    @Test
+    fun theMenuGoesWithAChatThatAnotherDeviceDeletes() = runTest(main.dispatcher) {
+        val vm = shell()
+        send(vm, ShellEvent.OpenChatMenu("c3"))
+        ws.chats.value = ws.chats.value.filterNot { it.id.value == "c3" }
+        runCurrent()
+        assertNull(vm.state.value.sheet)
+    }
+
+    @Test
     fun theComputersNoTakesTheNoticeAndItsUndoBack() = runTest(main.dispatcher) {
         val vm = shell()
         fun after(result: PlaceResult): Pair<String?, ShellEvent?> {

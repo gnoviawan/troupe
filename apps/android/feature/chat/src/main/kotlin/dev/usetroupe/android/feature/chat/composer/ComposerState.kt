@@ -359,24 +359,35 @@ data class ComposerUiState(
     /** The agent's context window; null until it reports one. */
     val context: ContextMeter? = null,
 ) {
-    /** The agent waits for an answer, and Send gives one. */
+    /** The agent waits for an answer. */
     val asks: Boolean get() = permission != null || question != null || elicitation != null || install != null
 
-    /** Steer stands beside Queue. Under a request there is only Send, which answers it. */
+    /**
+     * Send gives the answer that is waited for. Files cannot be an answer to a question, nor can words when it has
+     * choices only: those go out as a message.
+     */
+    val answers: Boolean get() {
+        val asked = question
+        return when {
+            permission != null -> true
+            asked != null -> !asked.submitting && draft.attachments.isEmpty() && asked.steps.getOrNull(asked.index)?.allowFreeText == true
+            else -> elicitation != null || install != null
+        }
+    }
+
+    /** Steer stands beside Queue. Not under a request: the turn stands still until that is answered. */
     val offersSteer: Boolean get() = canSteer && !asks && !answering
     val placeholder: String get() = when {
         !enabled -> disabledPlaceholder
         permission?.plan != null -> PLAN_PLACEHOLDER
-        permission != null || elicitation != null || install != null -> DECIDING_PLACEHOLDER
-        // Files cannot be an answer, so a draft with files is sent as a message.
-        question?.steps?.getOrNull(question.index)?.allowFreeText == true && draft.attachments.isEmpty() -> OWN_ANSWER_PLACEHOLDER
+        answers -> if (permission == null && question != null) OWN_ANSWER_PLACEHOLDER else DECIDING_PLACEHOLDER
         busy -> QUEUE_PLACEHOLDER
         else -> "Message $agentName"
     }
     val sendMode: SendMode get() {
         val typed = !draft.isBlank
-        // Words under a request go out now, as the answer to it. An empty field still offers Stop.
-        return sendMode(busy = busy && !((asks || answering) && typed), hasDraft = typed, enabled = enabled, sending = sending || answering)
+        // Words that answer a request go out now. An empty field still offers Stop.
+        return sendMode(busy = busy && !((answers || answering) && typed), hasDraft = typed, enabled = enabled, sending = sending || answering)
     }
 
     /** The `@` or `/` menu open above the composer, if any. */

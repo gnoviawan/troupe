@@ -61,6 +61,8 @@ class ComposerEditorParams(
     val contentDescription: String,
     /** Ctrl/Cmd+Enter from a hardware keyboard. Plain Enter inserts a newline on a phone. */
     val onSubmitShortcut: () -> Unit,
+    /** The draft can be read and scrolled, and nothing changes it. */
+    val readOnly: Boolean = false,
     /** The composer is its one line: the field shows how the draft starts. */
     val resting: Boolean = false,
     /** The composer is closed. A tap goes on with the draft then: the caret goes to its end. */
@@ -88,7 +90,7 @@ object PlainTextComposerEditor : ComposerEditor {
     override fun Content(params: ComposerEditorParams, modifier: Modifier) {
         val colors = TroupeTheme.colors
         val style = TroupeTheme.typography.field.copy(
-            color = if (params.enabled) colors.foreground else colors.mutedForeground,
+            color = if (params.enabled && !params.readOnly) colors.foreground else colors.mutedForeground,
         )
         val editing = remember { DraftEditing(params.draft) }
         LaunchedEffect(params.draft) { editing.sync(params.draft) }
@@ -123,6 +125,7 @@ object PlainTextComposerEditor : ComposerEditor {
                 value = editing.value,
                 onValueChange = { edit(it) },
                 enabled = params.enabled,
+                readOnly = params.readOnly,
                 textStyle = style,
                 cursorBrush = SolidColor(colors.foreground),
                 keyboardOptions = KeyboardOptions(
@@ -137,7 +140,7 @@ object PlainTextComposerEditor : ComposerEditor {
                     .tokenGlyphs(styled) { layout }
                     .focusRequester(params.focusRequester)
                     .onFocusChanged {
-                        if (it.hasFocus && params.isClosed()) {
+                        if (it.hasFocus && params.isClosed() && !params.readOnly) {
                             edit(TextFieldValue(editing.draft.text, TextRange(editing.draft.text.length)))
                             wakes++
                         }
