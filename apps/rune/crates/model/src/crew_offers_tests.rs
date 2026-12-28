@@ -23,7 +23,7 @@ fn an_offer_for_an_app_says_that_it_covers_more_than_the_five() {
     );
     assert_eq!(
         mail.covers("Leo"),
-        "Every time Leo uses \"Label mail\" in Gmail, not only the 5 you said yes to. One that Troupe can't tell is harmless still asks."
+        "Every time Leo uses \"Label mail\" in Gmail, in your chat and in every group, not only the 5 you said yes to. One that Troupe can't tell is harmless still asks."
     );
 }
 
@@ -32,7 +32,7 @@ fn an_offer_for_files_names_the_folder_and_what_still_asks() {
     for (tool, work) in [("Read", "reading files"), ("Edit", "changing files"), ("Write", "writing files")] {
         assert!(files(tool).question("Leo").contains(&format!("5 times to {work}.")), "{tool}");
         let covers = files(tool).covers("Leo");
-        assert!(covers.starts_with("Covers every file in the folder of Leo's chat, not only the 5"), "{covers}");
+        assert!(covers.starts_with("Covers every file in the folder of Leo's chat, in your chat and in every group, not only the 5"), "{covers}");
         assert!(covers.ends_with("Protected files and files anywhere else still ask."), "{covers}");
     }
 }
@@ -40,7 +40,7 @@ fn an_offer_for_files_names_the_folder_and_what_still_asks() {
 #[test]
 fn an_offer_for_commands_says_every_command() {
     let shell = offer(json!({"label": "Bash", "toolName": "Bash", "mcpServer": null}));
-    assert!(shell.covers("Leo").starts_with("Covers every command Leo runs"));
+    assert_eq!(shell.covers("Leo"), "Covers every command Leo runs, in your chat and in every group, not only the 5 you said yes to.");
 }
 
 #[test]

@@ -14,9 +14,11 @@ use ui::ButtonVariant;
 use super::activity_rows;
 use super::handoffs::Of;
 use super::page::Page;
+use super::rail_marks::member_waiting;
 use super::routine_parts::{choices, hand_offs_failed, picker, runs_failed};
 use super::routines::RunsOf;
 use super::schedule::{check_again, frame, last_runs, nothing, older, quiet, small};
+use super::today;
 use crate::State;
 
 /// Overlay key of the member menu.
@@ -85,12 +87,14 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     if !shown.is_empty() {
         body.push(activity_rows::list(s, t, &shown, phone));
     } else if !failed {
+        // The runs and hand-offs this page may still be reading say nothing of who needs the user.
+        let needs = filter == Filter::NeedsYou && query.is_empty();
         let words = match filter {
-            _ if waiting => "Loading what your crew did…".to_owned(),
+            _ if waiting && !needs => "Loading what your crew did…".to_owned(),
             _ if !query.is_empty() => format!("Nothing matches “{query}” in the last 7 days."),
             Filter::All if cut || asked_cut || handed_cut => "Nothing to show from the latest runs and requests.".to_owned(),
             Filter::All => "Nothing in the last 7 days. What your crew does shows up here.".to_owned(),
-            Filter::NeedsYou => "Nothing needs you right now.".to_owned(),
+            Filter::NeedsYou => no_request(s, whose),
             Filter::Sent if asked_cut => "Nothing was done without asking in the latest requests.".to_owned(),
             Filter::Sent => "Nothing was done without asking in the last 7 days.".to_owned(),
             Filter::Failed if handed_cut => "Nothing failed in the latest runs and jobs.".to_owned(),
@@ -122,6 +126,22 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     let another = ui::workspace::swapped("crew-activity-found", format!("{filter:?} {whose:?} {query}"));
     let found = if another { found.instant_changes() } else { found };
     frame(t, "crew-activity", "Activity", None, vec![bar, found], phone, GAP)
+}
+
+/// "Needs you" without a request. A chat can wait for the user with something that is no request,
+/// a question say, and after a lost link nobody knows yet.
+fn no_request(s: &State, whose: Option<&str>) -> String {
+    if let Some(words) = today::checking(s) {
+        return words.to_owned();
+    }
+    let member = s.crew.members.iter().find(|m| Some(m.id.as_str()) == whose);
+    let waits = member.map_or_else(|| today::things_waiting(s), |m| member_waiting(s, m));
+    match member.map(|m| &m.name) {
+        Some(name) if waits == 0 => format!("Nothing from {name} needs you right now."),
+        Some(name) => format!("No request waits here. {name} needs you in their chat."),
+        None if waits == 0 => "Nothing needs you right now.".to_owned(),
+        None => "No request waits here. A teammate needs you in their chat.".to_owned(),
+    }
 }
 
 /// What to show of `rows`, with how many need something.

@@ -451,13 +451,23 @@ fn all_list(s: &State, t: &'static Tokens, per_row: usize, phone: bool) -> Vec<E
     // The key names the search it answers, so the live drive can tell new results from old ones.
     let key = format!("crew-apps-results-{query}");
     let nothing = cards.is_empty();
+    let no_match = nothing && !query.is_empty() && !more_pages;
+    // A search that finds nothing among the few apps of the sample has one next step, the whole
+    // list. The way to add an app that is in no list stands under it on every page.
+    let whole_list = (no_match && few_apps(s)).then(|| full_list(s, t, phone)).flatten();
+    let few_told = whole_list.is_some();
     if nothing && query.is_empty() {
         out.push(note(t, &key, "No app here runs on your computer yet.".into(), false, None, phone));
-    } else if nothing && !more_pages {
-        let off = link_off(s);
-        let link = button(t, "crew-apps-nothing-link", "Add by link", ButtonVariant::Secondary, off, phone);
-        let link = pressed(link, off, |s| s.open_mcp_add_for(s.crew_apps_for()));
-        out.push(note(t, "crew-apps-nothing", format!("Nothing called \"{query}\" yet."), false, Some(link), phone));
+    } else if no_match {
+        let line = format!("Nothing called \"{query}\" yet.");
+        let (line, next) = if let Some(get) = whole_list {
+            (format!("{line} {A_FEW}"), get)
+        } else {
+            let off = link_off(s);
+            let link = button(t, "crew-apps-nothing-link", "Add by link", ButtonVariant::Secondary, off, phone);
+            (line, pressed(link, off, |s| s.open_mcp_add_for(s.crew_apps_for())))
+        };
+        out.push(note(t, "crew-apps-nothing", line, false, Some(next), phone));
     } else {
         out.push(grid(&key, cards, per_row));
     }
@@ -472,8 +482,18 @@ fn all_list(s: &State, t: &'static Tokens, per_row: usize, phone: bool) -> Vec<E
     if hidden > 0 {
         out.push(quiet(t, phone, hidden_line(hidden, more_pages && !end_of_list)).wrap().key("crew-apps-hidden"));
     }
-    out.extend(sync_line(s, t, phone));
+    if !few_told {
+        out.extend(sync_line(s, t, phone));
+    }
     out
+}
+
+const A_FEW: &str = "These are only a few apps.";
+
+/// Only the sample that comes with Troupe is here, and nothing brings the rest.
+fn few_apps(s: &State) -> bool {
+    let CatalogStatus::Ready { catalog: status, .. } = &s.mcp_ui.catalog.status else { return false };
+    catalog::sync_state(status) != "syncing" && catalog::sample_text(status).is_some()
 }
 
 /// The list is still on its way, or only the sample that comes with Troupe is here.
@@ -484,8 +504,8 @@ fn sync_line(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     }
     catalog::sample_text(status)?;
     let get = full_list(s, t, phone);
-    let line = if get.is_some() { "These are only a few apps." } else { "These are only a few apps. The full list is on its way." };
-    Some(note(t, "crew-apps-sync", line.into(), false, get, phone))
+    let line = if get.is_some() { A_FEW.to_owned() } else { format!("{A_FEW} The full list is on its way.") };
+    Some(note(t, "crew-apps-sync", line, false, get, phone))
 }
 
 /// Turns the download of the whole list on, where someone turned it off.
