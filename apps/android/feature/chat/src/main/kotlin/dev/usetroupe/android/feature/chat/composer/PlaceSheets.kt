@@ -150,7 +150,9 @@ private fun NewWorktree(workspace: LauncherWorkspace, onEvent: (LauncherEvent) -
     var name by rememberSaveable { mutableStateOf(workspace.typedBranch.orEmpty()) }
     SectionLabel("Branch name", top = 4.dp)
     Box(Modifier.padding(horizontal = TroupeLayout.SheetInset, vertical = 3.dp).testTag("worktree-name")) {
-        DecisionField(name, "Branch name", hint = workspace.proposedBranch) {
+        // The field covers its hint, which a screen reader therefore does not find.
+        val description = if (name.isEmpty()) "Branch name, ${workspace.proposedBranch} when left empty" else "Branch name"
+        DecisionField(name, description, hint = workspace.proposedBranch) {
             name = it
             onEvent(LauncherEvent.NameNewWorktree(it))
         }

@@ -111,7 +111,7 @@ class PlaceSheetsTest {
     fun aNewWorktreeTakesAnotherNameAndBase() {
         show(branch)
         composeRule.onNodeWithContentDescription("Name and base of the new worktree").performClick()
-        composeRule.onNodeWithContentDescription("Branch name").performTextInput("Fix login")
+        composeRule.onNodeWithContentDescription("Branch name, chat/1a2b3c4d when left empty").performTextInput("Fix login")
         composeRule.onNodeWithText("The branch will be ${home.workspace!!.copy(typedBranch = "Fix login").newBranch}").assertExists()
         composeRule.onNodeWithText("dev").performClick()
         capture("new-worktree-typed")
@@ -128,7 +128,7 @@ class PlaceSheetsTest {
         val restoration = StateRestorationTester(composeRule)
         show(branch, setContent = restoration::setContent)
         composeRule.onNodeWithContentDescription("Name and base of the new worktree").performClick()
-        composeRule.onNodeWithContentDescription("Branch name").performTextInput("fix-login")
+        composeRule.onNodeWithContentDescription("Branch name, chat/1a2b3c4d when left empty").performTextInput("fix-login")
         restoration.emulateSavedInstanceStateRestore()
         composeRule.onNodeWithText("Start from").assertExists()
         composeRule.onNodeWithText("fix-login").assertExists()
