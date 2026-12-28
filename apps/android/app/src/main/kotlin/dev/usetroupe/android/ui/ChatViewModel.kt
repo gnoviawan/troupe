@@ -64,6 +64,7 @@ import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.drafts.Outbox
 import dev.usetroupe.android.drafts.DraftKey
 import dev.usetroupe.android.drafts.sameAs
+import dev.usetroupe.android.feature.chat.composer.AddPage
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
 import dev.usetroupe.android.feature.chat.composer.AgentQuestion
 import dev.usetroupe.android.feature.chat.composer.AssistEvent
@@ -138,6 +139,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
@@ -743,6 +745,16 @@ class ChatViewModel(
                 }
                 back.dropWhile { it }.first { it }
                 local.update { if (it.limitAnswer == answer) it.copy(limitAnswer = null) else it }
+            }
+        }
+        // The question of a restart is about the work of that moment, on the page that asked it.
+        viewModelScope.launch {
+            local.map { it.restartAsks }.distinctUntilChanged().collectLatest { asks ->
+                if (!asks) return@collectLatest
+                val left = local.map { it.assist.page != AddPage.Connectors }
+                val ended = inputs.map { i -> i.workspace == null || i.chat == null || (restartCheck(i.workspace, i.chat) as? RestartCheck.Ready)?.stopsBackgroundWork != true }.dropWhile { it }
+                merge(left, ended).first { it }
+                local.update { it.copy(restartAsks = false) }
             }
         }
         // A chat that turns unread while it is on screen is read.
@@ -1441,6 +1453,7 @@ class ChatViewModel(
     }
 
     private fun onConnectors(event: ConnectorEvent) {
+        if (event == ConnectorEvent.KeepChat) return local.update { it.copy(restartAsks = false) }
         if (event !is ConnectorEvent.RestartChat) return connectors?.onEvent(event) ?: Unit
         val ws = sessions.workspace.value ?: return
         val chat = chatId.value?.let { chatOf(ws, SessionId(it)) } ?: return
@@ -1860,15 +1873,13 @@ class ChatViewModel(
                 commands = i.model?.commands.orEmpty(),
                 local = l.assist,
             ).with(menus).let { assist ->
-                if (chat == null || i.workspace == null) assist else assist.copy(connectors = assist.connectors?.restartable { restartCheck(i.workspace, chat, l.restartAsks) })
+                if (chat == null || i.workspace == null) assist else assist.copy(connectors = assist.connectors?.restartable(l.restartAsks) { restartCheck(i.workspace, chat) })
             },
         )
     }
 
-    private fun restartCheck(ws: HostWorkspace, chat: ChatSummary, asks: Boolean): RestartCheck {
-        val now = ws.composerConnectors?.check(chat, gateInputs(ws, chat.id)) ?: RestartCheck.Blocked(RestartBlock.NotOpen)
-        return if (asks && now is RestartCheck.Ready) RestartCheck.Ready(stopsBackgroundWork = true) else now
-    }
+    private fun restartCheck(ws: HostWorkspace, chat: ChatSummary): RestartCheck =
+        ws.composerConnectors?.check(chat, gateInputs(ws, chat.id)) ?: RestartCheck.Blocked(RestartBlock.NotOpen)
 
     /** Says in the chat what its agent started without. */
     private fun startedWith(ws: HostWorkspace, configId: String?, launch: LaunchConnectors) {
