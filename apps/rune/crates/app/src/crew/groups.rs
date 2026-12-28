@@ -97,6 +97,12 @@ impl Draft {
         }
     }
 
+    /// Something would be lost if the form closed now. A save on the wire still lands.
+    pub fn filled(&self) -> bool {
+        let changed = self.hops != DEFAULT_HOPS || self.just_do_it;
+        !self.saving && (changed || !self.picked.is_empty() || !self.name.text.trim().is_empty())
+    }
+
     pub fn toggle(&mut self, id: &str) {
         self.error = None;
         if let Some(at) = self.picked.iter().position(|picked| picked == id) {
@@ -279,6 +285,7 @@ impl State {
 
     /// Close the form. A save on the wire still lands.
     pub(crate) fn close_new_group(&mut self) {
+        super::keep_draft::closed(self);
         self.crew_ui.groups.draft = None;
         self.close(NEW_ANSWERS);
         self.close(NEW_HOPS);

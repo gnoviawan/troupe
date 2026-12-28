@@ -14,6 +14,7 @@ use super::group_parts::{
     ACTS, ANSWERS, ANSWERS_NOTE, Answerers, HOPS, HOPS_NOTE, before_acting, hop_labels, new_group_notes, setting,
 };
 use super::groups::{Answers, Draft, NEW_ANSWERS, NEW_HOPS};
+use super::keep_draft::{Form, leave, question};
 use super::routine_parts::{FADE, choices, picker};
 use crate::State;
 
@@ -25,6 +26,14 @@ const FACE: f32 = 28.0;
 const LONG_CREW: usize = 8;
 /// Six rows and a half, so that a long list is seen to go on.
 const LIST: f32 = 286.0;
+
+/// The form as something that is not lost by one wrong press.
+pub(super) static FORM: Form = Form {
+    key: "crew-group-throw-away",
+    lost: "The group isn't made yet, and what you filled in is lost.",
+    filled: |s| s.crew_ui.groups.draft.as_ref().is_some_and(Draft::filled),
+    close: State::close_new_group,
+};
 
 /// `phone` is the window on a phone. Menus go in `menus`, over the form.
 pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, layer: &mut Vec<El>, menus: &mut Vec<El>) {
@@ -58,7 +67,7 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
                         .children(body)
                         .child(row().w_full().gap(8.0).justify_end().child(cancel).child(create)),
                 )
-                .on_close(|s: &mut State| s.close_new_group())
+                .on_close(|s: &mut State| leave(s, &FORM))
                 .build(t, window, layer);
         }
         None => {
@@ -75,10 +84,11 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
                 .footer(cancel)
                 .footer(create)
                 .open(true)
-                .on_close(|s: &mut State| s.close_new_group())
+                .on_close(|s: &mut State| leave(s, &FORM))
                 .build(t, layer);
         }
     }
+    question(s, t, &FORM, touch, menus);
 }
 
 fn labelled(t: &Tokens, label: &str, touch: bool, field: El) -> El {

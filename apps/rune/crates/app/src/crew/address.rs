@@ -269,7 +269,8 @@ impl State {
         let ui = &mut self.crew_ui;
         let ideas = &mut ui.initiative;
         // The questions and the menus are over the sheets.
-        if ui.groups.delete.take().is_some()
+        if ui.throw_away.take().is_some()
+            || ui.groups.delete.take().is_some()
             || ui.groups.menu.take().is_some()
             || ui.routines.delete.take().is_some()
             || ui.let_go.take().is_some()
@@ -294,7 +295,7 @@ impl State {
         } else if ui.routines.panel.is_some() {
             super::routine_panel::close(self);
         } else if ui.groups.draft.is_some() {
-            self.close_new_group();
+            super::keep_draft::leave(self, &super::group_new::FORM);
         } else if ui.groups.archived_open {
             ui.groups.archived_open = false;
         } else if let Some(edit) = ui.editor.as_ref().filter(|e| e.id.is_some()) {
