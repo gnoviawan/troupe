@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -187,6 +188,7 @@ class ConnectorsPageTest {
         picture("view-only", ConnectorFakes.state().copy(viewOnly = ViewOnlyCard("Studio")))
         says("This phone can only watch. Ask on Studio for permission to change this.")
         switch("Linear").assertIsNotEnabled()
+        composeRule.onAllNodesWithText("Add a connector").assertCountEquals(0)
         composeRule.onNodeWithText("Ask for access").performClick()
         assertEquals(listOf<ConnectorEvent>(ConnectorEvent.AskForAccess), sent())
     }
@@ -200,7 +202,16 @@ class ConnectorsPageTest {
     @Test
     fun noneYet() {
         picture("empty", ConnectorFakes.state(emptyList()))
-        says("No connectors yet. Add one on Studio and every agent there can use it.")
+        says("No connectors yet. Add one and every agent on Studio can use it.")
+        composeRule.onNodeWithTag("connectors-add").performClick()
+        assertEquals(listOf<ConnectorEvent>(ConnectorEvent.Add), sent())
+    }
+
+    @Test
+    fun theGearOpensThePagesInSettings() {
+        sheet(ConnectorFakes.page(ConnectorFakes.state()))
+        composeRule.onNodeWithContentDescription("Manage connectors").performClick()
+        assertEquals(listOf<ConnectorEvent>(ConnectorEvent.Manage), sent())
     }
 
     @Test
