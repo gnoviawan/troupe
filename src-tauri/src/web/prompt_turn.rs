@@ -537,6 +537,9 @@ async fn start_claimed_prompt(
         content.push(ContentBlock::Text(TextContent::new(text)));
     }
     if still_wanted.is_some_and(|wanted| !wanted()) {
+        if let Some(remembering) = remembering {
+            remembering.never_began();
+        }
         return Err(PromptTurnError::Stopped);
     }
     // Here, with the claim held: no other turn of the chat can be told the same.
@@ -584,8 +587,16 @@ async fn start_claimed_prompt(
 
     let started = acp
         .start_prompt(&agent_id, session_id.clone(), content, turn_id, on_accept)
-        .await
-        .map_err(PromptTurnError::Failed)?;
+        .await;
+    let started = match started {
+        Ok(started) => started,
+        Err(error) => {
+            if let Some(remembering) = remembering {
+                remembering.never_began();
+            }
+            return Err(PromptTurnError::Failed(error));
+        }
+    };
     // A Stop that reached the driver just before the prompt ended nothing. The
     // claim is still held, so this is the turn it meant.
     if starting.is_stopped()

@@ -413,13 +413,17 @@ impl Remembering {
             log::warn!("[crew] the notes were not read after a turn");
         }
     }
-}
 
-impl Drop for Remembering {
-    fn drop(&mut self) {
-        if self.ended {
-            return;
-        }
+    /// The agent never got the turn, so nothing that is written meanwhile can
+    /// be of it: whoever else works is not in doubt.
+    pub(crate) fn never_began(mut self) {
+        self.ended = true;
+        self.leave(false);
+    }
+
+    /// The chat no longer works, and the notes are not read. `lost` when it may
+    /// have written something.
+    fn leave(&self, lost: bool) {
         let mut held = self.store.remembered.held.lock();
         let Some(watch) = held.watched.get_mut(&self.hire) else {
             return;
@@ -430,10 +434,18 @@ impl Drop for Remembering {
             .is_some_and(|work| work.number == self.number)
         {
             watch.works.remove(&self.chat);
-            watch.lost = true;
+            watch.lost |= lost;
         }
         if watch.works.is_empty() {
             held.watched.remove(&self.hire);
+        }
+    }
+}
+
+impl Drop for Remembering {
+    fn drop(&mut self) {
+        if !self.ended {
+            self.leave(true);
         }
     }
 }
