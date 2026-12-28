@@ -196,6 +196,9 @@ pub struct CrewIdea {
     pub edited: bool,
     #[serde(default)]
     pub chat_id: Option<String>,
+    /// The member began it unasked, in a chat of its own.
+    #[serde(default)]
+    pub by_member: bool,
 }
 
 /// The app in a look's label: the host writes "Mail · list_messages".

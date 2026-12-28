@@ -221,7 +221,8 @@ impl State {
         }
         let shown = self.in_crew() && matches!(self.crew.crew_page, CrewPage::Today | CrewPage::Activity)
             || self.code_home_on()
-            || self.code_activity_on();
+            || self.code_activity_on()
+            || self.counts_apart();
         // Code says on a group's row that something in it waits. Only this list knows the group of a
         // request from a conversation that is not open, unless the chat it is from says it.
         let asked = || {

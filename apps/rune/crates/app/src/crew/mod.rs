@@ -12,6 +12,10 @@ pub use address_scenes::{
     chat_failed_scene, chat_opening_scene, chat_paused_scene, from_code_scene, new_hire_opening_scene, people_empty_scene,
     people_menu_scene, routine_chat_scene, settings_list_scene, steps_menu_scene,
 };
+mod apart;
+pub(crate) use apart::dock as apart_dock;
+mod apart_scenes;
+pub use apart_scenes::{apart_code_scene, apart_ideas_scene, apart_open_code_scene, apart_open_scene, apart_scene, apart_waiting_scene};
 pub(crate) mod apps;
 mod app_sheet;
 pub(crate) use app_sheet::layer as apps_layer;

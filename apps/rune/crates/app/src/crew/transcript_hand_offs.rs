@@ -118,7 +118,8 @@ impl<'a> HandedOff<'a> {
     pub fn rest(&mut self) -> Option<El> {
         let room = self.posts.room?;
         let in_group = |turn: &Turn| turn.group_id.as_deref().and_then(|id| self.s.group_named(id)).is_some();
-        let here = |turn: &Turn| self.s.crew.detailed || !in_group(turn);
+        // What they asked for in a chat apart is not of this talk. Activity has it.
+        let here = |turn: &Turn| (self.s.crew.detailed || !in_group(turn)) && self.s.asked_apart(turn).is_none();
         let goes_on = |turn: &&Turn| here(turn) && (turn.open() || !room.room.open_below(&turn.id).is_empty());
         let rows: Vec<&Turn> = std::mem::take(&mut self.left).into_values().flatten().filter(goes_on).collect();
         self.draw("rest", None, &rows).map(indented)

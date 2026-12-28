@@ -43,7 +43,7 @@ impl Marks {
             key: format!("crew-member-{}", member.id),
             name: member.name.clone(),
             waiting: member_waiting(s, member),
-            working: record.is_some_and(|r| r.busy),
+            working: record.is_some_and(|r| r.busy) || s.works_apart(&member.id),
             unread: record.is_some_and(|r| r.unread)
                 && chat.is_some_and(|chat| !s.viewing().contains(chat)),
             paused,
@@ -212,7 +212,8 @@ fn moved(at: i64, now: i64) -> String {
 }
 
 /// This member's share of [`super::today::things_waiting`]: their requests, plus their home
-/// chat when it needs the user for something else.
+/// chat when it needs the user for something else. The same for their chats that no list has: the
+/// home chat says where those are.
 pub(super) fn member_waiting(s: &State, member: &CrewMemberView) -> usize {
     let approvals = &s.crew_ui.approvals;
     let asked = approvals
@@ -227,5 +228,5 @@ pub(super) fn member_waiting(s: &State, member: &CrewMemberView) -> usize {
                 .get(chat)
                 .is_some_and(|record| chat_needs_you(Some(record), None))
     });
-    asked + usize::from(chat)
+    asked + usize::from(chat) + s.waiting_apart(&member.id)
 }

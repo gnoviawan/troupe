@@ -377,7 +377,9 @@ impl State {
         self.done_alone_tick();
         if !wanted {
             self.crew_ui.initiative.settings.leave();
-            return changed;
+            if !self.counts_own_ideas() {
+                return changed;
+            }
         }
         let wall = now_ms() as i64;
         let ui = &mut self.crew_ui.initiative;
