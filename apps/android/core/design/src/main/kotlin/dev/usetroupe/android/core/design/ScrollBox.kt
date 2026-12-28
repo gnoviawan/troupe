@@ -80,7 +80,7 @@ fun CommandBox(
 private val SoftEdge = 34.dp
 
 /** Fades the last 34dp, less and less as the end comes near, so the edge follows the finger. */
-internal fun Modifier.softEnd(state: ScrollState): Modifier =
+fun Modifier.softEnd(state: ScrollState): Modifier =
     graphicsLayer { compositingStrategy = if (state.value < state.maxValue) CompositingStrategy.Offscreen else CompositingStrategy.Auto }
         .drawWithContent {
             drawContent()

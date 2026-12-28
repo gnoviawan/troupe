@@ -16,11 +16,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedback
@@ -55,6 +50,7 @@ import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.answer
 import dev.usetroupe.android.core.design.hairlineBottom
+import dev.usetroupe.android.core.design.softEnd
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -234,19 +230,7 @@ internal fun DecisionButton(label: String, modifier: Modifier = Modifier, primar
 
 /** The part of a card that scrolls, with a soft lower edge while there is more below. */
 @Composable
-internal fun Modifier.cardScroll(state: ScrollState = rememberScrollState()): Modifier =
-    graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-        .drawWithContent {
-            drawContent()
-            if (state.canScrollForward) {
-                val fade = minOf(34.dp.toPx(), size.height / 2)
-                drawRect(
-                    Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = size.height - fade, endY = size.height),
-                    blendMode = BlendMode.DstIn,
-                )
-            }
-        }
-        .verticalScroll(state)
+internal fun Modifier.cardScroll(state: ScrollState = rememberScrollState()): Modifier = softEnd(state).verticalScroll(state)
 
 /**
  * How low this part can go when a column asks its children for their least height ([dp] plus one
