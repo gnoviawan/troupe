@@ -95,6 +95,7 @@ appId: ${APP_ID}
       ACTION: expect-place
       PLACE: none
 - stopRecording
+- runFlow: common/hide-keyboard.yaml
 - tapOn: "Back"
 - runFlow: common/home.yaml
 - runFlow:
