@@ -171,7 +171,8 @@ class HomeListTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("bun install").assertIsDisplayed()
         composeRule.mainClock.advanceTimeBy(500)
-        composeRule.onNodeWithText("Reject").performClick()
+        // The first card stays laid out beside the page.
+        composeRule.onAllNodesWithText("Reject")[1].assertIsDisplayed().performClick()
         assertEquals(listOf(Triple("second", "r-second", false)), answers)
     }
 

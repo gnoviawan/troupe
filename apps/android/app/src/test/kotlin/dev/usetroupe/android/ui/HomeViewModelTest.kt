@@ -238,6 +238,22 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun aChatThatFailsWhileAnotherTabShowsIsCountedThere() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace(chats = listOf(Fixtures.chat("a", "Billing webhook retries", unread = true)))
+        val sessions = FakeSessions(ws, LinkState.Connected(write = true))
+        val shell = ShellViewModel(sessions, FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio"))), InMemoryLastPlaceStore(), clock = { Fixtures.NOW })
+        val vm = HomeViewModel(sessions, shell.state, shell.projectChanges, shell.failures, clock = { Fixtures.NOW }, compute = main.dispatcher)
+        backgroundScope.launch { shell.state.collect {} }
+        backgroundScope.launch { vm.followFailures() }
+        runCurrent()
+        assertEquals(0, shell.state.value.attentionCount)
+
+        ws.chatDetails.value = mapOf(SessionId("a") to ChatDetail(failure = ChatFailure("Usage limit, resets 18:40")))
+        runCurrent()
+        assertEquals(1, shell.state.value.attentionCount)
+    }
+
+    @Test
     fun anOfflineComputerKeepsItsChatsAndSaysNothingRuns() = runTest(main.dispatcher) {
         val home = home(FakeWorkspace())
         assertEquals(listOf("Working: c1", "Today: c4 c2 c3"), home.groups)

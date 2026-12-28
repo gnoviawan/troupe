@@ -38,6 +38,7 @@ import dev.usetroupe.android.hosts.HostsController
 import dev.usetroupe.android.nav.AppStateStore
 import dev.usetroupe.android.session.AppSessions
 import dev.usetroupe.android.session.HostSnapshotFiles
+import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.PendingEnrollments
 import dev.usetroupe.android.terminal.DataStoreTerminalNotes
 import dev.usetroupe.android.terminal.HostTerminals
@@ -49,7 +50,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -153,7 +156,8 @@ class AppContainer(context: Context) : AppGraph {
     )
 
     init {
-        appScope.launch { hosts.hosts.filterNotNull().collect { saved -> snapshots.keepOnly(saved.map { it.hostId }) } }
+        appScope.launch { hosts.hosts.filterNotNull().map { saved -> saved.map { it.hostId } }.distinctUntilChanged().collect(snapshots::keepOnly) }
+        appScope.launch { hostRepository.followLastSeen(sessions.links.map { links -> links.filterValues { it is LinkState.Connected }.keys }) }
     }
 
     override val signIn = SignInCoordinator(gateway = gateway, sink = hosts, scope = appScope)

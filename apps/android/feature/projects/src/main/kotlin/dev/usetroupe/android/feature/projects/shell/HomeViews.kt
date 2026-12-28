@@ -91,14 +91,12 @@ private fun ProjectHead(group: ProjectGroup, onEvent: (ShellEvent) -> Unit, modi
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
     val filter = group.filter
+    // At large text the changes go under the name: beside it they leave no room for it.
+    val under = LocalDensity.current.fontScale >= 1.5f
+    val changes = @Composable { group.changes?.let { Text(it.words(), style = type.meta, maxLines = 1, modifier = Modifier.padding(end = 2.dp)) } }
     Row(modifier.fillMaxWidth().padding(top = 12.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            group.name,
-            style = type.listTitle.copy(fontWeight = FontWeight.SemiBold),
-            color = colors.foreground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
+        Column(
+            Modifier
                 .weight(1f)
                 .then(
                     if (filter == null) {
@@ -111,11 +109,20 @@ private fun ProjectHead(group: ProjectGroup, onEvent: (ShellEvent) -> Unit, modi
                             .pressFill()
                     },
                 )
-                .semantics { heading() }
+                .semantics(mergeDescendants = true) { heading() }
                 .heightIn(min = TroupeTouch.Floor)
                 .padding(start = TroupeLayout.TextEdge, end = 8.dp, top = 11.dp, bottom = 11.dp),
-        )
-        group.changes?.let { Text(it.words(), style = type.meta, maxLines = 1, modifier = Modifier.padding(end = 2.dp)) }
+        ) {
+            Text(
+                group.name,
+                style = type.listTitle.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.foreground,
+                maxLines = if (under) 2 else 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (under) changes()
+        }
+        if (!under) changes()
         if (filter != null) {
             TroupeIconButton(
                 TroupeIcons.Plus,

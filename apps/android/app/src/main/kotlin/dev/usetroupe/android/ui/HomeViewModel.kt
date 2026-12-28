@@ -46,10 +46,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-/**
- * Which chats failed, by the turn that did. Only the details say it, and only Home reads those, but
- * the count on the Chats tab is right on the other tabs too.
- */
+/** Which chats failed, by the turn that did. Only the details say it, and the count on the Chats tab needs it on every tab. */
 class KnownFailures {
     private val _turns = MutableStateFlow<Map<SessionId, ChatTurnEnd?>>(emptyMap())
     val turns: StateFlow<Map<SessionId, ChatTurnEnd?>> = _turns.asStateFlow()
@@ -64,7 +61,7 @@ class KnownFailures {
 
 /**
  * What Home lists, and the answers given on it. The computer sends what each chat asks and does only
- * while someone collects [state], so that is only while Home shows.
+ * while someone collects [state] or [followFailures], so not while a chat is on the screen.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomeViewModel(
@@ -121,6 +118,9 @@ class HomeViewModel(
     }
         .flowOn(compute)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_AFTER_MS), HomeUi())
+
+    /** Learns which chats failed. Any page with the tab bar calls it while it shows, for the count on the Chats tab. */
+    suspend fun followFailures() = details.collect {}
 
     /** Reads the clock again, so `now` and `5m` move on. Home calls it each minute it shows. */
     fun tick() {

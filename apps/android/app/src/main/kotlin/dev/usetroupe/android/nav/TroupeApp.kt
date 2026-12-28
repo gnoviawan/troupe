@@ -11,7 +11,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation3.ui.NavDisplay
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.hosts.DevicePendingScreen
@@ -123,6 +126,8 @@ private fun Page(app: NavScope, route: Route) {
 @Composable
 private fun TabPage(app: NavScope, tab: Tab) {
     LaunchedEffect(tab) { app.vms.shell.tick() }
+    val lifecycle = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { app.vms.home.followFailures() } }
     val shell by app.vms.shell.state.collectAsStateWithLifecycle()
     val tabBar = @Composable { TroupeTabBar(current = tab, attentionCount = shell.attentionCount, onSelect = app.nav::selectTab) }
     when (tab) {
