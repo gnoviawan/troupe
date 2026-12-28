@@ -216,7 +216,7 @@ internal fun PermissionButtons(request: PermissionRequest, onEvent: (ComposerEve
     }
     // Consent to a browser is Allow or Not now; the standing grant is the quieter line.
     val quiet = if (browser) listOfNotNull(layout.always) + layout.quiet else layout.quiet
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column {
         ButtonRow(Modifier.semantics { contentDescription = "Permission options" }) {
             layout.primary?.let { DecisionButton(if (browser) BROWSER_ALLOW else it.name, primary = !typing) { pick(it) } }
             layout.always?.takeIf { !browser }?.let { DecisionButton(ALWAYS_LABEL) { pick(it) } }
@@ -224,7 +224,7 @@ internal fun PermissionButtons(request: PermissionRequest, onEvent: (ComposerEve
         }
         if (quiet.isNotEmpty()) {
             Column(
-                Modifier.weight(1f, fill = false).leastHeight().verticalScroll(rememberScrollState()),
+                Modifier.weight(1f, fill = false).leastHeight().verticalScroll(rememberScrollState()).padding(top = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 quiet.forEach { option ->
