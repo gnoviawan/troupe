@@ -38,8 +38,8 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.fadeEnd
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
+import dev.usetroupe.android.core.design.visible
 import dev.usetroupe.android.feature.chat.transcript.cards.CardMarkdown
-import dev.usetroupe.android.feature.chat.transcript.cards.visible
 import dev.usetroupe.android.feature.chat.work.plural
 
 private const val QUESTION = "Start with this plan?"
