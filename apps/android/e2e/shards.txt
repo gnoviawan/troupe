@@ -104,6 +104,9 @@ connectors-chat 9 120
 # shard 9 (V07)
 launch-worktree 9 90
 
+# shard 4 (V32)
+agents-accounts 4 120
+
 # shard 9 (V17)
 install-request 9 110
 

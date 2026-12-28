@@ -6,6 +6,7 @@ import dev.usetroupe.android.core.data.connectors.InstallAnswer
 import dev.usetroupe.android.core.data.connectors.InstallAnswerResult
 import dev.usetroupe.android.core.data.domain.AccountMoves
 import dev.usetroupe.android.core.data.domain.AccountsRepository
+import dev.usetroupe.android.core.data.domain.AgentSetup
 import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.ChatLimit
 import dev.usetroupe.android.core.data.domain.ChatSummary
@@ -37,6 +38,7 @@ import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.SetDefaultResult
 import dev.usetroupe.android.core.data.domain.StopResult
+import dev.usetroupe.android.core.data.domain.SubagentSettingsRepository
 import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.SwitchBlock
 import dev.usetroupe.android.core.data.domain.SwitchGateInputs
@@ -307,6 +309,15 @@ interface HostWorkspace {
 
     /** The chats that restart for new connectors. One of these cannot move, and one that moves cannot restart. */
     val restartingChats: Flow<Set<SessionId>> get() = connectors?.chats?.restarting ?: flowOf(emptySet())
+
+    /** Installs agents and signs them in; null in a fake that has none. */
+    val agentSetup: AgentSetup? get() = null
+
+    /** What agents may start themselves; null in a fake that has none. */
+    val subagentSettings: SubagentSettingsRepository? get() = null
+
+    /** Reads the agents of the computer again, after one was added there. */
+    suspend fun refreshAgents() = Unit
 }
 
 private val NO_CATALOGS: StateFlow<Map<String, SessionControls>> = MutableStateFlow(emptyMap())
@@ -341,6 +352,10 @@ class DomainWorkspace(
     override val connectors: HostConnectors get() = domain.connectors
     override val accounts: AccountsRepository get() = domain.accounts
     override val accountMoves: AccountMoves get() = domain.moves
+    override val agentSetup: AgentSetup get() = domain.setup
+    override val subagentSettings: SubagentSettingsRepository get() = domain.subagents
+
+    override suspend fun refreshAgents() = domain.picker.refresh()
 
     override fun limit(chatId: SessionId): Flow<ChatLimit?> = domain.limits.of(chatId)
 
@@ -381,6 +396,7 @@ class DomainWorkspace(
         domain.agents.refresh()
         domain.picker.refresh()
         domain.devices.refresh()
+        domain.setup.endLeftovers()
     }
 
     override suspend fun openTranscript(chatId: SessionId, hostAway: Boolean): StateFlow<TranscriptModel> =

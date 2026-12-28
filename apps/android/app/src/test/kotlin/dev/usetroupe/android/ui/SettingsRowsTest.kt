@@ -75,10 +75,10 @@ class SettingsRowsTest {
     fun nothingIsSaidBeforeTheComputerHasAnswered() = runTest(main.dispatcher) {
         val computer = FakeWorkspace(projects = ProjectsState())
         val rows = shown(FakeSessions(computer))
-        assertEquals(mapOf(SettingsLink.Skills to SettingsRow(), SettingsLink.Projects to SettingsRow()), rows())
+        assertEquals(mapOf(SettingsLink.Agents to SettingsRow(), SettingsLink.Skills to SettingsRow(), SettingsLink.Projects to SettingsRow()), rows())
 
         computer.projects.value = ProjectsState(loaded = true)
-        assertEquals(mapOf(SettingsLink.Skills to SettingsRow("None"), SettingsLink.Projects to SettingsRow("0")), rows())
+        assertEquals(mapOf(SettingsLink.Agents to SettingsRow(), SettingsLink.Skills to SettingsRow("None"), SettingsLink.Projects to SettingsRow("0")), rows())
     }
 
     @Test

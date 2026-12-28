@@ -112,13 +112,18 @@ private fun ProjectTile(name: String) = RowTile {
 fun ProjectNotThereYetScreen(state: ProjectsUiState, onBack: () -> Unit) =
     SettingsPageFrame(ProjectsCopy.PROJECT, onBack) { state.computer?.let { ComputerLead(it) } }
 
-/** One project: its name, its folder and whether it is the default. */
+/**
+ * One project: its name, its folder and whether it is the default.
+ *
+ * @param accounts the rows that say which login its chats start on
+ */
 @Composable
 fun ProjectScreen(
     state: ProjectsUiState,
     project: SettingsProject,
     onBack: () -> Unit,
     onAskForAccess: () -> Unit,
+    accounts: @Composable () -> Unit = {},
     onEvent: (ProjectsEvent) -> Unit,
 ) {
     val canChange = state.computer?.canChange == true
@@ -128,6 +133,7 @@ fun ProjectScreen(
             val rename = { onEvent(ProjectsEvent.StartRename(project.id)) }
             SheetRow(ProjectsCopy.NAME, subtitle = project.name, chevron = canChange, onClick = rename.takeIf { canChange })
             SheetRow(ProjectsCopy.FOLDER, subtitle = project.path ?: ProjectsCopy.NO_FOLDER)
+            accounts()
             if (project.isDefault) {
                 SheetRow(ProjectsCopy.DEFAULT_PROJECT, subtitle = ProjectsCopy.DEFAULT_DETAIL)
             } else if (project.path != null && canChange) {
