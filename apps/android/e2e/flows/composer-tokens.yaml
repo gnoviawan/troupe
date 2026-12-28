@@ -60,11 +60,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "(?s).*Replied to: Please /review in \\(guide\\.md\\) \\[REPLY:20\\].*"
     timeout: 30000
-- runFlow:
-    when:
-      visible: "Switch input method"
-    commands:
-      - hideKeyboard
+- runFlow: common/hide-keyboard.yaml
 - assertVisible: "(?s)Please ./review in .guide.md \\[REPLY:20\\]"
 - assertNotVisible: "(?s).*[\uE000-\uE011].*"
 - takeScreenshot: tokens-sent
