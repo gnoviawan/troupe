@@ -22,15 +22,19 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.swipeDown
@@ -331,10 +335,10 @@ class SheetMotionTest {
         assertEquals(rest, place(null)!!.y, 0.5f)
     }
 
-    /** Pulls the sheet 100dp down by its title, past the point where letting go closes it. */
-    private fun pullByTheTitle(end: TouchInjectionScope.() -> Unit) = composeRule.onNodeWithText("Sheet").performTouchInput {
+    /** Pulls the sheet down by its title. From 100dp letting go closes it. */
+    private fun pullByTheTitle(by: Float = 100f, end: TouchInjectionScope.() -> Unit) = composeRule.onNodeWithText("Sheet").performTouchInput {
         down(center)
-        repeat(10) { moveBy(Offset(0f, 10f)) }
+        repeat(10) { moveBy(Offset(0f, by / 10f)) }
         end()
     }
 
@@ -423,6 +427,154 @@ class SheetMotionTest {
         composeRule.waitForIdle()
         assertTrue(open.value)
         assertEquals(rest, place(null)!!.y, 0.5f)
+    }
+
+    private fun onScreen(touch: TouchInjectionScope.() -> Unit) = composeRule.onNodeWithTag("screen").performTouchInput(touch)
+
+    /** Moves what is under the finger by [by] and holds it there. */
+    private fun TouchInjectionScope.drag(from: Float, by: Float) {
+        down(Offset(200f, from))
+        val slop = if (by < 0f) -viewConfiguration.touchSlop else viewConfiguration.touchSlop
+        repeat(10) { moveBy(Offset(0f, (by + slop) / 10f)) }
+        advanceEventTime(300)
+    }
+
+    private fun titleTop() = composeRule.onNodeWithText("Sheet").getUnclippedBoundsInRoot().top.value
+
+    @Test
+    fun aDragTheListScrolledFirstLeavesTheSheetAlone() {
+        sheetWithTwoViews(root = 3_000.dp)
+        composeRule.waitForIdle()
+        val rest = place(null)!!.y
+        val title = titleTop()
+        onScreen {
+            drag(from = 600f, by = -100f)
+            up()
+        }
+        composeRule.waitForIdle()
+        assertEquals("scrolled", rest - 100f, place(null)!!.y, 1f)
+
+        onScreen { drag(from = 300f, by = 250f) }
+        composeRule.waitForIdle()
+        assertEquals("the sheet under the finger", title, titleTop(), 0.5f)
+        assertEquals("the list is at its top", rest, place(null)!!.y, 0.5f)
+        onScreen { up() }
+        composeRule.waitForIdle()
+        assertTrue(open.value)
+        assertEquals(title, titleTop(), 0.5f)
+
+        onScreen {
+            drag(from = 300f, by = 250f)
+            up()
+        }
+        composeRule.waitForIdle()
+        assertFalse("the next drag starts at the top", open.value)
+    }
+
+    @Test
+    fun aMouseWheelPastTheTopLeavesTheSheetAlone() {
+        sheetWithTwoViews(root = 3_000.dp)
+        composeRule.waitForIdle()
+        val rest = place(null)!!.y
+        composeRule.onNodeWithTag("screen").performMouseInput {
+            moveTo(Offset(200f, 400f))
+            scroll(1f)
+        }
+        composeRule.waitForIdle()
+        assertTrue("scrolled, was ${place(null)}, rest $rest", place(null)!!.y < rest - 20f)
+        composeRule.onNodeWithTag("screen").performMouseInput { scroll(-5f) }
+        composeRule.waitForIdle()
+        assertEquals(rest, place(null)!!.y, 0.5f)
+    }
+
+    @Test
+    fun aScreenReaderScrollAfterATapLeavesTheSheetAlone() {
+        sheetWithTwoViews(root = 3_000.dp)
+        composeRule.waitForIdle()
+        val rest = place(null)!!.y
+        onScreen { click(Offset(200f, 400f)) }
+        composeRule.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -200f) }
+        composeRule.waitForIdle()
+        assertEquals(1, taps)
+        assertEquals(rest, place(null)!!.y, 0.5f)
+    }
+
+    @Test
+    fun aPageThatChangesUnderAPullLeavesTheSheetAtRest() {
+        sheetWithTwoViews()
+        composeRule.waitForIdle()
+        val rest = place(null)!!.y
+        onScreen { drag(from = rest + 50f, by = 40f) }
+        composeRule.waitForIdle()
+        assertEquals(rest + 40f, place(null)!!.y, 1f)
+
+        path.value = listOf("model")
+        composeRule.waitForIdle()
+        onScreen {
+            moveBy(Offset(0f, 20f))
+            up()
+        }
+        composeRule.waitForIdle()
+        assertTrue(open.value)
+        // The page is 100dp lower, so it starts 100dp further down.
+        assertEquals(rest + 100f, place("model")!!.y, 1f)
+    }
+
+    @Test
+    fun aSheetCaughtOnItsWayOutByItsBodyStaysUnderTheFinger() {
+        sheetWithTwoViews()
+        composeRule.waitForIdle()
+        val rest = place(null)!!.y
+        composeRule.mainClock.autoAdvance = false
+        pullByTheTitle {
+            advanceEventTime(300)
+            up()
+        }
+        frames(3)
+        val leaving = place(null)!!.y
+        assertTrue("on its way out, was $leaving, rest $rest", leaving > rest + 100f && leaving < 750f)
+
+        onScreen { drag(from = leaving + 40f, by = -40f) }
+        frames(2)
+        val held = place(null)!!.y
+        assertTrue("part way, was $held, rest $rest", held > rest + 20f && held < 800f)
+        frames(20)
+        assertEquals(held, place(null)!!.y, 0f)
+
+        onScreen {
+            repeat(10) { moveBy(Offset(0f, (rest - held) / 10f)) }
+            advanceEventTime(300)
+            up()
+        }
+        frames(60)
+        assertEquals(rest, place(null)!!.y, 0.5f)
+        assertTrue("its owner still shows it", open.value)
+    }
+
+    @Test
+    fun aSheetCaughtOnItsWayBackByItsBodyStaysUnderTheFinger() {
+        sheetWithTwoViews()
+        composeRule.waitForIdle()
+        val rest = place(null)!!.y
+        composeRule.mainClock.autoAdvance = false
+        pullByTheTitle(by = 40f) {
+            advanceEventTime(300)
+            up()
+        }
+        frames(2)
+        assertTrue("on its way back, was ${place(null)}, rest $rest", place(null)!!.y > rest + 5f)
+
+        onScreen { drag(from = rest + 100f, by = 30f) }
+        frames(2)
+        val held = place(null)!!.y
+        assertTrue("pulled down again, was $held, rest $rest", held > rest + 25f)
+        frames(20)
+        assertEquals(held, place(null)!!.y, 0f)
+
+        onScreen { up() }
+        frames(60)
+        assertEquals(rest, place(null)!!.y, 0.5f)
+        assertTrue(open.value)
     }
 
     @Test
