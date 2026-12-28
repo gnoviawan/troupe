@@ -182,7 +182,11 @@ impl Work {
             | (CrewWorkState::Halted, Some(CrewWorkWhy::Asks | CrewWorkWhy::HandOffs)) => &[Stop],
             (CrewWorkState::Waiting, _) => &[LookNow, Stop],
             (CrewWorkState::Halted | CrewWorkState::Unknown, _) => &[GoOn, Stop],
-            (CrewWorkState::Ended, Some(CrewWorkWhy::Stopped | CrewWorkWhy::Declined)) => &[GoOn],
+            (
+                CrewWorkState::Ended,
+                // A new offer replaces an old one, and nobody pressed for that.
+                Some(CrewWorkWhy::Stopped | CrewWorkWhy::Declined | CrewWorkWhy::Replaced),
+            ) => &[GoOn],
             (CrewWorkState::Ended, _) => &[],
         }
     }

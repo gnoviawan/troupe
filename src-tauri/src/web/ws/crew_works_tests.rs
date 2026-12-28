@@ -102,5 +102,6 @@ async fn a_watching_screen_gets_every_card_and_the_host_knows_that_there_is_one(
     let cards = delta["works"].as_array().unwrap();
     assert_eq!(cards.len(), 2);
     assert_eq!(cards[0]["why"], "replaced");
+    assert_eq!(cards[0]["answers"], json!(["go_on"]), "nobody pressed");
     assert_eq!(cards[1], second);
 }

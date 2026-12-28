@@ -2523,7 +2523,7 @@ draws the card: the host remembers for good that somebody did, and offers from t
 | `working` | Rounds follow each other. `phase` says what goes on now and is left out between two rounds. | `stop` |
 | `waiting` | It goes on by itself at `nextAt`: the member waits for something (`said`), or with `why: "ai_limit"` the AI's limit has to pass. | `look_now` (not at an AI limit), `stop` |
 | `halted` | It stands still for `why`: `limit`, `stuck`, `cannot`, `asks`, `ai_limit`, `failed`, `restarted` or `hand_offs`. | `go_on`, `stop`; only `stop` for `asks`, which the person's next message answers, and for `hand_offs`, which `crew_turn_continue` lets go on |
-| `ended` | It is over for `why`: `done`, `stopped`, `declined`, `left`, `replaced` or `chat_gone`. | `go_on` after `stopped` and `declined`, else none |
+| `ended` | It is over for `why`: `done`, `stopped`, `declined`, `left`, `replaced` or `chat_gone`. | `go_on` after `stopped`, `declined` and `replaced`, else none |
 
 - **How far:** done parts of `total`, or of all `parts` when there is no `total`. Never more than
   that (`CrewWork::progress`).
