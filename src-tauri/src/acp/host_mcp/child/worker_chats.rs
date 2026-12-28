@@ -24,7 +24,7 @@ impl TermulPlanServer {
     #[tool(
         name = "start_chat",
         description = START_CHAT_DESCRIPTION,
-        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
+        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = true)
     )]
     async fn start_chat(&self, Parameters(input): Parameters<StartChatInput>) -> CallToolResult {
         let request = FrameRequest {
@@ -38,7 +38,7 @@ impl TermulPlanServer {
     #[tool(
         name = "send_to_chat",
         description = SEND_TO_CHAT_DESCRIPTION,
-        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
+        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = true)
     )]
     async fn send_to_chat(&self, Parameters(input): Parameters<SendToChatInput>) -> CallToolResult {
         let request = FrameRequest {

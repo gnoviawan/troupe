@@ -2533,9 +2533,33 @@ allow-once option and a call the host can place at its own server, which only Cl
 adapter lets it do: `_meta.claudeCode` of the request has the `toolName`
 `mcp__troupe__<tool>` and the `mcpServer` `{name: "troupe", source: "dynamic"}`, a server the
 client gave the session. One of that name from the user's own Claude settings has another
-source and asks. On every other agent, Codex among them, a member asks for the two tools as
-for every tool. The name `troupe` is the host's: a server a client or the user's list gives
-under it is left out of the session.
+source and asks. On every other agent the host answers the two tools as it answers every
+tool. The name `troupe` is the host's: a server a client or the user's list gives under it is
+left out of the session.
+
+Some agents decide by a tool's marks (its MCP `annotations`) whether they ask at all. In a
+mode that asks, Codex asks for a tool without `readOnlyHint: true` unless both
+`destructiveHint` and `openWorldHint` are `false`. So the host marks its own tools for what
+they do. A test holds the marks of each one and names what it touches
+(`host_mcp/child/tool_marks_tests.rs`):
+
+- `start_chat`, `send_to_chat`, `subagent_start`, `subagent_send`, `subagent_task_create`,
+  `subagent_stop` and `subagent_task_cancel` reach another agent and `mcp_install` brings in a
+  server, so they are open-world and Codex asks. In its `agent` mode, where new chats start, its
+  own reviewer answers instead of the user and can refuse the call. `agent-full-access` asks for
+  nothing. The MCP server other AI apps connect to marks `start_thread`, `send_to_thread`,
+  `cancel_thread` and `respond_approval` the same way.
+- Three tools reach another agent too, but stay closed, so Codex does not ask. `crew_hand_off`:
+  the host decides about each hand-off itself, by the limits and by whom the member may ask, and
+  the teammate's own setting and its group's say whether the work asks. `message_parent`: it
+  talks inside work the user allowed when it started, and a question would hold up a sub-agent
+  nobody watches. `subagent_answer`: it answers a sub-agent this agent started, and the user has
+  the same question on a card.
+- `crew_routine_propose` is closed, so Codex does not ask for it: the routine does not run
+  until the user turns it on.
+- The canvas tools other than `export` are closed. So the host refuses what would reach past the
+  canvas through `run_command`, `batch` or `key` (`host_mcp/canvas_policy.rs`). An export with a
+  `path` goes through the `export` tool, which is destructive because it can replace a file.
 
 A call is a delete when its kind is `delete`, or its tool name says so: a verb
 such as `delete`, `remove`, `trash`, `purge`, `clear`, `empty` or `discard`,

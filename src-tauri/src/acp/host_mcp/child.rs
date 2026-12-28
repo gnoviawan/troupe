@@ -371,7 +371,8 @@ impl TermulPlanServer {
     #[tool(
         name = "plan",
         meta = always_load(),
-        description = "Update the execution plan / todo list shown in the Troupe plan panel. You MUST call this instead of any built-in todo/task tool — do not maintain your own todo list. Every time you would create or update a task, call this tool so the user sees a unified plan UI across all agents."
+        description = "Update the execution plan / todo list shown in the Troupe plan panel. You MUST call this instead of any built-in todo/task tool — do not maintain your own todo list. Every time you would create or update a task, call this tool so the user sees a unified plan UI across all agents.",
+        annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn plan(&self, Parameters(input): Parameters<TermulPlanInput>) -> String {
         let request = FrameRequest {
@@ -387,7 +388,8 @@ impl TermulPlanServer {
     #[tool(
         name = "set_session_title",
         meta = always_load(),
-        description = "Set a concise title for the current Troupe chat session. Call this EXACTLY ONCE per session, during the first turn, as soon as the user's intent is clear. Do not call it again for the same session — subsequent calls are ignored. Also pass `branch`: a short kebab-case slug for this chat's git branch (lowercase letters, digits and single hyphens, at most 48 characters, for example `fix-login-redirect`); Troupe uses it to name the chat's worktree branch."
+        description = "Set a concise title for the current Troupe chat session. Call this EXACTLY ONCE per session, during the first turn, as soon as the user's intent is clear. Do not call it again for the same session — subsequent calls are ignored. Also pass `branch`: a short kebab-case slug for this chat's git branch (lowercase letters, digits and single hyphens, at most 48 characters, for example `fix-login-redirect`); Troupe uses it to name the chat's worktree branch.",
+        annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn set_session_title(
         &self,
@@ -447,7 +449,8 @@ impl TermulPlanServer {
 
     #[tool(
         name = "ask_user",
-        description = "Ask the user a question and wait for the answer. Use this INSTEAD of asking in plain text whenever you need a decision, a preference or missing details: the question appears as a panel in Troupe and this call returns the answer. Pass `options` (label and optional description) for choices, `multi_select` to allow several picks, and `allow_free_text` (default true) to let the user type their own answer. The result is JSON: {\"answers\": [...], \"free_text\": string or null, \"cancelled\": boolean}. When cancelled is true the user dismissed the question; do not ask again unless you need the answer to continue."
+        description = "Ask the user a question and wait for the answer. Use this INSTEAD of asking in plain text whenever you need a decision, a preference or missing details: the question appears as a panel in Troupe and this call returns the answer. Pass `options` (label and optional description) for choices, `multi_select` to allow several picks, and `allow_free_text` (default true) to let the user type their own answer. The result is JSON: {\"answers\": [...], \"free_text\": string or null, \"cancelled\": boolean}. When cancelled is true the user dismissed the question; do not ask again unless you need the answer to continue.",
+        annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn ask_user(
         &self,
@@ -782,5 +785,7 @@ mod automation_tests;
 mod read_chat_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) mod tool_marks_tests;
 #[cfg(test)]
 mod tool_schema_tests;

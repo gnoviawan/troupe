@@ -2,9 +2,10 @@
 //! canvas call before it reaches a renderer.
 //!
 //! The editor never touches the file system for an agent. `file.save` is
-//! Troupe's own save, whatever path it names. An export with a `path` runs
-//! without it, so the bytes come back inline, and Troupe writes them to that
-//! path only when it lies inside the project. The editor picks an export's
+//! Troupe's own save, whatever path it names. An export with a `path` is only
+//! for the `export` tool ([`export_through_another_tool`]). It runs without
+//! the path, so the bytes come back inline, and Troupe writes them there only
+//! when it lies inside the project. The editor picks an export's
 //! format from the path's extension when none is given, so without the path
 //! Troupe names the format itself. Every other command or method that reads
 //! or writes a path is refused with `UNSUPPORTED_IN_KIOSK`, and so is every
@@ -29,7 +30,7 @@ pub enum CanvasRoute {
     /// `host.save` on the renderer instead of the editor's own save.
     HostSave,
     /// `execute` (the export without its `path`) to the editor, then Troupe
-    /// writes the returned bytes to `path`.
+    /// writes the returned bytes to `path`. For the `export` tool only.
     ExportTo {
         path: String,
         execute: Value,
@@ -61,8 +62,8 @@ enum Why {
     /// autosave, which waits for that mark, would skip the changes.
     SkipsSave,
     /// It reaches past the canvas: it hands the document to a server or a
-    /// live session, opens a link, or contacts or writes outside Troupe. The
-    /// text says what it does.
+    /// live session, opens a link, or contacts or writes outside Troupe. Or it
+    /// deletes what undo cannot bring back. The text says what it does.
     Outside(&'static str),
     /// It installs, updates or publishes plugin code. An installed plugin's
     /// code runs on this machine, so an agent may not bring new code in.
@@ -85,6 +86,10 @@ const DIR: &[When] = &[When::Path("dir")];
 const FILES: CommandPolicy = CommandPolicy::Refuse(ALWAYS, Why::Files { instead: None });
 const FILE_AT_PATH: CommandPolicy = CommandPolicy::Refuse(PATH, Why::Files { instead: None });
 const OTHER_DOCUMENT: CommandPolicy = CommandPolicy::Refuse(ALWAYS, Why::OtherDocument);
+const PATH_EXPORT: CommandPolicy = files_unless(PATH, WITH_THE_EXPORT_TOOL);
+const WITH_THE_EXPORT_TOOL: &str =
+    "write the file with the `export` tool and its `path`, or leave out `path` here to get the \
+     file back as `data`";
 const LEAVES_TERMUL: CommandPolicy =
     outside("shares the document outside Troupe, with a server or a live session");
 const PLUGIN_CODE: CommandPolicy = CommandPolicy::Refuse(ALWAYS, Why::PluginCode);
@@ -117,8 +122,8 @@ const fn files_unless(when: &'static [When], instead: &'static str) -> CommandPo
 const COMMANDS: &[(&str, CommandPolicy)] = &[
     ("file.save", CommandPolicy::HostSave),
     ("file.export", CommandPolicy::ExportTo),
-    ("file.exportSvg", CommandPolicy::ExportTo),
-    ("file.exportFramesPdf", CommandPolicy::ExportTo),
+    ("file.exportSvg", PATH_EXPORT),
+    ("file.exportFramesPdf", PATH_EXPORT),
     ("file.saveAs", FILES),
     ("file.open", FILES),
     ("file.openRecent", FILES),
@@ -247,6 +252,14 @@ const COMMANDS: &[(&str, CommandPolicy)] = &[
         "font.download",
         outside("downloads a font family and installs it into this machine's shared font folder"),
     ),
+    (
+        "version.delete",
+        outside("deletes a saved version of the design for good"),
+    ),
+    (
+        "plugin.remove",
+        outside("removes a plugin the user installed, with its settings"),
+    ),
     // Listing installed plugins and running, using or closing one stay
     // allowed: they bring in no code and contact no server.
     ("plugin.directory.install", PLUGIN_CODE),
@@ -320,7 +333,7 @@ fn route_execute(execute: &Value) -> CanvasRoute {
                 if let Some(params) = execute.get_mut("params").and_then(Value::as_object_mut) {
                     params.remove("path");
                     let unnamed = params.get("format").and_then(Value::as_str).is_none();
-                    if command == EXPORT && unnamed {
+                    if unnamed {
                         let Some(format) = export_format(path) else {
                             return CanvasRoute::Refuse(unknown_format(path));
                         };
@@ -350,8 +363,8 @@ fn route_as(inner: &Value, context: &str) -> CanvasRoute {
             error.message
         }
         _ => format!(
-            "`{}` saves or touches files; run it on its own (save_file saves, export returns \
-             bytes or writes inside the project)",
+            "`{}` saves or writes a file; use the tool for it on its own (save_file saves, \
+             export returns bytes or writes inside the project)",
             inner.get("command").and_then(Value::as_str).unwrap_or("?")
         ),
     };
@@ -494,6 +507,15 @@ fn unknown_format(path: &str) -> CanvasError {
              or fig extension, or pass `format`"
         ),
     )
+}
+
+/// The refusal of an export with a `path` that did not come from the `export`
+/// tool. An agent may ask the user by a tool's marks, and only `export` is
+/// marked as one that can replace a file.
+#[must_use]
+pub fn export_through_another_tool() -> CanvasError {
+    let instead = Some(WITH_THE_EXPORT_TOOL);
+    refusal(EXPORT, Why::Files { instead })
 }
 
 fn refusal(name: &str, why: Why) -> CanvasError {
