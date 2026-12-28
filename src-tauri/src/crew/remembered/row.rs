@@ -1,5 +1,7 @@
 //! One change of one note as it is kept, sent and saved.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewRemembered, CrewRememberedKind};
 
@@ -33,7 +35,40 @@ pub(super) struct Row {
     pub(super) taken_out_at: Option<u64>,
 }
 
+/// Drops the changes that [are past](Row::is_past), and what was told earlier of
+/// the same notes: it holds the same words, or the ones these were made from.
+pub(super) fn drop_past(changes: &mut Vec<Row>, now: u64) {
+    let mut dropped = HashSet::new();
+    let mut gone = Vec::new();
+    for row in changes.iter().filter(|row| row.is_past(now)) {
+        dropped.insert(row.id.clone());
+        if let (_, Some(words)) = row.swap() {
+            let at = row.taken_out_at.unwrap_or(row.from.at);
+            gone.push((row.hired(), words.clone(), at));
+        }
+    }
+    while let Some((hire, words, until)) = gone.pop() {
+        let told = changes.iter();
+        for row in told.filter(|row| row.hired() == hire && row.from.at <= until) {
+            let holds = |line: &Option<Line>| line.as_ref().is_some_and(|line| line.says(&words));
+            let became = holds(&row.after);
+            if !(became || holds(&row.before)) || !dropped.insert(row.id.clone()) {
+                continue;
+            }
+            if let Some(before) = row.before.clone().filter(|_| became) {
+                gone.push((hire.clone(), before, row.from.at));
+            }
+        }
+    }
+    changes.retain(|row| !dropped.contains(&row.id));
+}
+
 impl Row {
+    /// Whose notes it is about.
+    fn hired(&self) -> (String, u64) {
+        (self.member_id.clone(), self.hire)
+    }
+
     /// Whether a person took the words out of the file, and too long ago to put
     /// them back.
     pub(super) fn is_past(&self, now: u64) -> bool {

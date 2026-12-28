@@ -1125,7 +1125,7 @@ The host finds out by itself what a member wrote into its `MEMORY.md`: it reads 
 - **Whose a change is:** the file is read at every begin and end of work, and what changed between two readings belongs to the only chat the member worked in meanwhile. When there were two, or when the host did not see one end, it is `unclear` and only `at` is known. What is written while no chat works is in no change. Work of an agent without a turn (`agent_working`) counts with the turn before it. `goesOnWith` names the earlier turn whose work a wake goes on with.
 - `secret` is set for a note that looks like a password or a key. Its words are not sent and not saved. The host keeps them in memory to put the note back; after a restart `canUndo` is false for that direction.
 - Files up to 1 MiB are compared. Over 64 KiB a change is still told, but not taken back.
-- The changes are in `crew-remembered.json` in the data dir, the newest 500 of each member and at most 2 MiB. Those of a member who is let go are removed. A change with which a person took a note out, by `crew_member_memory_remove` or by `crew_remembered_set`, is dropped with its words after a day; until then it can be taken back, later the answer is `CREW_NOTE_CHANGED`. No words of a note go into a log.
+- The changes are in `crew-remembered.json` in the data dir, the newest 500 of each member and at most 2 MiB. Those of a member who is let go are removed. A change with which a person took a note out, by `crew_member_memory_remove` or by `crew_remembered_set`, is dropped with its words after a day, and with it what was told earlier of the same note; until then it can be taken back, later the answer is `CREW_NOTE_CHANGED`. No words of a note go into a log.
 
 ### One seq authority per session log
 

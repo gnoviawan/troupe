@@ -415,6 +415,40 @@ async fn the_words_of_a_note_a_person_took_out_are_gone_after_a_day() {
 }
 
 #[tokio::test]
+async fn what_was_told_of_such_a_note_goes_with_it() {
+    let ana = ana();
+    let turn = ana.begins("own", "1").await;
+    ana.writes(FRIDAY);
+    turn.end().await;
+    let turn = ana.begins("own", "2").await;
+    ana.writes(&format!("{MONDAY}- Goes by bike\n"));
+    turn.end().await;
+    let note = ana.store.member_memory("ana").unwrap().notes[0].id.clone();
+    let removed = ana.store.change_memory("ana", MemoryChange::Remove(&note));
+    removed.unwrap();
+    assert_eq!(ana.changes().len(), 4, "added, changed, added, removed");
+
+    // The same words told again after that are a new note.
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let turn = ana.begins("own", "3").await;
+    ana.writes(&format!("- Goes by bike\n{MONDAY}"));
+    turn.end().await;
+    ana.store.drop_past(now_ms() + WAY_BACK_MS);
+    let left = ana.changes().into_iter();
+    let left: Vec<_> = left
+        .map(|change| (change.text, change.from.turn_id))
+        .collect();
+    let told = |text: &str, turn: &str| (Some(text.to_string()), Some(turn.to_string()));
+    assert_eq!(
+        left,
+        [
+            told("Goes by bike", "2"),
+            told("Invoices go out on Mondays", "3")
+        ]
+    );
+}
+
+#[tokio::test]
 async fn what_a_member_does_now_belongs_to_the_turn_of_that_chat() {
     let ana = ana();
     let turn_of = |chat: &str| ana.store.works_from(chat).unwrap().turn_id;

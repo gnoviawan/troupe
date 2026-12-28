@@ -589,15 +589,15 @@ impl CrewStore {
         self.remembered.publish(&found);
     }
 
-    /// Drops the changes whose words a person took out a day before `now`. No
-    /// watcher is told: there is nothing to show instead.
+    /// Drops the notes that a person took out a day before `now`, with all that
+    /// was told of them. No watcher is told: there is nothing to show instead.
     pub(super) fn drop_past(&self, now: u64) {
         let _writer = self.writer.lock();
         if self.writable().is_err() || !self.remembered.has_past(now) {
             return;
         }
         let mut held = self.remembered.held.lock();
-        held.saved.changes.retain(|row| !row.is_past(now));
+        row::drop_past(&mut held.saved.changes, now);
         drop(held);
         self.remembered.save();
     }

@@ -35,6 +35,14 @@ impl Line {
         raw.is_none_or(|raw| contains_secret(&note(raw).text))
     }
 
+    /// Whether both have the same words. An agent may have written the date anew.
+    pub(super) fn says(&self, other: &Self) -> bool {
+        match (&self.raw, &other.raw) {
+            (Some(raw), Some(other)) => note(raw).text == note(other).text,
+            _ => !self.digest.is_empty() && self.digest == other.digest,
+        }
+    }
+
     /// The words as a person reads them.
     pub(super) fn said(&self) -> Option<String> {
         let text = note(self.raw.as_deref()?).text;
