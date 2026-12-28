@@ -184,10 +184,11 @@ pub(crate) struct GroupsUi {
     pub scratch: TextEdit,
     /// The ways back that notices on screen offer.
     pub(super) undos: Vec<super::group_undo::Undo>,
+    pub(super) pressed: super::group_undo::Pressed,
     /// Changes the host has not taken yet, by group. `sending` is on the wire and `waiting`
     /// goes after it, so quick presses never send a group without the press before.
     sending: Vec<(String, Change)>,
-    waiting: Vec<(String, Change)>,
+    pub(super) waiting: Vec<(String, Change)>,
     /// A group another device changed first, and the revision this device's edit was made over.
     /// Its changes wait until the newer group is here.
     behind: Option<(String, i64)>,
@@ -417,6 +418,9 @@ impl State {
         match result {
             Ok(view) => {
                 log::info!("[crew.groups] saved");
+                if call == GroupCall::Change {
+                    self.group_undos_answered();
+                }
                 if let Some(view) = view {
                     self.crew_watched(view);
                 }
@@ -460,6 +464,13 @@ impl State {
         };
         self.drop_stale_group_undos();
         self.toast_error(title, &words(error));
+        if *call == GroupCall::Change {
+            if error.code == CLOSED {
+                self.group_undos_lost();
+            } else {
+                self.group_undos_answered();
+            }
+        }
     }
 
     fn group_created(&mut self, id: String) {
@@ -508,6 +519,7 @@ impl State {
         self.leave_gone_group();
         self.send_group_changes();
         self.drop_stale_group_undos();
+        self.offer_lost_group_undos();
     }
 
     /// Every group surface over the page: the form, the archived list, the delete question, then
