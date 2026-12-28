@@ -98,7 +98,7 @@ private fun TroupeColors.projectTint(name: String?): Color? = when (name) {
 }
 
 /** An icon and what it stands on. */
-private class ProjectPicture(val image: ImageBitmap, val ground: Color)
+internal class ProjectPicture(val image: ImageBitmap, val ground: Color)
 
 private data class PictureOf(val icon: String, val px: Int, val dark: Boolean)
 
@@ -114,7 +114,7 @@ private fun projectPicture(icon: String?, size: Dp): ProjectPicture? {
     val colors = TroupeTheme.colors
     val key = PictureOf(icon, with(LocalDensity.current) { size.roundToPx() }, colors.isDark)
     val drawn by produceState(drawnIcons[key], key) {
-        value = drawnIcons[key] ?: Drawn(withContext(Dispatchers.Default) { drawIcon(key, colors) }).also { drawnIcons.put(key, it) }
+        value = drawnIcons[key] ?: Drawn(withContext(Dispatchers.Default) { drawIcon(icon, key.px, colors) }).also { drawnIcons.put(key, it) }
     }
     return drawn?.picture
 }
@@ -123,10 +123,10 @@ private fun projectPicture(icon: String?, size: Dp): ProjectPicture? {
  * On the tile of every row, or on the ink of the theme where nobody would see it there: a black mark
  * on nothing is common, and the dark theme's tile is nearly black.
  */
-private fun drawIcon(key: PictureOf, colors: TroupeColors): ProjectPicture? {
-    val data = parseDataUrl(key.icon)?.takeIf { it.mime.startsWith("image/") } ?: return null
+internal fun drawIcon(icon: String, px: Int, colors: TroupeColors): ProjectPicture? {
+    val data = parseDataUrl(icon)?.takeIf { it.mime.startsWith("image/") } ?: return null
     val image = runCatching {
-        data.bytes()?.let { if (data.mime == "image/svg+xml") drawSvgFile(it.decodeToString(), key.px, key.dark) else decodeSampledImage(it, key.px) }
+        data.bytes()?.let { if (data.mime == "image/svg+xml") drawSvgFile(it.decodeToString(), px, colors.isDark) else decodeSampledImage(it, px) }
     }.getOrNull() ?: return null
     return listOf(colors.muted, colors.foreground)
         .firstOrNull { image.isSeenOn(it.compositeOver(colors.background)) }

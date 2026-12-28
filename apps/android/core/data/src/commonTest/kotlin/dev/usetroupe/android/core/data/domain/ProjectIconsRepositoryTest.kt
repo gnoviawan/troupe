@@ -164,6 +164,43 @@ class ProjectIconsRepositoryTest : PlatformTest() {
     }
 
     @Test
+    fun `a computer that could not say is asked again when the list opens later`() = runTest(UnconfinedTestDispatcher()) {
+        answer = { WorkspaceResult.Failed("HTTP_INVOKE_TIMED_OUT", "the request did not finish within 190s") }
+        val web = icons().of(ProjectId("web"))
+        suspend fun openAt(ms: Long) {
+            now = ms
+            val list = show(web)
+            list.cancel()
+            advanceTimeBy(10_000)
+        }
+        openAt(0)
+        assertNull(web.value)
+        openAt(30_000)
+        assertEquals(1, asked.size, "not each time")
+
+        answer = { WorkspaceResult.Failed("HTTP_502", "bad gateway") }
+        openAt(61_000)
+        assertEquals(2, asked.size)
+        answer = { WorkspaceResult.Ok(FOUND) }
+        openAt(122_000)
+        assertEquals(FOUND, web.value?.dataUri)
+        openAt(200_000)
+        assertEquals(3, asked.size, "an answer stands")
+    }
+
+    @Test
+    fun `an icon that is too long is none and is not kept`() = runTest(UnconfinedTestDispatcher()) {
+        val long = "data:image/png;base64," + "A".repeat(400_000)
+        val kept = Kept()
+        answer = { WorkspaceResult.Ok(long) }
+        val web = icons(kept).of(ProjectId("web"))
+        show(web)
+        stored("web", long)
+        assertNull(web.value)
+        assertEquals(emptyMap(), kept.icons)
+    }
+
+    @Test
     fun `an older computer is asked once and its projects keep their letter`() = runTest(UnconfinedTestDispatcher()) {
         answer = { WorkspaceResult.Failed("not_implemented", "http 404") }
         val web = icons().of(ProjectId("web"))

@@ -19,6 +19,8 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -120,6 +122,48 @@ class ProjectTileTest {
             "svg with a script" to svg("<script>1</script><rect width='32' height='32' fill='#ff6600'/>"),
             "an address" to "https://example.com/favicon.ico",
         ).forEach { (what, icon) -> assertEquals(what, letter, tile(ProjectLook(icon)).all()) }
+    }
+
+    /** A picture in one colour, whose 32 bytes name any size: https://developers.google.com/speed/webp/docs/webp_lossless_bitstream_specification. */
+    private val orange64 = "data:image/webp;base64,UklGRhgAAABXRUJQVlA4TAwAAAAvP8APEKhZ/wvQ/wA="
+    private val orange16384 = "data:image/webp;base64,UklGRhgAAABXRUJQVlA4TAwAAAAv////H6hZ/wvQ/wA="
+
+    /** What a file of a few bytes can ask for, which would hold a thread or all of the memory. */
+    @Test
+    fun aFileThatAsksForTooMuchIsTheLetterInTime() {
+        val rect = "<rect width='32' height='32' fill='#ff6600'/>"
+        val levels = 0 until 40
+        val files = mapOf(
+            "a gigabyte of pixels" to orange16384,
+            "a pattern of a thousand billion steps" to svg("<pattern id='p' width='.00001' height='.00001' patternUnits='userSpaceOnUse'>$rect</pattern><rect width='32' height='32' fill='url(#p)'/>"),
+            "a pattern whose steps are too small to add up" to svg("<pattern id='p' x='1e8' width='1' height='1' patternUnits='userSpaceOnUse'>$rect</pattern><rect x='1e8' width='1e6' height='32' fill='url(#p)'/>", box = "100000000 0 32 32"),
+            "copies of copies" to svg("<defs><g id='u40'>$rect</g>" + levels.joinToString("") { "<g id='u$it'><use href='#u${it + 1}'/><use href='#u${it + 1}'/></g>" } + "</defs><use href='#u0'/>"),
+            "clips of clips" to svg("<clipPath id='c40'>$rect</clipPath>" + levels.joinToString("") { "<clipPath id='c$it'>" + "<rect width='32' height='32' clip-path='url(#c${it + 1})'/>".repeat(2) + "</clipPath>" } + "<g clip-path='url(#c0)'>$rect</g>"),
+            "a rule that fits in every way but the last" to svg("<style>a ${"g ".repeat(20)}rect{fill:#000}</style>" + "<g>".repeat(40) + rect + "</g>".repeat(40)),
+            "the same within not()" to svg("<style>rect:not(a ${"g ".repeat(20)}rect){fill:#000}</style>" + "<g>".repeat(40) + rect + "</g>".repeat(40)),
+            "too long a file" to svg(rect + " ".repeat(70_000)),
+            "a sheet of queries without an end" to svg("<style>${"@media ".repeat(9_000)}</style>"),
+        )
+        assertEquals(emptyMap<String, String>(), files.mapValues { (_, icon) -> outcome(icon) }.filterValues { it != "letter" })
+        assertEquals("the same bytes with a sane size", "drawn", outcome(orange64))
+    }
+
+    /** On a thread of its own, since one that goes on for ever cannot be stopped. */
+    private fun outcome(icon: String): String {
+        val end = AtomicReference("still busy")
+        thread(isDaemon = true) { end.set(if (drawIcon(icon, 96, TroupeColors.Dark) == null) "letter" else "drawn") }.join(8_000)
+        return end.get()
+    }
+
+    @Test
+    fun whatIconsAreMadeOfIsStillDrawn() {
+        val rect = "<rect width='32' height='32' fill='#ff6600'/>"
+        val icons = mapOf(
+            "a clip" to svg("<clipPath id='c'><use href='#r'/></clipPath><defs><rect id='r' width='32' height='32'/></defs><g clip-path='url(#c)'>$rect</g>"),
+            "a pattern" to svg("<pattern id='p' width='8' height='8' patternUnits='userSpaceOnUse'>$rect</pattern><rect width='32' height='32' fill='url(#p)'/>"),
+            "a rule for a shape in a group" to svg("<style>/* mark */ .a > g rect{fill:#ff6600}</style><g class='a'><g><rect width='32' height='32'/></g></g>"),
+        )
+        assertEquals(emptyMap<String, String>(), icons.mapValues { (_, icon) -> outcome(icon) }.filterValues { it != "drawn" })
     }
 
     @Test

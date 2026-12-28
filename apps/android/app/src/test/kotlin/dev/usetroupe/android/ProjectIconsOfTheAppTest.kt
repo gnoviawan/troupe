@@ -90,7 +90,11 @@ class ProjectIconsOfTheAppTest {
         }
         drawn()
         assertTrue(composeRule.onNodeWithTag("tile").orange() > 1_000)
+        composeRule.mainClock.autoAdvance = false
         shown = computer(Fixtures.HOST_B, null)
+        composeRule.mainClock.advanceTimeByFrame()
+        assertEquals("not for a moment either", 0, composeRule.onNodeWithTag("tile").orange())
+        composeRule.mainClock.autoAdvance = true
         drawn()
         assertEquals(0, composeRule.onNodeWithTag("tile").orange())
     }
