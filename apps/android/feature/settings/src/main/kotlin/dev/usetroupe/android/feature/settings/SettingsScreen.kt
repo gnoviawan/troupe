@@ -14,7 +14,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.PhoneIcons
-import dev.usetroupe.android.core.design.RowNote
 import dev.usetroupe.android.core.design.SectionLabel
 import dev.usetroupe.android.core.design.SectionLink
 import dev.usetroupe.android.core.design.TroupeIcons
@@ -109,7 +108,7 @@ private fun LinkRows(rows: Map<SettingsLink, SettingsRow>, onThisPhone: Boolean,
         if (row != null && link.onThisPhone == onThisPhone) {
             val value = row.value?.let { text ->
                 if (row.needsYou) buildAnnotatedString { withStyle(SpanStyle(color = warning)) { append(text) } } else text
-            }
+            } ?: " " // Large text puts the value on a line of its own, which is kept until it is known.
             SheetRow(link.title, icon = link.icon, value = value, chevron = true, onClick = { onEvent(SettingsEvent.Open(link)) })
         }
     }
@@ -126,12 +125,11 @@ private fun CardsRow(state: SettingsUiState, computer: SettingsComputer, onEvent
             SettingsCopy.CARDS,
             on,
             { onEvent(SettingsEvent.SetCards(it)) },
-            subtitle = SettingsCopy.CARDS_DETAIL,
+            subtitle = if (state.cardsNotSaved) SettingsCopy.CARDS_NOT_SAVED else SettingsCopy.CARDS_DETAIL,
             icon = TroupeIcons.Canvas,
             enabled = computer.canChange,
         )
     }
-    if (state.cardsNotSaved) RowNote(SettingsCopy.CARDS_NOT_SAVED)
 }
 
 @Composable

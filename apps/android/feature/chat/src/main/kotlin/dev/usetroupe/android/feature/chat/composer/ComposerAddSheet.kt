@@ -100,7 +100,7 @@ internal fun AddToChatSheet(
         // Their rows come late, or fewer are left by a search, or a switch adds a footer.
         tall = { route -> route != null && route != AddPage.Tools.name },
         pinned = { route -> AddPageSearch(route?.let(AddPage::valueOf), assist, onAssist) },
-        footer = restart?.let { { RestartFooter(it, onConnectors) } },
+        footer = restart?.let { kind -> { _ -> RestartFooter(kind, onConnectors) } },
     ) { route ->
         when (route?.let(AddPage::valueOf)) {
             null -> FirstView(recent, attached, enabled, assist, onPick, onAssist)

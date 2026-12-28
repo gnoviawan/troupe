@@ -170,7 +170,7 @@ private fun Waiting(count: Int, onClick: () -> Unit) {
             .clearAndSetSemantics { contentDescription = "$count more waiting" },
         contentAlignment = Alignment.Center,
     ) {
-        CountBadge(count)
+        CountBadge(count, Modifier)
     }
 }
 

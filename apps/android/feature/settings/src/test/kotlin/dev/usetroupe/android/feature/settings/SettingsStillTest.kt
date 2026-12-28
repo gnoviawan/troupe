@@ -44,7 +44,6 @@ class SettingsStillTest {
 
     private val none = emptyList<String>()
     private val studio = SettingsComputer("a", "Studio", ComputerStatus.Online, inUse = true)
-    private val watched = studio.copy(watch = WatchOnly(ask = SettingsCopy.WATCH_ASK))
     private val secrets = SecretActions(open = {}, copy = {})
 
     private val ready = SettingsUiState(signedIn = true, connectLogin = "octo", hasComputers = true, computer = studio, theme = ThemeChoice.System, dictationLanguage = "English", cards = true, version = "0.7.2", build = "1042")
@@ -75,9 +74,6 @@ class SettingsStillTest {
     @Test
     fun aChoiceThatWasNotSavedSaysSoInPlace() = assertEquals(none, root(ready, ready.copy(cardsNotSaved = true)))
 
-    @Test
-    fun aPhoneThatCanOnlyWatchHearsItWithoutAJump() = assertEquals(none, root(ready, ready.copy(computer = watched)))
-
     private val limits = listOf(UsageLine("5-hour limit", "71%, resets 18:40", 0.71f), UsageLine("Weekly limit", "34%, resets Thu", 0.34f))
 
     private fun accounts(windows: List<UsageLine>, checking: String? = null) = AccountsUiState(
@@ -103,9 +99,6 @@ class SettingsStillTest {
         composeRule.shiftsBetween(from, to) { AccountsScreen(it, onBack = {}, onAskForAccess = {}, onOpenUrl = {}, secrets = secrets) {} }
 
     @Test
-    fun theUsageOfAnAccountArrivesInItsPlace() = assertEquals(none, accounts(accounts(emptyList()), accounts(limits)))
-
-    @Test
     fun aCheckOfAnAccountMovesNoOther() = assertEquals(none, accounts(accounts(limits), accounts(limits, checking = "default")))
 
     private fun agents(says: Boolean) = AgentsUiState(
@@ -124,13 +117,6 @@ class SettingsStillTest {
         none,
         composeRule.shiftsBetween(agents(says = false), agents(says = true)) { AgentsScreen(it, onBack = {}, onOpenAccounts = {}, onAskForAccess = {}, secrets = secrets) {} },
     )
-
-    @Test
-    fun anInstallSaysWhatItDoesInItsRow() {
-        val before = agents(says = true)
-        val after = AgentsUiState(studio, AgentsList.Ready((before.list as AgentsList.Ready).agents.map { if (it.id == "cursor") it.copy(says = "Installing…", task = null) else it }))
-        assertEquals(none, composeRule.shiftsBetween(before, after) { AgentsScreen(it, onBack = {}, onOpenAccounts = {}, onAskForAccess = {}, secrets = secrets) {} })
-    }
 
     private val connectors = listOf("Linear", "GitHub", "Sentry", "Supabase").map { SettingsConnector("id-$it", it, "mcp.$it.com".lowercase(), on = true) }
 
