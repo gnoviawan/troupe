@@ -43,7 +43,10 @@ interface HostLink {
     /** Live-only or cursor resume of one chat's log (protocol.md §4.2). One collector per stream. */
     suspend fun subscribe(sessionId: SessionId, cursor: SessionCursor? = null): SessionStream
 
-    /** A live subscription to [sessionId] of its own, or null when the chat is subscribed already. */
+    /** False once the connection is closed for good, as after the computer was removed. */
+    val isOpen: Boolean get() = true
+
+    /** A live subscription to [sessionId] of its own, or null when the chat is subscribed already or the link is not [isOpen]. */
     suspend fun subscribeIfFree(sessionId: SessionId): SessionStream? = subscribe(sessionId)
 
     /**

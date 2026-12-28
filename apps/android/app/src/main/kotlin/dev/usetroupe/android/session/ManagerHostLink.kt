@@ -37,6 +37,8 @@ class ManagerHostLink(
 ) : HostLink {
     private fun connection(): HostConnection? = manager.connection(hostId)
 
+    override val isOpen: Boolean get() = connection() != null
+
     override fun watch(name: WsWatchName, scope: String): Flow<WatchUpdate> =
         connection()?.watch(name, scope) ?: emptyFlow()
 
@@ -54,10 +56,8 @@ class ManagerHostLink(
         return SubscriptionStream(connection.subscribe(sessionId, cursor))
     }
 
-    override suspend fun subscribeIfFree(sessionId: SessionId): SessionStream? {
-        val connection = checkNotNull(connection()) { "host $hostId is not started" }
-        return connection.subscribeIfFree(sessionId)?.let(::SubscriptionStream)
-    }
+    override suspend fun subscribeIfFree(sessionId: SessionId): SessionStream? =
+        connection()?.subscribeIfFree(sessionId)?.let(::SubscriptionStream)
 
     override suspend fun waitingPermissions(sessionId: SessionId): List<SessionEvent.PermissionRequested>? =
         connection()?.waitingPermissions(sessionId)

@@ -114,11 +114,8 @@ object NoticeMapper {
             TurnEnd.Finished -> if (choices.finished) notice(message, context, NoticeChannel.Finished, NoticeText.FINISHED) else null
             TurnEnd.Failed -> if (choices.problems) notice(message, context, NoticeChannel.Problems, NoticeText.FAILED) else null
             TurnEnd.AtLimit -> if (choices.problems) notice(message, context, NoticeChannel.Problems, NoticeText.AT_LIMIT) else null
-            null -> when {
-                choices.finished -> notice(message, context, NoticeChannel.Finished, NoticeText.ENDED)
-                choices.problems -> notice(message, context, NoticeChannel.Problems, NoticeText.ENDED)
-                else -> null
-            }
+            // Most turns end well, so an end nobody can explain is no reason to ring for a problem.
+            null -> if (choices.finished) notice(message, context, NoticeChannel.Finished, NoticeText.ENDED) else null
         }
     }
 

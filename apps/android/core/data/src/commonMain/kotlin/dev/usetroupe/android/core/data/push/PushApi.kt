@@ -151,7 +151,7 @@ private suspend fun HostLink.waiting(chatId: SessionId, waitMs: Long): List<Sess
     withTimeoutOrNull(waitMs) {
         var waiting: List<SessionEvent.PermissionRequested>? = null
         // The person may open or close the chat meanwhile, so look at theirs first, then on its own.
-        while (waiting == null) waiting = waitingPermissions(chatId) ?: subscribeIfFree(chatId)?.let { readWaiting(it) }
+        while (waiting == null && isOpen) waiting = waitingPermissions(chatId) ?: subscribeIfFree(chatId)?.let { readWaiting(it) }
         waiting
     }
 

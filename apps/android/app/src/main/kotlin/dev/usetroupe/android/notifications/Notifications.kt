@@ -163,6 +163,9 @@ class PushNotifications(
     /** Computers whose current connection was looked at: one that comes back may have a newer Troupe. */
     private var looked = emptySet<String>()
 
+    /** Computers this phone said goodbye to. They stay in the list for a moment, or until they are paired again. */
+    private val leaving = mutableSetOf<String>()
+
     /** The kinds [called] was called for. */
     private var calledFor: List<PushKind>? = null
 
@@ -216,6 +219,7 @@ class PushNotifications(
     }
 
     override suspend fun forget(hostId: String) {
+        leaving += hostId
         clear { it.place.hostId == hostId }
         registry.drop(hostId, tellComputer = hostId in reach.connected.value)
     }
@@ -334,8 +338,8 @@ class PushNotifications(
         when {
             said != null || chatId == null -> notice(said)?.let { show(it) }
             context.choices.finished || context.choices.problems -> showThenComplete(
-                // With only failures on, most ends are not worth a sound, so this one waits for the computer.
-                first = if (context.choices.finished) notice(null) else null,
+                // Null with only failures on: such an end shows once the computer said that it was one.
+                first = notice(null),
                 hostId = place.hostId,
                 read = { it.turnEnd(SessionId(chatId)) },
                 complete = { end -> notice(end) },
@@ -394,6 +398,11 @@ class PushNotifications(
 
     private fun follow(on: Boolean) {
         val registered = settings.registrations.value
+        val connected = reach.connected.value
+        looked = looked intersect connected
+        val back = connected - looked
+        // Only a computer that took this phone again connects again.
+        leaving -= back
         if (!on) {
             called.clear()
             // A computer that is only being asked now is not registered yet.
@@ -409,18 +418,20 @@ class PushNotifications(
         val kinds = settings.choices.value.kinds
         if (kinds != calledFor) called.clear()
         calledFor = kinds
-        val back = reach.connected.value - looked
-        looked = reach.connected.value
-        for (host in hosts.hosts.value.orEmpty()) {
+        looked = connected
+        val saved = hosts.hosts.value ?: return
+        (registered.keys - saved.map { it.hostId }.toSet()).forEach { id -> scope.launch { registry.drop(id) } }
+        for (host in saved) {
             val id = host.hostId
             val push = registry.computers.value[id]
             val told = registered[id]?.tells(kinds) == true
             when {
+                id in leaving -> Unit
                 host.archived -> if (id in registered) scope.launch { registry.drop(id) }
                 push == ComputerPush.TooOld && id !in back -> Unit
                 // It may have been updated, and only now know what the list of kinds means.
                 push == ComputerPush.On && told && !(foreground.value && id in back) -> Unit
-                id in reach.connected.value -> sync(id)
+                id in connected -> sync(id)
                 !told && called.add(id) -> sync(id)
             }
         }
