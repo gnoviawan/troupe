@@ -116,6 +116,7 @@ Flows after the lanes:
 | `connect`      | U05: Welcome, pairing by link, the connected screen, a forced disconnect (strip after 10 s, recovered), 30 s out of reach (saved chats), back online | `connect-welcome`, `connect-pair-code`, `connect-paired`, `connect-reconnecting`, `connect-recovered`, `connect-offline`, `connect-back`; video `U05-review.mp4` in the logs artifact |
 | `connectors-chat` | V04: a chat started on Home gets the host's connector that is on and that its agent can use, and opens again with the list as it is then | `connectors-chat`, `connectors-chat-reopened` |
 | `install-request` | V17: an agent asks to install a connector: declined, answered in your own words, and read and installed | `install-asked`, `install-typed`, `install-review`, `install-done` |
+| `launch-worktree` | V07: a chat starts in a new worktree from main, names its branch in the header, and the next New chat lists that worktree with the chat that uses it | `launch-work-on`, `launch-new-worktree`, `launch-worktree-chat`, `launch-worktree-listed` |
 
 ### Terminal flow
 

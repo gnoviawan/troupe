@@ -65,7 +65,7 @@ class MainActivity : ComponentActivity() {
             TroupeTheme(dark = dark) {
                 val hostsVm = viewModel { HostsViewModel(c.hosts, c.sessions, c.signIn, c.appState, offlineChats = c.offlineChats, deviceName = c.deviceName) }
                 val computerName = remember { combine(c.hosts.hosts, c.sessions.activeHostId) { hosts, id -> hosts?.firstOrNull { it.hostId == id }?.name } }
-                val launcherVm = viewModel { LauncherViewModel(c.sessions, computerName = computerName) }
+                val launcherVm = viewModel { LauncherViewModel(c.sessions, computerName = computerName, lastPicks = c.launchPicks) }
                 val shellVm = viewModel { ShellViewModel(c.sessions, c.hosts, c.appState, starts = launcherVm.starts) }
                 val vms = AppViewModels(
                     hosts = hostsVm,

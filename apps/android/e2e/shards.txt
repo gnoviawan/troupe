@@ -95,5 +95,8 @@ card-tools 9 120
 # shard 9 (V04)
 connectors-chat 9 120
 
+# shard 9 (V07)
+launch-worktree 9 90
+
 # shard 9 (V17)
 install-request 9 110

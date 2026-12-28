@@ -1,6 +1,7 @@
 package dev.usetroupe.android.core.data.workspace
 
 import dev.usetroupe.android.core.net.ws.HttpOutcome
+import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
@@ -27,8 +28,21 @@ internal class IpcClient(private val http: WorkspaceHttp) {
     suspend fun unit(route: String, body: JsonObject): WorkspaceResult<Unit> =
         envelope(http.post(route, body.toString()), JsonElement.serializer()) {}
 
-    /** The first run of a ledgered write is still going (`command_ledger/http.rs:183-218`). */
-    fun inProgress(outcome: HttpOutcome): Boolean {
+    /**
+     * A ledgered write. An answer that never arrived, or an `in_progress` receipt (the first run
+     * is still going), is sent again with the same [id]; the host's ledger runs the write once
+     * (`command_ledger/http.rs:183-218`).
+     */
+    suspend fun <D, T> ledgered(route: String, body: JsonObject, id: String, data: KSerializer<D>, map: (D) -> T): WorkspaceResult<T> {
+        repeat(LEDGER_ATTEMPTS) {
+            val outcome = http.post(route, body.toString(), commandId = id)
+            val lost = (outcome is HttpOutcome.Unreachable && outcome.failure != RequestFailure.NotConnected) || inProgress(outcome)
+            if (!lost) return envelope(outcome, data, map)
+        }
+        return WorkspaceResult.Failed(WorkspaceCodes.UNREACHABLE, UNREACHABLE_TEXT)
+    }
+
+    private fun inProgress(outcome: HttpOutcome): Boolean {
         if (outcome !is HttpOutcome.Response) return false
         val obj = runCatching { JSON.parseToJsonElement(outcome.body) as? JsonObject }.getOrNull() ?: return false
         return obj["receipt"]?.jsonPrimitive?.contentOrNull == "in_progress"
@@ -70,6 +84,7 @@ internal class IpcClient(private val http: WorkspaceHttp) {
     private fun malformed() = WorkspaceResult.Failed(WorkspaceCodes.MALFORMED, "The computer sent an answer this app could not read.")
 
     companion object {
+        private const val LEDGER_ATTEMPTS = 3
         val JSON = Json {
             ignoreUnknownKeys = true
             coerceInputValues = true

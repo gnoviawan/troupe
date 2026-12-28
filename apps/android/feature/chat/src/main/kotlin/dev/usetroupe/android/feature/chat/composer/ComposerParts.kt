@@ -296,18 +296,8 @@ private fun LetterGlyph(name: String, modifier: Modifier, size: Dp) {
     }
 }
 
-/** The risk of a permission mode (`mode-menu.tsx:34-47`). */
-internal enum class ModeRisk { Ask, Act, Danger, Other }
-
-internal fun modeRisk(modeId: String?): ModeRisk = when (modeId) {
-    "default", "plan", "ask", "read-only" -> ModeRisk.Ask
-    "acceptEdits", "auto", "agent", "workspace-write" -> ModeRisk.Act
-    "bypassPermissions", "agent-full-access" -> ModeRisk.Danger
-    else -> ModeRisk.Other
-}
-
-/** Mode icons by id (chat spec v2 B3); unknown modes get `Bot`. */
-internal fun modeIcon(modeId: String?): ImageVector = when (modeId) {
+/** Mode icons by id (chat spec v2 B3): the warning shield when it never asks, `Bot` for a name with no icon. */
+internal fun modeIcon(agentId: String?, modeId: String?): ImageVector = if (isRiskyMode(agentId, modeId)) TroupeIcons.ShieldAlert else when (modeId) {
     "default" -> ComposerGlyphs.Shield
     "plan" -> TroupeIcons.ListChecks
     "ask" -> TroupeIcons.MessageQuestion
@@ -316,7 +306,6 @@ internal fun modeIcon(modeId: String?): ImageVector = when (modeId) {
     "auto" -> TroupeIcons.Sparkles
     "agent" -> TroupeIcons.Bot
     "workspace-write" -> TroupeIcons.FolderEdit
-    "bypassPermissions", "agent-full-access" -> TroupeIcons.ShieldAlert
     else -> TroupeIcons.Bot
 }
 
