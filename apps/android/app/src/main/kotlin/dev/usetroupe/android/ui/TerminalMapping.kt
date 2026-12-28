@@ -6,8 +6,10 @@ import dev.usetroupe.android.core.terminal.TerminalKey
 import dev.usetroupe.android.core.terminal.TerminalLinkState
 import dev.usetroupe.android.core.terminal.TerminalScreen
 import dev.usetroupe.android.core.terminal.TerminalStatus
+import dev.usetroupe.android.feature.projects.shell.rowTime
 import dev.usetroupe.android.feature.projects.terminal.ExitedUi
 import dev.usetroupe.android.feature.projects.terminal.HistoryCommandUi
+import dev.usetroupe.android.feature.projects.terminal.SavedScreenUi
 import dev.usetroupe.android.feature.projects.terminal.SnapshotUi
 import dev.usetroupe.android.feature.projects.terminal.TerminalListPhase
 import dev.usetroupe.android.feature.projects.terminal.TerminalRowUi
@@ -19,43 +21,61 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** What the list knows about one terminal: the host's entry, and the screen when it is open here. */
-data class TerminalFacts(val id: String, val entry: TerminalSetEntry?, val screen: TerminalScreen?)
+/** What a row says of a screen. A busy program changes the screen many times a second, a row far less. */
+data class TerminalGlance(val status: TerminalStatus, val cwd: String?, val lastLine: String?, val lastOutputAtMs: Long?)
+
+/** What the list knows about one terminal: the host's entry, and a glance at the screen when it is open here. */
+data class TerminalFacts(val id: String, val entry: TerminalSetEntry?, val glance: TerminalGlance?)
 
 /** The Terminal tab's pure mapping from the host's set, the open sessions and this phone's notes. */
 object TerminalMapping {
     /** The host's order (ids sort by spawn time, `set_watch.rs:72`), then terminals only this phone still holds. */
-    fun facts(set: List<TerminalSetEntry>, screens: Map<String, TerminalScreen>): List<TerminalFacts> {
-        val listed = set.map { TerminalFacts(it.terminalId, it, screens[it.terminalId]) }
+    fun facts(set: List<TerminalSetEntry>, glances: Map<String, TerminalGlance>): List<TerminalFacts> {
+        val listed = set.map { TerminalFacts(it.terminalId, it, glances[it.terminalId]) }
         val ids = set.mapTo(HashSet()) { it.terminalId }
-        val held = screens.filterKeys { it !in ids }.map { (id, screen) -> TerminalFacts(id, null, screen) }
+        val held = glances.filterKeys { it !in ids }.map { (id, glance) -> TerminalFacts(id, null, glance) }
         return listed + held
     }
 
-    fun status(screen: TerminalScreen?, entry: TerminalSetEntry?): TerminalStatusUi {
-        if (screen == null) return TerminalStatusUi.NotOpen(elsewhere = entry?.attached == true)
-        return when (val s = screen.status) {
-            TerminalStatus.Connecting -> TerminalStatusUi.Connecting
-            TerminalStatus.Live -> TerminalStatusUi.Live
-            is TerminalStatus.Exited -> TerminalStatusUi.Exited(s.exitCode, s.signal)
-            is TerminalStatus.Lost -> TerminalStatusUi.Ended(s.message)
-        }
+    fun glance(screen: TerminalScreen): TerminalGlance = TerminalGlance(
+        status = screen.status,
+        cwd = screen.cwd,
+        lastLine = screen.lines.asReversed().firstNotNullOfOrNull { line -> oneLine(line.text).ifBlank { null } },
+        lastOutputAtMs = screen.lastOutputAtMs,
+    )
+
+    fun status(status: TerminalStatus?, entry: TerminalSetEntry?): TerminalStatusUi = when (status) {
+        null -> TerminalStatusUi.NotOpen(elsewhere = entry?.attached == true)
+        TerminalStatus.Connecting -> TerminalStatusUi.Connecting
+        TerminalStatus.Live -> TerminalStatusUi.Live
+        is TerminalStatus.Exited -> TerminalStatusUi.Exited(status.exitCode, status.signal)
+        is TerminalStatus.Lost -> TerminalStatusUi.Ended(status.message)
     }
 
     /** "Terminal <n>" by position for a terminal this phone never named. */
-    fun name(id: String, index: Int, names: Map<String, String>): String = names[id] ?: "Terminal ${index + 1}"
+    fun name(id: String, index: Int, names: Map<String, String>): String =
+        names[id]?.let(::oneLine)?.ifBlank { null } ?: "Terminal ${index + 1}"
 
-    fun rows(facts: List<TerminalFacts>, names: Map<String, String>): List<TerminalRowUi> =
-        facts.mapIndexed { index, f ->
-            TerminalRowUi(
-                id = f.id,
-                name = name(f.id, index, names),
-                shell = f.screen?.shell?.let(::baseName),
-                folder = (f.screen?.cwd ?: f.entry?.cwd)?.let(::baseName),
-                status = status(f.screen, f.entry),
-                preview = f.screen?.let(::lastLine),
-            )
-        }
+    /** [projectPath] is the folder every terminal starts in: a row names its folder only when it is another one, or has nothing else to say. */
+    fun rows(
+        facts: List<TerminalFacts>,
+        names: Map<String, String>,
+        projectPath: String?,
+        now: Long,
+        zone: ZoneId,
+        locale: Locale,
+    ): List<TerminalRowUi> = facts.mapIndexed { index, f ->
+        val cwd = f.glance?.cwd ?: f.entry?.cwd
+        val lastLine = f.glance?.lastLine
+        TerminalRowUi(
+            id = f.id,
+            name = name(f.id, index, names),
+            folder = cwd?.takeIf { lastLine == null || it.trimEnd('/') != projectPath?.trimEnd('/') }?.let(::baseName),
+            status = status(f.glance?.status, f.entry),
+            lastLine = lastLine,
+            time = f.glance?.lastOutputAtMs?.let { rowTime(it, now, zone, locale) },
+        )
+    }
 
     fun phase(
         hasProject: Boolean,
@@ -63,9 +83,12 @@ object TerminalMapping {
         link: TerminalLinkState?,
         set: List<TerminalSetEntry>?,
         computer: String,
+        away: Boolean = false,
     ): TerminalListPhase = when {
+        away && hasProject && set != null -> TerminalListPhase.Ready
+        away -> TerminalListPhase.Unavailable(AwayWords.instead("Terminals", computer))
         !hasProject -> TerminalListPhase.NoProject
-        !hubReady -> TerminalListPhase.Unavailable("Terminals show here once $computer is connected.")
+        !hubReady -> TerminalListPhase.Unavailable(AwayWords.instead("Terminals", computer))
         link is TerminalLinkState.Unavailable -> TerminalListPhase.Unavailable("This phone cannot reach the terminals on $computer.")
         set == null -> TerminalListPhase.Loading
         else -> TerminalListPhase.Ready
@@ -75,12 +98,10 @@ object TerminalMapping {
     fun detail(screen: TerminalScreen?, entry: TerminalSetEntry?): String =
         listOfNotNull(screen?.shell?.let(::baseName), (screen?.cwd ?: entry?.cwd)?.let(::baseName)).joinToString(" · ")
 
-    fun lastLine(screen: TerminalScreen): ScreenLine? = screen.lines.lastOrNull { it.text.isNotBlank() }
-
     fun exited(screen: TerminalScreen, exitedAtMs: Long?, now: Long, zone: ZoneId, locale: Locale): ExitedUi? {
         val s = screen.status as? TerminalStatus.Exited ?: return null
         val lastError = if (s.exitCode != null && s.exitCode != 0) {
-            screen.lines.lastOrNull { ERROR.containsMatchIn(it.text) }?.text?.trim()?.removePrefix("error: ")
+            screen.lines.lastOrNull { ERROR.containsMatchIn(it.text) }?.let { oneLine(it.text) }?.removePrefix("error: ")
         } else {
             null
         }
@@ -123,7 +144,23 @@ object TerminalMapping {
     fun recent(entries: List<HistoryEntry>, limit: Int = 4): List<String> = entries.map { it.command }.distinct().take(limit)
 
     fun snapshots(list: List<Snapshot>, now: Long, zone: ZoneId, locale: Locale): List<SnapshotUi> =
-        list.map { s -> SnapshotUi(s.id, s.name, snapshotWhen(s.createdAtMs, now, zone, locale), s.terminals.map { it.name }) }
+        list.map { s -> SnapshotUi(s.id, oneLine(s.name), snapshotWhen(s.createdAtMs, now, zone, locale), s.terminals.map { oneLine(it.name) }) }
+
+    /** The name of saved screens nobody named: "28 Dec, 9:12". It is read on other days, so it holds the date. */
+    fun savedName(now: Long, zone: ZoneId, locale: Locale): String =
+        DateTimeFormatter.ofPattern("d MMM, H:mm", locale).format(Instant.ofEpochMilli(now).atZone(zone))
+
+    /** The newest saved screens, as the list shows them under the terminals. */
+    fun saved(list: List<Snapshot>, now: Long, zone: ZoneId, locale: Locale): List<SavedScreenUi> =
+        list.take(SAVED_SHOWN).map { SavedScreenUi(it.id, oneLine(it.name), rowTime(it.createdAtMs, now, zone, locale)) }
+
+    /** [lines] of output as the first message of a chat. The fence is longer than any in the output, so none of it gets out. */
+    fun chatDraft(lines: List<String>): String {
+        val text = lines.joinToString("\n")
+        val longest = TICKS.findAll(text).maxOfOrNull { it.value.length } ?: 0
+        val fence = "`".repeat(maxOf(3, longest + 1))
+        return "$fence\n$text\n$fence\n"
+    }
 
     /** Every line's text with trailing blank lines dropped: Copy all output and snapshots. */
     fun text(lines: List<ScreenLine>): List<String> = lines.map { it.text }.dropLastWhile { it.isBlank() }
@@ -135,8 +172,10 @@ object TerminalMapping {
     fun window(history: List<ScreenLine>, screen: TerminalScreen, back: Int): List<ScreenLine> =
         if (back <= 0) screen.lines else (history + screen.lines).take(screen.rows)
 
-    private fun baseName(path: String): String = path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifEmpty { path }
+    private fun baseName(path: String): String = path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifEmpty { path }.let(::oneLine)
 
+    private const val SAVED_SHOWN = 2
+    private val TICKS = Regex("`+")
     private val ERROR = Regex("error", RegexOption.IGNORE_CASE)
 }
 

@@ -15,11 +15,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.IntrinsicMeasurable
@@ -29,6 +29,7 @@ import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.MultiContentMeasurePolicy
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -39,10 +40,13 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.data.composer.sent
+import dev.usetroupe.android.core.design.LocalOnRaised
 import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.pressScale
+import dev.usetroupe.android.core.design.raised
 import dev.usetroupe.android.core.design.troupeShadow
 import dev.usetroupe.android.feature.chat.transcript.media.AttachmentPreviewHost
 import dev.usetroupe.android.feature.chat.transcript.media.previewOf
@@ -84,7 +88,8 @@ internal sealed interface ComposerCardEvent {
  * dictating, the card is the [DictationCard] (chat spec v2 H1); a refused microphone puts a
  * banner above it (H3).
  *
- * @param above over the menu: a chat's decision cards and queue, the most important first
+ * @param above over the menu: a chat's queue and notices, the most important first
+ * @param tray what the agent waits on, on one surface with the card
  * @param dock attached to the card's top edge: a chat's work strip, New chat's context strip
  * @param band the card's first rows: a notice, the edit label, a launch banner
  */
@@ -97,6 +102,7 @@ internal fun Composer(
     editor: ComposerEditor = PlainTextComposerEditor,
     focusRequester: FocusRequester = remember { FocusRequester() },
     above: @Composable () -> Unit = {},
+    tray: (@Composable () -> Unit)? = null,
     dock: @Composable () -> Unit = {},
     band: @Composable () -> Unit = {},
 ) {
@@ -149,7 +155,9 @@ internal fun Composer(
             { if (menu != null) InlineMenuPanel(menu, state.assist, onAssist, onPicker) },
             { if (voice.phase == VoicePhase.Blocked) MicBlockedBanner(onAllow = voice::allow) },
             dock,
-            card,
+            { CompositionLocalProvider(LocalOnRaised provides (tray != null), content = card) },
+            { if (tray != null) Box(Modifier.raised(TroupeRadii.DockShape)) },
+            { if (tray != null) tray() },
         ),
         modifier = modifier.fillMaxWidth(),
         measurePolicy = ComposerStack,
@@ -158,7 +166,9 @@ internal fun Composer(
 
 /**
  * Above, menu, banner and dock over the card, 8dp apart, less when there is no room for that; the dock
- * touches the card. The card is measured first and leaves the first thing above it room for its buttons.
+ * touches the card. The tray is right on the card, and one surface is behind the two. The card is measured
+ * first and leaves the tray, or else the first thing above it, room for its buttons. A tray that gets less
+ * than that is left out: nobody may allow what is not there to read.
  * The rest gets what is left, most important first, and what cannot show its own buttons any more is
  * left out until there is room.
  */
@@ -167,17 +177,22 @@ private object ComposerStack : MultiContentMeasurePolicy {
         val (above, menu, banner, dock, card) = measurables
         val width = constraints.maxWidth
         var left = constraints.maxHeight.coerceAtMost(MAX_ROOM)
-        val first = above.firstOrNull()
+        val (surface, tray) = measurables.drop(5)
+        val asks = tray.firstOrNull()
+        val first = asks ?: above.firstOrNull()
         val leastFirst = first?.minIntrinsicHeight(width) ?: 0
         val leastCard = if (first == null) 0 else card.single().minIntrinsicHeight(width)
         val gap = (left - leastCard - leastFirst).coerceIn(0, 8.dp.roundToPx())
         fun Measurable.take(height: Int, space: Int = gap) =
             measure(Constraints(maxWidth = width, maxHeight = height.coerceAtLeast(0))).also { left -= it.height + space }
 
-        fun Measurable.takeIfItFits() = if (minIntrinsicHeight(width) <= left - gap) take(left - gap) else null
+        // Measured also when it cannot show: the layout may never settle over a part that is asked for its height and then left alone.
+        fun Measurable.leaveOut(height: Int = Constraints.Infinity): Placeable? = null.also { measure(Constraints(width, width, 0, height)) }
+        fun Measurable.takeIfItFits() = if (minIntrinsicHeight(width) <= left - gap) take(left - gap) else leaveOut()
 
-        val held = if (first == null) 0 else leastFirst + gap
+        val held = leastFirst + if (first == null || first === asks) 0 else gap
         val composer = card.single().take(maxOf(left - held, leastCard), space = 0)
+        val asked = if (leastFirst <= left) asks?.take(left, space = 0) else asks?.leaveOut(height = 0)
         val cards = above.mapNotNull { if (it === first) it.take(left - gap) else it.takeIfItFits() }
         val banners = banner.mapNotNull { it.takeIfItFits() }
         val docked = dock.map { it.take(left, space = 0) }
@@ -185,8 +200,11 @@ private object ComposerStack : MultiContentMeasurePolicy {
         val menus = if (left > gap) menu.map { it.take(left - gap) } else emptyList()
 
         val spaced = cards + menus + banners
-        val rest = docked + composer
-        return layout(width, spaced.sumOf { it.height + gap } + rest.sumOf { it.height }) {
+        val rest = docked + listOfNotNull(asked, composer)
+        val under = surface.map { it.measure(Constraints.fixed(width, (asked?.height ?: 0) + composer.height)) }
+        val height = spaced.sumOf { it.height + gap } + rest.sumOf { it.height }
+        return layout(width, height) {
+            under.forEach { it.placeRelative(0, height - it.height) }
             var y = 0
             spaced.forEach {
                 it.placeRelative(0, y)
@@ -235,7 +253,7 @@ internal fun ComposerSheets(
 }
 
 /**
- * The composer card (mockup `.cmp`): `card`, radius 22, the large shadow. [extras] are a notice, the
+ * The composer card (mockup `.cmp`) on the raised surface. [extras] are a notice, the
  * edit row and the picked files; one that does not fit whole over [input] and [toolbar] is left out
  * until it does.
  */
@@ -245,8 +263,7 @@ internal fun ComposerCard(extras: @Composable () -> Unit = {}, input: @Composabl
         contents = listOf(extras, input, toolbar),
         modifier = Modifier
             .fillMaxWidth()
-            .troupeShadow(TroupeTheme.shadows.lg, ComposerCardShape, fill = TroupeTheme.colors.card)
-            .clip(ComposerCardShape),
+            .raised(TroupeRadii.DockShape),
         measurePolicy = ComposerCardParts,
     )
 }

@@ -11,15 +11,15 @@ object ConnectionReport {
     const val LOG_LINES = 200
 
     /**
-     * The shown host's connection steps for a bug report: which computer, how it stands, the
+     * The connection steps of [hostId], the shown host, for a bug report: which computer, how it stands, the
      * routes it has, then the newest [LOG_LINES] log lines. Nothing secret is in any of them.
      */
     fun build(
         hosts: HostsPort,
         sessions: SessionPort,
+        hostId: String? = sessions.activeHostId.value,
         connectionLog: (hostId: String?) -> List<String> = { ConnectionLog.lines(it, LOG_LINES) },
     ): String {
-        val hostId = sessions.activeHostId.value
         val host = hosts.hosts.value?.firstOrNull { it.hostId == hostId }
         val link = hostId?.let { sessions.links.value[it] }
         val header = buildList {

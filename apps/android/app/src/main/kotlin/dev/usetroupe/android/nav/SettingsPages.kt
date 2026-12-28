@@ -23,6 +23,7 @@ import dev.usetroupe.android.feature.settings.projects.ProjectsScreen
 import dev.usetroupe.android.feature.settings.skills.SkillsScreen
 import dev.usetroupe.android.ui.AccountsMapping
 import dev.usetroupe.android.ui.ComputerRowSource
+import dev.usetroupe.android.ui.DevicesMapping
 import dev.usetroupe.android.ui.ProjectAccountsViewModel
 import dev.usetroupe.android.ui.ProjectsViewModel
 import dev.usetroupe.android.ui.SettingsMapping
@@ -84,6 +85,7 @@ internal val linkedPages: Map<SettingsLink, LinkedPage> = mapOf(
     SettingsLink.Subagents to LinkedPage(SettingsRoute.Subagents, AccountsMapping.subagentsRow),
     SettingsLink.Skills to LinkedPage(SettingsRoute.Skills, SettingsMapping.skillsRow),
     SettingsLink.Projects to LinkedPage(SettingsRoute.Projects, SettingsMapping.projectsRow),
+    SettingsLink.Devices to LinkedPage(HostsRoute.Devices, DevicesMapping.settingsRow),
 )
 
 /** The [linkedPages] of the computer, for the settings model. */

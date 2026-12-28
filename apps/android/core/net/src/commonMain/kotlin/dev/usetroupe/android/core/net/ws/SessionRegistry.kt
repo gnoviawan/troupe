@@ -263,6 +263,10 @@ internal class SessionRegistry(private val host: LinkHost) {
                 entry.pending.value = entry.pending.value.filter { it.requestId != event.requestId } + event
             is SessionEvent.PermissionResolved ->
                 entry.pending.value = entry.pending.value.filter { it.requestId != event.requestId }
+            // The host releases a turn's requests when it ends. An end in the replay is older than the list.
+            is SessionEvent.PromptCompleted -> if (seq > entry.cursor.headSeq) {
+                entry.pending.value = entry.pending.value.filter { it.agentId != event.agentId }
+            }
             else -> Unit
         }
         entry.out.trySend(SessionUpdate.Event(seq, event))

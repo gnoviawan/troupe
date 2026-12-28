@@ -8,11 +8,11 @@ appId: ${APP_ID}
     visible: "(?s).*only reachable over plain http.*"
     timeout: 30000
 - takeScreenshot: cleartext-off-cover
-# The refused cover's "Switch computer" opens the picker over it.
+# The refused cover's "Switch computer" opens the sheet behind the header over it.
 - tapOn: "Switch computer"
 - extendedWaitUntil:
-    visible: "Computers"
+    visible: "Show"
     timeout: 10000
-- assertVisible: "(?s).*Link lost.*"
+- assertVisible: "(?s).*, Needs you.*"
 - assertNotVisible: "(?s).*Connecting.*"
 - takeScreenshot: cleartext-off

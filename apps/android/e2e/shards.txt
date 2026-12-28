@@ -91,6 +91,13 @@ cards-charts 6 150
 # shard 9 (R11)
 card-tools 9 120
 
+# shard 8 (V08: not after switch-agent, which leaves the seeded chat on another agent)
+drafts 8 120
+steer 8 90
+
+# shard 4 (V33)
+devices 4 180
+
 # shard 9 (V04)
 connectors-chat 9 120
 
@@ -99,3 +106,6 @@ launch-worktree 9 90
 
 # shard 4 (V32)
 agents-accounts 4 120
+
+# shard 9 (V17)
+install-request 9 110

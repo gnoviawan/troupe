@@ -37,18 +37,6 @@ object HostsCopy {
     const val ERROR_SERVER_UNREACHABLE = "Could not reach the server. Try again."
 
     // --- Host picker ----------------------------------------------------------
-    /** `remote-access-copy.ts` `picker.title`. */
-    const val PICKER_TITLE = "Computers"
-
-    /** `remote-access-copy.ts` `picker.thisWindow`. */
-    const val PICKER_THIS_WINDOW = "This window"
-
-    /** `remote-access-copy.ts` `thisComputer.tag`. */
-    const val PICKER_THIS_COMPUTER = "This computer"
-
-    /** `remote-access-copy.ts` `computers.lock`. */
-    const val LOCK_LABEL = "End-to-end encrypted only"
-
     /** `remote-access-copy.ts` `devices.lastSeen`. */
     const val LAST_SEEN = "Last seen {rel}"
 
@@ -64,44 +52,27 @@ object HostsCopy {
     /** `HostSwitcherRow.tsx:73`. */
     const val HOST_SAVED = "Saved"
 
-    /** `HostSwitcher.tsx:732`. */
-    const val ARCHIVED_GROUP = "Archived (local only)"
-
-    /** `HostSwitcher.tsx:747`. */
-    const val ADD_HOST = "Add host"
-
-    /** `HostSwitcher.tsx:779`. */
-    const val SERVER_QR_SETTINGS = "Server QR & settings"
-
-    /** `remote-access-copy.ts` `popover.settings`. */
-    const val REMOTE_ACCESS_SETTINGS = "Remote access settings"
-
-    /** Android only: the diagnostics row under Remote access settings. */
+    /** Android only: the diagnostics row of the computers. */
     const val COPY_CONNECTION_LOG = "Copy connection log"
-    const val CONNECTION_LOG_COPIED = "Connection log copied"
-
-    /** Android only: the action a screen reader announces on a host row. */
-    const val OPEN_HOST_ARIA = "Open {name}"
 
     /** `HostSwitcher.tsx:581`. */
-    const val ERROR_INVALID_ADDRESS = "Enter a valid http:// or https:// host or pairing link."
+    const val ERROR_INVALID_ADDRESS = "Enter a valid http:// or https:// address or a pairing link."
 
     /** `HostSwitcher.tsx:484,490,511,558`. */
-    const val ERROR_ENTER_HOST_NAME = "Enter a host name."
-    const val ERROR_RENAME = "Could not rename this host."
-    const val ERROR_ARCHIVE = "Could not update archive state for this host."
+    const val ERROR_ENTER_HOST_NAME = "Enter a name."
+    const val ERROR_RENAME = "Could not rename this computer."
+    const val ERROR_ARCHIVE = "Could not archive or bring back this computer."
     const val ERROR_REMOVE =
-        "Could not remove this host. The host was kept so you can try again."
+        "Could not remove this computer. It was kept, so you can try again."
 
     /** `HostSwitcher.tsx:807-817`. */
-    const val REMOVE_TITLE = "Remove host"
+    const val REMOVE_TITLE = "Remove this computer"
     const val REMOVE_MESSAGE =
-        "Remove \"{name}\" from this device? This deletes its saved record, cached chats, and device credential on this device only. Other hosts are not affected."
+        "Remove \"{name}\" from this device? This deletes its saved record, cached chats, and device credential on this device only. Other computers are not affected."
     const val REMOVE = "Remove"
 
     /** `HostSwitcherRow.tsx:225,233-235,247`. */
     const val RENAME = "Rename"
-    const val RENAME_HOST_ARIA = "Rename {name}"
     const val ARCHIVE = "Archive"
     const val UNARCHIVE = "Unarchive"
 
@@ -145,9 +116,9 @@ object HostsCopy {
     const val YOU = "You"
     const val AGENT = "Agent"
     const val LOADING_SAVED_CHATS = "Loading saved chats…"
-    const val NO_SAVED_CHATS = "No saved chats cached on this device."
+    const val NO_SAVED_CHATS = "No saved chats on this phone."
     const val ARCHIVE_LOCAL_NOTE = "Archive is local to this device only."
-    const val ERROR_ARCHIVE_STATE = "Could not update archive state for this host."
+    const val ERROR_ARCHIVE_STATE = "Could not archive or bring back this computer."
 
     /** `OfflineHostChats.tsx:78,178`. */
     const val SAVED_CHATS_FOR = "Saved chats for {host}"
@@ -157,8 +128,6 @@ object HostsCopy {
     /** `DeviceChangesBanner.tsx:55,77` + `remote-access-copy.ts`. */
     const val CHANGES_REQUESTED =
         "View only for now · approve this code on another device to make changes"
-    const val CHANGES_HEADLESS = "Or run `troupe-server devices approve --code {code}` on the computer."
-    const val MAKE_CHANGES = "Make changes"
 
     /** `hooks/device-trust-helpers.ts` `formatChangesStatusLine`. */
     const val CHANGES_AVAILABLE = "View only on {host}"

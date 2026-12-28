@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 /**
  * The uncommitted changes of a project's or a worktree's folder (`POST /git/diff-stat`). A folder
@@ -20,6 +22,8 @@ class ProjectChangesRepository(
     private val scope: CoroutineScope,
     private val load: suspend (folder: String) -> WorkspaceResult<GitDiffStat>,
 ) {
+    /** A list of many projects asks for all of them; the computer runs git for a few at a time. */
+    private val atOnce = Semaphore(4)
     private val folders = ConcurrentMap<String, StateFlow<GitDiffStat?>>()
 
     /**
@@ -29,7 +33,7 @@ class ProjectChangesRepository(
     fun of(folder: String): StateFlow<GitDiffStat?> = folders.computeIfAbsent(folder) {
         flow {
             chats.turnEndsIn(folder).conflate().collect {
-                when (val answer = load(folder)) {
+                when (val answer = atOnce.withPermit { load(folder) }) {
                     is WorkspaceResult.Ok -> emit(answer.value)
                     is WorkspaceResult.Failed -> if (answer.code != WorkspaceCodes.UNREACHABLE) emit(null)
                 }

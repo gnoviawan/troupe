@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.chat.transcript
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,7 +9,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onChild
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -117,7 +120,8 @@ class NeedsYouStatesScreenshotTest {
     fun theFormSavesAndSkips() {
         screen(true, ComposerFakes.elicitationForm)
         composeRule.onNodeWithTag("elicitation-card").assertIsDisplayed()
-        composeRule.onNodeWithText("Personal access token").assertIsDisplayed()
+        composeRule.onNodeWithText("Database name").assertIsDisplayed()
+        SystemClock.sleep(500)
         composeRule.onNodeWithText("Save").performClick()
         composeRule.onNodeWithText("Skip").performClick()
         assertEquals(
@@ -204,6 +208,7 @@ class NeedsYouStatesScreenshotTest {
         composeRule.onNodeWithText("Recommended").assertIsDisplayed()
         composeRule.onNodeWithText("Answer in my own words").assertIsDisplayed()
         composeRule.onNodeWithText("Or type your own answer", useUnmergedTree = true).assertExists()
+        SystemClock.sleep(500)
         composeRule.onNodeWithText("Next").performClick()
         composeRule.onNodeWithText("Skip").performClick()
         assertTrue(ComposerEvent.Question(QuestionEvent.Next) in events)
@@ -214,7 +219,7 @@ class NeedsYouStatesScreenshotTest {
     fun thePermissionCardShowsTheCommandAndThreeChoices() {
         screen(true, ComposerFakes.approval)
         composeRule.onNodeWithText("Run this command?").assertIsDisplayed()
-        composeRule.onNodeWithText("rm -rf dist .turbo").assertIsDisplayed()
+        composeRule.onNodeWithTag("decision-command").onChild().assertTextEquals("rm -rf dist .turbo").assertIsDisplayed()
         composeRule.onNodeWithText("Allow once").assertIsDisplayed()
         composeRule.onNodeWithText("Always").assertIsDisplayed()
         composeRule.onNodeWithText("Reject").assertIsDisplayed()

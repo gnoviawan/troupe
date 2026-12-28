@@ -59,10 +59,7 @@ internal fun CoroutineScope.collectTerminal(app: NavScope) {
                 TerminalNav.OpenSnapshots -> app.nav.pushOn(Tab.Terminal, TerminalRoute.TerminalSnapshots)
                 TerminalNav.OpenProjects -> app.vms.shell.onEvent(ShellEvent.OpenScope(Tab.Terminal))
                 is TerminalNav.Copy -> app.copy(nav.text)
-                is TerminalNav.NewChat -> {
-                    app.vms.launcher.open(nav.projectId, nav.draft)
-                    app.nav.openLauncher(nav.projectId)
-                }
+                is TerminalNav.NewChat -> app.newChatWith(nav.projectId, nav.draft)
             }
         }
     }

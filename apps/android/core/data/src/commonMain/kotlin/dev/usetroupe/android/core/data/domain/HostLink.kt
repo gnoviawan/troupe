@@ -7,6 +7,7 @@ import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsError
+import dev.usetroupe.android.core.model.WsEvent
 import dev.usetroupe.android.core.model.WsMethod
 import dev.usetroupe.android.core.model.WsWatchName
 import dev.usetroupe.android.core.net.ws.HostConnection
@@ -17,6 +18,7 @@ import dev.usetroupe.android.core.net.ws.SessionUpdate
 import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 
 /**
  * The slice of one host's `/ws` connection the domain layer needs
@@ -42,6 +44,9 @@ interface HostLink {
 
     /** Live-only or cursor resume of one chat's log (protocol.md §4.2). One collector per stream. */
     suspend fun subscribe(sessionId: SessionId, cursor: SessionCursor? = null): SessionStream
+
+    /** Events of the computer itself, outside any chat, as they come: one missed offline is gone. */
+    val hostEvents: Flow<WsEvent> get() = emptyFlow()
 }
 
 /**
@@ -78,6 +83,8 @@ class HostConnectionLink(private val connection: HostConnection) : HostLink {
 
     override suspend fun subscribe(sessionId: SessionId, cursor: SessionCursor?): SessionStream =
         SubscriptionStream(connection.subscribe(sessionId, cursor))
+
+    override val hostEvents: Flow<WsEvent> get() = connection.hostEvents
 }
 
 private class SubscriptionStream(private val subscription: SessionSubscription) : SessionStream {
@@ -109,11 +116,11 @@ internal fun WsResult<*>.failureText(): String? {
     errOrNull()?.let { return it.message.ifBlank { it.code.value } }
     return when (requestFailureOrNull()) {
         null -> null
-        RequestFailure.Timeout -> "The host did not answer in time."
+        RequestFailure.Timeout -> "The computer did not answer in time."
         RequestFailure.Closed -> "The connection dropped."
-        RequestFailure.Malformed -> "The host sent a reply this app could not read."
-        RequestFailure.Expired -> "The host never confirmed the request."
-        RequestFailure.NotConnected -> "Not connected to the host."
+        RequestFailure.Malformed -> "The computer sent a reply this app could not read."
+        RequestFailure.Expired -> "The computer never confirmed the request."
+        RequestFailure.NotConnected -> "Not connected to the computer."
     }
 }
 

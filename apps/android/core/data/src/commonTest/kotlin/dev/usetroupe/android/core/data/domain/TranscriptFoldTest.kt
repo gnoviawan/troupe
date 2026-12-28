@@ -47,7 +47,7 @@ class TranscriptFoldTest : PlatformTest() {
         TranscriptFold.applyAll(empty(), frames.map(Fixtures::at))
 
     @Test
-    fun `a recorded turn folds to one prompt turn with text plan tool card and permission`() {
+    fun `a recorded turn folds to one prompt turn with text plan and tool card`() {
         val model = fold(
             Fixtures.SESSION_CREATED,
             Fixtures.USER_PROMPT,
@@ -60,8 +60,7 @@ class TranscriptFoldTest : PlatformTest() {
 
         assertEquals(Fixtures.AGENT, model.agentId?.value)
         assertEquals(26L, model.lastSeq)
-        // The turn ended but its permission card still waits: the chip is "needs input", not idle.
-        assertEquals(RunState.NeedsInput, model.runState)
+        assertEquals(RunState.Idle, model.runState)
         assertNull(model.openTurn)
 
         val turn = model.turns.single()
@@ -83,13 +82,6 @@ class TranscriptFoldTest : PlatformTest() {
         assertEquals(10L, tool.added)
         assertEquals(0L, tool.removed)
         assertEquals("src/auth.ts", tool.diffs.single().path)
-
-        val card = model.pendingPermissions.single()
-        assertEquals("perm-fixture", card.requestId)
-        assertEquals("npm test -- auth", card.title)
-        assertEquals("allow-once", card.allowOption?.optionId)
-        assertEquals("reject-once", card.denyOption?.optionId)
-        assertFalse(card.isHostTicket)
 
         val text = turn.items.filterIsInstance<TranscriptItem.AssistantText>().single()
         assertEquals("chunk-1 t=0s", text.text)
@@ -231,6 +223,37 @@ class TranscriptFoldTest : PlatformTest() {
         val card = model.items.filterIsInstance<TranscriptItem.Permission>().single()
         assertEquals("claude-code", card.answeredBy)
         assertEquals(RunState.Idle, model.runState)
+    }
+
+    @Test
+    fun `a permission waits in the turn and leaves with its end`() {
+        val asked = fold(Fixtures.USER_PROMPT, Fixtures.PERMISSION_REQUEST)
+
+        val card = asked.pendingPermissions.single()
+        assertEquals("perm-fixture", card.requestId)
+        assertEquals("npm test -- auth", card.title)
+        assertEquals("allow-once", card.allowOption?.optionId)
+        assertEquals("reject-once", card.denyOption?.optionId)
+        assertFalse(card.isHostTicket)
+        assertEquals(RunState.Running, asked.runState, "the open turn outranks the waiting card")
+
+        val ended = TranscriptFold.apply(asked, 26, Fixtures.at(Fixtures.PROMPT_COMPLETE).second)
+        assertTrue(ended.pendingPermissions.isEmpty())
+        assertEquals(RunState.Idle, ended.runState)
+    }
+
+    @Test
+    fun `a turn end leaves the requests of other agents and of the host waiting`() {
+        val model = fold(
+            Fixtures.USER_PROMPT,
+            Fixtures.PERMISSION_REQUEST,
+            Fixtures.PERMISSION_REQUEST.replace(Fixtures.AGENT, "agent-sub").replace("perm-fixture", "perm-sub"),
+            """{"sid":"${Fixtures.CHAT}","seq":12,"type":"permission_request","payload":{"sessionId":"${Fixtures.CHAT}","requestId":"host:123","toolCall":{"kind":"fetch","status":"pending","title":"Open example.com"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"}]}}""",
+            Fixtures.PROMPT_COMPLETE,
+        )
+
+        assertEquals(listOf("perm-sub", "host:123"), model.pendingPermissions.map { it.requestId })
+        assertEquals(RunState.NeedsInput, model.runState)
     }
 
     @Test
