@@ -306,7 +306,7 @@ fn tell_card(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, lay
     let working = shell("crew-member-pause", phone)
         .role("group")
         .label(works.clone())
-        .child(words(t, &works, &format!("Turn off to pause {name}'s routines and tasks from others."), phone))
+        .child(words(t, &works, &format!("Turn off to pause {name}'s routines and tasks from others. {name} still answers what you write."), phone))
         .child(pressed(toggle, locked, move |s| s.pause_crew_member(&id)));
     card(t, "crew-about-tell-card", vec![notify, working])
 }

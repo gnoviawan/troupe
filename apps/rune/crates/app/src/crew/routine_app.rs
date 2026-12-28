@@ -2,7 +2,8 @@
 //! today, and why the checks fail, with the button that puts it right.
 
 use model::crew::CrewMemberView;
-use model::crew_routines::{CrewRoutine, LastRun, Remedy, RoutineRun, RunStatus};
+use model::crew_room_words::name_list;
+use model::crew_routines::{CrewRoutine, LastRun, Remedy, RoutineRun, RunStatus, Status};
 use rune::{El, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -56,6 +57,35 @@ impl Fix {
             Fix::Edit(id) => s.edit_routine(id),
         }
     }
+}
+
+/// The sentence that follows what else an app's going ends: the routines that check it. Not read
+/// yet, they are not named and not denied.
+pub(super) fn stops_without(s: &State, app: &str) -> String {
+    let list = &s.crew_ui.routines.list;
+    match list.status {
+        Status::Ready => {}
+        Status::Unsupported => return String::new(),
+        Status::Loading | Status::Error(_) => return " A routine that looks into it can't run without it.".to_owned(),
+    }
+    let mut names: Vec<&str> = Vec::new();
+    for routine in list.all().iter().filter(|r| !r.proposed && r.app_id() == Some(app)) {
+        if !names.contains(&routine.name.as_str()) {
+            names.push(&routine.name);
+        }
+    }
+    let verb = match names.as_slice() {
+        [] => return String::new(),
+        [_] => "looks",
+        _ => "look",
+    };
+    let more = names.len().saturating_sub(3);
+    let mut said: Vec<String> = names.iter().take(3).map(|name| format!("“{name}”")).collect();
+    if more > 0 {
+        said.push(format!("{more} more"));
+    }
+    let said: Vec<&str> = said.iter().map(String::as_str).collect();
+    format!(" {} {verb} into it and can't run without it.", name_list(&said))
 }
 
 impl State {

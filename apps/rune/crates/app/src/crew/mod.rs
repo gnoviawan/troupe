@@ -26,6 +26,8 @@ pub use apps_scenes::{
     remove_scene as apps_remove_scene, sign_in_scene as apps_sign_in_scene, sign_out_scene as apps_sign_out_scene,
     who_free_scene as apps_who_free_scene, who_nobody_scene as apps_who_nobody_scene, who_scene as apps_who_scene,
 };
+#[cfg(test)]
+pub(crate) use apps_scenes::checks_gmail;
 mod apps_view;
 pub(crate) mod app_source;
 mod app_source_calls;

@@ -1,5 +1,7 @@
 use crate::State;
 use crate::crew::about_state::AboutTab;
+use crate::crew::approval_settings::{RuleChange, SettingsCall};
+use crate::crew::initiative_settings::MemberCall;
 use crate::crew::members::Call;
 
 fn about() -> State {
@@ -30,6 +32,35 @@ fn another_members_change_and_a_read_say_nothing_here() {
     s.note_about_saved(&Call::Save { id: "mia".into(), editor: false });
     s.note_about_saved(&Call::MemoryRead("mia".into(), 1));
     assert_eq!(s.about_saved(), Some(false), "a read takes nothing away");
+}
+
+/// The answer can come after another teammate's page was opened.
+#[test]
+fn a_change_of_initiative_or_of_a_rule_is_said_only_on_the_page_of_its_member() {
+    let mut s = about();
+    let look = |member: &str| serde_json::json!({"memberId": member, "looks": [{"id": format!("look-{member}"), "memberId": member}]});
+    s.crew_ui.initiative.list.replace(&serde_json::json!({"ideas": [], "members": [look("mia"), look("leo")]}));
+    let rule = |id: &str, member: &str| serde_json::from_value(serde_json::json!({"id": id, "memberId": member, "label": "Read the mail"})).expect("a rule");
+    s.crew_ui.approval_settings.rules = vec![rule("r-mia", "mia"), rule("r-leo", "leo")];
+    let rule = |id: &str| Call::Settings(SettingsCall::Rule(id.into(), RuleChange::Enabled(false)));
+    let of_leo = [
+        Call::Member(MemberCall::Set("leo".into())),
+        Call::Member(MemberCall::Look("look-leo".into())),
+        Call::Member(MemberCall::Unmute { member: "leo".into(), topic: "Sales".into() }),
+        rule("r-leo"),
+        rule("r-gone"),
+    ];
+    for call in &of_leo {
+        s.note_about_saved(call);
+        assert_eq!(s.about_saved(), None, "Mia's page is open");
+    }
+    for call in [Call::Member(MemberCall::Set("mia".into())), Call::Member(MemberCall::Look("look-mia".into())), rule("r-mia")] {
+        s.crew_ui.saved = None;
+        s.note_about_saved(&call);
+        assert_eq!(s.about_saved(), Some(false));
+    }
+    s.note_about_saved(&rule("r-gone"));
+    assert_eq!(s.about_saved(), Some(false), "nobody's change takes nothing away");
 }
 
 #[test]

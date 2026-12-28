@@ -752,7 +752,7 @@ fn signing_out_says_first_that_it_is_for_everybody() {
     let ended = |rt: &Runtime<State>| posted(&rt.state, "/mcp-servers/oauth/disconnect").len();
     tap_settled(&mut rt, "crew-app-sign-out");
     assert!(shows(&rt, "Sign out of Gmail?") && ended(&rt) == 0);
-    assert!(shows(&rt, "This sign-in is for everybody. It ends for Leo, Mia and your chats in Code, until you sign in again."));
+    assert!(shows(&rt, "This sign-in is for everybody. It ends for Leo, Mia and your chats in Code, until you sign in again. A chat that is open now keeps it until it starts again. A routine that looks into it can't run without it."));
     tap_settled(&mut rt, "confirm");
     assert!(ended(&rt) == 1 && present(&rt, "crew-app-sheet-dialog"), "the app stays");
 }
@@ -764,6 +764,23 @@ fn an_app_nobody_uses_does_not_say_that_the_crew_can_do_things_with_it() {
     let rt = runtime_with(s, DESKTOP);
     let line = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("crew-app-things"));
     assert_eq!(line.expect("the line beside On").text.as_deref(), Some("Nobody uses it yet"));
+}
+
+/// The host keeps a routine whose app is gone, and every check of it fails.
+#[test]
+fn both_questions_name_the_routines_that_look_into_the_app() {
+    let asked = |build: fn(&mut State), names: &[&str]| {
+        let mut s = scene(build);
+        crew::checks_gmail(&mut s, names);
+        texts(&runtime_with(s, PHONE)).into_iter().find(|t| t.contains("your chats in Code")).expect("the question")
+    };
+    let remove = |names: &[&str]| asked(crew::apps_remove_scene, names);
+    assert!(remove(&[]).ends_with("may still use it for a while."), "a routine without an app is not named");
+    assert!(remove(&["Orders"]).ends_with(" “Orders” looks into it and can't run without it."));
+    assert!(remove(&["Orders", "Mail"]).ends_with(" “Orders” and “Mail” look into it and can't run without it."));
+    assert!(remove(&["A", "B", "C", "D", "E"]).ends_with(" “A”, “B”, “C” and 2 more look into it and can't run without it."));
+    let out = asked(crew::apps_sign_out_scene, &["Orders"]);
+    assert!(out.ends_with("A chat that is open now keeps it until it starts again. “Orders” looks into it and can't run without it."), "{out}");
 }
 
 /// The phone's own Back closes the question, then the sheet.
