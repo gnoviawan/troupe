@@ -22,6 +22,8 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 mod clean_up;
+mod elsewhere;
+pub(crate) use elsewhere::news_for;
 mod hand_offs;
 pub use hand_offs::HandOffError;
 mod in_chat;

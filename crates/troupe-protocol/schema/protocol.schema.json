@@ -1518,6 +1518,51 @@
       },
       "type": "object"
     },
+    "PromptKnows": {
+      "description": "What the host told the agent of a crew member, with a turn in the member's\nown chat, of what it did in its other chats.",
+      "properties": {
+        "places": {
+          "description": "Where the finished work was done, the newest first. Empty when the text\nonly says what goes on now.",
+          "items": {
+            "$ref": "#/$defs/PromptKnowsPlace"
+          },
+          "type": "array"
+        },
+        "text": {
+          "description": "What the agent read, word for word.",
+          "type": "string"
+        }
+      },
+      "required": ["places", "text"],
+      "type": "object"
+    },
+    "PromptKnowsPlace": {
+      "description": "The finished work of one place that a member was told of.",
+      "properties": {
+        "count": {
+          "description": "How many pieces of work, also those the text only counts.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "groupId": {
+          "description": "Only on work in a group.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name of the group, or else of the teammate who asked. Absent when\nno teammate did.",
+          "type": "string"
+        },
+        "since": {
+          "description": "When the first of them was done (epoch ms).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": ["count", "since"],
+      "type": "object"
+    },
     "PromptOrigin": {
       "description": "What a turn the host sent to a crew member's chat is for.",
       "properties": {
@@ -2507,6 +2552,10 @@
         "content": {
           "items": true,
           "type": "array"
+        },
+        "knows": {
+          "$ref": "#/$defs/PromptKnows",
+          "description": "Only on a turn in a crew member's own chat that told the member of its\nwork in its other chats."
         },
         "origin": {
           "$ref": "#/$defs/PromptOrigin",

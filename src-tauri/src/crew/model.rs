@@ -191,6 +191,9 @@ pub struct CrewGroup {
     /// Takes no new messages; everything else stays.
     #[serde(default)]
     pub archived: bool,
+    /// Its members do not bring up in their own chats what was said here.
+    #[serde(default)]
+    pub keeps_to_itself: bool,
     /// Grows with every change. Set by the host only; 0 in a record from
     /// before it had one.
     #[serde(default)]
@@ -220,6 +223,8 @@ pub struct CrewGroupEdit {
     pub approvals: Option<SubagentApprovals>,
     #[serde(default)]
     pub archived: Option<bool>,
+    #[serde(default)]
+    pub keeps_to_itself: Option<bool>,
     /// The revision the edit was made over, from beside the group in the
     /// request. Without one the edit replaces whatever is stored.
     #[serde(skip)]
@@ -237,6 +242,9 @@ impl CrewGroupEdit {
             archived: self
                 .archived
                 .unwrap_or_else(|| stored.is_some_and(|group| group.archived)),
+            keeps_to_itself: self
+                .keeps_to_itself
+                .unwrap_or_else(|| stored.is_some_and(|group| group.keeps_to_itself)),
             revision: stored.map_or(0, |group| group.revision),
             ..self.group
         }
@@ -248,6 +256,7 @@ impl From<CrewGroup> for CrewGroupEdit {
         Self {
             approvals: Some(group.approvals),
             archived: Some(group.archived),
+            keeps_to_itself: Some(group.keeps_to_itself),
             base_revision: None,
             group,
         }

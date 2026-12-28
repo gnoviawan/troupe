@@ -1,0 +1,295 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! What a member's own chat is still to be told, and stores of other versions.
+
+use super::*;
+use crate::crew::rooms::model::{End, NewTurn, Target, TurnState};
+use crate::crew::rooms::store::{Ask, DB_FILE_NAME, MIGRATIONS};
+
+const GROUP: &str = "launch";
+const HOME: &str = "ana-home";
+const ROOM: &str = "ana-launch";
+const NOW: i64 = 100 * DAY_MS;
+
+fn open(dir: &tempfile::TempDir) -> RoomStore {
+    RoomStore::open(&dir.path().join(DB_FILE_NAME)).unwrap()
+}
+
+fn store() -> (RoomStore, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir);
+    (store, dir)
+}
+
+fn target(member: &str) -> Target {
+    Target {
+        member_id: member.to_string(),
+        name: member.to_uppercase(),
+        hire: 1,
+    }
+}
+
+fn run(store: &RoomStore, id: &str, chat: &str) -> Turn {
+    store.claim(id, NOW).unwrap().unwrap();
+    store.accepted(id, chat).unwrap().unwrap()
+}
+
+/// The user writes `text` in the group, and `member` works on it in `chat`.
+fn asked(store: &RoomStore, text: &str, member: &str, chat: &str) -> Turn {
+    let entries = store.post(GROUP, text, &[], vec![target(member)], None, NOW);
+    run(store, entries.unwrap()[1].id(), chat)
+}
+
+fn end(store: &RoomStore, turn: &Turn, end: End, at: i64) {
+    let ended = store.finish(&turn.id, TurnState::Running, end, at);
+    ended.unwrap().unwrap();
+}
+
+fn answer(store: &RoomStore, turn: &Turn, at: i64) {
+    end(store, turn, End::Done(Some("Yes.".to_string())), at);
+}
+
+fn news(store: &RoomStore) -> Elsewhere {
+    store.elsewhere("ana", 1, HOME, NOW, |_| true).unwrap()
+}
+
+fn ids(told: &[Did]) -> Vec<&str> {
+    told.iter().map(|did| did.turn.id.as_str()).collect()
+}
+
+fn user(message: &str) -> AskedBy {
+    AskedBy::User(Some(message.to_string()))
+}
+
+#[test]
+fn work_of_other_chats_is_new_until_the_chat_was_told() {
+    let (store, _dir) = store();
+    assert_eq!(news(&store), Elsewhere::default());
+    let first = asked(&store, "Is it paid?", "ana", ROOM);
+    let second = asked(&store, "And shipped?", "ana", "ana-other");
+    // In the order they ended, not in the order they began.
+    answer(&store, &second, NOW);
+    answer(&store, &first, NOW);
+    let told = news(&store);
+    assert_eq!(ids(&told.done), [first.id.as_str(), second.id.as_str()]);
+    assert_eq!(told.done[0].asked, user("Is it paid?"));
+    assert_eq!(told.done[0].turn.text.as_deref(), Some("Yes."));
+    assert_eq!(news(&store), told, "to read is not to tell");
+
+    store.set_told(HOME, told.until).unwrap();
+    let after = news(&store);
+    assert!(after.done.is_empty());
+    assert_eq!((after.from, after.until), (told.until, told.until));
+    // A later change of the row does not make it new.
+    let later = asked(&store, "Anything else?", "ana", ROOM);
+    answer(&store, &later, NOW);
+    assert_eq!(ids(&news(&store).done), [later.id.as_str()]);
+    // The mark is that of the chat, not that of the member.
+    let new_home = store.elsewhere("ana", 1, "ana-new-home", NOW, |_| true);
+    assert_eq!(new_home.unwrap().done.len(), 3);
+}
+
+#[test]
+fn work_that_is_not_the_members_or_not_elsewhere_is_no_news() {
+    let (store, _dir) = store();
+    let own = asked(&store, "Here", "ana", HOME);
+    answer(&store, &own, NOW);
+    let ben = asked(&store, "Ben?", "ben", "ben-home");
+    answer(&store, &ben, NOW);
+    let old = asked(&store, "Long ago", "ana", ROOM);
+    answer(&store, &old, NOW - MAX_AGE_MS - 1);
+    let stopped = asked(&store, "Never mind", "ana", ROOM);
+    end(&store, &stopped, End::Stopped, NOW);
+    asked(&store, "Here, now", "ana", HOME);
+    let entries = store.post(GROUP, "Later", &[], vec![target("ana")], None, NOW);
+    let queued = entries.unwrap()[1].id().to_string();
+    // It never reached a chat, so nobody can say that it was another one.
+    store.claim(&queued, NOW).unwrap().unwrap();
+    let lost = store.finish(&queued, TurnState::Running, End::Failed("chat"), NOW);
+    assert!(lost.unwrap().unwrap().chat_id.is_none());
+    // The row of the user's own turn in a chat the member no longer has.
+    let own = store.open_own_turn(target("ana"), "ana-old-home", "typed", 3, NOW);
+    assert_eq!(own.unwrap().state, TurnState::Running);
+    assert_eq!(news(&store), Elsewhere::default());
+
+    let room = asked(&store, "There", "ana", ROOM);
+    answer(&store, &room, NOW);
+    assert_eq!(ids(&news(&store).done), [room.id.as_str()]);
+    let next_hire = store.elsewhere("ana", 2, HOME, NOW, |_| true).unwrap();
+    assert_eq!(next_hire, Elsewhere::default());
+}
+
+#[test]
+fn what_runs_or_failed_within_a_day_goes_on_and_leaves_the_mark() {
+    let (store, _dir) = store();
+    let failed = |text: &str, at: i64| {
+        let turn = asked(&store, text, "ana", ROOM);
+        end(&store, &turn, End::Failed("turn_failed"), at);
+        turn
+    };
+    failed("Two days ago", NOW - DAY_MS - 1);
+    let tried = failed("Again, please", NOW);
+    let again = NewTurn::again(&tried, target("ana"), None);
+    let again = store.queue(&again, NOW).unwrap();
+    let lately = failed("An hour ago", NOW - DAY_MS / 24);
+    assert_eq!(ids(&news(&store).now), [lately.id.as_str()]);
+
+    run(&store, &again.id, ROOM);
+    let going_on = news(&store);
+    assert_eq!(ids(&going_on.now), [again.id.as_str(), lately.id.as_str()]);
+    assert_eq!(going_on.now[0].asked, user("Again, please"));
+    assert!(going_on.done.is_empty());
+    assert_eq!(going_on.from, going_on.until);
+
+    answer(&store, &again, NOW);
+    let ended = news(&store);
+    assert_eq!(ids(&ended.done), [again.id.as_str()]);
+    assert_eq!(ids(&ended.now), [lately.id.as_str()]);
+    for _ in 0..=MAX_NOW {
+        asked(&store, "More", "ana", ROOM);
+    }
+    assert_eq!(news(&store).now.len(), MAX_NOW);
+}
+
+#[test]
+fn work_says_who_asked_for_it() {
+    let (store, _dir) = store();
+    // Nobody asks ana, who has ben count.
+    let own = |chat_turn: &str| {
+        let own = store.open_own_turn(target("cleo"), "cleo-home", chat_turn, 3, NOW);
+        own.unwrap()
+    };
+    let hand_off = |asker: &Turn, to: &str, title: &str| {
+        let ask = Ask {
+            target: target(to),
+            title,
+            message: "Please",
+            chat_turn: "in-chat",
+            barred: None,
+        };
+        let handed = store.hand_off(asker, ask, 3, NOW).unwrap();
+        handed.turn.unwrap()
+    };
+    let cleo = own("typed-by-the-user");
+    let handed = hand_off(&cleo, "ana", "Count the stock");
+    let handed = run(&store, &handed.id, "ana-errand");
+    let by_cleo = AskedBy::Teammate {
+        name: Some("CLEO".to_string()),
+        title: Some("Count the stock".to_string()),
+    };
+    assert_eq!(news(&store).now[0].asked, by_cleo);
+
+    // Ana asks ben in turn; the turn with his answer is still cleo's work.
+    let ben = hand_off(&handed, "ben", "Look in the back room");
+    let ben = run(&store, &ben.id, "ben-errand");
+    answer(&store, &ben, NOW);
+    answer(&store, &handed, NOW);
+    let replies = store.queue_replies(&handed, target("ana"), NOW).unwrap();
+    let replies = run(&store, &replies.unwrap().id, "ana-errand");
+    assert_eq!(news(&store).now[0].asked, by_cleo);
+    answer(&store, &replies, NOW);
+    let both = news(&store).done;
+    assert!(both.iter().all(|did| did.asked == by_cleo));
+    assert_eq!(both.len(), 2);
+
+    // What the member had others do, on its own idea and for the user.
+    store.set_told(HOME, news(&store).until).unwrap();
+    for (chat_turn, asked) in [
+        ("idea-1-self", AskedBy::Nobody),
+        ("typed", AskedBy::User(None)),
+    ] {
+        let own = store.open_own_turn(target("ana"), "ana-old-home", chat_turn, 3, NOW);
+        let own = own.unwrap();
+        let ben = hand_off(&own, "ben", "Look");
+        let ben = run(&store, &ben.id, "ben-errand");
+        answer(&store, &ben, NOW);
+        answer(&store, &own, NOW);
+        let replies = store.queue_replies(&own, target("ana"), NOW).unwrap();
+        run(&store, &replies.unwrap().id, "ana-old-home");
+        assert_eq!(news(&store).now[0].asked, asked, "{chat_turn}");
+    }
+}
+
+#[test]
+fn what_is_kept_back_is_passed_over_for_good() {
+    let (store, _dir) = store();
+    let kept = asked(&store, "Between us", "ana", ROOM);
+    answer(&store, &kept, NOW);
+    asked(&store, "Also between us", "ana", ROOM);
+    let news_of = |is_told: bool| store.elsewhere("ana", 1, HOME, NOW, |_| is_told);
+    let nothing = news_of(false).unwrap();
+    assert!(nothing.done.is_empty() && nothing.now.is_empty());
+    assert!(nothing.until > nothing.from);
+    store.set_told(HOME, nothing.until).unwrap();
+    let open = news_of(true).unwrap();
+    assert!(open.done.is_empty());
+    assert_eq!(open.now.len(), 1, "the switch is off again while it runs");
+}
+
+#[test]
+fn only_the_newest_answers_are_read() {
+    let (store, _dir) = store();
+    for _ in 0..MAX_QUOTED + 2 {
+        let turn = asked(&store, "Go", "ana", ROOM);
+        answer(&store, &turn, NOW);
+    }
+    let done = news(&store).done;
+    assert_eq!(done.len(), MAX_QUOTED + 2);
+    let read = done.iter().take_while(|did| did.turn.text.is_some());
+    assert_eq!(read.count(), MAX_QUOTED);
+}
+
+/// The columns of `entry` and `request`, which an older host reads by name.
+fn columns(db: &Connection) -> Vec<String> {
+    let mut query = db
+        .prepare(
+            "SELECT t.name || '.' || c.name || ' ' || c.type || ' ' || c.\"notnull\"
+             FROM sqlite_master AS t, pragma_table_info(t.name) AS c
+             WHERE t.name IN ('entry', 'request', 'room_rev') ORDER BY 1",
+        )
+        .unwrap();
+    let columns = query.query_map([], |row| row.get(0)).unwrap();
+    columns.map(Result::unwrap).collect()
+}
+
+#[test]
+fn a_store_from_before_the_mark_opens_and_an_older_host_reads_it_after() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE_NAME);
+    let before = MIGRATIONS
+        .iter()
+        .position(|sql| sql.contains("CREATE TABLE chat_mark"))
+        .unwrap();
+    let db = Connection::open(&path).unwrap();
+    for sql in &MIGRATIONS[..before] {
+        db.execute_batch(sql).unwrap();
+    }
+    db.pragma_update(None, "user_version", before).unwrap();
+    db.execute(
+        "INSERT INTO entry (id, rev, posted_rev, kind, group_id, request_id, member_id, member_name,
+             hire, cause, state, text, chat_id, created_at, finished_at)
+         VALUES ('old', 1, 1, 'turn', 'launch', 'gone', 'ana', 'ANA', 1, 'message', 'done', 'Yes.',
+             'ana-launch', ?1, ?1)",
+        params![NOW],
+    )
+    .unwrap();
+    let known = columns(&db);
+    assert!(known.contains(&"entry.posted_rev INTEGER 0".to_string()));
+    drop(db);
+
+    let store = open(&dir);
+    let told = news(&store);
+    assert_eq!(ids(&told.done), ["old"]);
+    assert_eq!(
+        told.done[0].asked,
+        AskedBy::User(None),
+        "its message is gone"
+    );
+    store.set_told(HOME, told.until).unwrap();
+    drop(store);
+
+    // An older host knows these columns and skips the upgrades it lacks.
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(columns(&db), known);
+    drop(db);
+    assert!(news(&open(&dir)).done.is_empty(), "the mark is on disk");
+}

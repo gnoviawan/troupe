@@ -23,7 +23,9 @@
 //! turns (see [`crate::crew::turns`]), and where its chat is put in the mode
 //! its setting stands for (see [`crate::crew::asking`]). That may take a
 //! while: until the agent has the prompt, [`super::starting_turns`] lets a
-//! Stop end it and tells a resend how it went.
+//! Stop end it and tells a resend how it went. Last, a turn in a member's own
+//! chat gets what the member did in its other chats (see
+//! [`crate::crew::rooms`]).
 
 use std::sync::Arc;
 
@@ -432,7 +434,7 @@ async fn start_claimed_prompt(
     starting: &StartingTurn,
     agent_id: AgentId,
     session_id: SessionId,
-    content: Vec<ContentBlock>,
+    mut content: Vec<ContentBlock>,
     record_content: Vec<ContentBlock>,
     turn_id: Option<String>,
     origin: TurnOrigin,
@@ -482,6 +484,16 @@ async fn start_claimed_prompt(
     if still_wanted.is_some_and(|wanted| !wanted()) {
         return Err(PromptTurnError::Stopped);
     }
+    // Here, with the claim held: no other turn of the chat can be told the same.
+    let news = if ephemeral {
+        None
+    } else {
+        crate::crew::rooms::news_for(&session_id.0)
+    };
+    let knows = news.as_ref().and_then(|news| news.knows.as_ref());
+    if let Some(knows) = knows {
+        content.push(ContentBlock::Text(TextContent::new(knows.text.clone())));
+    }
     starting.hand_over();
 
     // Durable `user_prompt`: sequenced + fanned out on the driver thread the
@@ -497,12 +509,19 @@ async fn start_claimed_prompt(
         if let Some(sent_for) = sent_for {
             payload["origin"] = json!(sent_for);
         }
+        if let Some(knows) = knows {
+            payload["knows"] = json!(knows);
+        }
+        let news = news.clone();
         let relay = Arc::clone(relay);
         let sinks = acp.sinks().to_vec();
         let sid = session_id.0.clone();
         let accepted_turn_id = turn_id.clone();
         Box::new(move || {
             relay.record_user_prompt(&sid, payload);
+            if let Some(news) = &news {
+                news.told();
+            }
             for sink in &sinks {
                 sink.note_prompt_accepted(&sid, accepted_turn_id.as_deref(), origin);
             }
@@ -511,8 +530,11 @@ async fn start_claimed_prompt(
 
     let started = acp
         .start_prompt(&agent_id, session_id.clone(), content, turn_id, on_accept)
-        .await
-        .map_err(PromptTurnError::Failed)?;
+        .await;
+    if let (Err(_), Some(news)) = (&started, &news) {
+        news.give_back();
+    }
+    let started = started.map_err(PromptTurnError::Failed)?;
     // A Stop that reached the driver just before the prompt ended nothing. The
     // claim is still held, so this is the turn it meant.
     if starting.is_stopped()

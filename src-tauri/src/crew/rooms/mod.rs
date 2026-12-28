@@ -7,6 +7,9 @@
 //! A turn is one piece of work by one member. Members hand work to each other
 //! with the host MCP tool `crew_hand_off`, in a group and outside one.
 //!
+//! What a member did in other chats than its own one, its own chat is told with
+//! its next turn there, each piece of work once ([`engine`], `elsewhere`).
+//!
 //! Clients read and change it over `/ws` (`crew_group_messages`,
 //! `crew_group_send`, `crew_turn_stop`, `crew_turn_retry`,
 //! `crew_turn_continue`, `crew_handoffs`; see `web::ws::crew_rooms`) and
@@ -30,8 +33,8 @@ pub use sink::RoomsSink;
 
 pub(crate) use engine::{
     asks_first, began_alone, cannot_tell_work, chat_turn_of, helper_works, installed_work_for,
-    is_for_a_group, member_turn_of, open_work_asks_for, turn_asks_for, wakes_for, was_stopped,
-    work_turn, AsksFor, WorkFor,
+    is_for_a_group, member_turn_of, news_for, open_work_asks_for, turn_asks_for, wakes_for,
+    was_stopped, work_turn, AsksFor, WorkFor,
 };
 
 use crate::acp::AcpManager;

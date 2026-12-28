@@ -50,9 +50,9 @@
 //!   [`MAX_RESTORED_CHILD_CALLS`] per subagent, for the subagent panel's
 //!   Activity. The timeline hides them under their dispatch.
 
-use serde::{Deserialize as _, Serialize};
+use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
-use troupe_protocol::ws::PromptOrigin;
+use troupe_protocol::ws::{PromptKnows, PromptOrigin};
 
 use crate::acp::subagents::SUBAGENT_META_KEY;
 
@@ -179,6 +179,10 @@ pub struct MaterializedChatMessage {
     /// for a person's own prompt and in records of older hosts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<PromptOrigin>,
+    /// What this turn told a crew member of its work in its other chats, as
+    /// its `user_prompt` says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knows: Option<PromptKnows>,
 }
 
 /// One materialized agent-switch marker (CAP-2): rendered by the timeline as
@@ -992,10 +996,10 @@ pub(crate) fn strip_handoff_display_text(text: &str) -> Option<HandoffText> {
     })
 }
 
-/// The `origin` of a `user_prompt` record. One this build cannot read counts
+/// The part `key` of a `user_prompt` record. One this build cannot read counts
 /// as none: the prompt itself is still shown.
-fn prompt_origin(payload: &Value) -> Option<PromptOrigin> {
-    PromptOrigin::deserialize(payload.get("origin")?).ok()
+fn prompt_part<T: DeserializeOwned>(payload: &Value, key: &str) -> Option<T> {
+    T::deserialize(payload.get(key)?).ok()
 }
 
 /// Fold seq-sorted durable records into renderer bubbles + switch markers
@@ -1103,6 +1107,7 @@ pub(crate) fn fold_session_records(
                                 handoff_boundary: true,
                                 steered: false,
                                 origin: None,
+                                knows: None,
                             });
                             continue;
                         }
@@ -1118,7 +1123,8 @@ pub(crate) fn fold_session_records(
                     seq: record.seq,
                     handoff_boundary: false,
                     steered: false,
-                    origin: prompt_origin(&record.payload),
+                    origin: prompt_part(&record.payload, "origin"),
+                    knows: prompt_part(&record.payload, "knows"),
                 });
             }
             // Steered input joins the running turn: a user bubble that closes
@@ -1150,6 +1156,7 @@ pub(crate) fn fold_session_records(
                     handoff_boundary: false,
                     steered: true,
                     origin: None,
+                    knows: None,
                 });
             }
             "message_chunk" if is_subagent_chunk(&record.payload) => {}
@@ -1192,6 +1199,7 @@ pub(crate) fn fold_session_records(
                     handoff_boundary: false,
                     steered: false,
                     origin: None,
+                    knows: None,
                 });
             }
             // Split boundaries: a tool card or a completed turn forces the

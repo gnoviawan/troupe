@@ -8,6 +8,9 @@ use super::*;
 use crate::crew::rooms::model::Cause;
 use crate::crew::rooms::store::PostedBy;
 
+#[path = "text/elsewhere_tests.rs"]
+mod elsewhere_tests;
+
 fn crew() -> CrewState {
     serde_json::from_value(json!({
         "version": 1,
