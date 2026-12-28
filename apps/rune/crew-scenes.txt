@@ -194,6 +194,7 @@ crew-group-unread-long
 crew-group-unsupported
 crew-group-waiting
 crew-group-waiting-answer
+crew-group-waiting-apps
 crew-group-window-buttons 1440x900 390x844 1024x768
 crew-group-words-back
 crew-group-writing
