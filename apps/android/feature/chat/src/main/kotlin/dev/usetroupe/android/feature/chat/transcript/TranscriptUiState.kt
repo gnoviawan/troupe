@@ -181,7 +181,7 @@ sealed interface TranscriptRow {
      * A row of the turn's work (tool calls, thinking, plans, sub-agents). Drawn by the agent-work
      * unit through the screen's `agentWork` slot; this unit only places it in the list. [reply] is
      * all that the agent said in a turn that ended without an answer: the last such turn of the thread
-     * has the icons of an answer under its last line.
+     * has the icons of an answer under its last line, while it is that turn's [Assistant.lastReply].
      */
     @Immutable
     data class AgentWork(
@@ -189,6 +189,13 @@ sealed interface TranscriptRow {
         val work: AgentWorkItem,
         val reply: Assistant? = null,
     ) : TranscriptRow
+}
+
+/** This row with no icons under it; a long press still opens its menu. */
+fun TranscriptRow.withoutIcons(): TranscriptRow = when (this) {
+    is TranscriptRow.Assistant -> copy(lastReply = false)
+    is TranscriptRow.AgentWork -> copy(reply = reply?.copy(lastReply = false))
+    else -> this
 }
 
 /** This row, offering to send the last prompt again or not. */

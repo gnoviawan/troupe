@@ -295,8 +295,8 @@ internal fun TurnWork(row: TranscriptRow.AgentWork, callbacks: MessageCallbacks,
     val place = if (reply == null) Modifier else Modifier.onGloballyPositioned { callbacks.positions[reply.key] = it.boundsInWindow() }
     Column(Modifier.fillMaxWidth().then(place)) {
         CompositionLocalProvider(LocalWordsMenu provides WordsMenu(callbacks, retryOffered = reply?.retryOffered == true)) { agentWork(row) }
-        if (reply != null) {
-            Box(Modifier.padding(top = 4.dp, bottom = 8.dp)) { ReplyActions(reply, callbacks, visible = true) }
+        if (reply?.lastReply == true) {
+            Box(Modifier.padding(bottom = 8.dp)) { ReplyActions(reply, callbacks, visible = true) }
         }
     }
 }
