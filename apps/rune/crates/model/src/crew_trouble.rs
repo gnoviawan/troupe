@@ -37,17 +37,36 @@ const NO_MODEL: [&str; 2] = ["modelcontextprotocol", "method not found"];
 /// error itself often says no more than "Internal error".
 #[must_use]
 pub fn trouble(raw: &str, code: Option<f64>, data: Option<&Value>) -> Option<Trouble> {
+    if is_model_gone(raw) || data.is_some_and(says_model_gone) {
+        return Some(Trouble::ModelGone);
+    }
     let all = match data {
         Some(data) => format!("{raw}\n{data}"),
         None => raw.to_owned(),
     };
-    if is_model_gone(&all) {
-        return Some(Trouble::ModelGone);
-    }
     let category = setup_category(&HostError::new(all, None), None);
     let signed_out = code == Some(AUTH_REQUIRED_RPC_CODE)
         || matches!(category, SetupCategory::Auth | SetupCategory::MultiAuth);
     signed_out.then_some(Trouble::SignedOut)
+}
+
+/// Each text in the data by itself: the name of the model can stand beside a failure that is about
+/// something else. A text can hold more data of its own.
+fn says_model_gone(data: &Value) -> bool {
+    match data {
+        Value::String(text) => match serde_json::from_str(text) {
+            Ok(inner @ (Value::Array(_) | Value::Object(_))) => says_model_gone(&inner),
+            _ => is_model_gone(text),
+        },
+        Value::Array(all) => all.iter().any(says_model_gone),
+        Value::Object(all) => {
+            // The API says it in two: a kind of error, and what was not found.
+            let text = |key: &str| all.get(key).and_then(Value::as_str).unwrap_or_default();
+            let named = text("message").starts_with("model:");
+            (text("type") == "not_found_error" && named) || all.values().any(says_model_gone)
+        }
+        _ => false,
+    }
 }
 
 fn is_model_gone(text: &str) -> bool {

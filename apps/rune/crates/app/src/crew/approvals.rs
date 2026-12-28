@@ -16,6 +16,7 @@ use rune::TextEdit;
 use serde_json::{Map, Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType, WsWatchName};
 
+use super::approval_lost::{MAYBE_ALLOWED, MAYBE_SENT};
 use super::members::Call;
 use crate::State;
 use crate::sync::{CLOSED, Pending};
@@ -49,11 +50,16 @@ pub struct CardUi {
     pub busy: BTreeSet<String>,
     /// Prompts of a chat on screen that were answered from the card, until the ledger says so.
     pub sent: BTreeMap<String, Sent>,
+    /// What each answered card says should the link drop before the host does (`approval_lost`).
+    pub going: BTreeMap<String, &'static str>,
+    /// Requests whose answer was lost with its link, and what their card says until the next list.
+    pub unsure: BTreeMap<String, &'static str>,
     /// Requests whose half-written version is in the message box now, which their line says.
     pub kept: BTreeSet<String>,
     /// Since when each card stands where it is (`approval_guard`).
     pub stood: super::approval_guard::Stood,
-    /// An edit's command id, reused while the same text is retried after a dropped link.
+    /// The last version that left: its request, its text and its command id, reused while the same
+    /// text is retried after a dropped link. It stays after a yes, so that the list knows the words.
     pub edit_command: Option<(String, String, String)>,
     pub rule_command: Option<(String, String)>,
     /// Requests that resolved while this client watched, newest last.
@@ -157,6 +163,9 @@ impl State {
                 let waits = |id: &String| approvals.get(id).is_some_and(ApprovalRequest::is_pending);
                 ui.busy.retain(waits);
                 ui.sent.retain(|id, _| waits(id));
+                // The list knows what became of them.
+                ui.unsure.clear();
+                ui.going.retain(|id, _| approvals.get(id).is_some());
                 ui.rule_on.retain(waits);
                 ui.editing.retain(waits);
                 ui.edits.retain(|id, _| waits(id));
@@ -361,29 +370,16 @@ impl State {
             .find(|r| r.session_id == session)
     }
 
-    /// The request a member chat draws in its transcript. None leaves the chat's own prompt
-    /// to ask: an older host, or a request the card has no button for.
-    pub(crate) fn crew_chat_request(&self, session: &str) -> Option<&ApprovalRequest> {
-        self.crew_member_for_chat(session).filter(|_| self.session.chat.loaded.contains(session))?;
-        self.card_request(session)
-    }
-
-    /// The request a member chat shows because it was answered here and the host's list has not
-    /// come yet: the card stays where it is until the line that takes its place.
-    pub(crate) fn crew_chat_answering(&self, session: &str) -> Option<(&ApprovalRequest, &Sent)> {
-        self.crew_member_for_chat(session)?;
-        let sent = self.crew_ui.approval.sent.iter().find(|(_, sent)| sent.prompt.session_id == session);
-        let (id, sent) = sent?;
-        self.crew_ui.approvals.get(id).filter(|r| r.is_pending()).map(|r| (r, sent))
-    }
-
-    /// Whether an answer to this request is on its way, so that the card takes no second one.
+    /// Whether an answer to this request is on its way or may have arrived, so that the card takes
+    /// no second one.
     pub(crate) fn crew_answer_out(&self, id: &str) -> bool {
-        self.crew_ui.approval.busy.contains(id) || self.crew_ui.approval.sent.contains_key(id)
+        let ui = &self.crew_ui.approval;
+        ui.busy.contains(id) || ui.sent.contains_key(id) || ui.unsure.contains_key(id)
     }
 
     /// An answer leaves. When the chat on screen holds the prompt, the card keeps it to stand on.
-    fn crew_answer_leaves(&mut self, id: &str) {
+    /// `lost` is what it says should the link drop now.
+    pub(super) fn crew_answer_leaves(&mut self, id: &str, lost: &'static str) {
         let acp = &self.session.chat.acp;
         if let Some(prompt) = acp.pending_permissions.get(id) {
             let said = acp.messages.get(&prompt.session_id).into_iter().flatten().map(|m| m.timestamp);
@@ -392,35 +388,8 @@ impl State {
             self.crew_ui.approval.sent.insert(id.to_owned(), sent);
         }
         self.crew_ui.approval.busy.insert(id.to_owned());
+        self.crew_ui.approval.going.insert(id.to_owned(), lost);
         self.crew_ui.approvals.errors.remove(id);
-    }
-
-    /// The request of a teammate's chat where Crew's reading view does not draw it: in Code, where
-    /// Crew shows the chat by its own address, and in the chat of their work for a group. Its card
-    /// stands over the message box there, or where the box would be, in place of the chat's own prompt.
-    pub(crate) fn crew_dock_request(&self, session: &str) -> Option<&ApprovalRequest> {
-        if !self.crew_asks_in(session) || self.crew_member_for_chat(session).is_some() {
-            return None;
-        }
-        self.card_request(session)
-    }
-
-    /// Whether a teammate's chat has nothing left to ask with `request_id`: the ledger says it was
-    /// answered, and the chat hears of it a moment later.
-    pub(crate) fn crew_answered(&self, session: &str, request_id: &str) -> bool {
-        self.crew_asks_in(session) && self.crew_ui.approvals.get(request_id).is_some_and(|r| !r.is_pending())
-    }
-
-    /// Whether what this chat asks is the crew's to answer: a teammate's own chat, or one the user
-    /// only reads.
-    fn crew_asks_in(&self, session: &str) -> bool {
-        self.crew_home_member(session).is_some() || self.crew.only_to_read(session)
-    }
-
-    /// The request a chat has waited the longest for, of those a card can answer. The ledger alone
-    /// says what waits: the chat forgets its own copy with the press, before the host has the answer.
-    fn card_request(&self, session: &str) -> Option<&ApprovalRequest> {
-        self.crew_ui.approvals.pending().find(|r| r.session_id == session && r.offer(false).answerable())
     }
 
     /// The call behind a request, when its chat is here: it has everything. Also while the answer
@@ -429,14 +398,6 @@ impl State {
         let here = self.session.chat.acp.pending_permissions.get(id);
         let prompt = here.or_else(|| self.crew_ui.approval.sent.get(id).map(|sent| &sent.prompt));
         prompt.and_then(|p| p.tool_call.as_ref())
-    }
-
-    /// Whether the chat's own permission prompt stays hidden: the transcript draws the
-    /// request, or the ledger already says it was answered.
-    pub(crate) fn crew_covers_permission(&self, session: &str, request_id: &str) -> bool {
-        self.crew_chat_request(session).is_some()
-            || (self.crew_member_for_chat(session).is_some()
-                && self.crew_ui.approvals.get(request_id).is_some_and(|r| !r.is_pending()))
     }
 
     /// Whether an answered request still has its line: it resolved while this window watched, and
@@ -458,6 +419,7 @@ impl State {
         a.requests.clear();
         a.edit = Support::No;
         a.rules = Support::No;
+        self.crew_ui.approval.unsure.clear();
     }
 
     /// Send, Allow, Don't send. Only the press on a card whose switch was on saves a rule; the host
@@ -477,7 +439,7 @@ impl State {
                 _ => crate::ids::uuid(),
             };
             self.crew_ui.approval.rule_command = Some((id.to_owned(), command.clone()));
-            self.crew_answer_leaves(id);
+            self.crew_answer_leaves(id, MAYBE_ALLOWED);
             log::info!("[crew.approvals] save a rule from a request and allow it once");
             self.raw_call_with_command_id(
                 "crew_rule_from_request",
@@ -492,7 +454,7 @@ impl State {
             Act::Reject => offer.reject.map(|(o, _)| o),
         };
         let Some(option) = option else { return };
-        self.crew_answer_leaves(id);
+        self.crew_answer_leaves(id, self.crew_lost_words(id, Some(&option)));
         log::info!("[crew.approvals] answer a request: {act:?}");
         // The chat on screen holds this prompt: answer through it so its card drops too.
         if self.session.chat.acp.pending_permissions.contains_key(id) {
@@ -558,7 +520,7 @@ impl State {
             _ => crate::ids::uuid(),
         };
         self.crew_ui.approval.edit_command = Some((id.clone(), text.clone(), command.clone()));
-        self.crew_answer_leaves(&id);
+        self.crew_answer_leaves(&id, MAYBE_SENT);
         log::info!("[crew.approvals] send an edited version ({} bytes)", text.len());
         self.raw_call_with_command_id(
             "crew_request_edit",
@@ -569,14 +531,18 @@ impl State {
     }
 
     /// An `answer` through the chat's prompt was refused: a device that may not approve
-    /// turns the cards read-only.
-    pub(crate) fn crew_answer_refused(&mut self, request_id: &str, error: &WsError) {
+    /// turns the cards read-only. True when the link dropped instead and the card says so.
+    pub(crate) fn crew_answer_refused(&mut self, request_id: &str, error: &WsError) -> bool {
         self.crew_ui.approval.busy.remove(request_id);
         self.crew_ui.approval.sent.remove(request_id);
+        if error.code == CLOSED {
+            return self.crew_answer_lost(request_id);
+        }
         if error.code == APPROVE_NOT_ALLOWED {
             log::warn!("[crew.approvals] this device may not approve");
             self.crew_ui.approvals.view_only = true;
         }
+        false
     }
 
     pub(crate) fn crew_approval_reply(&mut self, call: ApprovalCall, result: Result<Option<Value>, WsError>) {
@@ -650,7 +616,6 @@ impl State {
                 match result {
                     // The watch carries the new ledger; this reply's copy can be older.
                     Ok(_) => {
-                        self.crew_ui.approval.edit_command = None;
                         // The field a chat still shows leaves with the card, when the ledger says so.
                         if !self.crew_answer_out(&id) {
                             self.crew_ui.approval.drop_edit(&id);
@@ -691,6 +656,10 @@ impl State {
     fn crew_approval_failed(&mut self, id: &str, e: &WsError, fallback: &str) {
         log::warn!("[crew.approvals] refused: {}", e.code);
         self.crew_ui.approval.sent.remove(id);
+        if e.code == CLOSED {
+            self.crew_answer_lost(id);
+            return;
+        }
         if e.code == APPROVE_NOT_ALLOWED {
             self.crew_ui.approvals.view_only = true;
             return;
@@ -700,7 +669,7 @@ impl State {
         if answered || unknown_command(&e.code, &e.message) {
             return;
         }
-        let message = if e.code == CLOSED || e.message.is_empty() { fallback } else { e.message.as_str() };
+        let message = if e.message.is_empty() { fallback } else { e.message.as_str() };
         self.crew_ui.approvals.errors.insert(id.to_owned(), message.to_owned());
     }
 }

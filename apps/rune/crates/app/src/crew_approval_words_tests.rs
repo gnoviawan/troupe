@@ -137,7 +137,7 @@ fn a_command_is_shown_whole_and_is_allowed_not_sent() {
     );
     assert!(
         said(&rt, "crew-approval-rule-covers-perm-mia")
-            .starts_with("Covers every command Mia runs.")
+            .starts_with("Covers every command Mia runs, in your chat and in every group.")
     );
     tap(&mut rt, "crew-approval-rule-switch-perm-mia");
     assert!(rt.state.crew_ui.approval.rule_on.contains("perm-mia"));
@@ -154,7 +154,7 @@ fn the_switch_says_all_that_it_covers() {
         ));
         assert_eq!(
             said(&rt, "crew-approval-rule-covers-perm-mia"),
-            "Covers every \"Send reply\" in Gmail, whoever gets it and whatever it says. You can change this in About Mia."
+            "Covers every \"Send reply\" in Gmail, in your chat and in every group, whoever gets it and whatever it says. You can change this in About Mia."
         );
     }
 }

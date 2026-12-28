@@ -616,10 +616,12 @@ impl ApprovalRequest {
     pub fn rule_words(&self, name: &str) -> Option<(String, String)> {
         let tool = known(self.tool_name.as_ref())?;
         let change = format!("You can change this in About {name}.");
+        // A permission holds wherever the teammate works, also in a group that asks first.
+        let places = "in your chat and in every group";
         if self.is_command() {
             return Some((
                 format!("Let {name} run any command without asking"),
-                format!("Covers every command {name} runs. {change}"),
+                format!("Covers every command {name} runs, {places}. {change}"),
             ));
         }
         let uses = self.uses()?;
@@ -631,27 +633,29 @@ impl ApprovalRequest {
                 _ => {
                     return Some((
                         format!("Let {name} use {uses} without asking"),
-                        format!("Covers every {uses}, whatever is in it. {change}"),
+                        format!("Covers every {uses}, {places}, whatever is in it. {change}"),
                     ));
                 }
             };
             return Some((
                 format!("Let {name} {what} without asking"),
-                format!("Covers {covers}. {change}"),
+                format!("Covers {covers}, {places}. {change}"),
             ));
         };
         Some(match self.verb() {
             Verb::Send => (
                 format!("Let {name} send with {app} without asking"),
-                format!("Covers every {uses}, whoever gets it and whatever it says. {change}"),
+                format!(
+                    "Covers every {uses}, {places}, whoever gets it and whatever it says. {change}"
+                ),
             ),
             Verb::Post => (
                 format!("Let {name} post with {app} without asking"),
-                format!("Covers every {uses}, whatever it says. {change}"),
+                format!("Covers every {uses}, {places}, whatever it says. {change}"),
             ),
             Verb::Pay | Verb::Allow => (
                 format!("Let {name} use {uses} without asking"),
-                format!("Covers every {uses}, whatever is in it. {change}"),
+                format!("Covers every {uses}, {places}, whatever is in it. {change}"),
             ),
         })
     }

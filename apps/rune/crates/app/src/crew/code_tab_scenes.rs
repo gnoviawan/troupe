@@ -10,7 +10,7 @@ use super::{approval_scenes, scenes, schedule_scenes};
 use crate::State;
 
 /// `crew` in Code, with the rail's section open.
-fn in_code(s: &mut State, crew: fn(&mut State)) {
+pub(super) fn in_code(s: &mut State, crew: fn(&mut State)) {
     with_project(s);
     crew(s);
     s.crew.mode = WorkspaceMode::Code;

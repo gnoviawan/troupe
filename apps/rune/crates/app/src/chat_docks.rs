@@ -11,6 +11,7 @@ use crate::State;
 use crate::chat_strips::gutter;
 use crate::chat_view::lenses;
 use crate::composer::Host;
+use crate::crew::Ask;
 
 /// The gap between a waiting card and what is under it.
 const CARD_GAP: f32 = 14.0;
@@ -68,7 +69,6 @@ pub(crate) fn prompt_cards(s: &State, t: &'static Tokens, session_id: &str, phon
         .into_iter()
         .chain(crate::chat_strips::cards(s, t, session_id, phone))
         .chain(permission_card(s, t, session_id, phone))
-        .chain(crate::crew::work_requests(s, t, session_id, phone))
         .map(|card| card.mb(CARD_GAP))
         .collect()
 }
@@ -76,30 +76,31 @@ pub(crate) fn prompt_cards(s: &State, t: &'static Tokens, session_id: &str, phon
 /// Whether a permission or consent card waits on the user, over the composer or, for a crew
 /// member's request, in the transcript.
 pub(crate) fn card_waits(s: &State, session_id: &str) -> bool {
-    permission_request(s, session_id).is_some() || s.crew_chat_request(session_id).is_some() || crew_dock(s, session_id) || s.crew_question(session_id).is_some() || browser_ticket(s, session_id).is_some() || crate::chat_strips::comu_ticket(s, session_id).is_some()
+    permission_request(s, session_id).is_some()
+        || s.crew_chat_request(session_id).is_some()
+        || s.crew_dock_request(session_id).is_some()
+        || s.crew_question(session_id).is_some()
+        || browser_ticket(s, session_id).is_some()
+        || crate::chat_strips::comu_ticket(s, session_id).is_some()
 }
 
-/// Whether a teammate's request stands over the composer as the crew's own card.
-fn crew_dock(s: &State, session_id: &str) -> bool {
-    s.crew_dock_request(session_id).is_some() && !standing_in(s, session_id)
-}
-
-/// The chat's oldest permission request, while the composer is on screen under it. A Crew member's
-/// chat draws the request in its transcript (mockup 14) instead when the host's ledger has it and
-/// the card can answer it.
-fn permission_request<'s>(s: &'s State, session_id: &str) -> Option<&'s model::acp::approvals::PendingPermission> {
-    let in_crew = s.crew_member_for_chat(session_id).is_some();
-    let covered = |id: &str| in_crew && s.crew_covers_permission(session_id, id) || s.crew_answered(session_id, id);
+/// The permission request that the chat's own prompt asks. In a chat of the crew that is only one
+/// that the crew's card can't answer (`State::crew_ask`), also while a question stands in the
+/// composer's place. In any other it is the oldest, while the composer is on screen under it.
+pub(crate) fn permission_request<'s>(s: &'s State, session_id: &str) -> Option<&'s model::acp::approvals::PendingPermission> {
+    if s.crew_asks_in(session_id) {
+        return match s.crew_ask(session_id) {
+            Some(Ask::Prompt(prompt)) => Some(prompt),
+            _ => None,
+        };
+    }
     let mut waiting = s.session.chat.acp.pending_permissions.values().filter(|p| p.session_id == session_id);
-    waiting.find(|p| !covered(&p.request_id)).filter(|_| !standing_in(s, session_id))
+    waiting.next().filter(|_| !standing_in(s, session_id))
 }
 
 fn permission_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
-    // A teammate's request is the crew's card here too. The prompt is for what that card can't answer
-    // and for an older host, so one of the two is always drawn.
-    if crew_dock(s, session_id)
-        && let Some(card) = crate::crew::approval_dock_card(s, t, session_id, phone)
-    {
+    // A teammate's request is the crew's card here too, also over a question in the composer's place.
+    if let Some(card) = crate::crew::approval_dock_card(s, t, session_id, phone) {
         // In a window too short for it the card scrolls.
         let dock = col().key(format!("crew-approval-dock-{session_id}")).w_full().shrink().min_h(0.0);
         return Some(dock.scroll(rune::ScrollSpec { stick_bottom: false }).child(card).thin_bar(t));
@@ -111,10 +112,16 @@ fn permission_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool)
         child,
         glyph: (lenses().agent_glyph)(s, t, &child.agent_id, child.config_id.as_deref(), Some(&child.name), 14.0),
     });
-    let card = ui::chat::approvals::permission_prompt(t, request, asking, phone, lenses());
+    let mut ways = lenses();
+    let crews = s.crew_asks_in(session_id);
+    if crews {
+        ways.step = |s: &mut State, event| s.crew_prompt_step(event);
+    }
+    let card = ui::chat::approvals::permission_prompt(t, request, asking, phone, ways);
     let note = asker(s, session_id).and_then(|name| always_note(t, request, name, phone));
+    let after = crews.then(|| crate::crew::after_approval_prompt(s, t, &request.request_id, phone)).flatten();
     // The one card that gives way in a window too short for it: its details scroll.
-    Some(col().key(format!("permission-dock-{session_id}")).w_full().shrink().min_h(0.0).child(card).children(note))
+    Some(col().key(format!("permission-dock-{session_id}")).w_full().shrink().min_h(0.0).child(card).children(note).children(after))
 }
 
 /// Under a teammate's request that offers an "Always": that answer is the AI's own to keep, and is

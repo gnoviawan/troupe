@@ -87,7 +87,7 @@ pub(crate) struct GroupRoom {
     pub room: Room,
     pub status: Status,
     /// The newest page came over this link, so what is not here is not in the group.
-    fresh: bool,
+    pub(super) fresh: bool,
     /// The `before` of the older page on the wire.
     older: Option<i64>,
     pub older_failed: bool,

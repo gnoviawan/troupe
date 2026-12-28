@@ -40,6 +40,31 @@ fn a_model_that_is_gone_is_told_apart() {
     );
 }
 
+/// The data often names the model next to a failure that has nothing to do with it.
+#[test]
+fn each_text_in_the_data_is_read_by_itself() {
+    let other = [
+        json!({"model": "opus", "message": "File not found"}),
+        json!({"error": {"model": "opus", "errors": ["No longer connected"]}}),
+        json!({"details": r#"{"model":"opus","message":"File not found"}"#}),
+        json!({"type": "not_found_error", "message": "file: a-model.txt", "retry": 2}),
+    ];
+    for data in other {
+        let got = trouble("Internal error", Some(-32603.0), Some(&data));
+        assert_eq!(got, None, "{data}");
+    }
+    let gone = [
+        json!("The model opus-0 does not exist"),
+        json!({"model": "opus-0", "errors": [{"message": "Unknown model"}]}),
+        json!({"details": r#"{"error":{"type":"not_found_error","message":"model: opus-0"}}"#}),
+        json!({"error": {"type": "not_found_error", "message": "model: opus-0"}}),
+    ];
+    for data in gone {
+        let got = trouble("Internal error", Some(-32603.0), Some(&data));
+        assert_eq!(got, Some(Trouble::ModelGone), "{data}");
+    }
+}
+
 #[test]
 fn anything_else_may_work_at_the_next_try() {
     let other = [

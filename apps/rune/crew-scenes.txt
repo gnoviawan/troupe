@@ -5,6 +5,7 @@ code-crew-about
 code-crew-about-initiative 1440x1200 390x844
 code-crew-activity
 code-crew-approval
+code-crew-approval-own-answers
 code-crew-chat-group
 code-crew-collapsed
 code-crew-expanded
@@ -51,8 +52,10 @@ crew-approval-command-today
 crew-approval-comment
 crew-approval-edit
 crew-approval-gone
+crew-approval-lost
 crew-approval-many
 crew-approval-many-light
+crew-approval-own-answers
 crew-approval-payment
 crew-approval-sent
 crew-approval-shape
@@ -262,5 +265,6 @@ crew-welcome-code
 crew-welcome-off
 crew-work
 crew-work-asked
+crew-work-question
 crew-work-waiting
 crew-zero

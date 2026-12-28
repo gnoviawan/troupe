@@ -378,14 +378,16 @@ fn the_rule_says_all_it_covers() {
     assert_eq!(switch, "Let Mia send with Gmail without asking");
     assert_eq!(
         covers,
-        "Covers every \"Send reply\" in Gmail, whoever gets it and whatever it says. You can change this in About Mia."
+        "Covers every \"Send reply\" in Gmail, in your chat and in every group, whoever gets it and whatever it says. You can change this in About Mia."
     );
     let (switch, covers) = rule("Bash", None, "execute");
     assert_eq!(switch, "Let Mia run any command without asking");
-    assert!(covers.starts_with("Covers every command Mia runs."));
+    assert!(covers.starts_with("Covers every command Mia runs, in your chat and in every group."));
     let (switch, covers) = rule("Edit", None, "edit");
     assert_eq!(switch, "Let Mia change any file without asking");
-    assert!(covers.starts_with("Covers every file, in any folder."));
+    assert!(
+        covers.starts_with("Covers every file, in any folder, in your chat and in every group.")
+    );
     let (switch, _) = rule("mcp__gmail__label_mail", Some("gmail"), "other");
     assert_eq!(switch, "Let Mia use \"Label mail\" in Gmail without asking");
 }

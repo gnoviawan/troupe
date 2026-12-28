@@ -81,6 +81,7 @@ pub(super) fn shape(s: &State, r: &ApprovalRequest) -> String {
         ui.editing.contains(id),
         ui.preview_open.contains(id),
         s.crew_ui.approvals.errors.contains_key(id),
+        s.crew_answer_unsure(id).is_some(),
         s.crew_ui.approvals.view_only,
         // The call shows who gets it, which the ledger does not have.
         s.crew_call(id).is_some(),
@@ -194,7 +195,7 @@ fn today_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -
         .children(if editing(s, id) { Some(edit_field(s, t, r, phone)) } else { contents(s, t, r, &words, phone, true) })
         .children(consequence(s, t, r, phone))
         .children(error_line(s, t, id, phone))
-        .child(foot(s, t, r, &words, phone, Place::Today))
+        .children(foot(s, t, r, &words, phone, Place::Today))
 }
 
 /// The card in a talk (mockup 14): what is asked, what is in it, then the actions, a hairline
@@ -220,7 +221,7 @@ fn chat_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, pl
                 .border_sides([0.5, 0.0, 0.0, 0.0], c.border)
                 .children(consequence(s, t, r, phone))
                 .children(error_line(s, t, id, phone))
-                .child(foot(s, t, r, &words, phone, place))
+                .children(foot(s, t, r, &words, phone, place))
                 .children(after(s, t, r, phone, place)),
         )
 }
@@ -230,6 +231,12 @@ fn after(s: &State, t: &Tokens, r: &ApprovalRequest, phone: bool, place: Place) 
     let more = s.crew_queue(r, place == Place::Group).count().saturating_sub(1);
     let words = format!("{more} more after this");
     (more > 0).then(|| muted(t, words, phone).key(format!("crew-approval-after-{}", r.request_id)))
+}
+
+/// The same under the chat's own prompt for request `id`.
+pub(crate) fn after_prompt(s: &State, t: &'static Tokens, id: &str, phone: bool) -> Option<El> {
+    let r = s.crew_ui.approvals.get(id)?;
+    after(s, t, r, phone, Place::Chat).map(|more| more.px(16.0).pt(8.0))
 }
 
 /// What can follow from a yes, right over the buttons.
@@ -243,7 +250,11 @@ fn editing(s: &State, id: &str) -> bool {
     !s.crew_ui.approvals.view_only && s.crew_ui.approval.editing.contains(id)
 }
 
+/// Why the last answer did not go through, or that nobody knows whether it did.
 fn error_line(s: &State, t: &Tokens, id: &str, phone: bool) -> Option<El> {
+    if let Some(words) = s.crew_answer_unsure(id) {
+        return Some(muted(t, words.to_owned(), phone).role("status").key(format!("crew-approval-lost-{id}")));
+    }
     let error = s.crew_ui.approvals.errors.get(id)?;
     Some(
         text(error.clone())
@@ -255,22 +266,31 @@ fn error_line(s: &State, t: &Tokens, id: &str, phone: bool) -> Option<El> {
     )
 }
 
-/// The card's last row: the edit's buttons, the read-only line, or the answers.
-fn foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone: bool, place: Place) -> El {
+/// The card's last row: the edit's buttons, the read-only line, or the answers. None while it only
+/// says that its answer was lost.
+fn foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone: bool, place: Place) -> Option<El> {
     let id = &r.request_id;
     if s.crew_ui.approvals.view_only {
         let read = (words.missing == Missing::All && place != Place::Chat).then(|| open_chat(s, t, r, phone)).flatten();
         let line = muted(t, READ_ONLY_COPY.to_owned(), phone).min_w(0.0).shrink();
-        return row().w_full().gap(8.0).items_center().flex_wrap().child(line.key(format!("crew-approval-readonly-{id}"))).children(read);
+        let line = line.key(format!("crew-approval-readonly-{id}"));
+        return Some(row().w_full().gap(8.0).items_center().flex_wrap().child(line).children(read));
     }
     if editing(s, id) {
-        return edit_foot(s, t, r, phone);
+        return Some(edit_foot(s, t, r, phone));
     }
     if !r.offer(false).answerable() {
-        // Nothing here can answer it; the chat's own prompt draws every option.
-        return row().w_full().children(open_chat(s, t, r, phone).filter(|_| !words.missing.in_part()));
+        // Nothing here can answer it; the chat's own prompt draws every option, once it is there.
+        if place == Place::Chat {
+            if s.crew_answer_unsure(id).is_some() {
+                return None;
+            }
+            let line = format!("The answers that {}'s AI offers are not here yet.", s.crew_approval_name(r));
+            return Some(row().w_full().child(muted(t, line, phone).min_w(0.0).shrink().key(format!("crew-approval-no-answers-{id}"))));
+        }
+        return Some(row().w_full().children(open_chat(s, t, r, phone).filter(|_| !words.missing.in_part())));
     }
-    actions(s, t, r, words, phone, place)
+    Some(actions(s, t, r, words, phone, place))
 }
 
 fn always_chip(t: &Tokens, id: &str, label: &str, phone: bool) -> El {

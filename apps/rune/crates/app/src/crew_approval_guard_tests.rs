@@ -1,17 +1,17 @@
 //! An answer goes to the request that was read, and says yes to no more than its card did. The words
 //! of an own version outlive the request they were for.
 
-use client::ws::Command;
+use client::ws::{Command, Output};
 use rune::Runtime;
-use serde_json::{Value, json};
-use troupe_protocol::ws::WsRequestType;
+use serde_json::{json, Value};
+use troupe_protocol::ws::{WsError, WsRequestType};
 
-use crate::State;
 use crate::composer::Host;
 use crate::crew;
 use crate::crew::approval_guard::SETTLE_SECS;
 use crate::crew_approvals_tests::{ledger, requests_frame};
 use crate::tests::{present, runtime_with, tap};
+use crate::State;
 
 const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (390.0, 844.0)];
 
@@ -22,7 +22,7 @@ fn scene(make: fn(&mut State)) -> State {
 }
 
 /// The app's look at the cards, which it takes before each frame.
-fn look(rt: &mut Runtime<State>) {
+pub(crate) fn look(rt: &mut Runtime<State>) {
     let now = rt.clock();
     rt.update(|s, tx| {
         s.crew_approvals_tick(now, tx);
@@ -30,14 +30,14 @@ fn look(rt: &mut Runtime<State>) {
     rt.frame(0.016);
 }
 
-fn wait(rt: &mut Runtime<State>) {
+pub(crate) fn wait(rt: &mut Runtime<State>) {
     look(rt);
     rt.frame(SETTLE_SECS + 0.1);
     look(rt);
 }
 
 /// The requests answered so far, each with its option.
-fn answers(s: &State) -> Vec<(String, String)> {
+pub(crate) fn answers(s: &State) -> Vec<(String, String)> {
     let word = |payload: &Value, key: &str| payload[key].as_str().unwrap_or_default().to_owned();
     let sent = s.session.sync.sent.iter().filter_map(|c| match c {
         Command::Call {
@@ -275,6 +275,50 @@ fn words_that_were_the_answer_or_the_draft_itself_are_not_kept() {
     let list = now(&s, "perm-mia", "expired", Value::Null);
     s.apply(requests_frame(list));
     assert_eq!(in_the_box(&s), "", "nobody changed a word");
+}
+
+/// The link drops with the version on it, before or after the host's yes. The list that comes over
+/// the new one says that Mia has it, so it does not go to the message box, where Send would give it
+/// to Mia twice.
+#[test]
+fn an_edited_answer_whose_link_dropped_is_not_put_in_the_message_box() {
+    let edited = json!({"optionId": "reject", "at": 1, "edited": true, "followUp": "queued"});
+    for heard in [false, true] {
+        let mut s = writing("");
+        s.crew.host = Some(s.host_switcher.active_host_id.clone());
+        if heard {
+            // The chat is open, so the card stands with its field until the list comes.
+            let mut open = scene(crew::approval_edit_scene);
+            let prompt = open.session.chat.acp.pending_permissions.remove("perm-mia");
+            let prompts = &mut s.session.chat.acp.pending_permissions;
+            prompts.insert("perm-mia".into(), prompt.expect("the prompt"));
+        }
+        let list = now(&s, "perm-mia", "answered", edited.clone());
+        s.crew_approval_edit_submit("perm-mia");
+        let call = s.session.sync.last_call();
+        let closed = WsError {
+            code: crate::sync::CLOSED.into(),
+            message: String::new(),
+            details: None,
+        };
+        let result = if heard { Ok(None) } else { Err(closed) };
+        if heard {
+            s.apply(Output::Reply { call, result });
+            s.begin();
+        } else {
+            s.begin();
+            s.apply(Output::Reply { call, result });
+        }
+        s.apply(requests_frame(list));
+        assert_eq!(in_the_box(&s), "", "heard: {heard}");
+        assert!(!s.crew_ui.approval.kept.contains("perm-mia"));
+    }
+
+    // Another device's version is not this one, so these words are still the user's.
+    let mut s = writing("");
+    let list = now(&s, "perm-mia", "answered", edited);
+    s.apply(requests_frame(list));
+    assert_eq!(in_the_box(&s), "Halo Pak Budi, ongkir gratis ya.");
 }
 
 #[test]

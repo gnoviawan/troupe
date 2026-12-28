@@ -21,6 +21,12 @@ fn scene(scene: fn(&mut State)) -> State {
     let mut s = State::default();
     scene(&mut s);
     s.session.sync.sent.clear();
+    if s.crew_ui.rooms.group(GROUP).is_some() {
+        // The store was asked for a saved draft and has none.
+        let saved = &mut s.crew_ui.rooms.group_mut(GROUP).saved;
+        saved.key = Some("crew/group-draft/shop-team".into());
+        saved.stored = Some(String::new());
+    }
     // The field takes words once there is a host.
     s.session.host = Some(crate::host::Host::quiet());
     s

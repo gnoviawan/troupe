@@ -19,10 +19,11 @@ fn store_key(group: &str) -> String {
     format!("crew/group-draft/{group}")
 }
 
-/// The draft as the store holds it: its text, where the names in it are, and the words that are
-/// offered over it. Empty for no draft.
-fn stored(edit: &TextEdit, back: Option<&str>) -> String {
-    if edit.text.is_empty() && back.is_none() {
+/// The draft as the store holds it: its text, where the names in it are, the words that are offered
+/// over it, and the message that is being taken back. Empty for no draft.
+fn stored(room: &GroupRoom) -> String {
+    let edit = &room.draft;
+    if edit.text.is_empty() && room.back.is_none() && room.taking.is_none() {
         return String::new();
     }
     let names: Vec<Value> = edit
@@ -30,8 +31,11 @@ fn stored(edit: &TextEdit, back: Option<&str>) -> String {
         .map(|(at, id)| json!([at.start, at.end, id]))
         .collect();
     let mut draft = json!({"text": edit.text, "names": names});
-    if let Some(back) = back {
+    if let Some(back) = &room.back {
         draft["back"] = json!(back);
+    }
+    if let Some(taking) = &room.taking {
+        draft["taking"] = json!([taking.id, taking.words]);
     }
     draft.to_string()
 }
@@ -47,6 +51,13 @@ fn read_stored(value: &Value) -> Option<(String, Vec<(Range<usize>, String)>)> {
     };
     let names = names.into_iter().flatten().filter_map(name).collect();
     Some((text, names))
+}
+
+/// The message that was being taken back: its id and its words.
+fn read_taking(value: &Value) -> Option<(String, String)> {
+    let taking = value.get("taking")?;
+    let part = |n: usize| taking.get(n)?.as_str().map(str::to_owned);
+    Some((part(0)?, part(1)?))
 }
 
 /// Put `text` in the field with each of `names` as a pill, and the caret at its end. A focused
@@ -88,12 +99,16 @@ fn insert(edit: &mut TextEdit, text: &str, names: &[(Range<usize>, String)]) {
 impl GroupRoom {
     /// Something is written here that did not go out.
     pub(super) fn has_words(&self) -> bool {
-        !self.draft.text.trim().is_empty() || self.back.is_some()
+        !self.draft.text.trim().is_empty() || self.back.is_some() || self.taking.is_some()
+    }
+
+    /// What the store has for the field is known, so the field can be written over.
+    pub(super) fn draft_is_read(&self) -> bool {
+        self.saved.key.is_some() && !self.saved.reading && !self.saved.unread
     }
 
     pub(super) fn draft_is_saved(&self) -> bool {
-        let draft = stored(&self.draft, self.back.as_deref());
-        !self.saved.in_flight && self.saved.stored.as_deref() == Some(draft.as_str())
+        !self.saved.in_flight && self.saved.stored.as_deref() == Some(stored(self).as_str())
     }
 
     /// The link was replaced: a read on the old one never answers, and a write may not have landed.
@@ -138,6 +153,7 @@ impl State {
     fn group_draft_tick(&mut self, id: &str) -> Option<f64> {
         let now = self.now;
         let room = self.crew_ui.rooms.groups.get_mut(id)?;
+        let text = stored(room);
         let saved = &mut room.saved;
         if saved.reading {
             return None;
@@ -160,7 +176,6 @@ impl State {
             );
             return None;
         }
-        let text = stored(&room.draft, room.back.as_deref());
         if saved.in_flight {
             // The reply wakes the app; only a pause that still runs needs a wake of its own.
             track(saved, &text, now);
@@ -177,7 +192,27 @@ impl State {
             Step::Write(text) => Some(text),
             Step::Delete => None,
         };
-        saved.in_flight = true;
+        self.group_draft_write(id, text);
+        due
+    }
+
+    /// Save what is here without the pause, before the host is asked for something that ends it
+    /// elsewhere.
+    pub(super) fn group_draft_save_now(&mut self, id: &str) {
+        let room = self.crew_ui.rooms.group_mut(id);
+        // Nothing goes over a draft that is not read. It is saved right after.
+        if !room.draft_is_read() {
+            return;
+        }
+        let text = stored(room);
+        room.saved.waiting = None;
+        room.saved.stored = Some(text.clone());
+        self.group_draft_write(id, Some(text));
+    }
+
+    /// Write the draft of a group, or delete it when there is none.
+    fn group_draft_write(&mut self, id: &str, text: Option<String>) {
+        self.crew_ui.rooms.group_mut(id).saved.in_flight = true;
         let key = self.device_key(&store_key(id));
         let (kind, payload) = match text {
             Some(text) => {
@@ -195,7 +230,6 @@ impl State {
             payload,
             Pending::Crew(Call::Room(RoomCall::DraftWritten(id.to_owned()), 0)),
         );
-        due
     }
 
     /// The saved draft came back, and the words that waited for it go under it.
@@ -207,7 +241,7 @@ impl State {
     ) {
         self.group_draft_fill(id, seq, result);
         let room = self.crew_ui.rooms.groups.get_mut(id);
-        let Some(room) = room.filter(|room| !room.saved.reading && !room.saved.unread) else {
+        let Some(room) = room.filter(|room| room.draft_is_read()) else {
             return;
         };
         if let Some(words) = room.saved.add.take() {
@@ -237,10 +271,19 @@ impl State {
         let value = value.unwrap_or_default();
         saved.stored = Some(value.clone());
         let value: Value = serde_json::from_str(&value).unwrap_or_default();
-        if room.back.is_none() {
-            room.back = value.get("back").and_then(Value::as_str).map(str::to_owned);
+        if let Some(saved) = value.get("back").and_then(Value::as_str) {
+            // What came back since goes under it.
+            if let Some(since) = room.back.replace(saved.to_owned()) {
+                room.offer(&since);
+            }
         }
-        if saved.touched || !room.draft.text.is_empty() {
+        if let Some((message, words)) = read_taking(&value) {
+            self.take_back_missed(id, message, words);
+        }
+        let Some(room) = self.crew_ui.rooms.groups.get_mut(id) else {
+            return;
+        };
+        if room.saved.touched || !room.draft.text.is_empty() {
             return;
         }
         let Some((text, mut names)) = read_stored(&value) else {
@@ -288,13 +331,11 @@ impl State {
     /// Put `words` in the group's field, under what is typed or saved there.
     pub(super) fn group_words_add(&mut self, id: &str, words: &str) {
         let room = self.crew_ui.rooms.group_mut(id);
-        let saved = &mut room.saved;
-        let read = saved.key.is_some() && !saved.reading && !saved.unread;
-        if read || !room.draft.text.is_empty() {
+        if room.draft_is_read() || !room.draft.text.is_empty() {
             add_below(&mut room.draft, words);
             self.group_draft_changed(id);
         } else {
-            saved.hold(words);
+            room.saved.hold(words);
         }
     }
 }

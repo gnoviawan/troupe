@@ -11,13 +11,17 @@ pub(super) struct Typed {
     id: String,
     chat: String,
     words: String,
-    /// It is on its way to the host.
+    /// The host has it, or may have it: these words left for it, whatever became of the link.
     sent: bool,
 }
 
 impl State {
     pub(super) fn crew_typed(&self) -> Vec<Typed> {
         let ui = &self.crew_ui.approval;
+        let left = |id: &str, words: &str| {
+            let command = ui.edit_command.as_ref();
+            command.is_some_and(|(of, text, _)| of == id && text == words)
+        };
         let sent = |id: &str| ui.busy.contains(id) || ui.sent.contains_key(id);
         let typed = ui.editing.iter().filter_map(|id| {
             let r = self.crew_ui.approvals.get(id)?;
@@ -26,7 +30,7 @@ impl State {
                 id: id.clone(),
                 chat: r.session_id.clone(),
                 words: words.clone(),
-                sent: sent(id),
+                sent: sent(id) || left(id, words),
             })
         });
         typed.collect()
