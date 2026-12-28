@@ -487,6 +487,18 @@ class ConnectorsViewModelTest {
     }
 
     @Test
+    fun aRestartWhoseAgentDidNotTakeTheModeSaysSo() = runTest(main.dispatcher) {
+        host.restartResult = RestartResult.Restarted(AgentId("agent-2"), LaunchConnectors.None, notice = "Claude Code did not switch to the mode shown.")
+        val chat = openChat()
+        host.chatList.value = ChatConnectorList.Previous
+        runCurrent()
+
+        chat.onComposer(ComposerEvent.Assist(AssistEvent.Connectors(ConnectorEvent.RestartChat())))
+        runCurrent()
+        assertEquals("Chat restarted. Claude Code did not switch to the mode shown.", vm.toast.value?.text)
+    }
+
+    @Test
     fun aRestartThatLeftTheChatClosedSaysHowToOpenIt() = runTest(main.dispatcher) {
         host.restartResult = RestartResult.Failed(null, "spawn failed", closed = true)
         val chat = openChat()

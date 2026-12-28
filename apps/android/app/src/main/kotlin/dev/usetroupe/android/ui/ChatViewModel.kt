@@ -23,6 +23,8 @@ import dev.usetroupe.android.core.data.connectors.problem
 import dev.usetroupe.android.core.data.connectors.words
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
+import dev.usetroupe.android.core.data.domain.ControlPick
+import dev.usetroupe.android.core.data.domain.ControlResult
 import dev.usetroupe.android.core.data.domain.ElicitationReply
 import dev.usetroupe.android.core.data.domain.ElicitationResult
 import dev.usetroupe.android.core.data.domain.OlderResult
@@ -1272,20 +1274,21 @@ class ChatViewModel(
             _nav.tryEmit(if (event == ModelPickerEvent.OpenAgents) ChatNav.Agents else ChatNav.Accounts)
             return
         }
-        val agent = ws.agentFor(id) ?: return
-        when (event) {
-            is ModelPickerEvent.SelectModel -> viewModelScope.launch { ws.setModel(id, agent, event.modelId) }
-            is ModelPickerEvent.SetOption -> viewModelScope.launch {
+        val pick = when (event) {
+            is ModelPickerEvent.SelectModel -> ControlPick.Model(event.modelId)
+            is ModelPickerEvent.SetOption ->
                 if (event.optionId == ChatMapping.MODE_OPTION_ID) {
-                    ws.setMode(id, agent, event.value)
+                    ControlPick.Mode(event.value)
                 } else {
-                    ws.setOption(id, agent, event.optionId, JsonPrimitive(event.value))
+                    ControlPick.Option(event.optionId, JsonPrimitive(event.value))
                 }
-            }
-            is ModelPickerEvent.ToggleOption -> viewModelScope.launch {
-                ws.setOption(id, agent, event.optionId, JsonPrimitive(event.checked))
-            }
-            else -> Unit
+            is ModelPickerEvent.ToggleOption -> ControlPick.Option(event.optionId, JsonPrimitive(event.checked))
+            else -> return
+        }
+        local.update { if (it.localErrorTitle in NOT_CHANGED) it.copy(localError = null) else it }
+        viewModelScope.launch {
+            val result = ws.pick(id, pick)
+            if (result is ControlResult.Failed) giveBack(id.value, Returned(notChanged(pick), result.message ?: TRY_AGAIN))
         }
     }
 
@@ -1460,7 +1463,7 @@ class ChatViewModel(
             showPending(id, message, PendingSend.Stage.Starting(transcriptAgent(ws, target.configId)))
             return ws.runSwitch(id, message.prompt, gateAtHandOver(ws, id, gate), message.turnId)
         }
-        ws.agentFor(id)?.let { return submit(ws, id, it, message) }
+        ws.readyAgent(id)?.let { return submit(ws, id, it, message) }
         showPending(id, message, PendingSend.Stage.Starting(transcriptAgent(ws, chatOf(ws, id)?.agentConfigId)))
         viewModelScope.launch {
             val agent = ensureAgent(ws, id, message.turnId, message.restore) ?: return@launch
@@ -1521,14 +1524,17 @@ class ChatViewModel(
      * when it cannot be had: the composer then says why, with [restore], the message [turnId], back in it.
      */
     private suspend fun ensureAgent(ws: HostWorkspace, id: SessionId, turnId: TurnId?, restore: ComposerDraft?): AgentId? {
-        ws.agentFor(id)?.let { return it }
+        ws.readyAgent(id)?.let { return it }
         val chat = chatOf(ws, id)
         val failure = when (val result = chat?.let { ws.reopen(it) }) {
             null -> "This chat is not on the host any more."
             is ReopenResult.AlreadyLive -> return result.agentId
             is ReopenResult.Reopened -> return result.agentId.also { startedWith(ws, chat?.agentConfigId, result.connectors) }
             is ReopenResult.ReadOnly -> READ_ONLY
-            is ReopenResult.Failed -> result.message ?: "This chat could not be resumed."
+            is ReopenResult.Failed -> {
+                result.reopened?.let { startedWith(ws, chat?.agentConfigId, it.connectors) }
+                result.message ?: "This chat could not be resumed."
+            }
         }
         notSent(id, turnId, failure, restore)
         return null
@@ -1769,9 +1775,21 @@ class ChatViewModel(
         const val MARKER_NOT_SAVED = "Could not save the switch marker. The conversation continues on the new agent, " +
             "but reopening this chat reconnects to the original agent."
 
+        const val MODEL_NOT_CHANGED = "The model was not changed."
+        const val MODE_NOT_CHANGED = "The mode was not changed."
+        const val SETTING_NOT_CHANGED = "The setting was not changed."
+        private val NOT_CHANGED = setOf(MODEL_NOT_CHANGED, MODE_NOT_CHANGED, SETTING_NOT_CHANGED)
+
         /** Failures without a message that Retry could send. */
         private val NOTHING_TO_SEND_AGAIN =
-            setOf(QUESTION_FAILED, ANSWERED_ELSEWHERE, STOP_FAILED, TURN_NOT_STOPPED, SWITCH_REFUSED, SWITCH_SAVED_TITLE)
+            setOf(QUESTION_FAILED, ANSWERED_ELSEWHERE, STOP_FAILED, TURN_NOT_STOPPED, SWITCH_REFUSED, SWITCH_SAVED_TITLE) + NOT_CHANGED
+
+        /** What the composer says when the agent did not take [pick]. */
+        fun notChanged(pick: ControlPick): String = when (pick) {
+            is ControlPick.Model -> MODEL_NOT_CHANGED
+            is ControlPick.Mode -> MODE_NOT_CHANGED
+            is ControlPick.Option -> SETTING_NOT_CHANGED
+        }
 
         fun switchRefusal(block: SwitchBlock): String = "$SWITCH_PREFIX ${block.reason}"
         const val TICK_MS = 1_000L

@@ -19,6 +19,7 @@ import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
+import dev.usetroupe.android.core.data.domain.ControlPick
 import dev.usetroupe.android.core.data.domain.ControlResult
 import dev.usetroupe.android.core.data.domain.DeleteResult
 import dev.usetroupe.android.core.data.domain.DevicesApi
@@ -187,6 +188,9 @@ interface HostWorkspace {
     /** The live agent that owns [chatId], if any. */
     fun agentFor(chatId: SessionId): AgentId?
 
+    /** The agent a message for [chatId] can go to right now. Null also while a [pick] is on its way: [reopen] waits for that. */
+    fun readyAgent(chatId: SessionId): AgentId? = agentFor(chatId)
+
     /** [chatId]'s background commands from the owning agent's `list_agents` entry. */
     fun backgroundCommands(chatId: SessionId): HeldBackgroundCommands? = null
 
@@ -277,11 +281,11 @@ interface HostWorkspace {
 
     suspend fun markRead(chatId: SessionId)
 
-    suspend fun setModel(chatId: SessionId, agentId: AgentId, modelId: String): ControlResult
-
-    suspend fun setMode(chatId: SessionId, agentId: AgentId, modeId: String): ControlResult
-
-    suspend fun setOption(chatId: SessionId, agentId: AgentId, optionId: String, value: JsonPrimitive): ControlResult
+    /**
+     * A model, a mode or an option for [chatId]. [controls] shows it at once. A chat without an agent
+     * keeps it for the next one. A failure says why the agent did not take it.
+     */
+    suspend fun pick(chatId: SessionId, pick: ControlPick): ControlResult
 
     /** Stops one subagent of [chatId] by its record id (`stop_subagent`). */
     suspend fun stopSubagent(chatId: SessionId, agentId: AgentId, subagentId: String): SubagentStopResult
@@ -436,6 +440,8 @@ class DomainWorkspace(
 
     override fun agentFor(chatId: SessionId): AgentId? = domain.agents.agentFor(chatId)?.id
 
+    override fun readyAgent(chatId: SessionId): AgentId? = domain.actions.readyAgent(chatId)
+
     override fun backgroundCommands(chatId: SessionId): HeldBackgroundCommands? = domain.agents.agentFor(chatId)?.backgroundIn(chatId)
 
     override fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?, turnId: TurnId): SubmitResult =
@@ -513,18 +519,7 @@ class DomainWorkspace(
         domain.chats.markRead(chatId)
     }
 
-    override suspend fun setModel(chatId: SessionId, agentId: AgentId, modelId: String): ControlResult =
-        domain.picker.setModel(chatId, agentId, modelId)
-
-    override suspend fun setMode(chatId: SessionId, agentId: AgentId, modeId: String): ControlResult =
-        domain.picker.setMode(chatId, agentId, modeId)
-
-    override suspend fun setOption(
-        chatId: SessionId,
-        agentId: AgentId,
-        optionId: String,
-        value: JsonPrimitive,
-    ): ControlResult = domain.picker.setConfigOption(chatId, agentId, optionId, value)
+    override suspend fun pick(chatId: SessionId, pick: ControlPick): ControlResult = domain.actions.pick(chatId, pick)
 
     override suspend fun stopSubagent(chatId: SessionId, agentId: AgentId, subagentId: String): SubagentStopResult =
         when (val reply = link.request(WsMethods.StopSubagent, StopSubagentPayload(agentId, chatId, subagentId))) {

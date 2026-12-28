@@ -14,6 +14,7 @@ import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.SessionModeState
 import dev.usetroupe.android.core.model.SessionModelState
+import dev.usetroupe.android.core.model.SessionReopenOutcome
 import dev.usetroupe.android.core.model.SetConfigOptionPayload
 import dev.usetroupe.android.core.model.SetModePayload
 import dev.usetroupe.android.core.model.SetModelPayload
@@ -21,6 +22,7 @@ import dev.usetroupe.android.core.model.StoreReadPayload
 import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.model.WsWatchName
+import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -127,7 +130,26 @@ class PickerRepository(
     /** The host said which agents are stored and which there are. Before that a missing agent is only not here yet. */
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
 
-    private val controls = ConcurrentMap<String, MutableStateFlow<SessionControls>>()
+    private val controls = ConcurrentMap<String, Held>()
+
+    /** One chat's controls, and what of them a screen shows. */
+    private class Held {
+        private val state = MutableStateFlow(ChatControls())
+        private val view = MutableStateFlow(SessionControls())
+        val shown: StateFlow<SessionControls> = view.asStateFlow()
+        val value: ChatControls get() = state.value
+
+        fun update(change: (ChatControls) -> ChatControls) {
+            state.update(change)
+            // Again when somebody else changed it meanwhile, so the newest one shows last.
+            do {
+                val now = state.value
+                view.value = now.shown
+            } while (state.value !== now)
+        }
+    }
+
+    private fun held(chatId: SessionId): Held = controls.computeIfAbsent(chatId.value) { Held() }
 
     init {
         scope.launch {
@@ -182,9 +204,8 @@ class PickerRepository(
             ?: _entries.value.firstOrNull { it.config?.key == configId }
     }
 
-    /** One chat's controls; the returned flow is stable per chat. */
-    fun controlsFor(chatId: SessionId): StateFlow<SessionControls> =
-        controls.computeIfAbsent(chatId.value) { MutableStateFlow(SessionControls()) }.asStateFlow()
+    /** One chat's controls, with the picks that wait for its agent; the returned flow is stable per chat. */
+    fun controlsFor(chatId: SessionId): StateFlow<SessionControls> = held(chatId).shown
 
     /** Seeds controls from a `create_session` / reopen reply and from `session_created`. */
     fun seed(
@@ -193,37 +214,48 @@ class PickerRepository(
         models: SessionModelState? = null,
         modes: SessionModeState? = null,
         configOptions: List<SessionConfigOption>? = null,
-    ) {
-        val flow = controls.computeIfAbsent(chatId.value) { MutableStateFlow(SessionControls()) }
-        flow.value = flow.value.copy(
-            agentId = flow.value.agentId ?: agentId,
-            models = models ?: flow.value.models,
-            modes = modes ?: flow.value.modes,
-            configOptions = configOptions ?: flow.value.configOptions,
-        )
-    }
+    ) = held(chatId).update { it.copy(reported = it.reported.reportedBy(agentId, models, modes, configOptions)) }
+
+    private fun SessionControls.reportedBy(
+        agent: AgentId?,
+        models: SessionModelState?,
+        modes: SessionModeState?,
+        configOptions: List<SessionConfigOption>?,
+    ) = SessionControls(agentId ?: agent, models ?: this.models, modes ?: this.modes, configOptions ?: this.configOptions)
 
     /**
      * Fills the controls a chat lacks from a history page: the host folds the session's models,
      * modes and config options into it (`session_payload/controls.rs`). A chat the host already
      * runs gets no reopen reply, so this is where its controls come from. A control the chat
      * already holds wins, as it is at least as new as the page (`session-controls.ts`
-     * `resolveReopenControls`).
+     * `resolveReopenControls`), unless the page has a change that this phone never got.
      */
     fun seedFromHistory(chatId: SessionId, agentId: AgentId?, page: MaterializedSessionPayload) {
-        if (page.models == null && page.modes == null && page.configOptions.isNullOrEmpty()) return
-        val flow = controls.computeIfAbsent(chatId.value) { MutableStateFlow(SessionControls()) }
-        val held = flow.value
-        flow.value = held.copy(
-            agentId = held.agentId ?: agentId,
-            models = held.models ?: page.models,
-            modes = held.modes ?: page.modes,
-            configOptions = held.configOptions.ifEmpty { page.configOptions.orEmpty() },
-        )
+        if (!page.hasControls) return
+        held(chatId).update { held ->
+            val had = held.reported
+            val pageSeq = page.controlsSeq
+            if (held.seq != null && pageSeq != null && pageSeq > held.seq) {
+                held.copy(reported = had.reportedBy(agentId, page.models, page.modes, page.offeredOptions), seq = pageSeq)
+            } else {
+                held.copy(
+                    reported = SessionControls(
+                        agentId = had.agentId ?: agentId,
+                        models = had.models ?: page.models,
+                        modes = had.modes ?: page.modes,
+                        configOptions = had.configOptions.ifEmpty { page.offeredOptions.orEmpty() },
+                    ),
+                )
+            }
+        }
     }
 
+    private val MaterializedSessionPayload.hasControls: Boolean get() = models != null || modes != null || offeredOptions != null
+
+    private val MaterializedSessionPayload.offeredOptions: List<SessionConfigOption>? get() = configOptions?.ifEmpty { null }
+
     /** Applies a live session event (from [TranscriptRepository.liveEvents]) to its chat's controls. */
-    fun apply(event: SessionEvent) {
+    fun apply(event: SessionEvent, seq: Long? = null) {
         val chat = when (event) {
             is SessionEvent.SessionCreated -> event.sessionId
             is SessionEvent.ModelsUpdated -> event.sessionId
@@ -231,54 +263,85 @@ class PickerRepository(
             is SessionEvent.ConfigOptionsUpdated -> event.sessionId
             else -> return
         }
-        val flow = controls.computeIfAbsent(chat.value) { MutableStateFlow(SessionControls()) }
-        flow.value = flow.value.withEvent(event)
+        held(chat).update { it.copy(reported = it.reported.withEvent(event), seq = seq?.takeIf { at -> at > 0 } ?: it.seq) }
     }
 
-    /** `set_model`; the host also emits `models_update`, which stays authoritative. */
-    suspend fun setModel(chatId: SessionId, agentId: AgentId, modelId: String): ControlResult {
-        val reply = link.request(WsMethods.SetModel, SetModelPayload(agentId, chatId, modelId))
-        if (reply.okOrNull() != null) {
-            val flow = controls.computeIfAbsent(chatId.value) { MutableStateFlow(SessionControls()) }
-            val current = flow.value
-            val models = current.models?.let { it.copy(currentModelId = modelId) }
-            flow.value = current.copy(models = models)
-        }
-        return reply.toControlResult()
-    }
+    /** The reader picked [pick]: it shows at once, and waits until the agent has it ([PickSettler]). */
+    internal fun pick(chatId: SessionId, pick: ControlPick) = held(chatId).update { it.wanting(PendingPick(pick, own = true)) }
 
-    /** `set_mode`; the host also emits `mode_update`. */
-    suspend fun setMode(chatId: SessionId, agentId: AgentId, modeId: String): ControlResult {
-        val reply = link.request(WsMethods.SetMode, SetModePayload(agentId, chatId, modeId))
-        if (reply.okOrNull() != null) {
-            val flow = controls.computeIfAbsent(chatId.value) { MutableStateFlow(SessionControls()) }
-            val current = flow.value
-            val modes = current.modes?.let { it.copy(currentModeId = modeId) }
-            flow.value = current.copy(modes = modes)
-        }
-        return reply.toControlResult()
-    }
+    /** [pick] is what the reader sees, without having picked it. */
+    internal fun show(chatId: SessionId, pick: ControlPick) = held(chatId).update { it.wanting(PendingPick(pick, own = false)) }
+
+    /** What the agent of [chatId] does not have yet, in the order to set it. */
+    internal fun pending(chatId: SessionId): List<PendingPick> = controls[chatId.value]?.value?.pending.orEmpty()
+
+    fun hasPending(chatId: SessionId): Boolean = pending(chatId).isNotEmpty()
+
+    /** What the agent of [chatId] said it runs on. */
+    internal fun reported(chatId: SessionId): SessionControls = held(chatId).value.reported
+
+    /** The agent has [next], or never will. A newer pick in its place stays. */
+    internal fun settled(chatId: SessionId, next: PendingPick) = drop(chatId) { it === next }
+
+    internal fun dropShownOptions(chatId: SessionId) = drop(chatId) { !it.own && it.pick is ControlPick.Option }
+
+    private fun drop(chatId: SessionId, which: (PendingPick) -> Boolean) =
+        held(chatId).update { it.copy(pending = it.pending.filterNot(which)) }
 
     /**
-     * `set_config_option`: [value] is a string for a `select` and a boolean for a `boolean`
-     * option. The reply is the whole new option list, so the controls update from it directly.
+     * An agent starts for [chatId], and may start it on its defaults. What the chat had until now
+     * has to be put back. The computer says what that is, in [page], as another device can have
+     * changed it; without a page it is what this phone has. The reader's own picks go on top.
      */
-    suspend fun setConfigOption(
-        chatId: SessionId,
-        agentId: AgentId,
-        configId: String,
-        value: JsonPrimitive,
-    ): ControlResult {
-        val reply = link.request(
-            WsMethods.SetConfigOption,
-            SetConfigOptionPayload(agentId, chatId, configId, value),
+    internal fun reopening(chatId: SessionId, page: MaterializedSessionPayload?) = held(chatId).update { held ->
+        val had = if (page == null) held.reported else held.reported.reportedBy(null, page.models, page.modes, page.offeredOptions)
+        val shown = had.picks().map { PendingPick(it, own = false) }
+        (shown + held.pending.filter { it.own }).fold(ChatControls(had, seq = held.seq), ChatControls::wanting)
+    }
+
+    /** The agent has [chatId] again and [outcome] says on what. What it does not mention may be anything. */
+    internal fun reopened(chatId: SessionId, agentId: AgentId, outcome: SessionReopenOutcome) = held(chatId).update { held ->
+        val options = outcome.configOptions
+        held.copy(
+            reported = held.reported.reportedBy(agentId, outcome.models, outcome.modes, options),
+            pending = held.pending.map {
+                val unreported = when (it.pick) {
+                    is ControlPick.Model -> outcome.models == null && options == null
+                    is ControlPick.Mode -> outcome.modes == null
+                    is ControlPick.Option -> options == null
+                }
+                if (unreported) PendingPick(it.pick, it.own, unreported = true) else it
+            },
         )
-        val options = reply.okOrNull()
-        if (options != null) {
-            val flow = controls.computeIfAbsent(chatId.value) { MutableStateFlow(SessionControls()) }
-            flow.value = flow.value.copy(configOptions = options)
+    }
+
+    /** The start is over. If it failed, what was to be put back is in the chat's history. */
+    internal fun reopenEnded(chatId: SessionId) = drop(chatId) { !it.own }
+
+    /**
+     * `set_model`, `set_mode` or `set_config_option`. The host also emits the change as an event, which
+     * stays authoritative: when it came first and says otherwise, it stands. An option's reply is the
+     * whole new list, or nothing when the agent sent none, which this app cannot decode.
+     */
+    internal suspend fun set(chatId: SessionId, agentId: AgentId, pick: ControlPick): ControlResult {
+        val before = reported(chatId).valueFor(pick)
+        var listed = false
+        val reply: WsResult<*> = when (pick) {
+            is ControlPick.Model -> link.request(WsMethods.SetModel, SetModelPayload(agentId, chatId, pick.id))
+            is ControlPick.Mode -> link.request(WsMethods.SetMode, SetModePayload(agentId, chatId, pick.id))
+            is ControlPick.Option -> link.request(WsMethods.SetConfigOption, SetConfigOptionPayload(agentId, chatId, pick.id, pick.value)).also { options ->
+                options.okOrNull()?.let { list ->
+                    listed = true
+                    held(chatId).update { it.copy(reported = it.reported.copy(configOptions = list)) }
+                }
+            }
         }
-        return reply.toControlResult()
+        val withoutList = pick is ControlPick.Option && reply.requestFailureOrNull() == RequestFailure.Malformed
+        if (reply.okOrNull() == null && !withoutList) {
+            return ControlResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
+        }
+        if (!listed) held(chatId).update { if (it.reported.valueFor(pick) == before) it.copy(reported = it.reported.with(pick)) else it }
+        return ControlResult.Ok
     }
 
     private fun reproject() {
@@ -288,12 +351,6 @@ class PickerRepository(
         val overrides = overlay.value
         _entries.value = ComposerProjection.entries(host, stored.value, unavailable)
             .map { entry -> entry.copy(hostOverride = overrides[entry.templateId]) }
-    }
-
-    private fun WsResult<*>.toControlResult(): ControlResult {
-        if (okOrNull() != null) return ControlResult.Ok
-        val error = errOrNull()
-        return ControlResult.Failed(error?.code?.value, error?.message ?: failureText())
     }
 }
 

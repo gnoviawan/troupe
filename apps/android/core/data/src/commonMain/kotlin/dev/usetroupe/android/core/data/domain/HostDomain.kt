@@ -148,7 +148,7 @@ class HostDomain(
 
     init {
         scope.launch {
-            transcript.liveEvents.collect { event -> picker.apply(event.event) }
+            transcript.liveEvents.collect { event -> picker.apply(event.event, event.seq) }
         }
         scope.launch {
             transcript.liveEvents.filter { it.event is SessionEvent.ConnectorsChanged }.conflate().collect { connectorList.refresh() }
