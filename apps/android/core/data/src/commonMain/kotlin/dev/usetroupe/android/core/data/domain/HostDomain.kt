@@ -89,6 +89,7 @@ class HostDomain(
         turnEnds = transcript.turnEnds,
         hostBusy = { chatId -> chats.chats.value.any { it.id == chatId && it.busy } },
         chats = chats,
+        onPermissionSettled = transcript::settlePermission,
         onQuestionSettled = transcript::settleQuestion,
         onElicitationSettled = transcript::settleElicitation,
         connectors = connectorList,

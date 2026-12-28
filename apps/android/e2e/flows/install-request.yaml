@@ -43,7 +43,7 @@ onFlowComplete:
     visible: "Add the E2E notes connector\\?"
     timeout: 60000
 - tapOn: "Message"
-- inputText: "[MD] V17 look in the docs instead"
+- inputText: "[REPLY:40] V17 look in the docs instead"
 - assertVisible: "Send message"
 - assertVisible: "Decline"
 - takeScreenshot: install-typed
@@ -52,8 +52,8 @@ onFlowComplete:
     notVisible: "Add the E2E notes connector\\?"
     timeout: 30000
 - extendedWaitUntil:
-    visible: "(?s).*V17 look in the docs instead.*"
-    timeout: 30000
+    visible: "(?s).*Replied to: .*V17 look in the docs instead.*"
+    timeout: 60000
 - extendedWaitUntil:
     notVisible: "Cancel turn"
     timeout: 60000

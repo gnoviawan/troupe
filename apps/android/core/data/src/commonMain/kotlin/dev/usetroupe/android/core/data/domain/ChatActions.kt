@@ -185,7 +185,7 @@ sealed interface StopResult {
 sealed interface PermissionResult {
     data object Answered : PermissionResult
 
-    /** Another device answered first; the card is already gone for everyone. */
+    /** The host no longer holds the request: another device answered first, or its turn ended. The card is gone. */
     data object AlreadyResolved : PermissionResult
 
     data class Failed(val code: String?, val message: String?) : PermissionResult
@@ -291,8 +291,9 @@ internal suspend fun <T : Any> Deferred<T>.awaitOrNull(): T? = try {
  * - **Reopen** spawns the chat's stored config with `sessionId`, then `resume_session` or
  *   `load_session` per the agent's capabilities (`acp-resume-policy.ts:24-30`). An agent that can
  *   do neither leaves the chat read-only over its history.
- * - **Permissions** are answered by ticket, so this device need not be subscribed; the card is
- *   removed by `permission_resolved`, never by our own reply (protocol.md §3.8).
+ * - **Permissions** are answered by ticket, so this device need not be subscribed; an answer the
+ *   host takes removes the card by `permission_resolved`, never by our own reply (protocol.md §3.8).
+ *   A request the host no longer holds leaves through [onPermissionSettled]: it may have sent no event.
  * - **Questions** are answered by ticket too, but the host sends no event for an answer, so the
  *   question leaves the transcript through [onQuestionSettled] once the host takes it or no longer
  *   holds it. **Elicitations** follow the same path through [onElicitationSettled].
@@ -313,6 +314,8 @@ class ChatActions(
     private val hostBusy: (SessionId) -> Boolean = { false },
     /** The chat list a rename or delete shows at once; null leaves the list to the host's watch. */
     private val chats: ChatsRepository? = null,
+    /** Takes a permission request the host no longer holds off the transcript that shows it ([TranscriptRepository.settlePermission]). */
+    private val onPermissionSettled: (requestId: String) -> Unit = {},
     /** Takes an answered question off the transcript that shows it ([TranscriptRepository.settleQuestion]). */
     private val onQuestionSettled: (questionId: String) -> Unit = {},
     /** Takes an answered elicitation off the transcript that shows it ([TranscriptRepository.settleElicitation]). */
@@ -455,11 +458,9 @@ class ChatActions(
         )
         if (reply.okOrNull() != null) return PermissionResult.Answered
         val error = reply.errOrNull() ?: return PermissionResult.Failed(null, reply.failureText())
-        return if (error.code.value == "already_resolved") {
-            PermissionResult.AlreadyResolved
-        } else {
-            PermissionResult.Failed(error.code.value, error.message)
-        }
+        if (error.code.value !in UNANSWERABLE) return PermissionResult.Failed(error.code.value, error.message)
+        onPermissionSettled(requestId)
+        return PermissionResult.AlreadyResolved
     }
 
     /**
@@ -981,7 +982,7 @@ class ChatActions(
         /** `create_session.kind` for a chat with no project. */
         const val KIND_QUICK: String = "quick"
 
-        /** `answer_question` refusals that mean the host no longer holds the question (`QuestionRespondError::wire_code`). */
+        /** Refusals that mean the host no longer holds the request (`RespondError` and `QuestionRespondError` `wire_code`). */
         private val UNANSWERABLE: Set<String> = setOf("already_resolved", "stale", "duplicate")
     }
 }

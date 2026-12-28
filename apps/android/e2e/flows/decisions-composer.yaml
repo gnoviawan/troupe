@@ -2,7 +2,8 @@
 # - `[ASK:permission]` asks for a tool permission; the decision card answers it with Allow once
 #   and the agent writes `[ANSWERED permission allow-once]`;
 # - own words under a decision answer it with no: the agent writes `[ANSWERED permission reject-once]`
-#   and the words go out as a message;
+#   and the words go out as a message when that turn ends. The turn outlives the typing: its end takes
+#   the request along;
 # - `[ASK:question]` sends `_session/question` ("Which test suite should run?"); the question card
 #   answers "Unit tests" and the agent writes `[ANSWERED question unit]`;
 # - a message typed while that turn runs goes to the labelled queue (Stop stays beside Queue);
@@ -39,12 +40,12 @@ appId: ${APP_ID}
 - runFlow:
     file: common/send.yaml
     env:
-      PROMPT: "[ASK:permission][DURATION:10] U04 own words"
+      PROMPT: "[ASK:permission][DURATION:75] U04 own words"
 - extendedWaitUntil:
     visible: "Allow once"
     timeout: 30000
 - tapOn: "Message"
-- inputText: "[MD] U04 run the unit tests instead"
+- inputText: "[REPLY:40] U04 run the unit tests instead"
 - assertVisible: "Allow once"
 - assertVisible: "Send message"
 - takeScreenshot: approval-typed
@@ -56,8 +57,8 @@ appId: ${APP_ID}
     visible: "(?s).*ANSWERED permission reject-once.*"
     timeout: 30000
 - extendedWaitUntil:
-    visible: "(?s).*U04 run the unit tests instead.*"
-    timeout: 60000
+    visible: "(?s).*Replied to: .*U04 run the unit tests instead.*"
+    timeout: 120000
 - extendedWaitUntil:
     notVisible: "Cancel turn"
     timeout: 60000
