@@ -95,7 +95,7 @@ object NotificationsCopy {
     const val REJECT_DETAIL = "Android asks you to unlock first"
 
     const val PHONE_OFF = "Android does not let Troupe show notifications. Turn them on in the phone settings."
-    const val NO_PUSH = "This phone cannot receive notifications. It needs Google Play services."
+    const val NO_PUSH = "This phone cannot receive notifications. It needs Google Play services or a UnifiedPush app."
 
     fun notReached(computers: List<String>): String = "Not on for ${names(computers)} yet. Open it here once while it is online."
 

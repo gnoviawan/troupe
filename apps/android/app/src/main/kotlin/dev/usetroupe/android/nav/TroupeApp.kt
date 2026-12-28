@@ -61,7 +61,7 @@ fun TroupeApp(
     val gate by vms.hosts.gate.collectAsStateWithLifecycle()
 
     // A tapped notification says which chat opens at a cold start, before the last one.
-    LaunchedEffect(gate) { nav.follow(gate) { if (noticeTaps.pending.value == null) lastChat() else null } }
+    LaunchedEffect(gate) { nav.follow(gate) { lastChat().takeUnless { noticeTaps.tapped } } }
 
     LaunchedEffect(gate) {
         if (gate != Gate.Shell) return@LaunchedEffect
@@ -88,9 +88,11 @@ fun TroupeApp(
 
     // The chat on screen follows the top of the stack; a subagent or diff keeps its chat open.
     val top = visible.lastOrNull()
+    // Two computers can have the same chat, and then only the computer changes.
+    val shownHost by vms.hosts.shownHost.collectAsStateWithLifecycle()
+    LaunchedEffect(top, shownHost) { onShowing(top?.chatOnScreen) }
     LaunchedEffect(top) {
         val chatId = top?.chatOnScreen
-        onShowing(chatId)
         if (top?.inWorkspace == true || chatId != null) {
             vms.chat.show(chatId)
             vms.shell.setChatOnScreen(chatId)

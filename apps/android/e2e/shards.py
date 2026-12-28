@@ -46,6 +46,8 @@ def read_shards() -> list[tuple[str, int, int]]:
         if not line:
             continue
         flow, shard, seconds = line.split()
+        if flow in OUTSIDE:
+            continue
         rows.append((flow, int(shard), int(seconds)))
     return rows
 

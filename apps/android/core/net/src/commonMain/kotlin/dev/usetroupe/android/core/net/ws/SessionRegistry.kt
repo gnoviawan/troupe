@@ -162,6 +162,8 @@ internal class SessionRegistry(private val host: LinkHost) {
         ) { onClose(sessionId, entry) }
     }
 
+    fun isSubscribed(sessionId: SessionId): Boolean = sessionId in entries
+
     /** The waiting permissions of an open subscription, once the host said which; null without one. */
     suspend fun waitingPermissions(sessionId: SessionId): List<SessionEvent.PermissionRequested>? {
         val entry = entries[sessionId] ?: return null

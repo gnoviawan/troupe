@@ -14,7 +14,12 @@ class NoticeTaps : ViewModel() {
     private val _pending = MutableStateFlow<ChatPlace?>(null)
     val pending: StateFlow<ChatPlace?> = _pending.asStateFlow()
 
+    /** A notification said where to go, so the last chat is not what the person wants to see. */
+    var tapped = false
+        private set
+
     fun tap(place: ChatPlace) {
+        tapped = true
         _pending.value = place
     }
 

@@ -72,7 +72,7 @@ def merged(dirs: list[Path]) -> None:
         rows = flow_rows(out, prefix=f"{out.name} / ")
         good = bool(rows) and all(r[1] == "PASS" for r in results(out))
         service = OUTSIDE.get(out.name.removeprefix("shard-"))
-        if service and not good:
+        if service and rows and not good:
             notes.append(
                 f"{out.name} did not pass. It needs {service}, so it does not fail this round. "
                 f"Look before you release: `push service response` in its server.log says whether the "

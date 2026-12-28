@@ -225,12 +225,14 @@ class HostsController(
     }
 
     override suspend fun remove(hostId: String): Boolean = guard {
-        courtesy(BEFORE_REMOVE_MS) { beforeRemove(hostId) }
+        leave(hostId)
         manager.forget(hostId)
         enrollments.clear(hostId)
         repository.removeHost(hostId)
         true
     }
+
+    override suspend fun leave(hostId: String) = courtesy(BEFORE_REMOVE_MS) { beforeRemove(hostId) }
 
     override suspend fun signOut() {
         courtesy(BEFORE_REMOVE_MS) { beforeSignOut() }

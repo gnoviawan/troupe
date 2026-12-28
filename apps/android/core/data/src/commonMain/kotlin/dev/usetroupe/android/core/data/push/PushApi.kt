@@ -1,7 +1,9 @@
 package dev.usetroupe.android.core.data.push
 
 import dev.usetroupe.android.core.data.domain.HostLink
+import dev.usetroupe.android.core.data.domain.SessionStream
 import dev.usetroupe.android.core.data.domain.pageTail
+import dev.usetroupe.android.core.model.ChatActivityRecord
 import dev.usetroupe.android.core.model.CommandId
 import dev.usetroupe.android.core.model.Empty
 import dev.usetroupe.android.core.model.PermissionOptionKind
@@ -14,6 +16,7 @@ import dev.usetroupe.android.core.model.RespondPermissionPayload
 import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WatchUpdate
+import dev.usetroupe.android.core.model.WsErrorCode
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.model.WsWatchName
 import dev.usetroupe.android.core.net.ws.SessionUpdate
@@ -58,7 +61,7 @@ class PushApi(private val link: HostLink) {
         link.request(PushMethods.Unsubscribe, PushUnsubscribePayload(id)) is WsResult.Ok
 
     private fun WsResult<*>.refusal(): PushReply<Nothing> = when (this) {
-        is WsResult.Err -> if (error.code.value in UNKNOWN_METHOD) PushReply.TooOld else PushReply.Refused(error.code.value)
+        is WsResult.Err -> if (error.code == WsErrorCode.NotImplemented) PushReply.TooOld else PushReply.Refused(error.code.value)
         else -> PushReply.NoAnswer
     }
 
@@ -69,9 +72,6 @@ class PushApi(private val link: HostLink) {
          * host puts no answer token in the messages.
          */
         const val ORIGIN: String = "https://app.usetroupe.dev"
-
-        /** `web/ws/dispatch.rs` for a request it has no handler for, and for one it cannot serve. */
-        private val UNKNOWN_METHOD = setOf("not_implemented", "unsupported")
     }
 }
 
@@ -90,11 +90,11 @@ enum class TurnEnd(private val word: String) {
 
 /**
  * Reads how [chatId]'s last turn ended, for a computer whose message does not say it. Null when the
- * computer did not answer.
+ * computer did not answer, and when the next turn runs already: that one hides the end before it.
  */
 suspend fun HostLink.turnEnd(chatId: SessionId): TurnEnd? {
     val page = pageTail(chatId, limit = 1) ?: return null
-    val error = page.metadata.lastTurnError ?: return TurnEnd.Finished
+    val error = page.metadata.lastTurnError ?: return TurnEnd.Finished.takeUnless { activity(2_000)?.get(chatId.value)?.busy == true }
     return if (error.providerCode in LIMIT_CODES) TurnEnd.AtLimit else TurnEnd.Failed
 }
 
@@ -102,8 +102,13 @@ private val LIMIT_CODES = setOf("provider_quota_exceeded", "provider_session_lim
 
 /** Whether a request or question waits in [chatId]; null when the computer did not say. */
 suspend fun HostLink.needsYou(chatId: SessionId, waitMs: Long = 5_000): Boolean? {
-    val now = withTimeoutOrNull(waitMs) { watch(WsWatchName.ChatActivity).filterIsInstance<WatchUpdate.ChatActivity>().firstOrNull() }
-    return now?.let { it.state.sessions[chatId.value]?.needsYou ?: false }
+    val now = activity(waitMs) ?: return null
+    return now[chatId.value]?.needsYou ?: false
+}
+
+/** What each chat of the computer does now, by id; null when it did not say. */
+private suspend fun HostLink.activity(waitMs: Long): Map<String, ChatActivityRecord>? = withTimeoutOrNull(waitMs) {
+    watch(WsWatchName.ChatActivity).filterIsInstance<WatchUpdate.ChatActivity>().firstOrNull()?.state?.sessions
 }
 
 /** The words of a waiting request, as its card shows them; null when it does not wait or the computer did not say. */
@@ -136,18 +141,22 @@ suspend fun HostLink.rejectRequest(chatId: SessionId, requestId: String, command
     val payload = RespondPermissionPayload(agentId = request.agentId, requestId = requestId, optionId = option.optionId)
     return when (val reply = command(WsMethods.RespondPermission, payload, commandId)) {
         is WsResult.Ok -> settled()
-        is WsResult.Err -> if (reply.error.code.value == "already_resolved") settled() else RejectOutcome.NotSent
+        is WsResult.Err -> if (reply.error.code == WsErrorCode.AlreadyResolved) settled() else RejectOutcome.NotSent
         is WsResult.Failed -> RejectOutcome.NotSure
     }
 }
 
 /** What waits in a chat, open on this phone or not; null when the host did not say in time. */
 private suspend fun HostLink.waiting(chatId: SessionId, waitMs: Long): List<SessionEvent.PermissionRequested>? =
-    withTimeoutOrNull(waitMs) { waitingPermissions(chatId) ?: readWaiting(chatId) }
+    withTimeoutOrNull(waitMs) {
+        var waiting: List<SessionEvent.PermissionRequested>? = null
+        // The person may open or close the chat meanwhile, so look at theirs first, then on its own.
+        while (waiting == null) waiting = waitingPermissions(chatId) ?: subscribeIfFree(chatId)?.let { readWaiting(it) }
+        waiting
+    }
 
-/** Null when the chat was opened meanwhile, which ends this read. */
-private suspend fun HostLink.readWaiting(chatId: SessionId): List<SessionEvent.PermissionRequested>? {
-    val stream = subscribe(chatId)
+/** Null when the chat was opened meanwhile, which ends [stream]. */
+private suspend fun readWaiting(stream: SessionStream): List<SessionEvent.PermissionRequested>? {
     return try {
         val answer = stream.updates.firstOrNull { it is SessionUpdate.CaughtUp || it is SessionUpdate.Reset || it is SessionUpdate.Gone }
         when (answer) {

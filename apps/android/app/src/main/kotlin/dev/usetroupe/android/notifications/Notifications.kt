@@ -418,7 +418,8 @@ class PushNotifications(
             when {
                 host.archived -> if (id in registered) scope.launch { registry.drop(id) }
                 push == ComputerPush.TooOld && id !in back -> Unit
-                push == ComputerPush.On && told -> Unit
+                // It may have been updated, and only now know what the list of kinds means.
+                push == ComputerPush.On && told && !(foreground.value && id in back) -> Unit
                 id in reach.connected.value -> sync(id)
                 !told && called.add(id) -> sync(id)
             }

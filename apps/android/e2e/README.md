@@ -80,7 +80,7 @@ failed or left no results.
 - `notifications` sends a real push, so it needs the internet and Google's push service. It has
   an emulator of its own that may fail without failing the round (`OUTSIDE` in `shards.py`,
   `continue-on-error` in the workflow). A failure is a red job, a note in the summary and a
-  warning on the run. Look at it before a release. Run by name, `-f flows=notifications`, it
+  warning on the run; without results the round fails, as for any shard. Look at it before a release. Run by name, `-f flows=notifications`, it
   counts like any other flow.
 
 Each lane screenshot in `android-e2e-screenshots`:

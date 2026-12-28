@@ -35,6 +35,8 @@ data class NotificationChoices(
             if (needsYou) {
                 add(PushKind.PermissionNeeded)
                 add(PushKind.QuestionWaiting)
+                add(PushKind.DevicePaired)
+                add(PushKind.DeviceChangesRequested)
             }
             if (problems) add(PushKind.TurnFailed)
             if (finished) add(PushKind.TurnFinished)

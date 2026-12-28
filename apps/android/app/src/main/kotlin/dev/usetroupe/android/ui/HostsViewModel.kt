@@ -50,6 +50,7 @@ import dev.usetroupe.android.nav.LastPlaceStore
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -488,23 +489,31 @@ class HostsViewModel(
     }
 
     fun openHost(hostId: String) {
-        viewModelScope.launch {
-            when (val result = hosts.open(hostId)) {
-                OpenHostResult.Started -> coverLocal.update { it.copy(error = null) }
-                is OpenHostResult.NeedsPairing -> coverLocal.update { it.copy(error = result.message) }
-                is OpenHostResult.Failed -> coverLocal.update { it.copy(error = result.message) }
-            }
+        opening(hostId)
+    }
+
+    private fun opening(hostId: String): Job = viewModelScope.launch {
+        when (val result = hosts.open(hostId)) {
+            OpenHostResult.Started -> coverLocal.update { it.copy(error = null) }
+            is OpenHostResult.NeedsPairing -> coverLocal.update { it.copy(error = result.message) }
+            is OpenHostResult.Failed -> coverLocal.update { it.copy(error = result.message) }
         }
     }
 
-    fun isShown(hostId: String): Boolean = sessions.activeHostId.value == hostId
+    /** The computer on screen, by host id. */
+    val shownHost: StateFlow<String?> get() = sessions.activeHostId
+
+    fun isShown(hostId: String): Boolean = shownHost.value == hostId
 
     /** Shows [hostId] for a chat on it, and waits until chats can be opened there. False when it is not saved. */
     suspend fun show(hostId: String): Boolean {
         val saved = hosts.hosts.filterNotNull().first()
         if (saved.none { it.hostId == hostId && !it.archived }) return false
-        if (!isShown(hostId)) openHost(hostId)
-        return withTimeoutOrNull(SHOW_MS) { sessions.workspace.first { it?.hostId == hostId } } != null
+        val opening = if (isShown(hostId)) null else opening(hostId)
+        val shown = withTimeoutOrNull(SHOW_MS) { sessions.workspace.first { it?.hostId == hostId } } != null
+        // Later it would take the screen from under the person.
+        if (!shown) opening?.cancel()
+        return shown
     }
 
     // ---- gates ---------------------------------------------------------------------------
