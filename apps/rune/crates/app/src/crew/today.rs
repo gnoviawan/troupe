@@ -246,7 +246,8 @@ fn headline(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> 
     let mut day = vec![super::local_time::long_day(now as i64)];
     // One line in one step: a count that came first would be pushed along by the next.
     if s.crew.loaded && heard != Heard::Nothing {
-        day.extend(counts.words(things, first));
+        // It breaks between two of them and not inside one.
+        day.extend(counts.words(things, first).into_iter().map(|words| words.replace(' ', "\u{a0}")));
     }
     let words = col()
         .key("words")

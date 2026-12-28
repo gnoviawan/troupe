@@ -26,9 +26,9 @@ fn at(rt: &Runtime<State>, key: &str) -> ElementInfo {
 }
 
 fn said(rt: &Runtime<State>, key: &str) -> String {
-    at(rt, key)
-        .text
-        .unwrap_or_else(|| panic!("no words on {key}"))
+    let words = at(rt, key).text;
+    // Those of a link are held together, which nobody sees.
+    words.unwrap_or_else(|| panic!("no words on {key}")).replace('\u{a0}', " ")
 }
 
 /// Everything inside the card of request `id`.

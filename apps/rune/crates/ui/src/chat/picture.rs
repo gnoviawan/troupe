@@ -10,7 +10,7 @@ use rune::{El, col, el, icon, text};
 use theme::Tokens;
 use theme::icons as i;
 
-use super::attachments::OnImageOpen;
+use super::attachments::{OnImageOpen, Stands};
 use super::playable::Clips;
 use crate::composer::attach::humanize_name;
 use crate::markdown::{Hooks, Images};
@@ -29,6 +29,8 @@ const COMING: f32 = 224.0;
 /// A picture this many times as long as it is wide shows where it begins, as a page does. Its
 /// middle would say nothing.
 const LONG: f32 = 2.0;
+/// One that is shorter than this both ways is lost on the page, so it stands in a square.
+const TINY: f32 = 48.0;
 /// The ground of a place, over whatever the talk stands on: a fill of its own would be lost on one
 /// of the same colour.
 const GROUND: f32 = 0.06;
@@ -110,6 +112,16 @@ fn drawn(size: [u32; 2], place: [f32; 2]) -> [f32; 4] {
     [at(w, place[0], w > LONG * h), at(h, place[1], h > LONG * w), w * scale, h * scale]
 }
 
+/// What a picture that is alone takes of its place. A smaller one keeps its own size, and the rest of
+/// the place stays empty: with a ground there it would look like a frame that is too large.
+fn taken(size: [u32; 2], place: [f32; 2]) -> [f32; 2] {
+    let [_, _, w, h] = drawn(size, place);
+    if w < TINY && h < TINY {
+        return [TILE, TILE];
+    }
+    [w.clamp(TINY, place[0]), h.clamp(TINY, place[1])]
+}
+
 /// A place with nothing in it yet.
 pub(super) fn frame(t: &Tokens, key: &str, [w, h]: [f32; 2]) -> El {
     el().key(key.to_owned())
@@ -131,8 +143,8 @@ pub(super) fn marked(t: &Tokens, key: &str, place: [f32; 2], glyph: &'static run
 }
 
 /// The picture `at` of `set`, a button that opens the viewer on the set there. `alone` is for one
-/// that is all its message has.
-pub fn picture<S: 'static>(t: &Tokens, key: &str, set: &Rc<[ChatImage]>, at: usize, from: Pictures<'_, S>, alone: bool) -> El {
+/// that is all its message has, and says where that stands.
+pub fn picture<S: 'static>(t: &Tokens, key: &str, set: &Rc<[ChatImage]>, at: usize, from: Pictures<'_, S>, alone: Option<Stands>) -> El {
     let image = &set[at];
     let name = humanize_name(&image.name);
     let source = image.source.key();
@@ -140,21 +152,32 @@ pub fn picture<S: 'static>(t: &Tokens, key: &str, set: &Rc<[ChatImage]>, at: usi
     let Some((shown, size)) = picture.as_ref().filter(|p| p.is_ready() && p.error().is_none()).and_then(|p| Some((p, p.size()?))) else {
         let failed = picture.as_ref().is_some_and(|p| p.error().is_some()) || from.again.is_some_and(|again| (again.failed)(source));
         if failed {
-            return not_read(t, key, &name, source, from, alone);
+            return not_read(t, key, &name, source, from, alone.is_some());
         }
-        return marked(t, key, place(None, alone), &i::IMAGE_ICON, name);
+        return marked(t, key, place(None, alone.is_some()), &i::IMAGE_ICON, name);
     };
-    let place = place(Some(size), alone);
-    let [x, y, w, h] = drawn(size, place);
-    let tile = frame(t, key, place)
+    let room = place(Some(size), alone.is_some());
+    let (tile_key, tile) = if alone.is_some() { (format!("{key}-tile"), taken(size, room)) } else { (key.to_owned(), room) };
+    let [x, y, w, h] = drawn(size, tile);
+    let tile = frame(t, &tile_key, tile)
         .help(name.clone())
         .cursor(rune::Cursor::ZoomIn)
         .child(el().key(format!("{key}-picture")).pin(Some(x), Some(y), None, None).size(w, h).pixels(shown.pixels()))
         .child(hairline(t, CORNER));
-    let Some(open) = from.open else { return tile.role("image").label(name) };
-    // One shared set per message; the viewer gets its own copy only when it opens.
-    let (open, set) = (open.clone(), set.clone());
-    tile.role("button").label(format!("Open image: {name}")).on_press(move |s: &mut S| open(s, set.to_vec(), at))
+    let tile = match from.open {
+        None => tile.role("image").label(name),
+        Some(open) => {
+            // One shared set per message; the viewer gets its own copy only when it opens.
+            let (open, set) = (open.clone(), set.clone());
+            tile.role("button").label(format!("Open image: {name}")).on_press(move |s: &mut S| open(s, set.to_vec(), at))
+        }
+    };
+    let Some(stands) = alone else { return tile };
+    // The place stays as high as it was. What a smaller one leaves of it is on the side away from
+    // the words.
+    let room = col().key(key.to_owned()).size(room[0], room[1]).max_w_full();
+    let room = if stands == Stands::Own { room.items_end().justify_end() } else { room.items_start() };
+    room.child(tile)
 }
 
 /// The place of a picture that did not come. It says so in words: a phone has nothing to hover.
@@ -162,11 +185,12 @@ fn not_read<S: 'static>(t: &Tokens, key: &str, name: &str, source: &str, from: P
     let c = &t.colors;
     let phone = from.phone || pointer::coarse();
     let (small, medium) = if phone { (sans(15.0, 400.0, 20.0), TEXT_TOUCH_MEDIUM) } else { (TEXT_XS, TEXT_XS_MEDIUM) };
-    // A phone's words fill the square.
-    let glyph = (alone || !phone).then(|| icon(&i::REFRESH_CW, 14.0).color(c.muted_foreground).a11y_hidden());
-    let again = (alone && from.again.is_some()).then(|| text(TRY_AGAIN).font(medium).color(c.foreground).single_line());
-    let words = text(NOT_READ).font(small).color(c.muted_foreground).align(rune::Align::Center).wrap();
-    let inside = col().w_full().px(if alone { 16.0 } else { 4.0 }).gap(4.0).items_center().children(glyph).child(words).children(again);
+    // A phone's words would fill the square, so there it only says what a press does.
+    let short = !alone && phone && from.again.is_some();
+    let glyph = (alone || !phone || short).then(|| icon(&i::REFRESH_CW, 14.0).color(c.muted_foreground).a11y_hidden());
+    let again = ((alone || short) && from.again.is_some()).then(|| text(TRY_AGAIN).font(medium).color(c.foreground).single_line());
+    let words = (!short).then(|| text(NOT_READ).font(small).color(c.muted_foreground).align(rune::Align::Center).wrap());
+    let inside = col().w_full().px(if alone { 16.0 } else { 4.0 }).gap(4.0).items_center().children(glyph).children(words).children(again);
     let place = frame(t, key, place(None, alone)).center().help(name.to_owned()).child(inside).child(hairline(t, CORNER));
     let label = format!("{name}. {NOT_READ}");
     let Some(again) = from.again else { return place.role("image").label(label) };

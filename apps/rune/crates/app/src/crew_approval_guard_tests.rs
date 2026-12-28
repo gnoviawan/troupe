@@ -65,8 +65,9 @@ fn at(rt: &Runtime<State>, key: &str) -> rune::ElementInfo {
     found.unwrap_or_else(|| panic!("no element keyed {key}"))
 }
 
+/// The words of an element. Those of a link are held together, which nobody sees.
 fn text(rt: &Runtime<State>, key: &str) -> String {
-    at(rt, key).text.unwrap_or_default()
+    at(rt, key).text.unwrap_or_default().replace('\u{a0}', " ")
 }
 
 fn label(rt: &Runtime<State>, key: &str) -> String {

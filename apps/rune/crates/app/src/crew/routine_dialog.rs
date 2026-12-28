@@ -474,8 +474,10 @@ fn when_part(
     let words = when_words(draft);
     let fixed = !draft.from_app && draft.when.repeat == Repeat::Custom;
     let mut head = line(t, "When", touch);
+    // A phone has no room for it beside the title, and the days come last.
+    let below = (fixed && touch).then(|| under(note(t, &words, true).color(t.colors.foreground).key("crew-routine-when-fixed")));
     if fixed {
-        head = head.child(value(t, &words, touch).key("crew-routine-when-fixed"));
+        head = head.children((!touch).then(|| value(t, &words, false).key("crew-routine-when-fixed")));
     } else if !draft.fresh {
         // What an app is checked for can be looked at from a device that can't change it.
         let still = locked && !draft.from_app;
@@ -497,7 +499,7 @@ fn when_part(
             picker(t, "crew-routine-when", "When", &words, draft.when_open, still, touch, toggle)
         });
     }
-    let mut out = col().key("crew-routine-when-row").w_full().child(head);
+    let mut out = col().key("crew-routine-when-row").w_full().child(head).children(below);
     let mut folded = Vec::new();
     if draft.when_open && !fixed {
         if !s.routines_locked() {

@@ -243,6 +243,7 @@ pub fn pause_scene(s: &mut State) {
 }
 pub fn paused_scene(s: &mut State) {
     members_scene(s);
+    super::routine_scenes::mias_day(s);
     s.crew.paused_until = Some(crate::ids::now_ms() as u64 + 86_400_000);
 }
 pub fn about_scene(s: &mut State) {

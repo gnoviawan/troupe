@@ -68,7 +68,7 @@ pub(super) fn files(p: &Page, message: &Message) -> Option<El> {
     let (pictures, others): (Vec<&GroupFile>, Vec<&GroupFile>) = message.files.iter().partition(|file| file.is_picture());
     let set: Rc<[ChatImage]> = pictures.iter().map(|file| file.image(&p.group.id)).collect();
     let (open, again) = (crate::chat_lightbox::opener(), crate::chat_lightbox::again(p.s));
-    let alone = pictures.len() == 1;
+    let alone = (pictures.len() == 1).then_some(Stands::Own);
     let shown = pictures.iter().enumerate().map(|(n, file)| {
         let key = format!("crew-file-{}", file.id);
         let images = pictures_of(p.s, is_near(p, &key));

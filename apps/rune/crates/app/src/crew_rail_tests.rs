@@ -232,24 +232,32 @@ fn the_folded_rail_has_a_line_and_a_whole_plus_for_each_part() {
 
 #[test]
 fn codes_folded_rail_shows_that_there_is_more_and_that_a_hidden_row_waits() {
-    let folded = |change: fn(&mut State)| {
+    let folded = |size: (f32, f32), change: fn(&mut State)| {
         let mut s = State::default();
         crew::code_rail_folded_scene(&mut s);
         change(&mut s);
-        runtime_with(s, DESKTOP)
+        runtime_with(s, size)
     };
-    let rt = folded(|_| {});
+    // There is room for everybody in a window of this height.
+    let rt = folded(DESKTOP, |_| {});
+    let band = of(&rt, "code-crew-rows").rect;
+    let last = of(&rt, "crew-rail-group-month-end").rect;
+    assert!(last[1] + last[3] <= band[1] + band[3] + 0.5, "nobody is cut: {last:?} in {band:?}");
+    assert_eq!(label(&rt, "code-crew-home"), "Crew", "every row says it itself");
+
+    const LOW: (f32, f32) = (1440.0, 480.0);
+    let rt = folded(LOW, |_| {});
     let band = of(&rt, "code-crew-rows").rect;
     let sixth = of(&rt, "crew-member-sari").rect;
     assert_eq!(band[1] + band[3], middle(sixth)[1], "the sixth face is cut in half");
     assert_eq!(label(&rt, "code-crew-home"), "Crew, 1 thing needs you", "Shop team waits under the cut");
 
-    let rt = folded(|s| s.crew.groups.clear());
+    let rt = folded(LOW, |s| s.crew.groups.clear());
     assert!(present(&rt, "crew-member-raka-dot"));
     assert_eq!(label(&rt, "code-crew-home"), "Crew", "Raka is on screen and says it");
 
     // Groups are lower than people, and one of them is cut as well.
-    let rt = folded(|s| s.crew.members.retain(|m| ["nina", "raka", "mia", "bima"].contains(&m.id.as_str())));
+    let rt = folded(LOW, |s| s.crew.members.retain(|m| ["nina", "raka", "mia", "bima"].contains(&m.id.as_str())));
     let band = of(&rt, "code-crew-rows").rect;
     assert_eq!(band[1] + band[3], middle(of(&rt, "crew-rail-group-month-end").rect)[1]);
 }

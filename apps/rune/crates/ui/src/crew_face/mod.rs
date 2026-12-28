@@ -137,6 +137,12 @@ impl Faces {
         self.built.get()
     }
 
+    /// Whether every face drawn so far has its pixels. A picture of a page waits for this.
+    #[must_use]
+    pub fn settled(&self) -> bool {
+        self.images.borrow().values().all(Image::is_ready)
+    }
+
     fn image(&self, cache: &ImageCache, key: Key, side: f32) -> Image {
         if let Some(image) = self.images.borrow().get(&key) {
             return image.clone();

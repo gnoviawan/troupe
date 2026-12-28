@@ -12,7 +12,7 @@ use ui::{Button, ButtonSize, ButtonVariant, Input, Switch, SwitchSize};
 
 use super::group_parts::{
     ACTS, ACTS_NOTE, ANSWERS, ANSWERS_NOTE, Answerers, HOPS, HOPS_NOTE, at_once, before_acting, hop_labels, new_group_notes,
-    setting,
+    setting, under_words,
 };
 use super::groups::{Answers, Draft, NEW_ANSWERS, NEW_HOPS};
 use super::keep_draft::{Form, NEW, leave, question};
@@ -245,8 +245,6 @@ fn rules(s: &State, t: &'static Tokens, draft: &Draft, touch: bool, menus: &mut 
         touch,
         |s| s.overlays.open(NEW_ANSWERS),
     );
-    // On a phone it stands under its words, and is as wide as what it says.
-    let answers = if touch { row().w_full().child(answers) } else { answers };
     let ids = who.ids.clone();
     choices(
         s,
@@ -293,8 +291,8 @@ fn rules(s: &State, t: &'static Tokens, draft: &Draft, touch: bool, menus: &mut 
         },
     );
     let mut rows = vec![
-        setting(t, "crew-group-new-answers-row", ANSWERS, ANSWERS_NOTE, answers, true, touch),
-        setting(t, "crew-group-new-hops-row", HOPS, HOPS_NOTE, times, false, touch),
+        setting(t, "crew-group-new-answers-row", ANSWERS, ANSWERS_NOTE, under_words(answers, touch), true, touch),
+        setting(t, "crew-group-new-hops-row", HOPS, HOPS_NOTE, under_words(times, touch), true, touch),
     ];
     let mut notes = Vec::new();
     if s.group_approvals_offered() {

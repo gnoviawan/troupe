@@ -50,7 +50,7 @@ fn said(s: &mut State) {
         (
             "turn:crew-t-raka",
             "user",
-            "Nina asks: write the Instagram post for the weekend promo.",
+            "From Nina · Shop team\n\nWrite the Instagram post\n\nFor the weekend promo, with a photo of the Gayo Wine.",
         ),
         (
             "t",

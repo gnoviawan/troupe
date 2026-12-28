@@ -194,11 +194,28 @@ pub(super) fn stray_chat(p: &Talk, seat: &Seat<'_>) -> El {
     let c = &p.t.colors;
     let name = name(seat);
     let chat = seat.chat.to_owned();
+    let look = if p.phone { ButtonVariant::Secondary } else { ButtonVariant::Ghost };
     let open = p
-        .small_button(format!("Open {name}'s work"), ButtonVariant::Ghost)
+        .small_button(format!("Open {name}'s work"), look)
         .build(p.t)
         .key(format!("crew-group-open-stray-{}", seat.chat))
         .on_press(move |s: &mut State| s.open_work(&chat, None));
+    let line = row()
+        .w_full()
+        .min_h(if p.phone { 24.0 } else { 40.0 })
+        .gap(10.0)
+        .items_center()
+        .child(el().size(6.0, 6.0).radius(3.0).fill(c.warning))
+        .child(
+            text(format!("{name} needs your answer"))
+                .font(p.body(400.0))
+                .color(c.foreground)
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0),
+        );
+    // Beside the button a phone has no room for the words.
+    let card = if p.phone { col().py(12.0).gap(8.0).child(line).child(open.w_full()) } else { col().child(line.child(open)) };
     row()
         .key(format!("crew-group-stray-chat-{}", seat.chat))
         .role("status")
@@ -207,26 +224,9 @@ pub(super) fn stray_chat(p: &Talk, seat: &Seat<'_>) -> El {
         .items_center()
         .child(face(p.s, p.t, seat, 28.0))
         .child(
-            col().grow(1.0).min_w(0.0).child(
-                row()
-                    .w_full()
-                    .min_h(if p.phone { 52.0 } else { 40.0 })
-                    .px(12.0)
-                    .gap(10.0)
-                    .items_center()
-                    .radius(10.0)
-                    .fill(c.card)
-                    .border(1.0, c.border)
-                    .child(el().size(6.0, 6.0).radius(3.0).fill(c.warning))
-                    .child(
-                        text(format!("{name} needs your answer"))
-                            .font(p.body(400.0))
-                            .color(c.foreground)
-                            .wrap()
-                            .grow(1.0)
-                            .min_w(0.0),
-                    )
-                    .child(open),
-            ),
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .child(card.w_full().px(12.0).radius(10.0).fill(c.card).border(1.0, c.border)),
         )
 }

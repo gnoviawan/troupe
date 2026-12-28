@@ -135,6 +135,9 @@ pub struct RailUi {
     /// Whether the last frame drew the desktop rail collapsed (the hover panels and the diff
     /// stat watches exist only then).
     pub collapsed_drawn: std::cell::Cell<bool>,
+    /// The height of the window the last frame drew in, for how much of the crew the collapsed
+    /// rail shows.
+    pub window_height: std::cell::Cell<f32>,
     /// A chat row dragged onto the panes (`rail_drag`).
     pub drag: crate::rail_drag::RailDrag,
     /// The working copies the collapsed rail watches for its project cards' diff stat.

@@ -21,6 +21,8 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 /// The face beside what a teammate said.
 pub(super) const FACE: f32 = 32.0;
+/// Where the words of an answer begin: beside its face.
+const WORDS: f32 = FACE + 12.0;
 
 /// How near the top of a talk its older messages are read.
 const NEAR_TOP: f32 = 240.0;
@@ -494,14 +496,16 @@ fn instructions(s: &State, look: Look, post: &Post<'_>, id: &str, body: &str) ->
         }
     }
     (!ways.is_empty()).then(|| {
-        let ways = row().w_full().pl(12.0).gap(4.0).items_center().flex_wrap().children(ways);
+        // The words of the first button begin where everything under the marker does.
+        let room = if look.phone { 16.0 } else { 8.0 };
+        let ways = row().w_full().pl(WORDS - room).gap(4.0).items_center().flex_wrap().children(ways);
         col().w_full().gap(4.0).child(ways).children(under)
     })
 }
 
-/// The words under a work row that stands for a post.
+/// The words under a work row that stands for a post. They begin where those of an answer do.
 pub(super) fn post_body(t: &'static Tokens, key: String, words: &str, phone: bool) -> El {
-    text(words.to_owned()).key(key).font(Look { t, phone }.body(400.0)).color(t.colors.foreground).wrap_anywhere().pl(20.0)
+    text(words.to_owned()).key(key).font(Look { t, phone }.body(400.0)).color(t.colors.foreground).wrap_anywhere().pl(WORDS)
 }
 
 /// What the member does now, under the last message. `group` is where, when that is not this chat's

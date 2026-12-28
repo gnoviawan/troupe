@@ -127,17 +127,13 @@ pub(in crate::crew) fn routine_row(s: &State, t: &'static Tokens, m: &CrewMember
         .key(format!("crew-routine-line-{id}"))
         .font(sans(size, 400.0, if phone { 20.0 } else { 16.0 }))
         .color(ink);
+    let name = text(routine.name.clone()).font(sans(size, if phone { 400.0 } else { 500.0 }, if phone { 20.0 } else { 16.0 })).color(c.foreground);
     let words = col()
         .key("words")
         .grow(1.0)
         .min_w(0.0)
-        .child(
-            text(routine.name.clone())
-                .font(sans(size, if phone { 400.0 } else { 500.0 }, if phone { 24.0 } else { 16.0 }))
-                .color(c.foreground)
-                .single_line()
-                .truncate_fade_width(FADE),
-        )
+        .gap(if phone { 2.0 } else { 0.0 })
+        .child(if phone { name.wrap().max_lines(2) } else { name.single_line().truncate_fade_width(FADE) })
         .child(if full && count.is_some() {
             // The count comes last, after words that can fill a line or two.
             line.wrap().max_lines(3)
@@ -258,10 +254,11 @@ fn run_row(s: &State, t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, 
     let result = if stopped { "Stopped by you".to_owned() } else { run.with_items(run.result(&m.name, local_time::clock)) };
     let line = |words: String| text(words).font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }));
     let key = format!("crew-routine-run-line-{id}");
+    let ended = local_time::ended(run.at(), crate::ids::now_ms() as i64);
     let words = if phone {
-        // After a long name in the same line how it went was cut off.
-        let name = line(run.routine_name.clone()).color(c.secondary_foreground).single_line().truncate_fade_width(FADE);
-        col().child(name).child(line(result).key(key).color(c.muted_foreground).wrap().max_lines(2))
+        // Beside the name there is no room for how it went and when.
+        let name = line(run.routine_name.clone()).color(c.secondary_foreground).wrap().max_lines(2);
+        col().child(name).child(line(format!("{result} · {ended}")).key(key).color(c.muted_foreground).wrap().max_lines(3))
     } else {
         let words = line(format!("{} · {result}", run.routine_name)).key(key).color(c.secondary_foreground);
         words.single_line().truncate_fade_width(FADE)
@@ -276,7 +273,7 @@ fn run_row(s: &State, t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, 
         .items_center()
         .child(mark.a11y_hidden())
         .child(words.grow(1.0).min_w(0.0))
-        .child(time(t, local_time::ended(run.at(), crate::ids::now_ms() as i64), phone));
+        .children((!phone).then(|| time(t, ended, false)));
     // A run that never reached the chat has nothing to open.
     if fix.is_none() && run.chat_id.is_none() {
         return out;

@@ -225,6 +225,8 @@ pub(super) fn ask(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool
         &t.shadows.shadow_control,
     );
     let note = match &ui.ask_note {
+        // On a phone there is room for one line beside the button, as on Schedule.
+        None if phone => whom.is_none().then(|| (format!("{} sets it up", m.name), c.muted_foreground)),
         None => whom.is_none().then(|| (format!("{}.", first_words(m)), c.muted_foreground)),
         Some(AskNote::Sending) => Some((format!("Sending to {}…", m.name), c.muted_foreground)),
         Some(AskNote::Sent) => {
@@ -240,7 +242,7 @@ pub(super) fn ask(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool
             .color(ink)
             .wrap()
             .grow(1.0)
-            .min_w(180.0)
+            .min_w(if phone { 140.0 } else { 180.0 })
     });
     let alone = note.is_none();
     // The member may answer with a question instead of a routine: that is in the chat.

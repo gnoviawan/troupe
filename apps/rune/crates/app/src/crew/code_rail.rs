@@ -98,28 +98,36 @@ fn band(phone: bool) -> f32 {
     if phone { 5.0 * 64.0 } else { 7.0 * rail::CODE_ROW + 6.0 * ROW_GAP }
 }
 
-/// The folded band shows this much of the crew whole, and half a row more.
+/// The folded band has room for this much of the crew in a low window, and for this share of a
+/// taller one. The projects under it keep the rest.
 const FOLDED_BAND: f32 = 5.0 * 44.0;
+const FOLDED_SHARE: f32 = 0.44;
 
-/// Where the folded rail cuts its rows, of these heights, and how many it shows. It has no bar, so
-/// it cuts one in the middle: half a face says that there is more.
-fn folded_cut(rows: impl Iterator<Item = f32>) -> (f32, usize) {
-    let (mut tall, mut shown) = (0.0, 0);
-    for row in rows {
-        shown += 1;
-        if tall + row / 2.0 >= FOLDED_BAND {
-            return (tall + row / 2.0, shown);
+/// How tall the folded rail draws its rows, of these heights, in `room`, and how many it shows.
+/// One row more than fits is no reason to cut. It has no bar, so a longer list is cut in the middle
+/// of a row: half a face says that there is more.
+fn folded_cut(rows: &[f32], room: f32) -> (f32, usize) {
+    let all: f32 = rows.iter().sum();
+    if all - rows.last().copied().unwrap_or_default() <= room {
+        return (all, rows.len());
+    }
+    let mut tall = 0.0;
+    for (at, row) in rows.iter().enumerate() {
+        if tall + row / 2.0 >= room {
+            return (tall + row / 2.0, at + 1);
         }
         tall += row;
     }
-    (tall, shown)
+    (all, rows.len())
 }
 
 /// The folded band's height, and whether something under it waits for the user.
 fn folded_band(s: &State) -> (f32, bool) {
     let groups = super::group_rail::listed(s);
     let members = s.crew.members.iter().map(|_| 44.0);
-    let (tall, shown) = folded_cut(members.chain(groups.iter().map(|_| 32.0)));
+    let rows: Vec<f32> = members.chain(groups.iter().map(|_| 32.0)).collect();
+    let room = (s.rail.window_height.get() * FOLDED_SHARE).max(FOLDED_BAND);
+    let (tall, shown) = folded_cut(&rows, room);
     let under = shown.saturating_sub(s.crew.members.len());
     let waits = s.crew.members.iter().skip(shown).any(|m| rail::member_waiting(s, m) > 0)
         || groups.iter().skip(under).any(|group| s.group_waiting(&group.id) > 0);

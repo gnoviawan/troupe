@@ -19,7 +19,7 @@ use super::form_rows::pressed;
 use super::about::{COLUMN, PAD, column_width, in_place, section, section_meta};
 use super::group_parts::{
     ACTS, ACTS_NOTE, ANSWERS as WHO_ANSWERS, ANSWERS_NOTE, Answerers, HOPS as ASK_AFTER, HOPS_NOTE, Note, TOLD, TOLD_NOTE, asks_notes,
-    at_once, before_acting, fold, hop_labels, setting,
+    at_once, before_acting, fold, hop_labels, setting, under_words,
 };
 use super::groups::{ADD, ANSWERS, FULL, HOPS, name_ok};
 use super::page::Page;
@@ -351,8 +351,8 @@ fn how_it_works(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool,
         s.change_group(&id, Change::Hops(MIN_HOPS + n as u8));
     });
     let mut rows = vec![
-        setting(t, "crew-group-answers-row", WHO_ANSWERS, ANSWERS_NOTE, answers, false, phone),
-        setting(t, "crew-group-hops-row", ASK_AFTER, HOPS_NOTE, hops, false, phone),
+        setting(t, "crew-group-answers-row", WHO_ANSWERS, ANSWERS_NOTE, under_words(answers, phone), true, phone),
+        setting(t, "crew-group-hops-row", ASK_AFTER, HOPS_NOTE, under_words(hops, phone), true, phone),
     ];
     let mut under = Vec::new();
     if s.group_approvals_offered() {

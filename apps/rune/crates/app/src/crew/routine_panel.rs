@@ -269,9 +269,12 @@ fn last_runs(s: &State, t: &'static Tokens, routine: &CrewRoutine, m: &CrewMembe
     }
 }
 
-/// One line, "Done · 19:25" and what came of it, which opens the teammate's chat. Why a run came
-/// to nothing takes a line of its own: a person has to read it whole. `told` is what the panel says
-/// over its buttons already.
+/// How many letters have room beside "Done · 19:25".
+const BESIDE: usize = 24;
+
+/// One line, "Done · 19:25" and what came of it, which opens the teammate's chat. What is longer
+/// takes a line of its own, and so does why a run came to nothing: a person has to read it whole.
+/// `told` is what the panel says over its buttons already.
 fn run_row(s: &State, t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, told: Option<&str>, touch: bool) -> El {
     if run.status == RunStatus::Running {
         return running_row(s, t, m, run, touch);
@@ -286,8 +289,10 @@ fn run_row(s: &State, t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, 
         RunStatus::Running | RunStatus::Unknown => ("Ended", c.muted_foreground),
     };
     let words = run.with_items(run.line(&m.name, local_time::clock));
+    let fits = !touch && words.chars().count() <= BESIDE;
     let (beside, below) = match run.status {
-        RunStatus::Succeeded if !run.late() => (Some(words), None),
+        RunStatus::Succeeded if !run.late() && fits => (Some(words), None),
+        RunStatus::Succeeded if !run.late() => (None, Some(words)),
         // The word says it all.
         RunStatus::Cancelled => (None, None),
         _ => (None, Some(words).filter(|words| told != Some(words.as_str()))),

@@ -514,7 +514,7 @@ jobs:
           while read -r scene sizes; do
             case "$scene" in ''|'#'*) continue ;; esac
             for size in ${sizes:-1440x900 390x844}; do
-              VK_ICD_FILENAMES="$icd" ./target/debug/troupe-dev --scene "$scene" --size "$size" --snap "crew-scenes/$scene-$size.png" </dev/null
+              VK_ICD_FILENAMES="$icd" ./target/debug/troupe-dev --scene "$scene" --size "$size" --settle --snap "crew-scenes/$scene-$size.png" </dev/null
             done
           done <crew-scenes.txt
 

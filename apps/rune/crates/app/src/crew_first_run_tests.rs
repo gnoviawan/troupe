@@ -838,9 +838,11 @@ fn a_failed_install_has_a_phones_width_under_its_row() {
     let mut s = State::default();
     crew::ai_failed_scene(&mut s);
     let rt = runtime_with(s, PHONE);
-    let line = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("ChatGPT couldn't be set up. Try again.")).expect("the line").rect;
+    let line = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("ChatGPT couldn't be set up.")).expect("the line").rect;
     let (again, why) = (rect(&rt, "onboarding-agent-action-codex-acp"), rect(&rt, "onboarding-agent-why-codex-acp"));
-    assert!(line[2] >= 300.0 && line[3] <= 20.5, "one line: {line:?}");
+    assert!(line[2] >= 280.0 && line[3] <= 20.5, "one line: {line:?}");
+    let name = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("ChatGPT")).expect("the name").rect;
+    assert!((line[0] - name[0]).abs() < 0.5 && (again[0] - name[0]).abs() < 0.5, "under the name: {name:?}");
     assert!(line[1] >= why[1] + why[3] && again[1] >= line[1] + line[3], "{why:?}, then {line:?}, then {again:?}");
 }
 
@@ -1071,8 +1073,9 @@ fn a_refused_hire_says_so_over_the_whole_row_on_a_phone() {
     let mut s = State::default();
     crew::hiring_scene(&mut s);
     let rt = runtime_with(s, PHONE);
-    let why = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Mia could not join. Try again.")).expect("the reason").rect;
+    let why = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Mia could not join.")).expect("the reason").rect;
     assert!(why[2] > 200.0 && why[3] < 30.0, "one line: {why:?}");
+    assert_eq!(why[0], rect(&rt, "crew-meet-retry-2")[0], "over the button that says the rest");
 }
 
 #[test]

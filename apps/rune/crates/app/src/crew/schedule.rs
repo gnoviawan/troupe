@@ -548,13 +548,8 @@ pub(super) fn line(s: &State, t: &Tokens, m: &CrewMemberView, name: &str, at: St
     let c = &t.colors;
     let ink = if muted { c.muted_foreground } else { c.foreground };
     let name = |size: f32| {
-        text(name.to_owned())
-            .font(sans(size, 400.0, 20.0))
-            .color(ink)
-            .single_line()
-            .truncate_fade_width(FADE)
-            .shrink()
-            .min_w(0.0)
+        let name = text(name.to_owned()).font(sans(size, 400.0, 20.0)).color(ink).shrink().min_w(0.0);
+        if phone { name.wrap().max_lines(2) } else { name.single_line().truncate_fade_width(FADE) }
     };
     let who = text(who).font(sans(if phone { 13.0 } else { 12.0 }, 400.0, 16.0)).color(c.muted_foreground).single_line();
     let face = |side: f32| super::member_view::avatar(s, m, side, ui::crew_face::Motion::Still);

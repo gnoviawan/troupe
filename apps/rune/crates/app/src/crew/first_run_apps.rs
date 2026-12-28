@@ -56,7 +56,7 @@ pub(super) fn step(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
         .child(head)
         .child(card(t, "crew-apps-card", app_rows(s, t, phone)))
         .child(below.child(note(t, awake, phone).key("crew-alerts-awake").w_full().px(14.0)));
-    if phone { (page, Some(phone_foot(None, [open]))) } else { (page.child(footer().child(open)), None) }
+    if phone { (page, Some(phone_foot(t, None, [open]))) } else { (page.child(footer().child(open)), None) }
 }
 
 /// Icon or tile, two lines of words, and a control: every row of this step. On a phone the control

@@ -70,7 +70,8 @@ fn the_search_finds_an_app_by_what_it_reaches() {
             .collect::<Vec<_>>()
     };
     assert_eq!(found("gmail"), ["Zapier"]);
-    assert_eq!(found("Instagram posts"), ["Buffer"]);
+    assert_eq!(found("tiktok"), ["Buffer"], "its line has no room for the name");
+    assert_eq!(found("Instagram posts"), ["Buffer", "Canva"]);
     assert_eq!(found("whatsapp"), Vec::<&str>::new());
     assert_eq!(found("").len(), SHELF.len());
 }

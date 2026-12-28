@@ -152,6 +152,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     let window = size.map_or((1280.0, 800.0), |[w, h]| (w, h));
     // The collapsed rail's hover panels and diff stat watches exist only on the desktop.
     s.rail.collapsed_drawn.set(!phone && !s.layout.record.rail_expanded);
+    s.rail.window_height.set(window.1);
     // A rail chat drag tests the panes the last frame laid out.
     s.rail.drag.geometry.replace(std::rc::Rc::new(ui::workspace::drop_geometry(&s.session.workspace, cx)));
     s.rail.drag.still.set(cx.is_reduced_motion());
@@ -328,8 +329,9 @@ fn toast_inset(s: &State, desktop: bool) -> [f32; 2] {
     [right, bottom + notice.map_or(0.0, |[_, h]| h + ui::overlay::toast::GAP)]
 }
 
-/// What a page keeps at the window's bottom edge: its own buttons, or the tabs of a phone.
-const PAGE_FEET: [&str; 3] = ["crew-hire-foot", "onboarding-foot", "crew-phone-tabs"];
+/// What a page keeps at the window's bottom edge: its own buttons, the tabs of a phone, or what
+/// stands where a chat has its message box.
+const PAGE_FEET: [&str; 4] = ["crew-hire-foot", "onboarding-foot", "crew-phone-tabs", "crew-apart-foot"];
 
 /// The corner toasts sit in, `[right, bottom]`: the phone shell keeps the plain inset, unless the
 /// privacy notice shows, which stays until the user closes it; the desktop clears the tool strip.

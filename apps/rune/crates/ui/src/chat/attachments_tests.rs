@@ -167,7 +167,10 @@ fn a_picture_that_is_alone_keeps_its_height_when_it_comes() {
     let tiny = run(one(Some([20, 20])));
     let (place, shown) = (keyed(&tiny, "m1-att0"), keyed(&tiny, "m1-att0-picture"));
     assert_eq!((place[2..].to_vec(), shown[2..].to_vec()), (vec![96.0, 168.0], vec![20.0, 20.0]), "never blown up");
-    assert_eq!([shown[0] - place[0], shown[1] - place[1]], [38.0, 74.0], "in the middle");
+    assert_eq!([shown[0] - place[0], shown[1] - place[1]], [38.0, 38.0], "in the middle of a square at the words");
+    let small = run(one(Some([160, 120])));
+    let (place, tile) = (keyed(&small, "m1-att0"), keyed(&small, "m1-att0-tile"));
+    assert_eq!((place[2..].to_vec(), tile), (vec![160.0, 168.0], [place[0], place[1], 160.0, 120.0]), "no ground above or below it");
 }
 
 #[test]

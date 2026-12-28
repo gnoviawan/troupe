@@ -16,7 +16,7 @@ const PHONE: (f32, f32) = (390.0, 844.0);
 const UPSERT: &str = "crew_group_upsert";
 const QUESTION: &str = "crew-group-throw-away-dialog";
 const NOTE: &str = "For this group only. A teammate set to Ask me first still asks.";
-const AT_ONCE: &str = "Teammates set to Without asking start at once, also on things that can't be undone.";
+const AT_ONCE: &str = "Teammates set to Without asking start at once and don't ask you first.";
 
 fn escape(rt: &mut Runtime<State>) {
     rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });

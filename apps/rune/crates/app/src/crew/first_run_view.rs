@@ -17,6 +17,9 @@ use ui::{Button, ButtonSize, ButtonVariant, Input, Switch, SwitchSize, Textarea}
 use super::first_run::{Candidate, CrewCard, Hire, MAX_NAME, Step};
 use crate::State;
 
+/// How a sentence about something that failed ends.
+pub(super) const TRY_AGAIN: &str = " Try again.";
+
 const QUESTION: &str = "Hi, I'm Nina. I run your crew: I hand jobs to the right person and tell you what needs you. What's your business, and what eats most of your day?";
 
 /// Where every step starts, in points under its bar: 112 from the window's top edge.
@@ -118,15 +121,16 @@ pub(super) fn footer() -> El {
 }
 
 /// The way on of a step on a phone, where the thumb is: `words`, then the buttons one under the
-/// other as wide as the phone, the blue one first.
-pub(super) fn phone_foot(words: Option<El>, buttons: impl IntoIterator<Item = El>) -> El {
+/// other as wide as the phone, the blue one first. The page scrolls away under the line on its top.
+pub(super) fn phone_foot(t: &Tokens, words: Option<El>, buttons: impl IntoIterator<Item = El>) -> El {
     col()
         .key("onboarding-foot")
         .w_full()
         .px(16.0)
-        .pt(8.0)
+        .pt(12.0)
         .pb(16.0 + ui::overlay::mobile_sheet::safe_area_bottom())
         .gap(8.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], t.colors.border)
         .children(words)
         .children(buttons.into_iter().map(El::w_full))
 }
@@ -188,7 +192,7 @@ pub(crate) fn welcome(s: &State, t: &'static Tokens, phone: bool) -> El {
         .child(cards);
     let foot = if phone {
         body = body.children(update);
-        Some(phone_foot(None, [next]))
+        Some(phone_foot(t, None, [next]))
     } else {
         body = body.child(footer().children(update).child(next));
         None
@@ -237,7 +241,7 @@ pub(crate) fn screen(s: &State, t: &'static Tokens, step: Step, phone: bool, lay
         Step::Meet => {
             // Before the answer, the way on is in Nina's own card.
             let apart = phone && s.first_run.crew.asked.is_some();
-            let foot = apart.then(|| phone_foot(foot(s, t, true), ways_on(s, t, true).into_iter().rev()));
+            let foot = apart.then(|| phone_foot(t, foot(s, t, true), ways_on(s, t, true).into_iter().rev()));
             page(t, "onboarding-meet", bar(2), 640.0, phone, meet(s, t, phone, apart), foot)
         }
         Step::Apps => {
@@ -383,10 +387,13 @@ fn foot(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     } else if run.refused_for_good() {
         return None;
     } else if let Some(agent) = s.new_hire_agent() {
-        format!(
-            "Everyone thinks with {} and is set to Ask me first. You can change both for each of them later.",
-            model::setup::agents::crew_name(&agent.id, &agent.name)
-        )
+        let ai = model::setup::agents::crew_name(&agent.id, &agent.name);
+        // It stays on screen there, over the list.
+        if phone {
+            format!("Everyone thinks with {ai} and asks you first.")
+        } else {
+            format!("Everyone thinks with {ai} and is set to Ask me first. You can change both for each of them later.")
+        }
     } else {
         let set_up = Button::new("Set up an AI").variant(ButtonVariant::Secondary).size(button_size(phone, ButtonSize::Xs)).build(t).key("crew-meet-set-up-ai").on_press(
             |s: &mut State| {
@@ -532,14 +539,15 @@ fn person_row(s: &State, t: &'static Tokens, at: usize, p: &Candidate, told: boo
         Hire::Refused(why) if !told => (why, false),
         _ => return out,
     };
-    // Under the row, so a phone gives it the whole width.
-    let why = refused(t, why.clone(), phone).key("why");
+    // Under the row, so a phone gives it more width. The button there says "Try again" itself.
+    let why = if phone && again { why.trim_end_matches(TRY_AGAIN) } else { why.as_str() };
+    let why = refused(t, why.to_owned(), phone).key("why");
     out.child(
         col()
             .w_full()
             .gap(8.0)
             .items_start()
-            .pl(if phone { 14.0 } else { 58.0 })
+            .pl(58.0)
             .pr(14.0)
             .pb(12.0)
             .child(why)

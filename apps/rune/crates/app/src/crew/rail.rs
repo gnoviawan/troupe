@@ -81,13 +81,13 @@ pub fn body(
     let waiting = super::today::things_waiting(s);
     if waiting > 0 {
         today = if collapsed {
-            let place = el().absolute(7.0, 7.0).size(16.0, 16.0);
+            let place = el().absolute(1.0, 1.0).size(28.0, 28.0);
             let help = format!("Today · {}", needs_you_label(waiting));
             today
                 .label(format!("Today, {}", needs_you_label(waiting)))
                 .help(help)
                 .help_side(rune::Side::Right)
-                .child(place.child(dot(t.colors.warning, t.colors.rail_ground, 16.0).key("crew-nav-Today-dot")))
+                .child(place.child(dot(t.colors.warning, t.colors.rail_ground, 28.0).key("crew-nav-Today-dot")))
         } else {
             today.child(count_pill(t, waiting, "crew-nav-Today-count", false))
         };

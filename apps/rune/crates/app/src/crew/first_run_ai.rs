@@ -12,7 +12,7 @@ use ui::settings::{StatusTone, card};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::first_run::{Path, Step};
-use super::first_run_view::{button_size, footer, heading, named, note, phone_foot, set_up_later, small, state_word};
+use super::first_run_view::{TRY_AGAIN, button_size, footer, heading, named, note, phone_foot, set_up_later, small, state_word};
 use crate::State;
 use crate::first_run_agents::{icon_data, tone};
 
@@ -151,7 +151,7 @@ pub(super) fn step(s: &State, t: &'static Tokens, phone: bool) -> (El, Option<El
     let missing = nobody.then(|| note(t, "Connect one to continue", phone));
     let (later, next) = (set_up_later(t, phone), next_button(s, t, chosen, phone));
     if phone {
-        return (page, Some(phone_foot(missing.map(El::w_full), [next, later])));
+        return (page, Some(phone_foot(t, missing.map(El::w_full), [next, later])));
     }
     (page.child(footer().children(missing).child(later).child(next)), None)
 }
@@ -189,7 +189,8 @@ fn ai_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool, p
     let why = failed.cloned().or_else(|| rules::crew_why(&name, status));
     let why_open = why.is_some() && step.guides.contains(&entry.id);
     let trouble = failed.map(|_| {
-        let line = format!("{name} couldn't be set up. Try again.");
+        // On a phone the button right under it says the rest.
+        let line = format!("{name} couldn't be set up.{}", if phone { "" } else { TRY_AGAIN });
         text(line).key("detail").font(small(phone, 400.0)).color(c.destructive).role("alert").wrap().w_full()
     });
     // A phone has no room for it beside the buttons, so it goes under the row.
@@ -250,7 +251,7 @@ fn ai_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool, p
             .label(format!("{label}: {name}"))
             .on_press(move |s: &mut State| if status == Status::NeedsSignIn { s.onboarding_open_sign_in(&id) } else { s.crew_set_up_ai(&id) });
         match under.take() {
-            Some(trouble) => under = Some(col().key("trouble").w_full().gap(8.0).items_start().px(14.0).pb(12.0).child(trouble).child(action)),
+            Some(trouble) => under = Some(col().key("trouble").w_full().gap(8.0).items_start().pl(50.0).pr(14.0).pb(12.0).child(trouble).child(action)),
             None => end = end.child(action),
         }
     }

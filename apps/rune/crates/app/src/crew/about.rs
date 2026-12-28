@@ -310,7 +310,7 @@ fn head(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
 /// the sixth is in view and says that there is more.
 fn tabs(s: &State, t: &Tokens, phone: bool) -> El {
     let c = &t.colors;
-    let (side, gap, fade) = if phone { (8.0, 0.0, 16.0) } else { (12.0, 2.0, 24.0) };
+    let (side, gap, fade) = if phone { (6.0, 0.0, 16.0) } else { (12.0, 2.0, 24.0) };
     let high = if phone { 44.0 } else { 36.0 };
     let mut strip = row()
         .key(TABS)

@@ -192,13 +192,14 @@ impl Draw<'_> {
             .gap(2.0)
             .justify_center()
             .radius(10.0)
-            .fill(if on { c.foreground.alpha(0.1) } else { c.card })
+            .fill(c.card)
             .focus_ring(2.0, 2.0, c.focus_ring)
             .child(text(name).font(sans(if self.phone { 15.0 } else { 14.0 }, 500.0, 20.0)).color(c.foreground))
             .child(detail(self.t, says, self.phone));
         let out = if self.phone { out.w_full() } else { out.w(0.0).grow(1.0).min_w(0.0) };
-        // Only the fill says which one is picked, so picking one moves nothing.
-        let out = if on { out } else { shadows(out, &self.t.shadows.shadow_control) };
+        // The ring is drawn inside the card, so picking one moves nothing.
+        let out = shadows(out, &self.t.shadows.shadow_control);
+        let out = if on { out.border(1.5, c.foreground) } else { out };
         if self.locked || level == Level::Unknown {
             return out.disabled(true).opacity(0.6);
         }
@@ -507,7 +508,7 @@ impl Draw<'_> {
         let words = if self.x.plan_unknown {
             format!("At most {looks}")
         } else {
-            format!("At most {looks}, and none above {}% of a plan", self.x.stop_at_percent)
+            format!("At most {looks}, and none once your AI plan is past {}%", self.x.stop_at_percent)
         };
         let glyph = if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT };
         shell("crew-initiative-limits-fold", self.phone)

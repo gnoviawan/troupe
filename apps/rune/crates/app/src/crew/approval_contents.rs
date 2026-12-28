@@ -183,35 +183,41 @@ pub(super) fn view(
         } else {
             sans(14.0, 400.0, 20.0)
         };
-        let note = text(said.clone())
+        let leads = said.find(". ").filter(|_| away && words.missing.in_part());
+        // The link stays in one piece: its last word alone on a line says nothing.
+        let drawn = match leads {
+            Some(at) => format!("{}{}", &said[..at + 2], said[at + 2..].replace(' ', "\u{a0}")),
+            None => said.clone(),
+        };
+        let end = drawn.len();
+        let note = text(drawn)
             .font(font)
             .color(c.muted_foreground)
             .wrap()
             .min_w(0.0)
             .shrink()
             .key(format!("crew-approval-missing-{id}"));
-        let leads = said.find(". ").filter(|_| away && words.missing.in_part());
         parts.push(match leads {
-            Some(at) => read_on(s, t, r, note, said, at + 2, phone),
+            Some(at) => read_on(s, t, r, note, said, at + 2..end, phone),
             None => note,
         });
     }
     (!parts.is_empty()).then(|| col().w_full().gap(10.0).items_start().children(parts))
 }
 
-/// The line that says what is left out, all of it one press that opens the chat. The words from
-/// `from` on say what the press does.
+/// The line that says what is left out, all of it one press that opens the chat. The words at
+/// `link` say what the press does.
 fn read_on(
     s: &State,
     t: &'static Tokens,
     r: &ApprovalRequest,
     note: El,
     said: String,
-    from: usize,
+    link: std::ops::Range<usize>,
     phone: bool,
 ) -> El {
     let c = &t.colors;
-    let link = Span::new(from, said.len())
+    let link = Span::new(link.start, link.end)
         .color(c.foreground)
         .underline(c.muted_foreground);
     row()

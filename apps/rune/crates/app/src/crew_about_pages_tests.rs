@@ -94,7 +94,11 @@ fn the_brain_names_the_ai_its_model_and_the_sign_in() {
     for size in [DESKTOP, PHONE] {
         let rt = show(crew::about_brain_scene, size);
         assert!(says(&rt, "Thinks with"));
-        assert!(says(&rt, "Assistant · its usual model (Large)"));
+        if size == PHONE {
+            assert!(says(&rt, "Assistant") && says(&rt, "Its usual model (Large)"), "a line each");
+        } else {
+            assert!(says(&rt, "Assistant · its usual model (Large)"));
+        }
         assert!(!present(&rt, "crew-brain-signed-out"), "nothing is known about the sign-in of this one");
     }
 }
@@ -245,8 +249,11 @@ fn recent_runs_leave_out_what_the_row_says_and_call_a_stop_a_stop() {
         let rt = show(crew::routines_runs_scene, size);
         assert!(!present(&rt, "crew-routine-run-failed"), "the routine's row says it");
         let stopped = text_of(&rt, "crew-routine-run-line-stopped").expect("the stopped run");
-        let name = if size == DESKTOP { "Check the shop inbox for wholesale orders · " } else { "" };
-        assert_eq!(stopped, format!("{name}Stopped by you"));
+        if size == DESKTOP {
+            assert_eq!(stopped, "Check the shop inbox for wholesale orders · Stopped by you");
+        } else {
+            assert!(stopped.starts_with("Stopped by you · ") && stopped.len() > 20, "and when: {stopped}");
+        }
         let (first, runs) = (rect(&rt, "crew-routines-card"), rect(&rt, "crew-routine-runs-list"));
         assert_eq!((first[0], first[2]), (runs[0], runs[2]), "both lists have the same edges");
     }

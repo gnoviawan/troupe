@@ -54,6 +54,7 @@ fn leo(s: &mut State, extra: &Value) {
     s.open_crew_about("leo");
     s.select_about_tab(AboutTab::Initiative);
     s.crew_initiative_watched(&json!({ "members": [settings("leo", extra)], "ideas": [] }));
+    s.crew_rules_learned(&json!({ "rules": [] }));
 }
 
 fn two_looks() -> Value {

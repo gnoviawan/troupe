@@ -54,13 +54,13 @@ pub(super) fn title(t: &Tokens, words: &str, phone: bool) -> El {
         .truncate_fade_width(FADE)
 }
 
-/// The quiet words under a row's title.
+/// The quiet words under a row's title. A phone has fewer of them on a line, so they get more lines.
 pub(super) fn detail(t: &Tokens, words: &str, phone: bool) -> El {
     text(words.to_owned())
         .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
         .color(t.colors.muted_foreground)
         .wrap()
-        .max_lines(2)
+        .max_lines(if phone { 4 } else { 2 })
 }
 
 /// A title over its detail, taking the room its row has left. Nothing is drawn for no detail.

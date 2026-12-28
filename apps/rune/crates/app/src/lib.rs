@@ -2009,6 +2009,8 @@ pub fn app_with(spec: AppSpec<State>) -> rune::App<State> {
         // closed window (React's `ErrorBoundary`).
         .recover_panics_with(crash_screen::view)
         .on_panic(crash_screen::caught)
+        // Only a picture taken with `--settle` asks.
+        .settle_ready(std::time::Duration::from_secs(5), |s: &State| s.crew_faces.settled())
         .font_smoothing(FontSmoothing::HintedGpu)
         .on_ime(editor_host::on_ime)
         .on_focus(notify::on_focus)

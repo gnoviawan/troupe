@@ -1314,10 +1314,13 @@ async function run() {
     const before = looks()
     await clickKey('crew-routine-save')
     await pollGone('the routine dialog', { key: 'crew-routine-dialog' }, 60_000)
+    // Every routine here watches the same shop, so only the name tells the new one.
+    const made = { keyPrefix: 'crew-routine-switch-', text: 'Tell me about the new order' }
+    const row = await poll('the new routine by its name', made, 15_000)
+    orderRoutine = row.key.slice('crew-routine-switch-'.length)
     const words = 'New in Fake shop, checked every 5 minutes'
-    const line = { keyPrefix: 'crew-routine-line-', contains: words }
-    const row = await poll('the new routine in plain words', line, 15_000)
-    orderRoutine = row.key.slice('crew-routine-line-'.length)
+    const line = { key: `crew-routine-line-${orderRoutine}`, contains: words }
+    await poll('the new routine in plain words', line, 15_000)
     const added = await snapSettled('routine-app-added')
     // An edit has what is stored, and asks the app nothing.
     await clickKey(`crew-routine-more-${orderRoutine}`)

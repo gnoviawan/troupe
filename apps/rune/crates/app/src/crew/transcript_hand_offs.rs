@@ -183,7 +183,8 @@ impl<'a> HandedOff<'a> {
                 let (words, names) = answered(post.body);
                 super::transcript::post_body(self.t, key, &words, self.phone).spans(names)
             } else {
-                super::transcript::post_body(self.t, key, post.body, self.phone)
+                // What it is about and the question are one message.
+                super::transcript::post_body(self.t, key, &post.body.replace("\n\n", "\n"), self.phone)
             });
         }
         Some(out)

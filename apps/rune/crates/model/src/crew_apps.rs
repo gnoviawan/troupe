@@ -32,7 +32,7 @@ pub static SHELF: [ShelfApp; 8] = [
     ShelfApp {
         listing: "com.buffer/mcp",
         title: "Buffer",
-        line: "Plan and schedule posts for Instagram, Facebook and TikTok",
+        line: "Plan and schedule social media posts",
         jobs: &[
             "instagram",
             "facebook",
@@ -92,7 +92,7 @@ pub fn on_shelf(listing: &str) -> Option<&'static ShelfApp> {
 /// Whether every word of `query` is in the app's name or its line.
 #[must_use]
 pub fn shelf_matches(app: &ShelfApp, query: &str) -> bool {
-    let words = format!("{} {}", app.title, app.line).to_lowercase();
+    let words = format!("{} {} {}", app.title, app.line, app.jobs.join(" ")).to_lowercase();
     query
         .to_lowercase()
         .split_whitespace()

@@ -100,11 +100,11 @@ fn disabled(rt: &Runtime<State>, key: &str) -> bool {
     all.iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).disabled
 }
 
-/// The card of the level a member has is the one with the fill of a picked thing.
+/// The card of the level a member has is the one with the ring of a picked thing.
 fn picked(rt: &Runtime<State>, level: &str) -> bool {
     let (key, all) = (format!("crew-initiative-level-{level}"), rt.elements());
     let card = all.iter().find(|e| e.key.as_deref() == Some(key.as_str()) && !e.exiting).unwrap_or_else(|| panic!("no {key}"));
-    card.fill == rt.state.tokens().colors.foreground.alpha(0.1)
+    card.border_color == Some(rt.state.tokens().colors.foreground)
 }
 
 /// With a dialog that has come to rest.

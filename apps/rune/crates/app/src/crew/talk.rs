@@ -197,7 +197,7 @@ pub(super) fn written(look: Look, column: f32, files: Option<El>, copy: Option<E
     let files = files.min_w(0.0).max_w(if look.phone { 304.0 } else { column * 0.75 });
     col()
         .w_full()
-        .gap(4.0)
+        .gap(8.0)
         .child(row().w_full().justify_end().child(files))
         .children(words.map(|words| bubble(look, column, copy, words)))
 }

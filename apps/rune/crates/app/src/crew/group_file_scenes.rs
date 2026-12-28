@@ -67,13 +67,18 @@ fn opened(s: &mut State, state: Opened) {
     s.crew_ui.rooms.group_mut(GROUP).opened.insert("orders".into(), state);
 }
 
-/// `--scene crew-group-files`: pictures and a file under a message, the file open, and a picture
-/// without words.
-pub fn group_files_scene(s: &mut State) {
+/// The same with its pictures here.
+fn talked(s: &mut State) {
     conversation(s);
     for id in ["label-front", "label-back", "shelf"] {
         picture(s, id, Some(LABEL));
     }
+}
+
+/// `--scene crew-group-files`: pictures and a file under a message, the file open, and a picture
+/// without words.
+pub fn group_files_scene(s: &mut State) {
+    talked(s);
     opened(s, Opened::Here(ORDERS.as_bytes().to_vec()));
 }
 
@@ -88,7 +93,7 @@ pub fn group_files_missing_scene(s: &mut State) {
 
 /// `--scene crew-group-files-box`: what waits in the box to go with the words.
 pub fn group_files_box_scene(s: &mut State) {
-    conversation(s);
+    talked(s);
     let image = |id: &str, name: &str| Attachment::Image {
         id: id.into(),
         name: name.into(),
@@ -116,7 +121,7 @@ pub fn group_files_box_scene(s: &mut State) {
 
 /// `--scene crew-group-files-box-many`: eight files with long names, one row on a phone.
 pub fn group_files_box_many_scene(s: &mut State) {
-    conversation(s);
+    talked(s);
     let names = ["september-wholesale-orders.csv", "price-list-for-cafes-2026.csv", "delivery-route-monday-morning.csv", "stock-count-of-the-warehouse.csv"];
     let sheet = |n: usize| Attachment::FileEmbed {
         id: format!("scene-{n}"),

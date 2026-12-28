@@ -81,7 +81,7 @@ pub fn media_blocks<S: 'static>(t: &'static Tokens, key: &str, attachments: &[At
     }
     let set: Rc<[ChatImage]> = model::chat_media::images_of(attachments).into();
     let is_tile = |item: &&Attachment| !matches!(item, Attachment::Text { .. });
-    let alone = stands != Stands::Result && attachments.iter().filter(is_tile).count() == 1;
+    let alone = (stands != Stands::Result && attachments.iter().filter(is_tile).count() == 1).then_some(stands);
     let mut image_at = 0;
     let mut squares = Vec::new();
     let mut texts = Vec::new();

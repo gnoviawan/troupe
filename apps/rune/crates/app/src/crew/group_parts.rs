@@ -79,6 +79,11 @@ pub(super) fn setting(t: &Tokens, key: &str, title: &str, note: &str, control: E
     out.key(key.to_owned()).w_full().min_h(52.0).px(14.0)
 }
 
+/// The picker of a `wide` [`setting`]: under its words it is as wide as what it says.
+pub(super) fn under_words(picker: El, phone: bool) -> El {
+    if phone { row().w_full().child(picker) } else { picker }
+}
+
 /// "Ask me first" or "Without asking".
 pub(super) fn before_acting(
     t: &Tokens,
@@ -114,9 +119,7 @@ pub(super) fn before_acting(
 /// What "Without asking" lets happen, as a teammate's Brain tab warns of it. It speaks of those who
 /// are set to it as well, because the others still ask.
 pub(super) fn at_once(t: &Tokens, key: &str, phone: bool) -> El {
-    const FIRST: &str = "Teammates set to Without asking start at once, also on things that can't be undone.";
-    let warn = t.colors.warning;
-    let words = format!("{FIRST} {}", super::approval_settings::ALWAYS_ASKS);
+    const FIRST: &str = "Teammates set to Without asking start at once and don't ask you first.";
     row()
         .key(key.to_owned())
         .w_full()
@@ -124,16 +127,19 @@ pub(super) fn at_once(t: &Tokens, key: &str, phone: bool) -> El {
         .py(12.0)
         .gap(12.0)
         .items_start()
-        .child(icon(&i::ALERT_TRIANGLE, 14.0).color(warn).mt(2.0).a11y_hidden())
-        .child(
-            text(words)
-                .font(if phone { sans(15.0, 400.0, 22.0) } else { sans(12.0, 400.0, 18.0) })
-                .color(t.colors.muted_foreground)
-                .spans(vec![Span::new(0, FIRST.len()).color(warn)])
-                .wrap()
-                .grow(1.0)
-                .min_w(0.0),
-        )
+        .child(icon(&i::ALERT_TRIANGLE, 14.0).color(t.colors.warning).mt(2.0).a11y_hidden())
+        .child(warned(t, FIRST, phone))
+}
+
+/// `first` in amber, and in quiet words after it what always asks all the same.
+pub(super) fn warned(t: &Tokens, first: &str, phone: bool) -> El {
+    text(format!("{first} {}", super::approval_settings::ALWAYS_ASKS))
+        .font(if phone { sans(15.0, 400.0, 22.0) } else { sans(12.0, 400.0, 18.0) })
+        .color(t.colors.muted_foreground)
+        .spans(vec![Span::new(0, first.len()).color(t.colors.warning)])
+        .wrap()
+        .grow(1.0)
+        .min_w(0.0)
 }
 
 /// What a line under "Before anyone acts" is about.

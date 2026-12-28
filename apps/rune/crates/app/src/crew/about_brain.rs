@@ -202,14 +202,20 @@ fn thinks_with(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, l
     let locked = locked(s);
     let id = brain_agent(m);
     let config = agents.iter().find(|a| a.id == id);
-    let model = if brain_model(m).is_some() { model_label(s, m) } else { usual(s, m).replacen("Its", "its", 1) };
+    let model = model_label(s, m);
     let mut known = None;
     let (name, under) = match config {
         Some(agent) => {
             let ai = model::setup::agents::crew_name(id, &agent.name);
             known = s.sign_in_known(id, &ai, member_chat_id(s, m).as_deref());
-            let signed_in = known.as_ref().filter(|known| known.missing.is_none());
-            (format!("{ai} · {model}"), signed_in.map(|known| known.words.clone()).unwrap_or_default())
+            let signed_in = known.as_ref().filter(|known| known.missing.is_none()).map(|known| known.words.clone());
+            if phone {
+                // Its line has no room for both.
+                (ai, std::iter::once(model).chain(signed_in).collect::<Vec<_>>().join("\n"))
+            } else {
+                let model = if brain_model(m).is_some() { model } else { model.replacen("Its", "its", 1) };
+                (format!("{ai} · {model}"), signed_in.unwrap_or_default())
+            }
         }
         None if agents.is_empty() => ("Loading…".to_owned(), String::new()),
         None => ("No AI picked".to_owned(), format!("The one {} had is no longer on your computer.", m.name)),
@@ -416,20 +422,12 @@ fn mode_card(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, lay
     };
     let mut rows = vec![first];
     if allow {
-        let words = format!("{name} starts at once, also on things that can't be undone. {}", crate::crew::approval_settings::ALWAYS_ASKS);
-        let warn = &t.colors.warning;
+        let first = format!("{name} starts at once and doesn't ask you first.");
         rows.push(
             shell("crew-brain-allow-warning", phone)
                 .items_start()
-                .child(icon(&i::ALERT_TRIANGLE, 14.0).color(*warn).mt(2.0).a11y_hidden())
-                .child(
-                    text(words)
-                        .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 22.0 } else { 18.0 }))
-                        .color(*warn)
-                        .wrap()
-                        .grow(1.0)
-                        .min_w(0.0),
-                ),
+                .child(icon(&i::ALERT_TRIANGLE, 14.0).color(t.colors.warning).mt(2.0).a11y_hidden())
+                .child(crate::crew::group_parts::warned(t, &first, phone)),
         );
     }
     card(t, "crew-brain-mode-card", rows)

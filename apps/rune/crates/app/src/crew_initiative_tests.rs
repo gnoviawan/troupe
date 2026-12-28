@@ -67,9 +67,10 @@ fn rows(s: &State) -> Vec<String> {
     s.crew_ui.initiative.rows().into_iter().map(|(id, _)| id.to_owned()).collect()
 }
 
+/// The words of one element. A space that keeps words together reads as any other.
 pub(crate) fn text_of(rt: &Runtime<State>, key: &str) -> Option<String> {
     let info = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting)?;
-    info.text
+    info.text.map(|text| text.replace('\u{a0}', " "))
 }
 
 pub(crate) fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
