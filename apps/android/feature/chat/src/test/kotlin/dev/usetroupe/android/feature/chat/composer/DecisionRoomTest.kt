@@ -384,15 +384,13 @@ class DecisionRoomTest {
         chat()
         composeRule.mainClock.advanceTimeBy(1_000)
         val asked = Ask("it arrives", command("moves", lines(37)), answers, others = emptyList())
-        listOf(asked, asked.copy(name = "words fold it", composer = asked.composer.copy(draft = typed)), asked.copy(name = "it opens again")).forEach { next ->
+        val cut = listOf(asked, asked.copy(name = "words fold it", composer = asked.composer.copy(draft = typed)), asked.copy(name = "it opens again")).flatMap { next ->
             ask = next
             composeRule.mainClock.advanceTimeByFrame()
             composeRule.mainClock.advanceTimeByFrame()
-            repeat(30) { frame ->
-                assertEquals("${next.name}, frame $frame", emptyList<String>(), problems())
-                composeRule.mainClock.advanceTimeByFrame()
-            }
+            (0 until 30).flatMap { frame -> problems().map { "${next.name}, frame $frame: $it" }.also { composeRule.mainClock.advanceTimeByFrame() } }
         }
+        assertEquals(emptyList<String>(), cut)
     }
 
     /** Down to a room with no Allow. The lowest ones before it have one row for the question and the first line. */
