@@ -274,7 +274,7 @@ pub(crate) fn member_card(s: &State, t: &'static Tokens, session: &str, phone: b
     // As wide as the composer under it.
     let host = crate::composer::Host::Chat(session.to_owned());
     let gutter = if phone { 16.0 } else { crate::composer::chat_gutter(s.composer_narrow(&host)) };
-    Some(col().w_full().items_center().px(gutter).pt(12.0).child(card.max_w(ui::chat::COLUMN_MAX_W)))
+    Some(col().w_full().items_center().px(gutter).pt(12.0).child(card.max_w(ui::chat::COLUMN_MAX_W)).children(super::apart::under_card(s, t, m, phone)))
 }
 
 /// The ⋯ of a card: the way to the Crew workspace, by name.

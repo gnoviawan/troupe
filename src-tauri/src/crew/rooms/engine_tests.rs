@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! What people see of a group's turns: who answers, in what order, and what
-//! ends them. Members run on scripted agents, each with a personal chat and one
-//! for the group.
+//! ends them. Members run on scripted agents, each with a personal chat, one for
+//! the group, one for teammates and one for its own ideas.
 //!
 //! `until` gives up before the slow round of the queue, so whatever it waits
 //! for did not need it.
@@ -15,6 +15,7 @@ use crate::acp::events;
 use crate::acp::manager::FakeTurn;
 use crate::acp::session_persistence::{SessionPersistence, SessionRegistration};
 use crate::acp::{AgentId, SessionId};
+use crate::crew::place::Place;
 use crate::crew::rooms::model::{chat_turn_id, Cause};
 use crate::crew::rooms::store::DB_FILE_NAME;
 use crate::crew::{test_member, CrewGroup, MemberId};
@@ -60,6 +61,16 @@ fn group_chat_of(member: &str) -> String {
     chat_in(GROUP, member)
 }
 
+/// The chat `member` has for what teammates hand it outside a group.
+fn teammates_chat_of(member: &str) -> String {
+    format!("{member}-teammates")
+}
+
+/// The chat `member` has for what it begins by itself.
+fn ideas_chat_of(member: &str) -> String {
+    format!("{member}-ideas")
+}
+
 fn chat_in(group: &str, member: &str) -> String {
     format!("{member}-{group}")
 }
@@ -68,7 +79,11 @@ fn chat_in(group: &str, member: &str) -> String {
 fn chats_of(member: &str) -> Vec<String> {
     let own_group = format!("{member}-group");
     let groups = [GROUP, &own_group];
-    let mut chats = vec![chat_of(member)];
+    let mut chats = vec![
+        chat_of(member),
+        teammates_chat_of(member),
+        ideas_chat_of(member),
+    ];
     chats.extend(groups.iter().map(|group| chat_in(group, member)));
     chats
 }
@@ -85,8 +100,7 @@ fn group(members: &[&str], lead: Option<&str>) -> CrewGroup {
     .unwrap()
 }
 
-/// A crew of `members`, each with an open personal chat, in one group for which
-/// each has a chat too.
+/// A crew of `members`, each with an open chat for every place, in one group.
 fn crew(dir: &std::path::Path, members: &[&str], lead: Option<&str>) -> Arc<CrewStore> {
     let crew = Arc::new(CrewStore::open(dir));
     hire(&crew, members, lead);
@@ -99,6 +113,8 @@ fn hire(crew: &CrewStore, members: &[&str], lead: Option<&str>) {
         let hire = view.state.member(id).unwrap().created_at;
         crew.set_member_chat(&MemberId::parse(id).unwrap(), hire, Some(&chat_of(id)))
             .unwrap();
+        crew.chat_in_place(id, &Place::Teammates, &teammates_chat_of(id));
+        crew.chat_in_place(id, &Place::Initiative, &ideas_chat_of(id));
     }
     crew.upsert_group(group(members, lead)).unwrap();
     for id in members {
@@ -200,15 +216,17 @@ impl Host {
             .install_scripted_agent_with_chats(agent_of(member), chats_of(member), turns)
     }
 
-    /// The chat `member` works in now. When it is idle, the group's once it
-    /// worked there.
+    /// The chat `member` works in now. When it is idle, the group's or the one
+    /// for teammates once it worked there.
     fn works_in(&self, member: &str) -> String {
-        let (own, group) = (chat_of(member), group_chat_of(member));
-        let sink = &self.engine.sink;
-        if sink.is_busy(&own) || sink.works_for(&group).is_none() {
+        let (own, sink) = (chat_of(member), &self.engine.sink);
+        if sink.is_busy(&own) {
             return own;
         }
-        group
+        let others = [group_chat_of(member), teammates_chat_of(member)];
+        let busy = others.iter().find(|chat| sink.is_busy(chat));
+        let worked = || others.iter().find(|chat| sink.works_for(chat).is_some());
+        busy.or_else(worked).cloned().unwrap_or(own)
     }
 
     /// None of `member`'s chats runs a turn.
@@ -276,10 +294,13 @@ impl Host {
 
     /// The agent of `member` says `text` in the turn it runs.
     fn say(&self, member: &str, text: &str) {
-        let chat = self.works_in(member);
+        self.say_in(&self.works_in(member), member, text);
+    }
+
+    fn say_in(&self, chat: &str, member: &str, text: &str) {
         let event = events::MessageChunkEvent {
             agent_id: agent_of(member),
-            session_id: SessionId(chat.clone()),
+            session_id: SessionId(chat.to_string()),
             role: events::ChunkRole::Agent,
             content: ContentBlock::Text(TextContent::new(text)),
             message_id: None,
@@ -288,7 +309,7 @@ impl Host {
         };
         events::fan_out(
             self.acp.sinks(),
-            Some(&chat),
+            Some(chat),
             events::EVENT_MESSAGE_CHUNK,
             &event,
         );

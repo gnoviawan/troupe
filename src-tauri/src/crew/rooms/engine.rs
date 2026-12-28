@@ -31,13 +31,15 @@ mod in_chat;
 pub(crate) use in_chat::{
     asks_first, at_work_in, began_alone, cannot_tell_work, chat_turn_of, helper_works,
     installed_work_for, is_for_a_group, member_turn_of, open_work_asks_for, reported_in,
-    reports_to, turn_asks_for, wakes_for, was_stopped, work_turn, AsksFor, WorkFor,
+    reports_to, turn_asks_for, wakes_for, work_turn, AsksFor, WorkFor,
 };
 mod late;
 pub(crate) use late::shown_in;
 mod look_back;
 pub use look_back::{LookBack, LookBackError};
 mod moves;
+mod outside;
+pub(crate) use outside::own_work_in;
 mod take_back;
 
 use super::live::{self, Live};
@@ -515,7 +517,8 @@ impl RoomsEngine {
         if turn.cause.origin() == TurnOrigin::Host && is_paused(crew, &member.id) {
             return self.store.set_waiting(&turn.id, Waiting::Paused);
         }
-        let chat = crew.chat_in(member, &turn.place());
+        let place = self.place_for(turn)?;
+        let chat = crew.chat_in(member, &place);
         if chat.is_some_and(|chat| self.sink.is_busy(chat)) {
             return self.store.set_waiting(&turn.id, Waiting::Busy);
         }

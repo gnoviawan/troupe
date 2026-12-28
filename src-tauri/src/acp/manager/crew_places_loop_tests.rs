@@ -44,6 +44,8 @@ async fn the_first_tool_call_of_a_chat_that_is_being_opened_is_the_members() {
     for (name, place) in [
         ("loop-opens-own", Place::Personal),
         ("loop-opens-in-group", in_group),
+        ("loop-opens-for-teammates", Place::Teammates),
+        ("loop-opens-for-ideas", Place::Initiative),
     ] {
         let mut member = crate::crew::test_member(name);
         member.approvals = SubagentApprovals::AllowAll;

@@ -23,7 +23,9 @@
 //! ([`turn_asks_for`]). Then only a mode that asks about everything counts,
 //! and the member's own mode comes back at its next own turn. When the agent
 //! does not take that mode back, the chat stays in the stricter one and the
-//! view says so ([`NotSet`]).
+//! view says so ([`NotSet`]). Outside a group the same holds for what a teammate
+//! that asks first handed over, however many hands it went through, and for
+//! everything in the chat a member has for its own ideas.
 //!
 //! Claude also runs what the user allowed in its own settings files without a
 //! request, in every mode. So the session of a chat that must ask is held to
@@ -728,7 +730,13 @@ impl CrewStore {
     pub fn asking_chat_reach(&self, chat: &str) -> Option<u8> {
         self.member_of_chat(chat)?;
         let is_starting = self.asking.starting.lock().contains(chat);
-        if is_starting || self.asks_for_its_place(chat) || open_work_asks_for(chat).is_some() {
+        // The next turn of a chat for teammates may be from any of them.
+        let may_ask = self.asks_without_a_turn(chat) && anyone_asks(&self.state());
+        if is_starting
+            || may_ask
+            || self.asks_for_its_place(chat)
+            || open_work_asks_for(chat).is_some()
+        {
             return Some(ASKS);
         }
         own_reach(&self.member_working_in(chat)?)
@@ -748,13 +756,29 @@ fn own_reach(member: &CrewMember) -> Option<u8> {
 
 /// What a chat of `member` for `place` is opened to ask about. A group that has
 /// its members ask is known by then, so its chat asks from its first turn on
-/// and is not reopened for it.
+/// and is not reopened for it. So does a chat for the member's own ideas, and
+/// one for teammates while anyone on the crew asks first: an agent cannot
+/// always open a chat again that has nothing in it, so its first turn could
+/// not get the rules it needs.
 pub(super) fn opening_ask_rules(crew: &CrewState, member: &CrewMember, place: &Place) -> AskRules {
-    let group = place.group().and_then(|id| crew.group(id));
-    if group.is_some_and(|group| group.approvals != SubagentApprovals::AllowAll) {
+    let asks = match place {
+        Place::Personal => false,
+        Place::Group { id } => crew
+            .group(id)
+            .is_some_and(|group| group.approvals != SubagentApprovals::AllowAll),
+        Place::Teammates => anyone_asks(crew),
+        Place::Initiative => true,
+    };
+    if asks {
         return AskRules::for_reach(ASKS);
     }
     own_ask_rules(member)
+}
+
+/// Whether a teammate could hand over work that asks first.
+fn anyone_asks(crew: &CrewState) -> bool {
+    let mut members = crew.members.iter();
+    members.any(|member| member.approvals != SubagentApprovals::AllowAll)
 }
 
 /// What the member's own setting needs. A turn that needs more has the session
@@ -819,7 +843,7 @@ fn agent_kind(acp: &AcpManager, agent: &AgentId, member: &CrewMember) -> String 
 /// Call right before the agent gets the turn `turn`, with the turn claimed, so
 /// no other turn runs in the chat. A turn that is for a group that asks, goes
 /// on with one, runs beside a helper of one, or runs in the chat for one needs
-/// an asking mode whatever the member is set to, and leaves the member's own mode to come back at the
+/// an asking mode, and so does what a teammate that asks handed over, whatever the member is set to, and leaves the member's own mode to come back at the
 /// next turn that is not. Keep what it answers until the turn runs. A chat that
 /// is no member's costs one index lookup.
 pub async fn before_turn(
@@ -835,8 +859,13 @@ pub async fn before_turn(
     let Some(member) = store.member_working_in(&chat.0) else {
         return Ok(None);
     };
-    let asks_for =
-        turn_asks_for(&chat.0, turn, origin).or_else(|| store.place_asks_for(&chat.0));
+    let asks_for = match store.place_asks_for(&chat.0) {
+        // Nothing a turn is for makes this one less strict.
+        Some(AsksFor::Alone) => Some(AsksFor::Alone),
+        for_place => turn_asks_for(&chat.0, turn, origin).or(for_place),
+    };
+    let is_unknown = turn.is_none() && store.asks_without_a_turn(&chat.0);
+    let asks_for = asks_for.or_else(|| is_unknown.then_some(AsksFor::Unknown));
     let starts = asks_for
         .is_some()
         .then(|| AskingTurn::begin(&store, &chat.0));

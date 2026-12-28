@@ -29,6 +29,7 @@ mod late;
 pub use late::Late;
 mod look_back;
 pub use look_back::{By, Look, Piece, PieceId};
+mod outside;
 mod take_back;
 pub use take_back::TakeBack;
 

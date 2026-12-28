@@ -64,7 +64,8 @@ enum Go {
     Member(String, Option<String>),
     /// A chat with no teammate behind it.
     Chat(String),
-    /// What a teammate does for a group: the group, or the chat alone once that is gone.
+    /// What a teammate does for a group or apart from the user: the group while it exists, else the
+    /// chat alone.
     Work(String),
     Routine(String),
     /// A group, at one of its turns.
@@ -74,7 +75,9 @@ enum Go {
 impl Go {
     fn of(s: &State, entry: &Row) -> Option<Go> {
         match entry.what {
-            What::Waiting(r) if s.crew.only_to_read(&r.session_id) => Some(Go::Work(r.session_id.clone())),
+            What::Waiting(r) | What::Auto(r) | What::Answered(r) | What::Expired(r) if s.crew.only_to_read(&r.session_id) => {
+                Some(Go::Work(r.session_id.clone()))
+            }
             What::Waiting(r) | What::Auto(r) | What::Answered(r) | What::Expired(r) => match s.crew_approval_member(r) {
                 Some(m) => Some(Go::Member(m.id.clone(), r.turn_id.clone())),
                 None if r.is_pending() && !r.session_id.is_empty() => Some(Go::Chat(r.session_id.clone())),
@@ -94,10 +97,18 @@ impl Go {
         }
     }
 
-    /// Where a hand-off was made: its group, or the chat of who asked.
+    /// Where a hand-off was made: its group, or the chat of who asked where they asked it.
     fn hand_off(s: &State, turn: &Turn) -> Option<Go> {
         if let Some(id) = &turn.group_id {
             return s.group_named(id).map(|group| Go::Group(group.id.clone(), turn.id.clone()));
+        }
+        // Neither of the two talked with the user there, so their own chat has nothing of it.
+        let apart = match &turn.from_member_id {
+            Some(_) => s.asked_apart(turn),
+            None => turn.chat_id.as_deref().and_then(|chat| s.apart(chat)),
+        };
+        if let Some(seat) = apart {
+            return Some(Go::Work(seat.chat.to_owned()));
         }
         // A limit was told to the user by the one it names, in a turn of their own.
         let (asker, at) = match &turn.from_member_id {

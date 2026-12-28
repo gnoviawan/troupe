@@ -50,8 +50,9 @@ pub trait MemberChats: Send + Sync {
     /// read.
     fn plan_used<'a>(&'a self, agent: &'a AgentConfig) -> BoxFuture<'a, Option<PlanReading>>;
 
-    /// Whether the chat that is the home chat of `hire` when this is called
-    /// holds the turn `turn_id`: never [`StartOutcome::Sent`].
+    /// Whether one of the chats `hire` has when this is called, the home chat or
+    /// the one for its own ideas, holds the turn `turn_id`: never
+    /// [`StartOutcome::Sent`].
     fn find_turn(&self, hire: &Hire, turn_id: String) -> BoxFuture<'static, StartOutcome>;
 
     /// The rules that let the member of `hire` do something without asking.

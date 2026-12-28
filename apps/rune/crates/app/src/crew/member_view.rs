@@ -275,6 +275,7 @@ pub(super) fn chat_header(s: &State, t: &'static Tokens, chat: &str, phone: bool
     let who = run.and_then(|run| s.crew.members.iter().find(|m| m.id == run.member_id));
     let title = || crate::chat_view::tab_title(s, &super::today::chat_tab(chat)).unwrap_or_else(|| "Chat".to_owned());
     let name = who.map_or_else(title, |m| m.name.clone());
+    let who = who.or_else(|| s.crew.seat(chat).filter(|seat| !seat.is_personal())?.member);
     let face = match who {
         Some(m) => avatar(s, m, side, ui::crew_face::Motion::Still),
         None => super::today::initials(t, &name, side),
@@ -366,7 +367,7 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Ve
         return super::about::page(s, t, m, phone, layer);
     }
     let bar = if phone { phone_header(s, t, m, layer) } else { header(s, t, m) };
-    out = out.strip().bar(bar);
+    out = out.strip().bar(bar).children(super::apart::strips(s, t, m, phone));
     if let Some(chat) = shown_chat(s, id) {
         let tab = super::today::chat_tab(chat);
         let place = if phone { ui::composer::view::Place::Phone } else { ui::composer::view::Place::Chat };

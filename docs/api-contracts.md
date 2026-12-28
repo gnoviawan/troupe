@@ -1069,7 +1069,7 @@ A crew member's own chat (`chatId` in the crew view) does not hold what the memb
 - **What goes on:** up to 3 turns that run, wait for the user or failed in the last day and were not tried again get a line that says so on every turn, with the first 60 characters of the request. That does not move the mark, so their end is still told. When there is not room for all, the 3 newest finished pieces of work go first, then these lines, then older finished work.
 - **Left out:** what ran in this very chat, what an earlier hire of the member did, turns that were stopped, and groups with `keepsToItself`. That switch counts when the member's chat is told, not when the work was done: once it is off, earlier work can be told too.
 
-`knows` is left out when there is nothing to tell, in other chats, and by older hosts. A group's turn runs in the member's chat for that group, so it is news here; a hand-off outside a group still runs in the member's own chat. A client cannot set it. One a host cannot read is left out of the user message.
+`knows` is left out when there is nothing to tell, in other chats, and by older hosts. A group's turn runs in the member's chat for that group, so it is news here. So is what other members asked of it outside a group, and what it began by itself: both have a chat of their own (see [A member's chats](#a-members-chats)), and an idea it began has a line without anybody's name. A client cannot set it. One a host cannot read is left out of the user message.
 
 **Looking back.** In any chat of its own a member can call the host MCP tool `crew_look_back` with `{where?, query?, turn?, before?}`, all optional. The host tells a group's turn that it can, and that what was said elsewhere stays there unless the user asks for it.
 
@@ -1675,15 +1675,20 @@ has to hold:
   or a tool like `run_tool` stays a suggestion. The named rules open the turn and do not limit it: in the turn all rules
   of the member count.
 - The member started fewer than `maxActsPerDay` ideas since midnight in the zone of `hours`,
-  no other idea of it is `starting`, neither it nor the crew is paused, and its chat is free.
+  no other idea of it is `starting`, neither it nor the crew is paused, and its chat for ideas
+  is free. Its personal chat does not count.
 
 After each look the host tries the first idea that names such rules, once. When the chat is
 busy, or the member cannot ask first (see [Members that ask first](#members-that-ask-first)),
 the idea stays `new`: a suggestion like any other. Nothing tries it again.
 
-Such an idea is `starting` and then `started` with `byMember: true` and its `chatId`. Its turn
+Such an idea is `starting` and then `started` with `byMember: true` and its `chatId`: the chat
+the member has for its own ideas, `place: { kind: "initiative" }`, never the one it talks with
+the user in. An idea a person starts runs in the personal chat, also one the member had begun
+and did not get to. Its turn
 is a host turn with the id `idea-<ideaId>-self`, and each idea gets at most one: when the host
-stopped before it knew the end, it looks for that turn in the chat at the next start. The
+stopped before it knew the end, it looks for that turn at the next start, in the chat for ideas
+and in the personal chat, where an older host ran it. The
 level and the pauses are read again once the chat is ready, right before the agent gets the turn.
 So lowering the level, or a pause, while the chat opens or its mode is set still stops the start.
 
@@ -1703,7 +1708,8 @@ What the member does in that work is judged more strictly than otherwise:
 - It holds for the whole work: what the host goes on with after a sub-agent reported or after
   an account move, the member's sub-agents, an edited draft, and what teammates do with work
   that was handed off from it. Hand-offs count toward the limits of that one turn.
-- When the host cannot tell what began some work, that work is judged the same way.
+- When the host cannot tell what began some work, that work is judged the same way. All work in
+  a chat for ideas is.
 - The agent has to be one whose modes the host knows, in a mode that is known to ask about
   everything. Another agent, also that of a teammate the work was handed to, does not get the
   turn (`cannot_ask_first`). A sub-agent (`subagent_start`) on such an agent is not started and
@@ -2074,6 +2080,15 @@ Members hand work to each other:
   may ask anyone in it), `not_teammate` (outside a group, only members
   in the asker's `canAsk`), `turn_cap` (5 per turn), `hop_cap` (the group's `hopCap` in a
   row, 3 outside a group) and `request_cap` (12 per request).
+- **Where it runs:** work of a group stays in the group's chats, and work that began in a chat
+  for ideas stays in chats for ideas. Everything else a member is asked for outside a group runs
+  in its one chat for teammates (`place: { kind: "teammates" }`), however many ask and however
+  long the chain is, and never in its personal chat. The answers, and a turn after a limit, go to
+  the chat of the turn they belong to. What was handed off before the host had such chats goes
+  on where it began.
+- **How it asks:** such work asks as the strictest of all who are in its chain: the member that
+  does it, and everyone it came through. A turn in a chat for ideas always asks. So does one
+  whose chain the host cannot follow, for example because somebody in it was let go.
 - **Outside a group:** when a member hands off from a turn that somebody started in its own
   chat, the host keeps a turn row for that turn with `groupId: null` and
   `cause: "message"`. It ends with the chat's turn and is not in `crew_handoffs`.
@@ -2119,7 +2134,8 @@ Members hand work to each other:
     brought. Such a hand-off counts for the turn the chat runs.
 - **Limit:** a call refused with `hop_cap` or `request_cap` ends the queued hand-offs and
   replies of the request as `stopped`. Turns that run go on. Then one `cap` turn goes to
-  the group's lead, or to the member with the request's first turn. It tells the user what
+  the group's lead, or to the member with the request's first turn, in the chat of that turn. It
+  tells the user what
   is unclear and cannot hand off. When the user stops the rest of the request first, there is
   no `cap` turn.
 - **Retry at a limit:** the hand-offs and `replies` of a request at its limit cannot be
@@ -2290,7 +2306,7 @@ A member can have several chats. Each is for one place, and the place of a chat 
 - `retainedChats` lists the chats of members who were let go. `place` says what a chat was for; without one it is the personal chat. `name` and `avatar` are the member's when it was let go, and `leftAt` is that time (epoch ms). For a member that an older host let go there is no `name` or `avatar`, and the title of the chat still says who it was.
 - A `chats` list or a `place` that is not there means an older host. Its members have only the personal chat.
 - The host owns all of this. A `chats` in a `crew_member_upsert` is ignored.
-- No chat list has a chat that is not the personal one, also after a restart and after the member was let go. Opened by its id it says `metadata.crew: true`. It is never `unread`, and no push says that it finished. A push for an approval or a question in it is titled with who works where, as in "Raka in Shop team".
+- No chat list has a chat that is not the personal one, also after a restart and after the member was let go. Opened by its id it says `metadata.crew: true`. It is never `unread`, and no push says that it finished. A push for an approval or a question in it is titled with who works where, as in "Raka in Shop team", "Raka for teammates" or "Raka on ideas".
 - Only the host writes in a chat that is not the personal one. `send_prompt`, `steer_prompt`, `record_agent_switch`, `delete_session` and `delete_agent_session` are refused with `not_the_personal_chat`, and the thread tools other chats use do not reach it. Its approvals and questions can be answered, and `cancel_prompt` works.
 - An ended chat takes no turn, the host's own included (`CREW_CHAT_ENDED`). When the last turn the group waits for has ended, what still works for the chat is stopped, its sub-agents included.
 - A chat for a place opens with the account that was picked for the member's own chat, and with the model, thinking and mode the member has then. A later change reaches the chats that are opened after it.

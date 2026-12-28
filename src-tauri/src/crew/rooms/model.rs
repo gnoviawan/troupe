@@ -285,15 +285,6 @@ pub struct Turn {
 }
 
 impl Turn {
-    /// Which of its member's chats the turn runs in.
-    #[must_use]
-    pub fn place(&self) -> Place {
-        match &self.group_id {
-            Some(group) => Place::Group { id: group.clone() },
-            None => Place::Personal,
-        }
-    }
-
     /// A turn a person or a routine started in the member's own chat. It is
     /// kept while it runs, as the one that hands work off.
     #[must_use]

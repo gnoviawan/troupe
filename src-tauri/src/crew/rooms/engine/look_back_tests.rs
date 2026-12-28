@@ -4,7 +4,6 @@
 use super::*;
 use crate::acp::orchestrator::WAKE_TURN_PREFIX;
 use crate::acp::session_persistence::{PersistedEventRecord, SESSION_SCHEMA_VERSION};
-use crate::crew::place::Place;
 
 /// The other group that ana is in, "Ads team".
 const ADS: &str = "ana-group";
@@ -280,6 +279,29 @@ async fn a_groups_words_in_the_own_chat_are_not_told_as_the_users() {
         let refusal = refused(&host, &chat_of("ana"), in_full(hidden)).await;
         assert_eq!(refusal.0, "not_found", "{hidden}");
     }
+}
+
+/// The digest names it by its row, and the chat it ran in has it too.
+#[tokio::test]
+async fn an_idea_of_its_own_is_found_once_and_by_the_number_of_its_row() {
+    let (host, history) = quiet().await;
+    let own = chat_of("ana");
+    let store = &host.engine.store;
+    let ana = target(&host.crew.state(), "ana").unwrap();
+    let idea = store.open_own_turn(ana, &own, "idea-1-self", 3, now());
+    let idea = idea.unwrap();
+    let ended = store.finish(&idea.id, TurnState::Running, said("The lamp broke"), now());
+    let row = ended.unwrap().unwrap().seq.to_string();
+    let turn = json!({ "turnId": "idea-1-self" });
+    talked(&history, "ana", 1, "The lamp", "The lamp broke", turn);
+
+    let all = finds(&host, &own, at("ideas")).await;
+    let line = format!("you began this by yourself. You said: \"The lamp broke\" [turn {row}]");
+    assert!(all.contains(&line), "{all}");
+    assert_eq!(all.matches("The lamp broke").count(), 1, "{all}");
+    let full = finds(&host, &own, in_full(&row)).await;
+    assert!(full.contains("You said:\nThe lamp broke\n"), "{full}");
+    assert_eq!(refused(&host, &own, in_full("c1")).await.0, "not_found");
 }
 
 #[tokio::test]

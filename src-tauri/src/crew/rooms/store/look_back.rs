@@ -14,10 +14,11 @@ use crate::crew::rooms::model::TurnState;
 const MAX_SCANNED: usize = 1000;
 /// What the member may find: its own turns, and from inside a group everything
 /// that was posted there. Not a row that only stands for the user's own turn
-/// in a chat, which the chat has itself, and not the turn that looks.
+/// in a chat, which the chat has itself, and not the turn that looks. That of
+/// an idea the member began by itself is one of its turns, as in `elsewhere`.
 const FOUND: &str = "(
      (kind = 'turn' AND member_id = :member AND hire = :hire
-         AND NOT (group_id IS NULL AND cause = 'message')
+         AND NOT (group_id IS NULL AND cause = 'message' AND chat_turn_id NOT LIKE 'idea-%-self')
          AND (state IN ('done', 'failed')
              OR (state = 'running' AND started_at IS NOT NULL AND chat_id IS NOT :chat)))
      OR (group_id = :group

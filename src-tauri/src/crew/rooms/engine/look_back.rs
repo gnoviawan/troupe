@@ -16,6 +16,7 @@ use std::sync::Arc;
 use super::in_chat::work_for;
 use super::{hire, now, RoomsEngine, WorkFor};
 use crate::acp::host_mcp::chat_reader::{talks, ReadChatError, Talk};
+use crate::automation::initiative::is_begun_alone;
 use crate::crew::place::Place;
 use crate::crew::rooms::model::{is_engine_turn, turn_of_chat_turn, RoomError, TurnState};
 use crate::crew::rooms::store::{AskedBy, By, Look, Piece, PieceId};
@@ -328,7 +329,8 @@ impl RoomsEngine {
         let turn = talk.turn.as_deref();
         let is_running = turn.is_some() && self.sink.running_turn(chat).as_deref() == turn;
         let is_sent = matches!(talk.origin.as_deref(), Some("group" | "handoff"));
-        if is_sent || turn.is_some_and(is_engine_turn) || (is_running && chat == looker.chat) {
+        let has_entry = is_sent || turn.is_some_and(|turn| self.has_entry(chat, turn));
+        if has_entry || (is_running && chat == looker.chat) {
             return None;
         }
         let for_whom = turn.map_or(WorkFor::NoGroup, |turn| {
@@ -337,6 +339,8 @@ impl RoomsEngine {
         let asked = match for_whom {
             WorkFor::Group(_) | WorkFor::Unknown => return None,
             WorkFor::Alone => AskedBy::Nobody,
+            // The host went on with it, so what was asked is the host's.
+            WorkFor::Teammates(_) => AskedBy::Unknown(Some(talk.asked)),
             WorkFor::NoGroup if talk.origin.is_some() => AskedBy::Unknown(Some(talk.asked)),
             WorkFor::NoGroup => AskedBy::User(talk.asked),
         };
@@ -355,6 +359,14 @@ impl RoomsEngine {
             ask: None,
             text: talk.said,
         })
+    }
+
+    /// Whether the transcripts have the turn `turn` of `chat`: one of the
+    /// queue's, or an idea the member began by itself, unless its row was not
+    /// saved.
+    fn has_entry(&self, chat: &str, turn: &str) -> bool {
+        is_engine_turn(turn)
+            || (is_begun_alone(turn) && matches!(self.store.own_turn(chat, turn), Ok(Some(_))))
     }
 
     fn list(&self, looker: &Looker, saved: Saved, ask: &LookBack) -> Result<String, LookBackError> {

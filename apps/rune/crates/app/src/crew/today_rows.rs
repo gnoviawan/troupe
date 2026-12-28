@@ -37,7 +37,7 @@ fn works(s: &State, chat: &TodayRow<'_>) -> Doing {
     let runs = s.crew_ui.routines.runs(&RunsOf::Today).map_or(&[][..], |runs| runs.rows.as_slice());
     let run = runs
         .iter()
-        .filter(|_| chat.chat.group.is_none())
+        .filter(|_| !s.crew.only_to_read(chat.session_id))
         .find(|run| run.status == RunStatus::Running && run.member_id == chat.chat.member.id);
     match run.filter(|run| !run.routine_name.trim().is_empty()) {
         Some(run) => Doing {
@@ -45,7 +45,7 @@ fn works(s: &State, chat: &TodayRow<'_>) -> Doing {
             asked: None,
             since: Some(run.started_at),
         },
-        None => Doing { words: "is working".to_owned(), asked: None, since: None },
+        None => Doing { words: super::apart::works_words(s, chat.session_id).to_owned(), asked: None, since: None },
     }
 }
 

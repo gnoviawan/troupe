@@ -16,6 +16,9 @@ use crate::web::prompt_turn::{
 };
 use crate::web::WsRelaySink;
 
+#[path = "crew_outside_loop_tests.rs"]
+mod crew_outside_loop_tests;
+
 const GROUP: &str = "loop-rooms";
 const MEMBER: &str = "loop-rooms-member";
 
@@ -350,6 +353,8 @@ async fn all_work_keeps_the_rule_of_the_turn_that_began_it() {
     room.set_approvals(SubagentApprovals::AllowAll);
     let open = room.group_turn();
     assert_eq!(room.acts(&open, host).await, acts_alone(&open));
+
+    crew_outside_loop_tests::first_tool_calls_outside_a_group(&mut room).await;
 
     // The user lets the member go while both sub-agents still work.
     room.set_approvals(SubagentApprovals::Ask);

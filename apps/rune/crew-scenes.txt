@@ -4,6 +4,8 @@
 code-crew-about
 code-crew-about-initiative 1440x1200 390x844
 code-crew-activity
+code-crew-apart
+code-crew-apart-open
 code-crew-approval
 code-crew-approval-own-answers
 code-crew-chat-group
@@ -48,6 +50,10 @@ crew-activity-requests-refused
 crew-activity-search
 crew-activity-times
 crew-activity-unread
+crew-apart
+crew-apart-ideas
+crew-apart-open
+crew-apart-waiting
 crew-approval-chat
 crew-approval-command
 crew-approval-command-today

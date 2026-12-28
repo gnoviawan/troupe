@@ -1,7 +1,8 @@
-//! Ideas a member starts by itself, from its rules to its home chat.
+//! Ideas a member starts by itself, from its rules to its chat for them.
 
 use super::*;
 use crate::automation::initiative::KeptIdea;
+use crate::crew::place::Place;
 use crate::crew::requests::ApprovalRequest;
 use crate::crew::routine_chat::HostMemberChats;
 
@@ -91,10 +92,18 @@ impl Host {
         kept.into_iter().map(|idea| idea.id).collect()
     }
 
-    /// A chat of `member` whose agent takes every turn.
+    /// The chat `member` has for its own ideas.
+    pub(in super::super) fn ideas_chat(&self, member: &str) -> String {
+        let chat = format!("{member}-ideas");
+        if self.crew.place_of(&chat).is_none() {
+            self.crew.chat_in_place(member, &Place::Initiative, &chat);
+        }
+        chat
+    }
+
+    /// The agent of `member` takes every turn in its chat for ideas.
     fn answers(&self, member: &str) -> Arc<parking_lot::Mutex<Vec<Value>>> {
-        let chat = format!("{member}-chat");
-        self.home_chat(member, &chat);
+        let chat = self.ideas_chat(member);
         self.crew.chat_offers(&chat, "claude-acp", "default");
         let agent = AgentId(format!("{member}-agent"));
         self.env.acp.install_approval_test_agent(agent, &chat)
@@ -170,7 +179,9 @@ async fn a_member_that_is_paused_busy_or_only_suggests_starts_nothing() {
     let rule = host.rule("act-held", "Edit");
     let left = || vec![kept(&idea, &[&rule])];
 
-    let release = host.works("act-held").await;
+    let ideas = host.ideas_chat("act-held");
+    host.crew.chat_offers(&ideas, "claude-acp", "default");
+    let release = host.works_in("act-held", &ideas, TurnOrigin::Host).await;
     host.acts("act-held", left()).await;
     let shown = host.view("act-held").await["ideas"][0].clone();
     assert_eq!(shown["state"], "new");
