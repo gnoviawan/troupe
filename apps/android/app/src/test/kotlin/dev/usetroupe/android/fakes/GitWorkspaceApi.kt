@@ -7,6 +7,7 @@ import dev.usetroupe.android.core.data.workspace.GitStatusEntry
 import dev.usetroupe.android.core.data.workspace.WorkspaceApi
 import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 /**
@@ -64,7 +65,8 @@ class GitWorkspaceApi(val repo: File) : WorkspaceApi by FakeWorkspaceApi() {
     }
 
     /** What the last commit changed: "M README.md". */
-    fun committed(): List<String> = git("show", "--name-status", "--format=", "--no-renames", "HEAD").lines().filter { it.isNotBlank() }.map { it.replace('\t', ' ') }
+    fun committed(): List<String> = git("show", "--name-status", "--format=", "--no-renames", "HEAD").lines().filter { it.isNotBlank() }
+        .map { line -> "${line.substringBefore('\t')} ${unquoted(line.substringAfter('\t'))}" }
 
     /** `git status --porcelain`, every file on its own line. */
     fun porcelain(): List<String> = run("status", "--porcelain", "--untracked-files=all").out.lines().filter { it.isNotBlank() }
@@ -88,8 +90,9 @@ class GitWorkspaceApi(val repo: File) : WorkspaceApi by FakeWorkspaceApi() {
         run(*args, dir = File(cwd)).unit()
     }
 
+    /** The host has no diff for a folder, and a submodule is one. */
     override suspend fun diff(cwd: String, path: String, staged: Boolean): WorkspaceResult<String> =
-        WorkspaceResult.Ok(run("--literal-pathspecs", "diff", *(if (staged) arrayOf("--cached") else emptyArray()), "--", path, dir = File(cwd)).out)
+        if (File(cwd, path).isDirectory) WorkspaceResult.Ok("") else WorkspaceResult.Ok(run("--literal-pathspecs", "diff", *(if (staged) arrayOf("--cached") else emptyArray()), "--", path, dir = File(cwd)).out)
 
     override suspend fun commitContext(cwd: String): WorkspaceResult<GitCommitContext> = WorkspaceResult.Ok(
         GitCommitContext(run("symbolic-ref", "--short", "-q", "HEAD").out.trim().ifEmpty { null }, hasUpstream = false, ahead = 0, behind = 0, stagedCount = 0, hasHead = hasHead()),
@@ -115,12 +118,31 @@ class GitWorkspaceApi(val repo: File) : WorkspaceApi by FakeWorkspaceApi() {
         /** `git status --porcelain` lines as `/git/status` answers them (`git_get_status_detail_from_output`). */
         fun entries(porcelain: List<String>): List<GitStatusEntry> = porcelain.flatMap { line ->
             val (index, folder) = line[0] to line[1]
-            val path = line.drop(3).substringAfter(" -> ")
+            val path = unquoted(line.drop(3).substringAfter(" -> "))
             listOfNotNull(
                 GitStatusEntry(path, status(index), staged = true).takeIf { index != ' ' && index != '?' },
                 GitStatusEntry(path, status(folder), staged = false).takeIf { folder != ' ' },
             )
         }
+
+        /** Git writes `"two words.txt"` and `"caf\303\251.txt"`; the host takes this off (`unquote_git_path`). */
+        private fun unquoted(name: String): String {
+            if (!name.startsWith('"')) return name
+            val bytes = ByteArrayOutputStream()
+            var i = 1
+            while (i < name.length - 1) {
+                val octal = OCTAL.matchAt(name, i)
+                when {
+                    octal != null -> bytes.write(octal.value.drop(1).toInt(8))
+                    name[i] == '\\' -> bytes.write(name[++i].code)
+                    else -> bytes.write(name[i].toString().toByteArray())
+                }
+                i += octal?.value?.length ?: 1
+            }
+            return bytes.toString(Charsets.UTF_8.name())
+        }
+
+        private val OCTAL = Regex("""\\[0-7]{3}""")
 
         private fun status(letter: Char) = when (letter) {
             'A' -> GitFileStatus.Added
