@@ -5,7 +5,8 @@
 //! prompt:
 //!
 //! - a sub-agent on an agent of its own (`subagent_start`), before each prompt
-//!   while it works for a group that has its members ask first ([`ask_first`]);
+//!   while it works for a group that has its members ask first, or in work its
+//!   member began by itself ([`ask_first`]);
 //! - a headless session, before each prompt, whatever it is for: the tools it
 //!   may use are only checked when its agent asks ([`ask_about_all`]).
 //!
@@ -13,24 +14,43 @@
 
 use super::asking::switch;
 use super::chat_modes::{decide, Modes, Needs};
+use super::rooms::{installed_work_for, WorkFor};
 use crate::acp::approval_reach::{option_that_never_asks, rating, registry_id, ASKS};
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::manager::AskRules;
+use crate::acp::work_turn::WorkTurn;
 use crate::acp::AcpManager;
 
 /// Put `session` of the sub-agent `agent` in a mode that asks, or else in the
-/// one that acts least on its own. A mode of its profile stays if it asks. The
-/// error says why it cannot be: also when it never asks in any mode, or when
-/// what its user allowed in settings files runs unasked.
+/// one that acts least on its own, if `work` has it ask first. A mode of its
+/// profile stays if it asks. In work a member began by itself nobody asked for
+/// it, so there the mode has to be one that is known to ask about everything, as
+/// for the member. The error says why it cannot be: also when it never asks in
+/// any mode, or when what its user allowed in settings files runs unasked.
 pub(crate) async fn ask_first(
     acp: &AcpManager,
     agent: &AgentId,
     session: &SessionId,
+    work: &WorkTurn,
 ) -> Result<(), String> {
+    let Some(turn) = work.asking() else {
+        return Ok(());
+    };
+    let has_to_be_known = installed_work_for(&turn) == WorkFor::Alone;
     let asking = async {
         let modes = modes_that_may_ask(acp, agent, session).await?;
         has_ask_rules(acp, agent, session).await?;
-        set_mode_that_asks(acp, agent, session, &modes, Needs::AskingGroup, |_| true).await
+        let will_do = |mode: Option<&str>| {
+            if !has_to_be_known || modes.is_known_to_ask(mode) {
+                return Ok(());
+            }
+            Err(
+                "Troupe does not know a mode of this agent that asks about everything; use \
+                 another agent"
+                    .to_string(),
+            )
+        };
+        set_mode_that_asks(acp, agent, session, &modes, Needs::AskingGroup, will_do).await
     };
     asking.await.map(drop).map_err(|why| {
         log::warn!("[crew-asking] a sub-agent of a group that asks first does not run");
@@ -67,9 +87,14 @@ pub(crate) async fn ask_about_all(
     agent: &AgentId,
     session: &SessionId,
 ) -> Result<Option<String>, String> {
-    let asks = |reach: Option<u8>| reach == Some(ASKS);
     let modes = modes_that_may_ask(acp, agent, session).await?;
-    set_mode_that_asks(acp, agent, session, &modes, Needs::Own { asks: true }, asks).await
+    let will_do = |mode: Option<&str>| {
+        // One without modes runs as it is, as a member does.
+        let asks = mode.map_or(modes.is_empty(), |mode| modes.reach(mode) == Some(ASKS));
+        asks.then_some(()).ok_or_else(no_mode)
+    };
+    let needs = Needs::Own { asks: true };
+    set_mode_that_asks(acp, agent, session, &modes, needs, will_do).await
 }
 
 /// What the agent reports about `session` now, unless an option there turns
@@ -97,33 +122,30 @@ fn unreadable() -> String {
     "the modes of the agent could not be read".to_string()
 }
 
+fn no_mode() -> String {
+    "this agent has no mode that asks before it acts; use another agent".to_string()
+}
+
 fn never_asks(option: &str) -> String {
     format!("the option {option} turns every question off")
 }
 
-/// `will_do` tells for the reach of a mode, `None` when it is not known,
-/// whether the session may run in it. Answers the mode when the agent only
-/// answers in it.
+/// `will_do` tells whether the session may run in a mode, or why not. It is
+/// asked about every session, with `None` for one that offers no mode the host
+/// knows. Answers the mode when the agent only answers in it.
 async fn set_mode_that_asks(
     acp: &AcpManager,
     agent: &AgentId,
     session: &SessionId,
     modes: &Modes,
     needs: Needs,
-    will_do: impl Fn(Option<u8>) -> bool,
+    will_do: impl Fn(Option<&str>) -> Result<(), String>,
 ) -> Result<Option<String>, String> {
-    let no_mode =
-        || "this agent has no mode that asks before it acts; use another agent".to_string();
     let decision = decide(modes, None, None, needs, true).map_err(|_| no_mode())?;
+    will_do(decision.mode.as_deref())?;
     let Some(mode) = decision.mode else {
-        // It offers none the host knows, as for a member.
-        return (modes.is_empty() || will_do(None))
-            .then_some(None)
-            .ok_or_else(no_mode);
+        return Ok(None);
     };
-    if !will_do(modes.reach(&mode)) {
-        return Err(no_mode());
-    }
     let now = switch(acp, agent, session, modes, &mode, true)
         .await
         .map_err(|_| format!("the agent did not switch to its {mode} mode"))?;
@@ -148,3 +170,7 @@ pub(super) async fn option_after_switch(
     let option = options.as_ref().and_then(option_that_never_asks);
     Ok(option.map(str::to_string))
 }
+
+#[cfg(test)]
+#[path = "session_asking_tests.rs"]
+mod tests;
