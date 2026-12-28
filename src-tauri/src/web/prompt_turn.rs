@@ -18,13 +18,14 @@
 //! pre-receipt behaviour. Logs carry session context only — never prompt
 //! content.
 //!
-//! Every turn, whoever starts it, passes here, so this is where a crew
-//! member's chat gets its role, where a paused member refuses the host's
-//! turns (see [`crate::crew::turns`]), and where its chat is put in the mode
-//! its setting stands for (see [`crate::crew::asking`]). That may take a
-//! while: until the agent has the prompt, [`super::starting_turns`] lets a
-//! Stop end it and tells a resend how it went. Last, a turn in a member's own
-//! chat gets what the member did in its other chats (see
+//! Every turn, whoever starts it, passes here, so this is where a paused crew
+//! member refuses the host's turns (see [`crate::crew::turns`]), and where its
+//! chat is put in the mode its setting stands for (see
+//! [`crate::crew::asking`]). That may take a while: until the agent has the
+//! prompt, [`super::starting_turns`] lets a Stop end it and tells a resend how
+//! it went. Then the session is told what it does not hold yet of the member's
+//! role, notes and place (see [`crate::crew::told`]). Last, a turn in a
+//! member's own chat gets what the member did in its other chats (see
 //! [`crate::crew::rooms`]).
 
 use std::sync::Arc;
@@ -41,6 +42,7 @@ use crate::acp::events::{self, AcpErrorDetail};
 use crate::acp::manager::{PromptAcceptHook, StartedPrompt};
 use crate::acp::{AcpManager, AgentId, SessionId};
 use crate::crew::rooms::{news_for, News};
+use crate::crew::told::{AgentSession, Telling};
 use crate::web::permissions::TurnClaim;
 use crate::web::WsRelaySink;
 
@@ -245,6 +247,8 @@ impl Drop for PromptClaim {
 pub struct RunningPrompt {
     started: StartedPrompt,
     claim: PromptClaim,
+    /// What the turn tells a crew member of its role, notes and place.
+    telling: Option<Telling>,
     /// What the turn tells a crew member of its other chats.
     news: Option<News>,
 }
@@ -289,7 +293,7 @@ pub(crate) async fn accept_turn_while(
     let PromptTurnRequest {
         agent_id,
         session_id,
-        mut content,
+        content,
         record_content,
         turn_id,
         origin,
@@ -311,12 +315,9 @@ pub(crate) async fn accept_turn_while(
         Err(error) => return Err(PromptTurnError::Failed(error)),
     }
 
-    // A crew member's chat: the role rides as a hidden block the agent
-    // reads; `record_content`, what the transcript shows, stays as sent.
+    // Refused here, the turn never was: nothing is claimed yet.
     if let Some(crew) = crate::crew::installed() {
-        if let Some(role) = crew.admit_turn(&session_id.0, origin).await? {
-            content.push(ContentBlock::Text(TextContent::new(role)));
-        }
+        crew.admit_turn_at(&session_id.0, origin, super::store::unix_ms())?;
     }
 
     // After a host restart the completed turns exist only on disk: restore
@@ -492,8 +493,19 @@ async fn start_claimed_prompt(
     let _asks = ready?;
     // Again: the chat may just have been reopened, and a person may have paused
     // the member or lowered its level meanwhile.
-    if let Some(crew) = crate::crew::installed() {
-        crew.admit_turn_at(&session_id.0, origin, super::store::unix_ms())?;
+    let telling = match crate::crew::installed() {
+        None => None,
+        Some(crew) => match crew.admit_turn_at(&session_id.0, origin, super::store::unix_ms())? {
+            None => None,
+            Some(admitted) => {
+                let session = AgentSession::of(acp, &agent_id);
+                crew.tell(admitted, session, is_command(&content)).await
+            }
+        },
+    };
+    // Hidden blocks: `record_content`, what the transcript shows, stays as sent.
+    if let Some(text) = telling.as_ref().and_then(|telling| telling.text.clone()) {
+        content.push(ContentBlock::Text(TextContent::new(text)));
     }
     if still_wanted.is_some_and(|wanted| !wanted()) {
         return Err(PromptTurnError::Stopped);
@@ -578,8 +590,14 @@ async fn start_claimed_prompt(
     Ok(RunningPrompt {
         started,
         claim,
+        telling,
         news,
     })
+}
+
+/// Whether the agent may take this prompt as one of its own commands.
+fn is_command(content: &[ContentBlock]) -> bool {
+    matches!(content.first(), Some(ContentBlock::Text(text)) if text.text.trim_start().starts_with('/'))
 }
 
 /// Wait for the accepted turn and release its claim on ANY terminal outcome
@@ -591,6 +609,7 @@ pub async fn complete_prompt_turn(
     let RunningPrompt {
         started,
         claim,
+        telling,
         news,
     } = running;
     let release_session = claim.turn_id.is_none().then(|| claim.session_id.clone());
@@ -598,6 +617,10 @@ pub async fn complete_prompt_turn(
     // Before the claim goes: the next turn is not told the same.
     if let (Ok(_), Some(news)) = (&result, news) {
         news.told();
+    }
+    // Every other end leaves open what the session kept of the prompt.
+    if let (Ok(StopReason::EndTurn), Some(telling)) = (&result, telling) {
+        telling.told();
     }
     claim.complete();
     if let Some(sid) = release_session {

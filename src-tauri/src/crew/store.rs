@@ -25,6 +25,7 @@ use super::model::{
 use super::open_agents::OpenAgents;
 use super::place::OpenLocks;
 use super::seats::ChatIndex;
+use super::told::Told;
 use crate::acp::atomic_file;
 use crate::acp::orchestrator::SubagentApprovals;
 
@@ -74,6 +75,7 @@ pub struct CrewStore {
     pub(super) opening: OpenLocks,
     pub(super) open_agents: OpenAgents,
     pub(super) failed_opens: FailedOpens,
+    pub(super) told: Told,
     /// The newest `createdAt` handed out, so a member re-hired in the same
     /// millisecond it was let go still gets a new one: an open bound to the
     /// old hire can never commit to the new one.
@@ -152,6 +154,7 @@ impl CrewStore {
             opening: OpenLocks::default(),
             open_agents: OpenAgents::here(),
             failed_opens: FailedOpens::default(),
+            told: Told::default(),
             last_hire: Mutex::new(
                 state
                     .members

@@ -525,10 +525,7 @@ impl RoomsEngine {
                     .recent(turn, chat, text::MAX_RECENT)
                     .map_err(unreadable)?;
                 let also_asked = self.store.also_asked(turn, chat).map_err(unreadable)?;
-                format!(
-                    "{}\n",
-                    text::group_block(group, &crew, &missed, &also_asked)
-                )
+                format!("{}\n", text::group_block(group, &missed, &also_asked))
             }
             None => String::new(),
         };

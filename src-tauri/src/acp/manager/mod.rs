@@ -2105,6 +2105,8 @@ impl AcpManager {
         })
         .await;
         self.settle_reopen_plan_token(&session_key, plan_token.as_deref(), reached_agent(&outcome));
+        // An agent may build a session that it loads anew from its history.
+        crate::crew::told::forget(&session_key);
         if let Ok(reopen) = &mut outcome {
             if let Some(restoring) = restoring {
                 restoring.opened();
