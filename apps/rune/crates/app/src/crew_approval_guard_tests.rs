@@ -25,6 +25,7 @@ fn scene(make: fn(&mut State)) -> State {
 pub(crate) fn look(rt: &mut Runtime<State>) {
     let now = rt.clock();
     rt.update(|s, tx| {
+        s.now = now;
         s.crew_approvals_tick(now, tx);
     });
     rt.frame(0.016);

@@ -1610,7 +1610,7 @@ async function run() {
   await step('hire Budi from a job in a tab of Code', async () => {
     await clickKey('code-crew-add-menu-item0')
     await poll('the hire form', { key: 'crew-hire-dialog' }, 10_000)
-    await openMenu('crew-start', 'crew-start-menu')
+    await openMenu('crew-start', 'crew-start-menu-menu')
     // Blank comes first, then the jobs.
     await clickKey('crew-start-menu-item1')
     await poll('the picked job', { key: 'crew-start', contains: 'Writer' }, 10_000)
