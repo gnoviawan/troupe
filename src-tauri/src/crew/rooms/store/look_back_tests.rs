@@ -196,6 +196,28 @@ fn a_look_can_break_off_and_go_on_from_there() {
     assert_eq!(seen, [5, 4, 3, 2, 1]);
 }
 
+/// The queue and every open group wait for the store. Whoever looks reads long
+/// texts for secrets meanwhile.
+#[test]
+fn a_look_through_many_entries_leaves_the_store_to_others_in_between() {
+    let (store, _dir) = store();
+    let many = i64::try_from(2 * BATCH).unwrap() + 1;
+    for at in 1..=many {
+        answered(&store, "Go", "ana", at);
+    }
+    let mut seen = Vec::new();
+    let look = |piece: Piece| {
+        assert!(!store.db.is_locked());
+        // Others go on meanwhile.
+        answered(&store, "New", "ana", many + 1);
+        seen.push(piece.at);
+        ControlFlow::Continue(())
+    };
+    let reached = store.look_back(ana("ana-home", None), many + 1, |_| true, look);
+    assert_eq!(reached.unwrap(), None);
+    assert_eq!(seen, (1..=many).rev().collect::<Vec<_>>());
+}
+
 #[test]
 fn a_piece_is_asked_for_by_its_number() {
     for (text, id) in [

@@ -10,8 +10,11 @@ use super::{change_turn, parse, read_turn, word, AskedBy, Result, RoomStore, Tur
 use crate::crew::place::Place;
 use crate::crew::rooms::model::TurnState;
 
-/// Entries one look goes through while the store is locked.
+/// Entries one look goes through.
 const MAX_SCANNED: usize = 1000;
+/// Entries it reads while the store is locked: the texts can be long, and the
+/// queue and every open group wait for the store.
+const BATCH: usize = 50;
 /// What the member may find: its own turns that began, and from inside a group
 /// what was posted there. Not a row that only stands for the user's own turn
 /// in a chat, which the chat has itself, and not the turn that looks. That of
@@ -73,6 +76,13 @@ impl Piece {
     }
 }
 
+/// An entry whose text was not read yet.
+struct Unread {
+    seq: i64,
+    at: i64,
+    group: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum By {
     /// The member who looks.
@@ -130,7 +140,8 @@ impl std::fmt::Display for PieceId {
 
 impl RoomStore {
     /// Hands `found` each piece from before `before`, the newest first, until it
-    /// breaks off. Nothing of a group that `may_tell` turns down is read.
+    /// breaks off. Nothing of a group that `may_tell` turns down is read. The
+    /// store is free while `found` looks at them.
     /// Answers how far it got, `None` when nothing older is left.
     pub fn look_back(
         &self,
@@ -139,6 +150,26 @@ impl RoomStore {
         may_tell: impl Fn(Option<&str>) -> bool,
         mut found: impl FnMut(Piece) -> ControlFlow<()>,
     ) -> Result<Option<i64>> {
+        let rows = self.rows_before(look, before)?;
+        for batch in rows.chunks(BATCH) {
+            let told = batch.iter().filter(|row| may_tell(row.group.as_deref()));
+            // What changed since is read as it is now, or not found.
+            let db = self.db.lock();
+            let pieces = told.map(|row| Ok((row.at, read_piece(&db, look, row.seq)?)));
+            let pieces: Result<Vec<_>> = pieces.collect();
+            drop(db);
+            for (at, piece) in pieces? {
+                if piece.is_some_and(|piece| found(piece).is_break()) {
+                    return Ok(Some(at));
+                }
+            }
+        }
+        let is_all = rows.len() < MAX_SCANNED;
+        Ok(rows.last().filter(|_| !is_all).map(|row| row.at))
+    }
+
+    /// The newest entries from before `before` that `look` may find.
+    fn rows_before(&self, look: Look<'_>, before: i64) -> Result<Vec<Unread>> {
         let db = self.db.lock();
         // The texts can be long, so they are not sorted.
         let mut query = db.prepare_cached(&format!(
@@ -147,26 +178,19 @@ impl RoomStore {
              ORDER BY at DESC, seq DESC LIMIT :limit"
         ))?;
         let limit = i64::try_from(MAX_SCANNED).unwrap_or(i64::MAX);
-        let mut rows = query.query(named_params! {
+        let unread = |row: &Row<'_>| {
+            Ok(Unread {
+                seq: row.get("seq")?,
+                at: row.get("at")?,
+                group: row.get("group_id")?,
+            })
+        };
+        let params = named_params! {
             ":member": look.member, ":hire": look.hire, ":chat": look.chat, ":group": look.group,
             ":before": before, ":limit": limit,
-        })?;
-        let mut scanned = 0;
-        let mut reached = None;
-        while let Some(row) = rows.next()? {
-            scanned += 1;
-            reached = Some(row.get("at")?);
-            let group: Option<String> = row.get("group_id")?;
-            if !may_tell(group.as_deref()) {
-                continue;
-            }
-            if let Some(piece) = read_piece(&db, look, row.get("seq")?)? {
-                if found(piece).is_break() {
-                    return Ok(reached);
-                }
-            }
-        }
-        Ok(reached.filter(|_| scanned == MAX_SCANNED))
+        };
+        let rows = query.query_map(params, unread)?.collect();
+        rows
     }
 
     /// The entry `seq`, when `look` may find it and `may_tell` has its group.
