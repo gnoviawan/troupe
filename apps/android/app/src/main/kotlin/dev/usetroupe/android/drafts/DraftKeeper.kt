@@ -12,8 +12,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -21,6 +24,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -54,6 +58,13 @@ class DraftKeeper(
 
     /** A draft that was changed by something else than its composer. A composer that shows it reads it again. */
     val rewritten: SharedFlow<DraftKey> = _rewritten.asSharedFlow()
+
+    private val _toHome = MutableStateFlow<Set<String>>(emptySet())
+
+    /** The computers whose Home got words of a project that is gone, until somebody was told ([toldHome]). */
+    val toHome: StateFlow<Set<String>> = _toHome.asStateFlow()
+
+    fun toldHome(hostId: String) = _toHome.update { it - hostId }
 
     /** The messages between Send and their computer. */
     val outbox = Outbox(this, scope, holds)
@@ -94,7 +105,7 @@ class DraftKeeper(
         (stored().keys + waiting.filterValues { !it.draft.isBlank }.keys).filterIsInstance<DraftKey.Sent>()
             .filter { it.hostId == hostId && waiting[it]?.draft?.isBlank != true }
 
-    /** When [key] was written; now when it still is on its way there. */
+    /** When [key] was written; null while it is on its way there. */
     internal suspend fun savedAt(key: DraftKey): Long? = lock.withLock { orNull { store.savedAt(key) } }
 
     /** The unsent message of [key], which leaves it. */
@@ -182,8 +193,10 @@ class DraftKeeper(
     private suspend fun returnFromGone(hostId: String, projects: Set<String>) {
         val kept = stored() + waiting.filterValues { !it.draft.isBlank }.mapValues { it.value.host }
         val gone = kept.filter { (key, host) -> host == hostId && key is DraftKey.Project && key.projectId !in projects }.keys
-        if (gone.isNotEmpty()) move(gone, DraftKey.HomeOn(hostId))
+        if (gone.isEmpty()) return
+        move(gone, DraftKey.HomeOn(hostId))
         gone.forEach { _rewritten.emit(it) }
+        _toHome.update { it + hostId }
     }
 
     private suspend fun stored(): Map<DraftKey, String?> = lock.withLock { orNull { store.hosts() } }.orEmpty()

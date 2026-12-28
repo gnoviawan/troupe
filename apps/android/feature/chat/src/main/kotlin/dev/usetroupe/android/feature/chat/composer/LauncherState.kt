@@ -48,8 +48,13 @@ data class LauncherBanner(
         fun setupFailed(agentName: String, label: String, detail: String?) =
             LauncherBanner("$agentName: $label", detail, listOf(BannerAction("Retry")))
 
-        /** A new chat of another [place] did not start. There is nothing to try again here. */
-        fun savedIn(place: String) = LauncherBanner("$place: the chat did not start", "Your message is saved there.")
+        /** New chats of other [places] did not start. There is nothing to try again here. */
+        fun savedIn(places: List<String>) = places.singleOrNull()
+            ?.let { LauncherBanner("$it: the chat did not start", "Your message is saved there.") }
+            ?: LauncherBanner("${places.size} chats did not start", "Your messages are saved in ${places.distinct().let { it.dropLast(1).joinToString().ifEmpty { null }?.plus(" and ").orEmpty() + it.last() }}.")
+
+        /** The project a message was for is gone, so the message came to Home. */
+        val FromGone = LauncherBanner("The project is gone", "Its unsent message is here now.")
     }
 }
 

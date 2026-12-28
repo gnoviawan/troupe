@@ -199,9 +199,16 @@ class Outbox internal constructor(
         write(line)
     }
 
+    private fun Line.end() {
+        job?.cancel()
+        now = PromptState()
+        ids.toList().forEach(::leave)
+        lines -= key
+    }
+
     private fun lineOf(ws: HostWorkspace, chat: SessionId): Line {
         val key = DraftKey.Queue(ws.hostId, chat.value)
-        lines[key]?.let { if (it.workspace === ws) return it else it.job?.cancel() }
+        lines[key]?.let { if (it.workspace === ws) return it else it.end() }
         val line = Line(key, ws)
         lines[key] = line
         line.job = scope.launch { ws.prompt(chat).collect { follow(line, it) } }
@@ -276,6 +283,8 @@ class Outbox internal constructor(
         scope.launch {
             combine(workspaces, windows) { ws, _ -> ws }.collectLatest { ws ->
                 if (ws == null) return@collectLatest
+                // A computer that was left for good took its queues along.
+                for (line in lines.values.filter { it.key.hostId == ws.hostId && it.workspace !== ws }) line.end()
                 var wait = ASK_AGAIN_MS
                 while (!lookUp(ws)) {
                     delay(wait)

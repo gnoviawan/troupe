@@ -10,6 +10,7 @@ import dev.usetroupe.android.core.data.domain.AccountsState
 import dev.usetroupe.android.core.data.domain.AgentSetup
 import dev.usetroupe.android.core.data.domain.ChatLimit
 import dev.usetroupe.android.core.data.domain.MoveResult
+import dev.usetroupe.android.core.data.domain.Recorded
 import dev.usetroupe.android.core.data.domain.SwitchBlock
 import dev.usetroupe.android.core.data.domain.SwitchGateInputs
 import dev.usetroupe.android.core.data.domain.SwitchOutcome
@@ -50,6 +51,7 @@ import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.TranscriptFold
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.domain.pageTail
+import dev.usetroupe.android.core.data.domain.recorded
 import dev.usetroupe.android.core.data.github.GithubApi
 import dev.usetroupe.android.core.data.github.HttpGithubApi
 import dev.usetroupe.android.core.data.workspace.BugReportApi
@@ -200,8 +202,8 @@ interface HostWorkspace {
     /** [chatId]'s live agent takes a message into its running turn (`_meta.steering.supported`). */
     fun canSteer(chatId: SessionId): Flow<Boolean> = flowOf(false)
 
-    /** Sends a message into the running turn; null when none runs, so it is a normal prompt. */
-    fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?): SubmitResult? = null
+    /** Sends the message [id] into the running turn; null when none runs, so it is a normal prompt. */
+    fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?, id: TurnId): SubmitResult? = null
 
     /** [steer] for a message that waits in the queue. */
     fun steerQueued(chatId: SessionId, queuedId: String) = Unit
@@ -250,6 +252,7 @@ interface HostWorkspace {
      * prompt under [turnId]. [cwd] is the worktree the chat runs in, null for the project's folder.
      * An agent that refuses [modeId] gets no prompt and no chat stays; [modePicked] is false for the
      * default the launcher shows, which only holds back an agent that starts in a looser mode.
+     * [onCreated] runs once the chat is there and before its first prompt is on its way.
      */
     suspend fun newChat(
         project: Project?,
@@ -262,6 +265,7 @@ interface HostWorkspace {
         cwd: String? = null,
         modeId: String? = null,
         modePicked: Boolean = true,
+        onCreated: suspend (SessionId) -> Unit = {},
     ): NewChatResult
 
     /**
@@ -272,6 +276,9 @@ interface HostWorkspace {
 
     /** The last [messages] messages of [chatId] without opening it; null when the computer has none to give. */
     suspend fun chatTail(chatId: SessionId, messages: Int): TranscriptModel? = null
+
+    /** Which of [keys] are messages of [chatId] since [sinceMs]; null when the computer did not say. */
+    suspend fun recorded(chatId: SessionId, keys: Set<String>, sinceMs: Long): Recorded? = null
 
     suspend fun reopen(chat: ChatSummary): ReopenResult
 
@@ -448,8 +455,8 @@ class DomainWorkspace(
     override fun canSteer(chatId: SessionId): Flow<Boolean> =
         domain.agents.agents.map { agents -> agents.any { it.owns(chatId) && it.capabilities.canSteer } }.distinctUntilChanged()
 
-    override fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?): SubmitResult? =
-        domain.actions.steer(chatId, agentId, text, blocks)
+    override fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?, id: TurnId): SubmitResult? =
+        domain.actions.steer(chatId, agentId, text, blocks, id)
 
     override fun steerQueued(chatId: SessionId, queuedId: String) = domain.actions.steerQueued(chatId, queuedId)
 
@@ -491,6 +498,7 @@ class DomainWorkspace(
         cwd: String?,
         modeId: String?,
         modePicked: Boolean,
+        onCreated: suspend (SessionId) -> Unit,
     ): NewChatResult = domain.actions.newChat(
         project,
         entry,
@@ -502,6 +510,7 @@ class DomainWorkspace(
         turnId = turnId,
         cwd = cwd,
         modePicked = modePicked,
+        onCreated = onCreated,
     )
 
     // Not seeded into the picker: held controls win over a page, so a stale one would stick.
@@ -510,6 +519,8 @@ class DomainWorkspace(
 
     override suspend fun chatTail(chatId: SessionId, messages: Int): TranscriptModel? =
         link.pageTail(chatId, limit = messages)?.let { withContext(Dispatchers.Default) { TranscriptFold.fromHistory(chatId, it) } }
+
+    override suspend fun recorded(chatId: SessionId, keys: Set<String>, sinceMs: Long): Recorded? = link.recorded(chatId, keys, sinceMs)
 
     override suspend fun reopen(chat: ChatSummary): ReopenResult = domain.actions.openChat(chat)
 

@@ -9,6 +9,7 @@ import dev.usetroupe.android.core.data.connectors.InstallAnswerResult
 import dev.usetroupe.android.core.data.domain.AccountsState
 import dev.usetroupe.android.core.data.domain.ChatLimit
 import dev.usetroupe.android.core.data.domain.MoveResult
+import dev.usetroupe.android.core.data.domain.Recorded
 import dev.usetroupe.android.core.data.workspace.WorktreeApi
 import dev.usetroupe.android.core.data.domain.AgentStatus
 import dev.usetroupe.android.core.data.domain.AskResult
@@ -674,6 +675,11 @@ class FakeWorkspace(
     /** What the computer has of a chat that is not open, by session; one that is not here cannot be read. */
     val tails = mutableMapOf<String, TranscriptModel>()
 
+    override suspend fun recorded(chatId: SessionId, keys: Set<String>, sinceMs: Long): Recorded? = tails[chatId.value]?.let { chat ->
+        val messages = chat.items.filterIsInstance<TranscriptItem.UserMessage>()
+        Recorded(messages.map { it.key }.filterTo(HashSet()) { it in keys }, messages.lastOrNull { !it.steered }?.turnId)
+    }
+
     /** Runs before a [chatTail] is answered. */
     var beforeTail: suspend (String) -> Unit = {}
 
@@ -706,7 +712,7 @@ class FakeWorkspace(
         submitResult?.let { return it }
         val flow = promptFlow(chatId.value)
         if (flow.value.running) {
-            val queued = QueuedPrompt("q-${submitted.size}", text, Fixtures.NOW, blocks)
+            val queued = QueuedPrompt(turnId.value, text, Fixtures.NOW, blocks)
             flow.update { it.copy(queued = it.queued + queued) }
             return SubmitResult.Queued(queued.id, flow.value.queued.size)
         }
@@ -722,11 +728,11 @@ class FakeWorkspace(
 
     override fun canSteer(chatId: SessionId): Flow<Boolean> = steerable
 
-    override fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?): SubmitResult? {
+    override fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?, id: TurnId): SubmitResult? {
         val flow = promptFlow(chatId.value)
         if (!flow.value.running) return null
         steers += text to blocks
-        val item = QueuedPrompt("s-${steers.size}", text, Fixtures.NOW, blocks)
+        val item = QueuedPrompt(id.value, text, Fixtures.NOW, blocks)
         flow.update { it.copy(steering = it.steering + SteeringPrompt(item)) }
         return SubmitResult.Steering(item.id)
     }
@@ -735,7 +741,7 @@ class FakeWorkspace(
         val flow = promptFlow(chatId.value)
         val item = flow.value.queued.first { it.id == queuedId }
         flow.update { it.copy(queued = it.queued - item) }
-        steer(chatId, AgentId("agent-1"), item.text, item.blocks)
+        steer(chatId, AgentId("agent-1"), item.text, item.blocks, TurnId(item.id))
     }
 
     /** [chatId]'s turn [turnId] is open, as the domain leaves it after a send. */
@@ -917,6 +923,7 @@ class FakeWorkspace(
         cwd: String?,
         modeId: String?,
         modePicked: Boolean,
+        onCreated: suspend (SessionId) -> Unit,
     ): NewChatResult {
         newChatPlaces += cwd to modeId
         newChatModesPicked += modePicked
@@ -924,6 +931,7 @@ class FakeWorkspace(
         newChatBlocks += blocks
         newChatPicks += modelId to effort
         agentStart()
+        (newChatResult as? NewChatResult.Started)?.let { onCreated(it.chatId) }
         return newChatResult.also { if (it is NewChatResult.Started) run(it.chatId.value, it.agentId, turnId) }
     }
 
