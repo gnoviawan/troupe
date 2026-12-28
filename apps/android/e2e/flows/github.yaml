@@ -159,7 +159,7 @@ appId: ${APP_ID}
 # Back to the GitHub tab's root, and from there to Chats.
 - tapOn: "Back"
 - extendedWaitUntil:
-    visible: "Search issues and pull requests"
+    visible: "Search GitHub"
     timeout: 10000
 - back
 - runFlow: common/home.yaml

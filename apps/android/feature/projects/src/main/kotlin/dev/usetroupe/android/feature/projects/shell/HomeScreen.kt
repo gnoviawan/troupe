@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,7 +21,6 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -52,11 +50,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.HeaderAction
 import dev.usetroupe.android.core.design.TroupeHairline
-import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
@@ -65,14 +62,14 @@ import dev.usetroupe.android.core.design.TroupeTouch
 import dev.usetroupe.android.core.design.keycap
 
 /**
- * The Chats tab (`#home`): the computer chip, search and the avatar; the large title; the project
- * chips; one list across projects in Needs you, Working and day sections; the composer and the
- * tab bar. With no chat yet it shows the first-day welcome instead of chips and list. The
- * keyboard lifts the composer and covers the tab bar. [banner] sits under the app bar.
+ * The Chats tab (`#home`): the header with search and the avatar; the project chips; one list
+ * across projects in Needs you, Working and day sections; the composer and the tab bar. With no
+ * chat yet it shows the first-day welcome instead of chips and list. The keyboard lifts the
+ * composer and covers the tab bar.
  *
  * [composer] is a slot: the shared composer lives in `feature/chat`, which this module does not
- * depend on, so the app fills it. While its `@` or `/` menu is open ([composerMenuOpen]) the title
- * and the chips step aside, so the menu has room above the keyboard.
+ * depend on, so the app fills it. While its `@` or `/` menu is open ([composerMenuOpen]) the
+ * chips step aside, so the menu has room above the keyboard.
  */
 @Composable
 fun HomeScreen(
@@ -82,7 +79,6 @@ fun HomeScreen(
     accountInitials: String?,
     tabBar: @Composable () -> Unit,
     modifier: Modifier = Modifier,
-    banner: @Composable () -> Unit = {},
     composerMenuOpen: Boolean = false,
 ) {
     val colors = TroupeTheme.colors
@@ -93,10 +89,10 @@ fun HomeScreen(
             .background(colors.background)
             .statusBarsPadding(),
     ) {
-        HomeAppBar(host = state.host, showSearch = !firstDay, accountInitials = accountInitials, onEvent = onEvent)
-        // The link's own line under the computer chip (the reconnect strip), drawn by the app.
-        banner()
-        if (!firstDay && !composerMenuOpen) ShellLargeTitle(ShellTitles.CHATS)
+        ScopeHeader(state.scope(Tab.Chats), onOpen = { onEvent(ShellEvent.OpenScope()) }) {
+            HeaderAction(TroupeIcons.Search, "Search chats", onClick = { onEvent(ShellEvent.OpenSearch) })
+            AvatarButton(initials = accountInitials, onClick = { onEvent(ShellEvent.OpenSettings) })
+        }
         if (state.loaded && !firstDay && !composerMenuOpen) FilterChips(state.home.chips, onEvent)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
@@ -134,96 +130,12 @@ private fun AboveTheKeyboard(composer: @Composable (Modifier) -> Unit, tabBar: @
     }
 }
 
-@Composable
-private fun HomeAppBar(host: HostEntry?, showSearch: Boolean, accountInitials: String?, onEvent: (ShellEvent) -> Unit) {
-    val colors = TroupeTheme.colors
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(start = 16.dp, end = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ComputerChip(host = host, onClick = { onEvent(ShellEvent.OpenComputers) })
-        Spacer(Modifier.weight(1f))
-        if (showSearch) {
-            TroupeIconButton(
-                icon = TroupeIcons.Search,
-                contentDescription = "Search chats",
-                onClick = { onEvent(ShellEvent.OpenSearch) },
-                iconSize = 20.dp,
-                tint = colors.secondaryForeground,
-            )
-        }
-        AvatarButton(initials = accountInitials, onClick = { onEvent(ShellEvent.OpenSettings) })
-    }
-}
-
-/** `.cchip`: the computer in use, its connection lamp and a chevron. Opens the computers sheet. */
-@Composable
-private fun ComputerChip(host: HostEntry?, onClick: () -> Unit) {
-    val colors = TroupeTheme.colors
-    val shape = RoundedCornerShape(18.dp)
-    val label = host?.let { "Computer ${it.name}, ${it.status.word}, switch computer" } ?: "No computer, switch computer"
-    Box(
-        Modifier
-            .heightIn(min = TroupeTouch.Target)
-            .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Row(
-            Modifier
-                .heightIn(min = 36.dp)
-                .widthIn(max = 220.dp)
-                .shellCard(shape, colors.secondary)
-                .padding(start = 10.dp, end = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ComputerLamp(host?.status)
-            Text(
-                text = host?.name ?: "No computer",
-                style = ShellText.barChip,
-                color = colors.foreground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            Icon(TroupeIcons.ChevronDown, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(16.dp))
-        }
-    }
-}
-
-/** `.lamp`: connection when online, warning when it needs the user, muted when off; a spinner while connecting. */
-@Composable
-private fun ComputerLamp(status: HostStatus?) {
-    val colors = TroupeTheme.colors
-    if (status == HostStatus.Connecting) {
-        TroupeSpinner(size = 12.dp, tint = colors.mutedForeground)
-        return
-    }
-    val fill = when (status) {
-        HostStatus.Online -> colors.connection
-        HostStatus.NeedsYou -> colors.warning
-        else -> colors.mutedForeground.copy(alpha = 0.6f)
-    }
-    Box(Modifier.size(7.dp).background(fill, TroupeRadii.Full))
-}
-
-/** `.avatar`: the account's initials in a 32dp circle, or the User glyph. Opens Settings. */
+/** `.avatar`: the account's initials in a 30dp circle, or the User glyph. Opens Settings. */
 @Composable
 private fun AvatarButton(initials: String?, onClick: () -> Unit) {
     val colors = TroupeTheme.colors
     if (initials.isNullOrBlank()) {
-        TroupeIconButton(
-            icon = TroupeIcons.User,
-            contentDescription = "Settings",
-            onClick = onClick,
-            iconSize = 20.dp,
-            tint = colors.secondaryForeground,
-        )
+        HeaderAction(TroupeIcons.User, "Settings", onClick)
         return
     }
     Box(
@@ -235,12 +147,12 @@ private fun AvatarButton(initials: String?, onClick: () -> Unit) {
     ) {
         Box(
             Modifier
-                .size(32.dp)
+                .size(30.dp)
                 .background(colors.muted, TroupeRadii.Full)
                 .border(TroupeHairline.Thin, colors.popoverEdge, TroupeRadii.Full),
             contentAlignment = Alignment.Center,
         ) {
-            Text(text = initials.take(2), style = ShellText.chipOn, color = colors.foreground, maxLines = 1)
+            Text(text = initials.take(2), style = ShellText.pill, color = colors.foreground, maxLines = 1)
         }
     }
 }
@@ -272,7 +184,7 @@ private fun FilterChipItem(chip: FilterChip, onEvent: (ShellEvent) -> Unit) {
     val shape = RoundedCornerShape(17.dp)
     val interaction = remember { MutableInteractionSource() }
     val showProjects: (() -> Unit)? = if (chip.filter is ChatFilter.Project) {
-        { onEvent(ShellEvent.OpenProjects) }
+        { onEvent(ShellEvent.OpenScope()) }
     } else {
         null
     }

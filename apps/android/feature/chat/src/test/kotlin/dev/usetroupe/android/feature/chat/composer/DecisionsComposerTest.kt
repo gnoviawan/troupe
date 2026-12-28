@@ -146,7 +146,6 @@ class DecisionsComposerTest {
         assertEquals("Or type your own answer", ComposerFakes.question.placeholder)
         val files = MenuFakes.attachments.draft.attachments
         assertEquals("files are sent, not answered", "Queue a message", ComposerFakes.question.copy(busy = true, draft = ComposerDraft(attachments = files)).placeholder)
-        assertEquals("Messages send when back online", ComposerFakes.reconnecting.placeholder)
     }
 
     @Test

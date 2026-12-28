@@ -35,7 +35,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -147,15 +146,15 @@ internal fun Composer(
     )
 }
 
-/** Dictation, a picked file and a refused one are in the open card only, so they open it. The files of a draft that comes back do not. */
+/** Dictation, a pick from the `+` sheet and a refused file go on in the open card, so they open it. A draft that comes back does not. */
 @Composable
 private fun OpensByItself(opening: ComposerOpening, state: ComposerCardState, listening: Boolean) {
     LaunchedEffect(listening) { if (listening) opening.open() }
-    val files = state.draft.attachments.size
-    val seen = remember { mutableIntStateOf(files) }
-    LaunchedEffect(files) {
-        if (files > seen.intValue && !state.assist.local.untouched) opening.open()
-        seen.intValue = files
+    val picks = state.draft.attachments.size + state.draft.tokens.size
+    val seen = remember { mutableIntStateOf(picks) }
+    LaunchedEffect(picks) {
+        if (picks > seen.intValue && !state.assist.local.untouched) opening.open()
+        seen.intValue = picks
     }
     val refused = state.assist.local.notice
     LaunchedEffect(refused) { if (refused != null) opening.open() }
@@ -311,13 +310,13 @@ private fun ComposerField(
             contentDescription = state.inputLabel,
             onSubmitShortcut = { if (state.sendMode == SendMode.Send || state.sendMode == SendMode.Queue) onEvent(ComposerCardEvent.Submit) },
             resting = resting,
-        ),
-        Modifier
-            .testTag("composer-input")
-            .onFocusChanged {
-                focused = it.hasFocus
-                if (it.hasFocus) opening.open()
+            isClosed = { !opening.isOpen },
+            onFocusChange = {
+                focused = it
+                if (it) opening.open()
             },
+        ),
+        Modifier.testTag("composer-input"),
     )
 }
 

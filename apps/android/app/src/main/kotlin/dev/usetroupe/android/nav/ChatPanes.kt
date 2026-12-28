@@ -50,7 +50,6 @@ import dev.usetroupe.android.feature.chat.work.agentText
 import dev.usetroupe.android.feature.hosts.OfflineHostEvent
 import dev.usetroupe.android.feature.hosts.OfflineHostUiState
 import dev.usetroupe.android.feature.hosts.OfflineWhy
-import dev.usetroupe.android.feature.hosts.ResumingChatRow
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderBar
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
 import dev.usetroupe.android.feature.projects.shell.ChatRow
@@ -70,7 +69,6 @@ internal fun ChatScreenPane(app: NavScope) {
     TranscriptOverlayBox {
         Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background).statusBarsPadding()) {
             ChatTopBar(state = shell, onBack = app.nav::pop, onEvent = app.onShell, status = status, branch = branch)
-            LinkStrip(app)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val offline = cover.chatOffline()
                 if (offline != null) {
@@ -119,17 +117,16 @@ private val SubagentChatRow: SubagentRowContent = { row, onOpen, onLongPress ->
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChatPane(chat: ChatViewModel) {
-    val banner by chat.banner.collectAsStateWithLifecycle()
+    val drop by chat.drop.collectAsStateWithLifecycle()
     val transcript by chat.transcript.collectAsStateWithLifecycle()
     val composer by chat.composer.collectAsStateWithLifecycle()
     val work by chat.work.collectAsStateWithLifecycle()
     val cards by chat.cards.collectAsStateWithLifecycle()
     // The strip steps aside while the keyboard is up or the link is reconnecting (`ChatStatusChips.tsx`).
-    // The reconnect strip above the pane says why; nothing is drawn over the transcript.
-    val stripHidden = WindowInsets.isImeVisible || banner.transport != null
     val opening = rememberComposerOpening()
+    // The header says why.
+    val stripHidden = WindowInsets.isImeVisible || drop != null
     Column(Modifier.fillMaxSize()) {
-        if (banner.resuming) ResumingChatRow()
         Box(Modifier.fillMaxWidth().weight(1f)) {
             ChatWorkScreen(
                 state = work.copy(stripHidden = stripHidden),
@@ -145,7 +142,7 @@ private fun ChatPane(chat: ChatViewModel) {
                     modifier = Modifier.consumeWindowInsets(WindowInsets.ime).closesComposer(opening, take = false),
                     agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
                     composer = {
-                        ChatComposer(composer.copy(reconnecting = banner.transport != null), chat::onComposer, opening = opening, dock = strip)
+                        ChatComposer(composer, chat::onComposer, opening = opening, dock = strip)
                     },
                 )
                 }

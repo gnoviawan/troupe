@@ -1,8 +1,8 @@
-# Home > the avatar (Settings), ending on the Settings page (its Account group).
+# Home > the avatar (Settings), ending on the Settings page (its section of this phone).
 appId: ${APP_ID}
 ---
 - runFlow: home.yaml
 - tapOn: "Settings"
 - extendedWaitUntil:
-    visible: "Account"
+    visible: "This phone"
     timeout: 10000

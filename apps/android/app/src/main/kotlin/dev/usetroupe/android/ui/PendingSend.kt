@@ -43,6 +43,9 @@ data class PendingSend(
         /** No agent has the message yet: [agent] is starting for it. */
         data class Starting(val agent: TranscriptAgent?) : Stage
 
+        /** The chats it names are being read for it. */
+        data object Reading : Stage
+
         /** On its way to the agent since [atMs]. */
         data class Sent(val atMs: Long) : Stage
     }

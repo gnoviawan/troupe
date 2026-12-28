@@ -35,6 +35,7 @@ import dev.usetroupe.android.core.data.domain.OlderResult
 import dev.usetroupe.android.core.data.domain.PermissionResult
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
+import dev.usetroupe.android.core.data.domain.PromptRoute
 import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.RenameResult
@@ -86,10 +87,12 @@ import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
 import dev.usetroupe.android.session.SubagentStopResult
+import dev.usetroupe.android.ui.followLink
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -445,6 +448,7 @@ class FakeSignIn : SignInPort {
 class FakeSessions(workspace: HostWorkspace? = null, link: LinkState = LinkState.Connected(write = true)) : SessionPort {
     override val links = MutableStateFlow(if (workspace != null) mapOf(workspace.hostId to link) else emptyMap())
     override val activeHostId = MutableStateFlow(workspace?.hostId)
+    override val shownLink = followLink(links, activeHostId, onScreen = flowOf(true)) { Fixtures.NOW }
     override val workspace = MutableStateFlow(workspace)
     val visible = mutableListOf<Pair<String, List<SessionId>>>()
 
@@ -489,6 +493,7 @@ class FakeWorkspace(
     override val chatsLoaded = MutableStateFlow(true)
     override val agentEntries = MutableStateFlow(entries)
     override val cards = MutableStateFlow(false)
+    override val cardsKnown = MutableStateFlow(true)
 
     /** Set to have the computer refuse the cards setting. */
     var refusesCards = false
@@ -609,6 +614,17 @@ class FakeWorkspace(
     /** Holds the answer to a [storedControls] read back. */
     var beforeStoredControls: suspend () -> Unit = {}
 
+    /** What the computer has of a chat that is not open, by session; one that is not here cannot be read. */
+    val tails = mutableMapOf<String, TranscriptModel>()
+
+    /** Runs before a [chatTail] is answered. */
+    var beforeTail: suspend (String) -> Unit = {}
+
+    override suspend fun chatTail(chatId: SessionId, messages: Int): TranscriptModel? {
+        beforeTail(chatId.value)
+        return tails[chatId.value]
+    }
+
     override suspend fun storedControls(chatId: SessionId): SessionControls? {
         beforeStoredControls()
         return historyControls[chatId.value]
@@ -668,7 +684,7 @@ class FakeWorkspace(
     /** [chatId]'s turn [turnId] is open, as the domain leaves it after a send. */
     private fun run(chatId: String, agentId: AgentId, turnId: TurnId) {
         agents[chatId] = agentId
-        promptFlow(chatId).update { it.copy(running = true, turnId = turnId, agentId = agentId, lastError = null) }
+        promptFlow(chatId).update { it.copy(running = true, turnId = turnId, route = PromptRoute.Open(agentId), lastError = null) }
     }
 
     fun promptFlow(chatId: String): MutableStateFlow<PromptState> = prompts.getOrPut(chatId) { MutableStateFlow(PromptState()) }

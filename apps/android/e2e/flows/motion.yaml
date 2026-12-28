@@ -14,7 +14,7 @@ appId: ${APP_ID}
 - runFlow: common/open-seeded-chat.yaml
 - tapOn: "Back"
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 30000
 
 # Real speed, three-button navigation.
@@ -51,7 +51,7 @@ appId: ${APP_ID}
     env:
       PATH_AND_QUERY: /tap-back?x=50&y=28
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 15000
 - waitForAnimationToEnd
 # Send turns New chat into its chat in place.
@@ -66,7 +66,7 @@ appId: ${APP_ID}
 - stopRecording
 - tapOn: "Back"
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 15000
 
 # Gesture navigation: the page follows the finger from either edge.
@@ -107,7 +107,7 @@ appId: ${APP_ID}
     env:
       PATH_AND_QUERY: /swipe?edge=left&to=40&end=release&shot=motion/swipe-left-release
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 10000
 - waitForAnimationToEnd
 - tapOn: "Files"

@@ -29,6 +29,7 @@ uses the fake ACP agent and a seeded project. Each user journey is a Maestro flo
      | `POST /chats/archive?sessionId=S&archived=1` | Archives a chat as the desktop does; `archived=0` brings it back |
      | `POST /server/restart?downMs=N`       | Kills the server, waits N ms, then starts it on the same state    |
      | `POST /server/stop`, `/server/start`  | Stops or starts the server                                        |
+     | `POST /skills`                        | Whether the server lists skills over the socket (`{listed}`). The `settings` flow then expects the Skills row, or expects none |
      | `POST /wait?ms=N`                     | Sleeps (Maestro has no sleep command)                             |
      | `POST /mark?flow=F&name=N`            | Adds a timestamp to `marks.jsonl` for the suite timers            |
      | `POST /gfx?action=reset`              | Runs `adb shell dumpsys gfxinfo <APP_ID> reset` on the runner, so frame stats start now |
@@ -67,9 +68,8 @@ The flows run on four emulators at once, so each job stays under its 20 minute b
 `shards.txt` says which job runs each flow, one line per flow: `<flow> <shard> <seconds>`.
 The `plan` job turns it into the job matrix (`shards.py plan`). Each shard has its own
 emulator, server fixture and fresh app install, so a flow should not depend on another
-flow having run first. Two exceptions live in `shards.py`, and `balance` keeps them:
-dead-ui runs right after chat-actions on the same fixture (`RUNS_AFTER`), and chat-open runs
-first on its shard, before any flow sends into the seeded chat (`RUNS_FIRST`). The
+flow having run first. One exception lives in `shards.py`, and `balance` keeps it: chat-open
+runs first on its shard, before any flow sends into the seeded chat (`RUNS_FIRST`). The
 `Maestro flows summary` job merges every shard into one table and fails when any shard
 failed or left no results.
 
@@ -179,9 +179,9 @@ not a gate:
 Selector notes:
 - Maestro text selectors are regular expressions. They match an element's whole text
   or content description, so use `(?s).*word.*` for "contains".
-- Use the accessibility labels from the Compose screens. Home: the computer chip
-  "Computer <name>, <status>, switch computer" (the ready marker, matched as
-  `(?s).*switch computer.*`), "Search chats", "Settings" (the avatar), the chips "All" and
+- Use the accessibility labels from the Compose screens. Home: "Search chats"
+  (the ready marker), the header "<title>. <computer>, branch <branch>. Change" (it opens the
+  Projects sheet), "Settings" (the avatar), the chips "All" and
   "<project>, <n> chats", the tabs "Chats", "Terminal", "Files" and "GitHub", and the
   composer's "Start a task", its agent pill ("<model>. <effort>. <agent>", or "Default model.
   <agent>" while the model is not known) and "Start chat". A chat row

@@ -29,6 +29,7 @@ import dev.usetroupe.android.feature.chat.work.formatStepDuration
 internal fun thinkingLabel(agent: TranscriptAgent?, step: ThinkingStep = ThinkingStep.Replying): String = when (step) {
     ThinkingStep.Connecting -> "Waiting for the connection…"
     is ThinkingStep.StartingAgent -> "Starting ${step.agent?.name ?: "the agent"}…"
+    ThinkingStep.ReadingChats -> "Reading the chats you named…"
     ThinkingStep.Replying -> "${agent?.name ?: "The agent"} is thinking"
 }
 

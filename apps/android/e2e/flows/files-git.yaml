@@ -100,7 +100,7 @@ appId: ${APP_ID}
 - takeScreenshot: committed
 
 # History: the commit heads the list, and opens to its files.
-- tapOn: "More file actions"
+- tapOn: "More for files"
 - tapOn: "Git history"
 - extendedWaitUntil:
     visible: "(?s).*U08 edit README from the phone.*"
@@ -123,7 +123,7 @@ appId: ${APP_ID}
     timeout: 10000
 - tapOn: "Back"
 - extendedWaitUntil:
-    visible: "More file actions"
+    visible: "More for files"
     timeout: 10000
 - back
 - runFlow: common/home.yaml

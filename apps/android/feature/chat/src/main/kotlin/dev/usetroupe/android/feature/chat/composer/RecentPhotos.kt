@@ -1,15 +1,19 @@
 package dev.usetroupe.android.feature.chat.composer
 
 import android.Manifest
+import android.app.Activity
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.provider.Settings
 import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,21 +26,25 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.usetroupe.android.core.data.composer.PendingAttachment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** The Add sheet's first row (chat v2 A4): the phone's latest photos, if it shares them. */
+/** The top of the Add sheet: the phone's latest photos, if it shares them. */
 @Immutable
 sealed interface RecentPhotos {
-    /** The phone has not shared its photos with Troupe; the row offers to ask. */
-    data object NeedsAccess : RecentPhotos
+    /** The phone has not shared its photos with Troupe. [blocked]: it does not ask any more, so only its settings can change that. */
+    @Immutable
+    data class NeedsAccess(val blocked: Boolean = false) : RecentPhotos
 
     data object Loading : RecentPhotos
 
@@ -53,7 +61,7 @@ data class RecentPhoto(val id: String, val thumbnail: ImageBitmap?)
 @Immutable
 class RecentPhotoSource(
     val photos: RecentPhotos,
-    /** Ask for photo access (or for more photos, after a partial grant). */
+    /** Ask for photo access, or for more photos after a partial grant; the phone's settings when it does not ask any more. */
     val allow: () -> Unit,
     /** Attach the photo, or take it out when [attached] already holds it. */
     val toggle: (photo: RecentPhoto, attached: Boolean) -> Unit,
@@ -83,10 +91,17 @@ private fun photoAccess(context: Context): PhotoAccess {
     }
 }
 
+/** Android wants the app to explain the photo permission: the user said no once, and it can still be asked. */
+private fun explainsPhotos(context: Context): Boolean {
+    var here = context
+    while (here !is Activity) here = (here as? ContextWrapper)?.baseContext ?: return false
+    return photoPermissions().any { ActivityCompat.shouldShowRequestPermissionRationale(here, it) }
+}
+
 /**
- * The phone's latest photos from MediaStore, read each time the sheet opens ([visible]) and after
- * a permission answer. Nothing is asked until the user taps the row's Allow. A pick reads the photo
- * the way the Photos tile does ([AttachmentReader]) and attaches it under its uri, so the row can
+ * The phone's latest photos from MediaStore, read each time the sheet opens ([visible]), after a
+ * permission answer and on the way back to the app. Nothing is asked until the user taps the row. A
+ * pick reads the photo the way the Photos row does ([AttachmentReader]) and attaches it under its uri, so the row can
  * show which photos are already in the draft.
  */
 @Composable
@@ -94,14 +109,27 @@ internal fun rememberRecentPhotos(visible: Boolean, onAssist: (AssistEvent) -> U
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val assist by rememberUpdatedState(onAssist)
-    var photos by remember { mutableStateOf<RecentPhotos>(RecentPhotos.Loading) }
-    var answered by remember { mutableIntStateOf(0) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answered++ }
-    LaunchedEffect(visible, answered) {
+    var reads by remember { mutableIntStateOf(0) }
+    var explained by remember { mutableStateOf(false) }
+    var blocked by rememberSaveable { mutableStateOf(false) }
+    var photos by remember {
+        mutableStateOf<RecentPhotos>(if (photoAccess(context) == PhotoAccess.None) RecentPhotos.NeedsAccess(blocked) else RecentPhotos.Loading)
+    }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        // Android tells it apart only like this: no reason to explain before nor after means that nobody was asked.
+        blocked = photoAccess(context) == PhotoAccess.None && !explained && !explainsPhotos(context)
+        reads++
+    }
+    // Back from the phone's settings, where the access can have changed.
+    LifecycleResumeEffect(Unit) {
+        reads++
+        onPauseOrDispose { }
+    }
+    LaunchedEffect(visible, reads) {
         if (!visible) return@LaunchedEffect
         val access = photoAccess(context)
         if (access == PhotoAccess.None) {
-            photos = RecentPhotos.NeedsAccess
+            photos = RecentPhotos.NeedsAccess(blocked)
             return@LaunchedEffect
         }
         val loaded = withContext(Dispatchers.IO) { runCatching { latestPhotos(context.contentResolver) }.getOrDefault(emptyList()) }
@@ -110,7 +138,14 @@ internal fun rememberRecentPhotos(visible: Boolean, onAssist: (AssistEvent) -> U
     return remember(photos, ask) {
         RecentPhotoSource(
             photos = photos,
-            allow = { ask.launch(photoPermissions()) },
+            allow = {
+                if ((photos as? RecentPhotos.NeedsAccess)?.blocked == true) {
+                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+                } else {
+                    explained = explainsPhotos(context)
+                    ask.launch(photoPermissions())
+                }
+            },
             toggle = { photo, attached ->
                 if (attached) {
                     assist(AssistEvent.RemoveAttachment(photo.id))

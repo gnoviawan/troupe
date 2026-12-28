@@ -9,7 +9,7 @@ appId: ${APP_ID}
 - waitForAnimationToEnd
 - tapOn: "Back"
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 15000
 - waitForAnimationToEnd
 - tapOn: "(?s).*Seeded chat from the fixture, .*"
@@ -32,13 +32,13 @@ appId: ${APP_ID}
     timeout: 10000
 - pressKey: back
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 15000
 - waitForAnimationToEnd
 - tapOn: "Files"
 # A second tour finds the file that New chat was opened from.
 - extendedWaitUntil:
-    visible: "More file actions|Mention in chat"
+    visible: "More for files|Mention in chat"
     timeout: 15000
 - runFlow:
     when:
@@ -46,18 +46,18 @@ appId: ${APP_ID}
     commands:
       - pressKey: back
 - extendedWaitUntil:
-    visible: "More file actions"
+    visible: "More for files"
     timeout: 15000
 - tapOn: "Chats.*"
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 10000
 # New chat rises over a file, and closing it lands on Home.
 - runFlow: open-new-chat.yaml
 - waitForAnimationToEnd
 - tapOn: "Close new chat"
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 15000
 - waitForAnimationToEnd
 - tapOn: "All"

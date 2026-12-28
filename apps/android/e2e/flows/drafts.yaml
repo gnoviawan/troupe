@@ -62,4 +62,7 @@ appId: ${APP_ID}
 - tapOn: "Start a task"
 - eraseText: 30
 - hideKeyboard
+- extendedWaitUntil:
+    visible: "New task in alpha-app"
+    timeout: 5000
 - tapOn: "All"

@@ -4,6 +4,11 @@ appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
 - runFlow: common/open-settings.yaml
+- tapOn: "(?s).*(Signed in with GitHub|This phone reaches your computers by pairing).*"
+- extendedWaitUntil:
+    visible: "Sign out"
+    timeout: 10000
+- waitForAnimationToEnd
 - tapOn: "Sign out"
 - extendedWaitUntil:
     visible: "Sign out of Troupe?"
@@ -22,5 +27,5 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Pair with a code instead"
     timeout: 30000
-- assertNotVisible: "(?s).*switch computer.*"
+- assertNotVisible: "Search chats"
 - takeScreenshot: signout-restart

@@ -539,6 +539,27 @@ class DraftsTest {
     }
 
     @Test
+    fun aQuickChatThatDoesNotStartIsNotTriedAgainOnAnotherComputer() = runTest(main.dispatcher) {
+        val app = App(this)
+        val other = FakeWorkspace(hostId = Fixtures.HOST_B)
+        val up = CompletableDeferred<Unit>()
+        app.ws.newChatResult = NewChatResult.Failed("spawn_failed", "npx not found")
+        app.startChat(null, "a quick one", up)
+        app.then {
+            app.sessions.activeHostId.value = Fixtures.HOST_B
+            app.sessions.workspace.value = other
+        }
+        app.then { up.complete(Unit) }
+
+        assertEquals("a quick one", app.homeField)
+        val notice = app.launcher.state.value.banner
+        assertEquals("Quick chat: the chat did not start", notice?.title)
+        assertEquals(emptyList<Any>(), notice?.actions)
+        app.then { app.launcher.onEvent(LauncherEvent.BannerActionTapped("Retry")) }
+        assertEquals(emptyList<Any>(), other.newChats)
+    }
+
+    @Test
     fun wordsTypedWhileAChatStartsWaitInItForAReaderWhoLeft() = runTest(main.dispatcher) {
         val before = App(this)
         val up = CompletableDeferred<Unit>()

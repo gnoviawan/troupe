@@ -3,7 +3,6 @@ package dev.usetroupe.android.nav
 import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -14,7 +13,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.usetroupe.android.feature.chat.composer.HomeComposer
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
@@ -23,7 +21,6 @@ import dev.usetroupe.android.feature.chat.composer.NewChatLauncherScreen
 import dev.usetroupe.android.feature.chat.composer.closesComposer
 import dev.usetroupe.android.feature.chat.composer.rememberComposerOpening
 import dev.usetroupe.android.feature.chat.work.FileDiffEvent
-import dev.usetroupe.android.feature.hosts.ReconnectStrip
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
 import dev.usetroupe.android.feature.projects.shell.HomeScreen
 import dev.usetroupe.android.feature.projects.shell.SearchScreen
@@ -212,7 +209,6 @@ private fun settleStarts(app: NavScope) = app.nav.settleStarts(app.vms.launcher.
  * Home, with the shared composer on the new-chat launcher's state: the draft, agent and project are
  * the launcher's, so New chat opens on them, and Send starts the chat (never an empty chat first).
  * The composer collects that state in its own slot, so typing does not recompose the chat list.
- * Relative times are read again each time Home shows.
  */
 @Composable
 internal fun HomeTab(app: NavScope, shell: ShellUiState, tabBar: @Composable () -> Unit) {
@@ -222,7 +218,6 @@ internal fun HomeTab(app: NavScope, shell: ShellUiState, tabBar: @Composable () 
         app.vms.launcher.open(project)
         snapshotFlow { project }.collect(app.vms.launcher::turnHome)
     }
-    LaunchedEffect(Unit) { app.vms.shell.tick() }
     val menuOpen by remember(app) { app.vms.launcher.state.map { it.menu != null }.distinctUntilChanged() }.collectAsStateWithLifecycle(false)
     val settings by app.vms.settings.state.collectAsStateWithLifecycle()
     val onLauncher: (LauncherEvent) -> Unit = { event ->
@@ -244,7 +239,6 @@ internal fun HomeTab(app: NavScope, shell: ShellUiState, tabBar: @Composable () 
             },
             accountInitials = initials(settings.connectLogin),
             tabBar = tabBar,
-            banner = { LinkStrip(app) },
             composerMenuOpen = menuOpen,
         )
         HomeSheets(app.vms.launcher, onLauncher)
@@ -275,11 +269,4 @@ private fun LauncherPane(launcher: LauncherViewModel, projectId: String?) {
             launcher.onEvent(event)
         },
     )
-}
-
-/** The 10 to 30 s reconnect strip (`ReconnectEscalation`): under Home's chip and a chat's top bar. */
-@Composable
-internal fun LinkStrip(app: NavScope) {
-    val strip by app.vms.hosts.strip.collectAsStateWithLifecycle()
-    ReconnectStrip(strip, app.vms.hosts::onStrip, Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp))
 }

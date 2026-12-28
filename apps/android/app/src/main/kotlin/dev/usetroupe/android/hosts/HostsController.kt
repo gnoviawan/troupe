@@ -27,6 +27,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -65,6 +67,12 @@ class HostsController(
     override val hosts: StateFlow<List<SavedHost>?> =
         repository.observeHosts().stateIn(scope, SharingStarted.Eagerly, null)
 
+    /**
+     * Held while a pairing saves a computer and starts it. Saving wakes the app's start, which
+     * opens the first saved computer: that has to find the pairing under way, not a second one to begin.
+     */
+    private val pairing = Mutex()
+
     private val _fleet = MutableStateFlow(FleetSnapshot())
     override val fleet: StateFlow<FleetSnapshot> = _fleet.asStateFlow()
 
@@ -74,10 +82,16 @@ class HostsController(
 
     init {
         // The answer to a one-time secret spends it; a host that names itself replaces a placeholder name.
+        // Only a new status is an answer: the others come along with every change of any computer, and one
+        // that is paired again still has its old refusal until it stops.
         scope.launch {
+            var before = emptyMap<String, HostStatus>()
             manager.states.collect { states ->
-                for ((hostId, state) in states) {
-                    when (val status = state.status) {
+                val now = states.mapValues { it.value.status }
+                val changed = now.filter { (hostId, status) -> before[hostId] != status }
+                before = now
+                for ((hostId, status) in changed) {
+                    when (status) {
                         is HostStatus.Connected -> {
                             enrollments.clear(hostId)
                             adoptHostName(hostId, status.session.host.displayName)
@@ -124,24 +138,26 @@ class HostsController(
     }
 
     override suspend fun open(hostId: String): OpenHostResult {
-        val saved = repository.findHost(hostId) ?: return OpenHostResult.Failed("This computer is no longer saved.")
-        val enrolled = credentials.isEnrolled(hostId)
-        ConnectionLog.record(
-            hostId,
-            "open: credential=${if (enrolled) "stored" else "none"} grant=${if (enrollments.has(hostId)) "held" else "none"} " +
-                "routes=${saved.routes.joinToString { "${it.kind.wire} ${it.url}" }.ifEmpty { "none" }}",
-        )
-        if (!enrolled && !enrollments.has(hostId)) {
-            when (val grant = grantFor(saved)) {
-                is OpenHostResult.Started -> Unit
-                else -> {
-                    manager.selectHost(hostId)
-                    return grant
-                }
+        val saved = pairing.withLock {
+            val saved = repository.findHost(hostId) ?: return OpenHostResult.Failed("This computer is no longer saved.")
+            val enrolled = credentials.isEnrolled(hostId)
+            ConnectionLog.record(
+                hostId,
+                "open: credential=${if (enrolled) "stored" else "none"} grant=${if (enrollments.has(hostId)) "held" else "none"} " +
+                    "routes=${saved.routes.joinToString { "${it.kind.wire} ${it.url}" }.ifEmpty { "none" }}",
+            )
+            if (enrolled || enrollments.has(hostId)) {
+                manager.selectHost(hostId)
+                return OpenHostResult.Started
             }
-            restart(hostId, preferredRouteUrl = null)
-        } else {
-            manager.selectHost(hostId)
+            saved
+        }
+        when (val grant = grantFor(saved)) {
+            is OpenHostResult.Started -> restart(hostId, preferredRouteUrl = null)
+            else -> {
+                manager.selectHost(hostId)
+                return grant
+            }
         }
         return OpenHostResult.Started
     }
@@ -162,15 +178,17 @@ class HostsController(
                 val keep = existing?.routes.orEmpty()
                     .filterNot { it.url == plan.routeUrl }
                     .map { ConnectRoute(it.url, it.kind, it.source) }
-                repository.saveHost(
-                    hostId = plan.hostId,
-                    name = plan.name ?: PLACEHOLDER_NAME,
-                    pinnedPublicSpki = plan.spki,
-                    e2eeOnly = existing?.e2eeOnly ?: false,
-                    routes = keep + route,
-                )
-                enrollments.offerPairingCode(plan.hostId, plan.code)
-                restart(plan.hostId, preferredRouteUrl = plan.routeUrl)
+                pairing.withLock {
+                    repository.saveHost(
+                        hostId = plan.hostId,
+                        name = plan.name ?: PLACEHOLDER_NAME,
+                        pinnedPublicSpki = plan.spki,
+                        e2eeOnly = existing?.e2eeOnly ?: false,
+                        routes = keep + route,
+                    )
+                    enrollments.offerPairingCode(plan.hostId, plan.code)
+                    restart(plan.hostId, preferredRouteUrl = plan.routeUrl)
+                }
                 OpenHostResult.Started
             }
         }

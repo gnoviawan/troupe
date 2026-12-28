@@ -19,7 +19,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The attach sheet, the `@` and `/` menus and the attachment chips, named after mockup `c-attach`. */
+/** The `@` and `/` menus and the attachment chips, named after mockup `c-attach`. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
@@ -44,15 +44,13 @@ class MenuScreenshotTest {
     private fun launcher(name: String, state: LauncherUiState, dark: Boolean = true) =
         capture(name, dark) { NewChatLauncherScreen(state, onEvent = {}, autoFocus = false) }
 
-    @Test fun attachSheet() = composer("c-attach", MenuFakes.attachSheet)
-
-    @Test fun attachSheetLight() = composer("c-attach-light", MenuFakes.attachSheet, dark = false)
-
-    @Test fun attachSheetSearch() = composer("c-attach-search", MenuFakes.attachSheetSearch)
-
     @Test fun mentionResults() = composer("mention-results", MenuFakes.mentionResults)
 
     @Test fun mentionResultsLight() = composer("mention-results-light", MenuFakes.mentionResults, dark = false)
+
+    @Test fun mentionChats() = composer("mention-chats", MenuFakes.mentionChats)
+
+    @Test fun mentionChatsLight() = composer("mention-chats-light", MenuFakes.mentionChats, dark = false)
 
     @Test fun mentionLoading() = composer("mention-loading", MenuFakes.mentionLoading)
 
@@ -77,8 +75,6 @@ class MenuScreenshotTest {
     @Test fun attachRefused() = composer("composer-attach-refused", MenuFakes.attachRefused)
 
     @Test fun launcherSlashSkillsOnly() = launcher("new-chat-slash-skills", MenuFakes.launcherSlash)
-
-    @Test fun launcherAttachSheet() = launcher("new-chat-attach", MenuFakes.launcherAttachSheet)
 
     @Test fun launcherMention() = launcher("new-chat-mention", MenuFakes.launcherMention)
 }

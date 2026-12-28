@@ -95,7 +95,7 @@ sealed interface GithubHomeBody {
 }
 
 /**
- * The GitHub tab root: project chip, search and ⋯, the large title over the repo line, the
+ * The GitHub tab under its header: the repo line, the
  * `Pull requests | Issues | Checks` segment with counts, the filter chips and the rows.
  */
 data class GithubHomeUiState(

@@ -8,7 +8,7 @@ appId: ${APP_ID}
     appId: ${APP_ID}
     stopApp: true
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*|More options|Pair with a code instead|.*only reachable over plain http.*"
+    visible: "Search chats|More options|Pair with a code instead|.*only reachable over plain http.*"
     timeout: 30000
 - runFlow:
     when:

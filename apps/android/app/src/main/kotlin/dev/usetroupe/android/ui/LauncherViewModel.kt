@@ -24,11 +24,10 @@ import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.drafts.DraftKey
 import dev.usetroupe.android.drafts.TargetDrafts
-import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.AssistLocal
 import dev.usetroupe.android.feature.chat.composer.ComposerAssist
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
-import dev.usetroupe.android.feature.chat.composer.FileSearch
+import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.LauncherBanner
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.LauncherProject
@@ -38,6 +37,7 @@ import dev.usetroupe.android.feature.chat.composer.LauncherUiState
 import dev.usetroupe.android.feature.chat.composer.LauncherWorkspace
 import dev.usetroupe.android.feature.chat.composer.ModelListState
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
+import dev.usetroupe.android.feature.chat.composer.ModelPickerState
 import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
 import dev.usetroupe.android.feature.chat.composer.RecentStatus
 import dev.usetroupe.android.feature.chat.composer.WorkspaceMode
@@ -49,6 +49,8 @@ import dev.usetroupe.android.feature.projects.shell.rowTime
 import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
@@ -60,10 +62,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -156,9 +158,11 @@ class LauncherViewModel(
     private val clock: () -> Long = System::currentTimeMillis,
     /** The shown computer's name, for the hero line and the strip. */
     computerName: Flow<String?> = flowOf(null),
-    private val lastPicks: LaunchPicksStore = InMemoryLaunchPicksStore(),
     /** Keeps the unsent message of each project, and of none, while the app is closed. */
     private val drafts: DraftKeeper? = null,
+    private val lastPicks: LaunchPicksStore = InMemoryLaunchPicksStore(),
+    /** Where the chats a first message names are put into words. */
+    private val compute: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
     private val local = MutableStateFlow(LauncherLocal())
     private val targets = drafts?.let {
@@ -203,7 +207,8 @@ class LauncherViewModel(
             val path = projectId?.let { id -> d.projects.projects.firstOrNull { it.id.value == id } }?.path
             AssistTarget(ws, searchRoot = path, skillsRoot = path)
         },
-        local.map { if (it.assist.untouched) ComposerDraft() else it.draft },
+        local.map { AssistLook(it.draft, it.assist) },
+        computerName,
     )
 
     /** The picked project's current branch (`POST /git/commit-context`); null off a repository. */
@@ -264,10 +269,8 @@ class LauncherViewModel(
     /** The agents asked what they offer, by computer and config id. One that has answered is in the catalogs instead. */
     private val asks = MutableStateFlow<Map<Pair<String, String>, Ask>>(emptyMap())
 
-    private val menus = combine(assistSource.skills, assistSource.files) { skills, files -> skills to files }
-
-    val state: StateFlow<LauncherUiState> = combine(data, local, sessions.workspace, menus, hostFacts) { d, l, ws, (skills, files), facts ->
-        stateOf(d, l, ws, skills = skills, files = files, facts = facts)
+    val state: StateFlow<LauncherUiState> = combine(data, local, sessions.workspace, assistSource.menus, hostFacts) { d, l, ws, menus, facts ->
+        stateOf(d, l, ws, menus, facts)
     }.combine(asks) { state, asks ->
         state.copy(picker = state.picker.asking(asks[sessions.workspace.value?.hostId to state.picker.agentId]))
     }.combine(_starts) { state, starts ->
@@ -310,8 +313,8 @@ class LauncherViewModel(
         if (!stays) targets?.leave()
         local.update {
             LauncherLocal(projectId = projectId, agentKey = it.agentKey, picks = it.picks)
-                .showing(draft(if (stays) it.draft else ComposerDraft()))
                 .recalling(projectId)
+                .showing(draft(if (stays) it.draft else ComposerDraft()))
         }
     }
 
@@ -342,7 +345,11 @@ class LauncherViewModel(
             is LauncherEvent.PickProject -> {
                 targets?.picked(event.projectId)
                 local.update {
-                    if (it.projectId == event.projectId) it else it.copy(projectId = event.projectId, place = PlacePick(), error = null, savedIn = null).recalling(event.projectId)
+                    if (it.projectId == event.projectId) {
+                        it
+                    } else {
+                        it.copy(projectId = event.projectId, place = PlacePick(), error = null, savedIn = null).recalling(event.projectId)
+                    }
                 }
             }
             LauncherEvent.OpenProjects, LauncherEvent.OpenWorkspace -> placesRead.update { it + 1 }
@@ -453,18 +460,19 @@ class LauncherViewModel(
                     } else {
                         l.place.copy(createId = WorktreeApi.newCommandId())
                     }
-                    return@launch failed(start, project?.name, made.worktreeError(), ws, l.copy(place = place))
+                    return@launch failed(start, l.copy(place = place), project?.name, made.worktreeError())
                 }
             }
             // A name that was taken got another one.
             val placed = if (worktree == null) start else start.copy(chat = start.chat.copy(cwd = worktree.path, worktreeBranch = worktree.branch))
             _starts.update { it + (start.id to placed) }
+            val sent = ws.withMentionedChats(prompt, compute)
             val result = ws.newChat(
                 project,
                 entry,
-                prompt.text,
+                sent.text,
                 modelId,
-                prompt.blocks,
+                sent.blocks,
                 effort,
                 start.send.turnId,
                 cwd = worktree?.path,
@@ -479,7 +487,7 @@ class LauncherViewModel(
                 is NewChatResult.Failed -> {
                     // The worktree is there now, so Retry runs in it and does not make a second one.
                     val place = if (worktree == null) l.place else l.place.copy(place = LaunchPlace.Existing(worktree))
-                    failed(start, project?.name, result.message ?: "The agent did not start.", ws, l.copy(place = place))
+                    failed(start, l.copy(place = place), project?.name, result.message ?: "The agent did not start.")
                 }
             }
         }
@@ -502,28 +510,32 @@ class LauncherViewModel(
     }
 
     /**
-     * The chat did not start: its message, and what was typed in it since, go back to the composer of
-     * the project it was sent in. Only when that one is on screen is there something to try again, and
-     * then what was [chosen] for it on [ws] comes back too, unless the user has picked something
-     * since; another Send is no pick. The folder comes back also next to other text, since the message
-     * was meant for it. The mode comes only with its folder, and never over a message that is being written.
+     * [start] did not start for [reason]: its message, and what was typed in it since, go back to the
+     * composer of the project it was sent from, also when another one is on screen now.
+     *
+     * On screen, what was [chosen] for it comes back too, unless the user has picked something since;
+     * another Send is no pick. The folder comes back also next to other text, since the message was
+     * meant for it. The mode comes only with its folder, and never over a message that is being
+     * written. There is only something to try again while its computer is the open one.
      */
-    private suspend fun failed(start: ChatStart, projectName: String?, reason: String, ws: HostWorkspace, chosen: LauncherLocal) {
+    private suspend fun failed(start: ChatStart, chosen: LauncherLocal, projectName: String?, reason: String) {
         val back = start.send.restore.backBefore(drafts?.take(start.draftKey) ?: ComposerDraft())
+        val here = sessions.workspace.value?.hostId == start.hostId
+        val savedIn = projectName ?: ShellTitles.QUICK_CHAT
         if (drafts == null || local.value.projectId == chosen.projectId) {
-            val here = sessions.workspace.value?.hostId == ws.hostId
             local.update {
                 val folder = here && it.projectId == chosen.projectId && !it.place.picked
                 it.showing(back.backBefore(it.draft)).copy(
-                    error = reason,
-                    savedIn = null,
+                    error = reason.takeIf { here },
+                    savedIn = savedIn.takeUnless { here },
                     place = if (folder) chosen.place else it.place,
                     picks = if (folder && it.draft.isBlank && it.picks == chosen.picks?.withoutRisk()) chosen.picks else it.picks,
                 )
             }
         } else {
             drafts.giveBack(DraftKey.of(chosen.projectId), back, start.hostId)
-            local.update { if (it.projectId == chosen.projectId) it else it.copy(error = null, savedIn = projectName ?: ShellTitles.QUICK_CHAT) }
+            drafts.flush()
+            local.update { if (it.projectId == chosen.projectId) it else it.copy(error = null, savedIn = savedIn) }
         }
         _starts.update { it - start.id }
     }
@@ -535,7 +547,7 @@ class LauncherViewModel(
     private fun controlsNow(ws: HostWorkspace, entry: ComposerAgentEntry, l: LauncherLocal): SessionControls =
         controlsOf(lastUsed.value?.takeIf { it.host === ws }, ws.agentCatalogs.value[entry.configId], ws.chats.value, entry, l)
 
-    private fun stateOf(d: LauncherData, l: LauncherLocal, ws: HostWorkspace?, skills: SkillsLoad, files: FileSearch, facts: HostFacts): LauncherUiState {
+    private fun stateOf(d: LauncherData, l: LauncherLocal, ws: HostWorkspace?, menus: AssistMenus, facts: HostFacts): LauncherUiState {
         val connected = ws != null
         val projects = d.projects
         val entries = d.entries
@@ -583,13 +595,10 @@ class LauncherViewModel(
             assist = ComposerAssist(
                 projectName = project?.name,
                 canMention = project?.path != null,
-                skills = skills.skills,
                 canPickProject = true,
-                skillsFailure = skills.failure,
                 beforeSession = true,
-                files = files,
                 local = l.assist,
-            ),
+            ).with(menus),
             computerName = facts.computer,
             branch = facts.branch,
         )

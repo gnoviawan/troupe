@@ -183,8 +183,6 @@ object HostsFakes {
     val pairedWaiting: PairedUiState
         get() = PairedUiState.Waiting(pendingWaiting)
 
-    val reconnectStrip: ReconnectStripUi = ReconnectStripUi(hostName = STUDIO, seconds = 15, staleSince = "9:40")
-
     val offlineChats: OfflineHostChatsUi = OfflineHostChatsUi(
         hostName = "webapp-16bf",
         loading = false,
