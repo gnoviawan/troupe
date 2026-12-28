@@ -479,6 +479,20 @@ impl CrewStore {
         })
     }
 
+    /// Where what a member does in `chat` belongs now: the turn it works on,
+    /// or only the chat when no turn runs. `None` for a chat of no member.
+    pub(crate) fn works_from(&self, chat: &str) -> Option<CrewNoteFrom> {
+        let running = {
+            let held = self.remembered.held.lock();
+            let mut watched = held.watched.values();
+            watched.find_map(|watch| Some(watch.works.get(chat)?.from.clone()))
+        };
+        Some(CrewNoteFrom {
+            at: now_ms(),
+            ..running.or_else(|| self.from_chat(chat))?
+        })
+    }
+
     /// `None` when the agent goes on without a turn in a chat that runs one.
     fn begin_work(&self, hire: &Hire, chat: &str, from: CrewNoteFrom, alone: bool) -> Option<u64> {
         let _writer = self.writer.lock();

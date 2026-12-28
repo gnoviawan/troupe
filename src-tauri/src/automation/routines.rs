@@ -17,6 +17,7 @@ use super::scope::{Missed, Scope, CHAT_DEFAULT_TIMEOUT_MS};
 use super::service::{AutomationService, ServiceError, ServiceResult};
 use super::store::{RunFilter, ScopedRun};
 use crate::crew::model::MemberId;
+use troupe_protocol::ws::CrewNoteFrom;
 
 pub const MAX_ROUTINES_PER_MEMBER: usize = 32;
 pub const MAX_ROUTINE_NAME_CHARS: usize = 80;
@@ -134,6 +135,10 @@ pub struct CrewRoutine {
     pub proposed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proposed_by: Option<String>,
+    /// The answer in which the member proposed it, also once it is approved.
+    /// `None` for one a person made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<CrewNoteFrom>,
     pub revision: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approved_revision: Option<u64>,
@@ -203,6 +208,7 @@ impl CrewRoutine {
             proposed,
             // Only the member itself proposes: a person's save approves.
             proposed_by: member_name.filter(|_| proposed).map(str::to_string),
+            from: automation.suggested_in.clone(),
             revision: automation.revision,
             approved_revision: automation.approved_revision,
             next_run_at: automation.next_run_at,
@@ -399,7 +405,7 @@ impl AutomationService {
     }
 
     /// A routine of `member` that says the same as `draft` and still waits
-    /// for approval: the one an earlier try left.
+    /// for approval: one it proposed before, or that an earlier try left.
     pub fn waiting_routine(
         &self,
         member: &MemberId,
@@ -418,6 +424,18 @@ impl AutomationService {
         let scope = Scope::member_key(member);
         let routines = self.engine().store().list(Some(&scope))?;
         Ok(routines.into_iter().find(same))
+    }
+
+    /// The answer in which `routine` was proposed, or proposed again: the
+    /// newest one says that it waits there.
+    pub fn suggested_in(
+        &self,
+        routine: &AutomationId,
+        from: &CrewNoteFrom,
+    ) -> ServiceResult<Automation> {
+        let linked = self.engine().store().set_suggested_in(routine, from)?;
+        self.changed(&linked);
+        Ok(linked)
     }
 
     /// Tells the user's open screens that `by` proposed `routine`.

@@ -62,7 +62,7 @@ fn migrates_once_and_reopens_with_data() {
         .unwrap()
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 9);
+    assert_eq!(version, 10);
 }
 
 #[test]
@@ -959,4 +959,28 @@ fn a_delete_at_a_stale_revision_deletes_nothing() {
     assert_eq!(store.get(&a.id).unwrap(), Some(a.clone()));
     assert!(store.soft_delete_at(&a.id, a.revision, NOW).unwrap());
     assert!(!store.soft_delete_at(&a.id, a.revision, NOW).unwrap());
+}
+
+#[test]
+fn a_link_to_an_answer_outlives_a_restart_and_a_bad_one_hides_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("automations.sqlite");
+    let a = every_minute();
+    let from = serde_json::json!({ "by": "member", "at": 5, "chatId": "c", "turnId": "t" });
+    let from = serde_json::from_value(from).unwrap();
+    let store = AutomationStore::open(&path).unwrap();
+    store.create(&a, NOW).unwrap();
+    store.set_suggested_in(&a.id, &from).unwrap();
+    drop(store);
+
+    let link = |store: &AutomationStore| store.get(&a.id).unwrap().unwrap().suggested_in;
+    let reopened = AutomationStore::open(&path).unwrap();
+    assert_eq!(link(&reopened), Some(from));
+    drop(reopened);
+
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute("UPDATE automation SET suggested_in_json = '{\"by\":9}'", [])
+        .unwrap();
+    assert_eq!(link(&AutomationStore::open(&path).unwrap()), None);
 }

@@ -325,3 +325,23 @@ async fn watchers_get_each_change_once_and_after_an_undo_again() {
     ana.store.set_remembered(&id, true).unwrap();
     assert_eq!(*seen.lock(), [vec![false, false], vec![true]]);
 }
+
+#[tokio::test]
+async fn what_a_member_does_now_belongs_to_the_turn_of_that_chat() {
+    let ana = ana();
+    let turn_of = |chat: &str| ana.store.works_from(chat).unwrap().turn_id;
+    let own = ana.begins("own", "2").await;
+    assert_eq!(turn_of("own").as_deref(), Some("2"));
+    assert_eq!(turn_of("in-shop"), None);
+    let shop = ana.begins("in-shop", "crew-1").await;
+    let from = ana.store.works_from("in-shop").unwrap();
+    assert_eq!(from.turn_id.as_deref(), Some("crew-1"));
+    assert_eq!(from.chat_id.as_deref(), Some("in-shop"));
+    let place = crate::crew::place::Place::Group { id: "shop".into() };
+    assert_eq!((from.by, from.place), (CrewNoteBy::Member, Some(place)));
+    assert!(from.at > 0);
+    own.end().await;
+    shop.end().await;
+    assert_eq!(turn_of("own"), None);
+    assert!(ana.store.works_from("nobody").is_none());
+}
