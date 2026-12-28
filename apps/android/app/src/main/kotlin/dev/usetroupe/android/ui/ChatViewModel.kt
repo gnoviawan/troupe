@@ -82,6 +82,7 @@ import dev.usetroupe.android.feature.chat.composer.ElicitationEvent
 import dev.usetroupe.android.feature.chat.composer.ElicitationForm
 import dev.usetroupe.android.feature.chat.composer.answerInOwnWords
 import dev.usetroupe.android.feature.chat.composer.answers
+import dev.usetroupe.android.feature.chat.composer.ownWords
 import dev.usetroupe.android.feature.chat.composer.reduce
 import dev.usetroupe.android.feature.chat.connectors.ConnectorEvent
 import dev.usetroupe.android.feature.chat.transcript.ChatPhase
