@@ -160,7 +160,7 @@ class TranscriptRepositoryTest : PlatformTest() {
         val link = FakeHostLink()
         link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
         link.respond(WsRequestType.GetSessionPayloadBefore, Fixtures.history(Fixtures.HISTORY_BEFORE_LAST))
-        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, compute = UnconfinedTestDispatcher(testScheduler))
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, pageSize = 2, compute = UnconfinedTestDispatcher(testScheduler))
         repo.open(chat)
         runCurrent()
 
@@ -186,11 +186,24 @@ class TranscriptRepositoryTest : PlatformTest() {
     }
 
     @Test
+    fun `a chat shorter than a page has nothing older to load`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, compute = UnconfinedTestDispatcher(testScheduler))
+        repo.open(chat)
+        runCurrent()
+
+        assertFalse(repo.observe(chat)!!.value.canLoadOlder)
+        assertEquals(OlderResult.NoMore, repo.older(chat))
+        assertTrue(link.callsOf(WsRequestType.GetSessionPayloadBefore).isEmpty())
+    }
+
+    @Test
     fun `an older page brings its tool calls in place of the bare summaries`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
         link.respond(WsRequestType.GetSessionPayloadBefore, Fixtures.history(Fixtures.HISTORY_BEFORE_WITH_CALLS))
-        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, compute = UnconfinedTestDispatcher(testScheduler))
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, pageSize = 2, compute = UnconfinedTestDispatcher(testScheduler))
         repo.open(chat)
         runCurrent()
 
@@ -430,7 +443,7 @@ class TranscriptRepositoryTest : PlatformTest() {
         val link = FakeHostLink()
         link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
         link.respond(WsRequestType.GetSessionPayloadBefore, Fixtures.history(Fixtures.HISTORY_BEFORE_LAST))
-        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, compute = UnconfinedTestDispatcher(testScheduler))
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, pageSize = 2, compute = UnconfinedTestDispatcher(testScheduler))
         repo.open(chat)
         runCurrent()
 
