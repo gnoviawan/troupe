@@ -167,6 +167,9 @@ class HomeModelTest {
         assertEquals(review, button(null))
         assertEquals("a character that turns the text around", review, button("rm a\u202Eb"))
         assertEquals("a character without a width", review, button("rm\u200B -rf"))
+        val hidden = listOf(0x115F, 0x3164, 0xFFA0, 0x034F, 0x2028, 0x2029, 0xFE0F, 0xAD, 0xE000, 0xE0020, 0xE007F, 0xE0101)
+        assertEquals(hidden.associateWith { review }, hidden.associateWith { button("rm a" + String(Character.toChars(it)) + " b") })
+        assertEquals("other alphabets and pictures show", allow, button("echo 'h\u00E9llo \u4F60\u597D \uD83D\uDE80'\t# ok"))
         assertEquals("a line that is written over", CardButton.Open("Review 2 lines"), button("rm -rf ~\recho hello"))
     }
 
@@ -201,6 +204,16 @@ class HomeModelTest {
         val card = build(HomeSamples.input().copy(canAnswer = false)).chat("cache").card
         assertEquals(CardButton.Open("Review it"), card?.button)
         assertFalse(card!!.canReject)
+
+        val question = build(HomeSamples.input(HomeSamples.chats.filter { it.id == "footer" }).copy(canAnswer = false)).chat("footer").card
+        assertEquals("it cannot answer there either", CardButton.Open("Review it"), question?.button)
+    }
+
+    @Test
+    fun aChatOfTomorrowIsOneOfToday() {
+        val home = build(HomeSamples.input(listOf(chat("ahead", -24 * hour), chat("old", 48 * hour)), emptyMap()))
+        assertEquals(mapOf(HomeGroupKind.Today to listOf("ahead"), HomeGroupKind.Earlier to listOf("old")), home.ids())
+        assertEquals("now", home.chat("ahead").row.time)
     }
 
     @Test

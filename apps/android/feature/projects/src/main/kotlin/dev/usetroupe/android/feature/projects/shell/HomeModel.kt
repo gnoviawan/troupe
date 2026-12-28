@@ -57,9 +57,11 @@ object HomeModel {
             count,
         ).takeIf { of.isNotEmpty() }
         val byDay = rest.groupBy { now ->
-            when (localDate(now.chat.updatedAt, zone)) {
-                today -> HomeGroupKind.Today
-                today.minusDays(1) -> HomeGroupKind.Yesterday
+            val day = localDate(now.chat.updatedAt, zone)
+            when {
+                // Later than today: the computer's clock is ahead, or midnight just passed.
+                day >= today -> HomeGroupKind.Today
+                day == today.minusDays(1) -> HomeGroupKind.Yesterday
                 else -> HomeGroupKind.Earlier
             }
         }
@@ -109,7 +111,7 @@ object HomeModel {
             command = command,
             text = ask.text?.takeIf { command == null }?.ifBlank { null },
             button = when {
-                (ask.kind == ChatAskKind.Question || ask.kind == ChatAskKind.Form) && showsAll(ask) -> CardButton.Open("Answer")
+                (ask.kind == ChatAskKind.Question || ask.kind == ChatAskKind.Form) && answerable && showsAll(ask) -> CardButton.Open("Answer")
                 command != null && answerable && allow != null && fitsOnCard(ask) ->
                     CardButton.Allow(if (allow.kind == PermissionOptionKind.AllowOnce) "Allow once" else allow.name)
                 command != null && !ask.cut && command.lines().size > 1 -> CardButton.Open("Review ${command.lines().size} lines")
@@ -128,9 +130,15 @@ object HomeModel {
      */
     fun fitsOnCard(ask: ChatAsk): Boolean {
         val command = ask.text?.trimEnd().orEmpty()
-        return showsAll(ask) && command.length <= CARD_CHARS && command.lines().size <= CARD_LINES &&
-            command.none { it != '\n' && (it.isISOControl() || it.category == CharCategory.FORMAT) }
+        return showsAll(ask) && command.length <= CARD_CHARS && command.lines().size <= CARD_LINES && command.codePoints().noneMatch(::hides)
     }
+
+    /**
+     * Whether [point] does not show, or turns the direction of the text. The rule of the host's `hides`
+     * (`chat_details.rs`): `\p{C}`, `\p{Zl}`, `\p{Zp}` and `\p{Default_Ignorable_Code_Point}`, but for a new line and a tab.
+     */
+    private fun hides(point: Int): Boolean = point != '\n'.code && point != '\t'.code &&
+        (Character.getType(point).toByte() in HIDDEN_TYPES || IGNORABLE.any { point in it })
 
     /** The host gave us the whole text. */
     private fun showsAll(ask: ChatAsk): Boolean = !ask.cut && !ask.text.isNullOrBlank() && MASKED !in ask.text.orEmpty()
@@ -174,6 +182,27 @@ object HomeModel {
         is ChatFilter.Project -> "No chats in ${projects.firstOrNull { it.id == filter.id }?.name ?: "this project"} yet"
     }
 
+    private val HIDDEN_TYPES = setOf(
+        Character.CONTROL,
+        Character.FORMAT,
+        Character.SURROGATE,
+        Character.PRIVATE_USE,
+        Character.UNASSIGNED,
+        Character.LINE_SEPARATOR,
+        Character.PARAGRAPH_SEPARATOR,
+    )
+
+    /** `Default_Ignorable_Code_Point` where the type of the character is a letter or a mark. */
+    private val IGNORABLE = listOf(
+        0x034F..0x034F,
+        0x115F..0x1160,
+        0x17B4..0x17B5,
+        0x180B..0x180F,
+        0x3164..0x3164,
+        0xFE00..0xFE0F,
+        0xFFA0..0xFFA0,
+        0xE0000..0xE0FFF,
+    )
     private const val CARD_LINES = 2
     private const val CARD_CHARS = 70
 
