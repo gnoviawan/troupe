@@ -93,6 +93,8 @@ pub(crate) struct GroupRoom {
     pub status: Status,
     /// The newest page came over this link, so what is not here is not in the group.
     pub(super) fresh: bool,
+    /// How the words of its turns come in (`live_words`).
+    pub(super) pulses: super::live_words::Pulses,
     /// The `before` of the older page on the wire.
     older: Option<i64>,
     pub older_failed: bool,
@@ -135,6 +137,7 @@ impl Default for GroupRoom {
             room: Room::default(),
             status: Status::Loading,
             fresh: false,
+            pulses: Default::default(),
             older: None,
             older_failed: false,
             draft: TextEdit::new("").rich(),
@@ -441,6 +444,7 @@ impl State {
             rooms.reads.arrived(id);
         }
         let group = rooms.group_mut(id);
+        group.pulses.heard(value, group.room.keeps_words());
         let gone = if delta {
             group.room.changed(value)
         } else {

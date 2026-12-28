@@ -21,6 +21,7 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     let mut parts: Vec<El> = Vec::new();
     let work = if p.detailed() { super::group_plan::work(p, turn) } else { None };
     let writing = p.room.room.writing(turn);
+    let quiet = writing.is_some() && follows(p) && p.room.has_quiet_row(turn);
     let said = turn.said().or(writing).map(|said| p.markdown(turn, said, writing.is_some()));
     let mut limit = turn.can_continue.then(|| limit(p, turn));
     let plan = if p.detailed() { None } else { super::group_plan::card(p, turn, &mut limit) };
@@ -49,8 +50,8 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
         return waiting(p, turn);
     }
     match turn.state {
-        // The name line says it: a line under the words would go when they are all there.
-        TurnState::Running if !needs && writing.is_none() => parts.push(works(p, turn)),
+        // While words come the name line says it: a line under them would go when they are all there.
+        TurnState::Running if !needs && (writing.is_none() || quiet) => parts.push(works(p, turn)),
         TurnState::Queued => parts.push(queued(p, turn)),
         TurnState::Failed => parts.push(ended(p, turn, p.s.failure_words(turn))),
         TurnState::Stopped => parts.push(ended(p, turn, format!("{} was stopped before the end.", turn.member_name))),
@@ -68,9 +69,8 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     parts.extend(super::remembered::in_group(p, turn));
     let face = p.face(&turn.member_id, &turn.member_name, FACE);
     let mut line = name(p, turn, copy);
-    if writing.is_some() && !needs {
-        let after = [line.after.take(), Some(so_far(p).to_owned())];
-        line.after = Some(after.into_iter().flatten().collect::<Vec<_>>().join(" "));
+    if writing.is_some() && !needs && !quiet {
+        line.so_far = Some(if writes(p, turn) { "· writing…" } else { "· the words so far" });
     }
     let block = talk::said(p.look(), face, line, parts);
     match copied {
@@ -79,11 +79,14 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     }
 }
 
-/// What the name line says of words that are not all there. Without a link nobody knows whether
-/// more were written.
-fn so_far(p: &Page) -> &'static str {
-    let follows = p.s.session.status == client::link::Status::Live && p.room.fresh;
-    if follows { "· writing…" } else { "· the words so far" }
+/// Without a link nobody knows what a teammate does now.
+fn follows(p: &Page) -> bool {
+    p.s.session.status == client::link::Status::Live && p.room.fresh
+}
+
+/// Words come in, also when they do not show yet because a card waits.
+fn writes(p: &Page, turn: &Turn) -> bool {
+    follows(p) && p.room.is_writing(turn)
 }
 
 /// Name, time, then for whom; Detailed also says what the member runs on, when that is known.
@@ -100,6 +103,7 @@ fn name(p: &Page, turn: &Turn, copy: Option<El>) -> NameLine {
     NameLine {
         name,
         time: super::local_time::clock(turn.started_at.unwrap_or(turn.created_at)),
+        so_far: None,
         after: (!after.is_empty()).then(|| after.join(" ")),
         copy,
     }
@@ -134,7 +138,13 @@ pub(super) fn now(p: &Page, turn: &Turn) -> Doing {
 }
 
 fn works(p: &Page, turn: &Turn) -> El {
-    doing::line(p.look(), "writing".to_owned(), &turn.member_name, &now(p, turn))
+    let mut doing = now(p, turn);
+    let writes = writes(p, turn);
+    // Their chat calls it writing until the message ends, also when no word of it comes.
+    if writes || doing.what == "writing" && p.room.has_quiet_row(turn) {
+        doing.what = if writes { "writing" } else { "working" }.to_owned();
+    }
+    doing::line(p.look(), "writing".to_owned(), &turn.member_name, &doing)
 }
 
 /// Why a turn has not started, and the way to do without it.

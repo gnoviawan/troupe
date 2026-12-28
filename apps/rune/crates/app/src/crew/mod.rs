@@ -188,6 +188,7 @@ mod knows_scenes;
 pub use knows_scenes::{
     chat_knows_scene, chat_knows_text_scene, code_chat_knows_scene, group_kept_scene, group_looked_scene,
 };
+pub(crate) mod live_words;
 mod local_time;
 pub(crate) mod look_dialog;
 mod member_view;
