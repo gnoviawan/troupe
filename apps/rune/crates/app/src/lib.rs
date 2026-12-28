@@ -1724,6 +1724,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-failed", crew::group_failed_scene),
             ("crew-group-empty", crew::group_empty_scene),
             ("crew-group-unsupported", crew::group_unsupported_scene),
+            ("crew-chat-group-gone", crew::chat_group_gone_scene),
             ("crew-chat-handoff", crew::chat_hand_offs_scene),
             ("crew-chat-handoff-phone", crew::chat_hand_offs_phone_scene),
             ("crew-chat-handoff-detailed", crew::chat_hand_offs_detailed_scene),

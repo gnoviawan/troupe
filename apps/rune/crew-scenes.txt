@@ -33,6 +33,7 @@ crew-apps-searching
 crew-apps-sheet
 crew-apps-sign-in
 crew-apps-who
+crew-chat-group-gone
 crew-chat-handoff
 crew-chat-handoff-detailed
 crew-done-alone

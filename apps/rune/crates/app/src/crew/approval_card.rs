@@ -54,6 +54,10 @@ pub(super) fn today_group(s: &State, t: &'static Tokens, phone: bool) -> Option<
 
 /// What a member chat's transcript shows for its approvals, and where.
 pub(super) struct ChatItem {
+    /// The request's id. The card and the line that comes after it stand in one row, named by it.
+    pub id: String,
+    /// [`shape`] of the request.
+    pub shape: String,
     /// Host time (ms) it belongs at; a waiting request is always the newest thing.
     pub at: f64,
     /// When the card needs its own message header.
@@ -64,12 +68,35 @@ pub(super) struct ChatItem {
 /// The chat's waiting card, else its last result line. None when the host has no ledger entry
 /// (an older host): the chat keeps its usual prompt.
 pub(super) fn chat_item(s: &State, t: &'static Tokens, session: &str, phone: bool) -> Option<ChatItem> {
-    if let Some(r) = s.crew_chat_request(session) {
-        return Some(ChatItem { at: f64::INFINITY, asked: Some(r.created_at as f64), el: chat_card(s, t, r, phone) });
-    }
-    let r = s.crew_chat_result(session)?;
-    let at = r.resolved_at.or(r.answer.as_ref().map(|a| a.at)).unwrap_or(r.created_at);
-    Some(ChatItem { at: at as f64, asked: None, el: result_line(s, t, r, phone, Place::Chat) })
+    let (r, at, asked) = match s.crew_chat_request(session) {
+        Some(r) => (r, f64::INFINITY, Some(r.created_at as f64)),
+        None => {
+            let r = s.crew_chat_result(session)?;
+            let at = r.resolved_at.or(r.answer.as_ref().map(|a| a.at)).unwrap_or(r.created_at);
+            (r, at as f64, None)
+        }
+    };
+    Some(ChatItem { id: r.request_id.clone(), shape: shape(s, r), at, asked, el: turn_card(s, t, r, phone) })
+}
+
+/// Everything about a request that changes how tall it is drawn. A transcript that finds another
+/// value than last time lands at once: a card that grew or faded in would cover the words by it.
+pub(super) fn shape(s: &State, r: &ApprovalRequest) -> String {
+    let (id, ui) = (&r.request_id, &s.crew_ui.approval);
+    let parts = [
+        r.is_pending(),
+        ui.editing.contains(id),
+        ui.preview_open.contains(id),
+        s.crew_ui.approvals.errors.contains_key(id),
+        s.crew_ui.approvals.view_only,
+    ];
+    format!("{id} {parts:?}")
+}
+
+/// [`shape`] of every request that a talk can show.
+pub(super) fn shapes(s: &State) -> String {
+    let shown = |r: &&ApprovalRequest| r.is_pending() || s.crew_result_shown(&r.request_id);
+    s.crew_ui.approvals.requests.iter().filter(shown).map(|r| shape(s, r)).collect::<Vec<_>>().join(", ")
 }
 
 /// One request where a group's turn made it: the member chat's card while it waits, then its line.
