@@ -3,6 +3,7 @@
 
 use serde_json::{json, Value};
 
+use super::live::Live;
 use super::model::{Entry, Turn, DEFAULT_PAGE};
 use super::store::{Page, RoomStore};
 use crate::crew::model::validate_slug;
@@ -65,8 +66,9 @@ pub fn groups_value(crew: &CrewStore, store: &RoomStore) -> Value {
     json!({ "groups": groups, "handoffsRev": hand_offs })
 }
 
-/// The state of a `group:<id>` scope: the newest entries, and that this host
-/// takes a message back.
+/// The newest entries of a `group:<id>` scope, and that this host takes a
+/// message back. The scope's state has the words of the running turns too
+/// ([`RoomsEngine::group_state`](super::RoomsEngine::group_state)).
 #[must_use]
 pub fn group_value(store: &RoomStore, group: &str) -> Value {
     let page = store
@@ -116,6 +118,16 @@ pub(super) fn send_entries(relay: &WsRelaySink, store: &RoomStore, group: &str, 
             });
             json!({ "groupId": group, "entries": entries })
         });
+}
+
+/// Sends what the running turns of `group` said since the last time. `entries`
+/// is there for a client that does not know `live`.
+pub(super) fn send_live(relay: &WsRelaySink, live: &Live, group: &str) {
+    relay.watches().publish(
+        WatchKind::Crew,
+        &group_scope(group),
+        || json!({ "groupId": group, "entries": [], "live": live.take_news(group) }),
+    );
 }
 
 pub(super) fn send_groups(relay: &WsRelaySink, crew: &CrewStore, store: &RoomStore) {
