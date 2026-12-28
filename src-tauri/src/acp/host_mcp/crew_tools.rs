@@ -1,4 +1,4 @@
-//! Input and description of the `crew_hand_off` tool.
+//! Inputs and descriptions of the `crew_hand_off` and `crew_look_back` tools.
 
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
@@ -24,4 +24,33 @@ pub struct HandOffInput {
     /// The whole job, at most 8 KiB. The member does not see your chat, so
     /// give every detail it needs.
     pub message: String,
+}
+
+pub const LOOK_BACK_DESCRIPTION: &str = "For Troupe Crew members only: look up what you did and \
+said before, in your chat with the user, in your groups, for teammates and on your own ideas. Use \
+it before you say that you do not know or remember. It finds only your own work, and in the group \
+you are in now also what others posted there. Without input it lists the newest. In a group, \
+Troupe shows everyone which of your other places you looked in.";
+
+/// What the agent reads when `crew_look_back` outlives its wait.
+pub const LOOK_BACK_LATE: &str = "The Troupe host did not answer in time. Try again once, or \
+answer with what you have.";
+
+/// Input of `crew_look_back`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct LookBackInput {
+    /// Where to look: the name or id of one of your groups, or "here", "user" for your chat
+    /// with the user, "teammates", or "ideas". Leave it out to look everywhere.
+    #[serde(default, rename = "where", skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    /// Words that all have to be in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    /// Read one in full: the id behind "turn", such as 812 or c34. With `query`
+    /// a long one begins near those words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<String>,
+    /// Only what is older than this time, as an earlier answer gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<i64>,
 }

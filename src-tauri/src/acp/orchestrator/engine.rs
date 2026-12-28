@@ -121,6 +121,15 @@ impl OrchestratorEngine {
             .unwrap_or_else(|| caller.session.0.clone())
     }
 
+    /// The chat that the session `session` of the agent `agent` works for: the
+    /// root of its run, else the session itself.
+    pub(crate) fn root_of(&self, agent: &str, session: &str) -> String {
+        self.caller_root(&CallerRef {
+            agent: AgentId(agent.to_string()),
+            session: SessionId(session.to_string()),
+        })
+    }
+
     /// The child session of `run` when the caller session started it.
     /// `None` is indistinguishable between another chat's run, an unknown run
     /// and a settled run (whose questions are already closed).

@@ -104,7 +104,11 @@ fn done_line(crew: &CrewState, did: &Did, now: i64) -> Option<String> {
     };
     let at = when(did.at, now);
     Some(match group_name(crew, did) {
-        Some(group) => format!("- {}, {at}, {asked} {answer} [turn {}]", one_line(&group), did.seq),
+        Some(group) => format!(
+            "- {}, {at}, {asked} {answer} [turn {}]",
+            one_line(&group),
+            did.seq
+        ),
         None => format!("- {at}, {asked} {answer} [turn {}]", did.seq),
     })
 }

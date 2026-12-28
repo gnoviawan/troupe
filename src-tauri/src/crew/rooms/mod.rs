@@ -28,7 +28,7 @@ pub mod watch;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-pub use engine::{HandOffError, RoomsEngine};
+pub use engine::{HandOffError, LookBack, LookBackError, RoomsEngine};
 pub(crate) use sink::goes_on;
 pub use sink::RoomsSink;
 

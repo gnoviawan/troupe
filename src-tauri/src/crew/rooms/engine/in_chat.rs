@@ -33,7 +33,7 @@ pub(crate) enum WorkFor {
     Unknown,
 }
 
-fn work_for(rooms: Option<&RoomsEngine>, crew: Option<&CrewStore>, turn_id: &str) -> WorkFor {
+pub(super) fn work_for(rooms: Option<&RoomsEngine>, crew: Option<&CrewStore>, turn_id: &str) -> WorkFor {
     // An edited draft goes on with the work whose request the user edited.
     if let Some(request) = turn_id.strip_prefix(EDIT_TURN) {
         return match crew.and_then(|crew| crew.requests.turn_of(request)) {

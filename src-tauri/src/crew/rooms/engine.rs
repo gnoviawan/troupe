@@ -35,6 +35,8 @@ pub(crate) use in_chat::{
 };
 mod late;
 pub(crate) use late::shown_in;
+mod look_back;
+pub use look_back::{LookBack, LookBackError};
 mod moves;
 mod take_back;
 

@@ -52,9 +52,13 @@ pub struct Piece {
 impl Piece {
     /// Everything in it that somebody wrote.
     pub fn words(&self) -> impl Iterator<Item = &str> {
-        [self.asked.request(), self.ask.as_deref(), self.text.as_deref()]
-            .into_iter()
-            .flatten()
+        [
+            self.asked.request(),
+            self.ask.as_deref(),
+            self.text.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
     }
 }
 

@@ -15,9 +15,15 @@ use crate::acp::session_persistence::{
 };
 use crate::logging::redact_session_id;
 
+mod talks;
+pub use talks::{talks, Talk};
+
 /// How many agent-switch links one read follows before it stops, so a
 /// corrupt chain cannot replay every session on the host.
 const MAX_LINKED_SEGMENTS: usize = 20;
+
+/// The note of a chat that goes on in one its reader may not read.
+const CONTINUES_ELSEWHERE: &str = "the chat continues in a chat that you may not read";
 
 /// One rendered page of a chat and how many messages the chat holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +47,18 @@ pub async fn read_page(
     offset: Option<u32>,
     limit: Option<u32>,
 ) -> Result<ReadPage, ReadChatError> {
+    read_page_within(persistence, chat_id, offset, limit, |_| true).await
+}
+
+/// [`read_page`] for a reader that `may_read` some chats only: a chat that goes
+/// on in one it may not read ends there.
+pub async fn read_page_within(
+    persistence: &Arc<SessionPersistence>,
+    chat_id: &str,
+    offset: Option<u32>,
+    limit: Option<u32>,
+    may_read: impl Fn(&str) -> bool,
+) -> Result<ReadPage, ReadChatError> {
     let target = redact_session_id(chat_id);
     let first = match load(persistence, chat_id).await {
         Ok(first) => first,
@@ -62,6 +80,10 @@ pub async fn read_page(
         else {
             break;
         };
+        if !may_read(&linked) {
+            continuation = Some(CONTINUES_ELSEWHERE.to_string());
+            break;
+        }
         visited.insert(linked.clone());
         match load(persistence, &linked).await {
             Ok(segment) => segments.push((switch_at, segment)),
