@@ -152,17 +152,18 @@ fun ListRow(
 }
 
 private val LEADING_OVERHANG = 14.dp
+private val QUIET_FADE = 20.dp
 
 /**
  * The title with [end] beside it. At a large text size [end] goes under a title whose longest word would
- * break in the middle: a file is known by its whole name. There and on a narrow phone it also goes under a
- * title that is cut beside it and whole on a line of its own. One that is cut either way keeps [end] beside it.
+ * break in the middle: a file is known by its whole name. In a [tightLine] it also goes under a title that is
+ * cut or fades beside it and is whole on a line of its own. One that is cut either way keeps [end] beside it.
  */
 @Composable
 private fun FirstLine(title: CharSequence, style: TextStyle, end: @Composable RowScope.() -> Unit) {
     val large = largeText()
     val longestWord = if (large) title.split(' ').maxOf { sizeOf(it, style).width } else 0.dp
-    val measurer = if (large || narrowPhone()) rememberTextMeasurer() else null
+    val measurer = if (tightLine()) rememberTextMeasurer() else null
     Layout(
         content = {
             NameLine(title, style, TroupeTheme.colors.foreground)
@@ -172,8 +173,14 @@ private fun FirstLine(title: CharSequence, style: TextStyle, end: @Composable Ro
         val width = constraints.maxWidth
         val sidePart = side.measure(Constraints(maxWidth = width))
         val room = if (sidePart.width == 0) width else (width - sidePart.width - 12.dp.roundToPx()).coerceAtLeast(0)
-        fun TextMeasurer.cutsAt(width: Int) =
-            measure(title.annotated(), style, softWrap = large, maxLines = if (large) 2 else 1, constraints = Constraints(maxWidth = width)).hasVisualOverflow
+        val fade = if (large) 0 else FadeWidth.roundToPx()
+        fun TextMeasurer.cutsAt(width: Int) = measure(
+            title.annotated(),
+            style,
+            softWrap = large,
+            maxLines = if (large) 2 else 1,
+            constraints = Constraints(maxWidth = (width - fade).coerceAtLeast(0)),
+        ).hasVisualOverflow
         val under = longestWord.roundToPx() > room || measurer != null && sidePart.width > 0 && measurer.cutsAt(room) && !measurer.cutsAt(width)
         val wordsPart = words.measure(Constraints.fixedWidth(if (under) width else room))
         val wordsLine = wordsPart[FirstBaseline]
@@ -188,15 +195,17 @@ private fun FirstLine(title: CharSequence, style: TextStyle, end: @Composable Ro
     }
 }
 
-/** At a large text size and on a narrow phone nothing of [strong] is cut: it wraps, and [quiet] makes room for it. */
+/** In a [tightLine] nothing of [strong] is cut: it wraps, and [quiet] makes room for it. */
 @Composable
 private fun SecondLine(strong: String?, quiet: CharSequence?, quietColor: Color, glyph: (@Composable () -> Unit)?) {
     val colors = TroupeTheme.colors
     val style = TroupeTheme.typography.listSecond
     val large = largeText()
-    val tight = large || narrowPhone()
-    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = if (large) Alignment.Top else Alignment.CenterVertically) {
-        if (glyph != null) Box(Modifier.size(13.dp), contentAlignment = Alignment.Center) { glyph() }
+    val tight = tightLine()
+    // Beside the first line, also when there is a second one.
+    val glyphHeight = if (tight) sizeOf("0", style).height else 13.dp
+    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = if (tight) Alignment.Top else Alignment.CenterVertically) {
+        if (glyph != null) Box(Modifier.size(width = 13.dp, height = glyphHeight), contentAlignment = Alignment.Center) { glyph() }
         val name: @Composable (Modifier) -> Unit = { modifier ->
             Text(
                 strong.orEmpty(),
@@ -209,19 +218,19 @@ private fun SecondLine(strong: String?, quiet: CharSequence?, quietColor: Color,
         }
         val words: @Composable (Modifier) -> Unit = { modifier ->
             Text(
-                quiet.orEmpty().annotated(),
+                (quiet ?: "").annotated(),
                 style = style,
                 color = if (quietColor.isSpecified) quietColor else colors.mutedForeground,
                 maxLines = if (large) 2 else 1,
                 softWrap = large,
                 overflow = if (large) TextOverflow.Ellipsis else TextOverflow.Clip,
-                modifier = modifier.then(if (large) Modifier else Modifier.fadeEnd(20.dp)),
+                modifier = modifier.then(if (large) Modifier else Modifier.fadeEnd(QUIET_FADE)),
             )
         }
         when {
             strong == null -> if (quiet != null) words(Modifier.weight(1f))
             quiet == null -> name(Modifier)
-            tight -> BesideOrUnder(Modifier.weight(1f), name = { name(Modifier) }, words = { words(Modifier) })
+            tight -> BesideOrUnder(Modifier.weight(1f), fade = if (large) 0.dp else QUIET_FADE, name = { name(Modifier) }, words = { words(Modifier) })
             else -> {
                 name(Modifier.widthAtMost(0.45f))
                 words(Modifier.weight(1f))
@@ -230,9 +239,9 @@ private fun SecondLine(strong: String?, quiet: CharSequence?, quietColor: Color,
     }
 }
 
-/** [words] stand beside [name] while it takes less than half or both fit in one line, else under it. */
+/** [words] stand beside [name] while it takes less than half or both fit in one line in front of the [fade], else under it. */
 @Composable
-private fun BesideOrUnder(modifier: Modifier, name: @Composable () -> Unit, words: @Composable () -> Unit) {
+private fun BesideOrUnder(modifier: Modifier, fade: Dp, name: @Composable () -> Unit, words: @Composable () -> Unit) {
     Layout(
         content = {
             name()
@@ -243,7 +252,7 @@ private fun BesideOrUnder(modifier: Modifier, name: @Composable () -> Unit, word
         val width = constraints.maxWidth
         val gap = 7.dp.roundToPx()
         val wants = first.maxIntrinsicWidth(Constraints.Infinity)
-        val beside = wants <= width * 0.45f || wants + gap + second.maxIntrinsicWidth(Constraints.Infinity) <= width
+        val beside = wants <= width * 0.45f || wants + gap + second.maxIntrinsicWidth(Constraints.Infinity) + fade.roundToPx() <= width
         val nameLine = first.measure(Constraints(maxWidth = width))
         val start = if (beside) nameLine.width + gap else 0
         val wordsLine = second.measure(Constraints.fixedWidth((width - start).coerceAtLeast(0)))

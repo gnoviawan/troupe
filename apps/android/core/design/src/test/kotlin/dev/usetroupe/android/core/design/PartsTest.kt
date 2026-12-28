@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -39,6 +40,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -355,6 +357,54 @@ class PartsTest {
     }
 
     @Test
+    fun theNoteHasItsOwnLineFromTheSameTextSizeOnAsItsFolder() {
+        show(fontScale = 1.4f) { Renamed() }
+        assertFalse(textOf("old and new name go in together").hasVisualOverflow)
+        assertTrue(place("src/ui").top >= place("old and new name go in together").bottom)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun onANarrowPhoneAShortWordStaysBesideANameOverHalfTheLine() {
+        show { ListRow("migrate", {}, strong = "old and new name go in", quiet = "ui") }
+        val name = textOf("old and new name go in")
+        assertTrue("over the 45% of a normal phone, was ${name.getLineRight(0)}", name.getLineRight(0) > 0.45f * narrowLine)
+        assertFalse(name.hasVisualOverflow)
+        assertEquals(1, name.lineCount)
+        assertEquals(place("old and new name go in").top, place("ui").top)
+    }
+
+    /** The words of a row on a phone of 320dp. */
+    private val narrowLine = 320 - 28 - 20
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun onANarrowPhoneNothingThatHasRoomOnALineOfItsOwnFades() {
+        val counts = 2..24
+        fun strong(n: Int) = "$n old and new name go in"
+        fun quiet(n: Int) = "$n" + "i".repeat(2 * n)
+        fun title(n: Int) = "$n" + "n".repeat(n)
+        show { Column { counts.forEach { ListRow(title(it), {}, meta = "at $it", strong = strong(it), quiet = quiet(it)) } } }
+        val folders = counts.groupBy { place(quiet(it)).top == place(strong(it)).top }
+        assertEquals("some beside, some under", setOf(true, false), folders.keys)
+        folders.getValue(true).forEach { n -> textOf(quiet(n)).let { assertTrue(quiet(n), it.getLineRight(0) + 20 <= it.size.width) } }
+        val times = counts.filter { textOf(title(it)).getLineRight(0) + 24 <= narrowLine }.groupBy { place("at $it").top < place(title(it)).bottom }
+        assertEquals("some beside, some under", setOf(true, false), times.keys)
+        times.getValue(true).forEach { n -> textOf(title(n)).let { assertTrue(title(n), it.getLineRight(0) + 24 <= it.size.width) } }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-mdpi")
+    fun theMarkOfAnAgentStaysBesideTheFirstOfTwoLines() {
+        val name = "old and new name go in together"
+        show { ListRow("Fix the login", {}, strong = name, quiet = "Needs you", glyph = { Box(Modifier.size(13.dp).testTag("mark")) }) }
+        assertTrue(place("Needs you").top >= place(name).bottom)
+        val mark = composeRule.onNodeWithTag("mark", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val line = place(name).top.value + textOf(name).getLineBottom(0) / 2
+        assertEquals(line, (mark.top.value + mark.bottom.value) / 2, 1f)
+    }
+
+    @Test
     fun onANormalPhoneTheSecondLineStaysOneLine() {
         show { Renamed() }
         assertTrue(textOf("old and new name go in together").isLineEllipsized(0))
@@ -414,6 +464,27 @@ class PartsTest {
         composeRule.onNodeWithContentDescription("Page").performTextInput("s")
         composeRule.onNodeWithContentDescription("Sheet").performTextInput("2")
         assertEquals(listOf("uploads", "main2"), typed)
+    }
+
+    @Test
+    fun aTapPutsTheCursorWhereTheFingerIs() {
+        val typed = mutableListOf<String>()
+        show { SearchField("upload", { typed += it }, "Search", "Page") }
+        val field = composeRule.onNodeWithContentDescription("Page")
+        field.performTouchInput { click(Offset(2f, centerY)) }
+        field.performTextInput("re")
+        assertEquals(listOf("reupload"), typed)
+    }
+
+    @Test
+    fun aSuggestionLeavesTheCursorBehindIt() {
+        var words by mutableStateOf("")
+        show { SearchField(words, { words = it }, "Search", "Page") }
+        val field = composeRule.onNodeWithContentDescription("Page")
+        field.performClick()
+        composeRule.runOnIdle { words = "Work" }
+        field.performTextInput(" 2")
+        composeRule.runOnIdle { assertEquals("Work 2", words) }
     }
 
     @Test

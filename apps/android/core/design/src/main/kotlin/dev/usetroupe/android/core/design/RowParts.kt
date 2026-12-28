@@ -58,6 +58,10 @@ fun largeText(): Boolean = LocalDensity.current.fontScale >= LARGE_TEXT
 @Composable
 fun narrowPhone(): Boolean = LocalConfiguration.current.screenWidthDp < 360
 
+/** Two parts of a line often do not both fit here, so one of them may go under the other. */
+@Composable
+internal fun tightLine(): Boolean = narrowPhone() || LocalDensity.current.fontScale > 1.3f
+
 /** A name on one line that fades at the end; two lines at a large text size. */
 @Composable
 internal fun NameLine(text: CharSequence, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
