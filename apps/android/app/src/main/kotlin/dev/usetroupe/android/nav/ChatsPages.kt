@@ -80,7 +80,7 @@ internal val chatsScreens = listOf(
     screen<ChatsRoute.Chat>("chat-on", { chat -> chat.screen?.let { parts(chat.chatId, it) } }) { saved ->
         split(saved, 2)?.let { (chat, screen) -> ChatsRoute.Chat(chat, screen) }
     },
-    screen<ChatsRoute.Starting>("starting", { it.startId }) { ChatsRoute.Starting(it) },
+    screen<ChatsRoute.Starting>("starting", { it.startId }) { id -> id.ifEmpty { null }?.let { ChatsRoute.Starting(it) } },
     screen("search", ChatsRoute.Search),
     screen<ChatsRoute.Subagent>("subagent", { parts(it.chatId, it.toolCallId) }) { saved ->
         split(saved, 2)?.let { (chat, call) -> ChatsRoute.Subagent(chat, call) }

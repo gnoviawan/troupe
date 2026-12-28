@@ -138,9 +138,9 @@ class PlaceSheetsTest {
         val many = List(60) { LauncherWorktree("/w/$it", "task-$it", "chat/$it") }
         show(branch.copy(workspace = home.workspace!!.copy(worktrees = many)))
         composeRule.onNodeWithText("20 more. Type to find one.").assertExists()
-        composeRule.onNodeWithContentDescription("Find a worktree").performTextInput("task-57")
+        composeRule.onNodeWithContentDescription("Find a worktree").performTextInput("chat/57")
         composeRule.onNodeWithText("task-1").assertDoesNotExist()
-        composeRule.onNodeWithText("task-57", useUnmergedTree = false).performClick()
+        composeRule.onNodeWithText("task-57").performClick()
         assertEquals("/w/57", shown.value.workspace?.worktree?.path)
     }
 
