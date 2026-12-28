@@ -104,11 +104,11 @@ fn skill_row(s: &State, t: &'static Tokens, m: &CrewMemberView, skill: &CrewSkil
     let end = match offer {
         Some(offer) if !locked => {
             let (member, offer) = (m.id.clone(), offer.id.clone());
-            check(Box::new(move |s| s.open_skill_offer(&member, &offer)))
+            check(Box::new(move |s: &mut State| s.open_skill_offer(&member, &offer)))
         }
         None if skill.file_changed && !locked => {
             let (member, id) = (member.clone(), id.clone());
-            check(Box::new(move |s| s.open_skill(&member, &id)))
+            check(Box::new(move |s: &mut State| s.open_skill(&member, &id)))
         }
         _ => toggle(t, format!("crew-skill-switch-{}", skill.id), &skill.name, skill.on, locked || work.switching(&of), phone, of),
     };
