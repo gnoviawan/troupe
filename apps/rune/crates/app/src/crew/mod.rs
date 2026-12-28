@@ -32,6 +32,8 @@ mod code_hire_brain;
 mod code_hire_page;
 pub(crate) mod code_home;
 pub use code_home::code_layer;
+mod code_tab_scenes;
+pub use code_tab_scenes::{code_about_scene, code_activity_scene, code_folded_scene, code_settings_scene, code_working_scene};
 pub(crate) mod code_tabs;
 mod code_home_view;
 mod code_rail;

@@ -14,7 +14,7 @@ use super::{approval_scenes, routine_scenes};
 use crate::State;
 
 /// A project with nothing open in it, so a chat opens as a tab.
-fn with_project(s: &mut State) {
+pub(super) fn with_project(s: &mut State) {
     let project = json!({"id": "shop", "name": "kopi-arunika-web", "color": "blue", "isArchived": false});
     let projects = &mut s.session.projects.store;
     projects.projects = vec![serde_json::from_value(project).expect("scene project")];
