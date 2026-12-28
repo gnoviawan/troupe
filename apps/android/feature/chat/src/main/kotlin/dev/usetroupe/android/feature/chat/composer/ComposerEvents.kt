@@ -193,7 +193,11 @@ fun ModelPickerState.reduce(event: ModelPickerEvent): ModelPickerState = when (e
         settings = settings.changed(event.optionId) { if (it is AgentOption.Choice) it.copy(value = event.value) else it },
         // A mode is one tap. The model sheet closes itself after an effort, and stays for the others.
         sheetOpen = sheetOpen && ModelSheetRoute.Mode !in path,
-        path = if (path.lastOrNull() is ModelSheetRoute.Option) path.dropLast(1) else emptyList(),
+        path = when {
+            ModelSheetRoute.Mode in path -> emptyList()
+            path.lastOrNull() is ModelSheetRoute.Option -> path.dropLast(1)
+            else -> path
+        },
     )
     is ModelPickerEvent.RequestBypass -> copy(path = path + ModelSheetRoute.ConfirmBypass(event.optionId, event.value))
     is ModelPickerEvent.ToggleOption -> copy(

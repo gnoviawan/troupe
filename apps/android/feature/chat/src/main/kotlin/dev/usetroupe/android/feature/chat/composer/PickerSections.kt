@@ -22,7 +22,7 @@ data class PickerAgents(
 fun pickerAgents(picker: ModelPickerState): PickerAgents {
     val collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
     val ordered = picker.agents.sortedWith(compareBy<AgentChoice> { it.group.ordinal }.thenComparator { a, b -> collator.compare(a.name, b.name) })
-    val (ready, more) = ordered.partition { it.group == AgentGroup.Ready || it.id == picker.agentId }
+    val (ready, more) = ordered.partition { it.group == AgentGroup.Ready || it.id == picker.agentId || it.id == picker.armedId }
     return PickerAgents(ready, more)
 }
 

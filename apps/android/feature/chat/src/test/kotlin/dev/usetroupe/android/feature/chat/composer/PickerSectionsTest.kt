@@ -50,9 +50,15 @@ class PickerSectionsTest {
 
     @Test
     fun theSettingsBesidesTheEffortInAFewWords() {
-        assertEquals("Fast mode off", settingsSummary(picker.settings.others))
-        assertTrue(ModelSettings.None.others.isEmpty())
-        assertTrue("nothing to pick from is no setting", ModelSettings.Offered(null, listOf(AgentOption.Choice("x", "X", "", emptyList()))).others.isEmpty())
+        assertEquals("Fast mode off", settingsSummary(picker.settings.otherSettings))
+        assertTrue(ModelSettings.None.otherSettings.isEmpty())
+        assertTrue("nothing to pick from is no setting", ModelSettings.Offered(null, listOf(AgentOption.Choice("x", "X", "", emptyList()))).otherSettings.isEmpty())
+    }
+
+    @Test
+    fun theWordsOfAnAccountGetShorterAndKeepHowMuchAndUntilWhen() {
+        assertEquals(listOf("5-hour limit, 71% used, resets 18:40", "71% used, resets 18:40", "71%, resets 18:40"), accountWords("5-hour limit, 71% used, resets 18:40"))
+        assertEquals(listOf("Signed out. Sign in again."), accountWords("Signed out. Sign in again."))
     }
 
     @Test

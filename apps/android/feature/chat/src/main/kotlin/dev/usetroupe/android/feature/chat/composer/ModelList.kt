@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.AgentLogo
 import dev.usetroupe.android.core.design.RowNote
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
@@ -85,12 +86,13 @@ internal fun ModelList(list: ModelListState.Loaded, query: String, searching: Bo
                     is ModelRow.Model -> {
                         val picked = row.model.id == list.currentModelId
                         PickLine(
-                            title = row.model.name,
+                            title = row.model.drawn,
                             about = row.model.description,
                             level = row.model.lastEffort.takeIf { !picked },
                             picked = picked,
                             enabled = enabled,
                             onClick = { onPick(row.model) },
+                            spoken = row.model.takeIf { it.drawn != it.name }?.let { listOfNotNull(it.name, it.description, it.lastEffort.takeIf { !picked }).joinToString(", ") },
                             modifier = Modifier.testTag("picker-model-${row.model.id}"),
                         )
                     }
@@ -100,24 +102,29 @@ internal fun ModelList(list: ModelListState.Loaded, query: String, searching: Bo
     }
 }
 
-/** What chats ran on last, each with its agent and its level. */
+/** What chats ran on last, each with its agent and its level. The one that is set now is marked: `isSet`. */
 @Composable
-internal fun RecentList(picker: ModelPickerState, bottom: Dp, onPick: (RecentPick) -> Unit, modifier: Modifier = Modifier) {
+internal fun RecentList(picker: ModelPickerState, bottom: Dp, onPick: (pick: RecentPick, isSet: Boolean) -> Unit, modifier: Modifier = Modifier) {
     val state = remember { LazyListState() }
     val current = (picker.models as? ModelListState.Loaded)?.currentModelId
     val effort = (picker.settings as? ModelSettings.Offered)?.effort?.value
     LazyColumn(modifier.testTag("picker-recents").softEdges(state), state = state, contentPadding = PaddingValues(top = ListTop, bottom = maxOf(ListEnd, bottom))) {
         items(picker.recent) { pick ->
             val agent = picker.agents.firstOrNull { it.id == pick.agentId }
+            val name = agent?.name ?: pick.agentId
+            val isSet = pick.agentId == picker.pickedId && pick.modelId == current && pick.effort?.value == effort
             PickLine(
                 title = pick.model,
                 level = pick.effort?.name,
-                picked = pick.agentId == picker.pickedId && pick.modelId == current && pick.effort?.value == effort,
+                picked = isSet,
                 enabled = picker.enabled,
-                onClick = { onPick(pick) },
-                spoken = listOfNotNull(pick.model, pick.effort?.name, agent?.name).joinToString(", "),
+                onClick = { onPick(pick, isSet) },
+                spoken = listOfNotNull(pick.model, pick.effort?.name, name).joinToString(", "),
                 modifier = Modifier.testTag("picker-recent-${pick.agentId}-${pick.modelId}"),
-                leading = { EntryGlyph(agent?.name ?: pick.agentId, agent?.logo, size = 18.dp) },
+                leading = {
+                    val letter = @Composable { EntryGlyph(name, null, size = 18.dp) }
+                    if (agent == null) letter() else AgentLogo(agent.logo, 18.dp, tint = TroupeTheme.colors.foreground, placeholder = letter)
+                },
             )
         }
     }

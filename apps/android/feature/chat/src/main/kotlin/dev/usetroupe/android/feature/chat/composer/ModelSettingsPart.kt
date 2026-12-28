@@ -50,17 +50,22 @@ private val PartTop = 10.dp
 private val PartTopOverLine = 6.dp
 private val LabelGap = 6.dp
 private val LineGap = 8.dp
+private val LeastValue = 72.dp
+
+/** What is free over the first line of [ModelSettingsPart]. */
+internal fun settingsPartTop(others: Boolean): Dp = if (others) PartTopOverLine else PartTop
 
 /** How much [ModelSettingsPart] takes, with a line for the other settings or without one, and with the context over it. */
 @Composable
 internal fun settingsPartHeight(others: Boolean, context: Boolean, bottom: Dp): Dp =
-    (if (others) PartTopOverLine + lineHeight() + LineGap else PartTop) + lineHeight(text = 18, round = LabelGap, least = 24.dp) + trackHeight(TrackSize.Full) + bottom +
+    settingsPartTop(others) + (if (others) lineHeight() + LineGap else 0.dp) + lineHeight(text = 18, round = LabelGap, least = 24.dp) + trackHeight(TrackSize.Full) + bottom +
         if (context) lineHeight(text = 40, least = 52.dp) else 0.dp
 
 /**
  * What the picked model can be set to. The effort comes last and always takes the same room, whatever there is to
  * say about it, so it has one place for every agent and model. It needs nothing of the list over it.
  *
+ * @param others the settings besides the effort; while the model is [ModelSettings.Asking] those of the one before, to look at
  * @param line keeps the line of the other settings, also while there are none
  * @param over a line of the sheet's own above it all
  */
@@ -69,14 +74,15 @@ internal fun ModelSettingsPart(
     picker: ModelPickerState,
     onEvent: (ModelPickerEvent) -> Unit,
     onEffort: (option: AgentOption.Choice, value: String) -> Unit,
+    others: List<AgentOption>,
     line: Boolean,
     modifier: Modifier = Modifier,
     over: (@Composable () -> Unit)? = null,
 ) {
-    Column(modifier.fillMaxWidth().padding(top = if (line) PartTopOverLine else PartTop)) {
+    Column(modifier.fillMaxWidth().padding(top = settingsPartTop(line))) {
         over?.invoke()
         if (line) {
-            Box(Modifier.fillMaxWidth().padding(bottom = LineGap).heightIn(min = lineHeight())) { OthersLine(picker, onEvent) }
+            Box(Modifier.fillMaxWidth().padding(bottom = LineGap).heightIn(min = lineHeight())) { OthersLine(others, picker.enabled && picker.settings != ModelSettings.Asking, onEvent) }
         }
         Text(
             "Effort",
@@ -127,12 +133,11 @@ private fun Retry(enabled: Boolean, onClick: () -> Unit) {
 
 /** One other setting stands here itself; more of them are behind it. */
 @Composable
-private fun OthersLine(picker: ModelPickerState, onEvent: (ModelPickerEvent) -> Unit) {
-    val others = picker.settings.others
+private fun OthersLine(others: List<AgentOption>, enabled: Boolean, onEvent: (ModelPickerEvent) -> Unit) {
     when (others.size) {
         0 -> Unit
-        1 -> SettingLine(others.single(), picker.enabled, onEvent)
-        else -> ValueLine("More settings", settingsSummary(others), picker.enabled, Modifier.testTag("picker-more-settings")) { onEvent(ModelPickerEvent.OpenSettings) }
+        1 -> SettingLine(others.single(), enabled, onEvent)
+        else -> ValueLine("More settings", settingsSummary(others), enabled, Modifier.testTag("picker-more-settings")) { onEvent(ModelPickerEvent.OpenSettings) }
     }
 }
 
@@ -194,7 +199,10 @@ private fun ValueLine(title: String, value: String, enabled: Boolean, modifier: 
             .padding(end = 4.dp),
     ) {
         LineTitle(title, Modifier)
-        Text(value, style = TroupeTheme.typography.listSecond.copy(textAlign = TextAlign.End), color = colors.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+            // One letter and three dots say nothing.
+            if (maxWidth >= LeastValue) Text(value, style = TroupeTheme.typography.listSecond.copy(textAlign = TextAlign.End), color = colors.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         Icon(TroupeIcons.ChevronRight, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(18.dp).mirrorInRtl())
     }
 }

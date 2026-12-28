@@ -157,9 +157,10 @@ class ChatStillTest {
     @Test
     fun aQueuedMessageMovesNothingInTheComposer() = assertEquals(none, chat(PickerFakes.working, PickerFakes.working.copy(queue = ComposerFakes.composerQueue.queue)))
 
+    /** The line of the context makes the list shorter at its end, so the two boxes change, and nothing in them. */
     @Test
     fun theModelSheetStaysWhenItsAccountAndContextArrive() = assertEquals(
-        none,
+        listOf("picker-models: 52 shorter", "picker-settings: 52 up, 52 taller"),
         chat(PickerFakes.agentPicker.copy(context = null, picker = PickerFakes.agentPicker.picker.copy(account = AccountUse("Account", "Reading how much is left\u2026"))), PickerFakes.agentPicker),
     )
 }

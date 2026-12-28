@@ -28,50 +28,96 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Sonnet 5.5"
     timeout: 60000
-- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: "(This model has no effort levels|Fake Longrun sets the effort itself)"
+    timeout: 30000
 - assertNotVisible: "Effort"
+- waitForAnimationToEnd
 - takeScreenshot: settings-auto
 
+# A model leaves the sheet open, and its effort closes it.
 - tapOn: "Opus 5.5"
-- extendedWaitUntil:
-    visible: "Opus 5\\.5\\. Medium\\. Fake Longrun"
-    timeout: 30000
-- tapOn: "Opus 5\\.5\\. Medium\\. Fake Longrun"
 - extendedWaitUntil:
     visible: "Effort"
-    timeout: 10000
+    timeout: 30000
 - waitForAnimationToEnd
 - assertNotVisible: "Speed"
-- tapOn: "Low"
 - waitForAnimationToEnd
 - takeScreenshot: settings-opus
+- tapOn:
+    text: "Low"
+    childOf:
+      text: "Effort"
+- extendedWaitUntil:
+    notVisible: "More agents"
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "Opus 5\\.5\\. Low\\. Fake Longrun"
+    timeout: 10000
 
-# Low is no level of Sonnet, so it comes on its own one.
-- tapOn: "Sonnet 5.5"
+# Low is no level of Sonnet, so it comes on its own one. Its two other settings are behind one line.
+- tapOn: "Opus 5\\.5\\. Low\\. Fake Longrun"
 - extendedWaitUntil:
-    visible: "Sonnet 5\\.5\\. High\\. Fake Longrun"
-    timeout: 30000
-- tapOn: "Sonnet 5\\.5\\. High\\. Fake Longrun"
-- extendedWaitUntil:
-    visible: "Max"
+    visible: "Sonnet 5.5"
     timeout: 10000
 - waitForAnimationToEnd
-- assertVisible: "Speed"
-- assertVisible: "Ultracode"
-- assertNotVisible: "Low"
-- tapOn: "Max"
+- tapOn: "Sonnet 5.5"
+- extendedWaitUntil:
+    visible: "Speed Standard, Ultracode off"
+    timeout: 30000
+- assertNotVisible:
+    text: "Low"
+    childOf:
+      text: "Effort"
 - waitForAnimationToEnd
 - takeScreenshot: settings-sonnet
+- tapOn: "More settings"
+- extendedWaitUntil:
+    visible: "Ultracode"
+    timeout: 10000
+- assertVisible: "Speed"
+- waitForAnimationToEnd
+- takeScreenshot: settings-sonnet-more
+- pressKey: back
+- extendedWaitUntil:
+    visible: "More settings"
+    timeout: 10000
+- waitForAnimationToEnd
+- tapOn:
+    text: "Max"
+    childOf:
+      text: "Effort"
+- extendedWaitUntil:
+    notVisible: "More agents"
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "Sonnet 5\\.5\\. Max\\. Fake Longrun"
+    timeout: 10000
+- tapOn: "Sonnet 5\\.5\\. Max\\. Fake Longrun"
+- extendedWaitUntil:
+    visible: "Opus 5.5"
+    timeout: 10000
+- waitForAnimationToEnd
 - tapOn: "Opus 5.5"
+- waitForAnimationToEnd
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "More agents"
+    timeout: 5000
 - extendedWaitUntil:
     visible: "Opus 5\\.5\\. Low\\. Fake Longrun"
     timeout: 10000
 - tapOn: "Opus 5\\.5\\. Low\\. Fake Longrun"
 - extendedWaitUntil:
-    visible: "Effort"
+    visible: "Sonnet 5.5"
     timeout: 10000
 - waitForAnimationToEnd
 - tapOn: "Sonnet 5.5"
+- waitForAnimationToEnd
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "More agents"
+    timeout: 5000
 - extendedWaitUntil:
     visible: "Sonnet 5\\.5\\. Max\\. Fake Longrun"
     timeout: 10000
@@ -94,10 +140,20 @@ appId: ${APP_ID}
 
 - tapOn: "Sonnet 5\\.5\\. Max\\. Fake Longrun"
 - extendedWaitUntil:
-    visible: "Speed"
+    visible: "More settings"
     timeout: 10000
 - waitForAnimationToEnd
 - tapOn: "Auto"
+- extendedWaitUntil:
+    visible: "(This model has no effort levels|Fake Longrun sets the effort itself)"
+    timeout: 15000
+- assertNotVisible: "Effort"
+- waitForAnimationToEnd
+- takeScreenshot: settings-chat-auto
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "More agents"
+    timeout: 5000
 - extendedWaitUntil:
     visible: "Auto\\. Fake Longrun"
     timeout: 15000
@@ -106,14 +162,19 @@ appId: ${APP_ID}
     visible: "Opus 5.5"
     timeout: 10000
 - waitForAnimationToEnd
-- assertNotVisible: "Effort"
-- assertNotVisible: "Speed"
-- takeScreenshot: settings-chat-auto
 - tapOn: "Opus 5.5"
+- extendedWaitUntil:
+    visible: "Effort"
+    timeout: 15000
+- waitForAnimationToEnd
+- takeScreenshot: settings-chat-opus
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "More agents"
+    timeout: 5000
 - extendedWaitUntil:
     visible: "Opus 5\\.5\\. Medium\\. Fake Longrun"
     timeout: 15000
-- takeScreenshot: settings-chat-opus
 
 - runScript:
     file: scripts/control.js

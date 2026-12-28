@@ -69,7 +69,7 @@ internal object ModelSheetFakes {
         listOf("Auto", "grok-4.7", "grok-4.6", "composer-2.5", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "gemini-4-neon", "gpt-6.2-sol", "gpt-6.1-sol"),
     ).copy(agentSettings = AgentSettings(setsEffortItself = true))
 
-    private val openCodeModels = listOf("Big Pickle", "DeepSeek V4.1 Flash", "Flint 1.1", "Hy4.1 Flash", "Iceman", "MiMo V2.6 Flash", "Muse Ember 1.1", "Nemotron 3.5 Lightning")
+    private val openCodeModels = listOf("Big Pickle", "DeepSeek V4.1 Flash", "Flint 1.1", "Hy4.1 Flash", "Iceman", "MiMo V2.6 Flash", "Muse Ember 1.1", "Nemotron 3.5 Lightning", "Nemotron 3.5 Super VL")
     val openCode = of("opencode", "Flint 1.1", ModelSettings.None, openCodeModels, last = mapOf("DeepSeek V4.1 Flash" to "Max"))
     val openCodeSevenLevels = openCode.with("Muse Ember 1.1", ModelSettings.Offered(effort("default", "Minimal", "Low", "Medium", "High", "Xhigh", "Max", "Default")))
 

@@ -89,7 +89,7 @@ internal fun familyOf(models: List<ModelChoice>, modelId: String?): String? {
 }
 
 /** The settings besides the effort that there is something to pick in. */
-internal val ModelSettings.others: List<AgentOption>
+internal val ModelSettings.otherSettings: List<AgentOption>
     get() = (this as? ModelSettings.Offered)?.others.orEmpty().filter { it !is AgentOption.Choice || it.choices.isNotEmpty() }
 
 /** "Ultracode off, Agent Default". */

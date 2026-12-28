@@ -17,6 +17,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -77,12 +79,12 @@ class ModelSheetScreenshotTest(private val dark: Boolean) {
 
     @Test fun devin() = shoot("m-devin", ModelSheetFakes.devin)
 
-    @Test fun asking() = shoot("m-asking", ModelSheetFakes.asking)
+    @Test fun asking() = shoot("m-asking", ModelSheetFakes.devin) { composeRule.runOnIdle { state = state.copy(picker = ModelSheetFakes.asking) } }
 
     @Test fun threeLevels() = shoot("m-devin-3-levels", ModelSheetFakes.devinThreeLevels)
 
     @Test fun end() = shoot("m-devin-end", ModelSheetFakes.devinThreeLevels) {
-        composeRule.onNodeWithTag("picker-models").performScrollToNode(hasTestTag("picker-model-DeepSeek V4 Pro"))
+        composeRule.onNodeWithTag("picker-models").performScrollToNode(hasTestTag("picker-model-DeepSeek V4 Pro")).performTouchInput { swipeUp() }
     }
 
     @Test fun claude() = shoot("m-claude", ModelSheetFakes.claude)
@@ -96,6 +98,8 @@ class ModelSheetScreenshotTest(private val dark: Boolean) {
     @Test fun openCodeSevenLevels() = shoot("m-opencode-7", ModelSheetFakes.openCodeSevenLevels)
 
     @Test fun recent() = shoot("m-recent", ModelSheetFakes.openCodeSevenLevels) { tap("picker-recent") }
+
+    @Test fun recentWithTheOneThatIsSet() = shoot("x-recent-set", ModelSheetFakes.devin) { tap("picker-recent") }
 
     @Test fun found() = shoot("m-find", ModelSheetFakes.devin) { find("gpt 6") }
 

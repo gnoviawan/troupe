@@ -69,7 +69,9 @@ internal fun AgentRail(
     modifier: Modifier = Modifier,
     side: RailSide = AgentRailSide,
 ) {
-    val (ready, more) = pickerAgents(picker)
+    val (tabs, more) = pickerAgents(picker)
+    // An agent from behind the plus stands over the others, so none of them moves for it.
+    val (own, brought) = tabs.partition { it.group == AgentGroup.Ready }
     val scroll = rememberScrollState()
     Column(
         modifier
@@ -87,7 +89,7 @@ internal fun AgentRail(
                 Icon(TroupeIcons.Clock3, contentDescription = null, tint = ink, modifier = Modifier.size(RailIcon))
             }
         }
-        ready.forEach { agent ->
+        (brought + own).forEach { agent ->
             val picked = recent != true && agent.id == picker.pickedId
             val needs = agent.group != AgentGroup.Ready
             RailTab(
@@ -102,7 +104,7 @@ internal fun AgentRail(
                 }
             }
         }
-        if (more.isNotEmpty()) {
+        if (more.isNotEmpty() || brought.isNotEmpty()) {
             TroupeIconButton(
                 TroupeIcons.Plus,
                 contentDescription = MORE_AGENTS,

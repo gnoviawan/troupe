@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -33,6 +34,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -100,20 +102,33 @@ private fun AgentTitle(picker: ModelPickerState, onAccounts: () -> Unit, modifie
     Column(modifier.fillMaxHeight().then(touch), verticalArrangement = Arrangement.Center) {
         Title(armed?.name ?: picker.agentName, Modifier)
         if (account != null) {
-            Text(
-                if (account.near) account.words.warned(usedPart(account.words)) else AnnotatedString(account.words),
-                style = TroupeTheme.typography.meta,
-                color = TroupeTheme.colors.mutedForeground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.semantics { contentDescription = "${account.name}. ${account.words}" },
-            )
+            BoxWithConstraints {
+                val measurer = rememberTextMeasurer()
+                val style = TroupeTheme.typography.meta
+                val ways = accountWords(account.words)
+                val words = ways.firstOrNull { measurer.measure(it, style, softWrap = false, maxLines = 1).size.width <= constraints.maxWidth } ?: ways.last()
+                Text(
+                    if (account.near) words.warned(usedPart(words)) else AnnotatedString(words),
+                    style = style,
+                    color = TroupeTheme.colors.mutedForeground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { contentDescription = "${account.name}. ${account.words}" },
+                )
+            }
         }
     }
 }
 
 /** "96% used" of "Opus weekly limit, 96% used, resets tomorrow 02:10". */
-private fun usedPart(words: String): String = Regex("\\d+% used").find(words)?.value ?: words
+private fun usedPart(words: String): String = Regex("\\d+%( used)?").find(words)?.value ?: words
+
+/** The words for less and less room: without the name of the limit, then without "used". How much and until when stay. */
+internal fun accountWords(words: String): List<String> {
+    val used = Regex("\\d+% used").find(words) ?: return listOf(words)
+    val short = words.drop(used.range.first)
+    return listOf(words, short, short.replaceFirst("% used", "%"))
+}
 
 @Composable
 private fun SearchField(picker: ModelPickerState, onEvent: (ModelPickerEvent) -> Unit, onClose: () -> Unit) {

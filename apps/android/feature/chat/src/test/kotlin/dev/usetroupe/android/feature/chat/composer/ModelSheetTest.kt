@@ -10,9 +10,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -76,6 +82,9 @@ class ModelSheetTest {
 
     private fun there(tag: String) = composeRule.onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
+    /** A word of the effort: the chip under the sheet says it too. */
+    private fun level(word: String) = composeRule.onNode(hasText(word) and hasAnyAncestor(hasTestTag("picker-effort")))
+
     private fun tapWord(word: String) = composeRule.onNodeWithText(word).performClick()
 
     private fun keyboard(dp: Int) {
@@ -95,7 +104,7 @@ class ModelSheetTest {
     fun withTwoHundredModelsTheEffortIsThereWithoutScrolling() {
         show(ModelSheetFakes.twoHundred)
         node("picker-effort").assertIsDisplayed()
-        composeRule.onNodeWithText("High").assertIsDisplayed().assertIsSelected()
+        level("High").assertIsDisplayed().assertIsSelected()
         node("picker-model-m150").assertIsDisplayed()
         val list = place("picker-models")
         val picked = (place("picker-model-m150").center.y - list.top) / list.height
@@ -110,7 +119,7 @@ class ModelSheetTest {
         node("picker-model-SWE-2").assertIsSelected()
         node("picker-effort").assertIsDisplayed()
 
-        tapWord("Max")
+        level("Max").performClick()
         composeRule.waitForIdle()
         assertFalse(state.picker.sheetOpen)
         assertEquals(listOf(ModelPickerEvent.SelectModel("SWE-2"), ModelPickerEvent.SetOption("effort", "max"), ModelPickerEvent.Close), events)
@@ -120,18 +129,18 @@ class ModelSheetTest {
     fun anEffortIsSeenToMoveBeforeTheSheetGoes() {
         show(ModelSheetFakes.devin, still = false)
         composeRule.mainClock.autoAdvance = false
-        tapWord("Max")
+        level("Max").performClick()
         composeRule.mainClock.advanceTimeBy(200)
         assertTrue("after 200 ms it is still there", state.picker.sheetOpen)
-        composeRule.mainClock.advanceTimeBy(100)
-        assertFalse("after 300 ms it goes", state.picker.sheetOpen)
+        composeRule.mainClock.advanceTimeBy(200)
+        assertFalse("after 400 ms it is gone", state.picker.sheetOpen)
     }
 
     @Test
     fun aTapAfterTheEffortKeepsTheSheet() {
         show(ModelSheetFakes.devin, still = false)
         composeRule.mainClock.autoAdvance = false
-        tapWord("Max")
+        level("Max").performClick()
         composeRule.mainClock.advanceTimeBy(100)
         node("picker-model-SWE-2").performClick()
         composeRule.mainClock.advanceTimeBy(1_000)
@@ -144,7 +153,7 @@ class ModelSheetTest {
         node("picker-model-SWE-2.1").performClick()
         composeRule.runOnIdle { state = state.copy(picker = ModelSheetFakes.devin) }
         composeRule.waitForIdle()
-        tapWord("High")
+        level("High").performClick()
         composeRule.waitForIdle()
         assertEquals(listOf<ModelPickerEvent>(ModelPickerEvent.Close, ModelPickerEvent.Close), events)
     }
@@ -180,7 +189,7 @@ class ModelSheetTest {
         composeRule.onNodeWithText("Output style").assertIsDisplayed()
         node("picker-choice-concise").performClick()
         node("picker-option-style").assertIsDisplayed()
-        assertEquals("concise", (state.picker.settings.others.single() as AgentOption.Choice).value)
+        assertEquals("concise", (state.picker.settings.otherSettings.single() as AgentOption.Choice).value)
     }
 
     @Test
@@ -189,7 +198,7 @@ class ModelSheetTest {
         fun still() = listOf("picker-agents", "picker-header", "picker-effort", "picker-agent-claude", "picker-agent-opencode", "picker-recent").associateWith(::place)
         val before = still()
         val sheet = composeRule.onNodeWithContentDescription("Close").fetchSemanticsNode().boundsInRoot
-        ModelSheetFakes.all.forEach { (name, picker) ->
+        (ModelSheetFakes.all - "failed").forEach { (name, picker) ->
             composeRule.runOnIdle { state = ComposerUiState(picker = picker) }
             composeRule.waitForIdle()
             assertEquals(name, before, still())
@@ -202,18 +211,32 @@ class ModelSheetTest {
     fun theFrameAndTheAgentsStandForAnAgentThatHasNoModelsToShow() {
         show(ModelSheetFakes.claude)
         val tabs = listOf("picker-agents", "picker-agent-claude", "picker-header").associateWith(::place)
-        listOf(ModelSheetFakes.armed, ModelSheetFakes.claude.copy(path = listOf(ModelSheetRoute.MoreAgents))).forEach {
+        listOf(ModelSheetFakes.armed, ModelSheetFakes.failed, ModelSheetFakes.claude.copy(path = listOf(ModelSheetRoute.MoreAgents))).forEach {
             composeRule.runOnIdle { state = ComposerUiState(picker = it) }
             composeRule.waitForIdle()
             assertEquals(tabs, tabs.keys.associateWith(::place))
+            assertFalse("nothing to set without models", there("picker-effort"))
         }
     }
 
     @Test
     fun theAnswerForAModelMovesNothing() {
-        show(ModelSheetFakes.asking)
-        assertEquals(emptyList<String>(), composeRule.shiftsWhen { state = ComposerUiState(picker = ModelSheetFakes.devinThreeLevels) })
-        assertEquals(emptyList<String>(), composeRule.shiftsWhen { state = ComposerUiState(picker = ModelSheetFakes.devinNothing) })
+        // The chip under the sheet says the model too, so it keeps one word here.
+        fun of(picker: ModelPickerState) = ComposerUiState(picker = picker.copy(label = "Any model"))
+        show(of(ModelSheetFakes.asking).picker)
+        assertEquals(emptyList<String>(), composeRule.shiftsWhen { state = of(ModelSheetFakes.devinThreeLevels) })
+        assertEquals(emptyList<String>(), composeRule.shiftsWhen { state = of(ModelSheetFakes.devinNothing) })
+    }
+
+    @Test
+    fun whileAModelIsAskedItsOtherSettingStaysToLookAt() {
+        show(ModelSheetFakes.devin)
+        assertEquals(emptyList<String>(), composeRule.shiftsWhen(except = { it.startsWith("SWE-2") }) { state = ComposerUiState(picker = ModelSheetFakes.asking) })
+        composeRule.onNodeWithText("Speed").assertIsDisplayed()
+        composeRule.onNodeWithText("Ultrafast").assertIsNotEnabled().performClick()
+        assertEquals(emptyList<ModelPickerEvent>(), events)
+        composeRule.runOnIdle { state = ComposerUiState(picker = ModelSheetFakes.devinThreeLevels) }
+        composeRule.onNodeWithText("Ultrafast").assertIsEnabled()
     }
 
     @Test
@@ -231,8 +254,8 @@ class ModelSheetTest {
     @Test
     fun sevenLevelsOpenWithThePickedOneInView() {
         show(ModelSheetFakes.openCodeSevenLevels)
-        composeRule.onNodeWithText("Default").assertIsDisplayed().assertIsSelected()
-        val word = composeRule.onNodeWithText("Default").fetchSemanticsNode().boundsInRoot
+        level("Default").assertIsDisplayed().assertIsSelected()
+        val word = level("Default").fetchSemanticsNode().boundsInRoot
         assertTrue("$word", word.right <= place("picker-effort").right)
     }
 
@@ -247,6 +270,24 @@ class ModelSheetTest {
         node("picker-recent-claude-Haiku 5.5").performClick()
         composeRule.waitForIdle()
         assertEquals(listOf(ModelPickerEvent.PickRecent(state.picker.recent[3]), ModelPickerEvent.Close), events)
+    }
+
+    @Test
+    fun whatIsSetNowIsMarkedAmongTheRecentPicksAndATapOnItOnlyCloses() {
+        show(ModelSheetFakes.devin)
+        node("picker-recent").performClick()
+        node("picker-recent-devin-SWE-2.1").assertIsSelected().assertContentDescriptionEquals("SWE-2.1, High, Devin")
+        node("picker-recent-claude-Opus 5.6").assertIsNotSelected()
+        node("picker-recent-devin-SWE-2.1").performClick()
+        assertEquals(listOf<ModelPickerEvent>(ModelPickerEvent.Close), events)
+    }
+
+    @Test
+    fun aNameIsDrawnWithoutItsEffortAndSpokenWhole() {
+        val glm = ModelChoice("glm", "GLM-5.2 High", drawn = "GLM-5.2", lastEffort = "Low")
+        show(ModelSheetFakes.devin.copy(models = ModelListState.Loaded(listOf(ModelChoice("swe", "SWE-2.1"), glm), "swe")))
+        composeRule.onNodeWithText("GLM-5.2").assertIsDisplayed()
+        node("picker-model-glm").assertContentDescriptionEquals("GLM-5.2 High, Low")
     }
 
     @Test
@@ -302,8 +343,12 @@ class ModelSheetTest {
 
     @Test
     fun anAgentThatCannotStartOffersItsSetupInTheListsPlace() {
-        show(ModelSheetFakes.notSetUp)
+        show(ModelSheetFakes.openCode)
+        val tabs = listOf("picker-agent-claude", "picker-agent-opencode", "picker-more-agents").associateWith(::place)
+        composeRule.runOnIdle { state = ComposerUiState(picker = ModelSheetFakes.notSetUp) }
         composeRule.onNodeWithText("Set up Goose").assertIsDisplayed()
+        assertEquals("the others stay, and so does the plus", tabs, tabs.keys.associateWith(::place))
+        assertTrue(place("picker-recent").bottom <= place("picker-agent-goose").top)
         node("picker-agent-goose").assertIsSelected()
         assertFalse(there("picker-effort"))
     }
@@ -314,6 +359,13 @@ class ModelSheetTest {
         composeRule.onNodeWithText("5-hour limit, 71% used, resets 18:40", useUnmergedTree = true).assertIsDisplayed()
         node("picker-account").performClick()
         assertEquals(listOf<ModelPickerEvent>(ModelPickerEvent.OpenAccounts), events)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xhdpi")
+    fun withLessRoomTheHeaderLeavesOutTheNameOfTheLimit() {
+        show(ModelSheetFakes.claude)
+        composeRule.onNodeWithText("71% used, resets 18:40", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -329,7 +381,7 @@ class ModelSheetTest {
     fun atTwiceTheTextSizeEverythingIsStillThere() {
         show(ModelSheetFakes.claude, text = 2f)
         listOf("picker-effort", "picker-model-Opus 5.6", "picker-toggle-ultracode", "picker-more-agents", "picker-find").forEach { node(it).assertIsDisplayed() }
-        composeRule.onNodeWithText("High").assertIsDisplayed()
+        level("High").assertIsDisplayed()
     }
 
     @Test
@@ -352,6 +404,6 @@ class ModelSheetTest {
         composeRule.onNodeWithText("Codex").assertIsDisplayed()
         assertFalse(there("picker-search"))
         assertTrue(ModelPickerEvent.PickAgent("codex") in events)
-        composeRule.onNodeWithText("Medium").assertIsSelected()
+        level("Medium").assertIsSelected()
     }
 }

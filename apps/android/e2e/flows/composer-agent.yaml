@@ -61,7 +61,10 @@ appId: ${APP_ID}
 - assertVisible: "Fake Second"
 - takeScreenshot: b1-model-opus
 # Its effort is the second tap, and it closes the sheet.
-- tapOn: "High"
+- tapOn:
+    text: "High"
+    childOf:
+      text: "Effort"
 - extendedWaitUntil:
     notVisible: "Fake Second"
     timeout: 5000

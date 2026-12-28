@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
@@ -220,9 +221,13 @@ private fun Root(
     onPicked: () -> Unit,
 ) {
     if (beside == Beside.Recent) {
-        RecentList(picker, bottom, onPick = {
-            onEvent(ModelPickerEvent.PickRecent(it))
-            onLeave()
+        RecentList(picker, bottom, onPick = { pick, isSet ->
+            if (isSet) {
+                onEvent(ModelPickerEvent.Close)
+            } else {
+                onEvent(ModelPickerEvent.PickRecent(pick))
+                onLeave()
+            }
         }, modifier = Modifier.fillMaxSize())
         return
     }
@@ -243,10 +248,10 @@ private fun Root(
         return
     }
     // The line of the other settings stays while the next model is asked for, or has none.
-    var hadOthers by remember(picker.agentId) { mutableStateOf(false) }
-    val others = picker.settings.others.isNotEmpty()
-    if (others && !hadOthers) hadOthers = true
-    val line = others || hadOthers || picker.agentSettings.hasOthers
+    var known by remember(picker.agentId) { mutableStateOf(emptyList<AgentOption>()) }
+    val others = picker.settings.otherSettings
+    if (others.isNotEmpty() && others != known) known = others
+    val line = known.isNotEmpty() || picker.agentSettings.hasOthers
     val keyboard = WindowInsets.ime
     val density = LocalDensity.current
     val typing by remember(keyboard, density) { derivedStateOf { keyboard.getBottom(density) > 0 } }
@@ -258,7 +263,10 @@ private fun Root(
             key(picker.agentId) {
                 Models(picker, beside == Beside.Search, if (giveWay) bottom else 0.dp, onEvent, onPicked, Modifier.weight(1f).fillMaxWidth())
             }
-            if (!giveWay) {
+            if (picker.models is ModelListState.Failed) {
+                // Without the models there is nothing to set, and nothing to say about it.
+                Box(Modifier.fillMaxWidth().height(settings).padding(top = settingsPartTop(line))) { if (context != null) ContextRow(context, picker.enabled, onCompact) }
+            } else if (!giveWay) {
                 ModelSettingsPart(
                     picker,
                     onEvent,
@@ -270,6 +278,7 @@ private fun Root(
                             onLeave()
                         }
                     },
+                    others = if (picker.settings == ModelSettings.Asking) known else others,
                     line = line,
                     over = context?.let { { ContextRow(it, picker.enabled, onCompact) } },
                     modifier = Modifier.padding(end = 4.dp, bottom = bottom).testTag("picker-settings"),
@@ -346,7 +355,7 @@ private fun Page(picker: ModelPickerState, page: ModelSheetRoute, bottom: Dp, on
     Column(Modifier.fillMaxSize().softEdges(scroll).verticalScroll(scroll).padding(top = 4.dp, bottom = bottom)) {
         when (page) {
             ModelSheetRoute.MoreAgents -> MoreAgents(picker, onEvent)
-            MoreSettings -> picker.settings.others.forEach { SettingLine(it, picker.enabled, onEvent) }
+            MoreSettings -> picker.settings.otherSettings.forEach { SettingLine(it, picker.enabled, onEvent) }
             is ModelSheetRoute.Option -> OptionList(picker, page.optionId, onEvent)
             else -> Unit
         }
