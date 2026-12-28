@@ -13,6 +13,8 @@ import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.DisconnectReason
 import dev.usetroupe.android.core.net.ws.RefusalReason
+import dev.usetroupe.android.core.net.ws.RequestFailure
+import dev.usetroupe.android.core.net.ws.WsResult
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -331,33 +333,88 @@ class HostSessionManagerTest {
     }
 
     @Test
-    fun aSteerThatFindsNoTurnAfterTheProcessDiedIsHandedBack() = runTest {
+    fun aMessageThatTheNextStartSendsAgainIsOnItsWay() = runTest {
         val world = SessionWorld(this).apply { standardHost() }
         world.host.handlers["steer_prompt"] = { _, _ -> }
         val first = world.manager()
         first.start(hostId)
         world.settle(500)
         val steer = SteerPromptPayload(AgentId(FakeHost.AGENT), SessionId("chat-1"), text = "use the old API", steerId = "s1")
-        val taken = steer.copy(text = "already in", steerId = "s2")
         backgroundScope.launch { first.command(hostId, WsMethods.SteerPrompt, steer, CommandId("cmd-1")) }
-        backgroundScope.launch { first.command(hostId, WsMethods.SteerPrompt, taken, CommandId("cmd-2")) }
         world.settle(100)
         first.close()
         world.settle(100)
 
-        world.host.handlers["steer_prompt"] = { c, r ->
-            c.ok(r.id, if (r.commandId?.value == "cmd-1") """{"outcome":"promptRequired","reason":"noRunningTurn"}""" else """{"outcome":"injected"}""")
-        }
         val second = world.manager()
-        val back = synchronizedList(mutableListOf<ReturnedSteer>())
-        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { second.returnedSteers.collect { back += it } }
         second.start(hostId)
         world.settle(1_000)
-
-        assertEquals(listOf(ReturnedSteer(hostId, steer)), back.toList())
-        assertTrue(world.store.commands.isEmpty())
+        assertFalse(second.drop(hostId, "s1"), "nobody else may take it for lost")
+        assertTrue(second.drop(hostId, "s2"))
+        assertEquals(1, world.store.commands.size)
         second.close()
         world.settle()
+    }
+
+    @Test
+    fun aMessageGoesOutOnAFullDisk() = runTest {
+        val world = SessionWorld(this).apply { standardHost() }
+        world.host.handlers["send_prompt"] = { c, r -> c.ok(r.id, "\"end_turn\"") }
+        val manager = world.manager()
+        manager.start(hostId)
+        world.settle(500)
+        world.store.full = true
+        val answer = backgroundScope.async { runCatching { manager.sendPrompt(hostId, prompt("turn-1")) } }
+        world.settle(500)
+        assertEquals(listOf("turn-1"), world.host.requests("send_prompt").map { it.commandId?.value })
+        assertTrue(answer.await().getOrNull() is WsResult.Ok)
+        manager.close()
+        world.settle()
+    }
+
+    @Test
+    fun aMessageCountsAsSentWhileNobodyCanReadTheJournal() = runTest {
+        val world = SessionWorld(this).apply { standardHost() }
+        val manager = world.manager()
+        try {
+            world.store.damaged = true
+            assertFalse(manager.drop(hostId, "turn-1"))
+        } finally {
+            manager.close()
+            world.settle()
+        }
+    }
+
+    @Test
+    fun aMessageNobodySendsIsNotSentAtTheNextStartOnceItWasDropped() = runTest {
+        val world = SessionWorld(this).apply { standardHost() }
+        world.host.handlers["send_prompt"] = { _, _ -> }
+        val first = world.manager()
+        try {
+            first.start(hostId)
+            world.settle(500)
+            val answer = backgroundScope.async { first.sendPrompt(hostId, prompt("turn-1")) }
+            world.settle(100)
+            assertFalse(first.drop(hostId, "turn-1"), "it is on its way")
+            first.stop(hostId)
+            world.settle(100)
+            assertEquals(WsResult.Failed(RequestFailure.NotConnected), answer.await())
+            assertEquals(1, world.store.commands.size, "the next start would send it")
+
+            assertTrue(first.drop(hostId, "turn-1"))
+            assertTrue(world.store.commands.isEmpty())
+        } finally {
+            first.close()
+            world.settle(100)
+        }
+        val second = world.manager()
+        try {
+            second.start(hostId)
+            world.settle(1_000)
+            assertEquals(1, world.host.requests("send_prompt").size)
+        } finally {
+            second.close()
+            world.settle()
+        }
     }
 
     @Test

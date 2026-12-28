@@ -64,7 +64,7 @@ internal fun composerTray(
         })
         failure != null -> ({ InFront(behind = { BehindRow(waits, work, onEvent) }) { FailureTray(failure, onEvent, typing) } })
         limit != null -> ({ InFront(behind = { BehindRow(waits, work, onEvent) }) { LimitTray(limit, onEvent) } })
-        waits > 0 -> ({ QueueTray(state.queue, steer = state.canSteer, work, onEvent) })
+        waits > 0 -> ({ QueueTray(state.queue, steer = state.canSteer, enabled = state.enabled, work, onEvent) })
         work != null -> ({ WorkLineRow(work.line, work.onOpen, Modifier.hairlineBottom(TroupeTheme.colors.border)) })
         else -> null
     }

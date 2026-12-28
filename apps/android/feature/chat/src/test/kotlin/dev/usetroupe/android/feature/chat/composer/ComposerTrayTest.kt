@@ -167,7 +167,7 @@ class ComposerTrayTest {
             up()
         }
         composeRule.waitForIdle()
-        assertEquals(listOf<ComposerEvent>(ComposerEvent.MoveQueued(0, 2)), events.filterIsInstance<ComposerEvent.MoveQueued>())
+        assertEquals(listOf<ComposerEvent>(ComposerEvent.MoveQueued("w0", 2)), events.filterIsInstance<ComposerEvent.MoveQueued>())
         events.clear()
         // The computer did not take the order, so the sheet goes back to its own.
         composeRule.mainClock.advanceTimeBy(1_100)
@@ -175,7 +175,7 @@ class ComposerTrayTest {
         val middle = moves("Edit: Add a test for a burst of 50")
         assertEquals(listOf("Move up", "Move down"), middle.map { it.label })
         composeRule.runOnIdle { middle.first().action() }
-        assertEquals(listOf<ComposerEvent>(ComposerEvent.MoveQueued(1, 0)), events)
+        assertEquals(listOf<ComposerEvent>(ComposerEvent.MoveQueued("w1", 0)), events)
     }
 
     @Test
@@ -187,7 +187,7 @@ class ComposerTrayTest {
         val moves = row.fetchSemanticsNode().config.getOrNull(SemanticsActions.CustomActions).orEmpty()
         assertEquals(listOf("Move down"), moves.map { it.label })
         composeRule.runOnIdle { moves.single().action() }
-        assertEquals(listOf<ComposerEvent>(ComposerEvent.MoveQueued(0, 1)), events)
+        assertEquals(listOf<ComposerEvent>(ComposerEvent.MoveQueued("w0", 1)), events)
         row.performTouchInput { longClick() }
         assertEquals(ComposerSheet.Queue, state.sheet)
         composeRule.onNodeWithTag("queue-sheet").assertIsDisplayed()
@@ -199,6 +199,39 @@ class ComposerTrayTest {
         state = ComposerFakes.waiting(1)
         composeRule.waitForIdle()
         assertNull("one message has no order", row.fetchSemanticsNode().config.getOrNull(SemanticsActions.OnLongClick))
+    }
+
+    @Test
+    fun whatWaitsSinceTheAppWasClosedHasOneSentenceAndOneButton() {
+        show(ComposerFakes.paused(2))
+        SystemClock.sleep(500)
+        composeRule.onNodeWithText("The app was closed before these were sent.").assertIsDisplayed()
+        composeRule.onAllNodes(hasContentDescription("Send now: Use 429, not 503")).assertCountEquals(0)
+        composeRule.onNodeWithContentDescription("Send what waits").performClick()
+        assertEquals(listOf<ComposerEvent>(ComposerEvent.SendHeld), events)
+
+        state = ComposerFakes.paused(2, asking = true)
+        composeRule.onNodeWithText("Checking whether they were sent…").assertIsDisplayed()
+        composeRule.onAllNodes(hasContentDescription("Send what waits")).assertCountEquals(0)
+        composeRule.onAllNodes(hasContentDescription("Remove from queue", substring = true)).assertCountEquals(0)
+        state = state.copy(enabled = false)
+        composeRule.onNodeWithText("These wait until your computer is back.").assertIsDisplayed()
+
+        state = ComposerFakes.paused(1, doubt = true)
+        composeRule.onNodeWithText("The computer cannot say whether it has this message.").assertIsDisplayed()
+        composeRule.onNodeWithText("Send again").assertIsDisplayed()
+        composeRule.onAllNodes(hasContentDescription("Edit", substring = true)).assertCountEquals(1)
+        composeRule.onAllNodes(hasContentDescription("Remove from queue", substring = true)).assertCountEquals(1)
+    }
+
+    @Test
+    fun aMessageThatCameAfterOneOfBeforeMovesOnlyAmongItsOwn() {
+        val queue = ComposerFakes.paused(1).queue + ComposerFakes.waiting(3).queue.drop(1)
+        show(ComposerFakes.working.copy(queue = queue))
+        val row = composeRule.onNodeWithContentDescription("Edit: Then write one line in the changelog")
+        val moves = row.fetchSemanticsNode().config.getOrNull(SemanticsActions.CustomActions).orEmpty()
+        composeRule.runOnIdle { moves.single().action() }
+        assertEquals(listOf<ComposerEvent>(ComposerEvent.MoveQueued("w2", 0)), events)
     }
 
     @Test

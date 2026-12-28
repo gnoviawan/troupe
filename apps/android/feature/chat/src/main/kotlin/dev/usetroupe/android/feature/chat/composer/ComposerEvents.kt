@@ -76,7 +76,12 @@ sealed interface ComposerEvent {
     /** Moves the prompt's text back into the draft; the host drops it from the queue. */
     data class EditQueued(val id: String) : ComposerEvent
     data class RemoveQueued(val id: String) : ComposerEvent
-    data class MoveQueued(val from: Int, val to: Int) : ComposerEvent
+
+    /** [to] is the place in the queue, which the messages that are still held or read are not in. */
+    data class MoveQueued(val id: String, val to: Int) : ComposerEvent
+
+    /** Sends the messages that wait since the app was closed. */
+    data object SendHeld : ComposerEvent
     data object ClearQueue : ComposerEvent
 
     /** All the messages that wait, in a sheet. */

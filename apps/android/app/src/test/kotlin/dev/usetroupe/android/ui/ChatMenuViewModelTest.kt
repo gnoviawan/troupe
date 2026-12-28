@@ -3,6 +3,8 @@ package dev.usetroupe.android.ui
 import dev.usetroupe.android.core.data.domain.ChatActivity
 import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.PlaceResult
+import dev.usetroupe.android.core.data.domain.PromptState
+import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.fakes.FakeHostsPort
@@ -222,6 +224,10 @@ class ChatMenuViewModelTest {
         assertEquals(listOf("c3"), ws.closes)
         assertEquals("Chat closed", vm.said())
         assertEquals(emptyList<ShellNav>(), navs)
+
+        ws.promptFlow("c3").value = PromptState(running = true, queued = listOf(QueuedPrompt("q1", "first", 0), QueuedPrompt("q2", "second", 0)))
+        send(vm, ShellEvent.OpenChatMenu("c3"), ShellEvent.CloseChat)
+        assertEquals("Chat closed. Its 2 waiting messages are kept.", vm.said())
 
         ws.closeResult = CloseResult.Failed("unsupported", "agent does not support session/close")
         send(vm, ShellEvent.OpenChatMenu("c3"), ShellEvent.CloseChat)
