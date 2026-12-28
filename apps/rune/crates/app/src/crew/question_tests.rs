@@ -104,6 +104,29 @@ fn several_answers_go_out_together_and_skip_goes_on_without_one() {
     }
 }
 
+#[test]
+fn what_an_answer_means_is_read_without_a_pointer() {
+    for size in SIZES {
+        let mut rt = runtime_with(scene(crew::question_explained_scene), size);
+        let card = rect(&rt, "crew-chat-question-q-mia");
+        assert!(says(
+            &rt,
+            "Give back the shipping of the late order today, and send him nothing else."
+        ));
+        let (first, next) = (
+            rect(&rt, "crew-chat-choice-q-mia-0"),
+            rect(&rt, "crew-chat-choice-q-mia-1"),
+        );
+        assert!(first[1] + first[3] <= next[1], "each has its own line");
+        assert!(next[3] >= 44.0 && next[0] + next[2] <= card[0] + card[2] + 0.5);
+        tap(&mut rt, "crew-chat-choice-q-mia-1");
+        assert_eq!(
+            sent(&rt, WsRequestType::AnswerQuestion)[0]["values"],
+            json!(["b"])
+        );
+    }
+}
+
 /// Mia's chat with a form of these questions waiting.
 fn form(fields: Value) -> State {
     let mut s = scene(crew::simple_scene);

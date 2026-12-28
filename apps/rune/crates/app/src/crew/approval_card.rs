@@ -14,6 +14,7 @@ use ui::overlay::FieldMenu as _;
 use ui::{Button, ButtonSize, ButtonVariant, Switch, Textarea};
 
 use super::approval_contents::{open_chat, view as contents};
+use super::approval_guard::aimed;
 use crate::State;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -82,9 +83,9 @@ pub(super) fn shape(s: &State, r: &ApprovalRequest) -> String {
         s.crew_ui.approvals.errors.contains_key(id),
         s.crew_ui.approvals.view_only,
         // The call shows who gets it, which the ledger does not have.
-        prompt(s, id).is_some(),
+        s.crew_call(id).is_some(),
     ];
-    format!("{id} {parts:?}")
+    format!("{id} {parts:?} {}", s.crew_queue(r, false).count())
 }
 
 /// [`shape`] of every request that a talk can show.
@@ -125,16 +126,9 @@ pub(super) fn muted_line(s: &State, r: &ApprovalRequest) -> String {
     }
 }
 
-/// The chat's own prompt for a request, also while its answer is on the way.
-fn prompt<'s>(s: &'s State, id: &str) -> Option<&'s model::acp::approvals::PendingPermission> {
-    let waiting = s.session.chat.acp.pending_permissions.get(id);
-    waiting.or_else(|| s.crew_ui.approval.sent.get(id).map(|sent| &sent.prompt))
-}
-
 /// The card's words. The member's chat has the call itself while it waits there.
 fn words(s: &State, r: &ApprovalRequest) -> Words {
-    let call = prompt(s, &r.request_id).and_then(|p| p.tool_call.as_ref());
-    r.words(&s.crew_approval_name(r), call)
+    r.words(&s.crew_approval_name(r), s.crew_call(&r.request_id))
 }
 
 fn region(s: &State, t: &Tokens, r: &ApprovalRequest) -> El {
@@ -226,8 +220,16 @@ fn chat_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, pl
                 .border_sides([0.5, 0.0, 0.0, 0.0], c.border)
                 .children(consequence(s, t, r, phone))
                 .children(error_line(s, t, id, phone))
-                .child(foot(s, t, r, &words, phone, place)),
+                .child(foot(s, t, r, &words, phone, place))
+                .children(after(s, t, r, phone, place)),
         )
+}
+
+/// How many more wait in the same talk, which shows one at a time.
+fn after(s: &State, t: &Tokens, r: &ApprovalRequest, phone: bool, place: Place) -> Option<El> {
+    let more = s.crew_queue(r, place == Place::Group).count().saturating_sub(1);
+    let words = format!("{more} more after this");
+    (more > 0).then(|| muted(t, words, phone).key(format!("crew-approval-after-{}", r.request_id)))
 }
 
 /// What can follow from a yes, right over the buttons.
@@ -266,7 +268,7 @@ fn foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone
     }
     if !r.offer(false).answerable() {
         // Nothing here can answer it; the chat's own prompt draws every option.
-        return row().w_full().children(open_chat(s, t, r, phone).filter(|_| words.missing != Missing::Rest));
+        return row().w_full().children(open_chat(s, t, r, phone).filter(|_| !words.missing.in_part()));
     }
     actions(s, t, r, words, phone, place)
 }
@@ -296,6 +298,9 @@ fn actions(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, ph
     let size = if phone { ButtonSize::Touch } else { ButtonSize::Default };
     let unseen = words.missing == Missing::All;
     let read = (unseen && place != Place::Chat).then(|| open_chat(s, t, r, phone)).flatten();
+    let rule = (place != Place::Today && r.rule_switch(a.rules, &a.always_asks)).then(|| rule_switch(s, t, r, phone)).flatten();
+    // Today has no switch, so its yes is for this once, whatever the switch in the chat says.
+    let allow = if rule.is_some() && s.crew_ui.approval.rule_on.contains(&id) { Act::AllowAndRule } else { Act::Allow };
     let button = |label: &str, variant: ButtonVariant, name: &str| {
         Button::new(label).variant(variant).size(size).disabled(busy).build(t).key(format!("crew-approval-{name}-{id}"))
     };
@@ -306,17 +311,17 @@ fn actions(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, ph
             (None, true) => ButtonVariant::Secondary,
             (None, false) => ButtonVariant::Default,
         };
-        let id = id.clone();
-        button(label, variant, "send").on_press(move |s: &mut State| s.crew_approval_act(&id, Act::Allow))
+        let press = id.clone();
+        button(label, variant, "send").on_press(aimed(id.clone(), move |s| s.crew_approval_act(&press, allow)))
     });
     let edit = offer.edit.then(|| {
-        let id = id.clone();
+        let press = id.clone();
         let variant = if read.is_some() { ButtonVariant::Ghost } else { ButtonVariant::Secondary };
-        button("Edit", variant, "edit").on_press(move |s: &mut State| s.crew_approval_edit_open(&id))
+        button("Edit", variant, "edit").on_press(aimed(id.clone(), move |s| s.crew_approval_edit_open(&press)))
     });
     let no = offer.reject.as_ref().map(|(_, label)| {
-        let id = id.clone();
-        button(label, ButtonVariant::Ghost, "reject").on_press(move |s: &mut State| s.crew_approval_act(&id, Act::Reject))
+        let press = id.clone();
+        button(label, ButtonVariant::Ghost, "reject").on_press(aimed(id.clone(), move |s| s.crew_approval_act(&press, Act::Reject)))
     });
 
     let buttons = if phone {
@@ -329,7 +334,6 @@ fn actions(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, ph
     } else {
         row().w_full().gap(8.0).items_center().flex_wrap().children(read).children(yes).children(edit).children(no)
     };
-    let rule = (place != Place::Today && r.rule_switch(a.rules, &a.always_asks)).then(|| rule_switch(s, t, r, phone)).flatten();
     col().w_full().gap(12.0).child(buttons).children(rule)
 }
 
@@ -346,7 +350,7 @@ fn rule_switch(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) 
         .disabled(busy)
         .build(t)
         .key(format!("crew-approval-rule-switch-{id}"))
-        .on_press(move |s: &mut State| s.crew_approval_rule_toggle(&toggle_id));
+        .on_press(aimed(id.clone(), move |s| s.crew_approval_rule_toggle(&toggle_id)));
     let words = col()
         .grow(1.0)
         .min_w(0.0)
@@ -354,11 +358,11 @@ fn rule_switch(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) 
         .a11y_hidden()
         .child(text(label).font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0)).color(c.foreground).wrap())
         .child(muted(t, covers, phone).key(format!("crew-approval-rule-covers-{id}")))
-        .on_press(move |s: &mut State| {
+        .on_press(aimed(id.clone(), move |s| {
             if !s.crew_answer_out(&text_id) {
                 s.crew_approval_rule_toggle(&text_id);
             }
-        });
+        }));
     Some(row().key(format!("crew-approval-rule-{id}")).w_full().gap(10.0).items_start().min_h(if phone { 44.0 } else { 32.0 }).child(toggle).child(words))
 }
 
@@ -429,7 +433,7 @@ fn edit_foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) ->
                 .disabled(busy || over)
                 .build(t)
                 .key("crew-approval-edit-send")
-                .on_press(move |s: &mut State| s.crew_approval_edit_submit(&send_id)),
+                .on_press(aimed(id.clone(), move |s| s.crew_approval_edit_submit(&send_id))),
         )
         .child(
             Button::new("Cancel")
@@ -492,6 +496,16 @@ fn compact_row(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) 
     )
 }
 
+/// Where the words went that were being written when the request ended.
+fn kept_words(s: &State, r: &ApprovalRequest, name: &str, place: Place) -> String {
+    let group = s.chat_group(&r.session_id).filter(|_| s.crew.only_to_read(&r.session_id)).map(|group| &group.name);
+    match (group, place) {
+        (Some(group), _) => format!("Your version is in the message box of {group}"),
+        (None, Place::Today) => format!("Your version is in the message box of {name}'s chat"),
+        (None, _) => "Your version is in the message box".to_owned(),
+    }
+}
+
 /// An answered request in one line: "Allowed to send · from your phone" and what it was, or why
 /// it never reached the member. In a talk it is the mockup's folded row. A phone has two lines.
 fn result_line(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, place: Place) -> El {
@@ -507,6 +521,12 @@ fn result_line(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, 
         let own = s.device_trust.list.current_device_id.as_deref().unwrap_or(&s.session.device_id);
         r.outcome(&name, Some(own))
     });
+    // Whose version was still being written finds the words again.
+    let line = if s.crew_ui.approval.kept.contains(&id) {
+        format!("{line}. {}", kept_words(s, r, &name, place))
+    } else {
+        line
+    };
     let asked = words(s, r).asked(&name);
     let asked = if place == Place::Today { format!("{name}: {asked}") } else { asked };
     let mut out = row()

@@ -76,28 +76,35 @@ pub(crate) fn prompt_cards(s: &State, t: &'static Tokens, session_id: &str, phon
 /// Whether a permission or consent card waits on the user, over the composer or, for a crew
 /// member's request, in the transcript.
 pub(crate) fn card_waits(s: &State, session_id: &str) -> bool {
-    permission_request(s, session_id).is_some() || s.crew_chat_request(session_id).is_some() || s.crew_question(session_id).is_some() || browser_ticket(s, session_id).is_some() || crate::chat_strips::comu_ticket(s, session_id).is_some()
+    permission_request(s, session_id).is_some() || s.crew_chat_request(session_id).is_some() || crew_dock(s, session_id) || s.crew_question(session_id).is_some() || browser_ticket(s, session_id).is_some() || crate::chat_strips::comu_ticket(s, session_id).is_some()
+}
+
+/// Whether a teammate's request stands over the composer as the crew's own card.
+fn crew_dock(s: &State, session_id: &str) -> bool {
+    s.crew_dock_request(session_id).is_some() && !standing_in(s, session_id)
 }
 
 /// The chat's oldest permission request, while the composer is on screen under it. A Crew member's
 /// chat draws the request in its transcript (mockup 14) instead when the host's ledger has it and
 /// the card can answer it.
 fn permission_request<'s>(s: &'s State, session_id: &str) -> Option<&'s model::acp::approvals::PendingPermission> {
-    let pending = s.session.chat.acp.pending_permissions.values().find(|p| p.session_id == session_id)?;
-    let in_transcript = s.crew_member_for_chat(session_id).is_some() && s.crew_covers_permission(session_id, &pending.request_id);
-    let answered = s.crew_answered(session_id, &pending.request_id);
-    (!in_transcript && !answered && !standing_in(s, session_id)).then_some(pending)
+    let in_crew = s.crew_member_for_chat(session_id).is_some();
+    let covered = |id: &str| in_crew && s.crew_covers_permission(session_id, id) || s.crew_answered(session_id, id);
+    let mut waiting = s.session.chat.acp.pending_permissions.values().filter(|p| p.session_id == session_id);
+    waiting.find(|p| !covered(&p.request_id)).filter(|_| !standing_in(s, session_id))
 }
 
 fn permission_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
-    let request = permission_request(s, session_id)?;
     // A teammate's request is the crew's card here too. The prompt is for what that card can't answer
     // and for an older host, so one of the two is always drawn.
-    if let Some(card) = crate::crew::approval_dock_card(s, t, session_id, phone) {
+    if crew_dock(s, session_id)
+        && let Some(card) = crate::crew::approval_dock_card(s, t, session_id, phone)
+    {
         // In a window too short for it the card scrolls.
         let dock = col().key(format!("crew-approval-dock-{session_id}")).w_full().shrink().min_h(0.0);
         return Some(dock.scroll(rune::ScrollSpec { stick_bottom: false }).child(card).thin_bar(t));
     }
+    let request = permission_request(s, session_id)?;
     // `askingOrchestratedSubagent`: an orchestrated child's request names it.
     let child = s.session.chat.acp.asking_subagent(session_id, &request.agent_id);
     let asking = child.as_ref().map(|child| ui::chat::approvals::Asking {

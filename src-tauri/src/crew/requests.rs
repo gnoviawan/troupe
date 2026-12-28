@@ -602,7 +602,8 @@ fn more_fields(count: usize) -> Value {
 /// Shape-only preview: arbitrary string values may contain credentials, even
 /// under innocuous keys. Keep field structure and sizes, never their contents.
 /// Always valid JSON (empty without input): fields left out of an object are
-/// counted by one trailing `{"…": "N more fields"}` entry.
+/// counted by one `{"…": "N more fields"}` entry, and the fields of the input
+/// itself that are left out for their names by a last `{"hidden": N}`.
 pub fn preview(raw: Option<&Value>) -> String {
     fn shown(key: &str) -> bool {
         let key = key.to_ascii_lowercase();
@@ -624,18 +625,21 @@ pub fn preview(raw: Option<&Value>) -> String {
         }
     }
     let Some(raw) = raw else { return String::new(); };
-    let summary = summarize(raw, 0);
-    let text = summary.to_string();
+    let Value::Object(map) = raw else { return summarize(raw, 0).to_string(); };
+    let mut fields = match summarize(raw, 0) { Value::Array(fields) => fields, _ => vec![] };
+    let total = map.keys().filter(|key| shown(key)).count();
+    let told = |mut fields: Vec<Value>| {
+        fields.push(json!({"hidden": map.len() - total}));
+        Value::Array(fields).to_string()
+    };
+    let text = told(fields.clone());
     if text.len() <= MAX_PREVIEW_BYTES { return text; }
-    // Only an object's summary can grow past the cap.
-    let mut fields = match summary { Value::Array(fields) => fields, _ => vec![] };
-    let total = raw.as_object().map_or(0, |map| map.keys().filter(|key| shown(key)).count());
     loop {
         fields.pop();
         let more = total.saturating_sub(fields.len());
         let mut cut = fields.clone();
         cut.push(more_fields(more));
-        let text = Value::Array(cut).to_string();
+        let text = told(cut);
         if text.len() <= MAX_PREVIEW_BYTES || fields.is_empty() { return text; }
     }
 }

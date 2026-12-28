@@ -4,7 +4,7 @@ use model::crew_requests::Support;
 use serde_json::{Value, json};
 
 /// What the host keeps of a tool's arguments: field and text sizes, never the words.
-const SHAPE: &str = r#"[{"fieldBytes":2,"value":"[text: 18 bytes]"},{"fieldBytes":7,"value":"[text: 16 bytes]"},{"fieldBytes":4,"value":"[text: 540 bytes]"}]"#;
+const SHAPE: &str = r#"[{"fieldBytes":2,"value":"[text: 18 bytes]"},{"fieldBytes":7,"value":"[text: 16 bytes]"},{"fieldBytes":4,"value":"[text: 540 bytes]"},{"hidden":0}]"#;
 const DRAFT: &str = "Halo Pak Budi,\n\nMaaf atas keterlambatannya. Pesanan sudah kami kirim ulang hari ini, dan ongkir untuk order berikutnya gratis.\n\nSalam,\nDina";
 
 pub(super) fn request(id: &str, member: &str, session: &str, ago_min: u64, title: &str, tool: &str, server: &str, draft: Option<&str>, always: Option<&str>) -> Value {
@@ -47,9 +47,9 @@ pub fn today_waiting_scene(s: &mut State) {
     })).expect("scene crew");
     supported(s);
     s.crew_ui.approvals.apply(&json!({"requests": [
-        request("perm-bima", "bima", "crew-bima", 30, "Add 3 payments to the December sheet", "mcp__sheets__append_row", "sheets", None, None),
+        request("perm-bima", "bima", "crew-bima", 8, "Add 3 payments to the December sheet", "mcp__sheets__append_row", "sheets", None, None),
         request("perm-raka", "raka", "crew-raka", 20, "wants to post the weekend promo on Instagram", "mcp__instagram__publish_post", "instagram", None, Some("public_posting")),
-        request("perm-leo", "leo", "crew-leo", 8, "Send the reply to Pak Budi from Toko Rasa", "mcp__gmail__send_reply", "gmail",
+        request("perm-leo", "leo", "crew-leo", 30, "Send the reply to Pak Budi from Toko Rasa", "mcp__gmail__send_reply", "gmail",
             Some("Halo Pak Budi, maaf atas keterlambatannya. Pesanan sudah kami kirim ulang hari ini. Salam, Dina"), None)
     ]})).expect("scene requests");
 }
@@ -62,7 +62,7 @@ pub fn unseen_scene(s: &mut State) {
 }
 
 /// Mia's chat, waiting on `entry`; `raw` is what the call carries, as the chat gets it.
-fn waiting(s: &mut State, entry: Value, raw: Option<Value>) {
+pub(super) fn waiting(s: &mut State, entry: Value, raw: Option<Value>) {
     super::simple_scene(s);
     supported(s);
     let pending: model::acp::approvals::PendingPermission = serde_json::from_value(json!({
@@ -116,7 +116,7 @@ pub fn command_scene(s: &mut State) {
     let mut entry = request("perm-mia", "mia", "crew-mia", 1, "python3 …", "Bash", "", None, None);
     entry["mcpServer"] = Value::Null;
     entry["kind"] = json!("execute");
-    entry["preview"] = json!(r#"[{"fieldBytes":7,"value":"[text: 96 bytes]"},{"fieldBytes":11,"value":"[text: 34 bytes]"}]"#);
+    entry["preview"] = json!(r#"[{"fieldBytes":7,"value":"[text: 96 bytes]"},{"fieldBytes":11,"value":"[text: 34 bytes]"},{"hidden":0}]"#);
     let command = "python3 scripts/export_orders.py --month 2026-12 --out exports/pesanan-desember-2026/toko-rasa-lengkap.csv";
     waiting(s, entry, Some(json!({"command": command, "description": "Export December's orders to a sheet"})));
 }

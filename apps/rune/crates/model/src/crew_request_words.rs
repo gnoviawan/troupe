@@ -183,28 +183,107 @@ impl Words {
 /// How much of what a yes allows the card can't show.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Missing {
+    /// Only when that is known: a card may never claim to show it all when it does not.
     #[default]
     Nothing,
-    /// The text is there; who gets it, and the like, is not.
+    /// So many things of the call, besides what is there.
+    More(usize),
+    /// A part is there and the rest is not.
     Rest,
+    /// A part is there, and nothing says whether it is all.
+    Maybe,
     All,
 }
 
-/// The fields a message's words come in.
-const TEXT_FIELDS: [&str; 6] = ["body", "text", "message", "content", "caption", "html"];
+impl Missing {
+    /// Something is on the card, and there is more to read or may be.
+    #[must_use]
+    pub const fn in_part(self) -> bool {
+        matches!(self, Self::More(_) | Self::Rest | Self::Maybe)
+    }
 
-/// How many fields the ledger says the call has. It never says what they are. None when it does not
-/// say how many, as an older host's.
-fn field_count(preview: &str) -> Option<usize> {
-    let shape = serde_json::from_str::<Value>(preview).ok()?;
-    // The host folds the fields that did not fit into one "3 more fields".
-    let folded = |field: &Value| {
-        let words = field.get("…").and_then(Value::as_str);
-        words
-            .and_then(|words| words.split(' ').next()?.parse::<usize>().ok())
-            .unwrap_or(1)
-    };
-    Some(shape.as_array()?.iter().map(folded).sum())
+    const fn beside(others: usize) -> Self {
+        match others {
+            0 => Self::Nothing,
+            others => Self::More(others),
+        }
+    }
+}
+
+/// The fields a message's words come in: the host's, in its order (`TEXT_FIELDS` in its
+/// `crew/draft.rs`), then one more.
+const TEXT_FIELDS: [&str; 8] = [
+    "text", "body", "message", "content", "reply", "caption", "comment", "html",
+];
+
+/// What the ledger says of a call that is not at hand: how much there is, never what.
+struct Shape {
+    /// The fields it counts.
+    fields: usize,
+    /// The fields it leaves out because of their names. None from an older host, which leaves them
+    /// out as well and does not say so.
+    hidden: Option<usize>,
+    /// How long each text is, in bytes.
+    texts: Vec<usize>,
+}
+
+impl Shape {
+    fn read(preview: &str) -> Option<Self> {
+        let list: Vec<Value> = serde_json::from_str(preview).ok()?;
+        let mut shape = Self {
+            fields: 0,
+            hidden: None,
+            texts: Vec::new(),
+        };
+        for field in &list {
+            if let Some(hidden) = field.get("hidden").and_then(Value::as_u64) {
+                shape.hidden = Some(usize::try_from(hidden).unwrap_or(usize::MAX));
+                continue;
+            }
+            // The host folds the fields that did not fit into one "3 more fields".
+            let folded = field.get("…").and_then(Value::as_str);
+            shape.fields += folded
+                .and_then(|words| words.split(' ').next()?.parse().ok())
+                .unwrap_or(1);
+            let size = field.get("value").and_then(Value::as_str);
+            let size = size
+                .and_then(|size| size.strip_prefix("[text: ")?.strip_suffix(" bytes]"))
+                .and_then(|size| size.parse::<usize>().ok());
+            shape.texts.extend(size);
+        }
+        Some(shape)
+    }
+
+    fn all(&self) -> usize {
+        self.fields.saturating_add(self.hidden.unwrap_or(0))
+    }
+
+    /// What is missing beside the one text `shown`.
+    fn beside(&self, shown: &str) -> Missing {
+        if self.hidden.is_some() && self.texts.contains(&shown.len()) {
+            return Missing::beside(self.all() - 1);
+        }
+        if self.all() > 1 {
+            Missing::Rest
+        } else {
+            Missing::Maybe
+        }
+    }
+}
+
+/// Whether the host counts a field of this name (`preview` in its `crew/requests.rs`).
+fn counted(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    ![
+        "token",
+        "password",
+        "key",
+        "secret",
+        "authorization",
+        "credential",
+    ]
+    .iter()
+    .any(|part| key.contains(part))
 }
 
 fn secret(key: &str) -> bool {
@@ -251,12 +330,32 @@ fn shown(key: &str, value: &Value) -> String {
 }
 
 fn fact(key: &str, value: &Value) -> (String, String) {
-    let label = humanize(&parts(key).join(" "));
+    let label = match key {
+        "old_string" => "Old text".to_owned(),
+        "new_string" => "New text".to_owned(),
+        "replace_all" => "Every place it is in".to_owned(),
+        _ => humanize(&parts(key).join(" ")),
+    };
     let label = match value {
         Value::Array(list) if list.len() > 1 => format!("{label} ({})", list.len()),
         _ => label,
     };
     (label, shown(key, value))
+}
+
+/// `value` without the words the card shows as the text already, which the host also takes from one
+/// level down. None when nothing else is in it.
+fn without(value: &Value, text: Option<&str>) -> Option<Value> {
+    let (Some(text), Value::Object(map)) = (text, value) else {
+        return Some(value.clone());
+    };
+    let said = |key: &str| map.get(key).and_then(Value::as_str).map(str::trim) == Some(text);
+    let Some(twice) = TEXT_FIELDS.into_iter().find(|key| said(key)) else {
+        return Some(value.clone());
+    };
+    let mut rest = map.clone();
+    rest.remove(twice);
+    (!rest.is_empty()).then_some(Value::Object(rest))
 }
 
 fn known(name: Option<&String>) -> Option<&str> {
@@ -324,8 +423,8 @@ impl ApprovalRequest {
     pub fn words(&self, name: &str, call: Option<&Map<String, Value>>) -> Words {
         let raw = call
             .and_then(|c| c.get("rawInput"))
-            .and_then(Value::as_object)
-            .filter(|raw| !raw.is_empty());
+            .and_then(Value::as_object);
+        let shape = Shape::read(&self.preview);
         let live = call
             .and_then(|c| c.get("title"))
             .and_then(Value::as_str)
@@ -350,10 +449,16 @@ impl ApprovalRequest {
             words.title = format!("{name} wants to run a command on your computer");
             taken = exact.is_some().then_some("command");
             words.command = exact.or_else(|| command_in(title).map(str::to_owned));
+            // The ledger has the first words of a command, and says when it left something out. An
+            // older host drops the folder of the program and does not say so.
             words.missing = match &words.command {
                 None => Missing::All,
-                Some(command) if raw.is_none() && command.ends_with('…') => Missing::Rest,
-                Some(_) => Missing::Nothing,
+                Some(_) if taken.is_some() => Missing::Nothing,
+                Some(command) if command.ends_with('…') => Missing::Rest,
+                Some(command) => match shape.as_ref().map(|shape| shape.beside(command)) {
+                    Some(Missing::Rest) | None => Missing::Maybe,
+                    Some(missing) => missing,
+                },
             };
         } else {
             let own = self.sentence(name, title);
@@ -382,23 +487,34 @@ impl ApprovalRequest {
                     .filter(|s| !s.is_empty());
                 taken = Some(key);
             }
+            let twice = words.text.as_deref().filter(|_| taken.is_none());
             words.facts = raw
                 .iter()
                 .filter(|(key, _)| taken != Some(key.as_str()))
-                .map(|(key, value)| fact(key, value))
+                .filter_map(|(key, value)| Some(fact(key, &without(value, twice)?)))
                 .collect();
             // The chat drops a field too big to hold, so the ledger can know of more.
-            if field_count(&self.preview).is_some_and(|fields| raw.len() < fields) {
-                words.missing = Missing::Rest;
+            let dropped = shape.map_or(0, |shape| match shape.hidden {
+                Some(_) => shape.all().saturating_sub(raw.len()),
+                None => {
+                    let here = raw.keys().filter(|key| counted(key)).count();
+                    shape.fields.saturating_sub(here)
+                }
+            });
+            let empty = words.text.is_none() && words.command.is_none() && words.facts.is_empty();
+            if dropped > 0 && empty {
+                words.missing = Missing::All;
+            } else if words.missing == Missing::Nothing {
+                words.missing = Missing::beside(dropped);
             }
         } else if !self.is_command() {
-            words.missing = self.unseen(&mut words.text);
+            words.missing = self.unseen(shape.as_ref(), &mut words.text);
         }
         words
     }
 
     /// How much the ledger's copy leaves out, with the older hosts' plain preview as the text.
-    fn unseen(&self, text: &mut Option<String>) -> Missing {
+    fn unseen(&self, shape: Option<&Shape>, text: &mut Option<String>) -> Missing {
         let preview = self.preview.trim();
         if text.is_none()
             && !preview.is_empty()
@@ -407,18 +523,13 @@ impl ApprovalRequest {
         {
             *text = Some(preview.to_owned());
         }
-        if text.is_some() {
-            return if field_count(preview) == Some(1) {
-                Missing::Nothing
-            } else {
-                Missing::Rest
-            };
-        }
-        // An empty list is a tool that was asked for with nothing else.
-        if matches!(preview, "[]" | "{}") {
-            Missing::Nothing
-        } else {
-            Missing::All
+        match (shape, &self.draft) {
+            (Some(shape), Some(draft)) if text.is_some() => shape.beside(draft),
+            _ if text.is_some() => Missing::Maybe,
+            // Asked for with nothing else. An older host says the same of a call whose only field
+            // it hides, so only a host that counts those is believed.
+            (Some(shape), _) if shape.hidden == Some(0) && shape.fields == 0 => Missing::Nothing,
+            _ => Missing::All,
         }
     }
 

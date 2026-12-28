@@ -208,6 +208,8 @@ mod crew_apps_tests;
 #[cfg(test)]
 mod crew_tests;
 #[cfg(test)]
+mod crew_approval_guard_tests;
+#[cfg(test)]
 mod crew_approval_words_tests;
 #[cfg(test)]
 mod crew_today_tests;
@@ -1761,7 +1763,15 @@ fn window_spec() -> AppSpec<State> {
             ("crew-approval-command", crew::approval_command_scene),
             ("crew-approval-many", crew::approval_many_scene),
             ("crew-approval-unseen", crew::approval_unseen_scene),
+            ("crew-approval-command-today", crew::approval_command_today_scene),
+            ("crew-approval-comment", crew::approval_comment_scene),
+            ("crew-approval-gone", crew::approval_gone_scene),
+            ("crew-approval-many-light", crew::approval_many_light_scene),
+            ("crew-approval-two", crew::approval_two_scene),
+            ("crew-group-command", crew::command_group_scene),
             ("crew-question", crew::question_scene),
+            ("crew-question-explained", crew::question_explained_scene),
+            ("crew-question-light", crew::question_light_scene),
             ("crew-approval-edit", crew::approval_edit_scene),
             ("crew-approval-sent", crew::approval_sent_scene),
             ("crew-approval-shape", crew::approval_shape_scene),

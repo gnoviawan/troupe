@@ -34,6 +34,14 @@ pub(crate) mod approvals;
 mod approval_card;
 pub(crate) use approval_card::dock_card as approval_dock_card;
 mod approval_contents;
+pub(crate) mod approval_guard;
+mod approval_kept;
+mod approval_more_scenes;
+pub use approval_more_scenes::{
+    command_group_scene, command_today_scene as approval_command_today_scene, comment_scene as approval_comment_scene,
+    gone_scene as approval_gone_scene, many_light_scene as approval_many_light_scene, question_explained_scene, question_light_scene,
+    two_scene as approval_two_scene,
+};
 mod approval_scenes;
 pub use approval_scenes::{
     chat_scene as approval_chat_scene, command_scene as approval_command_scene, edit_scene as approval_edit_scene,

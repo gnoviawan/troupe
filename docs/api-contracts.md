@@ -2423,8 +2423,14 @@ is present only on edits.
 command (`Bash` or kind `execute`) keeps only its leading command words
 (`git push …`); elsewhere URL credentials, URL query strings, token-like
 words, `name=value` pairs with secret-like names and the word after
-`Bearer`/`Basic`/`Token` become `[redacted]`. A rule created without a label
-uses this redacted title. Device identity comes from the authenticated principal and
+`Bearer`/`Basic`/`Token` become `[redacted]`. A command that lost anything, the
+folder of its program too, ends in `…`. A rule created without a label
+uses this redacted title. `preview` is empty without an input, else JSON with the
+shape of it and never a word: for an object a list of `{fieldBytes, value}`, where
+a text reads `[text: N bytes]`, then `{"…": "N more fields"}` for those that did not
+fit, then `{"hidden": N}` for the fields left out because their name sounds like a
+credential. Hosts older than that last entry leave those out and say nothing, so
+without it a client must not claim that it shows everything. Device identity comes from the authenticated principal and
 name from the host registry. Answers without device identity remain supported.
 The list contains pending entries first, then at most 50 resolved entries,
 newest first. The separate schema 1 `crew-requests.json` ledger is readable by

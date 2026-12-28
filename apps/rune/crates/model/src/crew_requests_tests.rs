@@ -24,7 +24,7 @@ fn ledger(list: Vec<Value>) -> Value {
 }
 
 #[test]
-fn pending_comes_first_newest_first_then_resolved_by_resolve_time() {
+fn pending_comes_first_oldest_first_then_resolved_by_resolve_time() {
     let mut a = Approvals::default();
     let mut old_answered = entry("r1", "answered", 1);
     old_answered["resolvedAt"] = json!(50);
@@ -32,13 +32,13 @@ fn pending_comes_first_newest_first_then_resolved_by_resolve_time() {
     new_answered["resolvedAt"] = json!(90);
     a.apply(&ledger(vec![
         old_answered,
-        entry("p-old", "pending", 10),
+        entry("a-new", "pending", 20),
         new_answered,
-        entry("p-new", "pending", 20),
+        entry("p-old", "pending", 10),
     ]))
     .unwrap();
     let ids: Vec<&str> = a.requests.iter().map(|r| r.request_id.as_str()).collect();
-    assert_eq!(ids, ["p-new", "p-old", "r2", "r1"]);
+    assert_eq!(ids, ["p-old", "a-new", "r2", "r1"]);
     assert_eq!(a.pending_count(), 2);
 }
 
@@ -51,8 +51,10 @@ fn watch_updates_replace_the_ledger_and_collapse_what_resolved_here() {
     answered["answer"] = json!({"optionId":"once","at":5,"deviceName":"Dina's phone","edited":false});
     let resolved = a.apply(&ledger(vec![answered.clone(), entry("p2", "expired", 2), entry("p3", "pending", 3)])).unwrap();
     assert_eq!(a.pending().map(|r| r.request_id.as_str()).collect::<Vec<_>>(), ["p3"]);
-    // Answered collapses to a line; expired drops out.
-    assert_eq!(resolved, [Resolved { id: "p1".into(), was_pending: true, auto: false }]);
+    // Both collapse to a line that says what became of them.
+    let gone = |id: &str| Resolved { id: id.into(), was_pending: true, auto: false };
+    assert_eq!(resolved, [gone("p1"), gone("p2")]);
+    assert_eq!(a.get("p2").unwrap().outcome("Leo", None), "No longer waiting");
     assert_eq!(a.get("p1").unwrap().outcome("Leo", None), "Allowed to send · from Dina's phone");
     // The same ledger again resolves nothing new.
     assert!(a.apply(&ledger(vec![answered, entry("p3", "pending", 3)])).unwrap().is_empty());
@@ -293,7 +295,7 @@ fn a_preview_of_an_older_host_is_text_that_may_be_cut() {
     assert_eq!(r.edit_seed(), "", "so it never becomes the text to send");
     let words = r.words("Leo", None);
     assert_eq!(words.text.as_deref(), Some("Halo Pak Budi, maaf atas keterlambatannya."));
-    assert_eq!(words.missing, Missing::Rest);
+    assert_eq!(words.missing, Missing::Maybe);
 }
 
 #[test]
