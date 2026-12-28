@@ -132,6 +132,18 @@ pub fn crew_word(status: Status, sign_in: Option<SignIn>) -> Word {
     word(status)
 }
 
+/// What Crew calls an AI: the name its user knows, not the program that runs it.
+#[must_use]
+pub fn crew_name(id: &str, name: &str) -> String {
+    let name = match id.rsplit(':').next() {
+        Some("claude-acp") => "Claude",
+        Some("codex-acp") => "ChatGPT",
+        Some("gemini") => "Gemini",
+        _ => name,
+    };
+    name.to_owned()
+}
+
 /// `ManagedNpmInstallPolicy`: the host installs Claude from a pinned npm package.
 fn managed_npm(id: &str) -> bool {
     id == "claude-acp"

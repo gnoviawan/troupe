@@ -192,8 +192,9 @@ fn hand_offs(s: &mut State, rows: Vec<Value>) {
     s.crew_ui.hand_offs.fill(Of::Everyone, rows);
 }
 
-/// `--scene crew-chat-handoff`: Nina's own chat. Mia asked her something, a group turn of hers was
-/// split three ways, and what the person asked here went to Bima, who still works on it.
+/// `--scene crew-chat-handoff`: Nina's own chat. Mia asked her something in Shop team and a group turn
+/// of hers was split three ways: Simple has one line for both. What the person asked here went to
+/// Bima, who still works on it.
 pub fn chat_hand_offs_scene(s: &mut State) {
     super::group_scenes::crew(s, super::group_scenes::groups());
     s.crew.open_page(CrewPage::Member { id: "nina".into() });
@@ -236,6 +237,13 @@ pub fn chat_hand_offs_scene(s: &mut State) {
     ];
     hand_offs(s, rows);
     s.hand_offs_tick();
+}
+
+/// `--scene crew-chat-group-gone`: the same chat once Shop team was deleted. What was said there
+/// stands here in full, because this is the only copy.
+pub fn chat_group_gone_scene(s: &mut State) {
+    chat_hand_offs_scene(s);
+    s.crew.groups.retain(|group| group.id != "shop-team");
 }
 
 /// `--scene crew-chat-handoff-phone`: the same chat, for a narrow window.
