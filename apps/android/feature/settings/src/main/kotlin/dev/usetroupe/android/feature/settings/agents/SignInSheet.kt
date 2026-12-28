@@ -36,7 +36,7 @@ fun SignInSheet(signIn: SignInUi, actions: SecretActions, onEvent: (SignInEvent)
         visible = true,
         onDismissRequest = { onEvent(SignInEvent.Close) },
         title = say(SignInCopy.TITLE),
-        bodyPadding = PaddingValues(top = 4.dp),
+        bodyPadding = PaddingValues(top = 4.dp, bottom = 12.dp),
         footer = { StepButtons(signIn.step, actions, onEvent) },
     ) {
         signIn.account?.let { Line(SignInCopy.FOR_ACCOUNT.replace("{name}", it), muted = true) }
@@ -76,7 +76,7 @@ private fun Line(text: String, muted: Boolean = false) = Text(
     text,
     style = TroupeTheme.typography.listSecond.copy(lineHeight = 20.sp),
     color = if (muted) TroupeTheme.colors.mutedForeground else TroupeTheme.colors.foreground,
-    modifier = Modifier.padding(horizontal = 20.dp).semantics { liveRegion = LiveRegionMode.Polite },
+    modifier = Modifier.padding(horizontal = 24.dp).semantics { liveRegion = LiveRegionMode.Polite },
 )
 
 @Composable

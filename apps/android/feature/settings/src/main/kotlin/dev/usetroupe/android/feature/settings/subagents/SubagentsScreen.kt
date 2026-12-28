@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.RowNote
@@ -160,7 +161,7 @@ private fun Stepper(
                 Step(TroupeIcons.Minus, "${SubagentsCopy.FEWER}: $title", enabled && value > range.first) { onChange(value - 1) }
                 Text(
                     "$value",
-                    style = TroupeTheme.typography.numeric,
+                    style = TroupeTheme.typography.numeric.copy(fontWeight = FontWeight.Medium),
                     color = TroupeTheme.colors.foreground,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.widthIn(min = 18.dp).semantics {

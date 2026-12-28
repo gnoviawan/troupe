@@ -61,6 +61,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+private const val NARROW = "w360dp-h800dp-xxhdpi"
+
 /** Agents, Accounts and usage, and Subagents: what a person sees in each state, and what a tap asks for. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -207,6 +209,13 @@ class AgentPagesTest {
     }
 
     @Test
+    @Config(qualifiers = NARROW)
+    fun agentsOnANarrowPhone() {
+        agentsPage()
+        shot("s-agents_360_dark")
+    }
+
+    @Test
     fun agentsThatDidNotCome() {
         agentsPage(AgentsUiState(studio.copy(status = ComputerStatus.Offline), AgentsList.Failed))
         shot("s-agents_failed_dark")
@@ -310,6 +319,13 @@ class AgentPagesTest {
     }
 
     @Test
+    @Config(qualifiers = NARROW)
+    fun accountsOnANarrowPhone() {
+        accountsPage()
+        shot("s-accounts_360_dark")
+    }
+
+    @Test
     fun accountsThatDoNotWorkSayWhy() {
         val list = AccountsList.Ready(
             listOf(
@@ -367,7 +383,7 @@ class AgentPagesTest {
     @Test
     fun removingSaysWhatHappens() {
         val next = accounts.providers.first().accounts.first().copy(needsSignIn = true)
-        accountsPage(AccountsUiState(studio, accounts, question = AccountQuestion.Remove(AccountProvider.Claude, work, projects = 2, next = next)))
+        accountsPage(AccountsUiState(studio, accounts, question = AccountQuestion.Remove(AccountProvider.Claude, work.copy(isDefault = true), projects = 2, next = next)))
         shot("account-remove_dark")
         composeRule.onNodeWithText("Remove Work?").assertExists()
         composeRule.onNodeWithText(
@@ -411,6 +427,13 @@ class AgentPagesTest {
         shot("s-subs_off_dark")
         composeRule.onNode(isToggleable()).assertIsOff()
         composeRule.onNodeWithContentDescription("More: Working at once").assertIsNotEnabled()
+    }
+
+    @Test
+    @Config(qualifiers = NARROW)
+    fun subagentsOnANarrowPhone() {
+        subagentsPage()
+        shot("s-subs_360_dark")
     }
 
     @Test

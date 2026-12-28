@@ -24,7 +24,6 @@ import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.core.model.AccountProvider
-import dev.usetroupe.android.feature.settings.FormSheetPadding
 import dev.usetroupe.android.feature.settings.SettingsCopy
 import dev.usetroupe.android.feature.settings.SettingsField
 import dev.usetroupe.android.feature.settings.agents.stateLine
@@ -93,7 +92,7 @@ private fun NameForm(
     visible = true,
     onDismissRequest = { onEvent(AccountsEvent.CloseSheet) },
     title = title,
-    bodyPadding = FormSheetPadding,
+    bodyPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 12.dp),
     footer = {
         TroupeButton(save, { onEvent(AccountsEvent.SaveName) }, Modifier.fillMaxWidth(), size = TroupeButtonSize.Phone, enabled = !saving)
     },
