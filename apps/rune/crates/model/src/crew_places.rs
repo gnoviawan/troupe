@@ -150,6 +150,12 @@ impl State {
             .filter(move |seat| seat.member.is_some_and(|m| m.id == member))
     }
 
+    /// The chats one member has for one place: the one in use, and older ones that can still ask.
+    pub fn chats_at<'a>(&'a self, member: &'a str, place: &'a CrewPlace) -> impl Iterator<Item = &'a str> {
+        let at = Place::of(place);
+        self.chats_of(member).filter(move |seat| seat.place == at).map(|seat| seat.chat)
+    }
+
     /// Every chat of a group, also of those who left it.
     pub fn chats_in<'a>(&'a self, group: &'a str) -> impl Iterator<Item = Seat<'a>> {
         self.seats()
