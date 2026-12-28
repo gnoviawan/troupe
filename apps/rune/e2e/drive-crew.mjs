@@ -1288,7 +1288,11 @@ async function run() {
     await pollGone('the phone drawer', { key: 'crew-drawer' }, 10_000)
     await poll('the Approvals page', { key: 'crew-approvals-page' }, 10_000)
     await poll('the always-asks list', { key: 'crew-always-payments' }, 15_000)
-    const line = await poll('the empty rules line', { contains: 'Nobody acts without asking yet' }, 10_000)
+    const line = await poll(
+      'the empty rules line',
+      { contains: 'Nobody acts without asking yet' },
+      10_000
+    )
     const card = await poll('the rules card', { key: 'crew-rules-card' }, 10_000)
     const over = line.rect[0] + line.rect[2] - (card.rect[0] + card.rect[2])
     if (over > 0 || line.rect[3] < 40)
