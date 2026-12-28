@@ -7,6 +7,7 @@ use std::sync::Arc;
 use super::*;
 use crate::crew::home::ROLE_FILE;
 use crate::crew::model::CrewError;
+use crate::crew::store::now_ms;
 use crate::crew::test_member as member;
 
 fn id(raw: &str) -> MemberId {
@@ -30,6 +31,21 @@ fn hire(store: &CrewStore, member_id: &str, role: &str, chat: &str) {
     store
         .set_member_chat(&id(member_id), hired_at(store, member_id), Some(chat))
         .unwrap();
+}
+
+/// Admits a turn and reads what a session that knows nothing yet is told.
+async fn admit_turn(
+    store: &Arc<CrewStore>,
+    chat: &str,
+    origin: TurnOrigin,
+) -> Result<Option<String>, NotAdmitted> {
+    let Some(admitted) = store.admit_turn_at(chat, origin, now_ms())? else {
+        return Ok(None);
+    };
+    let store = Arc::clone(store);
+    let read = tokio::task::spawn_blocking(move || store.role_block(&admitted));
+    let briefing = read.await.expect("the files are read");
+    Ok(briefing.map(|briefing| briefing.whole()))
 }
 
 fn role_of(admitted: Result<Option<String>, NotAdmitted>) -> String {
@@ -73,20 +89,20 @@ fn a_chat_is_the_home_of_one_member_only() {
 }
 
 #[tokio::test]
-async fn every_turn_of_a_member_chat_carries_its_role_and_others_carry_none() {
+async fn every_turn_of_a_member_chat_reads_its_role_and_others_read_none() {
     let dir = tempfile::tempdir().unwrap();
     let store = open(&dir);
     hire(&store, "ana", "Answer customer email kindly.", "chat-ana");
 
     for origin in [TurnOrigin::User, TurnOrigin::Host] {
-        let role = role_of(store.admit_turn("chat-ana", origin).await);
+        let role = role_of(admit_turn(&store, "chat-ana", origin).await);
         assert!(role.starts_with("<troupe-role member=\"ana\">\n"), "{role}");
         assert!(role.contains("Answer customer email kindly."), "{role}");
         assert!(role.contains("</troupe-role>"), "{role}");
         assert!(role.ends_with("</troupe-memory>"), "{role}");
     }
     assert_eq!(
-        store.admit_turn("chat-other", TurnOrigin::Host).await,
+        admit_turn(&store, "chat-other", TurnOrigin::Host).await,
         Ok(None)
     );
 }
@@ -96,12 +112,14 @@ async fn a_role_edit_applies_on_the_next_turn() {
     let dir = tempfile::tempdir().unwrap();
     let store = open(&dir);
     hire(&store, "ana", "First role.", "chat-ana");
-    assert!(role_of(store.admit_turn("chat-ana", TurnOrigin::User).await).contains("First role."));
+    assert!(
+        role_of(admit_turn(&store, "chat-ana", TurnOrigin::User).await).contains("First role.")
+    );
 
     store
         .upsert_member(member("ana"), Some("Second role.".to_string()))
         .unwrap();
-    let role = role_of(store.admit_turn("chat-ana", TurnOrigin::User).await);
+    let role = role_of(admit_turn(&store, "chat-ana", TurnOrigin::User).await);
     assert!(
         role.contains("Second role.") && !role.contains("First role."),
         "{role}"
@@ -114,17 +132,18 @@ async fn a_role_edit_applies_on_the_next_turn() {
     )
     .unwrap();
     assert!(
-        role_of(store.admit_turn("chat-ana", TurnOrigin::Host).await).contains("Edited by hand.")
+        role_of(admit_turn(&store, "chat-ana", TurnOrigin::Host).await).contains("Edited by hand.")
     );
 }
 
 #[tokio::test]
-async fn a_blank_role_still_teaches_how_to_save_memory() {
+async fn a_blank_role_ends_an_earlier_one_and_still_teaches_how_to_save_memory() {
     let dir = tempfile::tempdir().unwrap();
     let store = open(&dir);
     hire(&store, "ana", "  \n", "chat-ana");
-    let block = role_of(store.admit_turn("chat-ana", TurnOrigin::User).await);
-    assert!(!block.contains("<troupe-role"));
+    let block = role_of(admit_turn(&store, "chat-ana", TurnOrigin::User).await);
+    assert!(block.contains("Your ROLE.md is empty."), "{block}");
+    assert!(!block.contains("You are this Troupe crew member"));
     assert!(block.contains("crew-note:<unique-id>"));
     assert!(block.contains("never store secrets"));
 }
@@ -138,11 +157,11 @@ async fn after_let_go_the_chat_is_kept_but_its_turns_carry_no_role() {
 
     assert_eq!(store.member_working_in("chat-ana"), None);
     assert_eq!(
-        store.admit_turn("chat-ana", TurnOrigin::User).await,
+        admit_turn(&store, "chat-ana", TurnOrigin::User).await,
         Ok(None)
     );
     assert_eq!(
-        store.admit_turn("chat-ana", TurnOrigin::Host).await,
+        admit_turn(&store, "chat-ana", TurnOrigin::Host).await,
         Ok(None)
     );
 }
@@ -157,17 +176,19 @@ async fn a_paused_member_refuses_host_turns_but_not_user_turns() {
     store.upsert_member(paused, None).unwrap();
 
     assert_eq!(
-        store.admit_turn("chat-ana", TurnOrigin::Host).await,
+        admit_turn(&store, "chat-ana", TurnOrigin::Host).await,
         Err(NotAdmitted::Paused(PausedTurn::Member {
             member: "ana".to_string()
         }))
     );
     assert!(
-        role_of(store.admit_turn("chat-ana", TurnOrigin::User).await).contains("Answer email.")
+        role_of(admit_turn(&store, "chat-ana", TurnOrigin::User).await).contains("Answer email.")
     );
 
     store.upsert_member(member("ana"), None).unwrap();
-    assert!(store.admit_turn("chat-ana", TurnOrigin::Host).await.is_ok());
+    assert!(admit_turn(&store, "chat-ana", TurnOrigin::Host)
+        .await
+        .is_ok());
 }
 
 #[test]
@@ -275,7 +296,7 @@ async fn a_turn_admitted_before_a_let_go_never_reads_a_later_hires_role() {
     hire(&store, "ana-2", "Second Ana.", "chat-ana-2");
     assert_eq!(store.role_block(&admitted), None, "the old home moved away");
     assert_eq!(
-        store.admit_turn("chat-ana", TurnOrigin::User).await,
+        admit_turn(&store, "chat-ana", TurnOrigin::User).await,
         Ok(None)
     );
 }
@@ -292,7 +313,7 @@ async fn a_role_that_is_a_link_or_a_pipe_is_never_read() {
     std::fs::write(&secret, "not a role").unwrap();
     std::fs::remove_file(&role).unwrap();
     std::os::unix::fs::symlink(&secret, &role).unwrap();
-    let block = role_of(store.admit_turn("chat-ana", TurnOrigin::User).await);
+    let block = role_of(admit_turn(&store, "chat-ana", TurnOrigin::User).await);
     assert!(!block.contains("not a role"));
     assert!(!block.contains("<troupe-role"));
 
@@ -306,7 +327,7 @@ async fn a_role_that_is_a_link_or_a_pipe_is_never_read() {
     );
     let admitted = tokio::time::timeout(
         std::time::Duration::from_secs(10),
-        store.admit_turn("chat-ana", TurnOrigin::Host),
+        admit_turn(&store, "chat-ana", TurnOrigin::Host),
     )
     .await
     .expect("a pipe never stalls a turn");
@@ -325,9 +346,8 @@ fn a_role_read_after_the_admitted_hire_ended_is_dropped() {
         .unwrap()
         .unwrap();
     assert_eq!(admitted.hire, hired_at(&store, "ana"));
-    assert!(store
-        .role_block(&admitted)
-        .is_some_and(|block| block.contains("First Ana.")));
+    let briefing = store.role_block(&admitted).unwrap();
+    assert_eq!(briefing.role.as_deref(), Some("First Ana."));
 
     store.let_go("ana").unwrap();
     let old_home = store.homes().home_dir(&id("ana"));

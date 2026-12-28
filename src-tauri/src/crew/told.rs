@@ -185,7 +185,11 @@ impl Briefing {
         }
         let whole = notes.whole();
         let change = notes.change(told, &now);
-        Some(change.filter(|change| change.len() < whole.len()).unwrap_or(whole))
+        Some(
+            change
+                .filter(|change| change.len() < whole.len())
+                .unwrap_or(whole),
+        )
     }
 
     fn place_since(&self, told: Option<&Mark>) -> Option<String> {
@@ -324,7 +328,8 @@ impl Told {
     fn end(&self, chat: &str, telling: u64, mark: Mark) {
         let mut chats = self.chats.lock();
         let known = chats.get_mut(chat);
-        let known = known.filter(|known| matches!(known.stage, Stage::Telling(now) if now == telling));
+        let known =
+            known.filter(|known| matches!(known.stage, Stage::Telling(now) if now == telling));
         if let Some(known) = known {
             known.stage = Stage::Told(mark);
         }
@@ -395,9 +400,7 @@ impl CrewStore {
             self.told.forget(&chat);
             return None;
         };
-        let ((text, mark), number) = self
-            .told
-            .begin(&chat, |told| briefing.since(told, session));
+        let ((text, mark), number) = self.told.begin(&chat, |told| briefing.since(told, session));
         if let Some(text) = &text {
             log::info!(
                 "[crew] a turn of chat {} tells {} its role, notes or place ({} bytes, turn {} \

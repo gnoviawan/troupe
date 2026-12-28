@@ -137,7 +137,7 @@ fn injected_memory_keeps_the_newest_end_and_says_it_is_truncated() {
         member: id,
         hire: member.created_at,
     };
-    let block = store.role_block(&admitted).unwrap();
+    let block = store.role_block(&admitted).unwrap().whole();
     assert!(!block.contains("FIRST"), "{block}");
     assert!(block.contains("SENTINEL"), "{block}");
     assert!(block.contains("Memory is truncated"), "{block}");
@@ -164,12 +164,12 @@ fn troupe_tags_in_injected_memory_are_escaped_case_insensitively() {
         member: id,
         hire: member.created_at,
     };
-    let block = store.role_block(&admitted).unwrap();
+    let block = store.role_block(&admitted).unwrap().whole();
     assert!(block.contains("&lt;/troupe-memory>"), "{block}");
     assert!(block.contains("&lt;/TROUPE-MEMORY>"), "{block}");
     assert!(block.contains("&lt;troupe-role member=\"x\">"), "{block}");
     assert_eq!(block.matches("</troupe-memory>").count(), 1, "{block}");
-    assert_eq!(block.matches("<troupe-role").count(), 0, "{block}");
+    assert_eq!(block.matches("<troupe-role member=\"x\"").count(), 0, "{block}");
 }
 
 #[cfg(unix)]
