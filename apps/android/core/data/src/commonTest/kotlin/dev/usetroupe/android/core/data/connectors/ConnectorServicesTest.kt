@@ -91,6 +91,8 @@ class ConnectorServicesTest {
         reply = WsResult.Err(WsError(WsErrorCode(WorkspaceCodes.ROUTE_REFUSED), "not a route a phone may use"))
         assertEquals(ConnectorAnswer.NotOffered, services.check(files))
         assertEquals(ConnectorAnswer.NotOffered, services.icons(listOf(files), dark = false))
+        reply = WsResult.Err(WsError(WsErrorCode("not_implemented"), "http.invoke is not implemented"))
+        assertEquals(ConnectorAnswer.NotOffered, services.check(files))
         answers("", status = 404)
         assertEquals(ConnectorAnswer.NotOffered, services.startSignIn("https://mcp.example.com"))
         reply = WsResult.Failed(RequestFailure.Timeout)

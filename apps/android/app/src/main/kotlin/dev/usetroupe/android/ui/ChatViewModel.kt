@@ -13,6 +13,9 @@ import dev.usetroupe.android.core.data.connectors.ANSWERED_ELSEWHERE_WHY
 import dev.usetroupe.android.core.data.connectors.InstallAnswer
 import dev.usetroupe.android.core.data.connectors.InstallAnswerResult
 import dev.usetroupe.android.core.data.connectors.InstallOutcome
+import dev.usetroupe.android.core.data.connectors.LaunchConnectors
+import dev.usetroupe.android.core.data.connectors.RestartBlock
+import dev.usetroupe.android.core.data.connectors.RestartCheck
 import dev.usetroupe.android.core.data.connectors.answeredElsewhere
 import dev.usetroupe.android.core.data.connectors.problem
 import dev.usetroupe.android.core.data.connectors.words
@@ -51,6 +54,7 @@ import dev.usetroupe.android.drafts.DraftKey
 import dev.usetroupe.android.drafts.sameAs
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
 import dev.usetroupe.android.feature.chat.composer.AgentQuestion
+import dev.usetroupe.android.feature.chat.composer.AssistEvent
 import dev.usetroupe.android.feature.chat.composer.AssistLocal
 import dev.usetroupe.android.feature.chat.composer.ComposerAssist
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
@@ -71,6 +75,7 @@ import dev.usetroupe.android.feature.chat.composer.ElicitationForm
 import dev.usetroupe.android.feature.chat.composer.answerInOwnWords
 import dev.usetroupe.android.feature.chat.composer.answers
 import dev.usetroupe.android.feature.chat.composer.reduce
+import dev.usetroupe.android.feature.chat.connectors.ConnectorEvent
 import dev.usetroupe.android.feature.chat.transcript.ChatPhase
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
 import dev.usetroupe.android.feature.chat.transcript.OlderHistoryPhase
@@ -270,6 +275,8 @@ private data class ChatInputs(
     val pending: PendingSend? = null,
     /** Its messages that wait for the chats they name to be read, behind the queue of [prompt]. */
     val reading: List<QueuedPrompt> = emptyList(),
+    /** It is on its way to another account. */
+    val moving: Boolean = false,
     /** Set while the chat is a new one from this phone: until the host lists it, this is all there is of it. */
     val start: ChatStart? = null,
     val canSteer: Boolean = false,
@@ -333,6 +340,7 @@ class ChatViewModel(
     private val drafts: DraftKeeper? = null,
     /** The shown computer's name, for the row of its files and chats. */
     computerName: Flow<String?> = flowOf(null),
+    private val connectors: ConnectorsViewModel? = null,
     project: (TranscriptModel) -> WorkProjection = WorkMapping::project,
 ) : ViewModel() {
     private val projections = ProjectionMemo(project)
@@ -379,6 +387,7 @@ class ChatViewModel(
                     .combine(starts.map { it.startOf(id) }.distinctUntilChanged()) { i, start -> if (start == null) i else i.startedFrom(start, sid) }
                     .combine(pendings.map { it[id] }.distinctUntilChanged()) { i, pending -> i.copy(pending = pending ?: i.start?.send?.takeIf { i.start.id == id }) }
                     .combine(reads.rows.map { it[id].orEmpty() }.distinctUntilChanged()) { i, reading -> i.copy(reading = reading) }
+                    .combine(ws.movingChats.map { sid in it }.distinctUntilChanged()) { i, moving -> i.copy(moving = moving) }
             }
         }
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
@@ -467,7 +476,7 @@ class ChatViewModel(
         if (id == out.chatId) ChatMapping.sending(state, out.pending, linked, out.startKey).withSteering(out.steering) else null
     }.filterNotNull().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatTranscriptUiState(phase = ChatPhase.Restoring))
 
-    private val assistSource = ComposerAssistSource(viewModelScope, inputs.map(::assistTarget), local.map { AssistLook(it.draft, it.assist) }, computerName)
+    private val assistSource = ComposerAssistSource(viewModelScope, inputs.map(::assistTarget), local.map { AssistLook(it.draft, it.assist) }, computerName, connectors)
 
     val composer: StateFlow<ComposerUiState> = combine(inputs, local, linkView, assistSource.menus, ::composerOf)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ComposerUiState(picker = emptyPicker()))
@@ -959,7 +968,10 @@ class ChatViewModel(
     fun onComposer(event: ComposerEvent) {
         // The first tap took the draft; the state behind a second one can still show it.
         if ((event == ComposerEvent.Send || event == ComposerEvent.Steer) && (local.value.draft.isBlank || chatId.value in local.value.answering)) return
-        if (event is ComposerEvent.Assist) assistSource.onEvent(event.event)
+        if (event is ComposerEvent.Assist) {
+            assistSource.onEvent(event.event)
+            (event.event as? AssistEvent.Connectors)?.let { onConnectors(it.event) }
+        }
         val current = composer.value
         val next = current.reduce(event)
         local.update { l ->
@@ -1255,6 +1267,13 @@ class ChatViewModel(
         )
     }
 
+    private fun onConnectors(event: ConnectorEvent) {
+        if (event != ConnectorEvent.RestartChat) return connectors?.onEvent(event) ?: Unit
+        val ws = sessions.workspace.value ?: return
+        val chat = chatId.value?.let { chatOf(ws, SessionId(it)) } ?: return
+        connectors?.restart(ws, chat, gateInputs(ws, chat.id), transcriptAgent(ws, chat.agentConfigId)?.name ?: "This agent")
+    }
+
     /** A switch send or cancel came back. Its message moves to the session the chat continues in, or comes back. */
     private fun onSwitchOutcome(outcome: SwitchOutcome) {
         val id = outcome.chatId.value
@@ -1264,6 +1283,7 @@ class ChatViewModel(
         val refusal = when (outcome) {
             is SwitchOutcome.Switched -> {
                 val next = outcome.to.value
+                sessions.workspace.value?.let { ws -> startedWith(ws, ws.chats.value.firstOrNull { it.id == outcome.to }?.agentConfigId, outcome.connectors) }
                 when {
                     outcome.handoffError != null -> giveBack(next, Returned(SEND_FAILED, "$HANDOFF_FAILED ${outcome.handoffError}", send?.restore))
                     send != null -> pendings.update { it + (next to send.sentAt(clock())) }
@@ -1428,7 +1448,7 @@ class ChatViewModel(
         val failure = when (val result = chat?.let { ws.reopen(it) }) {
             null -> "This chat is not on the host any more."
             is ReopenResult.AlreadyLive -> return result.agentId
-            is ReopenResult.Reopened -> return result.agentId
+            is ReopenResult.Reopened -> return result.agentId.also { startedWith(ws, chat?.agentConfigId, result.connectors) }
             is ReopenResult.ReadOnly -> READ_ONLY
             is ReopenResult.Failed -> result.message ?: "This chat could not be resumed."
         }
@@ -1498,7 +1518,7 @@ class ChatViewModel(
     private fun assistTarget(i: ChatInputs): AssistTarget {
         val projectPath = projectOf(i)?.path
         val cwd = i.chat?.cwd?.takeIf { it.isNotBlank() }
-        return AssistTarget(i.workspace, searchRoot = cwd ?: projectPath, skillsRoot = projectPath ?: cwd, chatId = i.id)
+        return AssistTarget(i.workspace, searchRoot = cwd ?: projectPath, skillsRoot = projectPath ?: cwd, chatId = i.id, agent = agentEntry(i))
     }
 
     private fun projectOf(i: ChatInputs) = i.chat?.projectId?.let { pid -> i.projects.projects.firstOrNull { it.id == pid } }
@@ -1569,8 +1589,18 @@ class ChatViewModel(
                 canMention = assistTarget(i).searchRoot != null,
                 commands = i.model?.commands.orEmpty(),
                 local = l.assist,
-            ).with(menus),
+            ).with(menus).let { assist ->
+                if (chat == null || i.workspace == null) assist else assist.copy(connectors = assist.connectors?.restartable { if (i.moving) RestartCheck.Blocked(RestartBlock.Moving) else restartCheck(i.workspace, chat) })
+            },
         )
+    }
+
+    private fun restartCheck(ws: HostWorkspace, chat: ChatSummary): RestartCheck =
+        ws.composerConnectors?.check(chat, gateInputs(ws, chat.id)) ?: RestartCheck.Blocked(RestartBlock.NotOpen)
+
+    /** Says in the chat what its agent started without. */
+    private fun startedWith(ws: HostWorkspace, configId: String?, launch: LaunchConnectors) {
+        connectors?.started(ws, transcriptAgent(ws, configId)?.name ?: "This agent", launch)
     }
 
     /** Where the top bar's branch comes from. */

@@ -52,6 +52,7 @@ import dev.usetroupe.android.nav.computerRows
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.ui.AboutThisPhone
 import dev.usetroupe.android.ui.ChatViewModel
+import dev.usetroupe.android.ui.ConnectorsViewModel
 import dev.usetroupe.android.ui.FilesViewModel
 import dev.usetroupe.android.ui.GithubViewModel
 import dev.usetroupe.android.ui.HomeViewModel
@@ -106,6 +107,7 @@ class AppRoutesScreenshotTest {
             home = HomeViewModel(sessions, shell.state, shell.projectChanges, shell.failures, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate),
             chat = ChatViewModel(sessions, places, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate, starts = launcher.starts),
             launcher = launcher,
+            connectors = ConnectorsViewModel(sessions),
             settings = SettingsViewModel(
                 InMemoryConnectionSettings(),
                 hosts,

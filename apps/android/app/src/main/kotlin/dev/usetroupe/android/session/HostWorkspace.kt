@@ -110,6 +110,9 @@ interface HostWorkspace {
     /** The computer's connectors: list, catalog, installs, sign-in and restarts; null where there is no computer to ask. */
     val connectors: HostConnectors? get() = null
 
+    /** The same, as the composer uses them. */
+    val composerConnectors: ComposerConnectors? get() = null
+
     /** The project's branches and worktrees (`/worktree/`); null where no host answers them. */
     val worktrees: WorktreeApi? get() = null
 
@@ -350,6 +353,7 @@ class DomainWorkspace(
     override val linkPreviews: LinkPreviewApi = LinkPreviewApi(http)
     override val cardTools: CardToolsApi = CardToolsApi(http)
     override val connectors: HostConnectors get() = domain.connectors
+    override val composerConnectors: ComposerConnectors by lazy { HostComposerConnectors(domain.connectors, domain.agents) }
     override val accounts: AccountsRepository get() = domain.accounts
     override val accountMoves: AccountMoves get() = domain.moves
     override val agentSetup: AgentSetup get() = domain.setup
