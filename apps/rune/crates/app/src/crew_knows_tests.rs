@@ -133,7 +133,8 @@ fn a_group_that_is_gone_is_named_and_opens_nothing() {
 #[test]
 fn the_arrow_shows_and_hides_every_word_the_teammate_was_told() {
     // Only Simple leaves our two tags out, and nothing else.
-    for (scene, tags) in [(crew::chat_knows_scene as fn(&mut State), false), (crew::code_chat_knows_scene, true)] {
+    let scenes: [(fn(&mut State), bool); 2] = [(crew::chat_knows_scene, false), (crew::code_chat_knows_scene, true)];
+    for (scene, tags) in scenes {
         let mut rt = drawn(scene, DESKTOP);
         assert!(!present(&rt, WORDS));
         tap(&mut rt, ARROW);
