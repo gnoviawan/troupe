@@ -1,5 +1,7 @@
 package dev.usetroupe.android.feature.hosts
 
+
+
 /**
  * Every user-visible string of the hosts and Connect unit, verbatim from the PWA.
  *
@@ -13,8 +15,6 @@ package dev.usetroupe.android.feature.hosts
  *   `src/renderer/components/DevicePendingScreen.tsx`, `components/RemotePolicyOffScreen.tsx`
  * - `src/renderer/components/chat/AgentChatPanel.tsx` (transport pill)
  * - `src/renderer/components/DeviceChangesBanner.tsx` + `lib/device-changes-request.ts`
- * - `src/renderer/components/onboarding/` (`Onboarding.tsx`, `OnboardingFrame.tsx`, `WelcomeStep.tsx`,
- *   `AgentsStep.tsx`, `AgentSetupRow.tsx`, `ProjectStep.tsx`) — first run
  *
  * Placeholders are `{name}` / `{host}` / `{code}` / `{login}` / `{rel}` / `{n}` / `{device}` and are
  * filled by [fill]. Unknown placeholders stay as written, like the PWA's `fillCopy`.
@@ -24,22 +24,11 @@ object HostsCopy {
     /** `remote-access-copy.ts` `direct.title`. */
     const val GATE_DIRECT_TITLE = "Open {name}"
 
-    /** `remote-access-copy.ts` `account.cancel`. */
-    const val CANCEL = "Cancel"
-
-    /** `WebTokenGateScreen.tsx:269`. */
-    const val CONTINUE = "Continue"
-
     /** `WebTokenGateScreen.tsx:87,119,140,147,149`. */
     const val ERROR_CONNECT_SIGN_IN = "Could not sign in to Troupe Connect."
     const val ERROR_CONNECT_UNREACHABLE = "Could not reach Troupe Connect. Try again."
-    const val ERROR_TOKEN_EMPTY = "Enter the access token from your server."
-    const val ERROR_SERVER_UNREACHABLE = "Could not reach the server. Try again."
 
     // --- Host picker ----------------------------------------------------------
-    /** `remote-access-copy.ts` `devices.lastSeen`. */
-    const val LAST_SEEN = "Last seen {rel}"
-
     /** `shared/remote-access/status.ts:55-59`. */
     const val STATUS_ONLINE = "Online"
     const val STATUS_CONNECTING = "Connecting"
@@ -48,9 +37,6 @@ object HostsCopy {
     const val STATUS_NOT_SET_UP = "Not set up"
     const val STATUS_LINK_LOST = "Link lost"
     const val STATUS_OFF = "Off"
-
-    /** `HostSwitcherRow.tsx:73`. */
-    const val HOST_SAVED = "Saved"
 
     /** Android only: the diagnostics row of the computers. */
     const val COPY_CONNECTION_LOG = "Copy connection log"
@@ -65,17 +51,6 @@ object HostsCopy {
     const val ERROR_REMOVE =
         "Could not remove this computer. It was kept, so you can try again."
 
-    /** `HostSwitcher.tsx:807-817`. */
-    const val REMOVE_TITLE = "Remove this computer"
-    const val REMOVE_MESSAGE =
-        "Remove \"{name}\" from this device? This deletes its saved record, cached chats, and device credential on this device only. Other computers are not affected."
-    const val REMOVE = "Remove"
-
-    /** `HostSwitcherRow.tsx:225,233-235,247`. */
-    const val RENAME = "Rename"
-    const val ARCHIVE = "Archive"
-    const val UNARCHIVE = "Unarchive"
-
     // --- Add host paths (Android screens; the PWA's add form is the address path) ----
     /** `apps/rune/crates/app/src/relay_pairing.rs:25-30` (shared with the PWA's link parser copy). */
     const val ERROR_PAIRING_LINK_DAMAGED =
@@ -83,46 +58,13 @@ object HostsCopy {
     const val ERROR_PAIRING_LINK_UNTRUSTED =
         "This pairing link uses a Troupe Connect server this app does not trust. Ask for a new pairing code on the other computer."
 
-    /** `src-tauri/src/web/ws/pairing.rs:51-63` error codes, worded for the phone. */
-    const val ERROR_PAIRING_EXPIRED =
-        "That code expired. Ask for a new pairing code on the other computer."
-    const val ERROR_PAIRING_CONSUMED =
-        "That code was already used. Ask for a new pairing code on the other computer."
-    const val ERROR_PAIRING_RATE_LIMITED = "Too many attempts. Wait a minute, then try again."
-
-    // --- Device pending / rejected -------------------------------------------
-    const val PAIR_AGAIN = "Pair again"
-
-    /** `hooks/device-trust-helpers.ts` `cancelPendingError`. */
-    const val ERROR_CANCEL_PENDING =
-        "Could not clear the pending device credential. Try again."
-
     // --- Offline host ---------------------------------------------------------
-    /** `lib/host-management.ts:20`. */
-    const val OFFLINE_SAVED_CHATS = "Offline - showing saved chats"
-
-    /** `OfflineHostChats.tsx:95-99`. */
-    const val RECONNECTING = "Reconnecting…"
-    const val NEEDS_PAIRING =
-        "{host} no longer accepts this device's key. Pair again to connect with a new one."
-    const val UNREACHABLE = "{host} is currently unreachable."
-
-    /** `remote-access-copy.ts` `devices.legacy.pairAgain`. */
-    const val RECONNECT = "Reconnect"
-
     /** `OfflineHostChats.tsx:139,146,160,171,175,210,218`. */
-    const val BACK = "Back"
     const val NO_SAVED_MESSAGES = "No saved messages."
     const val YOU = "You"
     const val AGENT = "Agent"
     const val LOADING_SAVED_CHATS = "Loading saved chats…"
     const val NO_SAVED_CHATS = "No saved chats on this phone."
-    const val ARCHIVE_LOCAL_NOTE = "Archive is local to this device only."
-    const val ERROR_ARCHIVE_STATE = "Could not archive or bring back this computer."
-
-    /** `OfflineHostChats.tsx:78,178`. */
-    const val SAVED_CHATS_FOR = "Saved chats for {host}"
-    const val CACHED_CHATS = "Cached chats"
 
     // --- Connection banners ---------------------------------------------------
     /** `DeviceChangesBanner.tsx:55,77` + `remote-access-copy.ts`. */
@@ -141,76 +83,6 @@ object HostsCopy {
     const val CHANGES_FAILED = "Couldn't ask. Try again."
     const val CHANGES_APPROVED = "You can make changes on {host} now."
     const val THIS_COMPUTER = "this computer"
-
-    // --- First run (onboarding) ----------------------------------------------
-    /** `WelcomeStep.tsx:54,57-58`. */
-    const val WELCOME_TITLE = "Welcome to Troupe"
-    const val WELCOME_BODY =
-        "Run Claude Code, Codex and other coding agents side by side, in your own projects. Setup takes about a minute."
-
-    /** `WelcomeStep.tsx:10-12,77,81`. */
-    const val WELCOME_STEP_1 = "Check the agents on this computer"
-    const val WELCOME_STEP_2 = "Pick a project folder"
-    const val WELCOME_STEP_3 = "Send your first message"
-    const val APPEARANCE = "Appearance"
-    const val APPEARANCE_DARK = "Dark"
-    const val APPEARANCE_LIGHT = "Light"
-    const val GET_STARTED = "Get started"
-
-    /** `OnboardingFrame.tsx:70`. */
-    const val STEP_LINE = "Step {n} of 3"
-
-    /** `AgentsStep.tsx:67-68,104,117,127,135-137,79,87,97`. */
-    const val AGENTS_TITLE = "Check your agents"
-    const val AGENTS_BODY =
-        "Troupe runs the coding agents you already use. Pick the one new chats start with. You can add more later."
-    const val AGENTS_LOOKING = "Looking for agents…"
-    const val AGENTS_FOUND = "Found {n} ready on this computer"
-    const val AGENTS_CHECK_AGAIN = "Check again"
-    const val AGENTS_SHOW_FEWER = "Show fewer agents"
-    const val AGENTS_SHOW_ALL = "Show all {n} agents"
-    const val AGENTS_LOADING_ROW = "Looking for agents on this computer"
-    const val AGENTS_CHECKING = "Checking…"
-    const val AGENTS_NONE_READY = "Install or sign in to one agent to continue"
-    const val AGENTS_SET_UP_LATER = "Set up later"
-    const val AGENTS_CONTINUE = "Continue"
-    const val AGENTS_CONTINUE_WITH = "Continue with {agent}"
-
-    /** `AgentSetupRow.tsx:39-48`. */
-    const val AGENT_READY = "Ready"
-    const val AGENT_NEEDS_SIGN_IN = "Needs sign-in"
-    const val AGENT_NOT_INSTALLED = "Not installed"
-    const val AGENT_NEEDS_UV = "Needs uv"
-    const val AGENT_NEEDS_NODE = "Needs Node.js"
-    const val AGENT_NOT_AVAILABLE = "Not available here"
-
-    /** `AgentSetupRow.tsx:63-83,130,165,189,195,208-209,221`. */
-    const val AGENT_INSTALL = "Install"
-    const val AGENT_SIGN_IN = "Sign in"
-    const val AGENT_INSTALLING = "Installing…"
-    const val AGENT_WAITING_BROWSER = "Waiting for browser…"
-    const val AGENT_HOW_TO_INSTALL = "How to install"
-    const val AGENT_GET_RUNTIME = "Get {runtime}"
-
-    /** `ProjectStep.tsx:113-114,168,171,186,189,135,143,70`. */
-    const val PROJECT_TITLE = "Where should agents work?"
-    const val PROJECT_BODY =
-        "Pick a folder. Agents start in it, and every chat shows what changed."
-    const val PROJECT_OPEN_FOLDER = "Open a folder"
-    const val PROJECT_OPEN_SUBTITLE = "A project already on this computer"
-    const val PROJECT_CREATE = "Create a new project"
-    const val PROJECT_CREATE_SUBTITLE = "An empty folder or a template, with Git"
-    const val PROJECT_SKIP = "Skip for now"
-    const val PROJECT_SKIP_LONG = "Skip, chat without a project"
-    const val PROJECT_CHANGE = "Change"
-    const val BACK_LABEL = "Back"
-
-    /** `ProjectStep.tsx:102`. */
-    const val ERROR_OPEN_FOLDER = "Could not open the folder"
-
-    // --- Boot loading ---------------------------------------------------------
-    /** `WorkspaceLoadingScreen.tsx:12-15`. */
-    const val LOADING = "Loading..."
 
     /** Fill `{placeholder}`s. Unknown placeholders stay as written (`fillCopy`). */
     fun fill(template: String, vars: Map<String, String> = emptyMap()): String =

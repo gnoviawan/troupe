@@ -10,7 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import dev.usetroupe.android.core.design.RowDivider
 import dev.usetroupe.android.core.design.RowNote
-import dev.usetroupe.android.core.design.TroupePhoneModal
+import dev.usetroupe.android.core.design.sheet.ConfirmSheet
 import dev.usetroupe.android.core.design.sheet.SheetRow
 
 /** Settings, Account: who is signed in, and Sign out, which asks first. */
@@ -30,13 +30,12 @@ fun AccountScreen(state: SettingsUiState, onEvent: (SettingsEvent) -> Unit) {
                 RowNote(SettingsCopy.SIGN_OUT_NOTE)
             }
         }
-        TroupePhoneModal(
+        ConfirmSheet(
             visible = confirming,
             onDismissRequest = { confirming = false },
-            title = SettingsCopy.SIGN_OUT_CONFIRM_TITLE,
+            question = SettingsCopy.SIGN_OUT_CONFIRM_TITLE,
             message = SettingsCopy.SIGN_OUT_CONFIRM_MESSAGE,
             confirmLabel = SettingsCopy.SIGN_OUT,
-            dismissLabel = SettingsCopy.CANCEL,
             destructive = true,
             onConfirm = {
                 confirming = false

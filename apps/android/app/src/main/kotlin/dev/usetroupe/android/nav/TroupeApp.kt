@@ -144,7 +144,7 @@ fun TroupeApp(
 }
 
 @Composable
-private fun Page(app: NavScope, route: Route) {
+internal fun Page(app: NavScope, route: Route) {
     when (route) {
         is Route.TabRoot -> TabPage(app, route.tab)
         is HostsRoute -> HostsPage(app, route)

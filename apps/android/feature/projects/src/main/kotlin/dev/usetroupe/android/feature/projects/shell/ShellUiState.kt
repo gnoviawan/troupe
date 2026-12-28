@@ -222,13 +222,12 @@ sealed interface ShellSheet {
     ) : ShellSheet
 }
 
-/** The delete confirm sheet (v2 `J2`). */
+/** The question before a chat is deleted. */
 @Immutable
 data class ShellConfirm(
     val chatId: String,
     val title: String,
     val message: String,
-    val confirmLabel: String = "Delete chat",
 )
 
 /** The link to the active computer as the headers say it; [since] is when it went offline. */

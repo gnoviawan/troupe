@@ -13,7 +13,7 @@ import dev.usetroupe.android.core.design.RowNote
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
-import dev.usetroupe.android.core.design.TroupePhoneModal
+import dev.usetroupe.android.core.design.sheet.ConfirmSheet
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
@@ -28,13 +28,12 @@ fun ComputerScreen(id: String, state: HostPickerUiState, onBack: () -> Unit, onC
         over = {
             SheetHost(row?.takeIf { state.renamingId == id }) { RenameSheet(state, onEvent) }
             SheetHost(state.removeTarget) { target ->
-                TroupePhoneModal(
+                ConfirmSheet(
                     visible = true,
                     onDismissRequest = { onEvent(HostPickerEvent.DismissRemove) },
-                    title = ComputersCopy.removeTitle(target.name),
+                    question = ComputersCopy.removeTitle(target.name),
                     message = state.removeError ?: ComputersCopy.removeMessage(target.name),
                     confirmLabel = ComputersCopy.REMOVE_SHORT,
-                    dismissLabel = ComputersCopy.CANCEL,
                     destructive = true,
                     onConfirm = { onEvent(HostPickerEvent.ConfirmRemove) },
                 )

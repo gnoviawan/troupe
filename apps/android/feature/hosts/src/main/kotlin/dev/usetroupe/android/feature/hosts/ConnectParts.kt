@@ -63,18 +63,19 @@ import dev.usetroupe.android.core.design.troupeShadow
 import kotlinx.coroutines.delay
 
 /**
- * A get-connected screen: the header with [title] (or a [topBar] without one), a scrolling body at
- * least as tall as the space left (so `Modifier.weight` spacers in [content] centre or push its
+ * A get-connected screen: the header with [title] (the computer's name while one is being connected,
+ * and its state in [line]), a scrolling body at least as tall as the space left (so `Modifier.weight` spacers in [content] centre or push its
  * parts), and a footer pinned under it. The safe-drawing insets include the keyboard, so the footer
  * rides above the IME.
  */
 @Composable
 internal fun ConnectScaffold(
+    title: String,
     modifier: Modifier = Modifier,
-    title: String? = null,
     onBack: (() -> Unit)? = null,
+    line: String? = null,
+    lineDot: Color = Color.Unspecified,
     actions: @Composable RowScope.() -> Unit = {},
-    topBar: (@Composable RowScope.() -> Unit)? = null,
     footer: (@Composable ColumnScope.() -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(horizontal = TroupeLayout.TextEdge),
     content: @Composable ColumnScope.() -> Unit,
@@ -85,14 +86,7 @@ internal fun ConnectScaffold(
             .background(TroupeTheme.colors.background)
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
-        if (title != null) PageHeader(title, onBack = onBack, actions = actions)
-        if (topBar != null) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                content = topBar,
-            )
-        }
+        PageHeader(title, onBack = onBack, line = line, lineDot = lineDot, actions = actions)
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             val minHeight = maxHeight
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -157,7 +151,7 @@ internal fun ConnectBody(text: String, modifier: Modifier = Modifier, textAlign:
 internal fun ConnectLabel(text: String, modifier: Modifier = Modifier, heading: Boolean = false) {
     Text(
         text = text,
-        style = TroupeTheme.typography.caption.copy(fontWeight = FontWeight.Medium),
+        style = TroupeTheme.typography.sectionLabel,
         color = TroupeTheme.colors.mutedForeground,
         modifier = if (heading) modifier.semantics { heading() } else modifier,
     )
@@ -329,29 +323,6 @@ internal fun ConnectStrip(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         content = content,
     )
-}
-
-/** The account avatar: the login's initials on a round keycap, or a person glyph when unknown. */
-@Composable
-internal fun Avatar(login: String?, size: Dp, modifier: Modifier = Modifier) {
-    val colors = TroupeTheme.colors
-    val initials = ConnectCopy.initials(login)
-    Box(modifier.size(size).keycap(TroupeRadii.Full), contentAlignment = Alignment.Center) {
-        if (initials.isEmpty()) {
-            Icon(TroupeIcons.User, contentDescription = null, tint = colors.secondaryForeground, modifier = Modifier.size(size / 2))
-        } else {
-            Text(
-                text = initials,
-                style = TroupeTheme.typography.caption.copy(
-                    fontSize = if (size < 32.dp) 11.sp else 13.sp,
-                    lineHeight = if (size < 32.dp) 11.sp else 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                ),
-                color = colors.foreground,
-                maxLines = 1,
-            )
-        }
-    }
 }
 
 /** The Troupe mark (`components/TermulMark.tsx`), drawn in [tint]. */

@@ -9,8 +9,8 @@ import dev.usetroupe.android.core.data.domain.ElicitationCard
 import dev.usetroupe.android.core.data.domain.FormFieldKind
 import dev.usetroupe.android.core.data.domain.PermissionCard
 import dev.usetroupe.android.core.data.domain.PromptState
-import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.QuestionCard
+import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.TranscriptItem
@@ -30,12 +30,7 @@ import dev.usetroupe.android.feature.chat.composer.AgentChoice
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
 import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.AgentQuestion
-import dev.usetroupe.android.feature.chat.composer.BannerAction
 import dev.usetroupe.android.feature.chat.composer.ChangesRequest
-import dev.usetroupe.android.feature.chat.composer.ViewOnlyCard
-import dev.usetroupe.android.feature.hosts.ChangesRequestStatus
-import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
-import dev.usetroupe.android.feature.hosts.HostsLogic
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
 import dev.usetroupe.android.feature.chat.composer.DecisionTool
 import dev.usetroupe.android.feature.chat.composer.ElicitationForm
@@ -54,6 +49,7 @@ import dev.usetroupe.android.feature.chat.composer.QuestionOption as UiQuestionO
 import dev.usetroupe.android.feature.chat.composer.QuestionStep
 import dev.usetroupe.android.feature.chat.composer.preselect
 import dev.usetroupe.android.feature.chat.composer.QueuedPrompt as UiQueuedPrompt
+import dev.usetroupe.android.feature.chat.composer.ViewOnlyCard
 import dev.usetroupe.android.feature.chat.transcript.ChatPhase
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
 import dev.usetroupe.android.feature.chat.transcript.EmptyHero
@@ -63,6 +59,9 @@ import dev.usetroupe.android.feature.chat.transcript.Thinking
 import dev.usetroupe.android.feature.chat.transcript.ThinkingStep
 import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
+import dev.usetroupe.android.feature.hosts.ChangesRequestStatus
+import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
+import dev.usetroupe.android.feature.hosts.HostsLogic
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -141,7 +140,7 @@ object ChatMapping {
             olderHistory = OlderHistory(phase = olderPhase, atHead = !model.canLoadOlder),
             hero = hero,
             notesEnabled = false,
-            // Paths in replies open the file viewer (`Route.FileView`), resolved against the chat's folder.
+            // Paths in replies open the file viewer (`FilesRoute.FileView`), resolved against the chat's folder.
             filePathLinks = true,
             editEnabled = writable,
             agent = agent,
@@ -507,10 +506,9 @@ object ChatMapping {
         entry == null -> null
         entry.ready -> null
         entry.status == AgentStatus.InstallRequired ->
-            LauncherBanner.installRequired(entry.name).copy(body = "${entry.name} is not on this computer yet.", actions = listOf(BannerAction(OPEN_AGENTS)))
+            LauncherBanner.installRequired(entry.name)
         entry.status == AgentStatus.NeedsRuntime ->
-            LauncherBanner.runtimeRequired(entry.unavailableReason ?: "${entry.name} needs a runtime.", uv = entry.runtimeLauncher == "uvx")
-                .copy(actions = emptyList())
+            LauncherBanner.runtimeRequired(entry.unavailableReason ?: "${entry.name} needs a runtime.")
         else -> LauncherBanner.unavailable(entry.unavailableReason)
     }
 }

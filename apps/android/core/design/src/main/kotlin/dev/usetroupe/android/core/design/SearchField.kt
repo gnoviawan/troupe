@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -17,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -35,6 +37,7 @@ private val FieldShape = RoundedCornerShape(14.dp)
 fun SearchField(value: String, onValueChange: (String) -> Unit, placeholder: String, label: String, modifier: Modifier = Modifier) {
     val colors = TroupeTheme.colors
     val style = TroupeTheme.typography.field.copy(color = colors.foreground)
+    val focusManager = LocalFocusManager.current
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
@@ -46,6 +49,7 @@ fun SearchField(value: String, onValueChange: (String) -> Unit, placeholder: Str
             autoCorrectEnabled = false,
             imeAction = ImeAction.Search,
         ),
+        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
         modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp).semantics { contentDescription = label },
         decorationBox = { inner ->
             Row(

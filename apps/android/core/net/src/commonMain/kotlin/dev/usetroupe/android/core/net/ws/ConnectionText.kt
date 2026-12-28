@@ -4,7 +4,7 @@ import dev.usetroupe.android.core.net.crypto.E2eeFailure
 
 /**
  * Short, secret-free words for why a socket is not up: the connection log and the host row's
- * status line ("Relay refused (401)", "Handshake failed: host key mismatch").
+ * status line ("Relay refused (401)", "Handshake failed: the computer's key does not match").
  */
 object ConnectionText {
     /** [via] names the route ("Relay", "Tunnel", "LAN"); it leads an HTTP refusal and follows anything else. */
@@ -33,7 +33,7 @@ object ConnectionText {
         is RefusalReason.Revoked -> "Device revoked (${reason.code})"
         is RefusalReason.Rejected -> "Device rejected (${reason.code})"
         is RefusalReason.RePair -> "Pair again (${reason.code})"
-        RefusalReason.HostKeyChanged -> "Host key changed"
+        RefusalReason.HostKeyChanged -> "The computer's key changed"
         is RefusalReason.HostIdMismatch -> "Answered as another computer"
         is RefusalReason.ProtocolMismatch -> "Protocol mismatch: ${reason.message}"
         RefusalReason.RemotePolicyOff -> "Remote access is off"
@@ -55,10 +55,10 @@ object ConnectionText {
 
     private fun e2ee(failure: E2eeFailure): String = when (failure) {
         E2eeFailure.UnsupportedHello -> "unexpected first frame"
-        E2eeFailure.HostIdMismatch -> "wrong host"
-        E2eeFailure.HostKeyMismatch -> "host key mismatch"
+        E2eeFailure.HostIdMismatch -> "wrong computer"
+        E2eeFailure.HostKeyMismatch -> "the computer's key does not match"
         E2eeFailure.InvalidKey -> "invalid key"
-        E2eeFailure.InvalidSignature -> "bad host signature"
+        E2eeFailure.InvalidSignature -> "bad signature from the computer"
         E2eeFailure.InvalidFrame -> "malformed frame"
         E2eeFailure.OutOfOrder -> "frames out of order"
         E2eeFailure.TagMismatch -> "decryption failed"

@@ -174,8 +174,9 @@ appId: ${APP_ID}
 - tapOn: "Chat menu"
 - tapOn: "Delete chat"
 - extendedWaitUntil:
-    visible: "Delete this chat?"
+    visible: "Delete .*\\?"
     timeout: 5000
+- waitForAnimationToEnd
 - takeScreenshot: undo
 - tapOn: "Delete chat"
 - extendedWaitUntil:

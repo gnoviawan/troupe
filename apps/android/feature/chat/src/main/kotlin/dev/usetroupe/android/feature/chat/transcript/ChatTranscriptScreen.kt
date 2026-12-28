@@ -32,8 +32,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.LocalScreenSliding
-import dev.usetroupe.android.core.design.TroupePhoneModal
+import dev.usetroupe.android.core.design.LocalTextEdge
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.sheet.ConfirmSheet
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.feature.chat.transcript.cards.CardSheetLayer
 import dev.usetroupe.android.feature.chat.transcript.cards.CardSheets
@@ -162,10 +163,10 @@ fun ChatTranscriptScreen(
             CardSheetLayer(cardSheets)
 
             SheetHost(pendingLink) { link ->
-                TroupePhoneModal(
+                ConfirmSheet(
                     visible = true,
                     onDismissRequest = { pendingLink = null },
-                    title = "Open external link?",
+                    question = "Open this link?",
                     confirmLabel = "Open",
                     onConfirm = {
                         onEvent(TranscriptEvent.OpenExternalLink(link))
@@ -176,7 +177,7 @@ fun ChatTranscriptScreen(
                             link,
                             style = TroupeTheme.typography.code,
                             color = TroupeTheme.colors.mutedForeground,
-                            modifier = Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()),
+                            modifier = Modifier.padding(horizontal = LocalTextEdge.current).heightIn(max = 160.dp).verticalScroll(rememberScrollState()),
                         )
                     },
                 )

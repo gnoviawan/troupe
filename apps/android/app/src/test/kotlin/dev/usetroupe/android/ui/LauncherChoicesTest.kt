@@ -21,6 +21,7 @@ import dev.usetroupe.android.drafts.FileDraftStore
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.feature.chat.composer.BannerAction
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.LauncherUiState
@@ -230,7 +231,7 @@ class LauncherChoicesTest {
         val vm = launcher()
         val state = on(vm, LauncherEvent.UseNewWorktree, type, LauncherEvent.Launch)
         assertEquals("fix-login", state.branchLabel)
-        on(vm, LauncherEvent.BannerActionTapped("Retry"))
+        on(vm, LauncherEvent.BannerActionTapped(BannerAction.TryAgain))
         assertEquals(1, sent.count { it.path == "/worktree/create" })
         assertEquals(List(2) { "/src/troupe-web/.termul/worktrees/fix-login" to null }, ws.newChatPlaces)
     }
@@ -498,7 +499,7 @@ class LauncherChoicesTest {
         second.complete(Unit)
         runCurrent()
         assertEquals("the second one leaves the worktree alone", "fix-login", vm.state.value.branchLabel)
-        on(vm, LauncherEvent.BannerActionTapped("Retry"))
+        on(vm, LauncherEvent.BannerActionTapped(BannerAction.TryAgain))
         assertEquals("/src/troupe-web/.termul/worktrees/fix-login" to "bypassPermissions", ws.newChatPlaces.last())
         assertEquals(1, sent.count { it.path == "/worktree/create" })
     }
@@ -564,7 +565,7 @@ class LauncherChoicesTest {
         val vm = launcher()
         on(vm, LauncherEvent.UseNewWorktree, type, LauncherEvent.Launch)
         defaultBase = "next"
-        on(vm, LauncherEvent.OpenWorkspace, LauncherEvent.BannerActionTapped("Retry"))
+        on(vm, LauncherEvent.OpenWorkspace, LauncherEvent.BannerActionTapped(BannerAction.TryAgain))
         assertEquals(1, sent.filter { it.path == "/worktree/create" }.map { it.headers["x-command-id"] to it.bodyB64 }.distinct().size)
         assertEquals(1, ws.newChats.size)
     }
@@ -595,7 +596,7 @@ class LauncherChoicesTest {
         assertTrue(startRefs().isEmpty())
 
         branchesLost = false
-        on(vm, LauncherEvent.OpenWorkspace, LauncherEvent.BannerActionTapped("Retry"))
+        on(vm, LauncherEvent.OpenWorkspace, LauncherEvent.BannerActionTapped(BannerAction.TryAgain))
         assertEquals(listOf(JsonPrimitive("next")), startRefs())
     }
 
@@ -622,7 +623,7 @@ class LauncherChoicesTest {
         val vm = launcher()
         val state = on(vm, LauncherEvent.UseNewWorktree, type, LauncherEvent.Launch)
         assertEquals("Worktree creation failed: The computer did not answer.", state.banner?.body)
-        on(vm, LauncherEvent.BannerActionTapped("Retry"))
+        on(vm, LauncherEvent.BannerActionTapped(BannerAction.TryAgain))
         val creates = sent.filter { it.path == "/worktree/create" }
         assertEquals(4, creates.size)
         assertEquals("the computer's ledger answers with the first one", 1, creates.map { it.headers["x-command-id"] to it.bodyB64 }.distinct().size)
@@ -630,7 +631,7 @@ class LauncherChoicesTest {
 
         createReply = """{"success":false,"error":"Branch 'main' not found.","code":"BRANCH_NOT_FOUND"}"""
         sent.clear()
-        on(vm, LauncherEvent.UseNewWorktree, type, LauncherEvent.Launch, LauncherEvent.BannerActionTapped("Retry"))
+        on(vm, LauncherEvent.UseNewWorktree, type, LauncherEvent.Launch, LauncherEvent.BannerActionTapped(BannerAction.TryAgain))
         assertEquals("a refusal is asked anew", 2, sent.filter { it.path == "/worktree/create" }.map { it.headers["x-command-id"] }.distinct().size)
     }
 }

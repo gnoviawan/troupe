@@ -35,13 +35,13 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -240,7 +240,7 @@ internal fun AssistantMessage(
         } else {
             buildList {
                 add("Copy" to copy)
-                if (row.retryOffered) add("Retry" to { callbacks.onEvent(TranscriptEvent.Retry(row.messageId)) })
+                if (row.retryOffered) add("Try again" to { callbacks.onEvent(TranscriptEvent.Retry(row.messageId)) })
             }
         },
     ) { revealed ->
@@ -259,7 +259,7 @@ internal fun AssistantMessage(
                 ActionRow(alignEnd = false, visible = revealed) {
                     CopyAction(onCopy = copy, size = 44.dp, glyph = ActionGlyph)
                     if (row.retryOffered) {
-                        IconAction(TroupeIcons.RotateCcw, "Retry", onClick = { callbacks.onEvent(TranscriptEvent.Retry(row.messageId)) }, size = 44.dp, glyph = ActionGlyph)
+                        IconAction(TroupeIcons.RotateCcw, "Try again", onClick = { callbacks.onEvent(TranscriptEvent.Retry(row.messageId)) }, size = 44.dp, glyph = ActionGlyph)
                     }
                     IconAction(TroupeIcons.MoreHorizontal, "More actions", onClick = { callbacks.openSheet(row) }, size = 44.dp, glyph = ActionGlyph)
                 }

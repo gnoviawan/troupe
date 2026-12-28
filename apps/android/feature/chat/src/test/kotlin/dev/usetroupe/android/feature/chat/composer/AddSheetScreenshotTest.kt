@@ -150,7 +150,7 @@ class AddSheetScreenshotTest {
     @Test
     fun mentionFailed() {
         picture("p-mention-failed", MenuFakes.page(AddPage.Mention, "login").copy(files = FileSearch.Failed("login", AssistFailure.Failed)))
-        composeRule.onNodeWithText("Retry").performClick()
+        composeRule.onNodeWithText("Try again").performClick()
         assertEquals(listOf<AssistEvent>(AssistEvent.RetrySearch), events)
     }
 
@@ -182,7 +182,7 @@ class AddSheetScreenshotTest {
     fun skillsFailed() {
         picture("p-skills-failed", MenuFakes.page(AddPage.Skills).copy(skills = emptyList(), skillsFailure = AssistFailure.Failed))
         says("/compact", "Couldn't load skills")
-        composeRule.onNodeWithText("Retry").performClick()
+        composeRule.onNodeWithText("Try again").performClick()
         assertEquals(listOf<AssistEvent>(AssistEvent.RetrySkills), events)
     }
 

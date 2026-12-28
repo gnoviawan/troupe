@@ -14,9 +14,6 @@ import androidx.compose.runtime.Immutable
 /** `shared/remote-access/status.ts:55-59`: one status vocabulary, one word per host. */
 enum class HostStatusWord { Online, Connecting, Offline, NeedsYou, NotSetUp, LinkLost, Off }
 
-/** `shared/remote-access/status.ts:65-69`: the lamp beside the word. */
-enum class HostLamp { Connection, Spinner, Muted, Warning, Success, None }
-
 /** `HostSwitcherRow.tsx`: the one tag a row can carry. */
 enum class HostTag { ThisComputer, ThisWindow }
 
@@ -320,23 +317,14 @@ data class CachedChatUi(
 
 @Immutable
 data class OfflineHostChatsUi(
-    val hostName: String,
-    val needsPairing: Boolean = false,
-    val reconnecting: Boolean = false,
     val loading: Boolean = true,
-    /** Null hides the local-only archive row, like the PWA when no saved host record exists. */
-    val archived: Boolean? = null,
     val chats: List<CachedChatUi> = emptyList(),
     val reader: CachedChatReaderUi? = null,
-    val archiveError: String? = null,
 )
 
 sealed interface OfflineHostChatsEvent {
-    /** The banner button: `Reconnect`, or `Pair again` while [OfflineHostChatsUi.needsPairing]. */
-    data object Reconnect : OfflineHostChatsEvent
     data class OpenChat(val id: String) : OfflineHostChatsEvent
     data object BackToChats : OfflineHostChatsEvent
-    data object ToggleArchive : OfflineHostChatsEvent
 }
 
 /** Why the shown host is not usable, in the strip's words (a-offline). */
@@ -416,59 +404,4 @@ data class DeviceChangesBannerUi(
     /** [code] is a comparison code the owner checks; it stays out of logs. */
     override fun toString(): String =
         "DeviceChangesBannerUi(status=$status, code=${code?.let { "<redacted>" }}, hostName=$hostName, refusal=$refusal)"
-}
-
-// ---------------------------------------------------------------------------------------------
-// First run (`components/onboarding/Onboarding.tsx`)
-// ---------------------------------------------------------------------------------------------
-
-enum class FirstRunStep { Welcome, Agents, Project }
-
-enum class AgentStatus { Ready, Checking, NeedsSignIn, NotInstalled, NeedsUv, NeedsNode, NotAvailable }
-
-@Immutable
-data class FirstRunAgentUi(
-    val id: String,
-    val name: String,
-    val detail: String,
-    val status: AgentStatus = AgentStatus.Checking,
-    /** `Install`, `Sign in`, `How to install` … or null when the row offers no action. */
-    val actionLabel: String? = null,
-    val busy: Boolean = false,
-)
-
-@Immutable
-data class FirstRunProjectUi(
-    val name: String,
-    val path: String,
-    val branch: String? = null,
-)
-
-@Immutable
-data class FirstRunUiState(
-    val step: FirstRunStep = FirstRunStep.Welcome,
-    val dark: Boolean = true,
-    val agentsLoading: Boolean = true,
-    val agentsFoundLabel: String = HostsCopy.AGENTS_LOOKING,
-    val agents: List<FirstRunAgentUi> = emptyList(),
-    val chosenAgentId: String? = null,
-    val project: FirstRunProjectUi? = null,
-    val projectOpening: Boolean = false,
-    val busy: Boolean = false,
-    val error: String? = null,
-)
-
-sealed interface FirstRunEvent {
-    data object Start : FirstRunEvent
-    data class SetAppearance(val dark: Boolean) : FirstRunEvent
-    data class ChooseAgent(val id: String) : FirstRunEvent
-    data object CheckAgain : FirstRunEvent
-    data class InstallAgent(val id: String) : FirstRunEvent
-    data object SetUpLater : FirstRunEvent
-    data object Back : FirstRunEvent
-    data object OpenFolder : FirstRunEvent
-    data object CreateProject : FirstRunEvent
-    data object ChangeProject : FirstRunEvent
-    data object SkipProject : FirstRunEvent
-    data object Continue : FirstRunEvent
 }

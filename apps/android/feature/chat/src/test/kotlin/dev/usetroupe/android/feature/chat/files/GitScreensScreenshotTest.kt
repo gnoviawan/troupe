@@ -39,6 +39,9 @@ class GitScreensScreenshotTest {
     fun searchDark() = capture("f_search_dark") { FileSearchScreen(GitSamples.search, onEvent = {}) }
 
     @Test
+    fun searchLight() = capture("f_search_light", dark = false) { FileSearchScreen(GitSamples.search, onEvent = {}) }
+
+    @Test
     fun searchEmptyDark() = capture("f_search_empty_dark") { FileSearchScreen(GitSamples.searchEmpty, onEvent = {}) }
 
     @Test
