@@ -984,6 +984,28 @@ async function run() {
     return `${switches}, ${await snapSettled('member-handoff')}`
   })
 
+  await step("find what Ana asked in one line of Bo's own chat, open to read", async () => {
+    await clickKey('crew-member-bo')
+    await waitForComposerReady()
+    await poll('the line', { keyPrefix: 'crew-apart-', contains: 'Ana asked for 1 thing' }, 30_000)
+    // Detailed would have a row for it, had it run here.
+    await clickKey('crew-mode/1')
+    await sleep(2_000)
+    if (findElement(await tree(), { contains: 'one to one' }))
+      throw new Error("what Ana asked is in Bo's own chat")
+    await clickKey('crew-mode/0')
+    const own = await snapSettled('own-chat-apart')
+    await clickKey((await pollStill('the line', { keyPrefix: 'crew-apart-' }, 10_000)).key)
+    await poll('what she asked', { contains: 'one to one' }, 30_000)
+    await poll('that it is only to read', { contains: 'You can only read this.' }, 30_000)
+    if (findElement(await tree(), { keyPrefix: 'composer-dock-' }))
+      throw new Error('the work for teammates has a message box')
+    const open = await snapSettled('work-for-teammates')
+    await clickKey((await pollStill('the way back', { keyPrefix: 'crew-apart-back-' }, 10_000)).key)
+    await waitForComposerReady()
+    return `${own}, ${open}`
+  })
+
   await step('see the hand-offs on Activity and Today', async () => {
     await clickKey('crew-nav-Activity')
     const row = { keyPrefix: 'crew-activity-open-', contains: 'Ana handed 1 job to Bo' }
