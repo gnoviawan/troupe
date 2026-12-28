@@ -227,7 +227,7 @@ internal fun CommandSheet(request: PermissionRequest, onEvent: (ComposerEvent) -
         visible = true,
         onDismissRequest = { onEvent(ComposerEvent.CloseSheet) },
         title = request.tool.question,
-        bodyPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+        bodyPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
         footer = { PermissionButtons(request, onEvent) },
     ) {
         NumberedLines(request.toolTitle)

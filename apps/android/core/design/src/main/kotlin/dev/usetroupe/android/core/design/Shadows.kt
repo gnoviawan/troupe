@@ -175,12 +175,10 @@ data class TroupeShadows(
     /** `.keycap`, the neutral "you are here" selection. */
     val keycap: TroupeShadow,
     val rail: TroupeShadow,
-    /** `MobileSheet` drop, `0 -4px 16px #00000066` (`ui/mobile-sheet.tsx:259`). */
+    /** What lifts a `MobileSheet` off the scrim. */
     val mobileSheet: TroupeShadow,
 ) {
     companion object {
-        private const val MOBILE_SHEET = "0 -4px 16px #00000066"
-
         fun dark(colors: TroupeColors = TroupeColors.Dark): TroupeShadows {
             val panel = TroupeShadow.parse("0 12px 32px oklch(0 0 0 / 0.45)")
             return TroupeShadows(
@@ -210,7 +208,7 @@ data class TroupeShadows(
                     "inset 0 1px 0 ${colors.ring.copy(alpha = 0.08f).cssHex()}, 0 1px 2px #00000040",
                 ),
                 rail = TroupeShadow.parse("0 0 0 0.5px ${colors.railEdge.cssHex()}, 0 1px 2px rgb(0 0 0 / 0.5)"),
-                mobileSheet = TroupeShadow.parse(MOBILE_SHEET),
+                mobileSheet = TroupeShadow.parse("0 -16px 48px #000000b3"),
             )
         }
 
@@ -244,7 +242,7 @@ data class TroupeShadows(
                 ),
                 keycap = TroupeShadow.parse(control),
                 rail = TroupeShadow.parse("$control, 0 4px 8px -4px ${ink}1a"),
-                mobileSheet = TroupeShadow.parse(MOBILE_SHEET),
+                mobileSheet = TroupeShadow.parse("0 -8px 40px ${ink}1a"),
             )
         }
 
