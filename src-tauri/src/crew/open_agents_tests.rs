@@ -144,6 +144,36 @@ async fn an_agent_at_work_is_never_closed() {
     }
 }
 
+/// One that waits for an answer nobody gives, left a server running or hangs
+/// would hold up every other member for a day.
+#[tokio::test]
+async fn an_agent_at_work_without_a_sign_of_life_lends_its_place() {
+    let shop = Shop::with_room_for(1);
+    let almost = SILENT_AFTER.as_secs() - 60;
+    let (ana, record) = shop.open("ana", almost);
+    record.activity.lock().pending_permissions = 1;
+    assert_eq!(shop.room("ben").await.unwrap_err(), NoRoom);
+
+    record.activity.lock().last_active_at -= Duration::from_secs(60);
+    let ben = shop.room("ben").await.unwrap();
+    assert!(ben.is_some());
+    assert!(shop.is_open(&ana), "its work goes on");
+    // Twice the limit is the most, however many are silent.
+    assert_eq!(shop.room("cleo").await.unwrap_err(), NoRoom);
+}
+
+/// Two places, and only one of the agents that have them is silent.
+#[tokio::test]
+async fn a_silent_agent_lends_one_place_and_not_more() {
+    let shop = Shop::with_room_for(2);
+    for (member, idle) in [("ana", SILENT_AFTER.as_secs()), ("ben", 0)] {
+        let (_, record) = shop.open(member, idle);
+        record.activity.lock().active_turns = 1;
+    }
+    let _cleo = shop.room("cleo").await.unwrap();
+    assert_eq!(shop.room("dan").await.unwrap_err(), NoRoom);
+}
+
 /// The turn begins after the agent was found idle.
 #[tokio::test]
 async fn an_agent_that_gets_a_turn_right_before_the_stop_stays() {

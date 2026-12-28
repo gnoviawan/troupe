@@ -191,3 +191,21 @@ async fn a_message_that_comes_during_late_work_waits_for_it() {
     release(&mut ends);
     assert_eq!(host.ended(&next.id).await.state, TurnState::Done);
 }
+
+/// Nobody can read or answer it once she is out of the group.
+#[tokio::test]
+async fn late_work_stops_when_its_member_leaves_the_group() {
+    let host = host(&["ana", "ben"], Some("ana"));
+    let (turns, mut ends) = holds(2);
+    host.agent("ana", turns);
+    host.answered(&mut ends, "My helper looks").await;
+    host.goes_on("ana", WAKE).await;
+    host.say("ana", "Half of it is done");
+    let late = host.late().remove(0);
+    host.crew
+        .upsert_group(group(&["ben"], Some("ben")))
+        .unwrap();
+    let late = host.ended(&late.id).await;
+    assert_eq!((late.state, late.reason), (TurnState::Stopped, None));
+    host.chat_is_free(&group_chat_of("ana")).await;
+}

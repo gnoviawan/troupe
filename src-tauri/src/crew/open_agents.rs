@@ -178,7 +178,7 @@ impl CrewStore {
             let taken = open.agents.len() + starting;
             let over = (taken + 1).saturating_sub(agents.limit);
             let made = self.close_idle(acp, &open.agents, &held, over).await;
-            let is_open = taken - made.closed < agents.limit * MOST_TIMES;
+            let is_open = taken - made.closed < agents.limit.saturating_mul(MOST_TIMES);
             if !(is_open && over <= made.closed + made.silent) {
                 log::info!(
                     "[crew] {member} waits for a free place: {taken} agents are open or start"

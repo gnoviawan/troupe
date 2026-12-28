@@ -190,3 +190,29 @@ async fn a_chat_a_shared_agent_cannot_close_stays_known_until_that_agent_stops()
     assert!(host.acp.list_agents().contains(&agent));
     assert!(!cancelled.lock().contains(&own));
 }
+
+/// Its sub-agents would work for a report that nobody can read.
+#[tokio::test]
+async fn a_member_that_leaves_a_group_has_its_chat_there_closed_and_keeps_its_own() {
+    let host = host(&["ana", "ben"], Some("ana"));
+    let (agent, own, in_group) = (agent_of("ana"), chat_of("ana"), group_chat_of("ana"));
+    host.acp
+        .install_agent_with_chats(agent.clone(), &[&own, &in_group], true);
+    // A change that ends no chat closes none.
+    host.crew
+        .upsert_group(group(&["ana", "ben"], Some("ben")))
+        .unwrap();
+    tokio::time::sleep(A_MOMENT * 10).await;
+    let open = || host.acp.agent_session_ids(&agent);
+    assert_eq!(open().await.unwrap().len(), 2);
+
+    host.crew
+        .upsert_group(group(&["ben"], Some("ben")))
+        .unwrap();
+    let began = std::time::Instant::now();
+    while open().await.unwrap().len() > 1 {
+        assert!(began.elapsed() < ROUND * 2 / 3, "the chat is still open");
+        tokio::time::sleep(A_MOMENT).await;
+    }
+    assert_eq!(open().await, Ok(vec![own]));
+}

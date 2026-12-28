@@ -107,3 +107,35 @@ async fn a_member_who_just_left_the_group_does_not_get_the_turn() {
     assert_eq!(turn.reason.as_deref(), Some("not_in_group"));
     assert!(ana.lock().is_empty());
 }
+
+/// Every agent the host may have open is at work, here Ben's.
+#[tokio::test]
+async fn a_turn_says_that_it_waits_for_a_free_place_and_not_for_its_member() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut crew = CrewStore::open(dir.path());
+    crew.open_agents.limit = 1;
+    hire(&crew, &["ana", "ben"], Some("ana"));
+    let host = start(dir, Arc::new(crew), None);
+    let (running, _never, runs) = hold();
+    host.acp
+        .install_scripted_agent(agent_of("ben"), &group_chat_of("ben"), vec![running]);
+    host.send("Go", &["ben"]);
+    runs.await.unwrap();
+
+    let turn = host.send("And you", &["ana"]).remove(0);
+    let waits = host
+        .until(&turn.id, |turn| turn.waits_for == Some(WaitsFor::Host))
+        .await;
+    // What a client from before knows is still there.
+    assert_eq!(waits.waiting, Some(Waiting::Busy));
+
+    let db = rusqlite::Connection::open(host.dir.path().join(DB_FILE_NAME)).unwrap();
+    db.execute(
+        "UPDATE entry SET created_at = created_at - ?1 WHERE id = ?2",
+        rusqlite::params![MAX_WAIT_MS + 1000, turn.id],
+    )
+    .unwrap();
+    host.engine.wake();
+    let turn = host.ended(&turn.id).await;
+    assert_eq!(turn.reason.as_deref(), Some("no_free_place"));
+}
