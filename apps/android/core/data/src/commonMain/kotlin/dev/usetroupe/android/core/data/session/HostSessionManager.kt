@@ -272,21 +272,23 @@ class HostSessionManager(
      * The wait continues in the manager if the caller stops waiting.
      */
     suspend fun <P, R> command(hostId: String, method: WsMethod<P, R>, payload: P, commandId: CommandId): WsResult<R> {
-        val host = withContext(confined) { hosts[hostId] } ?: return WsResult.Failed(RequestFailure.NotConnected)
         // A connector's secrets stay off the disk. Such a command is still re-sent after a reconnect,
         // from the connection's own journal, only not after the app's process ended.
-        if ((payload as? MayHoldSecrets)?.holdsSecrets != true) {
-            val json = TroupeJson.encodeToString(method.payloadSerializer, payload)
+        val json = if ((payload as? MayHoldSecrets)?.holdsSecrets == true) null else TroupeJson.encodeToString(method.payloadSerializer, payload)
+        return scope.async {
+            val host = hosts[hostId] ?: return@async WsResult.Failed(RequestFailure.NotConnected)
+            // Before the row is there: [drop] must not take it for one that nobody sends.
+            sending += hostId to commandId.value
             try {
-                store.addCommand(JournaledCommand(hostId, commandId.value, method.type.value, json, sessionIdOf(json), wallClock()))
+                if (json != null) store.addCommand(JournaledCommand(hostId, commandId.value, method.type.value, json, sessionIdOf(json), wallClock()))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 // On a full disk it still goes out, only not again after the app's process ended.
                 DataLog.warn("could not journal ${method.type.value} on $hostId", e)
             }
-        }
-        return scope.async { runCommand(host, method, payload, commandId) }.await()
+            runCommand(host, method, payload, commandId)
+        }.await()
     }
 
     /** `send_prompt` with `command_id == turnId` (host `ws/commands.rs:158-190`), journaled. */
@@ -296,15 +298,9 @@ class HostSessionManager(
     }
 
     /**
-     * Whether the message [id] (a turn id or a steer id) is still on its way to [hostId]: it is sent
-     * again on the next connection, so nobody else may take it for lost. True as well when the journal
-     * cannot be read.
-     */
-    suspend fun holds(hostId: String, id: String): Boolean = rowsOf(hostId, id)?.isNotEmpty() ?: true
-
-    /**
-     * Makes sure that the message [id] is not sent to [hostId] by itself any more, for whoever gives its words
-     * back. False when it is being sent right now, or nobody can say.
+     * Makes sure that the message [id] (a turn id or a steer id) is not sent to [hostId] by itself any more, for
+     * whoever asks the computer about it or gives its words back. False when it is on its way, also while the
+     * computer is away, or when the journal cannot be read.
      */
     suspend fun drop(hostId: String, id: String): Boolean = withContext(confined) {
         val rows = rowsOf(hostId, id) ?: return@withContext false
@@ -791,7 +787,7 @@ class HostSessionManager(
 
     /**
      * Re-sends the host's persisted journal with the original command ids, oldest first. A row is only
-     * an attempt: whoever has the person's words follows it ([holds]) and keeps them when it is dropped.
+     * an attempt: whoever has the person's words asks ([drop]) and keeps them when it is dropped.
      */
     private suspend fun restoreJournal(host: Host) {
         val entries = try {

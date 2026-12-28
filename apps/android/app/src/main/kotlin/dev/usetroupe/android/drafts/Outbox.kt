@@ -67,9 +67,7 @@ internal data class QueueNote(val behind: String? = null, val mode: String? = nu
 class Outbox internal constructor(
     private val drafts: DraftKeeper,
     private val scope: CoroutineScope,
-    /** Whether the connection still sends this message by itself, now or after the next start of the app. */
-    private val holds: suspend (hostId: String, id: String) -> Boolean,
-    /** Keeps the connection from sending this message by itself. False when it is on its way at this moment. */
+    /** Keeps the connection from sending this message by itself, now or after the next start of the app. False when it is on its way. */
     private val drop: suspend (hostId: String, id: String) -> Boolean,
 ) {
     /** What a message that is not on its way waits for. */
@@ -441,8 +439,9 @@ class Outbox internal constructor(
         val queue = DraftKey.Queue(ws.hostId, chatId)
         val note = noteOf(queue)
         val since = messages.mapNotNull { message -> keys[message.id]?.let { drafts.savedAt(it) } }.minOrNull() ?: 0
-        // Before the computer is asked: what the connection lets go of in between can have arrived.
-        val onTheWay = messages.any { stillSent(ws.hostId, it.id) }
+        // Before the computer is asked: what the connection lets go of in between can have arrived. A row that
+        // nobody sends goes, so that the next start does not send it after its words are a draft.
+        val onTheWay = messages.any { !drop(ws.hostId, it.id.removePrefix(ANSWER)) }
         val there = recorded(ws, sessionsFrom(row, chatId), messages, since - LOOK_BACK_MS) ?: return false
         if (rowOf(ws, chatId)?.id != row?.id) return false
         // The rest belongs together, whatever changes on the screen meanwhile.
@@ -467,12 +466,6 @@ class Outbox internal constructor(
             }
             true
         }
-    }
-
-    /** Whether the message [id] can still reach [hostId] by itself. What failed in this run is not sent again after the next start. */
-    private suspend fun stillSent(hostId: String, id: String): Boolean {
-        val name = id.removePrefix(ANSWER)
-        return if (id in failed) !drop(hostId, name) else holds(hostId, name)
     }
 
     /** Whether [chat] still is in the [mode] its person saw when the messages were queued: they go out by themselves in no other one. */

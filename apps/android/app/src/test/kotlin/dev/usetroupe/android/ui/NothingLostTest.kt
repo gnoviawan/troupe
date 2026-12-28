@@ -90,7 +90,7 @@ class NothingLostTest {
         val resent = journal.toList()
         private val process = CoroutineScope(test.backgroundScope.coroutineContext + Job(test.backgroundScope.coroutineContext[Job]))
         val sessions = FakeSessions(ws.takeUnless { away }, link)
-        val keeper = DraftKeeper(disk, process, holds = { _, id -> holds || id in journal }, drop = { _, id -> journal.remove(id); !holds })
+        val keeper = DraftKeeper(disk, process, drop = { _, id -> if (!holds) journal.remove(id); !holds })
         val launcher = LauncherViewModel(sessions, clock = { Fixtures.NOW }, drafts = keeper)
         var chat = window()
             private set
@@ -593,6 +593,22 @@ class NothingLostTest {
         after.passes(300_000)
         assertTrue(after.chat.composer.value.queue.single().asking)
         assertEquals(1, after.disk.reads.count { it is DraftKey.Sent })
+    }
+
+    /** The app started, and the connection was refused before it was there: the row stays, and nobody sends it. */
+    @Test
+    fun aMessageNobodySendsAnyMoreIsNotAskedAboutForGood() = runTest(main.dispatcher) {
+        val before = App(this, computer("c2"))
+        before.open("c2")
+        before.send("are you there")
+        val journal = mutableSetOf(before.ws.promptFlow("c2").value.turnId!!.value)
+        before.kill()
+
+        val after = App(this, computer("c2"), journal = journal)
+        after.open("c2")
+        after.passes()
+        assertEquals("are you there", after.field.text)
+        assertEquals(emptySet<String>(), journal)
     }
 
     @Test

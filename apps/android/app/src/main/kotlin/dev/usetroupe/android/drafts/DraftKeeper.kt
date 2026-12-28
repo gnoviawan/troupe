@@ -38,9 +38,7 @@ class DraftKeeper(
     private val store: DraftStore,
     private val scope: CoroutineScope,
     private val saveAfterMs: Long = SAVE_AFTER_MS,
-    /** Whether the message [id] is still being sent to [hostId] by itself ([Outbox]). */
-    holds: suspend (hostId: String, id: String) -> Boolean = { _, _ -> false },
-    /** Ends that; false when the message is on its way at this moment. */
+    /** Keeps the message [id] from being sent to [hostId] by itself ([Outbox]); false when it is on its way. */
     drop: suspend (hostId: String, id: String) -> Boolean = { _, _ -> true },
 ) {
     /** A draft and the computer it was typed for. */
@@ -77,7 +75,7 @@ class DraftKeeper(
     fun toldHome(hostId: String) = _toHome.update { it - hostId }
 
     /** The messages between Send and their computer. */
-    val outbox = Outbox(this, scope, holds, drop)
+    val outbox = Outbox(this, scope, drop)
 
     /** [host] is the computer [key] does not name itself. */
     fun changed(key: DraftKey, draft: ComposerDraft, host: String? = null) {
