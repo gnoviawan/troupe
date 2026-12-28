@@ -98,6 +98,6 @@ connectors-chat 9 120
 # shard 9 (V07)
 launch-worktree 9 90
 
-# shard 9 (V08)
-drafts 9 120
-steer 9 90
+# shard 4 (V08: not after switch-agent, which puts another chat in the seeded one's place)
+drafts 4 120
+steer 4 90
