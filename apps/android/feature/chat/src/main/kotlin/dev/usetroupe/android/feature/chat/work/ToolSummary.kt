@@ -22,8 +22,11 @@ data class ToolCallSummary(
     val diffStat: LineStat? = null,
 )
 
-/** One run's rolled-up label and summed diff counts (`ToolActivitySummary`). */
-data class ToolActivitySummary(val label: String, val added: Int, val removed: Int)
+/**
+ * One run's rolled-up label and summed diff counts (`ToolActivitySummary`). [short] is the label where
+ * that does not fit on its line: one sum for all the files that changed.
+ */
+data class ToolActivitySummary(val label: String, val added: Int, val removed: Int, val short: String = label)
 
 internal fun JsonElement?.asRecord(): JsonObject? = this as? JsonObject
 
@@ -266,26 +269,30 @@ private const val MAX_ACTIVITY_PHRASES = 4
  */
 fun summarizeToolActivity(calls: List<WorkToolCall>, thoughts: Int = 0, running: (WorkToolCall) -> Boolean = { false }): ToolActivitySummary? {
     if (calls.isEmpty() && thoughts == 0) return null
-    val counts = LinkedHashMap<Pair<ActivityCategory, Boolean>, Int>()
-    var added = 0
-    var removed = 0
-    for (call in calls) {
-        val key = activityCategory(call) to running(call)
-        counts[key] = (counts[key] ?: 0) + 1
-        describeToolCall(call).diffStat?.let {
-            added += it.added
-            removed += it.removed
-        }
-    }
-    val phrases = counts.map { (key, count) ->
+    val stats = calls.mapNotNull { describeToolCall(it).diffStat }
+    val label = activityLabel(calls.groupBy { activityCategory(it) to running(it) }.mapValues { it.value.size to it.value.size }, thoughts)
+    val summed = calls.groupBy { (if (activityCategory(it) in FILE_CHANGES) ActivityCategory.FileEdited else activityCategory(it)) to running(it) }
+        .mapValues { (key, same) -> (if (key.first == ActivityCategory.FileEdited) changedFiles(same) else same.size) to same.size }
+    val oneKind = calls.map(::activityCategory).filter { it in FILE_CHANGES }.distinct().size < 2
+    return ToolActivitySummary(label, stats.sumOf { it.added }, stats.sumOf { it.removed }, short = if (oneKind) label else activityLabel(summed, thoughts))
+}
+
+private val FILE_CHANGES = setOf(ActivityCategory.FileCreated, ActivityCategory.FileEdited, ActivityCategory.FileDeleted, ActivityCategory.FileMoved)
+
+/** A file that was created and then edited is one. */
+private fun changedFiles(calls: List<WorkToolCall>): Int = calls.mapNotNull(::toolCallPath).distinct().size + calls.count { toolCallPath(it) == null }
+
+/** The phrases of [groups], in their order: each has what the phrase counts, and its number of calls. */
+private fun activityLabel(groups: Map<Pair<ActivityCategory, Boolean>, Pair<Int, Int>>, thoughts: Int): String {
+    val phrases = groups.map { (key, counts) ->
         val (category, runs) = key
-        "${if (runs) category.running else category.settled} ${if (count == 1) category.one else category.many(count)}" to count
+        val count = counts.first
+        "${if (runs) category.running else category.settled} ${if (count == 1) category.one else category.many(count)}" to counts.second
     }.toMutableList()
     if (thoughts > 0) phrases.add(0, (if (thoughts == 1) "thought" else "thought $thoughts times") to thoughts)
     val hiddenCalls = phrases.drop(MAX_ACTIVITY_PHRASES).sumOf { it.second }
-    var label = phrases.take(MAX_ACTIVITY_PHRASES).joinToString(", ") { it.first }
-    if (hiddenCalls > 0) label += ", and $hiddenCalls more"
-    return ToolActivitySummary(label.replaceFirstChar { it.uppercaseChar() }, added, removed)
+    val shown = phrases.take(MAX_ACTIVITY_PHRASES).joinToString(", ") { it.first }
+    return (if (hiddenCalls > 0) "$shown, and $hiddenCalls more" else shown).replaceFirstChar { it.uppercaseChar() }
 }
 
 /**

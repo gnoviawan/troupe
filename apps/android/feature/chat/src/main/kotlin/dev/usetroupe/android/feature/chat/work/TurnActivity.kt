@@ -114,7 +114,7 @@ fun WorkRow(
  * "Worked for 4m 10s" over its summary, also when a step failed ([TurnFold]). A failed step of an ended
  * turn is a card in its run that says what failed and offers Retry and "Ask <agent> to fix". While its
  * steps scroll by, the turn's header stays at the list's top. An open turn that is [waiting] for an answer has no
- * header: nothing works, and the chat's own header says who is asked.
+ * header: nothing works, and the chat's own header says that it waits.
  */
 @Composable
 fun TurnActivity(
@@ -136,6 +136,7 @@ fun TurnActivity(
     val window = rememberSaveable(item.key, saver = StepWindow.Saver) { StepWindow() }
     val calls = remember(item.items) { item.items.mapNotNull { (it as? TimelineItem.Tool)?.tool?.takeUnless { tool -> tool.planTool } } }
     val summary = remember(calls) { summarizeToolActivity(calls) }
+    val shown = remember(lines, summary) { lines.withoutCountsOf(summary) }
     val worked = remember(calls, item.durationMs) { workedSummary(item.durationMs, calls) }
     val collapse = rememberCollapseState(open)
     val header = remember(item.key) { StickyHeader() }
@@ -172,7 +173,7 @@ fun TurnActivity(
         }
         ChatCollapse(collapse) {
             Column(Modifier.skipTop { header.skipped }.fillMaxWidth().padding(start = 2.dp, bottom = 4.dp)) {
-                StepRows(lines, window, live = item.active, parentTurn, narration)
+                StepRows(if (headed) shown else lines, window, live = item.active, parentTurn, narration)
             }
         }
         if (stopped && !item.active) StoppedNotice()
@@ -241,7 +242,9 @@ private fun TurnHeader(
             },
             summary = {
                 if (folded && summary != null) {
-                    Text(summary.label, style = TroupeTheme.typography.row, color = colors.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    OneLine(summary.label, summary.short) {
+                        Text(it, style = TroupeTheme.typography.row, color = colors.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             },
             trailing = {
@@ -447,7 +450,7 @@ private fun RunRow(line: RunLine, isLiveTail: Boolean, parentTurn: ParentTurn, n
     var open by rememberSaveable(line.key) { mutableStateOf(false) }
     val window = rememberSaveable(line.key, saver = StepWindow.Saver) { StepWindow() }
     val ink = if (line.failed) colors.destructive else colors.mutedForeground
-    val (label, added, removed) = line.summary
+    val (label, added, removed, short) = line.summary
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier
@@ -467,17 +470,12 @@ private fun RunRow(line: RunLine, isLiveTail: Boolean, parentTurn: ParentTurn, n
         ) {
             DisclosureChevron(open, size = 16.dp, tint = ink)
             // Swapped in place: the counts change with every step, too often to animate.
-            if (isLiveTail) {
-                ShimmerText(text = label, style = TroupeTheme.typography.row, modifier = Modifier.weight(1f, fill = false))
-            } else {
-                Text(
-                    label,
-                    style = TroupeTheme.typography.row,
-                    color = ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
+            OneLine(label, short, Modifier.weight(1f, fill = false)) { words ->
+                if (isLiveTail) {
+                    ShimmerText(text = words, style = TroupeTheme.typography.row)
+                } else {
+                    Text(words, style = TroupeTheme.typography.row, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
             DiffStat(added, removed)
         }
