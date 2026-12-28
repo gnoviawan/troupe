@@ -44,6 +44,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,6 +79,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
+import dev.usetroupe.android.core.design.DarkenBars
 import dev.usetroupe.android.core.design.HeaderAction
 import dev.usetroupe.android.core.design.LocalButtonOutset
 import dev.usetroupe.android.core.design.LocalRowEnd
@@ -109,8 +111,8 @@ private const val SUBVIEW_DIM = 0.35f
 private const val SUBVIEW_BENEATH_SHIFT = 0.3f
 
 /**
- * The phone bottom sheet, drawn inside the caller's layout: place it last in a full-screen Box so it
- * covers the screen.
+ * The phone bottom sheet. It is drawn over the whole page by the [SheetLayer] round it, wherever it is
+ * called. Without one it is drawn in place: put it last in a full-screen Box.
  *
  * - As tall as its content, at most 90% of the screen; [tall] is always 90%, for something to read.
  *   26dp top corners, `popover`. Opens in 300ms, closes in 200ms, on the drawer curve.
@@ -152,19 +154,44 @@ fun TroupeMobileSheet(
     footer: (@Composable (route: String?) -> Unit)? = null,
     content: @Composable ColumnScope.(route: String?) -> Unit,
 ) {
+    val wanted = overlayVisible(visible)
+    // Kept here and not in the sheet, so one that is not there on return forgets it.
+    val wasOpen = rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(wanted) { if (!wanted) wasOpen.value = false }
+    OverPage(wanted) { shown, onClosed ->
+        OpenSheet(shown, wasOpen, onClosed, onDismissRequest, title, modifier, path, onBack, bodyPadding, bodySpacing, tall, actions, footer, content)
+    }
+}
+
+/** The sheet from its first frame until its close has played, which it tells with [onClosed]. */
+@Composable
+private fun OpenSheet(
+    shown: Boolean,
+    wasOpen: MutableState<Boolean>,
+    onClosed: () -> Unit,
+    onDismissRequest: () -> Unit,
+    title: String,
+    modifier: Modifier,
+    path: List<String>,
+    onBack: () -> Unit,
+    bodyPadding: PaddingValues,
+    bodySpacing: Dp,
+    tall: Boolean,
+    actions: @Composable RowScope.() -> Unit,
+    footer: (@Composable (route: String?) -> Unit)?,
+    content: @Composable ColumnScope.(route: String?) -> Unit,
+) {
     val colors = TroupeTheme.colors
     val shadows = TroupeTheme.shadows
     val motion = TroupeTheme.motion
     val reduced = motion.reduced
     val scope = rememberCoroutineScope()
     val dismiss by rememberUpdatedState(onDismissRequest)
-    val shown = overlayVisible(visible)
+    val closed by rememberUpdatedState(onClosed)
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
 
-    var wasOpen by rememberSaveable { mutableStateOf(false) }
-    val openness = remember { Animatable(if (shown && (reduced || wasOpen)) 1f else 0f) }
-    var rendered by remember { mutableStateOf(shown) }
+    val openness = remember { Animatable(if (shown && (reduced || wasOpen.value)) 1f else 0f) }
     val drag = remember { SheetPull(scope) }
     drag.density = LocalDensity.current.density
     drag.motion = motion
@@ -184,24 +211,21 @@ fun TroupeMobileSheet(
             val pulled = drag.take()
             if (pulled > 0f) openness.snapTo((openness.value - pulled / drag.heightPx).coerceAtLeast(0f))
             keyboardIsOurs = typing
-            rendered = true
-            wasOpen = true
+            wasOpen.value = true
             openness.animateTo(1f, motion.sheet(opening = true))
         } else {
-            wasOpen = false
             if (typing) focus.clearFocus()
             if (drag.out) openness.snapTo(0f) else openness.animateTo(0f, motion.sheet(opening = false))
-            rendered = false
             drag.take()
+            closed()
         }
     }
-    ReportClosed(!rendered)
+    DarkenBars(up = shown, navigation = false)
 
     BackHandler(enabled = shown) {
         if (path.isNotEmpty()) onBack() else onDismissRequest()
     }
 
-    if (!rendered) return
     // Closing: the state behind the sheet often resets as it leaves, so it keeps what it showed.
     val last = remember { LastView() }
     if (shown) {
@@ -210,7 +234,7 @@ fun TroupeMobileSheet(
     }
     LaunchedEffect(last.path) { drag.pageChanged() }
 
-    Box(modifier.fillMaxSize().inertWhile(closing = !shown)) {
+    Box(modifier.fillMaxSize().then(if (shown) Modifier.coversPage(title) else Modifier.inertWhile(closing = true))) {
         // Scrim: `overlay` at 80%, fading with the open progress and the drag.
         Box(
             Modifier

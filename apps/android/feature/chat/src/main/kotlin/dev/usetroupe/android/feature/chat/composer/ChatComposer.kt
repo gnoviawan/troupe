@@ -150,7 +150,7 @@ private fun ComposerCardEvent.toChat(): ComposerEvent = when (this) {
     is ComposerCardEvent.Picker -> ComposerEvent.Picker(event)
 }
 
-/** The composer's sheets and dialogs. Place last in a full-screen Box so they cover the screen. */
+/** The composer's sheets and dialogs. */
 @Composable
 fun ComposerOverlays(state: ComposerUiState, onEvent: (ComposerEvent) -> Unit) {
     ComposerSheets(
