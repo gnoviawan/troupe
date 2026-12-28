@@ -7,6 +7,8 @@
 use super::*;
 use crate::acp::config::AgentConfig;
 use crate::acp::CodexSignInCheck;
+use crate::acp::worker_chats::Provider;
+use crate::crew::picks::picked_sign_in;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -219,6 +221,10 @@ pub(super) async fn handle_set_chat_codex_account(
                 applied,
                 "chat Codex account set over ws"
             );
+            if applied {
+                let account = parsed.account_id.as_deref();
+                picked_sign_in(&parsed.session_id, Provider::Codex, account);
+            }
             WsReply::ok(id, Some(json!({ "applied": applied })))
         }
         Err(error) => choice_refused(id, error),

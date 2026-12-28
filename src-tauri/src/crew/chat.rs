@@ -7,9 +7,10 @@
 //! no agent can resume it: a new chat is opened and recorded instead. The
 //! unused personal chat is left as it is, bound to no member and in no chat
 //! list; one for another place is deleted. Another place also gets a new chat
-//! when the member's agent changed since, and the old one stays to be read. It
-//! begins with the account, model, thinking and mode the member has then; what
-//! is picked for the personal chat later does not reach it yet.
+//! when the member's agent changed since, and the old one stays to be read. Any
+//! chat begins with the account, apps, model, thinking and mode the member has
+//! then, and gets what is changed later before its next turn
+//! ([`super::picks`]).
 //!
 //! From the moment the agent has the chat until the record does, the chat has
 //! a seat in the index ([`super::seats`]), so nothing it asks for meanwhile is
@@ -202,7 +203,9 @@ async fn open_chat(
         OpenChatError::Spawn(error) => OpenMemberChatError::AgentDidNotStart(error),
         OpenChatError::Session(error) => OpenMemberChatError::ChatDidNotOpen(error),
     })?;
+    let usual_model = created.models.map(|models| models.current_model_id);
     let chat = created.session_id;
+    acp.note_opened_apps(&agent_id, &chat, &member.mcp_servers);
     let _seat = store.seat_opening(&chat.0, &id, hire, place);
     if let Some(personal) = &shares_account {
         acp.claude_agent().share_chat_account(personal, &chat.0);
@@ -246,6 +249,7 @@ async fn open_chat(
         store.remove_unowned_empty_home(&id);
         return Err(error.into());
     }
+    super::picks::opened(store, &member, place, &chat, usual_model);
     let current = store.state().member(member_id).cloned();
     if let Some(current) = current {
         save_member_apps(acp, &current, &chat.0).await;

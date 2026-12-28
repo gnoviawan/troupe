@@ -253,7 +253,7 @@ impl Crew {
         assert!(matches!(moved, Ok(Relaunch::Done(new)) if new != old));
     }
 
-    fn requests(&self) -> Vec<(String, Value)> {
+    pub(super) fn requests(&self) -> Vec<(String, Value)> {
         let log = std::fs::read_to_string(&self.log).unwrap_or_default();
         let lines = log.lines().map(|line| {
             let mut request: Value = serde_json::from_str(line).unwrap();

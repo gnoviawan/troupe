@@ -20,7 +20,8 @@
 //!
 //! Every turn, whoever starts it, passes here, so this is where a crew
 //! member's chat gets its role, where a paused member refuses the host's
-//! turns (see [`crate::crew::turns`]), and where its chat is put in the mode
+//! turns (see [`crate::crew::turns`]), and where its chat gets what was changed
+//! for the member (see [`crate::crew::picks`]) and is put in the mode
 //! its setting stands for (see [`crate::crew::asking`]). That may take a
 //! while: until the agent has the prompt, [`super::starting_turns`] lets a
 //! Stop end it and tells a resend how it went. Last, a turn in a member's own
@@ -467,6 +468,7 @@ async fn start_claimed_prompt(
             .await
             .map_err(PromptTurnError::Failed)?;
         let turn = turn_id.as_deref();
+        crate::crew::picks::before_turn(acp, &agent_id, &session_id, turn, origin).await?;
         crate::crew::asking::before_turn(acp, &agent_id, &session_id, turn, origin)
             .await
             .map_err(PromptTurnError::CannotAsk)
@@ -594,6 +596,7 @@ pub async fn complete_prompt_turn(
         news,
     } = running;
     let release_session = claim.turn_id.is_none().then(|| claim.session_id.clone());
+    let chat = claim.session_id.clone();
     let result = acp.wait_prompt(started).await;
     // Before the claim goes: the next turn is not told the same.
     if let (Ok(_), Some(news)) = (&result, news) {
@@ -605,6 +608,7 @@ pub async fn complete_prompt_turn(
             sink.note_turn_claim_released(&sid);
         }
     }
+    crate::crew::picks::close_for_apps(acp, &chat);
     result
 }
 

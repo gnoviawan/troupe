@@ -220,6 +220,7 @@ pub(super) async fn send(
 ) -> Result<Started, StartError> {
     let chat = opened.chat.clone();
     let deadline = tokio::time::Instant::now() + turn.max_wait;
+    let mut lost_agent = false;
     loop {
         // Let go while this waited: the chat is no longer the member's.
         if !store.takes_turns_of(&chat.0, member) {
@@ -283,8 +284,9 @@ pub(super) async fn send(
             Err(PromptTurnError::CannotAsk(refusal)) => return Err(StartError::CannotAsk(refusal)),
             Err(PromptTurnError::Stopped) if is_taken_back() => return Err(NOT_WANTED),
             Err(PromptTurnError::Stopped) => return Err(StartError::Cancelled),
-            // An agent that stopped since it was found is reopened by the
-            // next try.
+            // Its agent stopped since it was found, or was closed because the
+            // member has other apps or another sign-in: the next try opens it.
+            Err(PromptTurnError::NotOwned) if !lost_agent => lost_agent = true,
             Err(error) if is_busy(&error) || matches!(error, PromptTurnError::NotOwned) => {
                 wait_for_chat(member, deadline, cancel).await?;
             }

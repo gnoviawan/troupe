@@ -316,6 +316,7 @@ impl CrewStore {
             .retain(|kept| !kept.gone || kept.chat_id != chat);
         self.finish(next)?;
         self.asking.forget(chat);
+        self.given.forget(chat);
         Ok(())
     }
 }

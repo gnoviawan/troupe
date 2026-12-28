@@ -14,7 +14,7 @@ fn code(reply: &WsReply) -> String {
 
 #[tokio::test]
 async fn a_malformed_payload_is_a_validation_error() {
-    let acp = AcpManager::new(vec![]);
+    let acp = Arc::new(AcpManager::new(vec![]));
     let cases = [
         handle_crew_member_upsert("c1".into(), &json!({ "member": { "id": "ana" } }), &acp, None).await,
         handle_crew_member_upsert("c2".into(), &json!({ "member": null, "extra": 1 }), &acp, None).await,
@@ -96,7 +96,7 @@ async fn upsert_succeeds_when_the_member_chat_has_no_history() {
     store.upsert_member(member.clone(), None).unwrap();
     let hire = store.state().member(&member.id).unwrap().created_at;
     store.set_member_chat(&crate::crew::MemberId::parse(&member.id).unwrap(), hire, Some("missing-history")).unwrap();
-    let acp = AcpManager::new(vec![]);
+    let acp = Arc::new(AcpManager::new(vec![]));
     let mut member = member;
     member.mcp_servers = vec!["registry-id-only".into()];
     let reply = handle_crew_member_upsert("no-history".into(), &json!({"member": member}), &acp, None).await;
