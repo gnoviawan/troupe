@@ -3,9 +3,11 @@ package dev.usetroupe.android.feature.chat.files
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.feature.chat.work.ChangedFileStatus
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,6 +35,13 @@ class FileViewScreenshotTest {
         composeRule.onNodeWithContentDescription("See changes, Modified, 18 added, 4 removed").assertHasClickAction()
     }
 
+    @Test
+    @Config(qualifiers = "w320dp-h740dp-xxhdpi")
+    fun viewerNarrow() = capture(
+        "f_viewer_320_dark",
+        FileViewSamples.viewer.copy(git = FileGitStrip(ChangedFileStatus.Modified, added = 1284, removed = 976, staged = true)),
+    )
+
     @Test fun viewerLight() = capture("f_viewer_light", FileViewSamples.viewer, dark = false)
 
     @Test fun viewerNoWrap() = capture("f_viewer_nowrap_dark", FileViewSamples.viewerNoWrap)
@@ -57,5 +66,8 @@ class FileViewScreenshotTest {
 
     @Test fun leaveConfirmLight() = capture("f_leave_confirm_light", FileViewSamples.leaveConfirm, dark = false)
 
-    @Test fun unsupported() = capture("f_unsupported_dark", FileViewSamples.unsupported)
+    @Test fun unsupported() {
+        capture("f_unsupported_dark", FileViewSamples.unsupported)
+        composeRule.onNodeWithText("Try again").assertDoesNotExist()
+    }
 }

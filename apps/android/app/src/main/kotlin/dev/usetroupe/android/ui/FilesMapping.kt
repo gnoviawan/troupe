@@ -301,7 +301,7 @@ object FilesMapping {
         is WorkspaceResult.Failed -> when (result.code) {
             WorkspaceCodes.FILE_TOO_LARGE -> FileBody.Unsupported("This file is too large to preview", "Files over 1 MB stay on the computer.")
             WorkspaceCodes.BINARY_FILE -> FileBody.Unsupported("This file can't be previewed", "It is not a text file.")
-            else -> FileBody.Unsupported("This file couldn't be read", result.message)
+            else -> FileBody.Unsupported("This file couldn't be read", result.message, canRetry = true)
         }
     }
 

@@ -44,8 +44,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.ButtonRow
 import dev.usetroupe.android.core.design.ShimmerText
 import dev.usetroupe.android.core.design.TroupeButton
+import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
@@ -585,17 +587,18 @@ private fun FailedStepCard(line: FailedLine, parentTurn: ParentTurn) {
             }
         }
         if (parentTurn != ParentTurn.Superseded && env.canReply) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ButtonRow {
                 TroupeButton(
                     text = "Try again",
                     onClick = { env.onEvent(WorkEvent.RetryTurn) },
                     variant = TroupeButtonVariant.Secondary,
+                    size = TroupeButtonSize.Phone,
                     leadingIcon = TroupeIcons.RotateCcw,
                 )
                 TroupeButton(
                     text = "Ask ${env.agentName ?: "the agent"} to fix",
                     onClick = { env.onEvent(WorkEvent.AskToFix(askToFixText(line))) },
-                    modifier = Modifier.weight(1f),
+                    size = TroupeButtonSize.Phone,
                 )
             }
         }
