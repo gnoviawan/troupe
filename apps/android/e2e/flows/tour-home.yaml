@@ -1,0 +1,25 @@
+# Pictures of Home for the mockup's Home section, each as <screen>-dark and <screen>-light.
+# Runs only by name (shards.py): it replaces the data of the other flows.
+appId: ${APP_ID}
+onFlowComplete:
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /server/start
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /phone?do=dark
+---
+- runFlow:
+    file: common/tour-setup.yaml
+    env:
+      STAGE: empty
+- runFlow:
+    file: common/tour-home-screens.yaml
+    env:
+      THEME: dark
+- runFlow:
+    file: common/tour-home-screens.yaml
+    env:
+      THEME: light
