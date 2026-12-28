@@ -1786,6 +1786,7 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-new-group", crew::code_new_group_scene),
             ("code-crew-about", crew::code_about_scene),
             ("code-crew-activity", crew::code_activity_scene),
+            ("code-crew-approval", crew::code_approval_scene),
             ("code-crew-folded", crew::code_folded_scene),
             ("code-crew-palette", crew::code_palette_scene),
             ("code-crew-settings", crew::code_settings_scene),
