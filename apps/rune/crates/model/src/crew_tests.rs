@@ -68,6 +68,7 @@ fn hydrate_restores_mode_and_place() {
         last_code_tab: Some("edit-1".into()),
         detailed: false,
         code_rail_collapsed: false,
+        group_panel_closed: false,
         last_member: None,
         group_tabs: BTreeMap::new(),
     });
@@ -291,7 +292,7 @@ fn a_failed_watch_makes_crew_unavailable_until_a_view_arrives() {
     state.watch_failed("Unknown watch: crew");
     assert_eq!(
         state.hire_blocked().as_deref(),
-        Some("Crew isn't available on this host: Unknown watch: crew")
+        Some("Crew isn't available on your computer: Unknown watch: crew")
     );
     state.apply_watch(json!({"members":[]})).expect("view");
     assert_eq!(state.unavailable, None);
@@ -339,6 +340,22 @@ fn code_rail_collapse_round_trips_and_survives_same_host_relink() {
     assert!(!s.code_rail_collapsed);
     let legacy: Record = serde_json::from_value(json!({"mode":"code"})).unwrap();
     assert!(!legacy.code_rail_collapsed);
+}
+
+#[test]
+fn a_closed_group_panel_stays_closed_on_this_device() {
+    let mut s = State::default();
+    s.relink("host-a");
+    assert!(serde_json::to_value(s.record()).unwrap().get("groupPanelClosed").is_none());
+    s.group_panel_closed = true;
+    let saved = serde_json::to_value(s.record()).unwrap();
+    let mut restored = State::default();
+    restored.hydrate(serde_json::from_value(saved).unwrap());
+    assert!(restored.group_panel_closed);
+    s.relink("host-a");
+    assert!(s.group_panel_closed);
+    let older: Record = serde_json::from_value(json!({"mode": "crew"})).unwrap();
+    assert!(!older.group_panel_closed);
 }
 
 #[test]

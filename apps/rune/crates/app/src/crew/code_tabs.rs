@@ -537,7 +537,7 @@ pub(crate) fn body(
         Shown::Group(_) => return group_tab::body(s, t, cx, tab, width, layer),
         Shown::Page(page) => page,
     };
-    let key = format!("code-{}", page.tab_id());
+    let key = format!("{}-body", page.tab_id());
     group_tab::set_width(s, cx.layout_size(&key).map_or(width, |[w, _]| w));
     let body = page_body(s, t, page, false, layer);
     Some(

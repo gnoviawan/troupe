@@ -15,8 +15,19 @@ fn midnight(offset: i64) -> impl Fn(i64) -> i64 {
 fn routine(id: &str, slots: &[i64]) -> Value {
     json!({
         "id": id, "memberId": "mia", "name": id, "enabled": true, "armed": true, "revision": 1,
-        "when": {"kind": "cron", "expr": "0 8 * * *", "timezone": "UTC"}, "upcoming": slots,
+        "when": {"kind": "cron", "expr": "0 8 * * 1", "timezone": "UTC"}, "upcoming": slots,
     })
+}
+
+/// A [`routine`] on another clock.
+fn on(id: &str, when: Value, slots: &[i64]) -> Value {
+    let mut out = routine(id, slots);
+    out["when"] = when;
+    out
+}
+
+fn cron(expr: &str) -> Value {
+    json!({"kind": "cron", "expr": expr, "timezone": "UTC"})
 }
 
 fn event(id: &str) -> Value {
@@ -210,4 +221,59 @@ fn the_summary_counts_what_is_set_up_paused_and_failed_yesterday() {
     assert_eq!(cut, "2 routines · 1 paused · at least 1 failed yesterday");
     assert_eq!(line(&[]), "2 routines · 1 paused");
     assert_eq!(summary(&list(&[routine("a", &[])]), &[], now, 5 * DAY, 4 * DAY, true), "1 routine");
+}
+
+#[test]
+fn a_routine_of_every_day_is_one_row_and_on_no_day() {
+    let slots: Vec<i64> = (0..7).map(|day| day * DAY + 8 * HOUR).collect();
+    let routines = list(&[on("sweep", cron("0 8 * * *"), &slots), routine("weekly", &[2 * DAY + 9 * HOUR])]);
+    let runs = [run("r", "sweep", "succeeded", 8 * HOUR, 8 * HOUR)];
+    let now = 9 * HOUR;
+    let days = week(&routines, &runs, now, midnight(0), |_, _| false);
+    assert_eq!(names(&days, 0), [(2, vec!["weekly"])], "not the sweep, nor its run of today");
+    let rows = daily(&routines, &runs, now, midnight(0), |_, _| false);
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].routine.name.as_str(), rows[0].next, rows[0].often), ("sweep", Some(DAY + 8 * HOUR), false));
+    assert_eq!((rows[0].last, rows[0].ran, rows[0].failed), (Some(&runs[0]), 1, 0));
+}
+
+#[test]
+fn what_runs_on_each_day_of_the_week_is_told_from_what_does_not() {
+    let all = [
+        on("day", cron("0 8 * * *"), &[]),
+        on("seven", cron("0 8 * * 0-6"), &[]),
+        on("twice", cron("0 8,20 * * *"), &[]),
+        on("half-hour", json!({"kind": "every", "every_ms": 1_800_000, "anchor_ms": 0}), &[]),
+        on("two-days", json!({"kind": "every", "every_ms": 172_800_000, "anchor_ms": 0}), &[]),
+        on("weekdays", cron("0 8 * * 1-5"), &[]),
+        on("first", cron("0 8 1 * *"), &[]),
+        on("once", json!({"kind": "at", "at": DAY}), &[]),
+        event("mail"),
+        off(on("off", cron("0 8 * * *"), &[])),
+        proposed(on("new", cron("0 8 * * *"), &[])),
+    ];
+    let routines = list(&all);
+    let rows = daily(&routines, &[], HOUR, midnight(0), |_, _| false);
+    let names: Vec<&str> = rows.iter().map(|d| d.routine.name.as_str()).collect();
+    assert_eq!(names, ["day", "half-hour", "seven", "twice"]);
+}
+
+#[test]
+fn daily_rows_go_by_the_time_of_day_and_those_that_run_often_come_last() {
+    let routines = list(&[
+        on("often", cron("*/30 * * * *"), &[10 * HOUR, 10 * HOUR + 30 * MINUTE]),
+        on("evening", cron("0 20 * * *"), &[20 * HOUR]),
+        on("morning", cron("0 8 * * *"), &[DAY + 8 * HOUR]),
+    ]);
+    let runs = [
+        run("1", "often", "succeeded", 8 * HOUR, 8 * HOUR),
+        run("2", "often", "failed", 8 * HOUR + 30 * MINUTE, 8 * HOUR + 30 * MINUTE),
+        run("3", "often", "skipped", 9 * HOUR, 9 * HOUR),
+        run("old", "often", "failed", -HOUR, -HOUR),
+    ];
+    let rows = daily(&routines, &runs, 9 * HOUR + MINUTE, midnight(0), |_, at| at == 20 * HOUR);
+    let names: Vec<(&str, bool, bool)> = rows.iter().map(|d| (d.routine.name.as_str(), d.often, d.held)).collect();
+    assert_eq!(names, [("morning", false, false), ("evening", false, true), ("often", true, false)]);
+    let often = rows[2];
+    assert_eq!((often.ran, often.failed, often.last), (2, 1, Some(&runs[2])), "yesterday's does not count");
 }

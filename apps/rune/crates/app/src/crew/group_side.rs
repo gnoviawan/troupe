@@ -1,44 +1,73 @@
-//! "About this group" beside the conversation, on a wide window: who is in it and how it works.
+//! "About this group" beside the conversation, on a wide window: who is in it and who answers.
 //! Everything else about the group is on its settings page.
 
 use model::crew::CrewMemberView;
-use model::crew_groups::{Change, CrewGroupView, MIN_HOPS};
-use rune::{El, col, row, text};
+use model::crew_groups::{Change, CrewGroupView};
+use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::ThinBar as _;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
-use super::group_parts::{ACTS as BEFORE_ACTS, ANSWERS as WHO_ANSWERS, Answerers, hop_labels, short_notes};
+use super::group_parts::{ANSWERS as WHO_ANSWERS, ANSWERS_NOTE, Answerers};
+use super::group_settings::{add_menu, can_add};
 use super::groups::{ADD, ANSWERS};
 use super::page::Page;
 use super::routine_parts::{FADE, choices, picker};
 use crate::State;
 
-/// Overlay keys of the panel's own menus. Who answers shares the settings page's.
-pub(super) const ACTS: &str = "crew-group-side-acts";
-pub(super) const HOPS: &str = "crew-group-side-hops";
-
 const WIDTH: f32 = 300.0;
 /// A narrower window keeps its room for the conversation.
 const WIDE: f32 = 1100.0;
-const HOPS_NAME: &str = "Hand-offs before asking you";
+const ADD_BUTTON: &str = "crew-group-side-add";
+/// The side of the button that hides and shows the panel, and its distance from the page's edge:
+/// it stays under the pointer when the panel goes.
+const TOGGLE: f32 = 28.0;
+pub(super) const TOGGLE_INSET: f32 = 8.0;
 
-/// Whether the panel shows. The rail and the page share the window. Detailed takes the whole
-/// page, as the design does. Its menus are one of each, so two groups side by side in Code have
-/// none.
-pub(super) fn fits(s: &State, phone: bool) -> bool {
+/// Where "About this group" is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Panel {
+    Open,
+    /// The user closed it on this device.
+    Closed,
+    /// A phone, a narrow window, or two groups side by side in Code: its menus are one of each.
+    NoRoom,
+}
+
+/// Simple and Detailed have the same panel: reading more or less never moves the conversation.
+pub(super) fn panel(s: &State, phone: bool) -> Panel {
     let record = &s.layout.record;
     let rail = if record.rail_expanded { record.rail_width as f32 } else { ui::shell::COLLAPSED_RAIL };
-    !phone && !s.crew.detailed && s.groups_on_screen().len() < 2 && s.crew_ui.pane_width.get() + rail >= WIDE
+    if phone || s.groups_on_screen().len() > 1 || s.crew_ui.pane_width.get() + rail < WIDE {
+        Panel::NoRoom
+    } else if s.crew.group_panel_closed {
+        Panel::Closed
+    } else {
+        Panel::Open
+    }
+}
+
+/// The one button that closes the panel and brings it back.
+pub(super) fn toggle(t: &'static Tokens, open: bool) -> El {
+    let words = if open { "Hide About this group" } else { "Show About this group" };
+    Button::icon_only(&i::PANEL_RIGHT, words, ButtonSize::IconXs)
+        .variant(ButtonVariant::Ghost)
+        .rest_ink(t.colors.muted_foreground)
+        .build(t)
+        .min_w(TOGGLE)
+        .min_h(TOGGLE)
+        .shrink_by(0.0)
+        .key("crew-group-panel")
+        .expanded(open)
+        .on_press(move |s: &mut State| s.show_group_panel(!open))
 }
 
 /// `page` with the panel beside it.
 pub(super) fn beside(page: Page, s: &State, t: &'static Tokens, group: &CrewGroupView, layer: &mut Vec<El>) -> Page {
     let c = &t.colors;
     let off = s.groups_locked().is_some() || s.group_deleting(&group.id);
-    let about = group.id.clone();
     let heading = text("About this group")
         .font(sans(12.0, 500.0, 16.0))
         .color(c.foreground)
@@ -52,70 +81,44 @@ pub(super) fn beside(page: Page, s: &State, t: &'static Tokens, group: &CrewGrou
         .w_full()
         .h(ui::shell::TOP_ROW)
         .pl(16.0)
-        .pr(8.0)
-        // The settings button is pressed from 8 points around what is drawn.
+        .pr(TOGGLE_INSET)
+        // The button is pressed from 8 points around what is drawn.
         .gap(8.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
         // In Code this row is not the window's top.
         .child(if s.in_crew() { heading.window_drag() } else { heading })
-        .child(
-            Button::icon_only(&i::SETTINGS, "Group settings", ButtonSize::IconXs)
-                .variant(ButtonVariant::Ghost)
-                .rest_ink(c.muted_foreground)
-                .build(t)
-                .min_w(28.0)
-                .min_h(28.0)
-                .shrink_by(0.0)
-                .key("crew-group-about")
-                .on_press(move |s: &mut State| s.open_group_about(&about)),
-        );
+        .child(toggle(t, true));
     let people = group.lead_first().filter_map(|id| s.crew.members.iter().find(|m| m.id == id));
-    let adding = group.id.clone();
-    let add = Button::icon_only(&i::USER_PLUS, "Add someone", ButtonSize::IconXs)
-        .variant(ButtonVariant::Ghost)
-        .rest_ink(c.muted_foreground)
-        .disabled(off)
-        .build(t)
-        .key("crew-group-side-add")
-        .on_press(move |s: &mut State| {
-            s.open_group_about(&adding);
-            s.overlays.open(ADD);
-        });
-    let members = section(t, "crew-group-side-members", "Members", Some(add), true)
-        .children(people.map(|m| member(s, t, group, m)).collect::<Vec<_>>());
+    let add = (!off && can_add(s, group)).then(|| {
+        add_menu(s, t, group, false, ADD_BUTTON, layer);
+        Button::icon_only(&i::USER_PLUS, "Add someone", ButtonSize::IconXs)
+            .variant(ButtonVariant::Ghost)
+            .rest_ink(c.muted_foreground)
+            .build(t)
+            .min_w(TOGGLE)
+            .min_h(TOGGLE)
+            .key(ADD_BUTTON)
+            .on_press(|s: &mut State| s.overlays.open(ADD))
+    });
+    let members = section(t, "crew-group-side-members", "Who's in it", add, true)
+        .child(col().key("people").w_full().px(8.0).gap(2.0).children(people.map(|m| member(s, t, group, m))));
 
     let who = Answerers::of(s, &group.members, group.lead.as_ref());
     let (id, ids) = (group.id.clone(), who.ids.clone());
-    let answers = select(s, t, "crew-group-side-answers", WHO_ANSWERS, who.value(), ANSWERS, off);
-    choices(s, t, ANSWERS, "crew-group-side-answers", WHO_ANSWERS, &who.options(), who.picked, layer, move |s, n| {
+    let pick = "crew-group-side-answers";
+    let answers = picker(t, pick, WHO_ANSWERS, who.value(), s.overlays.is_open(ANSWERS), off, false, |s| s.overlays.open(ANSWERS));
+    choices(s, t, ANSWERS, pick, WHO_ANSWERS, &who.options(), who.picked, layer, move |s, n| {
         s.change_group(&id, Change::Lead(ids[n].clone()));
     });
-
-    // The host asks first unless the group says otherwise; an older one has no such setting.
-    let acts = s.group_approvals_offered().then(|| {
-        let options = ["Ask me first", "Just do it"];
-        let picked = usize::from(group.just_do_it());
-        let id = group.id.clone();
-        choices(s, t, ACTS, ACTS, BEFORE_ACTS, &options, Some(picked), layer, move |s, n| {
-            s.change_group(&id, Change::JustDoIt(n == 1));
-        });
-        section(t, "crew-group-side-acts-section", BEFORE_ACTS, None, false)
-            .child(select(s, t, ACTS, BEFORE_ACTS, options[picked], ACTS, off))
-            // About this group has the rest.
-            .children(short_notes(s, group).into_iter().map(|(key, words)| {
-                text(words).key(format!("{key}-side")).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap()
-            }))
-    });
-
-    let labels = hop_labels();
-    let options: Vec<&str> = labels.iter().map(String::as_str).collect();
-    let picked = usize::from(group.hop_cap.saturating_sub(MIN_HOPS));
-    let id = group.id.clone();
-    let hops = select(s, t, HOPS, HOPS_NAME, options.get(picked).copied().unwrap_or_default(), HOPS, off);
-    choices(s, t, HOPS, HOPS, HOPS_NAME, &options, Some(picked), layer, move |s, n| {
-        s.change_group(&id, Change::Hops(MIN_HOPS + n as u8));
-    });
+    let answers = col()
+        .key("answers")
+        .w_full()
+        .px(16.0)
+        .gap(8.0)
+        .items_start()
+        .child(answers.max_w(WIDTH - 32.0))
+        .child(text(ANSWERS_NOTE).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap());
 
     let body = col()
         .key("crew-group-side-body")
@@ -125,8 +128,7 @@ pub(super) fn beside(page: Page, s: &State, t: &'static Tokens, group: &CrewGrou
         .scroll(rune::ScrollSpec { stick_bottom: false })
         .child(members)
         .child(section(t, "crew-group-side-answers-section", WHO_ANSWERS, None, false).child(answers))
-        .children(acts)
-        .child(section(t, "crew-group-side-hops-section", HOPS_NAME, None, false).child(hops))
+        .child(more(t, group))
         .thin_bar(t);
     let column = col()
         .key("crew-group-side")
@@ -140,20 +142,34 @@ pub(super) fn beside(page: Page, s: &State, t: &'static Tokens, group: &CrewGrou
 
 fn section(t: &Tokens, key: &str, name: &str, end: Option<El>, first: bool) -> El {
     let c = &t.colors;
-    let out = col().key(key.to_owned()).w_full().px(16.0).py(16.0).gap(10.0).items_start().child(
-        row()
-            .key("heading")
-            .w_full()
-            .min_h(16.0)
-            .items_center()
-            .child(text(name.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).role("heading").grow(1.0).min_w(0.0))
-            .children(end),
-    );
+    let name = text(name.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).role("heading").grow(1.0).min_w(0.0);
+    let heading = row().key("heading").w_full().min_h(TOGGLE).pl(16.0).pr(TOGGLE_INSET).items_center().child(name).children(end);
+    let out = col().key(key.to_owned()).w_full().pt(8.0).pb(14.0).gap(2.0).items_start().child(heading);
     if first { out } else { out.border_sides([1.0, 0.0, 0.0, 0.0], c.border) }
 }
 
-fn select(s: &State, t: &'static Tokens, key: &str, name: &str, value: &str, overlay: &'static str, off: bool) -> El {
-    picker(t, key, name, value, s.overlays.is_open(overlay), off, false, move |s| s.overlays.open(overlay))
+/// The way to the rest: the name, what everyone here knows, when the user is asked, Archive.
+fn more(t: &Tokens, group: &CrewGroupView) -> El {
+    let c = &t.colors;
+    let id = group.id.clone();
+    let words = text("More about this group").font(sans(12.0, 400.0, 16.0)).color(c.foreground).grow(1.0).min_w(0.0);
+    let open = row()
+        .key("crew-group-about")
+        .role("button")
+        .label("More about this group")
+        .w_full()
+        .min_h(36.0)
+        .px(8.0)
+        .gap(8.0)
+        .items_center()
+        .radius(8.0)
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .hover(c.row_hover)
+        .child(words)
+        .child(icon(&i::CHEVRON_RIGHT, 14.0).color(c.muted_foreground).a11y_hidden())
+        .on_press(move |s: &mut State| s.open_group_about(&id));
+    col().key("crew-group-side-more").w_full().padding(8.0).border_sides([1.0, 0.0, 0.0, 0.0], c.border).child(open)
 }
 
 /// A face, the name and the job, then what the member waits for or that they work.
@@ -185,12 +201,13 @@ fn member(s: &State, t: &'static Tokens, group: &CrewGroupView, m: &CrewMemberVi
         .role("button")
         .label(format!("Open {}'s chat", m.name))
         .w_full()
-        .min_h(32.0)
+        .min_h(44.0)
+        .px(8.0)
         .gap(10.0)
         .items_center()
         .radius(8.0)
         .focusable(true)
-        .focus_ring(2.0, 2.0, c.focus_ring)
+        .focus_ring(2.0, 0.0, c.focus_ring)
         .hover(c.row_hover)
         .child(super::member_view::avatar(s, m, 28.0, ui::crew_face::Motion::Still))
         .child(

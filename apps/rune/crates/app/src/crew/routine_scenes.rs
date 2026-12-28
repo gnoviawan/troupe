@@ -282,13 +282,25 @@ pub fn routines_unsupported_scene(s: &mut State) {
     );
 }
 
-/// "Set it up yourself", with the When row unfolded.
+/// "Set it up yourself": the questions, with nothing filled in.
 pub fn dialog_new_scene(s: &mut State) {
     routines_empty_scene(s);
     s.new_routine("mia");
+}
+
+/// An edit with its title turned into a field.
+pub fn dialog_rename_scene(s: &mut State) {
+    routines_scene(s);
+    s.edit_routine("sweep");
     if let Some(draft) = &mut s.crew_ui.routines.dialog {
-        draft.when_open = true;
+        draft.naming = true;
     }
+}
+
+/// "Delete routine…" pressed in the panel.
+pub fn routine_delete_scene(s: &mut State) {
+    panel_scene(s);
+    s.crew_ui.routines.delete = Some("sweep".into());
 }
 
 pub fn dialog_proposal_scene(s: &mut State) {
@@ -311,7 +323,8 @@ pub fn panel_scene(s: &mut State) {
     failed["stopReason"] = json!("app_unavailable: Gmail");
     let done = run("p1", sweep, "mia", "succeeded", today(-DAY), json!("42 emails, 1 needs you"));
     s.crew_ui.routines.panel = Some("sweep".into());
-    s.crew_ui.routines.fill(RunsOf::Routine("sweep".into()), &json!({ "runs": [running, done, late, failed] }));
+    let stopped = run("p4", sweep, "mia", "cancelled", today(-4 * DAY), Value::Null);
+    s.crew_ui.routines.fill(RunsOf::Routine("sweep".into()), &json!({ "runs": [running, done, late, failed, stopped] }));
 }
 
 /// The Job tab, which on a phone ends in the routines and their switches.
