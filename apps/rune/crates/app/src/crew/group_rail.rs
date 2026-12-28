@@ -180,7 +180,7 @@ fn archived_group(s: &State, t: &'static Tokens, group: &CrewGroupView, touch: b
         .child(
             Button::new("Bring back")
                 .variant(ButtonVariant::Secondary)
-                .size(ButtonSize::Xs)
+                .size(if touch { ButtonSize::Touch } else { ButtonSize::Xs })
                 .disabled(s.groups_locked().is_some() || s.group_deleting(&id))
                 .build(t)
                 .label(format!("Bring back {}", group.name))
