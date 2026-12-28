@@ -32,6 +32,7 @@ import dev.usetroupe.android.fakes.WorkFixtures
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.work.WorkEvent
 import dev.usetroupe.android.nav.LastPlace
+import dev.usetroupe.android.nav.TroupeApp
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test

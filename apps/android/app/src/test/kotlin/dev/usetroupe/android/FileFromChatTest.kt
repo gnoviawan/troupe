@@ -11,6 +11,7 @@ import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
 import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
 import dev.usetroupe.android.nav.LastPlace
+import dev.usetroupe.android.nav.TroupeApp
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
