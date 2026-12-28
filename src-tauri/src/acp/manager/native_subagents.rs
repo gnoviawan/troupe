@@ -754,8 +754,10 @@ fn result_content(text: &str) -> Value {
 fn sync_route(state: &mut DriverState, child: &str, record_state: &SubagentState) {
     if record_state.is_working() {
         state.resume_subagent(child);
-    } else {
+    } else if record_state.is_idle() {
         state.end_subagent(child);
+    } else {
+        state.lose_subagent(child);
     }
 }
 

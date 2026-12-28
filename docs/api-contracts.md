@@ -1671,7 +1671,8 @@ What the member does in that work is judged more strictly than otherwise:
 - When the host cannot tell what began some work, that work is judged the same way.
 - The agent has to be one whose modes the host knows, in a mode that is known to ask about
   everything. Another agent, also that of a teammate the work was handed to, does not get the
-  turn (`cannot_ask_first`). The exception is a turn the host cannot place, as after a restart:
+  turn (`cannot_ask_first`). A sub-agent (`subagent_start`) on such an agent is not started and
+  gets no more to do. The exception is a turn the host cannot place, as after a restart:
   it still starts when the mode is not known to ask, and what it asks is judged as above.
 
 On Claude the [ask rules](#claudes-own-settings) hold in such work as in that of a group that
@@ -1689,8 +1690,6 @@ Not covered:
   it by the newest turn of the chat, which may be a person's.
 - Cline asks before it starts a sub-agent, also in such work. After a yes that sub-agent asks
   about nothing, so none of the above holds for what it does, commands too.
-- A sub-agent on an agent of its own gets a mode that asks, as in a group's work. When the host
-  does not know the modes of that agent, only their names say that they ask.
 - A rule for `Edit` or `Write` also covers the member's `MEMORY.md`, which later turns and looks
   get as its notes: what it writes there in such work can steer work a person asks for.
 
@@ -2398,10 +2397,25 @@ in the group. It stays that turn:
   or after an account move;
 - for what the agent still does in its chat after the turn ended, until other work begins there;
 - for a sub-agent, native or `subagent_start`, that was started in the turn, whatever the
-  chat does by then. One that gets more to do from a turn that has it ask counts for that
-  turn from then on, and so does a `subagent_start` one that was done, from any turn. When
-  the member is let go meanwhile, one of a group that asks keeps asking, also with a profile
-  that approves everything;
+  chat does by then. When the member is let go meanwhile, one of a group that asks keeps
+  asking, also with a profile that approves everything. When it gets more to do:
+  - One that works for no group counts from then on for the turn that gives it more, when that
+    is for a group, "Just do it" or not, or goes on with work the member began
+    [by itself](#act).
+  - One that works for a group or in such work keeps counting for it when the member's own
+    chat gives it more.
+  - A `subagent_start` one that still works for one of them takes nothing that is for another
+    (`busy`).
+  - A native one that runs again after it was done takes any work, and counts for it unless it
+    would then no longer ask. When another sub-agent of the member's own agent started it, that
+    one or the chat may have given it the work, and the host cannot tell which. Then the stricter
+    of the two counts: work begun alone or that the host cannot place, then a group that asks,
+    then the rest. The same goes for one the host lost sight of while it worked, together with
+    what it did until then. So it may ask once too often. A native one that a `subagent_start` one
+    started counts for the work of that one. None of this changes whom the other sub-agent works
+    for.
+  - A `subagent_start` one that was done counts for the turn that gives it more, whatever that
+    is for;
 - in the turn that delivers an edited draft (`crew_request_edit`).
 
 `permission_request` keeps the id of the turn the chat runs. When the host restarted since
