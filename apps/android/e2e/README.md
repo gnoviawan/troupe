@@ -106,7 +106,7 @@ When #3684 is in:
 
 ## Shards
 
-The flows run on four emulators at once, so each job stays under its 20 minute budget.
+The flows run on nine emulators at once, so each job stays under its 20 minute budget.
 `shards.txt` says which job runs each flow, one line per flow: `<flow> <shard> <seconds>`.
 The `plan` job turns it into the job matrix (`shards.py plan`). Each shard has its own
 emulator, server fixture and fresh app install, so a flow should not depend on another
@@ -115,6 +115,11 @@ runs first on its shard, before any flow sends into the seeded chat (`RUNS_FIRST
 `Maestro flows summary` job merges every shard into one table and fails when any shard
 failed or left no results.
 
+- A job that runs out of its 40 minutes is cut. It still saves its pictures and logs, and the round
+  is red: the table ends that shard with "the flows after these". The pictures of the flow that was
+  cut are in the logs artifact, under `<flow>/maestro/`.
+- Before the first flow `packages.sh` gives the runner's own package server two minutes. Then it asks
+  Ubuntu's, for ten at most.
 - A flow that `shards.txt` does not list still runs, on the shard with the fewest listed
   seconds, and the plan job warns about it. Only the picture tour does not (`BY_NAME` in `shards.py`).
 - To rebalance after adding flows, download the logs artifact of a green run and run

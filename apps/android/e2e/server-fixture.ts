@@ -117,7 +117,16 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createWriteStream, existsSync, type WriteStream } from 'node:fs'
-import { appendFile, chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import {
+  appendFile,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  writeFile
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -150,7 +159,10 @@ const run = promisify(execFile)
 
 /** The stored `shared/cas/sidebar/layout` value, as far as `/chats/archive` reads it. */
 interface SidebarRecord {
-  data: { chats: Record<string, { archivedAt?: number; pinKey?: string }>; [field: string]: unknown }
+  data: {
+    chats: Record<string, { archivedAt?: number; pinKey?: string }>
+    [field: string]: unknown
+  }
   [field: string]: unknown
 }
 
@@ -812,33 +824,33 @@ class Fixture {
     }
     const lists: Record<string, Record<string, unknown>[]> = {
       '1': [
-          {
-            id: 'e2e-notes',
-            type: 'stdio',
-            name: 'Notes',
-            command: 'true',
-            args: [],
-            env: [{ name: 'NOTES_KEY', value: 'e2e-secret' }],
-            enabled: true
-          },
-          {
-            id: 'e2e-docs',
-            type: 'http',
-            name: 'Docs',
-            url: 'https://docs.example.invalid/mcp',
-            headers: [],
-            enabled: true
-          },
-          {
-            id: 'e2e-off',
-            type: 'stdio',
-            name: 'Switched off',
-            command: 'true',
-            args: [],
-            env: [],
-            enabled: false
-          }
-        ],
+        {
+          id: 'e2e-notes',
+          type: 'stdio',
+          name: 'Notes',
+          command: 'true',
+          args: [],
+          env: [{ name: 'NOTES_KEY', value: 'e2e-secret' }],
+          enabled: true
+        },
+        {
+          id: 'e2e-docs',
+          type: 'http',
+          name: 'Docs',
+          url: 'https://docs.example.invalid/mcp',
+          headers: [],
+          enabled: true
+        },
+        {
+          id: 'e2e-off',
+          type: 'stdio',
+          name: 'Switched off',
+          command: 'true',
+          args: [],
+          env: [],
+          enabled: false
+        }
+      ],
       'sign-in': [locked]
     }
     const data = lists[servers ?? ''] ?? []
@@ -1360,7 +1372,8 @@ async function main(): Promise<void> {
           }
           case 'POST /repo/write': {
             const path = url.searchParams.get('path') ?? ''
-            if (!/^[\w-]+(\/[\w-]+)*\.\w+$/.test(path)) return json({ error: 'path is a file' }, 400)
+            if (!/^[\w-]+(\/[\w-]+)*\.\w+$/.test(path))
+              return json({ error: 'path is a file' }, 400)
             const dir = join(fixture.workspace, SEED.projects[0].dir)
             await appendFile(join(dir, path), '\nOne more line.\n')
             return json(await repoState(dir))
