@@ -215,24 +215,29 @@ pub(super) fn about_button(s: &State, t: &'static Tokens, glyph: &'static rune::
     if phone { icon.min_w(44.0) } else { icon.min_w(28.0).help(words) }
 }
 
-/// The host gave no Crew view, with its reason.
+/// No crew from this computer: why, and the way out where there is one.
 pub fn unavailable(t: &Tokens, reason: &str, phone: bool) -> El {
-    col()
-        .key("crew-unavailable")
+    let words = text(reason.to_owned())
+        .font(sans(if phone { 16.0 } else { 14.0 }, 500.0, if phone { 24.0 } else { 20.0 }))
+        .color(t.colors.foreground)
+        .wrap()
         .w_full()
-        .gap(8.0)
-        .child(
-            text(model::crew::UNAVAILABLE)
-                .font(sans(if phone { 16.0 } else { 14.0 }, 500.0, 20.0))
-                .color(t.colors.foreground)
-                .role("heading"),
-        )
-        .child(
-            text(reason.to_owned())
-                .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
-                .color(t.colors.muted_foreground)
-                .wrap(),
-        )
+        .role("heading");
+    let mut out = col().key("crew-unavailable").w_full().gap(12.0).items_start().child(words);
+    if reason == model::crew::OUTDATED {
+        out = out.child(how_to_update(t, phone));
+    }
+    out
+}
+
+/// Opens the page the newest Troupe comes from.
+pub(super) fn how_to_update(t: &Tokens, phone: bool) -> El {
+    Button::new("How to update")
+        .variant(ButtonVariant::Secondary)
+        .size(if phone { ui::ButtonSize::Touch } else { ui::ButtonSize::Sm })
+        .build(t)
+        .key("crew-how-to-update")
+        .on_press(|s: &mut State, tx: &mut rune::Tx| s.add_computer_open_download(tx))
 }
 
 /// The home chat this member's page shows: the one the host opened, or while that call is on its

@@ -46,6 +46,7 @@ mod editor;
 mod face_picker;
 mod form_rows;
 pub(crate) mod first_run;
+mod first_run_ai;
 mod first_run_apps;
 mod first_run_scenes;
 pub use first_run_scenes::{

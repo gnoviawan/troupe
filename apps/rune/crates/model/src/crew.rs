@@ -19,8 +19,11 @@ use crate::workspace::GroupPlace;
 /// Device-store key for this client's Crew place (`device/<id>/crew/workspace`).
 pub const KEY: &str = "crew/workspace";
 
-/// Shown when the host gives no Crew view.
-pub const UNAVAILABLE: &str = "Crew isn't available on this host";
+/// Shown where the user's computer has a Troupe from before Crew.
+pub const OUTDATED: &str = "Crew needs a newer Troupe on your computer";
+
+/// Shown when the computer gives no crew for any other reason.
+pub const UNAVAILABLE: &str = "Your crew couldn't be opened. Troupe looks again when it reconnects.";
 
 /// ROLE.md as one upsert may write it, mirroring the host's `MAX_ROLE_BYTES`.
 /// The cap is in UTF-8 bytes, not characters.
@@ -350,14 +353,12 @@ impl State {
     #[must_use]
     pub fn hire_blocked(&self) -> Option<String> {
         if let Some(reason) = &self.unavailable {
-            return Some(format!("{UNAVAILABLE}: {reason}"));
+            return Some(reason.clone());
         }
         if self.read_only {
-            return Some(
-                self.read_only_reason
-                    .clone()
-                    .unwrap_or_else(|| "This crew record is read-only.".into()),
-            );
+            // The banner over the page has the computer's own words.
+            let newer = self.read_only_reason.as_deref().is_some_and(|why| why.contains("newer Troupe"));
+            return Some(if newer { OUTDATED } else { "Your crew can't be changed right now." }.into());
         }
         (!self.loaded).then(|| "The crew is still loading.".into())
     }
