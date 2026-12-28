@@ -248,7 +248,7 @@ impl Shape {
             let size = field.get("value").and_then(Value::as_str);
             let size = size
                 .and_then(|size| size.strip_prefix("[text: ")?.strip_suffix(" bytes]"))
-                .and_then(|size| size.parse().ok());
+                .and_then(|size| size.parse::<usize>().ok());
             shape.texts.extend(size);
         }
         Some(shape)
