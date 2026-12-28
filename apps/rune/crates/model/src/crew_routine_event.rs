@@ -43,16 +43,14 @@ pub fn every_ms(when: &Value) -> Option<u64> {
     when.get("every_ms").and_then(Value::as_u64)
 }
 
-/// "10 minutes", "an hour" when `short`, else "1 hour".
-fn span(ms: u64, short: bool) -> String {
+/// A choice of "Check every": "10 minutes", "1 hour", "24 hours".
+#[must_use]
+pub fn every_words(ms: u64) -> String {
     let count = |n: u64, unit: &str| match n {
-        1 if short => format!("{} {unit}", if unit == "hour" { "an" } else { "a" }),
         1 => format!("1 {unit}"),
         n => format!("{n} {unit}s"),
     };
-    if short && ms == DAY {
-        count(1, "day")
-    } else if ms >= HOUR && ms.is_multiple_of(HOUR) {
+    if ms >= HOUR && ms.is_multiple_of(HOUR) {
         count(ms / HOUR, "hour")
     } else if ms >= MINUTE && ms.is_multiple_of(MINUTE) {
         count(ms / MINUTE, "minute")
@@ -61,16 +59,14 @@ fn span(ms: u64, short: bool) -> String {
     }
 }
 
-/// A choice of "Check every": "10 minutes", "1 hour", "24 hours".
+/// How often an app is looked at, inside a sentence: "every 10 minutes", "every hour", "once a day".
 #[must_use]
-pub fn every_words(ms: u64) -> String {
-    span(ms, false)
-}
-
-/// How soon after something arrives a routine starts: "within 10 minutes", "within an hour".
-#[must_use]
-pub fn within_words(ms: u64) -> String {
-    format!("within {}", span(ms, true))
+pub fn often_words(ms: u64) -> String {
+    match ms {
+        HOUR => "every hour".to_owned(),
+        DAY => "once a day".to_owned(),
+        ms => format!("every {}", every_words(ms)),
+    }
 }
 
 /// The name the host gave the app in its label of an event routine.
@@ -82,14 +78,19 @@ pub fn app_name<'a>(when: &Value, label: &'a str) -> Option<&'a str> {
     Some(&rest[..end])
 }
 
-/// The host's label in plain words: "When Mail has something new (Search mail), within 10
-/// minutes, 08:00 to 20:00". None when the label or the trigger is not one this client knows.
+/// The host's label in plain words: "New in Mail, checked every 10 minutes, 08:00 to 20:00". The tool
+/// it uses is `tool_words`. None when the label or the trigger is not one this client knows.
 pub(crate) fn row_words(when: &Value, label: &str, zone: &str) -> Option<String> {
     let app = app_name(when, label)?;
-    let tool = readable(when.get("tool")?.as_str()?);
-    let within = within_words(every_ms(when)?);
+    let often = often_words(every_ms(when)?);
     let hours = active_hours(when).map_or_else(String::new, |hours| format!(", {}", hours.words(zone)));
-    Some(format!("When {app} has something new ({tool}), {within}{hours}"))
+    Some(format!("New in {app}, checked {often}{hours}"))
+}
+
+/// What of the app is used to look, which `row_words` leaves out: "Search mail".
+pub(crate) fn tool_words(when: &Value, label: &str) -> Option<String> {
+    app_name(when, label)?;
+    when.get("tool")?.as_str().map(readable)
 }
 
 #[cfg(test)]

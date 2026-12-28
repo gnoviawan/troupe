@@ -2,7 +2,7 @@
 //! look, between which hours.
 
 use model::crew::CrewMemberView;
-use model::crew_routine_event::{CADENCES, every_words};
+use model::crew_routine_event::{CADENCES, often_words};
 use rune::{El, TextEdit, col, row, text};
 use theme::Tokens;
 use ui::base::panel_styles::{panel_field_disabled, panel_field_h};
@@ -24,11 +24,9 @@ const HOW_OFTEN: &str = "How often to look";
 
 /// "Every 10 minutes", "Every hour", "Once a day".
 fn cadence_words(ms: u64) -> String {
-    match every_words(ms).as_str() {
-        "1 hour" => "Every hour".to_owned(),
-        "24 hours" => "Once a day".to_owned(),
-        words => format!("Every {words}"),
-    }
+    let mut words = often_words(ms);
+    words[..1].make_ascii_uppercase();
+    words
 }
 
 /// What is checked, for the When, and what of it is folded under More.

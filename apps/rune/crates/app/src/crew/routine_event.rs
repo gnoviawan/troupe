@@ -9,9 +9,13 @@ use serde_json::{Map, Value, json};
 
 use super::app_source::{Fault, Host, Picker};
 use super::routine_dialog;
+use super::routine_draft::UNDER_WHEN;
 
 /// How much of one value the When row shows.
 const SHOWN: usize = 120;
+
+/// Where the interval and the hours are on the form.
+const HOW_OFTEN: &str = "under “How often to look”";
 
 /// The dialog's picker, for the handlers and answers that look for it.
 pub(super) const HOST: Host = Host {
@@ -83,7 +87,7 @@ impl Event {
     }
 
     /// Take a newer trigger of the host's, except for the parts changed here. Returns those the
-    /// host has changed as well, whose newer version a save will replace.
+    /// host has changed as well, whose newer version a save will replace, by where they are on the form.
     pub fn rebase(&mut self, when: &Value, label: &str, zone: &str) -> Vec<&'static str> {
         let old = std::mem::replace(&mut self.kept, when.clone());
         let mut both = Vec::new();
@@ -92,7 +96,7 @@ impl Event {
                 self.picker.load(source, app_name(when, label));
             } else {
                 if AppSource::parse(&old).as_ref() != Some(&source) && !self.picker.shows(&source) {
-                    both.push("app check");
+                    both.push(UNDER_WHEN);
                 }
                 self.picker.keep(source);
             }
@@ -101,13 +105,13 @@ impl Event {
         if self.every_ms == was {
             self.every_ms = now;
         } else if now != was && now != self.every_ms {
-            both.push("interval");
+            both.push(HOW_OFTEN);
         }
         let (was, now, mine) = (active_hours(&old), active_hours(when), self.hours(zone));
         if mine.as_ref() == Ok(&was) {
             self.show_hours(now);
-        } else if now != was && mine != Ok(now) {
-            both.push("hours");
+        } else if now != was && mine != Ok(now) && !both.contains(&HOW_OFTEN) {
+            both.push(HOW_OFTEN);
         }
         both
     }

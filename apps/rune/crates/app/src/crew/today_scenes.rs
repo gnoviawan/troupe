@@ -62,6 +62,28 @@ fn done(more: Vec<Value>) -> Value {
     json!({ "runs": runs })
 }
 
+/// A day's routines and runs for the members that a scene has.
+pub(super) fn a_day(s: &mut State) {
+    let of_the_crew = |s: &State, row: &Value| s.crew.members.iter().any(|m| row["memberId"] == m.id);
+    let planned: Vec<Value> = routines().into_iter().filter(|row| of_the_crew(s, row)).collect();
+    show(s, planned);
+    let mut ran = done(Vec::new());
+    ran["runs"].as_array_mut().expect("scene runs").retain(|row| of_the_crew(s, row));
+    s.crew_ui.routines.fill(RunsOf::Today, &ran);
+}
+
+/// Nothing planned and nothing done yet.
+pub(super) fn an_empty_day(s: &mut State) {
+    show(s, Vec::new());
+    s.crew_ui.routines.fill(RunsOf::Today, &json!({ "runs": [] }));
+}
+
+/// `--scene crew-today-waiting`: three to approve on a day like any other.
+pub fn today_waiting_day_scene(s: &mut State) {
+    super::today_waiting_scene(s);
+    a_day(s);
+}
+
 /// `--scene crew-today-busy`: a question, one in a group, two at work, and a chat of a project
 /// that is nobody's here.
 pub fn today_busy_scene(s: &mut State) {
@@ -90,6 +112,11 @@ pub fn today_busy_scene(s: &mut State) {
         .expect("scene activity");
 }
 
+pub fn today_busy_light_scene(s: &mut State) {
+    today_busy_scene(s);
+    s.dark = false;
+}
+
 /// `--scene crew-today-menu`: the phone's menu beside the headline. A desktop window has its
 /// button in the bar.
 pub fn today_menu_scene(s: &mut State) {
@@ -100,8 +127,7 @@ pub fn today_menu_scene(s: &mut State) {
 /// `--scene crew-today-quiet`: nobody needs you, nothing runs and nothing is planned.
 pub fn today_quiet_scene(s: &mut State) {
     crew(s);
-    show(s, Vec::new());
-    s.crew_ui.routines.fill(RunsOf::Today, &json!({ "runs": [] }));
+    an_empty_day(s);
 }
 
 /// `--scene crew-today-paused`: a full page whose crew starts nothing.

@@ -37,6 +37,17 @@ fn slots_and_endings_name_their_day() {
 }
 
 #[test]
+fn slots_in_a_sentence_name_each_day_once() {
+    let now = noon();
+    let hour = 3_600_000;
+    let next = |ahead: &[i64]| slots_ahead(&ahead.iter().map(|hours| now + hours * hour).collect::<Vec<_>>(), now);
+    assert_eq!(next(&[3]), "today at 15:00");
+    assert_eq!(next(&[20, 21, 22]), "tomorrow at 08:00, 09:00 and 10:00");
+    assert_eq!(next(&[3, 24, 48]), "today at 15:00, then tomorrow at 12:00, then Sat at 12:00");
+    assert_eq!(next(&[24, 25, 8 * 24]), "tomorrow at 12:00 and 13:00, then 25 Dec at 12:00");
+}
+
+#[test]
 fn another_year_is_named() {
     let now = noon();
     let later = moment_ms(Minute { year: 2027, month: 12, day: 17, hour: 8, minute: 0 }).expect("a real minute");

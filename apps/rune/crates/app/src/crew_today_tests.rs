@@ -169,6 +169,31 @@ fn an_empty_crew_has_one_way_to_begin_and_the_jobs_under_it() {
     assert_eq!(tile[0] + 8.0, ask[0], "the faces start where the box does");
 }
 
+/// The pictures of Today are of a page that has everything it asked for.
+#[test]
+fn a_scene_of_today_waits_for_nothing_unless_it_is_about_waiting() {
+    let scenes: [(&str, fn(&mut State)); 11] = [
+        ("busy, light", crew::today_busy_light_scene),
+        ("waiting", crew::today_waiting_day_scene),
+        ("first", crew::first_scene),
+        ("first day", crew::today_first_day_scene),
+        ("hello", crew::today_hello_scene),
+        ("ideas", crew::ideas_scene),
+        ("hard ideas", crew::ideas_hard_scene),
+        ("looking around", crew::looking_around_scene),
+        ("offers", crew::offers_scene),
+        ("a routine suggested", crew::today_routine_offer_scene),
+        ("done alone", crew::done_alone_scene),
+    ];
+    for (name, scene) in scenes {
+        for size in [DESKTOP, PHONE] {
+            let rt = open(scene, size);
+            assert!(present(&rt, "crew-today-coming-up"), "{name} at {size:?}");
+            assert!(!says(&rt, "Loading the routines…") && !says(&rt, "Loading what your crew did…"), "{name} at {size:?}");
+        }
+    }
+}
+
 /// `docs/design/crew.md`, "One word for each thing".
 #[test]
 fn today_says_without_asking_and_never_on_its_own() {
@@ -308,6 +333,14 @@ fn routines_that_could_not_be_read_can_be_asked_for_again() {
             let mut rt = open(crew::today_routines_failed_scene, size);
             assert!(says(&rt, "Could not read the routines.") && says(&rt, "Could not read the runs."));
             assert!(!says(&rt, NOTHING_PLANNED) && !says(&rt, NOTHING_DONE));
+            let tall = |words: &str| {
+                let all = rt.elements();
+                all.iter().find(|e| !e.exiting && e.text.as_deref() == Some(words)).expect("the words").rect[3]
+            };
+            let (words, button) = (tall("Could not read the routines."), tall("Try again"));
+            if size == PHONE {
+                assert!(words >= 20.0 && button >= 20.0, "15 px words on a phone: {words} beside {button}");
+            }
             tap(&mut rt, again);
             assert_eq!(rt.state.crew_ui.routines.list.status, Status::Loading, "{again} at {size:?}");
         }

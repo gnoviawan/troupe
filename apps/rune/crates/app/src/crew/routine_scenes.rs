@@ -51,13 +51,25 @@ pub(super) fn run(id: &str, routine: (&str, &str), member: &str, status: &str, a
     out
 }
 
+pub(super) const GMAIL: (&str, &str, &str) = ("gmail", "Gmail", "search_mail");
+
+/// Makes `out` a routine that an app starts, checked every 10 minutes by day, with the label a host gives it.
+pub(super) fn looks_into(out: &mut Value, (server, app, tool): (&str, &str, &str)) {
+    let zone = crate::chat_strips::user_timezone();
+    out["whenLabel"] = json!(format!("When {app} has something new ({tool}), checked every 10m, 08:00 to 20:00 ({zone})"));
+    out["when"] = json!({
+        "kind": "app_items", "server_id": server, "tool": tool, "arguments": [],
+        "items": "{{result.messages}}", "key": "{{item.id}}", "every_ms": 10 * MINUTE,
+        "active_hours": {"from": "08:00", "to": "20:00", "timezone": zone},
+    });
+    out["upcoming"] = json!([]);
+}
+
 fn rows() -> Vec<Value> {
     let mut sweep = routine("sweep", "mia", "Morning inbox sweep", "0 8 * * *", today(DAY + 8 * HOUR));
     sweep["lastRun"] = json!({"runId": "r1", "status": "succeeded", "finishedAt": today(5 * MINUTE)});
     let mut emails = routine("emails", "mia", "When a customer emails", "0 8 * * *", 0);
-    emails["when"] = json!({"kind": "app_items"});
-    emails["whenLabel"] = json!("Within 10 minutes, 08:00 to 20:00");
-    emails["upcoming"] = json!([]);
+    looks_into(&mut emails, GMAIL);
     emails["eventsToday"] = json!(6);
     emails["failing"] = json!(false);
     emails["lastRun"] = json!({"runId": "r2", "status": "succeeded", "finishedAt": today(5 * MINUTE)});
@@ -75,7 +87,7 @@ pub(super) fn show(s: &mut State, routines: Vec<Value>) {
 fn member_runs() -> Vec<Value> {
     let mut failed = run("r3", ("emails", "When a customer emails"), "mia", "failed", today(-10 * HOUR), Value::Null);
     failed["trigger"] = json!("event");
-    failed["stopReason"] = json!("app_sign_in_needed: WhatsApp");
+    failed["stopReason"] = json!("app_sign_in_needed: Gmail");
     let mut answered = run("r2", ("emails", "When a customer emails"), "mia", "succeeded", today(0), json!("replied to Bu Sari about beans stock"));
     answered["trigger"] = json!("event");
     answered["eventCount"] = json!(3);
@@ -105,8 +117,9 @@ pub fn routines_light_scene(s: &mut State) {
 }
 
 /// An event routine whose app checks fail for `reason`, since just after midnight.
-fn failing(id: &str, name: &str, reason: &str, times: u32) -> (Value, Value) {
+fn failing(id: &str, name: &str, app: (&str, &str, &str), reason: &str, times: u32) -> (Value, Value) {
     let mut out = rows().swap_remove(1);
+    looks_into(&mut out, app);
     out["id"] = json!(id);
     out["name"] = json!(name);
     out["eventsToday"] = json!(times);
@@ -125,9 +138,9 @@ fn failing(id: &str, name: &str, reason: &str, times: u32) -> (Value, Value) {
 pub fn routines_failing_scene(s: &mut State) {
     tab(s);
     let (routines, runs): (Vec<Value>, Vec<Value>) = [
-        failing("emails", "When a customer emails", "app_sign_in_needed: Gmail", 6),
-        failing("orders", "When an order comes in", "app_items_invalid: Shop: orders", 0),
-        failing("stock", "When beans run low", "app_unavailable: Warehouse", 1),
+        failing("emails", "When a customer emails", GMAIL, "app_sign_in_needed: Gmail", 6),
+        failing("orders", "When an order comes in", ("shop", "Shop", "list_orders"), "app_items_invalid: Shop: orders", 0),
+        failing("stock", "When beans run low", ("warehouse", "Warehouse", "low_stock"), "app_unavailable: Warehouse", 1),
     ]
     .into_iter()
     .unzip();
@@ -138,7 +151,7 @@ pub fn routines_failing_scene(s: &mut State) {
 /// The panel of the one that wants a sign-in, over the runs it had before.
 pub fn panel_sign_in_scene(s: &mut State) {
     routines_failing_scene(s);
-    let (_, stopped) = failing("emails", "When a customer emails", "app_sign_in_needed: Gmail", 6);
+    let (_, stopped) = failing("emails", "When a customer emails", GMAIL, "app_sign_in_needed: Gmail", 6);
     let mut runs = vec![stopped];
     for (n, (count, words)) in [(3, "Replied to Bu Sari about beans stock"), (1, "Sorted one invoice")].into_iter().enumerate() {
         let mut done = run(&format!("e{n}"), ("emails", "When a customer emails"), "mia", "succeeded", today(0), json!(words));
@@ -393,6 +406,12 @@ pub fn today_all_scene(s: &mut State) {
 /// A few routines on the host, for a scene of another page.
 pub(super) fn some_routines(s: &mut State) {
     show(s, rows());
+}
+
+/// Mia's routines and what they did today, for a scene of Today.
+pub(super) fn mias_day(s: &mut State) {
+    some_routines(s);
+    s.crew_ui.routines.fill(RunsOf::Today, &json!({ "runs": member_runs() }));
 }
 
 pub fn today_columns_scene(s: &mut State) {

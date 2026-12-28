@@ -383,6 +383,10 @@ fn the_week_says_how_each_row_stands() {
     }
     let sweeps = rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some("Morning inbox sweep")).count();
     assert_eq!(sweeps, 1, "a daily routine is one row and not one a day");
+    let drawn = rt.elements();
+    let often = drawn.iter().find(|e| !e.exiting && e.key.as_deref() == Some("crew-schedule-daily-prices")).expect("Raka's look");
+    let at = drawn.iter().filter(|e| e.path.starts_with(&often.path)).find_map(|e| e.text.clone());
+    assert_eq!(at.as_deref(), Some("All day"), "the next of its many times would stand out of order");
 }
 
 #[test]
@@ -391,6 +395,14 @@ fn a_failed_daily_routine_says_so_and_can_be_put_right() {
     crew::schedule_failed_scene(&mut s);
     let mut rt = runtime_with(s, DESKTOP);
     assert!(says(&rt, "Failed today") && says(&rt, "4 times today, 1 failed"));
+    let ends = |key: &str| {
+        let drawn = rt.elements();
+        let row = drawn.iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}"));
+        let inside = drawn.iter().filter(|e| e.path.starts_with(&row.path) && e.text.is_some());
+        inside.map(|e| e.rect[0] + e.rect[2]).fold(0.0, f32::max)
+    };
+    let (failed, often) = (ends("crew-schedule-daily-sweep"), ends("crew-schedule-daily-prices"));
+    assert!((failed - often).abs() < 0.5, "the state of a row with a button ends at {failed}, the others at {often}");
     tap(&mut rt, "crew-schedule-do-r1");
     assert_eq!(rt.state.crew.crew_page, CrewPage::Member { id: "leo".into() });
     assert_eq!(rt.state.crew_ui.about_tab, crate::crew::about_state::AboutTab::Abilities);
@@ -432,6 +444,25 @@ fn the_foot_of_the_box_picks_who_sets_it_up() {
     assert!(says(&rt, "Raka sets it up and shows it to you first"));
 }
 
+/// "Use a form" fell to a line of its own at the left, which made the foot look broken.
+#[test]
+fn the_foot_of_a_phones_box_is_one_line() {
+    for width in [390.0, 320.0] {
+        let mut s = State::default();
+        crew::schedule_scene(&mut s);
+        let rt = runtime_with(s, (width, 844.0));
+        let rect = |key: &str| {
+            let found = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key));
+            found.unwrap_or_else(|| panic!("no {key} at {width}")).rect
+        };
+        let (whom, form, foot) = (rect("crew-schedule-ask-member"), rect("crew-routine-new"), rect("crew-routine-ask-box"));
+        assert!((whom[1] - form[1]).abs() < 0.5 && whom[3] >= 44.0 && form[3] >= 44.0, "{whom:?} beside {form:?} at {width}");
+        assert!(whom[0] + whom[2] <= form[0], "{whom:?} beside {form:?} at {width}");
+        assert!((foot[0] + foot[2] - 8.0 - form[0] - form[2]).abs() < 1.5, "{form:?} at the right of {foot:?} at {width}");
+        assert!(says(&rt, "Leo sets it up"), "at {width}");
+    }
+}
+
 #[test]
 fn a_segment_shows_its_rows_and_a_member_theirs() {
     let mut s = State::default();
@@ -440,7 +471,7 @@ fn a_segment_shows_its_rows_and_a_member_theirs() {
     assert!(tab_reads(&rt, "Needs you 1") && tab_reads(&rt, "Failed 2"));
     tap(&mut rt, "crew-activity-filter/2");
     assert!(present(&rt, "crew-activity-auto-leo") && !present(&rt, "crew-activity-ask-raka"));
-    assert!(says(&rt, "Under your rule Replies to customers"));
+    assert!(says(&rt, "Under your rule “Replies to customers”"));
     tap(&mut rt, "crew-activity-filter/3");
     tap_settled(&mut rt, "crew-activity-member");
     tap_settled(&mut rt, "crew-activity-whose-item1");
@@ -581,5 +612,5 @@ fn a_row_names_only_a_rule_that_was_there_first() {
     crew::activity_scene(&mut s);
     s.crew_ui.approvals.saved_rules[0].created_at = Some(u64::MAX);
     let rt = runtime_with(s, DESKTOP);
-    assert!(says(&rt, "Without asking") && !says(&rt, "Under your rule Replies to customers"));
+    assert!(says(&rt, "Without asking") && !says(&rt, "Under your rule “Replies to customers”"));
 }

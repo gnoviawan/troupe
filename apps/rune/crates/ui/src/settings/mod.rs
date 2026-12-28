@@ -362,7 +362,25 @@ pub fn filter(
     wire_input: impl FnOnce(El) -> El,
     wire_clear: impl FnOnce(El) -> El,
 ) -> El {
+    filter_tall(t, key, edit, label, placeholder, coarse, 32.0, wire_input, wire_clear)
+}
+
+/// [`filter`] in a bar whose other controls are not 32 px tall: `height` is the field's with a
+/// mouse. It is 44 px on a coarse pointer whatever it says.
+#[allow(clippy::too_many_arguments)]
+pub fn filter_tall(
+    t: &Tokens,
+    key: &str,
+    edit: &TextEdit,
+    label: &str,
+    placeholder: &str,
+    coarse: bool,
+    height: f32,
+    wire_input: impl FnOnce(El) -> El,
+    wire_clear: impl FnOnce(El) -> El,
+) -> El {
     let c = &t.colors;
+    let height = if coarse { 44.0 } else { height };
     let font = if coarse { TEXT_BASE_MEDIUM } else { TEXT_XS_MEDIUM };
     let field = text_input(edit, font)
         .single_line()
@@ -373,7 +391,7 @@ pub fn filter(
         .placeholder(placeholder.to_owned(), c.muted_foreground)
         .color(c.foreground)
         .w_full()
-        .h(if coarse { 44.0 } else { 32.0 })
+        .h(height)
         .pl(32.0)
         .pr(if coarse { 44.0 } else { 32.0 })
         .radius(6.0)
@@ -385,15 +403,15 @@ pub fn filter(
         .key(key.to_owned())
         .min_w(0.0)
         .child(wire_input(field))
-        // `left-2.5 top-1/2 -translate-y-1/2`: centred in the 32 (44) px field.
-        .child(icon(search, 14.0).key("search-icon").color(c.muted_foreground).pin(Some(10.0), Some(if coarse { 15.0 } else { 9.0 }), None, None).a11y_hidden());
+        // `left-2.5 top-1/2 -translate-y-1/2`: centred in the field.
+        .child(icon(search, 14.0).key("search-icon").color(c.muted_foreground).pin(Some(10.0), Some((height - 14.0) / 2.0), None, None).a11y_hidden());
     if !edit.text.is_empty() {
         let x = theme::icons::named("X").expect("bundled icon");
         let side = if coarse { 44.0 } else { 24.0 };
         // `QUIET_ICON_BUTTON_CLASS size-6 pointer-coarse:size-11`.
         let clear = crate::base::panel_styles::quiet_icon_button(t, x, "Clear text", side, 13.0)
             .key("clear")
-            .pin(None, Some(if coarse { 0.0 } else { 4.0 }), Some(if coarse { 0.0 } else { 4.0 }), None);
+            .pin(None, Some((height - side) / 2.0), Some(if coarse { 0.0 } else { 4.0 }), None);
         out = out.child(wire_clear(clear));
     }
     out

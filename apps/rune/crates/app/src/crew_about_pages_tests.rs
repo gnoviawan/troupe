@@ -226,6 +226,20 @@ fn a_phone_shows_how_a_run_went_on_a_line_of_its_own() {
 }
 
 #[test]
+fn the_words_of_the_limits_start_where_the_rows_under_them_do() {
+    let mut rt = show(crew::initiative_scene, DESKTOP);
+    rt.update(|s, _| s.crew_ui.initiative.settings.limits = true);
+    rt.frame(0.016);
+    let all = rt.elements();
+    let left = |begins: &str| {
+        let words = |e: &&ElementInfo| !e.exiting && e.text.as_deref().is_some_and(|text| text.starts_with(begins));
+        all.iter().find(words).unwrap_or_else(|| panic!("no {begins}")).rect[0]
+    };
+    let (fold, row) = (left("At most 12 looks a day, and none"), left("Stop looking around when"));
+    assert!((fold - row).abs() < 0.5, "{fold} over {row}");
+}
+
+#[test]
 fn recent_runs_leave_out_what_the_row_says_and_call_a_stop_a_stop() {
     for size in [DESKTOP, PHONE] {
         let rt = show(crew::routines_runs_scene, size);

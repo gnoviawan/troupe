@@ -320,9 +320,8 @@ pub(super) fn rule_meta(s: &State, rule: &Rule) -> String {
 /// is, where the page does not. A press on the row opens the rule's sheet, which can delete it.
 pub(super) fn rule_row(s: &State, t: &'static Tokens, phone: bool, rule: &Rule, on: bool, face: bool) -> El {
     let ui = &s.crew_ui.approval_settings;
-    let meta = rule_meta(s, rule);
     // The label can be one command, and the rule every command: say so.
-    let detail = rule.covers().into_iter().chain((!meta.is_empty()).then_some(meta)).collect::<Vec<_>>().join(" · ");
+    let detail = crew_rules::line(rule.covers(), rule_meta(s, rule));
     let title = rule.title();
     let words = label(t, phone, 400.0, &title, Some(&detail), ui.rule_errors.get(&rule.id).map(|error| &error.why));
     let out = row()

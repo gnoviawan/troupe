@@ -284,8 +284,8 @@ mod schedule;
 mod schedule_daily;
 mod schedule_scenes;
 pub use schedule_scenes::{
-    activity_failed_scene, activity_needs_you_scene, activity_no_match_scene, activity_requests_refused_scene, activity_scene,
-    activity_search_scene, activity_times_scene, activity_unread_scene, schedule_all_scene, schedule_empty_scene, schedule_failed_scene, schedule_scene,
+    activity_failed_scene, activity_light_scene, activity_needs_you_scene, activity_no_match_scene, activity_requests_refused_scene, activity_scene,
+    activity_search_scene, activity_times_scene, activity_unread_scene, schedule_all_scene, schedule_empty_scene, schedule_failed_scene, schedule_light_scene, schedule_scene,
 };
 mod scenes;
 pub use scenes::{
@@ -323,8 +323,8 @@ mod today_routines;
 mod today_rows;
 mod today_scenes;
 pub use today_scenes::{
-    today_busy_scene, today_checking_scene, today_link_back_scene, today_menu_scene, today_paused_scene, today_quiet_scene,
-    today_routines_failed_scene, today_routines_loading_scene,
+    today_busy_light_scene, today_busy_scene, today_checking_scene, today_link_back_scene, today_menu_scene, today_paused_scene, today_quiet_scene,
+    today_routines_failed_scene, today_routines_loading_scene, today_waiting_day_scene,
 };
 mod transcript;
 mod transcript_hand_offs;

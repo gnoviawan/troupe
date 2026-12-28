@@ -160,6 +160,31 @@ fn a_run_says_how_many_items_were_new() {
     assert!(reads(&rt, "Sorted one invoice · 1 new item"));
 }
 
+/// A tool's name says nothing to most people: a row leaves it out.
+#[test]
+fn a_real_label_reads_as_where_something_new_shows_up() {
+    let tells = |rt: &Runtime<State>, words: &str| rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|text| text.contains(words)));
+    for size in [DESKTOP, PHONE] {
+        let mut s = State::default();
+        crew::routines_scene(&mut s);
+        let rt = runtime_with(s, size);
+        assert!(tells(&rt, "New in Gmail, checked every 10 minutes, 08:00 to 20:00"), "{size:?}");
+        assert!(!tells(&rt, "Search mail"), "{size:?}");
+    }
+    let mut s = State::default();
+    crew::schedule_scene(&mut s);
+    let rt = runtime_with(s, PHONE);
+    assert!(tells(&rt, "Leo, new in Gmail, checked every 10 minutes"));
+    for detailed in [false, true] {
+        let mut s = State::default();
+        crew::panel_sign_in_scene(&mut s);
+        s.crew.detailed = detailed;
+        let rt = runtime_with(s, DESKTOP);
+        assert!(tells(&rt, "Mia · New in Gmail, checked every 10 minutes"));
+        assert_eq!(tells(&rt, " · Uses Search mail · 6 times today"), detailed, "its panel has it in Detailed");
+    }
+}
+
 #[test]
 fn the_panel_has_one_edit() {
     let edits = |reason: &str| {

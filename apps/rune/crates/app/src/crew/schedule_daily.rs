@@ -1,5 +1,5 @@
-//! "Every day" on the Schedule page: a routine that runs daily is one row, with its next time and
-//! how today went, and not the same line under each of the week's days.
+//! "Every day" on the Schedule page: a routine that runs daily is one row, with its next time ("All
+//! day" for one that runs often) and how today went, and not the same line under each day.
 
 use model::crew_routine_when::When;
 use model::crew_routines::{RUNS_LISTED, RunStatus};
@@ -15,16 +15,18 @@ pub(super) fn daily_row(s: &State, t: &'static Tokens, daily: &Daily, now: i64, 
     let routine = daily.routine;
     let m = s.crew.members.iter().find(|m| m.id == routine.member_id)?;
     let when = When::parse(&routine.when);
-    let at = daily.next.or(daily.last.map(|run| run.scheduled_for)).map_or_else(|| when.brief(), local_time::clock);
+    let next = daily.next.or(daily.last.map(|run| run.scheduled_for));
+    // The next of many times would look out of order between the ones that come once a day.
+    let at = if daily.often { "All day".to_owned() } else { next.map_or_else(|| when.brief(), local_time::clock) };
     let (words, mark) = stands(s, t, daily, now);
     let mut by = who(m, routine, false, phone);
     if daily.often && !phone && let Some(cadence) = when.cadence() {
-        // Its one time is only the next of many.
         by = format!("{by}, {}", cadence.to_lowercase());
     }
     let fix = daily.last.filter(|run| run.status == RunStatus::Failed);
     let fix = fix.and_then(|run| fix_button(s, t, run, &routine.name, phone));
-    let label = format!("Every day, next at {at}, {}, {}, {words}", routine.name, m.name);
+    let days = if daily.often { at.clone() } else { format!("Every day, next at {at}") };
+    let label = format!("{days}, {}, {}, {words}", routine.name, m.name);
     let id = routine.id.clone();
     let out = ended(line(s, t, m, &routine.name, at, by, false, phone), [word(t, words, mark, phone)], fix, phone)
         .key(format!("crew-schedule-daily-{id}"))
