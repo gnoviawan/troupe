@@ -234,6 +234,10 @@ async fn steer_joins_the_running_turn_and_replays_as_a_steered_bubble() {
         Ok(PromptAdmission::Running(running)) => running,
         _ => panic!("the prompt starts"),
     };
+    // As when a crew member answers in this chat.
+    let crew = crate::crew::installed_for_test();
+    let (chat, turn) = (h.session_id.0.as_str(), Some("turn-1"));
+    let _answering = crew.answers(chat, turn, None, Some("count to 200"));
 
     assert_eq!(
         h.steer("PINEAPPLE").await.unwrap(),
@@ -241,6 +245,8 @@ async fn steer_joins_the_running_turn_and_replays_as_a_steered_bubble() {
             turn_id: Some("turn-1".to_string())
         }
     );
+    let said = crew.said_in(&h.session_id.0).unwrap();
+    assert!(said.names("PINEAPPLE"), "the user wrote that too");
     let stop = complete_prompt_turn(&h.acp, running).await.unwrap();
     assert_eq!(stop, StopReason::EndTurn);
 

@@ -76,6 +76,10 @@ pub async fn steer_turn(
         .is_ephemeral_session(&agent_id, session_id.clone())
         .await
         .map_err(SteerError::Failed)?;
+    // Before the agent has it: it may act on it before it answers.
+    if let Some(crew) = crate::crew::installed() {
+        crew.user_adds(&session_id.0, &content);
+    }
     // Hold the session's agent events until the reply is in, so the record
     // is numbered before the text the agent wrote after taking the input
     // (`sink/steer_hold.rs`). Ephemeral sessions have no durable history.

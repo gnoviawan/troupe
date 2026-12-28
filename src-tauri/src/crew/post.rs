@@ -86,6 +86,8 @@ pub(super) struct Turn {
     /// What the transcript says the host sent it for; `None` when the text is
     /// a person's own.
     pub(super) sent_for: Option<PromptOrigin>,
+    /// What the user wrote for it, when the user did.
+    pub(super) said: Option<String>,
     /// How long a busy chat is retried; zero tries once.
     pub(super) max_wait: Duration,
     /// Asked before the chat gets ready for the turn and again after that.
@@ -269,6 +271,7 @@ pub(super) async fn send(
             sent_for: turn.sent_for.clone(),
             still_wanted: turn.still_wanted.clone(),
             on_taken: None,
+            said: turn.said.clone(),
         };
         let accepting = accept_host_turn(acp, relay, request, part);
         tokio::pin!(accepting);

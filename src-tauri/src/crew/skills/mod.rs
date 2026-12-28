@@ -33,10 +33,13 @@ use crate::acp::atomic_file::{self, NewerSchema};
 mod book;
 mod change;
 mod file;
+mod proof;
 
 pub use book::{Book, Draft, Skill, MAX_ON, MAX_SKILLS};
 pub use change::{Change, Words};
 use file::OnDisk;
+pub(crate) use proof::Answering;
+pub use proof::{own_words, typed, Said};
 
 /// The watch scope, next to `""` and `"remembered"`.
 pub const SKILLS_SCOPE: &str = "skills";
@@ -147,6 +150,8 @@ pub struct Skills {
     dir: PathBuf,
     books: Mutex<BTreeMap<String, Kept>>,
     listeners: Mutex<Vec<Listener>>,
+    /// What the user wrote for the turns that run.
+    answers: proof::Answers,
 }
 
 impl Skills {
@@ -164,6 +169,7 @@ impl Skills {
             dir: data_dir.join(DIR_NAME),
             books: Mutex::default(),
             listeners: Mutex::default(),
+            answers: proof::Answers::default(),
         };
         for member in &crew.members {
             let Ok(id) = MemberId::parse(&member.id) else {
