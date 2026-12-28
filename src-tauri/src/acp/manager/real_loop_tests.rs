@@ -54,7 +54,7 @@ def chunk(text, sid="mock-1"):
 # MOCK_REQUEST_LOG each request that opens or closes a session, or sets its mode
 # or an option, is added to that file, one per line. While the file
 # MOCK_REOPEN_ERROR exists, no session is resumed or loaded: the agent answers
-# the error code that is in it.
+# the error code that is in it. With MOCK_NO_REOPEN=1 it knows neither call.
 mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
 start_mode, auto_approve = mode, os.environ.get("MOCK_AUTO_APPROVE")
 closes = []
@@ -131,10 +131,11 @@ for line in sys.stdin:
             "message": "Sign in and enter this code: ABCD-1234"}})
     elif method == "initialize":
         client_caps = msg["params"].get("clientCapabilities", {})
+        reopens = os.environ.get("MOCK_NO_REOPEN") != "1"
         send({"jsonrpc": "2.0", "id": rid, "result": {
             "protocolVersion": 1,
-            "agentCapabilities": {"loadSession": True,
-                                  "sessionCapabilities": {"close": {}, "resume": {}}},
+            "agentCapabilities": {"loadSession": reopens,
+                                  "sessionCapabilities": dict({"close": {}}, **({"resume": {}} if reopens else {}))},
             "authMethods": []}})
     elif method == "session/new":
         time.sleep(float(os.environ.get("MOCK_SESSION_NEW_DELAY", "0")))

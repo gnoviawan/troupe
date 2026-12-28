@@ -37,7 +37,7 @@ fn the_roomiest_account_skips_one_whose_limit_has_not_reset() {
 }
 
 #[test]
-fn a_session_is_gone_only_when_the_agent_says_that_it_does_not_have_it() {
+fn a_session_is_gone_only_when_no_later_try_can_open_it() {
     let missing = "ACP_RESOURCE_NOT_FOUND: Resource not found";
     let no_load = "agent does not support session/load (loadSession capability)";
     let no_resume = "agent does not support session/resume";
@@ -45,7 +45,12 @@ fn a_session_is_gone_only_when_the_agent_says_that_it_does_not_have_it() {
         resume: resume.to_string(),
         load: load.to_string(),
     };
-    for (resume, load) in [(missing, missing), (missing, no_load), (no_resume, missing)] {
+    for (resume, load) in [
+        (missing, missing),
+        (missing, no_load),
+        (no_resume, missing),
+        (no_resume, no_load),
+    ] {
         assert!(failed(resume, load).session_is_gone(), "{resume}; {load}");
     }
     let others = [
@@ -55,11 +60,16 @@ fn a_session_is_gone_only_when_the_agent_says_that_it_does_not_have_it() {
         "Internal error: Resource not found",
     ];
     for other in others {
-        for (resume, load) in [(missing, other), (other, missing), (other, other)] {
+        for (resume, load) in [
+            (missing, other),
+            (other, missing),
+            (other, other),
+            (no_resume, other),
+            (other, no_load),
+        ] {
             assert!(!failed(resume, load).session_is_gone(), "{resume}; {load}");
         }
     }
-    assert!(!failed(no_resume, no_load).session_is_gone());
     assert_eq!(
         failed("a", "b").to_string(),
         "resume: a; load: b",

@@ -7,6 +7,8 @@ use std::path::PathBuf;
 use super::*;
 use crate::acp::chat_turn::live_owner;
 use crate::acp::claude_limit::real_loop_tests::Host;
+use crate::crew::follow_up::resume_queued;
+use crate::crew::follow_up::tests::{answer_with_an_edit, until_delivered, TEXT};
 use crate::crew::{test_member, CrewGroup};
 use crate::web::prompt_turn::complete_prompt_turn;
 
@@ -42,6 +44,11 @@ fn a_turn() -> Turn {
 
 impl Shop {
     async fn with_room_for(limit: usize) -> Option<Self> {
+        Self::with_agent(limit, &[]).await
+    }
+
+    /// The scripted agent also gets `env`.
+    async fn with_agent(limit: usize, env: &[(&str, &str)]) -> Option<Self> {
         let host = Host::start(&[("default", 10.0)], "default").await?;
         let dir = tempfile::tempdir().unwrap();
         let mut store = CrewStore::open(dir.path());
@@ -56,11 +63,13 @@ impl Shop {
         store.upsert_group(group).unwrap();
         let refusal = dir.path().join("refusal");
         let requests = dir.path().join("requests");
-        let config = host.mock_agent_config(&[
+        let mut all = vec![
             ("MOCK_SESSION_IDS", "unique"),
             ("MOCK_REOPEN_ERROR", refusal.to_str().unwrap()),
             ("MOCK_REQUEST_LOG", requests.to_str().unwrap()),
-        ]);
+        ];
+        all.extend_from_slice(env);
+        let config = host.mock_agent_config(&all);
         Some(Self {
             host,
             store: Arc::new(store),
@@ -205,6 +214,47 @@ async fn only_a_session_the_agent_does_not_have_gets_a_new_chat() {
     let ended = chats.iter().find(|other| other.chat_id == chat.0);
     assert!(ended.unwrap().ended, "the old one stays to be read");
     shop.turn("ana", new).await;
+    shop.stop_agents().await;
+}
+
+/// Its agent is closed after five minutes, so this is its every other turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_that_opens_no_session_again_goes_on_in_a_new_chat() {
+    let env = [("MOCK_NO_REOPEN", "1")];
+    let Some(shop) = Shop::with_agent(2, &env).await else {
+        return;
+    };
+    let place = shop_team();
+    let opened = shop.open("ana", &place).await.unwrap();
+    let chat = shop.turn("ana", opened).await;
+    shop.stop_agents().await;
+
+    let new = shop.open("ana", &place).await.unwrap();
+    assert!(new.is_new);
+    assert_ne!(new.chat, chat);
+    assert_eq!(shop.chat_of("ana", &place), Some(new.chat.0.clone()));
+    shop.turn("ana", new).await;
+    shop.stop_agents().await;
+}
+
+/// Nobody opens the chat of a group by hand, also not after a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_edited_draft_opens_the_chat_of_a_group_itself() {
+    let Some(shop) = Shop::with_room_for(2).await else {
+        return;
+    };
+    let opened = shop.open("ana", &shop_team()).await.unwrap();
+    let chat = shop.turn("ana", opened).await;
+    shop.stop_agents().await;
+    assert!(!shop.is_live(&chat).await);
+
+    answer_with_an_edit(&shop.store, "group-edit", &chat.0, TEXT);
+    let (acp, relay) = (&shop.host.acp, &shop.host.relay);
+    let handle = tokio::runtime::Handle::current();
+    resume_queued(acp, relay, &shop.store, &handle);
+    until_delivered(&shop.store).await;
+    assert!(shop.is_live(&chat).await);
+    assert_eq!(shop.reopened(&chat), 1);
     shop.stop_agents().await;
 }
 
