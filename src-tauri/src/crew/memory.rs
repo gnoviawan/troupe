@@ -29,6 +29,11 @@ pub struct MemoryNote {
     /// it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from: Option<CrewNoteFrom>,
+    /// The groups that keep it to themselves: it is told only in the one that
+    /// is there, and nowhere when that one is gone or there are two. Empty for
+    /// a note that counts everywhere.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub only_in: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -55,6 +60,7 @@ pub(super) fn note(line: &str) -> MemoryNote {
             text: text.into(),
             added_at: Some(added.parse().ok()?),
             from: None,
+            only_in: Vec::new(),
         })
     }
     marked(line).unwrap_or_else(|| MemoryNote {
@@ -62,6 +68,7 @@ pub(super) fn note(line: &str) -> MemoryNote {
         text: line.into(),
         added_at: None,
         from: None,
+        only_in: Vec::new(),
     })
 }
 
@@ -250,15 +257,17 @@ impl CrewStore {
         Ok(self.memory_view(&id, &contents))
     }
 
-    /// The notes with where each was learned.
+    /// The notes with where each was learned and where it counts.
     fn memory_view(&self, id: &MemberId, contents: &RoleText) -> MemoryView {
         let mut view = view(contents);
         if let Some(hire) = self.hire_of(id) {
             let lines = contents.text.split_inclusive('\n').map(line_text);
             let raw: Vec<&str> = lines.filter(|line| !line.trim().is_empty()).collect();
             let origins = self.remembered.origins(&hire, &raw);
-            for (note, from) in view.notes.iter_mut().zip(origins) {
+            let only_in = self.only_in(&hire, &contents.text, &raw);
+            for (note, (from, only_in)) in view.notes.iter_mut().zip(origins.into_iter().zip(only_in)) {
                 note.from = from;
+                note.only_in = only_in;
             }
         }
         view
@@ -290,6 +299,24 @@ impl CrewStore {
             change_id,
             ..self.memory_view(&id, &contents)
         })
+    }
+
+    /// The note `note_id` counts in every chat from now on, wherever the member
+    /// learned it. The file stays as it is.
+    pub fn note_everywhere(&self, id: &str, note_id: &str) -> Result<MemoryView, CrewError> {
+        let _writer = self.writer.lock();
+        let id = self.memory_member(id, true)?;
+        let contents = self.homes().read_memory(&id).map_err(memory_error)?;
+        let notes = note_lines(&contents.text);
+        let found = notes.iter().find(|(_, note)| note.id == note_id);
+        let line = found.and_then(|(at, _)| contents.text.split_inclusive('\n').nth(*at));
+        let (Some(line), Some(hire)) = (line, self.hire_of(&id)) else {
+            return Err(CrewError::Invalid("unknown memory note id".into()));
+        };
+        self.count_everywhere(&hire, line_text(line));
+        log::info!("[crew] a note of {id} counts everywhere from now on");
+        self.announce();
+        Ok(self.memory_view(&id, &contents))
     }
 
     /// Answers the file after the add, and the line that was added. `read` is

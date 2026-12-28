@@ -542,6 +542,9 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_member_memory_add" => {
             handle_crew_member_memory(id, &req.type_, &req.payload).await
         }
+        "crew_member_memory_everywhere" => {
+            handle_crew_member_memory(id, &req.type_, &req.payload).await
+        }
         "crew_member_memory_remove" => {
             handle_crew_member_memory(id, &req.type_, &req.payload).await
         }

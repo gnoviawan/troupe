@@ -60,6 +60,7 @@ mod open_agents;
 pub(crate) mod picks;
 pub mod place;
 pub mod post;
+mod private;
 pub mod remembered;
 pub mod reopen;
 pub mod rooms;
