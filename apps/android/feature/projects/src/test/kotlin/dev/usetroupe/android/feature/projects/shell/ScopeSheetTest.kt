@@ -180,7 +180,7 @@ class ScopeSheetTest {
 
     private fun scrolled(dark: Boolean) {
         show(twelve.open(), dark = dark, overHome = true)
-        composeRule.onNode(hasText("search-index") and hasClickAction()).performScrollTo()
+        composeRule.onNodeWithText("Focus").performScrollTo()
         picture("scope_sheet_scrolled_${if (dark) "dark" else "light"}")
     }
 
