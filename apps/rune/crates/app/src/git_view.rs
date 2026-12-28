@@ -310,6 +310,8 @@ fn phone_commit_box(s: &State, t: &'static Tokens, cwd: &str, layer: &mut Vec<El
     };
     let commit = Button::new(commit_label(s, cwd, context.and_then(|c| c.branch.as_deref())))
         .size(ButtonSize::Touch)
+        // Beside Push a long branch does not fit; its start still says where this commits.
+        .cut()
         .icon(glyph("GitCommit"))
         .disabled(!s.git_can_commit_in(cwd) || !s.writes_admitted())
         .build(t)

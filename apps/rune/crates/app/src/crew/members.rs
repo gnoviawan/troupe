@@ -331,6 +331,7 @@ impl State {
             face_picked: false,
             face_opened: face,
             job: None,
+            instead: None,
             on_form: false,
             start: super::code_hire::Start::Job,
             profile: None,

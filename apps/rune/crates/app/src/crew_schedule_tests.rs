@@ -307,6 +307,21 @@ fn on_a_phone_the_button_of_a_failed_run_stands_under_the_words() {
     assert!(fix[1] >= name[1] + name[3] + 16.0 && fix[3] >= 44.0, "{fix:?} is under both lines of {name:?}");
 }
 
+/// The same for a routine that waits for a yes: its "Look" stood at the right.
+#[test]
+fn on_a_phone_the_button_of_a_proposal_stands_under_the_words() {
+    let mut s = State::default();
+    crew::schedule_scene(&mut s);
+    let rt = runtime_with(s, PHONE);
+    let rect = |key: &str| {
+        let found = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key));
+        found.unwrap_or_else(|| panic!("no {key}")).rect
+    };
+    let (row, look) = (rect("crew-schedule-proposal-friday"), rect("crew-schedule-look-friday"));
+    assert!(look[0] - row[0] < 60.0 && look[1] - row[1] >= 44.0, "{look:?} in {row:?}");
+    assert!(look[1] + look[3] <= row[1] + row[3] + 0.5, "{look:?} in {row:?}");
+}
+
 #[test]
 fn a_phone_page_sits_under_the_shells_header_and_the_banner() {
     let scenes: [(fn(&mut State), &str); 2] = [

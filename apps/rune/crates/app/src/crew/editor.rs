@@ -438,6 +438,7 @@ pub(super) fn form(s: &State, t: &'static Tokens, phone: bool) -> El {
     col()
         .w_full()
         .gap(if phone { 20.0 } else { 16.0 })
+        .children(hire_kept::note(t, e, phone))
         .children(who_fields(s, t, phone))
         .children(super::code_hire::copied(s, t, phone))
         .child(role)

@@ -1,5 +1,5 @@
-//! A teammate's own chat has one quiet line for the work others gave them and one for their ideas,
-//! and nobody loses what that work needs from the person.
+//! A teammate's own chat has one row for the work others gave them and for their ideas, and nobody
+//! loses what that work needs from the person.
 
 use client::ws::Command;
 use model::crew::{CrewPage, WorkspaceMode};
@@ -9,7 +9,9 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsRequestType, WsWatchName};
 
 use super::*;
-use crate::crew::apart_scenes::{ASKED, IDEAS, asked, hand_offs, works};
+use crate::crew::apart_row::when;
+use crate::crew::apart_scenes::{ASKED, BEFORE, IDEAS, asked, chats, hand_offs, works};
+use crate::crew::local_time::weekday;
 use crate::crew::rail_marks::member_waiting;
 use crate::crew::today::things_waiting;
 use crate::crew;
@@ -19,9 +21,12 @@ use crate::tests::{present, runtime_with, tap_settled};
 
 const DESKTOP: (f32, f32) = (1440.0, 900.0);
 const PHONE: (f32, f32) = (390.0, 844.0);
+const SMALL: (f32, f32) = (360.0, 780.0);
 const TALL: (f32, f32) = (1440.0, 1800.0);
 const LINE: &str = "crew-apart-bima-teammates";
 const IDEA_LINE: &str = "crew-apart-bima-ideas";
+const ROW: &str = "crew-other-work";
+const BACK: &str = "crew-apart-back-bima-teammates";
 const CARD: &str = "crew-approval-perm-bima";
 
 fn scene(scene: fn(&mut State)) -> State {
@@ -33,6 +38,20 @@ fn scene(scene: fn(&mut State)) -> State {
 
 fn says(rt: &Runtime<State>, words: &str) -> bool {
     rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains(words)) && !e.exiting)
+}
+
+/// x, y, width and height of the element with this key.
+fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    let found = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting);
+    found.unwrap_or_else(|| panic!("no element keyed {key}")).rect
+}
+
+/// The words in the element with this key, with where each stands.
+fn words_in(rt: &Runtime<State>, key: &str) -> Vec<(String, [f32; 4])> {
+    let [x, y, w, h] = rect(rt, key);
+    let inside = |r: &[f32; 4]| r[0] >= x - 0.5 && r[1] >= y - 0.5 && r[0] <= x + w && r[1] + r[3] <= y + h + 0.5;
+    let all = rt.elements().into_iter().filter(|e| !e.exiting && inside(&e.rect));
+    all.filter_map(|e| Some((e.text.as_deref()?.to_owned(), e.rect))).collect()
 }
 
 fn update(rt: &mut Runtime<State>, change: impl FnOnce(&mut State)) {
@@ -57,10 +76,10 @@ fn chat(id: &str) -> CrewPage {
 }
 
 #[test]
-fn the_talk_has_one_line_for_the_rest_which_opens_it_to_read() {
+fn the_talk_has_one_row_for_the_rest_which_opens_it_to_read() {
     for size in [DESKTOP, PHONE] {
         let mut rt = runtime_with(scene(crew::apart_scene), size);
-        assert!(says(&rt, "Nina asked for 2 things today") && says(&rt, "Bima started 1 idea today"));
+        assert!(says(&rt, "Nina asked for 2 things today") && says(&rt, "1 idea of Bima's"));
         assert!(says(&rt, "How much did we spend on packaging") && !says(&rt, "14 kg are roasted"));
         assert!(present(&rt, "composer-dock-crew-bima"));
 
@@ -70,22 +89,146 @@ fn the_talk_has_one_line_for_the_rest_which_opens_it_to_read() {
         assert!(present(&rt, "work-dock-bima-teammates") && !present(&rt, "composer-dock-bima-teammates"));
         assert!(says(&rt, "You can only read this."));
 
-        tap_settled(&mut rt, "crew-apart-back-bima-teammates");
+        tap_settled(&mut rt, BACK);
         assert_eq!(rt.state.crew.crew_page, bima());
     }
 }
 
 #[test]
-fn code_has_the_same_lines_and_the_same_way_back() {
+fn code_has_the_same_row_and_the_same_way_back() {
     for size in [DESKTOP, PHONE] {
         let mut rt = runtime_with(scene(crew::apart_code_scene), size);
-        assert!(says(&rt, "Nina asked for 2 things today") && says(&rt, "Bima started 1 idea today"));
+        assert!(says(&rt, "Nina asked for 2 things today") && says(&rt, "1 idea of Bima's"));
         tap_settled(&mut rt, IDEA_LINE);
         assert_eq!(rt.state.crew.mode, WorkspaceMode::Code);
         assert!(rt.state.viewing().contains(IDEAS));
         assert!(says(&rt, "Two invoices are late") && !present(&rt, "composer-dock-bima-ideas"));
-        assert!(present(&rt, "crew-apart-back-bima-ideas"));
+        tap_settled(&mut rt, "crew-apart-back-bima-ideas");
+        let asked = rt.state.crew_ui.code_open.as_ref().map(|(id, _)| id.as_str());
+        assert_eq!((asked, rt.state.crew.mode), (Some("bima"), WorkspaceMode::Code));
     }
+}
+
+/// The two stand beside each other in one line whose height is there before they are counted.
+#[test]
+fn the_row_keeps_its_height_and_a_teammate_without_such_a_chat_has_none() {
+    for (size, height) in [(DESKTOP, 36.0), (PHONE, 44.0), (SMALL, 44.0)] {
+        let mut uncounted = scene(crew::apart_scene);
+        hand_offs(&mut uncounted, Vec::new());
+        uncounted.crew_initiative_watched(&json!({"members": [], "ideas": []}));
+        let mut busy = scene(crew::apart_scene);
+        works(&mut busy, ASKED);
+        for s in [uncounted, busy, scene(crew::apart_waiting_scene), scene(crew::apart_scene)] {
+            let rt = runtime_with(s, size);
+            assert_eq!(rect(&rt, ROW)[3], height, "{size:?}");
+            let (one, other) = (rect(&rt, LINE), rect(&rt, IDEA_LINE));
+            assert_eq!((one[1], one[3]), (other[1], other[3]), "beside each other at {size:?}");
+            assert!(other[0] >= one[0] + one[2], "{one:?} {other:?}");
+        }
+    }
+    let rt = runtime_with(scene(crew::simple_scene), DESKTOP);
+    assert!(!present(&rt, ROW) && !present(&rt, "crew-other-work-strip"));
+}
+
+#[test]
+fn what_waits_stands_first_and_says_so_where_a_phone_does_not_cut_it() {
+    let mut s = scene(crew::apart_scene);
+    let activity = json!({"sessions": {IDEAS: {"busy": true, "needsYou": true}}});
+    s.rail.live.activity.replace(activity).expect("activity");
+    let rt = runtime_with(s, SMALL);
+    let (ideas, asked) = (rect(&rt, IDEA_LINE), rect(&rt, LINE));
+    assert!(ideas[0] < asked[0], "the ideas wait: {ideas:?} {asked:?}");
+    let words = words_in(&rt, IDEA_LINE);
+    let (_, needs) = words.iter().find(|(words, _)| words == "Needs you").expect("it says so");
+    assert!(needs[0] >= 0.0 && needs[0] + needs[2] <= SMALL.0, "{needs:?}");
+}
+
+/// A chat that takes no new work has no place in the row, unless something in it is left to do.
+#[test]
+fn an_old_chat_is_in_the_row_only_while_it_waits_or_works() {
+    let old = [(BEFORE, "teammates", true), (ASKED, "teammates", false), (IDEAS, "initiative", false)];
+    let (key, mut s) = ("crew-apart-bima-teammates-before", scene(crew::apart_scene));
+    chats(&mut s, &old);
+    assert!(!present(&runtime_with(s, DESKTOP), key));
+
+    let mut s = scene(crew::apart_scene);
+    chats(&mut s, &old);
+    works(&mut s, BEFORE);
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, key) && present(&rt, LINE));
+}
+
+#[test]
+fn the_chat_that_goes_on_leads_to_the_one_before_it() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = runtime_with(scene(crew::apart_earlier_scene), size);
+        assert!(says(&rt, "Earlier work for teammates"));
+        tap_settled(&mut rt, "crew-apart-earlier");
+        assert_eq!(rt.state.crew.crew_page, chat(BEFORE));
+        assert!(says(&rt, "Rp 61.000") && !present(&rt, "crew-apart-earlier"), "nothing came before that one");
+    }
+    assert!(!present(&runtime_with(scene(crew::apart_open_scene), DESKTOP), "crew-apart-earlier"));
+}
+
+/// The turn is still open while its request waits: both are true, and the person is what it needs.
+#[test]
+fn the_dock_says_who_waits_and_not_that_they_work() {
+    for size in [DESKTOP, PHONE, SMALL] {
+        let mut rt = runtime_with(scene(crew::apart_asks_scene), size);
+        assert!(present(&rt, CARD), "{size:?}");
+        let words: Vec<String> = words_in(&rt, "crew-apart-foot").into_iter().map(|(words, _)| words).collect();
+        assert_eq!(words, ["Bima waits for you", "Stop"], "{size:?}");
+        let (foot, stop) = (rect(&rt, "crew-apart-foot"), rect(&rt, "crew-apart-stop-bima-teammates"));
+        assert!(foot[0] >= 0.0 && stop[0] + stop[2] <= size.0 && foot[3] <= 44.5, "one line: {foot:?} {stop:?}");
+
+        update(&mut rt, |s| {
+            s.crew_ui.approvals.apply(&json!({"requests": []})).expect("the request is gone");
+        });
+        let words: Vec<String> = words_in(&rt, "crew-apart-foot").into_iter().map(|(words, _)| words).collect();
+        assert_eq!(words, ["You can only read this.", "Stop"], "{size:?}");
+    }
+}
+
+/// In the bar, so a question's sheet does not take it away.
+#[test]
+fn the_way_back_is_in_the_bar_on_one_line_also_under_a_question() {
+    for size in [DESKTOP, PHONE, SMALL] {
+        let mut s = scene(crew::apart_open_scene);
+        crate::crew::ask_scenes::questioned(&mut s, ASKED);
+        let mut rt = runtime_with(s, size);
+        assert!(!present(&rt, "crew-apart-foot"), "the question stands in its place");
+        let (bar, back) = (rect(&rt, "crew-chat-head"), rect(&rt, BACK));
+        assert!(back[1] >= bar[1] && back[1] + back[3] <= bar[1] + bar[3], "{size:?}: {back:?} in {bar:?}");
+        assert!(back[0] + back[2] <= size.0, "{size:?}: {back:?}");
+        let words = words_in(&rt, BACK);
+        let [(words, at)] = words.as_slice() else { panic!("{words:?}") };
+        assert_eq!(words, if size == DESKTOP { "Open Bima's chat" } else { "Open chat" });
+        assert!(at[3] < 30.0, "one line: {at:?}");
+        tap_settled(&mut rt, BACK);
+        assert_eq!(rt.state.crew.crew_page, bima());
+    }
+}
+
+/// Somebody who was let go has no chat to write in.
+#[test]
+fn work_of_somebody_who_left_leads_back_to_where_the_person_came_from() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = scene(crew::apart_left_scene);
+        s.crew_ui.place_loaded = true;
+        s.crew.enter(CrewPage::Activity);
+        s.crew_address_sync();
+        s.open_chat_in_place(ASKED);
+        s.crew_address_sync();
+        let mut rt = runtime_with(s, size);
+        assert!(says(&rt, "14 kg are roasted") && says(&rt, "You can only read this."));
+        assert!(!says(&rt, "Open Bima") && !says(&rt, "Open chat"));
+        tap_settled(&mut rt, if size == DESKTOP { BACK } else { "crew-phone-back" });
+        assert_eq!(rt.state.crew.crew_page, CrewPage::Activity);
+    }
+    // Opened by a link, nothing is behind it.
+    let mut rt = runtime_with(scene(crew::apart_left_scene), DESKTOP);
+    tap_settled(&mut rt, BACK);
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Today);
 }
 
 #[test]
@@ -105,7 +248,7 @@ fn what_that_work_needs_is_at_the_teammate_on_today_and_in_a_notice() {
 
     for size in [DESKTOP, PHONE] {
         let mut rt = runtime_with(scene(crew::apart_waiting_scene), size);
-        assert!(says(&rt, "Needs you"), "the line of his own chat says so");
+        assert!(says(&rt, "Needs you"), "the row of his own chat says so");
         assert!(!present(&rt, CARD));
         tap_settled(&mut rt, LINE);
         assert!(present(&rt, CARD), "and leads to the request");
@@ -116,7 +259,7 @@ fn what_that_work_needs_is_at_the_teammate_on_today_and_in_a_notice() {
 
 /// A question is no request: only the chat's activity says that it waits.
 #[test]
-fn a_question_in_such_a_chat_counts_once_and_its_line_stays_when_nothing_is_counted() {
+fn a_question_in_such_a_chat_counts_once_and_its_button_stays_when_nothing_is_counted() {
     let mut s = scene(crew::apart_scene);
     let activity = json!({"sessions": {ASKED: {"busy": true, "needsYou": true}}});
     s.rail.live.activity.replace(activity).expect("activity");
@@ -150,7 +293,7 @@ fn work_nobody_asked_for_can_be_stopped_where_it_is_read() {
     };
     for size in [DESKTOP, PHONE] {
         let mut rt = runtime_with(scene(crew::apart_ideas_scene), size);
-        assert!(says(&rt, "Bima is working"));
+        assert!(says(&rt, "You can only read this.") && !says(&rt, "Bima is working"));
         tap_settled(&mut rt, "crew-apart-stop-bima-ideas");
         assert_eq!(stops(&rt.state), [json!(IDEAS)]);
     }
@@ -197,7 +340,12 @@ fn what_is_handed_on_from_there_stays_out_of_the_talk_and_leads_back_there() {
     };
     let places: Vec<Option<String>> = ["t-stock", "t-on", "t-after", "t-idea", "t-own"].map(|id| from(&s, id)).into();
     let (asked, ideas) = (Some(ASKED.to_owned()), Some(IDEAS.to_owned()));
-    assert_eq!(places, [None, asked.clone(), asked, ideas, None]);
+    assert_eq!(places, [None, asked.clone(), asked, ideas.clone(), None]);
+    // An idea of before, by its turn's name: the chat that takes new work is the one meant.
+    let before = [("bima-ideas-before", "initiative", true), (ASKED, "teammates", false), (IDEAS, "initiative", false)];
+    chats(&mut s, &before);
+    assert_eq!(from(&s, "t-idea"), ideas);
+    chats(&mut s, &[(ASKED, "teammates", false), (IDEAS, "initiative", false)]);
 
     let mut rt = runtime_with(s, TALL);
     assert!(says(&rt, "Job t-own"), "asked in the talk itself");
@@ -270,7 +418,7 @@ fn what_the_lines_count_is_read_where_they_show() {
 fn a_line_says_which_day_it_was() {
     let noon = crate::ids::day_start(crate::ids::now_ms()) as i64 + 43_200_000;
     let day = 86_400_000;
-    assert_eq!(when(noon, noon), "today");
-    assert_eq!(when(noon - day, noon), "yesterday");
-    assert_eq!(when(noon - 3 * day, noon), format!("on {}", weekday(noon - 3 * day)));
+    assert_eq!(when(noon, noon), None);
+    assert_eq!(when(noon - day, noon).as_deref(), Some("yesterday"));
+    assert_eq!(when(noon - 3 * day, noon), Some(format!("on {}", weekday(noon - 3 * day))));
 }

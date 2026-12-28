@@ -236,7 +236,7 @@ fn pressable(line: El, t: &Tokens) -> El {
 }
 
 /// The face, what happened, and the time at the right with the row's button left of it. A phone
-/// has the button under the time. `count` is how many rows this one stands for.
+/// has the button under the words, as the Schedule has. `count` is how many rows this one stands for.
 fn shape(s: &State, t: &'static Tokens, entry: &Row, count: Option<El>, phone: bool) -> El {
     let c = &t.colors;
     let name = name(s, entry);
@@ -260,8 +260,8 @@ fn shape(s: &State, t: &'static Tokens, entry: &Row, count: Option<El>, phone: b
         }));
     let out = row().w_full().py(10.0).gap(12.0).items_start().child(face(s, t, entry));
     if phone {
-        let end = col().items_end().gap(4.0).pt(2.0).child(clock(t, entry, true)).children(button);
-        return out.child(words.children(count)).child(end);
+        let button = button.map(|button| row().w_full().pt(4.0).child(button));
+        return out.child(words.children(count).children(button)).child(clock(t, entry, true).pt(2.0));
     }
     let end = row().gap(8.0).items_center().self_center().children(count).children(button).child(clock(t, entry, false));
     out.child(words).child(end)

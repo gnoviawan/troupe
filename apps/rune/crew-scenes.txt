@@ -54,7 +54,10 @@ crew-activity-search
 crew-activity-times
 crew-activity-unread
 crew-apart
+crew-apart-asks
+crew-apart-earlier
 crew-apart-ideas
+crew-apart-left
 crew-apart-open
 crew-apart-waiting
 crew-approval-chat
@@ -97,6 +100,8 @@ crew-chat-handoff
 crew-chat-handoff-detailed
 crew-chat-hired
 crew-chat-knows
+crew-chat-knows-detailed
+crew-chat-knows-many
 crew-chat-knows-text
 crew-chat-opening
 crew-chat-paused
@@ -176,6 +181,7 @@ crew-group-writing-two
 crew-hire
 crew-hire-apps
 crew-hire-form
+crew-hire-instead
 crew-hire-jobs
 crew-hire-no-agent
 crew-hire-no-apps

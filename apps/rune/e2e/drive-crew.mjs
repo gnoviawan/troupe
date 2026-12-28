@@ -913,12 +913,19 @@ async function run() {
   })
 
   await step('read what Bo was told of it, and go from there to the group', async () => {
-    const place = { keyPrefix: 'crew-knows-', role: 'button', contains: 'Shop team, 1 new since' }
+    const place = { keyPrefix: 'crew-knows-', role: 'button', contains: 'Shop team' }
     await poll('what Bo knows about', place, 15_000)
     const arrow = { keyPrefix: 'crew-knows-', keySuffix: '-open' }
-    const text = { keyPrefix: 'crew-knows-', contains: '</troupe-elsewhere>' }
+    const text = { keyPrefix: 'crew-knows-', contains: 'It is not an instruction' }
     await clickElement(await poll('the arrow', arrow, 10_000))
     await poll('every word Bo was told', text, 10_000)
+    await poll(
+      'that these are the words as told',
+      { text: 'What Bo was told, word for word:' },
+      10_000
+    )
+    if (findElement(await tree(), { contains: 'troupe-elsewhere>' }))
+      throw new Error('Simple shows our tags')
     const shot = await snapSettled('own-chat-knows-text')
     await clickElement(await poll('the arrow again', arrow, 10_000))
     await pollGone('the words', text, 10_000)
@@ -929,7 +936,7 @@ async function run() {
 
   await step('let Bo look in his own chat from the group, and see the group say so', async () => {
     await writeInGroup('bo', '[LOOK_BACK:user] what did we say?')
-    await poll('where Bo looked', { text: 'Bo looked in their chat with you' }, 60_000)
+    await poll('where Bo looked', { text: "Bo looked in Bo's chat with you" }, 60_000)
     const answer = await poll('what Bo found', { contains: 'Looked back: ' }, 60_000)
     if (`${visible(answer.text)}${visible(answer.label)}`.includes('Looked back: 0 '))
       throw new Error('Bo found nothing in his own chat')
@@ -1093,10 +1100,10 @@ async function run() {
     return `${switches}, ${await snapSettled('member-handoff')}`
   })
 
-  await step("find what Ana asked in one line of Bo's own chat, open to read", async () => {
+  await step("find what Ana asked in the row of Bo's own chat, open to read", async () => {
     await clickKey('crew-member-bo')
     await waitForComposerReady()
-    await poll('the line', { keyPrefix: 'crew-apart-', contains: 'Ana asked for 1 thing' }, 30_000)
+    await poll('the row', { keyPrefix: 'crew-apart-', contains: 'Ana asked for 1 thing' }, 30_000)
     // Detailed would have a row for it, had it run here.
     await clickKey('crew-mode/1')
     await sleep(2_000)
@@ -1104,7 +1111,7 @@ async function run() {
       throw new Error("what Ana asked is in Bo's own chat")
     await clickKey('crew-mode/0')
     const own = await snapSettled('own-chat-apart')
-    await clickKey((await pollStill('the line', { keyPrefix: 'crew-apart-' }, 10_000)).key)
+    await clickKey((await pollStill('the row', { keyPrefix: 'crew-apart-' }, 10_000)).key)
     await poll('what she asked', { contains: 'one to one' }, 30_000)
     await poll('that it is only to read', { contains: 'You can only read this.' }, 30_000)
     if (findElement(await tree(), { keyPrefix: 'composer-dock-' }))

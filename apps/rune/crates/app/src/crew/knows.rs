@@ -1,10 +1,11 @@
-//! "Knows about: Shop team, 3 new since Tuesday": what a teammate was told, with a message in
+//! "Knows what happened in Shop team and Ads team": what a teammate was told, with a message in
 //! their own chat, of what they did elsewhere. Each place opens, and the arrow shows what they read,
-//! word for word. And the line in a group for a teammate who looked in another place.
+//! word for word. Detailed, and Code, which has no Simple, count: "Knows about: Shop team, 3 since
+//! Tuesday". And the line in a group for a teammate who looked in another place.
 
 use model::acp::types::ChatMessage;
 use model::crew::CrewMemberView;
-use model::crew_knows::{news, place_words};
+use model::crew_knows::{self, news, place_name};
 use model::crew_places::Place;
 use rune::{El, col, icon, row, text};
 use theme::icons as i;
@@ -15,10 +16,18 @@ use super::local_time;
 use super::talk::Look;
 use crate::{Route, State};
 
+/// How many places Simple names. The rest are in the text behind the arrow.
+const NAMED: usize = 3;
+
 /// Where a place is read.
 enum Way {
     Group(String),
     Chat(String),
+}
+
+/// Which chat of a teammate a place without a group is.
+fn apart(place: &PromptKnowsPlace) -> Place<'static> {
+    if place.name.is_some() { Place::Teammates } else { Place::Initiative }
 }
 
 /// None for a place that is gone, and in a window of the chat alone, which opens nothing else.
@@ -29,68 +38,144 @@ fn way(s: &State, member: &CrewMemberView, place: &PromptKnowsPlace) -> Option<W
     if let Some(id) = &place.group_id {
         return s.group_named(id).map(|group| Way::Group(group.id.clone()));
     }
-    let of = if place.name.is_some() { Place::Teammates } else { Place::Initiative };
+    let of = apart(place);
     let seat = s.crew.chats_of(&member.id).find(|seat| seat.place == of && !seat.ended)?;
     Some(Way::Chat(seat.chat.to_owned()))
 }
 
-/// The line for what came with `message`. None when it brought no news.
+/// The line for what came with `message`. None when it brought no news, and in Simple also when the
+/// row over the talk says all of it.
 pub(super) fn line(s: &State, look: Look, member: &CrewMemberView, message: &ChatMessage) -> Option<El> {
-    let c = &look.t.colors;
     let news = news(message)?;
+    let simple = s.in_crew() && !s.crew.detailed;
+    let in_row = |at: &PromptKnowsPlace| at.group_id.is_none() && super::apart_row::says(s, member, apart(at));
+    let places: Vec<&PromptKnowsPlace> = news.places.iter().filter(|at| !in_row(at)).collect();
+    if simple && places.is_empty() {
+        return None;
+    }
     let key = format!("crew-knows-{}", message.id);
     let open = s.session.chat.reader.is_tool_open(&key);
-    let side = if look.phone { 44.0 } else { 28.0 };
-    let lead = row()
+    let line = if simple { named(s, look, member, &key, &places, open) } else { counted(s, look, member, &key, &places, open) };
+    let told = open.then(|| {
+        let words = if simple { crew_knows::told(&news.text) } else { &news.text };
+        let head = quiet(look, format!("What {} was told, word for word:", member.name)).key(format!("{key}-head")).wrap().pl(20.0);
+        let body = super::transcript::post_body(look.t, format!("{key}-text"), words, look.phone);
+        col().w_full().gap(4.0).child(head).child(body)
+    });
+    Some(col().key(key).w_full().child(line).children(told))
+}
+
+/// The height of what one can press in the line.
+fn side(look: Look) -> f32 {
+    if look.phone { 44.0 } else { 28.0 }
+}
+
+fn quiet(look: Look, words: String) -> El {
+    text(words).font(look.small(400.0)).color(look.t.colors.muted_foreground)
+}
+
+/// What the line begins with.
+fn lead(look: Look, words: String) -> El {
+    row()
         .shrink_by(0.0)
-        .min_h(side)
+        .min_h(side(look))
         .gap(6.0)
         .items_center()
-        .child(icon(&i::HISTORY, 14.0).color(c.muted_foreground).a11y_hidden())
-        .child(text("Knows about:").font(look.small(400.0)).color(c.muted_foreground).single_line());
-    let rows: Vec<El> = news.places.iter().enumerate().map(|(n, at)| place(s, look, member, format!("{key}-{n}"), at)).collect();
-    let places = if look.phone { col().items_start() } else { row().gap(4.0).flex_wrap().items_center() };
-    let press = key.clone();
-    let arrow = Button::icon_only(
+        .child(icon(&i::HISTORY, 14.0).color(look.t.colors.muted_foreground).a11y_hidden())
+        .child(quiet(look, words).single_line())
+}
+
+/// Shows and hides the text the teammate got.
+fn arrow(look: Look, member: &CrewMemberView, key: &str, open: bool) -> El {
+    let press = key.to_owned();
+    Button::icon_only(
         if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT },
         format!("What {} was told", member.name),
         ButtonSize::IconXs,
     )
     .variant(ButtonVariant::Ghost)
-    .rest_ink(c.muted_foreground)
+    .rest_ink(look.t.colors.muted_foreground)
     .build(look.t)
-    .min_w(side)
-    .min_h(side)
+    .min_w(side(look))
+    .min_h(side(look))
     .shrink_by(0.0)
     .key(format!("{key}-open"))
     .expanded(open)
-    .on_press(move |s: &mut State| s.session.chat.reader.toggle_tool(&press));
-    let line = row().w_full().gap(2.0).items_start().child(lead).child(places.min_w(0.0).shrink().children(rows)).child(arrow);
-    let told = open.then(|| super::transcript::post_body(look.t, format!("{key}-text"), &news.text, look.phone));
-    Some(col().key(key).w_full().child(line).children(told))
+    .on_press(move |s: &mut State| s.session.chat.reader.toggle_tool(&press))
 }
 
-/// "Shop team, 3 new since Tuesday", which opens Shop team.
-fn place(s: &State, look: Look, member: &CrewMemberView, key: String, place: &PromptKnowsPlace) -> El {
-    let c = &look.t.colors;
+/// "Knows what happened in Shop team, Ads team, Launch and 2 more". The last words open the text.
+fn named(s: &State, look: Look, member: &CrewMemberView, key: &str, places: &[&PromptKnowsPlace], open: bool) -> El {
+    let shown = places.len().min(NAMED);
+    let more = places.len() - shown;
+    let groups = places.iter().all(|at| at.group_id.is_some());
+    let begins = if groups { "Knows what happened in" } else { "Knows about" };
+    let mut out = row().w_full().flex_wrap().items_center().child(lead(look, begins.to_owned()));
+    for (n, at) in places.iter().take(shown).enumerate() {
+        let name = called(s, member, at);
+        // The one before "and" has no comma.
+        let next_is_and = n + 2 == shown + usize::from(more > 0);
+        let is_last = n + 1 == shown && more == 0;
+        let words = if next_is_and || is_last { name.clone() } else { format!("{name},") };
+        out = out.child(place(s, look, member, format!("{key}-{n}"), at, words, &name));
+        if next_is_and && more == 0 {
+            out = out.child(quiet(look, "and".to_owned()).single_line());
+        }
+    }
+    if more > 0 {
+        let press = key.to_owned();
+        let rest = pressable(look, row().key(format!("{key}-more")).min_h(side(look)).px(4.0).items_center())
+            .label(format!("and {more} more. Show what {} was told", member.name))
+            .expanded(open)
+            .child(text(format!("and {more} more")).font(look.small(400.0)).color(look.t.colors.foreground).single_line())
+            .on_press(move |s: &mut State| s.session.chat.reader.toggle_tool(&press));
+        out = out.child(rest);
+    }
+    out.child(arrow(look, member, key, open))
+}
+
+/// "Knows about: Shop team, 3 since Tuesday", with every place.
+fn counted(s: &State, look: Look, member: &CrewMemberView, key: &str, places: &[&PromptKnowsPlace], open: bool) -> El {
     let now = crate::ids::now_ms() as i64;
-    let group = place.group_id.as_deref().and_then(|id| s.group_named(id));
-    let since = local_time::since(place.since as i64, now);
-    let words = place_words(place, group.map(|group| group.name.as_str()), &since);
-    let out = row().key(key).min_h(if look.phone { 44.0 } else { 28.0 }).min_w(0.0).shrink().px(4.0).items_center();
-    let label = |ink| text(words.clone()).font(look.small(400.0)).color(ink).wrap_anywhere().shrink().min_w(0.0);
-    let Some(way) = way(s, member, place) else { return out.child(label(c.muted_foreground)) };
-    out.role("button")
-        .label(format!("Open {words}"))
-        .focusable(true)
-        .focus_ring(2.0, 0.0, c.focus_ring)
-        .radius(6.0)
-        .hover(c.row_hover)
-        .child(label(c.foreground))
-        .on_press(move |s: &mut State| match &way {
-            Way::Group(id) => s.open_group_here(id),
-            Way::Chat(chat) => s.open_work(chat, None),
+    let rows: Vec<El> = places
+        .iter()
+        .enumerate()
+        .map(|(n, at)| {
+            let words = format!("{}, {} since {}", called(s, member, at), at.count, local_time::since(at.since as i64, now));
+            place(s, look, member, format!("{key}-{n}"), at, words.clone(), &words)
         })
+        .collect();
+    let begins = if rows.is_empty() { format!("What {} was told", member.name) } else { "Knows about:".to_owned() };
+    let places = if look.phone { col().items_start() } else { row().gap(4.0).flex_wrap().items_center() };
+    row()
+        .w_full()
+        .gap(2.0)
+        .items_start()
+        .child(lead(look, begins))
+        .child(places.min_w(0.0).shrink().children(rows))
+        .child(arrow(look, member, key, open))
+}
+
+fn called(s: &State, member: &CrewMemberView, place: &PromptKnowsPlace) -> String {
+    let group = place.group_id.as_deref().and_then(|id| s.group_named(id));
+    place_name(place, &member.name, group.map(|group| group.name.as_str()))
+}
+
+fn pressable(look: Look, out: El) -> El {
+    let c = &look.t.colors;
+    out.role("button").focusable(true).focus_ring(2.0, 0.0, c.focus_ring).radius(6.0).hover(c.row_hover)
+}
+
+/// One place as `words`, which opens it. `name` says to a screen reader what opens.
+fn place(s: &State, look: Look, member: &CrewMemberView, key: String, place: &PromptKnowsPlace, words: String, name: &str) -> El {
+    let c = &look.t.colors;
+    let out = row().key(key).min_h(side(look)).min_w(0.0).shrink().px(4.0).items_center();
+    let label = |ink| text(words).font(look.small(400.0)).color(ink).wrap_anywhere().shrink().min_w(0.0);
+    let Some(way) = way(s, member, place) else { return out.child(label(c.muted_foreground)) };
+    pressable(look, out).label(format!("Open {name}")).child(label(c.foreground)).on_press(move |s: &mut State| match &way {
+        Way::Group(id) => s.open_group_here(id),
+        Way::Chat(chat) => s.open_work(chat, None),
+    })
 }
 
 /// "Raka looked in Ads team", over what Raka said in this group.

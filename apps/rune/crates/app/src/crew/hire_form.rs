@@ -39,6 +39,9 @@ pub struct Editor {
     pub face_opened: model::crew_face::Face,
     /// The job card the hire started from, for the page's title bar and selected card.
     pub job: Option<&'static str>,
+    /// The job pressed on the empty Today while this hire was kept. The form says why it is here,
+    /// and "Throw away" goes on with that job.
+    pub instead: Option<&'static str>,
     /// A phone shows a hire in two steps. Past the list of jobs, it shows the form.
     pub on_form: bool,
     /// What a hire starts from.

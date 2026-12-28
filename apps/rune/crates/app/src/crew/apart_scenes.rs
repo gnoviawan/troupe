@@ -1,5 +1,5 @@
 //! Snapshot scenes of a teammate's work apart from the talk with the person: Bima's own chat with
-//! one quiet line for each chat that has some, and those chats, open to read.
+//! one row for the chats that have some, and those chats, open to read.
 
 use model::crew::{CrewPage, MemberChat};
 use serde_json::{Value, json};
@@ -14,6 +14,8 @@ const OWN: &str = "crew-bima";
 pub(super) const ASKED: &str = "bima-teammates";
 /// What Bima began unasked.
 pub(super) const IDEAS: &str = "bima-ideas";
+/// What others asked of Bima before Bima got another AI.
+pub(super) const BEFORE: &str = "bima-teammates-before";
 
 /// What `from` asked of Bima, outside a group.
 pub(super) fn asked(seq: i64, id: &str, from: &str, title: &str, fields: &Value) -> Value {
@@ -61,17 +63,20 @@ pub(super) fn works(s: &mut State, chat: &str) {
     s.rail.live.activity.replace(activity).expect("scene activity");
 }
 
-/// `--scene crew-apart`: Bima and the person talked about one thing. The rest is two lines.
-pub fn apart_scene(s: &mut State) {
-    super::group_scenes::crew(s, super::group_scenes::groups());
+/// Bima's chats apart, as the host lists them: the id, what each is for, and whether it is over.
+pub(super) fn chats(s: &mut State, apart: &[(&str, &str, bool)]) {
+    let own = json!({"chatId": OWN, "place": {"kind": "personal"}, "ended": false});
+    let apart = apart.iter().map(|(id, kind, ended)| json!({"chatId": id, "place": {"kind": kind}, "ended": ended}));
     let mut members = json!(s.crew.members);
     let bima = members.as_array_mut().expect("members").iter_mut().find(|m| m["id"] == "bima").expect("Bima");
-    bima["chats"] = json!([
-        {"chatId": OWN, "place": {"kind": "personal"}, "ended": false},
-        {"chatId": ASKED, "place": {"kind": "teammates"}, "ended": false},
-        {"chatId": IDEAS, "place": {"kind": "initiative"}, "ended": false},
-    ]);
+    bima["chats"] = std::iter::once(own).chain(apart).collect();
     s.crew.apply_watch(json!({"members": members, "groups": super::group_scenes::groups()})).expect("scene crew");
+}
+
+/// `--scene crew-apart`: Bima and the person talked about one thing. The rest is one row.
+pub fn apart_scene(s: &mut State) {
+    super::group_scenes::crew(s, super::group_scenes::groups());
+    chats(s, &[(ASKED, "teammates", false), (IDEAS, "initiative", false)]);
     s.crew.enter(CrewPage::Member { id: "bima".into() });
     s.crew.member_chat = MemberChat::Open { member_id: "bima".into(), chat_id: OWN.into() };
     said(s, OWN, &[
@@ -114,6 +119,37 @@ pub fn apart_waiting_scene(s: &mut State) {
 /// `--scene crew-apart-open`: that request in the chat it is from, which is only to read.
 pub fn apart_open_scene(s: &mut State) {
     apart_waiting_scene(s);
+    s.open_chat_in_place(ASKED);
+}
+
+/// `--scene crew-apart-asks`: the same request, while the turn that made it is still open.
+pub fn apart_asks_scene(s: &mut State) {
+    apart_waiting_scene(s);
+    works(s, ASKED);
+    s.open_chat_in_place(ASKED);
+}
+
+/// `--scene crew-apart-earlier`: Bima thinks with another AI now, so the work for teammates goes on
+/// in a new chat, which leads to the old one.
+pub fn apart_earlier_scene(s: &mut State) {
+    apart_scene(s);
+    chats(s, &[(BEFORE, "teammates", true), (ASKED, "teammates", false), (IDEAS, "initiative", false)]);
+    said(s, BEFORE, &[
+        ("turn:crew-t-price", "user", "From Raka\n\nWhat does a bag of Gayo Wine cost us?"),
+        ("a0", "agent", "Rp 61.000, with the bag and the label."),
+    ]);
+    s.open_chat_in_place(ASKED);
+}
+
+/// `--scene crew-apart-left`: Bima was let go. What Nina asked for can still be read.
+pub fn apart_left_scene(s: &mut State) {
+    apart_scene(s);
+    let mut members = json!(s.crew.members);
+    members.as_array_mut().expect("members").retain(|m| m["id"] != "bima");
+    let left = json!([{"chatId": ASKED, "memberId": "bima", "home": null, "place": {"kind": "teammates"}, "name": "Bima"}]);
+    let view = json!({"members": members, "groups": super::group_scenes::groups(), "retainedChats": left});
+    s.crew.apply_watch(view).expect("scene crew");
+    s.crew.enter(CrewPage::Activity);
     s.open_chat_in_place(ASKED);
 }
 

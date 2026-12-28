@@ -56,6 +56,29 @@ impl CodeTabs {
         self.from.values().any(Under::is_hire)
     }
 
+    /// A chat apart was opened over `view`, and its way back leads there. The hire form is no such
+    /// place: "Hire someone" goes on with it.
+    pub(super) fn chat_over(&mut self, chat: &str, view: Option<&QuickView>) {
+        let back = view.filter(|view| match view {
+            QuickView::Group(_) => true,
+            QuickView::Crew(page) => *page != CrewTab::Hire,
+            QuickView::Chat(other) => other != chat,
+            QuickView::Launcher | QuickView::Starting => false,
+        });
+        let id = format!("chat-{chat}");
+        match back {
+            Some(view) => self.from.insert(id, Under::View(view.clone())),
+            None => self.from.remove(&id),
+        };
+    }
+
+    pub(super) fn take_under(&mut self, chat: &str) -> Option<QuickView> {
+        match self.from.remove(&format!("chat-{chat}"))? {
+            Under::View(view) => Some(view),
+            Under::Tab(_) => None,
+        }
+    }
+
     /// The hire is over, so nothing leads back to it.
     fn forget_hire(&mut self) {
         self.from.remove(CrewTab::Hire.tab_id());

@@ -246,6 +246,7 @@ pub struct Button {
     trailing: Option<El>,
     round: bool,
     wrap: bool,
+    cut: bool,
 }
 
 impl Button {
@@ -271,6 +272,7 @@ impl Button {
             trailing: None,
             round: false,
             wrap: false,
+            cut: false,
         }
     }
 
@@ -301,6 +303,12 @@ impl Button {
     /// the button grows taller, so the whole choice stays readable.
     pub fn wrap(mut self) -> Self {
         self.wrap = true;
+        self
+    }
+    /// A label that ends in "…" where a row gives the button less room than its words need. The
+    /// button itself has to give way too, after [`Self::build`] (`.grow(1.0)`, `.shrink()`).
+    pub fn cut(mut self) -> Self {
+        self.cut = true;
         self
     }
     /// Only what [`Self::leading`] gives shows; the label stays the accessible name. For a glyph
@@ -552,11 +560,11 @@ impl Button {
         if let Some(i) = self.icon {
             v = v.child(ink(icon(i, self.glyph.unwrap_or(16.0))));
         }
-        let has_trailing = self.trailing.is_some();
+        let gives_way = self.trailing.is_some() || self.cut;
         if self.show_label {
             let label = ink(text(self.label.clone()).font(font));
             // Beside a trailing element the label gives way first, cut with "…".
-            let label = match (self.wrap, has_trailing) {
+            let label = match (self.wrap, gives_way) {
                 (true, _) => label.wrap_anywhere().shrink().min_w(0.0),
                 (false, true) => label.shrink().truncate().min_w(0.0),
                 (false, false) => label,

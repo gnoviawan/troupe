@@ -319,6 +319,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
         chat = chat.child(crate::chat_start::glow(t, session_id));
     }
     chat = chat.children(crate::crew::member_card(s, t, session_id, phone));
+    chat = chat.children(crate::crew::apart_top(s, t, session_id, phone));
     if let Some(banner) = crate::chat_notices::pending_restart_banner(s, t, session_id, phone) {
         chat = chat.child(banner);
     }
