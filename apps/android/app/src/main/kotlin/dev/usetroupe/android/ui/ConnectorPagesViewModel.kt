@@ -2,6 +2,7 @@ package dev.usetroupe.android.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.usetroupe.android.core.data.connectors.ConnectorAnswer
 import dev.usetroupe.android.core.data.connectors.ConnectorIcon
 import dev.usetroupe.android.core.data.connectors.ConnectorRemoval
 import dev.usetroupe.android.core.data.connectors.ConnectorSave
@@ -38,7 +39,9 @@ import dev.usetroupe.android.feature.settings.connectors.FormEvent
 import dev.usetroupe.android.feature.settings.connectors.ReviewUi
 import dev.usetroupe.android.feature.settings.connectors.SignInStep
 import dev.usetroupe.android.session.HostWorkspace
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -57,6 +60,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The connector pages in Settings: the list, one connector, its address and key, and a new one by
@@ -161,15 +165,20 @@ class ConnectorPagesViewModel(
     private fun remove(id: String) {
         val ws = workspace.value ?: return
         val connectors = ws.connectors ?: return
-        val name = connectors.find(id)?.name ?: return
+        val connector = connectors.find(id) ?: return
+        val name = connector.name
+        val on = computer.value?.takeIf { it.id == ws.hostId }?.name ?: "the computer"
         viewModelScope.launch {
+            val signIn = async { (connector.launch as? ConnectorLaunch.Remote)?.let { connectors.services.keepsSignIn(it.url) } }
             when (val removal = connectors.list.remove(id)) {
                 is ConnectorRemoval.Failed -> shared.say(ws, "Couldn't save. $name is still there.", error = true)
                 is ConnectorRemoval.Removed -> {
                     val undo = removal.undo
+                    // The computer keeps it, as when a connector is removed on the computer itself.
+                    val stays = withTimeoutOrNull(SIGN_IN_WAIT) { signIn.await() } == ConnectorAnswer.Ok(true)
                     shared.say(
                         ws,
-                        "$name is removed",
+                        if (stays) "$name is removed. Its sign-in stays on $on." else "$name is removed",
                         undo = undo?.let {
                             {
                                 viewModelScope.launch {
@@ -180,6 +189,7 @@ class ConnectorPagesViewModel(
                     )
                 }
             }
+            signIn.cancel()
         }
     }
 
@@ -320,4 +330,9 @@ class ConnectorPagesViewModel(
     }
 
     private fun HostConnectors.find(id: String): Connector? = (list.state.value as? ConnectorsState.Ready)?.connectors?.firstOrNull { it.id == id }
+
+    private companion object {
+        /** The notice of a removal waits this long to hear of a sign-in. */
+        val SIGN_IN_WAIT = 2.seconds
+    }
 }

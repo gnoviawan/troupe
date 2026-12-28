@@ -416,6 +416,8 @@ data class ComposerUiState(
     val canSteer: Boolean = false,
     /** The agent's context window; null until it reports one. */
     val context: ContextMeter? = null,
+    /** One visit to the chat, by identity. It is another one when the composer turns to another chat, not when this one goes on under a new id. */
+    val stay: Any? = null,
 ) {
     /** The agent waits for an answer. */
     val asks: Boolean get() = permission != null || question != null || elicitation != null || install != null

@@ -56,6 +56,7 @@ import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.troupeShadow
 import dev.usetroupe.android.core.model.ToolCallContent
+import dev.usetroupe.android.feature.chat.transcript.AgentWords
 import dev.usetroupe.android.feature.chat.transcript.ChatGutter
 import dev.usetroupe.android.feature.chat.transcript.ListTop
 import dev.usetroupe.android.feature.chat.transcript.LocalTranscriptPlace
@@ -288,7 +289,7 @@ private fun StepRow(line: StepLine, isLiveTail: Boolean, parentTurn: ParentTurn,
         is CallLine -> CallStepRow(line)
         is RunLine -> RunRow(line, isLiveTail, parentTurn, narration)
         is ThoughtLine -> ThoughtStepRow(line, isLiveTail)
-        is NarrationLine -> narration(line.message, isLiveTail)
+        is NarrationLine -> AgentWords(line.message, finished = parentTurn != ParentTurn.Active) { narration(line.message, isLiveTail) }
         is SubagentLine -> SubagentGroup(line.calls, parentTurn)
         is FailedLine -> FailedStepCard(line, parentTurn)
     }

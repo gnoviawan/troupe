@@ -182,7 +182,7 @@ fun ToolCallCard(call: WorkToolCall, modifier: Modifier = Modifier, initiallyOpe
                             )
                         }
                     }
-                    val stat = summary.diffStat
+                    val stat = summary.diffStat.takeIf { call.kind?.value == "edit" }
                     if (stat != null) {
                         DiffStat(stat.added, stat.removed, alwaysShowAdded = true)
                     } else if (summary.detail != null) {
@@ -191,7 +191,7 @@ fun ToolCallCard(call: WorkToolCall, modifier: Modifier = Modifier, initiallyOpe
                 }
             }
             val elapsed = when {
-                background != null -> formatSubagentElapsed((background.endedAtMs ?: env.nowMs) - background.startedAtMs)
+                background != null -> formatStepDuration((background.endedAtMs ?: env.nowMs) - background.startedAtMs)
                 durationMs != null -> formatToolDuration(durationMs)
                 else -> null
             }

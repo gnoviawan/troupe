@@ -20,7 +20,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,6 +70,8 @@ import dev.usetroupe.android.feature.chat.transcript.markdown.CopyAction
 import dev.usetroupe.android.feature.chat.transcript.markdown.IconAction
 import dev.usetroupe.android.feature.chat.transcript.media.AttachmentPreview
 import dev.usetroupe.android.feature.chat.transcript.media.SentAttachments
+import dev.usetroupe.android.feature.chat.work.WorkMessage
+import dev.usetroupe.android.feature.chat.work.agentText
 
 /** v3 `.ma`: 18dp glyphs, 40dp from one to the next, the first 2dp in from the text edge. */
 private val ActionGlyph = 18.dp
@@ -259,17 +264,72 @@ internal fun AssistantMessage(
                 }
             }
             if (hasActions && !selecting) {
-                ActionRow(alignEnd = false, visible = revealed) {
-                    CopyAction(onCopy = copy, size = ActionWidth, height = ActionHeight, glyph = ActionGlyph)
-                    if (row.retryOffered) {
-                        IconAction(TroupeIcons.RotateCcw, "Try again", onClick = { callbacks.onEvent(TranscriptEvent.Retry(row.messageId)) }, size = ActionWidth, height = ActionHeight, glyph = ActionGlyph)
-                    }
-                    IconAction(TroupeIcons.MoreHorizontal, "More actions", onClick = { callbacks.openSheet(row) }, size = ActionWidth, height = ActionHeight, glyph = ActionGlyph)
-                }
+                ReplyActions(row, callbacks, visible = revealed)
             }
             if (selecting) SelectHint(notesEnabled, onSave = { callbacks.onEvent(TranscriptEvent.SaveToNotes(row.messageId, row.turnText)); callbacks.exitSelect() }, onDone = callbacks.exitSelect)
         }
     }
+}
+
+@Composable
+private fun ReplyActions(row: TranscriptRow.Assistant, callbacks: MessageCallbacks, visible: Boolean) {
+    ActionRow(alignEnd = false, visible = visible) {
+        CopyAction(onCopy = { callbacks.onEvent(TranscriptEvent.Copy(plainTextOf(row))) }, size = ActionWidth, height = ActionHeight, glyph = ActionGlyph)
+        if (row.retryOffered) {
+            IconAction(TroupeIcons.RotateCcw, "Try again", onClick = { callbacks.onEvent(TranscriptEvent.Retry(row.messageId)) }, size = ActionWidth, height = ActionHeight, glyph = ActionGlyph)
+        }
+        IconAction(TroupeIcons.MoreHorizontal, "More actions", onClick = { callbacks.openSheet(row) }, size = ActionWidth, height = ActionHeight, glyph = ActionGlyph)
+    }
+}
+
+/** What [AgentWords] needs of the row that it stands in; null where a turn draws outside the transcript. */
+@Immutable
+private data class WordsMenu(val callbacks: MessageCallbacks, val retryOffered: Boolean)
+
+private val LocalWordsMenu = compositionLocalOf<WordsMenu?> { null }
+
+/** A turn's work, and under its last line the icons of an answer when it ended without one ([TranscriptRow.AgentWork.reply]). */
+@Composable
+internal fun TurnWork(row: TranscriptRow.AgentWork, callbacks: MessageCallbacks, agentWork: @Composable (TranscriptRow.AgentWork) -> Unit) {
+    val reply = row.reply
+    val place = if (reply == null) Modifier else Modifier.onGloballyPositioned { callbacks.positions[reply.key] = it.boundsInWindow() }
+    Column(Modifier.fillMaxWidth().then(place)) {
+        CompositionLocalProvider(LocalWordsMenu provides WordsMenu(callbacks, retryOffered = reply?.retryOffered == true)) { agentWork(row) }
+        if (reply != null) {
+            Box(Modifier.padding(top = 4.dp, bottom = 8.dp)) { ReplyActions(reply, callbacks, visible = true) }
+        }
+    }
+}
+
+/**
+ * What the agent said among a turn's steps. Once the turn is [finished] a long press opens an answer's
+ * menu for these words. The frame is there before, so the end of the turn lays nothing out again.
+ */
+@Composable
+internal fun AgentWords(message: WorkMessage, finished: Boolean, content: @Composable () -> Unit) {
+    val menu = LocalWordsMenu.current
+    if (menu == null) {
+        content()
+        return
+    }
+    val row = remember(message, finished, menu.retryOffered) {
+        TranscriptRow.Assistant(
+            key = message.id,
+            messageId = message.id,
+            markdown = if (finished) agentText(message) else "",
+            retryOffered = menu.retryOffered,
+            amongSteps = true,
+        )
+    }
+    val spoken = finished && row.markdown.isNotBlank()
+    MessageFrame(
+        row = row,
+        selecting = false,
+        longPressEnabled = spoken,
+        actionsLabel = "Reply",
+        callbacks = menu.callbacks,
+        accessibilityActions = if (spoken) listOf("Copy" to { menu.callbacks.onEvent(TranscriptEvent.Copy(plainTextOf(row))) }) else emptyList(),
+    ) { content() }
 }
 
 /**

@@ -89,7 +89,8 @@ internal val SheetAction.belowDivider: Boolean
  * The rows for [row], in v2's order: Copy, then Copy as Markdown on a reply whose source differs
  * from its plain text, Edit and resend on an editable prompt, Retry from here where the chat's
  * last prompt can be sent again ([TranscriptRow.User.retryOffered],
- * [TranscriptRow.Assistant.retryOffered]); under the divider Select text, Share and, with notes,
+ * [TranscriptRow.Assistant.retryOffered]); under the divider Select text (not for words among a
+ * turn's steps), Share and, with notes,
  * Save to Notes. The mapping turns Edit and Retry off on a view-only link and while a turn runs.
  */
 internal fun sheetActions(row: TranscriptRow, notesEnabled: Boolean, editEnabled: Boolean = true): List<SheetAction> = buildList {
@@ -108,7 +109,7 @@ internal fun sheetActions(row: TranscriptRow, notesEnabled: Boolean, editEnabled
         else -> Unit
     }
     if (wordless) return@buildList
-    add(SheetAction.SelectText)
+    if (row !is TranscriptRow.Assistant || !row.amongSteps) add(SheetAction.SelectText)
     add(SheetAction.Share)
     val text = when (row) {
         is TranscriptRow.User -> row.copyText

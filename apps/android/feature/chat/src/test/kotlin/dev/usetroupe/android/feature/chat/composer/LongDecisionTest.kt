@@ -168,6 +168,15 @@ class LongDecisionTest {
     }
 
     @Test
+    fun aSpaceThatIsNoneIsSpelledOutInTheCommandAndTheSheet() {
+        val odd = "rm -rf ~/a\u00A0b\u2800c  d"
+        show(ComposerFakes.approval.copy(permission = command(odd).permission!!))
+        composeRule.onNodeWithTag("decision-command").onChild().assertTextEquals("rm -rf ~/a\\u00A0b\\u2800c  d")
+        composer = composer.copy(sheet = ComposerSheet.Command("perm-approval"))
+        composeRule.onNodeWithTag("command-lines").assertTextEquals("rm -rf ~/a\\u00A0b\\u2800c  d")
+    }
+
+    @Test
     fun whatAnInstallWarnsOfStandsOverWhatItRuns() {
         val state = ComposerFakes.installProgram
         val card = state.install!!.card

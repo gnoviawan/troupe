@@ -228,6 +228,45 @@ class PartsTest {
         assertEquals(320f, width("first") + 8f + width("second"), 1f)
     }
 
+    @Test
+    fun theMainButtonIsTheWidestAsLongAsEveryLabelFits() {
+        var labels by mutableStateOf(listOf("Add", "Cancel"))
+        var scale by mutableStateOf(1f)
+        composeRule.setContent {
+            TroupeTheme(dark = true, reducedMotion = true) {
+                CompositionLocalProvider(LocalDensity provides Density(1f, scale)) {
+                    ButtonRow(Modifier.width(320.dp)) {
+                        labels.forEachIndexed { i, label ->
+                            TroupeButton(label, {}, Modifier.testTag(label), variant = if (i == 0) TroupeButtonVariant.Primary else TroupeButtonVariant.Secondary, size = TroupeButtonSize.Phone)
+                        }
+                    }
+                }
+            }
+        }
+        fun bounds() = labels.map { composeRule.onNodeWithTag(it).getUnclippedBoundsInRoot() }
+        fun widths() = bounds().map { (it.right - it.left).value }
+        fun allOnOneLine() = labels.forEach { label ->
+            assertEquals("$label at $scale", 1, textOf(label).lineCount)
+            assertFalse("$label at $scale", textOf(label).isLineEllipsized(0))
+        }
+
+        assertEquals("1.3 parts of 312, and 1", listOf(176f, 135f), widths())
+        labels = listOf("Start", "Ask first", "Not yet")
+        composeRule.waitForIdle()
+        assertEquals("1.3 parts of 304, and 1 twice", listOf(119f, 92f, 92f), widths())
+        allOnOneLine()
+
+        // No room for 1.3 parts: each is as wide as its label asks, on as many lines as before.
+        scale = 1.5f
+        composeRule.waitForIdle()
+        assertTrue("${widths()}", widths()[0] < widths()[1])
+        allOnOneLine()
+        scale = 2f
+        composeRule.waitForIdle()
+        allOnOneLine()
+        assertTrue(bounds().all { it.right <= 320.dp })
+    }
+
     private fun textOf(words: String) = layoutOf(composeRule.onNodeWithText(words, useUnmergedTree = true))
 
     private fun layoutOf(text: SemanticsNodeInteraction): TextLayoutResult {

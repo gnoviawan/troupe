@@ -206,17 +206,17 @@ class Outbox internal constructor(
 
     /**
      * The message [id] did not go out: its [words] are the draft of its chat again, which goes on as [chat],
-     * before what is typed there now. False when this is not a message on its way.
+     * before what is typed there now, or [behind] it. False when this is not a message on its way.
      */
-    fun giveBack(chat: String, id: String, words: ComposerDraft): Boolean {
+    fun giveBack(chat: String, id: String, words: ComposerDraft, behind: Boolean = false): Boolean {
         val key = keys[id] ?: return false
         leave(id)
-        scope.launch { back(DraftKey.Chat(key.hostId, chat), listOf(id), words, why = null) }
+        scope.launch { back(DraftKey.Chat(key.hostId, chat), listOf(id), words, why = null, behind) }
         return true
     }
 
-    private suspend fun back(chat: DraftKey.Chat, ids: List<String>, words: ComposerDraft, why: String?) {
-        drafts.giveBack(chat, words)
+    private suspend fun back(chat: DraftKey.Chat, ids: List<String>, words: ComposerDraft, why: String?, behind: Boolean = false) {
+        drafts.giveBack(chat, words, behind = behind)
         // Asked for after the draft that has the words now, so it is written after it.
         ids.forEach(::returned)
         ids.forEach { _back.emit(it) }

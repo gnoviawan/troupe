@@ -144,6 +144,24 @@ class ChatTranscriptMappingTest {
     private fun ChatTranscriptUiState.work() = ((rows.last() as TranscriptRow.AgentWork).work as WorkTranscriptItem).item as TurnActivityItem
 
     @Test
+    fun aTurnThatEndsInAStepTakesTheIconsOfTheLastReply() {
+        val step = TranscriptItem.ToolCall(key = "tool:e1", seq = 5, toolCallId = "e1", title = "Edit settings.ts", kind = ToolKind.Edit, status = ToolCallStatus.Completed)
+        val running = justSent.copy(items = justSent.items + reply(4, "Settings has a theme switch now.") + step)
+        val live = map(running)
+        assertNull("a running turn has no icons", (live.rows.last() as TranscriptRow.AgentWork).reply)
+        assertTrue(live.rows.filterIsInstance<TranscriptRow.Assistant>().single().lastReply)
+
+        val ended = running.copy(completedTurns = setOf(TurnId("t1"), TurnId("t2")), openTurn = null, runState = settled.runState)
+        val rows = map(ended).rows
+        assertEquals(live.rows.map { it.key }, rows.map { it.key })
+        val reply = (rows.last() as TranscriptRow.AgentWork).reply!!
+        assertEquals("Settings has a theme switch now.", reply.turnText)
+        assertTrue(reply.retryOffered)
+        assertFalse("the older turn's icons go", rows.filterIsInstance<TranscriptRow.Assistant>().single().lastReply)
+        assertFalse((map(ended, canWrite = false).rows.last() as TranscriptRow.AgentWork).reply!!.retryOffered)
+    }
+
+    @Test
     fun anOlderReplyDoesNotOfferRetryForANewerPrompt() {
         // The newest turn ended without a reply: Retry would re-send its prompt, not the reply's.
         val unanswered = settled.copy(

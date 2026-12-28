@@ -263,6 +263,22 @@ class HomeModelTest {
     }
 
     @Test
+    fun aSpaceThatIsNoneIsOnTheCardAsItsCodeAndReviewedInTheChat() {
+        fun card(text: String) =
+            build(only(chat("a", minute, RowStatus.NeedsYou), ChatDetail(ask = HomeSamples.command("a", text)))).chat("a").card!!
+
+        assertEquals("rm -rf ~/a\\u00A0b", card("rm -rf ~/a\u00A0b").command)
+        val odd = listOf(0xA0, 0x1680, 0x2003, 0x202F, 0x3000, 0x2800, 0x3164)
+        assertEquals(odd.associateWith { CardButton.Open("Review it") }, odd.associateWith { card("rm a" + String(Character.toChars(it)) + "b").button })
+        assertEquals("at the end too", "rm a\\u3000", card("rm a\u3000").command)
+        assertEquals(CardButton.Open("Review it"), card("rm a\u3000").button)
+
+        val plain = card("echo  'h\u00E9llo \u4F60\u597D'\t# ok\nbun test \n")
+        assertEquals("echo  'h\u00E9llo \u4F60\u597D'\t# ok\nbun test", plain.command)
+        assertEquals(CardButton.Allow("Allow once"), plain.button)
+    }
+
+    @Test
     fun aRequestThatIsNoCommandIsReviewedInTheChat() {
         fun card(ask: ChatAsk) = build(only(chat("a", minute, RowStatus.NeedsYou), ChatDetail(ask = ask))).chat("a")
         val edit = card(HomeSamples.command("a", "Edit routes/upload.ts").copy(tool = ToolKind.Edit))

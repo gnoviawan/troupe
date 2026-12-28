@@ -172,21 +172,22 @@ class AgentSheetVoiceTest {
     }
 
     @Test
-    fun wordsAreInTheDraftBeforeThePhoneTurns() {
+    fun wordsAreHandedOverWithTheirStayBeforeThePhoneTurns() {
         val page = object : LifecycleOwner {
             override val lifecycle = LifecycleRegistry.createUnsafe(this)
         }
         page.lifecycle.currentState = Lifecycle.State.RESUMED
         val asked = mutableListOf<LauncherEvent>()
+        val stay = Any()
         val voice = StaticVoiceInput(VoicePhase.Listening(text = "run the", partial = "tests"), PickerFakes.dictationLanguages)
         composeRule.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides page) {
-                TroupeTheme(dark = true, reducedMotion = true) { HomeComposer(PickerFakes.newChat.copy(draft = ComposerDraft("Now")), onEvent = { asked += it }, voice = voice) }
+                TroupeTheme(dark = true, reducedMotion = true) { HomeComposer(PickerFakes.newChat.copy(draft = ComposerDraft("Now"), stay = stay), onEvent = { asked += it }, voice = voice) }
             }
         }
         composeRule.runOnIdle { page.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_STOP) }
         composeRule.waitForIdle()
-        assertEquals(listOf<LauncherEvent>(LauncherEvent.DraftChanged(ComposerDraft("Now run the tests"))), asked)
+        assertEquals(listOf<LauncherEvent>(LauncherEvent.Spoken("run the tests", stay)), asked)
     }
 
     /** A recognizer the test can watch: the calls it got, in order. */

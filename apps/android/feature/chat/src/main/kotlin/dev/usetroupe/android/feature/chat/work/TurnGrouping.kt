@@ -262,6 +262,45 @@ fun activityParentTurn(items: List<TurnTimelineItem>, group: TurnActivityItem): 
     return ParentTurn.Superseded
 }
 
+/** What the agent said, in its order, in a finished turn without an answer. [key] is the turn's last activity. */
+data class UnansweredTurn(val key: String, val messages: List<WorkMessage>) {
+    val text: String get() = joinedTurnText(messages)
+}
+
+/**
+ * The newest finished turn that has words of the agent, when those words are not an answer: a step came after
+ * them. Null when the newest words are an answer. A running turn does not count, nor does one without a word.
+ */
+fun latestUnansweredTurn(items: List<TurnTimelineItem>): UnansweredTurn? {
+    var key: String? = null
+    var running = false
+    val said = ArrayList<WorkMessage>()
+    fun turn(): UnansweredTurn? = key?.takeIf { !running && said.isNotEmpty() }?.let { UnansweredTurn(it, said.asReversed().toList()) }
+    for (item in items.asReversed()) {
+        when {
+            item is TurnActivityItem -> {
+                running = running || item.active
+                key = key ?: item.key
+                said += item.items.asReversed().mapNotNull { step ->
+                    (step as? TimelineItem.Message)?.message?.takeIf { it.role == MessageRole.Agent && hasSubstantiveText(it) }
+                }
+            }
+            item is TimelineItem.Message && item.message.role == MessageRole.Agent -> {
+                if (running || said.isEmpty()) return null
+                said += item.message
+            }
+            item is TimelineItem.Message && item.message.steered -> Unit
+            item is TimelineItem.Message || item is TimelineItem.Switch || item is TimelineItem.Worktree || item is TimelineItem.Reload -> {
+                turn()?.let { return it }
+                key = null
+                running = false
+                said.clear()
+            }
+        }
+    }
+    return turn()
+}
+
 /**
  * Whether a subagent still runs (`isSubagentRunning`, `tool-call-summary.ts:255-266`): only a
  * running record of a chat whose agent process is live can; a live-progress source holds it across
