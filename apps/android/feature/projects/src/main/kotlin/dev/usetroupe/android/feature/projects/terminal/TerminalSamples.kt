@@ -35,7 +35,7 @@ object TerminalSamples {
 
     private fun vite(time: String, message: String) = "${grey(time)} ${cyan("[vite]")} $message"
 
-    val project = ProjectEntry(id = "p-web", name = PROJECT, isCurrent = true, chatCount = 3)
+    val project = ProjectEntry(id = "p-web", name = PROJECT, isCurrent = true)
 
     private val viteBanner = listOf(
         "${grey("$")} bun run dev",

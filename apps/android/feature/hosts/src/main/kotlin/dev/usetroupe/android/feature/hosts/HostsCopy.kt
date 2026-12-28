@@ -37,18 +37,6 @@ object HostsCopy {
     const val ERROR_SERVER_UNREACHABLE = "Could not reach the server. Try again."
 
     // --- Host picker ----------------------------------------------------------
-    /** `remote-access-copy.ts` `picker.title`. */
-    const val PICKER_TITLE = "Computers"
-
-    /** `remote-access-copy.ts` `picker.thisWindow`. */
-    const val PICKER_THIS_WINDOW = "This window"
-
-    /** `remote-access-copy.ts` `thisComputer.tag`. */
-    const val PICKER_THIS_COMPUTER = "This computer"
-
-    /** `remote-access-copy.ts` `computers.lock`. */
-    const val LOCK_LABEL = "End-to-end encrypted only"
-
     /** `remote-access-copy.ts` `devices.lastSeen`. */
     const val LAST_SEEN = "Last seen {rel}"
 
@@ -64,24 +52,8 @@ object HostsCopy {
     /** `HostSwitcherRow.tsx:73`. */
     const val HOST_SAVED = "Saved"
 
-    /** `HostSwitcher.tsx:732`. */
-    const val ARCHIVED_GROUP = "Archived (local only)"
-
-    /** `HostSwitcher.tsx:747`. */
-    const val ADD_HOST = "Add host"
-
-    /** `HostSwitcher.tsx:779`. */
-    const val SERVER_QR_SETTINGS = "Server QR & settings"
-
-    /** `remote-access-copy.ts` `popover.settings`. */
-    const val REMOTE_ACCESS_SETTINGS = "Remote access settings"
-
-    /** Android only: the diagnostics row under Remote access settings. */
+    /** Android only: the diagnostics row of the computers. */
     const val COPY_CONNECTION_LOG = "Copy connection log"
-    const val CONNECTION_LOG_COPIED = "Connection log copied"
-
-    /** Android only: the action a screen reader announces on a host row. */
-    const val OPEN_HOST_ARIA = "Open {name}"
 
     /** `HostSwitcher.tsx:581`. */
     const val ERROR_INVALID_ADDRESS = "Enter a valid http:// or https:// host or pairing link."
@@ -101,7 +73,6 @@ object HostsCopy {
 
     /** `HostSwitcherRow.tsx:225,233-235,247`. */
     const val RENAME = "Rename"
-    const val RENAME_HOST_ARIA = "Rename {name}"
     const val ARCHIVE = "Archive"
     const val UNARCHIVE = "Unarchive"
 
