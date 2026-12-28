@@ -553,11 +553,14 @@ async fn a_restart_ends_what_ran_and_goes_on_with_what_waited() {
     let ana = target(&crew.state(), "ana").unwrap();
     let store = RoomStore::open(&dir.path().join(DB_FILE_NAME)).unwrap();
     let mut ids = Vec::new();
-    for text in ["Cut off", "Still waiting"] {
+    for text in ["Cut off", "Still waiting", "No place yet"] {
         let entries = store.post(GROUP, text, &[], vec![ana.clone()], None, now());
         ids.push(entries.unwrap()[1].id().to_string());
     }
     store.claim(&ids[0], now()).unwrap().unwrap();
+    // The host stopped while this one looked for a free place.
+    let looks = store.take(&ids[2], now()).unwrap().unwrap();
+    assert_eq!((looks.state, looks.started_at), (TurnState::Running, None));
     drop(store);
 
     let host = start(dir, crew, None);
@@ -566,6 +569,8 @@ async fn a_restart_ends_what_ran_and_goes_on_with_what_waited() {
     assert_eq!(cut_off.state, TurnState::Failed);
     assert_eq!(cut_off.reason.as_deref(), Some("host_stopped"));
     assert_eq!(host.ended(&ids[1]).await.state, TurnState::Done);
+    assert_eq!(host.ended(&ids[2]).await.state, TurnState::Done);
+    assert_eq!(times(&prompts, "Group · Launch\n\nNo place yet"), 1);
     assert_eq!(times(&prompts, "Group · Launch\n\nCut off"), 0);
     assert!(host.dir.path().join(DB_FILE_NAME).exists());
 }

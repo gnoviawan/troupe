@@ -33,6 +33,7 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     if p.s.turn_blocked(turn) {
         parts.push(blocked(p, turn));
     }
+    parts.extend(words::new_chat_words(turn).map(|words| note(p, words).key("new-chat")));
     let needs = p.s.turn_needs(turn);
     if parts.is_empty() && turn.open() {
         return waiting(p, turn);

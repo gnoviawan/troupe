@@ -134,7 +134,10 @@ fn a_bubble_stays_where_it_is_when_its_text_arrives() {
 #[test]
 fn a_waiting_turn_comes_last_until_it_starts() {
     let queued = json!({"state": "queued", "waiting": "busy", "startedAt": null});
-    let room = room(&[turn("t1", 1, queued), message("m2", 5)]);
+    let mut room = room(&[turn("t1", 1, queued), message("m2", 5)]);
+    assert_eq!(shown(&simple(&room)), ["m:m2", "t:t1"]);
+    // Taken, while the host looks for a free place for its agent.
+    room.changed(&json!({"entries": [turn("t1", 1, json!({"rev": 9, "state": "running", "startedAt": null}))]}));
     assert_eq!(shown(&simple(&room)), ["m:m2", "t:t1"]);
 }
 

@@ -125,6 +125,19 @@ pub(super) async fn start(
     send(acp, relay, store, member, opened, turn, cancel).await
 }
 
+/// Holds a place for the agent of `member` in `place` ([`super::open_agents`])
+/// until the answer is dropped. Before [`open`], for a caller that saves that
+/// its turn begins: from here on an agent may start for it.
+pub(super) async fn hold_place(
+    acp: &AcpManager,
+    store: &CrewStore,
+    member: &MemberId,
+    place: &Place,
+) -> Result<Option<Room>, StartError> {
+    let room = store.room(acp, member, place).await;
+    room.map_err(|NoRoom| StartError::Busy)
+}
+
 /// Opens the chat `member` has for `place`, for a turn of `origin`, or a new one
 /// when it has none that can go on. A chat that is not personal is live after
 /// this. When its agent does not have the session, cannot open one again, or
@@ -145,10 +158,7 @@ pub(super) async fn open(
     if origin == TurnOrigin::Host && is_paused(&state, member.as_str()) {
         return Err(StartError::Paused);
     }
-    let room = store
-        .room(acp, member, place)
-        .await
-        .map_err(|NoRoom| StartError::Busy)?;
+    let room = hold_place(acp, store, member, place).await?;
     let mut chat = open_place_chat(acp, store, member.as_str(), place, resolve)
         .await
         .map(SessionId)

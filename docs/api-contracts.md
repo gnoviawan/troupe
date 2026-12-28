@@ -1880,6 +1880,7 @@ An entry is a message or a turn. `seq` orders a conversation and never changes.
   `agent_did_not_start`, `chat_did_not_open`, `chat_unavailable`,
   `chat_refused_the_turn`, `cannot_ask_first` (see
   [Members that ask first](#members-that-ask-first)) or `crew_unavailable`.
+- `reason` of a turn that did not fail: `new_chat` (see Lost chat below), or `null`.
 - `reason` of a `refused` hand-off: `not_in_group`, `not_teammate`, `turn_cap`, `hop_cap`
   or `request_cap`. A hand-off refused with `waits_for_you` has no turn.
 - `cause` says why the turn exists: `message` (a person wrote), `handoff` (another member
@@ -1968,7 +1969,12 @@ How it runs:
   under the `Group · <group name>` line for a turn of a group.
 - **Restart:** a turn that ran when the host stopped is `failed` with `host_stopped` and
   is not sent again by itself. So is one whose agent was still starting. Queued turns
-  go on.
+  go on, and so does a `running` turn without `startedAt`: it was still waiting for a free
+  place for its agent.
+- **Lost chat:** when the member's chat for a group does not open any more, the turn goes on
+  in a new chat and has `reason` `new_chat`. This happens at once when the agent says that it
+  does not have the session, and otherwise after 3 failures in a row over at least 30 minutes.
+  The old chat stays to be read. The member's own chat is never replaced.
 - **Account change:** when the host cuts a turn off to move the chat to another account, the
   turn stays `running` while the chat goes on in a new turn. That turn's end and reply count.
   A turn that had already ended with the account's limit error stays ended, and what the

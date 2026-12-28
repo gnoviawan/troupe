@@ -122,6 +122,36 @@ fn a_command_sent_again_after_a_reopen_stores_nothing_new() {
 }
 
 #[test]
+fn a_taken_turn_has_not_begun_until_there_is_a_place_for_its_agent() {
+    let (store, _dir) = store();
+    let ids = post(&store, "Go", &["ana"], 1);
+    let id = &ids[1];
+    assert!(store.begin(id, 2).unwrap().is_none(), "still queued");
+    let taken = store.take(id, 3).unwrap().unwrap();
+    assert_eq!((taken.state, taken.started_at), (TurnState::Running, None));
+    let begun = store.begin(id, 4).unwrap().unwrap();
+    assert_eq!(begun.started_at, Some(4));
+    store.requeue(id, Waiting::Busy, 5).unwrap().unwrap();
+    let again = store.take(id, 6).unwrap().unwrap();
+    assert_eq!(again.started_at, None);
+}
+
+#[test]
+fn a_turn_that_began_a_new_chat_says_so_unless_it_fails() {
+    let (store, _dir) = store();
+    let ids = post(&store, "Go", &["ana", "ben"], 1);
+    for id in &ids[1..] {
+        run(&store, id);
+        let told = store.began_new_chat(id).unwrap().unwrap();
+        assert_eq!(told.reason.as_deref(), Some(NEW_CHAT));
+    }
+    let done = finish(&store, &ids[1], End::Done(Some("Here".to_string()))).unwrap();
+    assert_eq!(done.reason.as_deref(), Some(NEW_CHAT));
+    let failed = finish(&store, &ids[2], End::Failed("turn_failed")).unwrap();
+    assert_eq!(failed.reason.as_deref(), Some("turn_failed"));
+}
+
+#[test]
 fn a_turn_is_taken_once_and_ends_once() {
     let (store, _dir) = store();
     let ids = post(&store, "Go", &["ana"], 1);

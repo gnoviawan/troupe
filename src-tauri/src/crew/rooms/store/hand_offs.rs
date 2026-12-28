@@ -581,15 +581,15 @@ impl RoomStore {
 
 /// `turn` was claimed: what it tells about is decided, and with it its hop.
 /// A replies turn that has nothing to tell is stopped.
-pub(super) fn begin_report(tx: &Transaction<'_>, turn: &Turn) -> Result<()> {
+pub(super) fn begin_report(tx: &Transaction<'_>, turn: &Turn, now: i64) -> Result<()> {
     let taken = take(tx, turn)?;
     if turn.cause != Cause::Replies {
         return Ok(());
     }
     if taken == 0 {
         tx.execute(
-            "UPDATE entry SET state = 'stopped', finished_at = started_at WHERE id = ?1",
-            params![turn.id],
+            "UPDATE entry SET state = 'stopped', finished_at = ?2 WHERE id = ?1",
+            params![turn.id, now],
         )?;
         return Ok(());
     }

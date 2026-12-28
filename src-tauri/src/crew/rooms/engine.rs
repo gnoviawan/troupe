@@ -173,20 +173,37 @@ impl RoomsEngine {
         }
     }
 
-    /// Ends the turns a stopped host left running, which opens the queue.
+    /// Ends the turns a stopped host left running, which opens the queue. One
+    /// that only waited for a place waits again: no agent got anything of it.
     /// Nothing starts before that, so none of them is this host's.
     fn open(&self) -> bool {
         if self.is_open() {
             return true;
         }
         let cut_off = self.end_open(Scope::All, |turn| {
-            (turn.state == TurnState::Running).then_some(End::Failed("host_stopped"))
+            let began = turn.state == TurnState::Running && turn.started_at.is_some();
+            began.then_some(End::Failed("host_stopped"))
         });
-        match cut_off {
+        match cut_off.and_then(|_| self.queue_again()) {
             Ok(_) => self.open.store(true, Ordering::Release),
             Err(error) => log::error!("[crew-rooms] the queue stays closed: {error}"),
         }
         self.is_open()
+    }
+
+    /// Puts the turns that are taken and have not begun back in the queue.
+    fn queue_again(&self) -> rusqlite::Result<()> {
+        let mut changed = Vec::new();
+        for turn in self.store.open_turns(Scope::All)? {
+            if turn.state == TurnState::Running && turn.started_at.is_none() {
+                changed.extend(self.store.requeue(&turn.id, Waiting::Busy, now())?);
+            }
+        }
+        for turn in &changed {
+            log_turn("waits", turn);
+        }
+        self.send_changes(&changed);
+        Ok(())
     }
 
     fn is_open(&self) -> bool {
@@ -476,7 +493,7 @@ impl RoomsEngine {
             if seat(&self.crew.state(), turn).is_err() {
                 return Ok(None);
             }
-            let Some(taken) = self.store.claim(&turn.id, now())? else {
+            let Some(taken) = self.store.take(&turn.id, now())? else {
                 return Ok(None);
             };
             if taken.state != TurnState::Running {
@@ -664,13 +681,18 @@ impl RoomsEngine {
         let failed = |reason| Outcome::Ended(End::Failed(reason));
         let member = MemberId::parse(&turn.member_id).map_err(|_| failed("member_gone"))?;
         let refused = |error| self.not_started(error);
+        // Until each group has its own chats.
+        let place = Place::Personal;
+        let _place = post::hold_place(&self.acp, &self.crew, &member, &place)
+            .await
+            .map_err(refused)?;
+        self.begin(turn)?;
         // First, because the text depends on what the chat holds.
         let opened = post::open(
             &self.acp,
             &self.crew,
             &member,
-            // Until each group has its own chats.
-            &Place::Personal,
+            &place,
             self.resolve.as_ref(),
             turn.cause.origin(),
         )
@@ -678,6 +700,15 @@ impl RoomsEngine {
         .map_err(refused)?;
         if opened.is_new {
             log::info!("[crew-rooms] turn {} begins a new chat", turn.id);
+        }
+        if opened.replaces_lost {
+            match self.store.began_new_chat(&turn.id) {
+                Ok(changed) => self.send_changes(changed.as_slice()),
+                Err(error) => log::warn!(
+                    "[crew-rooms] that turn {} begins a new chat was not saved: {error}",
+                    turn.id
+                ),
+            }
         }
         let (content, record) = self.texts(turn, &opened.chat.0).map_err(failed)?;
         let request = post::Turn {
@@ -700,6 +731,23 @@ impl RoomsEngine {
         )
         .await
         .map_err(refused)
+    }
+
+    /// Saves that `turn` begins, before any agent starts for it. When that
+    /// cannot be saved it waits: a host that stops then would send it twice.
+    fn begin(&self, turn: &Turn) -> Result<(), Outcome> {
+        match self.store.begin(&turn.id, now()) {
+            Ok(Some(begun)) => {
+                self.send_changes(&[begun]);
+                Ok(())
+            }
+            // Stopped meanwhile, which is saved already.
+            Ok(None) => Err(Outcome::Ended(End::Stopped)),
+            Err(error) => {
+                log::warn!("[crew-rooms] turn {} could not begin: {error}", turn.id);
+                Err(Outcome::Wait(Waiting::Busy))
+            }
+        }
     }
 
     /// What becomes of a turn that did not start.

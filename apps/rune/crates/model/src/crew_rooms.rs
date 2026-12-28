@@ -233,7 +233,7 @@ impl Turn {
     fn at(&self) -> i64 {
         match (self.started_at.or(self.finished_at), self.state) {
             (Some(at), _) => at,
-            (None, TurnState::Queued) => i64::MAX,
+            (None, TurnState::Queued | TurnState::Running) => i64::MAX,
             (None, _) => self.created_at,
         }
     }
