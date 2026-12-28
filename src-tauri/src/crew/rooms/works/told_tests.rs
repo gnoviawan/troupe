@@ -111,6 +111,24 @@ fn the_persons_words_for_another_job_leave_the_running_one_as_it_is() {
     assert_eq!((works.len(), works[1].state), (2, CrewWorkState::Working));
 }
 
+/// A member that is told to stop says no more than that.
+#[test]
+fn a_stop_in_words_leaves_the_parts_on_the_card() {
+    let mut works = vec![new_work(told(CHAT, "answer", by_words()))];
+    let parts = works[0].parts.clone();
+    let mut short = told(CHAT, "message", by_words());
+    (short.goal, short.parts) = ("Stop".to_string(), Vec::new());
+    assert_eq!(refusal(&works, short.clone()), WorkRefused::OneAtATime);
+    short.goal = "Three suppliers".to_string();
+    assert_eq!(refusal(&works, short.clone()), WorkRefused::NothingOpen);
+
+    (short.goal, short.next) = ("Stop".to_string(), Wish::UserStopped);
+    call(&mut works, short).unwrap();
+    assert_eq!(works[0].why, Some(CrewWorkWhy::Stopped));
+    assert_eq!(works[0].parts, parts);
+    assert_eq!(works[0].goal, "Three suppliers");
+}
+
 #[test]
 fn a_part_whose_proof_is_missing_is_not_done() {
     let mut told = offered("answer");

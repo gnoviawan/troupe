@@ -108,8 +108,9 @@ impl WorkRefused {
                  call again with the same total and without user_stopped."
             }
             Self::NothingOpen => {
-                "No part is open, so there is nothing to go on with. Finish your reply without \
-                 this call."
+                "The list names no part, or all of them are done, so there is nothing to go on \
+                 with. If parts of a running job are missing, list all of its parts. If not, \
+                 finish your reply without this call."
             }
             Self::Over => {
                 "This job is over: the user stopped it, or it reached its end. Do nothing more \
@@ -280,6 +281,14 @@ impl Work {
         if !has_words && (changes_total || told.next == Wish::UserStopped) {
             return Err(WorkRefused::NeedsWords);
         }
+        if told.next == Wish::UserStopped {
+            // Whatever is in the list: what is done stays on the card.
+            self.end(CrewWorkWhy::Stopped, now);
+            return Ok(Vec::new());
+        }
+        if told.parts.is_empty() {
+            return Err(WorkRefused::NothingOpen);
+        }
         if has_words {
             self.goal = told.goal;
         }
@@ -289,9 +298,6 @@ impl Work {
             return Err(WorkRefused::TooMuch);
         }
         self.set_wish(told.next, told.wait_ms, told.why);
-        if told.next == Wish::UserStopped {
-            self.end(CrewWorkWhy::Stopped, now);
-        }
         Ok(left_out)
     }
 
