@@ -18,6 +18,7 @@ import dev.usetroupe.android.core.model.SessionSnapshot
 import dev.usetroupe.android.core.model.SetConfigOptionPayload
 import dev.usetroupe.android.core.model.SetModePayload
 import dev.usetroupe.android.core.model.SetModelPayload
+import dev.usetroupe.android.core.model.SteerPromptPayload
 import dev.usetroupe.android.core.model.TroupeJson
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.WsAgentSummary
@@ -206,6 +207,7 @@ class PicksHost(scope: CoroutineScope, spawn: String = Fixtures.SPAWN_REPLY_RESU
                 is SetModePayload -> "mode ${sent.modeId}"
                 is SetConfigOptionPayload -> "${sent.configId} ${sent.valueId.content}"
                 is SendPromptPayload -> "say ${sent.text}"
+                is SteerPromptPayload -> "steer ${sent.text}"
                 else -> null
             }
         }

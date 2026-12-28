@@ -42,6 +42,9 @@ class ComposerScreenshotTest {
     private fun launcher(name: String, state: LauncherUiState, dark: Boolean = true) =
         capture(name, dark) { HomePage(state) }
 
+    private fun agentsUnread(reading: Boolean) =
+        ComposerFakes.launcherTyping.copy(agentReady = false, banner = LauncherBanner.agentsUnread("Studio", reading))
+
     // Mirrors of the PWA captures.
     @Test fun homeComposer() = launcher("05a-new-chat-launcher", ComposerFakes.launcher)
 
@@ -97,6 +100,12 @@ class ComposerScreenshotTest {
     @Test fun launcherSavedIn() = launcher("launcher_banner_saved_in", ComposerFakes.launcherSavedIn)
 
     @Test fun launcherSavedInLight() = launcher("launcher_banner_saved_in_light", ComposerFakes.launcherSavedIn, dark = false)
+
+    @Test fun launcherAgentsUnread() = launcher("launcher_banner_agents_unread", agentsUnread(reading = false))
+
+    @Test fun launcherAgentsUnreadLight() = launcher("launcher_banner_agents_unread_light", agentsUnread(reading = false), dark = false)
+
+    @Test fun launcherReadingAgents() = launcher("launcher_banner_reading_agents", agentsUnread(reading = true))
 
     @Test fun launcherQuick() = launcher("launcher_quick_chat", ComposerFakes.launcherQuick)
 

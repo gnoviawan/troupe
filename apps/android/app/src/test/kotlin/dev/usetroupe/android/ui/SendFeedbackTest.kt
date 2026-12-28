@@ -14,6 +14,7 @@ import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
+import dev.usetroupe.android.fakes.FakeConnectors
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
 import dev.usetroupe.android.feature.chat.composer.BannerAction
@@ -516,6 +517,29 @@ class SendFeedbackTest {
         runCurrent()
         assertNull("the agent is up", phone.notice)
         assertTrue("and nothing was sent in place of the cleared message", phone.ws.submitted.isEmpty())
+    }
+
+    @Test
+    fun aStartThatWaitsForTheConnectorsSaysSo() = runTest(main.dispatcher) {
+        val up = CompletableDeferred<Unit>()
+        val computer = FakeConnectors()
+        val phone = Phone(
+            this,
+            FakeWorkspace().apply {
+                agentStart = up::await
+                composerConnectors = computer
+            },
+        )
+        phone.open("c2")
+        phone.send("Take your time")
+        assertEquals(ThinkingStep.StartingAgent(claude), phone.step)
+
+        computer.holdsStart.value = true
+        runCurrent()
+        assertEquals(ThinkingStep.ReadingConnectors, phone.step)
+        computer.holdsStart.value = false
+        runCurrent()
+        assertEquals(ThinkingStep.StartingAgent(claude), phone.step)
     }
 
     @Test
