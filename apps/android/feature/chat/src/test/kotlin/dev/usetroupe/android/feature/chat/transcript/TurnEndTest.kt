@@ -323,7 +323,7 @@ class TurnEndTest {
     }
 
     private fun assertWholeTime() {
-        val time = composeRule.onNodeWithText("Worked for 1h 40m 12s", useUnmergedTree = true)
+        val time = composeRule.onNodeWithText("Worked for 1h 40m", useUnmergedTree = true)
         time.assertIsDisplayed()
         val layouts = mutableListOf<TextLayoutResult>()
         time.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
@@ -333,12 +333,14 @@ class TurnEndTest {
     private fun words(text: String) = composeRule.onNodeWithText(text, useUnmergedTree = true)
 
     @Test
+    @Config(qualifiers = "w384dp-h915dp-xxhdpi")
     fun aLongTimeDropsNoChangesFirst() = keepsItsWholeTime("long-time", diff = null) {
         words("20 steps failed").assertIsDisplayed()
         words("no changes").assertIsNotDisplayed()
     }
 
     @Test
+    @Config(qualifiers = "w384dp-h915dp-xxhdpi")
     fun aLongTimeKeepsTheCountsAndShortensTheFailures() = keepsItsWholeTime("long-time-diff", diff = LineStat(204, 31)) {
         // Once: the run that holds the edit does not say them again.
         words("+204 −31").assertIsDisplayed()

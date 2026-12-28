@@ -191,7 +191,7 @@ fun ToolCallCard(call: WorkToolCall, modifier: Modifier = Modifier, initiallyOpe
                 }
             }
             val elapsed = when {
-                background != null -> formatSubagentElapsed((background.endedAtMs ?: env.nowMs) - background.startedAtMs)
+                background != null -> formatStepDuration((background.endedAtMs ?: env.nowMs) - background.startedAtMs)
                 durationMs != null -> formatToolDuration(durationMs)
                 else -> null
             }
