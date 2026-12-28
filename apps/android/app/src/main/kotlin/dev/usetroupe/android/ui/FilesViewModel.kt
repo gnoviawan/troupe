@@ -3,6 +3,7 @@ package dev.usetroupe.android.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.core.data.composer.FileMention
+import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.workspace.FsEntry
 import dev.usetroupe.android.core.data.workspace.GitCommit
 import dev.usetroupe.android.core.data.workspace.GitCommitDetail
@@ -49,6 +50,7 @@ import dev.usetroupe.android.feature.projects.files.GitOutcome
 import dev.usetroupe.android.feature.projects.files.LoadPhase
 import dev.usetroupe.android.feature.projects.files.NewEntry
 import dev.usetroupe.android.feature.projects.files.TreeUiState
+import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.SessionPort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -86,6 +88,9 @@ sealed interface FilesNav {
     data class OpenCommitDiff(val hash: String, val path: String) : FilesNav
 
     data object OpenProjects : FilesNav
+
+    /** The project is on another branch than the last read said. It comes after the switch, whatever page shows by then. */
+    data object BranchChanged : FilesNav
 
     /** Leave the screen on top (the viewer after Discard, a search hit already open). */
     data object Back : FilesNav
@@ -226,11 +231,13 @@ class FilesViewModel(
     }
 
     private val checkouts: Flow<Checkout?> = sessions.workspace.flatMapLatest { workspace ->
-        workspace?.projects?.map { projects ->
-            val project = projects.projects.firstOrNull { it.id == projects.activeProjectId }
-            project?.path?.let { Checkout(workspace.hostId, project.id.value, project.name, it.trimEnd('/').ifEmpty { "/" }) }
-        } ?: flowOf(null)
+        workspace?.projects?.map { checkoutOf(workspace, it) } ?: flowOf(null)
     }.distinctUntilChanged()
+
+    private fun checkoutOf(workspace: HostWorkspace, projects: ProjectsState): Checkout? {
+        val project = projects.projects.firstOrNull { it.id == projects.activeProjectId }
+        return project?.path?.let { Checkout(workspace.hostId, project.id.value, project.name, it.trimEnd('/').ifEmpty { "/" }) }
+    }
 
     val state: StateFlow<FilesUiState> = combine(model, writable) { m, write -> rootUi(m, write) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FilesUiState())
@@ -242,15 +249,19 @@ class FilesViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HistoryUiState())
 
     init {
-        viewModelScope.launch {
-            checkouts.collect { checkout ->
-                val loaded = model.value.checkout
-                if (checkout != loaded) {
-                    model.value = FilesModel(checkout = checkout)
-                    if (checkout != null && opened) reload()
-                }
-            }
-        }
+        viewModelScope.launch { checkouts.collect(::start) }
+    }
+
+    private fun start(checkout: Checkout?) {
+        if (checkout == model.value.checkout) return
+        model.value = FilesModel(checkout = checkout)
+        if (checkout != null && opened) reload()
+    }
+
+    /** Puts [segment] of the app's project on the tab's first page; [checkouts] may not have said the project yet. */
+    fun show(segment: FilesSegment) {
+        sessions.workspace.value?.let { start(checkoutOf(it, it.projects.value)) }
+        model.update { it.copy(segment = segment, notice = null) }
     }
 
     private val api: WorkspaceApi? get() = sessions.workspace.value?.files
@@ -347,6 +358,10 @@ class FilesViewModel(
                 stat = (stat.await() as? WorkspaceResult.Ok)?.value,
                 context = (context.await() as? WorkspaceResult.Ok)?.value,
             )
+            val before = model.value
+            if (before.checkout == checkout && before.changes.loaded && snapshot.context?.branch != before.git.context?.branch) {
+                _nav.tryEmit(FilesNav.BranchChanged)
+            }
             model.update { m ->
                 if (m.checkout != checkout) return@update m
                 val error = (s as? WorkspaceResult.Failed)?.let { gitError(it) }

@@ -260,6 +260,17 @@ class FilesViewModelTest {
     }
 
     @Test
+    fun aBranchSwitchIsToldOnceTheComputerIsOnIt() = runTest(main.dispatcher) {
+        val h = harness()
+        assertEquals(emptyList<FilesNav>(), h.navs)
+        h.vm.onEvent(FilesEvent.SwitchBranch("feature"))
+        assertEquals("feature", h.host.branch)
+        assertEquals(listOf<FilesNav>(FilesNav.BranchChanged), h.navs)
+        h.vm.onEvent(FilesEvent.Refresh)
+        assertEquals(listOf<FilesNav>(FilesNav.BranchChanged), h.navs)
+    }
+
+    @Test
     fun aReadOnlyComputerSaysSoAndCannotCommit() = runTest(main.dispatcher) {
         val h = harness(link = LinkState.Connected(write = false))
         h.host.disk["README.md"] = "edited"

@@ -73,6 +73,7 @@ class ParityScreensTest {
             settings = SettingsViewModel(
                 InMemoryConnectionSettings(),
                 hosts,
+                sessions,
                 InMemoryAppearanceSettings(),
                 AboutThisPhone("Pixel 9", "0.1.0-staging"),
             ) { "" },

@@ -17,6 +17,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -113,6 +117,9 @@ fun ScopeHeader(scope: ScopeUi, onOpen: () -> Unit, modifier: Modifier = Modifie
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
     val largeText = LocalDensity.current.fontScale >= LARGE_TEXT
+    // From the first drop on, so that the return is read out too.
+    var dropped by remember { mutableStateOf(false) }
+    if (scope.link == ScopeLink.Reconnecting || scope.link == ScopeLink.Offline) dropped = true
     Row(
         modifier.fillMaxWidth().heightIn(min = TroupeLayout.PageHeaderTwoLines).padding(start = TroupeLayout.TextEdge - PRESS_INSET, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -126,7 +133,7 @@ fun ScopeHeader(scope: ScopeUi, onOpen: () -> Unit, modifier: Modifier = Modifie
                 .semantics {
                     contentDescription = scope.label
                     heading()
-                    if (scope.link == ScopeLink.Reconnecting || scope.link == ScopeLink.Offline) liveRegion = LiveRegionMode.Polite
+                    if (dropped) liveRegion = LiveRegionMode.Polite
                 }
                 .heightIn(min = 52.dp)
                 .padding(horizontal = PRESS_INSET),
@@ -209,15 +216,25 @@ private fun ScopeLine(scope: ScopeUi) {
     }
 }
 
-/** The same words over two lines: one line of large text has no room for the computer's name. */
+/**
+ * The same for large text, where one line has no room for all of it: the name on a line of its own,
+ * then the words of the link and the branch over at most two. What does not fit is cut from the end,
+ * so a long name or branch never costs the words.
+ */
 @Composable
-private fun ScopeLines(scope: ScopeUi) = Text(
-    text = (scope.computer ?: ScopeUi.NO_COMPUTER) + scope.linkWords + scope.branchWords,
-    style = TroupeTheme.typography.meta,
-    color = TroupeTheme.colors.mutedForeground,
-    maxLines = 2,
-    overflow = TextOverflow.Ellipsis,
-)
+private fun ScopeLines(scope: ScopeUi) = Column {
+    @Composable
+    fun Line(text: String, maxLines: Int) = Text(
+        text = text,
+        style = TroupeTheme.typography.meta,
+        color = TroupeTheme.colors.mutedForeground,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+    )
+    Line(scope.computer ?: ScopeUi.NO_COMPUTER, maxLines = 1)
+    val rest = (scope.linkWords + scope.branchWords).trimStart(',', ' ', '\u00B7')
+    if (rest.isNotEmpty()) Line(rest, maxLines = 2)
+}
 
 /** The press fill starts this much before the text, which stays on the text edge. */
 private val PRESS_INSET = 8.dp

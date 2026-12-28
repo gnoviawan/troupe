@@ -10,6 +10,7 @@ import dev.usetroupe.android.core.data.domain.SwitchGateInputs
 import dev.usetroupe.android.core.data.domain.SwitchOutcome
 import dev.usetroupe.android.core.data.domain.SwitchState
 import dev.usetroupe.android.core.data.domain.SwitchTarget
+import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
@@ -38,6 +39,7 @@ import dev.usetroupe.android.core.data.domain.RenameProjectResult
 import dev.usetroupe.android.core.data.domain.SetDefaultResult
 import dev.usetroupe.android.core.data.domain.StopResult
 import dev.usetroupe.android.core.data.domain.SubmitResult
+import dev.usetroupe.android.core.data.domain.TranscriptFold
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.domain.pageTail
 import dev.usetroupe.android.core.data.workspace.BugReportApi
@@ -48,6 +50,7 @@ import dev.usetroupe.android.core.data.workspace.GitDiffStat
 import dev.usetroupe.android.core.data.workspace.HttpWorkspaceApi
 import dev.usetroupe.android.core.data.workspace.LinkPreviewApi
 import dev.usetroupe.android.core.data.workspace.WorkspaceApi
+import dev.usetroupe.android.core.data.workspace.WorktreeApi
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ChatAsk
 import dev.usetroupe.android.core.model.ChatDetail
@@ -59,11 +62,13 @@ import dev.usetroupe.android.core.model.StopSubagentPayload
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
 import dev.usetroupe.android.core.net.ws.WsResult
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
@@ -96,8 +101,23 @@ interface HostWorkspace {
     /** The computer's connectors: list, catalog, installs, sign-in and restarts; null where there is no computer to ask. */
     val connectors: HostConnectors? get() = null
 
+    /** The project's branches and worktrees (`/worktree/`); null where no host answers them. */
+    val worktrees: WorktreeApi? get() = null
+
+    /** What each agent offers a new chat, by config id, for the agents [loadCatalog] or [askAgent] found one of. */
+    val agentCatalogs: StateFlow<Map<String, SessionControls>> get() = NO_CATALOGS
+
+    /** Reads what this phone last knew [configId]'s agent offers. */
+    suspend fun loadCatalog(configId: String) = Unit
+
+    /** Has [entry]'s agent say what it offers, without a chat; null where no host answers that. */
+    suspend fun askAgent(project: Project, entry: ComposerAgentEntry): AskResult? = null
+
     /** Whether replies draw their `openui` blocks as cards: one setting for every device of this computer. */
     val cards: StateFlow<Boolean>
+
+    /** The computer has said how [cards] is set; until then it is only the default. */
+    val cardsKnown: StateFlow<Boolean> get() = Known
 
     /** False when the computer did not save it. */
     suspend fun setCards(on: Boolean): Boolean
@@ -191,7 +211,12 @@ interface HostWorkspace {
      */
     suspend fun respondElicitation(requestId: String, agentId: AgentId, reply: ElicitationReply): ElicitationResult
 
-    /** [effort] is the agent's thought-level option id and the picked value. The host echoes the first prompt under [turnId]. */
+    /**
+     * [effort] is the agent's thought-level option id and the picked value. The host echoes the first
+     * prompt under [turnId]. [cwd] is the worktree the chat runs in, null for the project's folder.
+     * An agent that refuses [modeId] gets no prompt and no chat stays; [modePicked] is false for the
+     * default the launcher shows, which only holds back an agent that starts in a looser mode.
+     */
     suspend fun newChat(
         project: Project?,
         entry: ComposerAgentEntry,
@@ -200,6 +225,9 @@ interface HostWorkspace {
         blocks: PromptBlocks?,
         effort: Pair<String, JsonPrimitive>?,
         turnId: TurnId,
+        cwd: String? = null,
+        modeId: String? = null,
+        modePicked: Boolean = true,
     ): NewChatResult
 
     /**
@@ -207,6 +235,9 @@ interface HostWorkspace {
      * [controls] has them only for a chat this phone opened; null when the host kept none.
      */
     suspend fun storedControls(chatId: SessionId): SessionControls? = null
+
+    /** The last [messages] messages of [chatId] without opening it; null when the computer has none to give. */
+    suspend fun chatTail(chatId: SessionId, messages: Int): TranscriptModel? = null
 
     suspend fun reopen(chat: ChatSummary): ReopenResult
 
@@ -249,6 +280,9 @@ interface HostWorkspace {
     val accountMoves: AccountMoves? get() = null
 }
 
+private val NO_CATALOGS: StateFlow<Map<String, SessionControls>> = MutableStateFlow(emptyMap())
+private val Known: StateFlow<Boolean> = MutableStateFlow(true)
+
 /** What `stop_subagent` answered. */
 sealed interface SubagentStopResult {
     /** The agent was asked; it confirms by ending the record as cancelled. */
@@ -281,7 +315,15 @@ class DomainWorkspace(
 
     override fun limit(chatId: SessionId): Flow<ChatLimit?> = domain.limits.of(chatId)
 
+    override val worktrees: WorktreeApi = WorktreeApi(http)
+    override val agentCatalogs: StateFlow<Map<String, SessionControls>> get() = domain.catalogs.catalogs
+
+    override suspend fun loadCatalog(configId: String) = domain.catalogs.load(configId)
+
+    override suspend fun askAgent(project: Project, entry: ComposerAgentEntry): AskResult = domain.actions.askControls(project, entry)
+
     override val cards: StateFlow<Boolean> get() = domain.settings.cards
+    override val cardsKnown: StateFlow<Boolean> get() = domain.settings.loaded
 
     override suspend fun setCards(on: Boolean): Boolean = domain.settings.setCards(on)
 
@@ -362,12 +404,28 @@ class DomainWorkspace(
         blocks: PromptBlocks?,
         effort: Pair<String, JsonPrimitive>?,
         turnId: TurnId,
-    ): NewChatResult =
-        domain.actions.newChat(project, entry, draft = draft, modelId = modelId, blocks = blocks, configOption = effort, turnId = turnId)
+        cwd: String?,
+        modeId: String?,
+        modePicked: Boolean,
+    ): NewChatResult = domain.actions.newChat(
+        project,
+        entry,
+        draft = draft,
+        modelId = modelId,
+        blocks = blocks,
+        modeId = modeId,
+        configOption = effort,
+        turnId = turnId,
+        cwd = cwd,
+        modePicked = modePicked,
+    )
 
     // Not seeded into the picker: held controls win over a page, so a stale one would stick.
     override suspend fun storedControls(chatId: SessionId): SessionControls? =
         link.pageTail(chatId, limit = 1)?.let { SessionControls(models = it.models, modes = it.modes, configOptions = it.configOptions.orEmpty()) }
+
+    override suspend fun chatTail(chatId: SessionId, messages: Int): TranscriptModel? =
+        link.pageTail(chatId, limit = messages)?.let { withContext(Dispatchers.Default) { TranscriptFold.fromHistory(chatId, it) } }
 
     override suspend fun reopen(chat: ChatSummary): ReopenResult = domain.actions.openChat(chat)
 

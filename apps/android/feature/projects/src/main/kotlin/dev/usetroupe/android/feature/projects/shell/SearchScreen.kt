@@ -28,7 +28,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,7 +72,7 @@ fun SearchScreen(search: SearchUi, onEvent: (ShellEvent) -> Unit, onBack: () -> 
             verticalAlignment = Alignment.CenterVertically,
         ) {
             HeaderAction(TroupeIcons.ArrowLeft, "Back", onClick = onBack)
-            SearchField(search.query, onQuery = { onEvent(ShellEvent.SetSearch(it)) }, modifier = Modifier.weight(1f))
+            SearchField(search.query, search.opening, onQuery = { onEvent(ShellEvent.SetSearch(it)) }, modifier = Modifier.weight(1f))
         }
         Filters(search.filter, onPick = { onEvent(ShellEvent.SetSearchFilter(it)) })
         if (search.rows.isEmpty()) {
@@ -146,15 +145,16 @@ private fun NoMatch(query: String) {
 }
 
 /**
- * Focused when the page opens, so the keyboard is there. The field owns its text: [query] seeds it,
- * and the answer to a letter never comes back into it.
+ * Focused when the page opens, so the keyboard is there. The field owns its text while it shows:
+ * [query] seeds it, and the answer to a letter never comes back into it. It is not saved by itself, or
+ * it would come back over the list of another query.
  */
 @Composable
-private fun SearchField(query: String, onQuery: (String) -> Unit, modifier: Modifier) {
+private fun SearchField(query: String, opening: Int, onQuery: (String) -> Unit, modifier: Modifier) {
     val colors = TroupeTheme.colors
     val style = TroupeTheme.typography.field.copy(color = colors.foreground)
     val focus = remember { FocusRequester() }
-    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(query, TextRange(query.length))) }
+    var field by remember(opening) { mutableStateOf(TextFieldValue(query, TextRange(query.length))) }
     LaunchedEffect(Unit) { focus.requestFocus() }
     fun change(next: TextFieldValue) {
         val changed = next.text != field.text

@@ -5,6 +5,7 @@
 # - shell-home; tab-terminal (the Terminal tab, U07b, with its New terminal button),
 #   tab-files (the Files tab, U08), tab-github (the GitHub tab, U09); tab-chats (the Chats
 #   tab is Home again);
+# - search-words (words narrow the list), search-again (the next search starts empty);
 # - settings-avatar (the avatar opens Settings);
 # - needs-you (a chat waiting on a permission heads Home under "Needs you" and the Chats tab
 #   counts it), needs-you-open (its row opens the chat), needs-you-answered (its turn ended,
@@ -64,10 +65,43 @@ appId: ${APP_ID}
     timeout: 10000
 - takeScreenshot: tab-chats
 
+# Search: words narrow the list, and a second search some seconds later starts with an empty
+# field over every chat.
+- tapOn: "Search chats"
+- extendedWaitUntil:
+    visible: "Needs you"
+    timeout: 10000
+- inputText: "needs you"
+- extendedWaitUntil:
+    notVisible: "(?s).*U02 beta chat, .*"
+    timeout: 10000
+- assertVisible: "(?s).*U02 needs you, .*"
+- assertVisible: "Clear search"
+- takeScreenshot: search-words
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Search chats"
+    timeout: 10000
+- runScript:
+    file: scripts/wait.js
+    env:
+      SECONDS: 7
+- tapOn: "Search chats"
+- extendedWaitUntil:
+    visible: "(?s).*U02 beta chat, .*"
+    timeout: 10000
+- assertVisible: "(?s).*U02 needs you, .*"
+- assertNotVisible: "Clear search"
+- takeScreenshot: search-again
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Search chats"
+    timeout: 10000
+
 # Settings from the avatar, and back to Home.
 - tapOn: "Settings"
 - extendedWaitUntil:
-    visible: "Account"
+    visible: "This phone"
     timeout: 10000
 - takeScreenshot: settings-avatar
 - back

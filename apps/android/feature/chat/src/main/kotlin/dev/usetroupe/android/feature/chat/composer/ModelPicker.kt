@@ -70,15 +70,23 @@ fun filterModels(models: List<ModelChoice>, query: String): List<ModelChoice> {
 fun pillDescription(picker: ModelPickerState): String {
     val mode = picker.options.filterIsInstance<AgentOption.Choice>().firstOrNull { it.isMode }?.current
     return listOfNotNull(
-        if (picker.models == ModelListState.UntilStart) "Default model" else picker.label,
+        if (picker.models == ModelListState.UntilStart) DEFAULT_MODEL else picker.label,
         picker.note ?: picker.effortLabel,
         mode?.let { "${modeChipLabel(it.value, it.name)} mode" },
+        modeWarning(picker.agentId, mode?.value),
         picker.agentName,
     ).joinToString(". ")
 }
 
+/** What the mode's colour says, for TalkBack. */
+private fun modeWarning(agentId: String?, modeId: String?): String? = when {
+    isRiskyMode(agentId, modeId) -> "Never asks"
+    isUnknownMode(agentId, modeId) -> UNKNOWN_MODE
+    else -> null
+}
+
 /** The pill shows the mode's icon for any mode but Ask first (chat spec v2 B3). */
-fun pillShowsMode(modeId: String?): Boolean = modeId != null && modeId != "default"
+fun pillShowsMode(modeId: String?): Boolean = !modeId.isNullOrEmpty() && modeId != "default"
 
 /** The effort follows the model name only once a model is known (`AgentModelSelector.tsx:299-301`). */
 fun pillEffort(picker: ModelPickerState): String? = picker.effortLabel?.takeIf { picker.modelName != null }
@@ -177,9 +185,9 @@ internal fun ModelPill(picker: ModelPickerState, onClick: () -> Unit, modifier: 
         val mode = picker.modeId
         if (pillShowsMode(mode)) {
             Icon(
-                modeIcon(mode),
+                modeIcon(picker.agentId, mode),
                 contentDescription = null,
-                tint = if (isRiskyMode(mode) && enabled) colors.warning else quiet,
+                tint = if (modeWarning(picker.agentId, mode) != null && enabled) colors.warning else quiet,
                 modifier = Modifier.size(15.dp).testTag("pill-mode"),
             )
         }
@@ -275,13 +283,13 @@ private fun ModelSheetRoot(picker: ModelPickerState, onEvent: (ModelPickerEvent)
     model.hint?.let { AgentHintRow(it) }
     model.settings.filterIsInstance<SettingRow.Segmented>().forEach { row ->
         SectionLabel(row.label)
-        Segmented(row, picker.enabled, onPick = { value -> picker.choice(row.optionId)?.let { optionPick(it, value) }?.let(onEvent) })
+        Segmented(row, picker.enabled, onPick = { value -> picker.choice(row.optionId)?.let { optionPick(it, value, picker.agentId) }?.let(onEvent) })
     }
     model.settings.filterIsInstance<SettingRow.Mode>().forEach { row ->
         SheetGroup(label = row.label) {
             SheetRow(
                 title = row.valueName ?: "Choose a mode",
-                leading = { ModeGlyph(row.value) },
+                leading = { ModeGlyph(picker.agentId, row.value) },
                 chevron = true,
                 enabled = picker.enabled,
                 onClick = { onEvent(ModelPickerEvent.OpenOption(row.optionId)) },
@@ -354,12 +362,12 @@ private fun AgentRow(picker: ModelPickerState, agent: AgentChoice, onEvent: (Mod
 }
 
 @Composable
-private fun ModeGlyph(modeId: String?) {
+private fun ModeGlyph(agentId: String?, modeId: String?) {
     val colors = TroupeTheme.colors
     Icon(
-        modeIcon(modeId),
+        modeIcon(agentId, modeId),
         contentDescription = null,
-        tint = if (isRiskyMode(modeId)) colors.warning else colors.mutedForeground,
+        tint = if (modeWarning(agentId, modeId) != null) colors.warning else colors.mutedForeground,
         modifier = Modifier.size(18.dp),
     )
 }
@@ -620,15 +628,15 @@ private fun ChoiceView(picker: ModelPickerState, optionId: String, onEvent: (Mod
         option.choices.forEach { choice ->
             SheetRow(
                 title = if (option.isMode) modeChipLabel(choice.value, choice.name) else choice.name,
-                subtitle = choice.description,
+                subtitle = if (option.isMode) modeDetail(picker.agentId, choice.value, choice.description) else choice.description,
                 leading = if (option.isMode) {
-                    { ModeGlyph(choice.value) }
+                    { ModeGlyph(picker.agentId, choice.value) }
                 } else {
                     null
                 },
                 selected = choice.value == option.value,
                 enabled = picker.enabled && !choice.unavailable,
-                onClick = { onEvent(optionPick(option, choice.value) ?: ModelPickerEvent.Back) },
+                onClick = { onEvent(optionPick(option, choice.value, picker.agentId) ?: ModelPickerEvent.Back) },
                 modifier = Modifier.testTag("picker-choice-${choice.value}"),
             )
         }

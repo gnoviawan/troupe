@@ -10,8 +10,10 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -202,7 +204,7 @@ class ScopeSheetTest {
         val actions = ShellReducer.reduce(home.open(), ShellEvent.OpenProjectActions("troupe-web"))
         show(actions)
         picture("scope_sheet_project")
-        composeRule.onNode(hasText("Set as host default") and hasText("It is the host default")).assertIsNotEnabled()
+        composeRule.onNode(hasText("Set as default project") and hasText("It is the default project")).assertIsNotEnabled()
         composeRule.onNodeWithText("Rename project").performClick()
         assertEquals(listOf(ShellEvent.StartRenameProject), events)
     }
@@ -214,6 +216,20 @@ class ScopeSheetTest {
         composeRule.onNodeWithContentDescription("Project name").performTextReplacement("api")
         composeRule.onNodeWithText("Save").performClick()
         assertEquals(listOf(ShellEvent.ChangeRenameDraft("api"), ShellEvent.CommitRenameProject), events)
+    }
+
+    @Test
+    fun aPhoneThatCanOnlyViewHasNoProjectActions() {
+        show(home.copy(canWrite = false).open())
+        composeRule.onNode(hasText("billing-api") and hasClickAction()).performTouchInput { longClick() }
+        assertEquals(emptyList<ShellEvent.OpenProjectActions>(), events.filterIsInstance<ShellEvent.OpenProjectActions>())
+    }
+
+    @Test
+    fun aComputerThatTakesNoRemoteAccessSaysSoAsTheHeaderDoes() {
+        show(home.copy(link = HostLink(ScopeLink.NotAllowed)).open())
+        composeRule.onNodeWithText("remote access is off", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("${home.hosts.first { it.isActive }.name}, remote access is off").assertIsDisplayed()
     }
 
     private fun search(query: String, filter: SearchFilter? = null, from: List<HomeChat> = chats) =
@@ -265,6 +281,20 @@ class ScopeSheetTest {
         composeRule.onNodeWithText("Unread").performClick()
         composeRule.onNodeWithContentDescription("Clear search").performClick()
         assertEquals(listOf(ShellEvent.SetSearchFilter(null), ShellEvent.SetSearchFilter(SearchFilter.Unread), ShellEvent.SetSearch("")), events)
+    }
+
+    /** The words live as long as the list they were asked of: a process death takes both. */
+    @Test
+    fun theFieldComesBackWithTheWordsOfTheList() {
+        val restoration = StateRestorationTester(composeRule)
+        var shown = search("claude")
+        restoration.setContent {
+            TroupeTheme(dark = true, reducedMotion = true) { SearchScreen(shown, events::add, onBack = {}) }
+        }
+        composeRule.onNodeWithContentDescription("Search").assertTextEquals("claude")
+        shown = search("")
+        restoration.emulateSavedInstanceStateRestore()
+        composeRule.onNodeWithText("Title, agent, branch or model", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test

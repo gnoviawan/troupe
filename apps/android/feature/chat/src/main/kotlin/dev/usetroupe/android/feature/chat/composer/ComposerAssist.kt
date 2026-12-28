@@ -1,6 +1,7 @@
 package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.runtime.Immutable
+import dev.usetroupe.android.core.data.composer.ChatMention
 import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.composer.MentionTrigger
 import dev.usetroupe.android.core.data.composer.PendingAttachment
@@ -8,15 +9,18 @@ import dev.usetroupe.android.core.data.composer.PromptToken
 import dev.usetroupe.android.core.data.composer.Scored
 import dev.usetroupe.android.core.data.composer.SlashItem
 import dev.usetroupe.android.core.data.composer.SlashTrigger
+import dev.usetroupe.android.core.data.composer.TroupeTool
+import dev.usetroupe.android.core.data.composer.chatItems
 import dev.usetroupe.android.core.data.composer.commandItems
 import dev.usetroupe.android.core.data.composer.findMentionTrigger
 import dev.usetroupe.android.core.data.composer.findSlashTrigger
 import dev.usetroupe.android.core.data.composer.rankByFields
 import dev.usetroupe.android.core.data.composer.skillItems
+import dev.usetroupe.android.core.data.composer.toolItems
 import dev.usetroupe.android.core.data.workspace.AgentSkill
 import dev.usetroupe.android.core.model.AvailableCommand
 
-/** The `/search/file-names` answer behind the `@` menu, for one query. */
+/** The `/search/file-names` answer behind the `@` menu and the sheet's Files and chats, for one query. */
 @Immutable
 sealed interface FileSearch {
     /** A bare `@`: nothing searched yet. */
@@ -42,9 +46,19 @@ enum class AssistFailure {
     Failed,
 }
 
-/** The sheet's search text, a dismissed menu and the attach refusal: what this device keeps. */
+/** A page of the `+` sheet, behind the row of its name. */
+enum class AddPage(val title: String) {
+    Mention("Files and chats"),
+    Skills("Skills and commands"),
+    Tools("Troupe tools"),
+}
+
+/** The sheet's page and search text, a dismissed menu and the attach refusal: what this device keeps. */
 @Immutable
 data class AssistLocal(
+    /** The page open in the sheet; null is its first view. */
+    val page: AddPage? = null,
+    /** The search text of [page]. */
     val sheetQuery: String = "",
     /** The draft offset of the `@` or `/` whose menu Back closed; typing elsewhere opens menus again. */
     val dismissedAt: Int? = null,
@@ -56,7 +70,8 @@ data class AssistLocal(
 
 /**
  * What the `+` sheet and the `@` and `/` menus offer. The wiring fills the session's [commands],
- * the host's [skills] and the [files] for the `@` query; [local] is the device's own state.
+ * the host's [skills] and the [files] for the query of the `@` or of the sheet; [local] is the
+ * device's own state.
  */
 @Immutable
 data class ComposerAssist(
@@ -73,10 +88,25 @@ data class ComposerAssist(
     /** No chat session yet (new chat): the agent has listed no commands, so only skills show. */
     val beforeSession: Boolean = false,
     val files: FileSearch = FileSearch.Idle,
+    /** The files the project changed since its last commit, for a mention without a query. */
+    val changed: List<FileMention> = emptyList(),
+    /** The other chats of the computer, newest first. */
+    val chats: List<ChatMention> = emptyList(),
+    /** Whose files and chats these are; null while unknown. */
+    val computerName: String? = null,
     val local: AssistLocal = AssistLocal(),
 ) {
     /** The sheet's skills and commands for its search field. */
     val sheetSections: List<SlashSection> get() = bestFirst(itemSections(local.sheetQuery))
+
+    /** How many skills and commands there are. */
+    val itemCount: Int get() = itemSections("").sumOf { it?.value?.rows?.size ?: 0 }
+
+    /** The sheet's files for its search field. */
+    val sheetFiles: FileSearch get() = searchFor(local.sheetQuery.trim())
+
+    /** The sheet's chats for its search field. */
+    val sheetChats: List<ChatMention> get() = chatItems(chats, local.sheetQuery)
 
     /**
      * The menu the caret opens in [draft], unless Back closed it. [picker] adds its Model and
@@ -86,7 +116,8 @@ data class ComposerAssist(
         val caret = draft.caret ?: return null
         val text = draft.triggerText
         findMentionTrigger(text, caret)?.let { trigger ->
-            return if (trigger.start == local.dismissedAt) null else InlineMenu.Mention(trigger, searchFor(trigger.query))
+            if (trigger.start == local.dismissedAt) return null
+            return InlineMenu.Mention(trigger, searchFor(trigger.query), chatItems(chats, trigger.query).take(MENU_CHATS))
         }
         val slash = findSlashTrigger(text, caret) ?: return null
         if (slash.start == local.dismissedAt) return null
@@ -95,7 +126,8 @@ data class ComposerAssist(
 
     /**
      * The `/` menu's sections for [filter] (`slash-menu-model.ts` `buildSlashSections`): Skills,
-     * Commands, then Model and each choice option of [picker] (Effort, Mode, ...). A filter ranks
+     * Commands, then Model and each choice option of [picker] (Effort, Mode, ...), then Troupe's own
+     * tools, which the desktop keeps in its `+` menu. A filter ranks
      * the rows of a section, then the sections by their best row, so a weak hit on a skill never
      * sits above the exact name of a model. A risky mode is left out: it asks first, which only the
      * agent sheet does. Empty sections are dropped.
@@ -115,19 +147,19 @@ data class ComposerAssist(
             }
         }
         val options = picker.options.filterIsInstance<AgentOption.Choice>().map { option ->
-            val choices = option.choices.filter { !it.unavailable && !(option.isMode && isRiskyMode(it.value)) }
+            val choices = option.choices.filter { !it.unavailable && !(option.isMode && isRiskyMode(picker.agentId, it.value)) }
             section(option.label, rankByFields(choices, filter, names = { listOf(it.name, option.label) })) { choice ->
                 SlashRow.Control(
                     key = "option:${option.id}=${choice.value}",
                     label = if (option.isMode) modeChipLabel(choice.value, choice.name) else choice.name,
-                    hint = choice.description,
+                    hint = if (option.isMode) modeDetail(picker.agentId, choice.value, choice.description) else choice.description,
                     selected = choice.value == option.value,
                     icon = if (option.isMode) ControlIcon.Mode(choice.value) else ControlIcon.Option,
-                    event = optionPick(option, choice.value),
+                    event = optionPick(option, choice.value, picker.agentId),
                 )
             }
         }
-        return bestFirst(itemSections(filter) + models + options)
+        return bestFirst(itemSections(filter) + models + options + section(AddPage.Tools.title, toolItems(filter), SlashRow::Tool))
     }
 
     private fun itemSections(filter: String): List<Scored<SlashSection>?> = listOf(
@@ -149,7 +181,7 @@ data class ComposerAssist(
 @Immutable
 sealed interface InlineMenu {
     @Immutable
-    data class Mention(val trigger: MentionTrigger, val search: FileSearch) : InlineMenu
+    data class Mention(val trigger: MentionTrigger, val search: FileSearch, val chats: List<ChatMention> = emptyList()) : InlineMenu
 
     @Immutable
     data class Slash(val trigger: SlashTrigger, val sections: List<SlashSection>) : InlineMenu {
@@ -157,7 +189,10 @@ sealed interface InlineMenu {
     }
 }
 
-/** One headed group of the `/` menu: Skills, Commands, Model, Effort, Mode. */
+/** The chats the `@` menu lists (`mention-menu-model.ts` shows five before a panel of its own). */
+private const val MENU_CHATS = 5
+
+/** One headed group of the `/` menu: Skills, Commands, Model, Effort, Mode, Troupe tools. */
 @Immutable
 data class SlashSection(val heading: String, val rows: List<SlashRow>)
 
@@ -169,6 +204,12 @@ sealed interface SlashRow {
     @Immutable
     data class Item(val item: SlashItem) : SlashRow {
         override val key: String get() = item.key
+    }
+
+    /** One of Troupe's own tools; it goes in as a pill too. */
+    @Immutable
+    data class Tool(val tool: TroupeTool) : SlashRow {
+        override val key: String get() = "tool:${tool.id}"
     }
 
     /**
@@ -204,11 +245,11 @@ private fun <T> section(heading: String, ranked: List<Scored<T>>, row: (T) -> Sl
 private fun bestFirst(sections: List<Scored<SlashSection>?>): List<SlashSection> =
     sections.filterNotNull().sortedByDescending { it.score }.map { it.value }
 
-/** The system pickers behind the sheet's tiles. */
-enum class AttachSource(val label: String) {
-    Photo("Photos"),
-    Camera("Camera"),
-    File("File"),
+/** The system pickers behind the sheet's first rows. */
+enum class AttachSource {
+    Photo,
+    Camera,
+    File,
 }
 
 /** Events from the `+` sheet, the `@` and `/` menus and the attachment chips; all local. */
@@ -221,15 +262,19 @@ sealed interface AssistEvent {
     data class OpenAttachment(val id: String) : AssistEvent
     data object CloseAttachment : AssistEvent
     data class PickFile(val mention: FileMention) : AssistEvent
+    data class PickChat(val mention: ChatMention) : AssistEvent
     /** A skill or command; [trigger] is the `/` word a menu pick replaces, null from the sheet. */
     data class PickSlash(val item: SlashItem, val trigger: SlashTrigger?) : AssistEvent
+
+    /** One of Troupe's own tools; [trigger] as in [PickSlash]. */
+    data class PickTool(val tool: TroupeTool, val trigger: SlashTrigger?) : AssistEvent
 
     /** A Model or option row of the `/` menu: its `/` word goes; the picker gets the row's event. */
     data class PickControl(val trigger: SlashTrigger) : AssistEvent
     data class SheetQuery(val query: String) : AssistEvent
 
-    /** "Mention a file": an `@` at the caret, so the `@` menu opens. */
-    data object StartMention : AssistEvent
+    /** A row of the sheet opens its page; null goes back to the first view. */
+    data class OpenPage(val page: AddPage?) : AssistEvent
 
     /** Back over an open menu. */
     data object DismissMenu : AssistEvent
@@ -242,37 +287,34 @@ sealed interface AssistEvent {
     data object RetrySearch : AssistEvent
 
     /** The pick goes into the draft, so the sheet it came from closes. */
-    val closesSheet: Boolean get() = this is PickSlash || this is StartMention
+    val closesSheet: Boolean get() = this is PickSlash || this is PickFile || this is PickChat || this is PickTool
 }
 
 /** The draft and local state after [event]. */
 data class AssistResult(val draft: ComposerDraft, val local: AssistLocal)
 
-fun ComposerAssist.reduce(draft: ComposerDraft, event: AssistEvent): AssistResult = when (event) {
+fun ComposerAssist.reduce(draft: ComposerDraft, event: AssistEvent): AssistResult = after(draft, event).let {
+    if (event.closesSheet || event == AssistEvent.PickProject) it.copy(local = it.local.copy(page = null, sheetQuery = "")) else it
+}
+
+private fun ComposerAssist.after(draft: ComposerDraft, event: AssistEvent): AssistResult = when (event) {
     is AssistEvent.Attach -> AssistResult(draft.copy(attachments = draft.attachments + event.attachment), local.copy(notice = null))
     is AssistEvent.Refused -> AssistResult(draft, local.copy(notice = event.message))
     is AssistEvent.RemoveAttachment ->
         AssistResult(draft.copy(attachments = draft.attachments.filterNot { it.id == event.id }), local.copy(notice = null))
     is AssistEvent.OpenAttachment -> AssistResult(draft, local.copy(openAttachment = event.id))
     AssistEvent.CloseAttachment -> AssistResult(draft, local.copy(openAttachment = null))
-    is AssistEvent.PickFile -> {
-        val trigger = draft.caret?.let { findMentionTrigger(draft.triggerText, it) }
-        val edited = if (trigger != null) {
-            draft.pick(trigger.start, trigger.end, event.mention.token)
-        } else {
-            draft.pick(minOf(draft.selectionStart, draft.selectionEnd), maxOf(draft.selectionStart, draft.selectionEnd), event.mention.token)
-        }
-        AssistResult(edited, local.copy(dismissedAt = null, notice = null))
-    }
+    is AssistEvent.PickFile -> AssistResult(draft.mention(event.mention.token), local.copy(dismissedAt = null, notice = null))
+    is AssistEvent.PickChat -> AssistResult(draft.mention(event.mention.token), local.copy(dismissedAt = null, notice = null))
+    is AssistEvent.PickTool -> AssistResult(
+        event.trigger?.let { draft.pick(it.start, it.end, event.tool.token) } ?: draft.pickAtCaret(event.tool.token),
+        local.copy(dismissedAt = null, notice = null),
+    )
     is AssistEvent.PickSlash -> pickSlash(draft, event.item, event.trigger)
     is AssistEvent.PickControl ->
         AssistResult(draft.replace(event.trigger.start, event.trigger.end, ""), local.copy(dismissedAt = null))
     is AssistEvent.SheetQuery -> AssistResult(draft, local.copy(sheetQuery = event.query))
-    AssistEvent.StartMention -> {
-        val at = draft.selectionStart.coerceIn(0, draft.text.length)
-        val spaced = at > 0 && !draft.text[at - 1].isWhitespace()
-        AssistResult(draft.insert(if (spaced) " @" else "@"), local.copy(dismissedAt = null))
-    }
+    is AssistEvent.OpenPage -> AssistResult(draft, local.copy(page = event.page, sheetQuery = ""))
     AssistEvent.DismissMenu -> {
         val at = draft.caret?.let { caret ->
             findMentionTrigger(draft.triggerText, caret)?.start ?: findSlashTrigger(draft.triggerText, caret)?.start
@@ -280,6 +322,20 @@ fun ComposerAssist.reduce(draft: ComposerDraft, event: AssistEvent): AssistResul
         AssistResult(draft, local.copy(dismissedAt = at))
     }
     AssistEvent.PickProject, AssistEvent.RetrySkills, AssistEvent.RetrySearch -> AssistResult(draft, local)
+}
+
+/** [token] in place of the `@` word at the caret, or at the caret when there is none. */
+private fun ComposerDraft.mention(token: PromptToken): ComposerDraft {
+    val trigger = caret?.let { findMentionTrigger(triggerText, it) } ?: return pickAtCaret(token)
+    return pick(trigger.start, trigger.end, token)
+}
+
+/** [token] in place of the selection, spaced from the word before it. */
+private fun ComposerDraft.pickAtCaret(token: PromptToken): ComposerDraft {
+    val from = minOf(selectionStart, selectionEnd).coerceIn(0, text.length)
+    val to = maxOf(selectionStart, selectionEnd).coerceIn(from, text.length)
+    if (from == 0 || text[from - 1].isWhitespace()) return pick(from, to, token)
+    return replace(from, to, " ").let { it.pick(it.selectionStart, it.selectionStart, token) }
 }
 
 /**
@@ -292,7 +348,7 @@ fun ComposerAssist.reduce(draft: ComposerDraft, event: AssistEvent): AssistResul
  */
 private fun ComposerAssist.pickSlash(draft: ComposerDraft, item: SlashItem, trigger: SlashTrigger?): AssistResult {
     if (item is SlashItem.Command && draft.hasCommand) {
-        return AssistResult(draft, local.copy(dismissedAt = trigger?.start ?: local.dismissedAt, sheetQuery = "", notice = ONE_COMMAND))
+        return AssistResult(draft, local.copy(dismissedAt = trigger?.start ?: local.dismissedAt, notice = ONE_COMMAND))
     }
     val token = when (item) {
         is SlashItem.Skill -> PromptToken.Skill(item.name)
@@ -313,7 +369,7 @@ private fun ComposerAssist.pickSlash(draft: ComposerDraft, item: SlashItem, trig
         }
     }
     val paths = if (item is SlashItem.Skill) edited.skillPaths + (item.name to item.path) else edited.skillPaths
-    return AssistResult(edited.copy(skillPaths = paths), local.copy(dismissedAt = null, sheetQuery = "", notice = null))
+    return AssistResult(edited.copy(skillPaths = paths), local.copy(dismissedAt = null, notice = null))
 }
 
 /** `use-chat-composer.ts` `handleSelect`: the toast for a second command. */

@@ -42,10 +42,18 @@ sealed interface PromptToken {
             get() = text.collapseJsWhitespace().jsTrim().let { if (it.length > PREVIEW_CHARS) it.take(PREVIEW_CHARS - 1).trimEnd() + "\u2026" else it }
     }
 
-    /** Another chat, picked on another client. */
+    /** Another chat of this computer. */
     data class Conversation(val title: String, val sessionId: String) : PromptToken {
         override val raw: String get() = "$CONV_START$title$UNIT_SEP$sessionId$CONV_END"
         override val label: String get() = title
+
+        companion object {
+            /** The pill of a picked chat: its title on one line, without a character that would end the pill (`conversationToken`). */
+            fun of(title: String, sessionId: String): Conversation {
+                fun clean(value: String) = value.filterNot { isPromptSentinel(it) || it == UNIT_SEP }
+                return Conversation(clean(title).collapseJsWhitespace().jsTrim().ifEmpty { "Untitled chat" }, clean(sessionId))
+            }
+        }
     }
 
     /** One of the host's own tools ([TOOL_LABELS]). */
@@ -164,14 +172,12 @@ fun promptCopyText(value: String): String {
 
 /**
  * The text the agent receives for a display string (`composerWireText`, `lib/composer/wire-text.ts`).
- * The phone cannot read another chat's transcript, a canvas or the notes store, so those pills carry
- * the labels the PWA uses when it cannot either.
+ * The phone cannot read a canvas or the notes store, so those pills carry the labels the PWA uses when
+ * it cannot either. So does a chat, until [withChats] has read it.
  */
 fun composerWireText(value: String, skills: List<SkillRef>): String {
     val readable = replaceFileTokens(replaceCommandTokens(serializeSelectionContexts(value)))
-    val conversations = replaceConversationTokens(readable) {
-        "(conversation: ${it.title}, transcript unavailable [termul-chat:${it.sessionId}])"
-    }
+    val conversations = replaceConversationTokens(readable) { chatWireLabel(it, ChatGap.Unavailable) }
     val canvas = replaceCanvasTokens(conversations) {
         "(canvas: ${escapeWireLabel(it.label, "canvas")}, details unavailable: the canvas is not open [troupe-canvas:${it.ids.joinToString(",")}])"
     }

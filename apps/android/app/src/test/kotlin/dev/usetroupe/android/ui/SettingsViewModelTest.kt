@@ -1,6 +1,5 @@
 package dev.usetroupe.android.ui
 
-import dev.usetroupe.android.core.data.domain.RenameProjectResult
 import dev.usetroupe.android.core.data.session.AppearanceMode
 import dev.usetroupe.android.core.data.session.InMemoryAppearanceSettings
 import dev.usetroupe.android.core.data.session.InMemoryConnectionSettings
@@ -8,15 +7,23 @@ import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.feature.hosts.ChangesRefusal
+import dev.usetroupe.android.feature.hosts.ChangesRequestStatus
+import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
 import dev.usetroupe.android.feature.settings.BugReportStage
+import dev.usetroupe.android.feature.settings.BugReportUi
 import dev.usetroupe.android.feature.settings.ComputerStatus
 import dev.usetroupe.android.feature.settings.SettingsComputer
 import dev.usetroupe.android.feature.settings.SettingsCopy
 import dev.usetroupe.android.feature.settings.SettingsEvent
-import dev.usetroupe.android.feature.settings.SettingsProject
+import dev.usetroupe.android.feature.settings.SettingsLink
+import dev.usetroupe.android.feature.settings.WatchOnly
 import dev.usetroupe.android.feature.settings.ThemeChoice
 import dev.usetroupe.android.session.HostWorkspace
+import dev.usetroupe.android.session.LinkState
+import dev.usetroupe.android.session.SessionPort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -41,14 +48,18 @@ class SettingsViewModelTest {
         appearance: InMemoryAppearanceSettings = InMemoryAppearanceSettings(),
         settings: InMemoryConnectionSettings = InMemoryConnectionSettings(),
         workspace: HostWorkspace? = null,
+        sessions: SessionPort = FakeSessions(workspace),
         computers: List<SettingsComputer> = emptyList(),
         report: () -> String = { "" },
-    ) = SettingsViewModel(settings, hosts, appearance, about, flowOf(computers), MutableStateFlow(workspace), connectionReport = report)
+    ) = SettingsViewModel(settings, hosts, sessions, appearance, about, flowOf(computers), connectionReport = report)
+
+    private val studio = SettingsComputer(Fixtures.HOST_A, "Studio", ComputerStatus.Online, inUse = true)
+    private val laptop = SettingsComputer(Fixtures.HOST_B, "Laptop", ComputerStatus.Online)
 
     @Test
-    fun theStateCarriesTheAccountTheComputersTheProjectAndTheBuild() = runTest(main.dispatcher) {
-        val studio = SettingsComputer("a", "Studio", ComputerStatus.Online, inUse = true)
-        val vm = vm(hosts = FakeHostsPort(signedIn = true), workspace = FakeWorkspace(), computers = listOf(studio))
+    fun theStateCarriesTheAccountTheComputerInUseAndTheBuild() = runTest(main.dispatcher) {
+        val hosts = FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio")), signedIn = true)
+        val vm = vm(hosts = hosts, workspace = FakeWorkspace(), computers = listOf(laptop, studio))
         backgroundScope.launch { vm.state.collect {} }
         runCurrent()
 
@@ -56,8 +67,8 @@ class SettingsViewModelTest {
         assertEquals(ThemeChoice.Dark, state.theme)
         assertTrue(state.signedIn)
         assertEquals("octo", state.connectLogin)
-        assertEquals(listOf(studio), state.computers)
-        assertEquals(SettingsProject("p-web", "troupe-web", "/src/troupe-web"), state.project)
+        assertEquals(studio, state.computer)
+        assertTrue(state.canSignOut)
         assertEquals("0.1.0-staging", state.version)
         assertEquals("1042", state.build)
     }
@@ -80,6 +91,98 @@ class SettingsViewModelTest {
         runCurrent()
         assertEquals(true, vm.state.value.cards)
         assertTrue(vm.state.value.cardsNotSaved)
+
+        vm.onOpened()
+        runCurrent()
+        assertFalse("another visit", vm.state.value.cardsNotSaved)
+    }
+
+    @Test
+    fun aCardsSettingThatWasSavedTakesTheRefusalOfTheTapBeforeAway() = runTest(main.dispatcher) {
+        val answers = Channel<Boolean>()
+        val fake = FakeWorkspace()
+        val vm = vm(workspace = object : HostWorkspace by fake { override suspend fun setCards(on: Boolean) = answers.receive() })
+        runCurrent()
+        vm.onEvent(SettingsEvent.SetCards(true))
+        vm.onEvent(SettingsEvent.SetCards(true))
+        runCurrent()
+        answers.send(false)
+        runCurrent()
+        assertTrue(vm.state.value.cardsNotSaved)
+        answers.send(true)
+        runCurrent()
+        assertFalse(vm.state.value.cardsNotSaved)
+    }
+
+    @Test
+    fun aReportThatWasNotSentIsStillThereTheNextTimeAndASentOneIsNot() = runTest(main.dispatcher) {
+        val vm = vm(workspace = FakeWorkspace())
+        runCurrent()
+        fun report() = vm.state.value.bugReport
+
+        vm.onEvent(SettingsEvent.OpenBugReport)
+        vm.onEvent(SettingsEvent.BugDescriptionChange("After a long turn"))
+        vm.onEvent(SettingsEvent.SubmitBugReport)
+        vm.onEvent(SettingsEvent.CloseBugReport)
+        runCurrent()
+        assertNull(report())
+        vm.onEvent(SettingsEvent.OpenBugReport)
+        runCurrent()
+        assertEquals(BugReportUi(title = "", description = "After a long turn"), report())
+
+        vm.onEvent(SettingsEvent.BugTitleChange("Chat froze"))
+        vm.onEvent(SettingsEvent.CloseBugReport)
+        vm.onEvent(SettingsEvent.OpenBugReport)
+        runCurrent()
+        assertEquals(BugReportUi(title = "Chat froze", description = "After a long turn"), report())
+
+        vm.onEvent(SettingsEvent.SubmitBugReport)
+        runCurrent()
+        assertEquals(BugReportStage.CopiedInstead(null), report()?.stage)
+        vm.onEvent(SettingsEvent.CloseBugReport)
+        vm.onEvent(SettingsEvent.OpenBugReport)
+        runCurrent()
+        assertEquals(BugReportUi(), report())
+    }
+
+    @Test
+    fun theCardsSwitchWaitsForWhatTheComputerHasStored() = runTest(main.dispatcher) {
+        val computer = FakeWorkspace().apply { cardsKnown.value = false }
+        val vm = vm(workspace = computer)
+        runCurrent()
+        assertNull(vm.state.value.cards)
+
+        computer.cardsKnown.value = true
+        runCurrent()
+        assertEquals(false, vm.state.value.cards)
+    }
+
+    @Test
+    fun aViewOnlyLinkSaysWhyAndFollowsTheRequestForAccess() = runTest(main.dispatcher) {
+        val sessions = FakeSessions(FakeWorkspace(), LinkState.Connected(write = false))
+        val vm = vm(sessions = sessions, computers = listOf(studio))
+        runCurrent()
+        fun watch() = vm.state.value.computer?.watch
+        assertEquals(WatchOnly("This phone can only watch. You can change that in Settings on Studio."), watch())
+
+        sessions.setDeviceChanges(DeviceChangesBannerUi(ChangesRequestStatus.Available))
+        runCurrent()
+        assertEquals(WatchOnly("This phone can only watch.", ask = "Ask for access"), watch())
+        vm.onEvent(SettingsEvent.AskForAccess)
+        assertEquals(listOf(Fixtures.HOST_A), sessions.asks)
+
+        sessions.setDeviceChanges(DeviceChangesBannerUi(ChangesRequestStatus.Requested, code = "418207"))
+        runCurrent()
+        assertEquals("418 207", watch()?.code)
+        assertNull(watch()?.ask)
+
+        sessions.setDeviceChanges(DeviceChangesBannerUi(ChangesRequestStatus.Refused, refusal = ChangesRefusal.HostViewOnly))
+        runCurrent()
+        assertNull("the computer lets no phone change it", watch()?.ask)
+
+        sessions.setLink(LinkState.Connected(write = true))
+        runCurrent()
+        assertNull(watch())
     }
 
     @Test
@@ -110,7 +213,7 @@ class SettingsViewModelTest {
     fun theDictationLanguageFollowsItsSettingAndTheSheetOpensAndCloses() = runTest(main.dispatcher) {
         val language = MutableStateFlow("English")
         val vm = SettingsViewModel(
-            InMemoryConnectionSettings(), FakeHostsPort(), InMemoryAppearanceSettings(), about,
+            InMemoryConnectionSettings(), FakeHostsPort(), FakeSessions(), InMemoryAppearanceSettings(), about,
             connectionReport = { "" }, dictationLanguage = language,
         )
         runCurrent()
@@ -190,42 +293,19 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun aComputerRowOpensTheComputersPage() = runTest(main.dispatcher) {
+    fun everyRowGoesToItsPage() = runTest(main.dispatcher) {
         val vm = vm()
         val nav = mutableListOf<SettingsNav>()
         backgroundScope.launch { vm.nav.collect { nav += it } }
         runCurrent()
 
         vm.onEvent(SettingsEvent.OpenComputers)
+        vm.onEvent(SettingsEvent.OpenAccount)
+        vm.onEvent(SettingsEvent.OpenAbout)
+        vm.onEvent(SettingsEvent.Open(SettingsLink.Skills))
         runCurrent()
 
-        assertEquals(listOf<SettingsNav>(SettingsNav.Computers), nav)
-    }
-
-    @Test
-    fun theProjectIsRenamedOnTheComputerAndARefusalStaysInTheField() = runTest(main.dispatcher) {
-        val ws = FakeWorkspace()
-        val vm = vm(workspace = ws)
-        backgroundScope.launch { vm.state.collect {} }
-        runCurrent()
-
-        vm.onEvent(SettingsEvent.StartProjectRename)
-        assertEquals("troupe-web", vm.state.value.projectRename?.value)
-        vm.onEvent(SettingsEvent.ProjectNameChange("  "))
-        vm.onEvent(SettingsEvent.SaveProjectRename)
-        assertEquals(SettingsCopy.PROJECT_NAME_EMPTY, vm.state.value.projectRename?.error)
-
-        ws.projectRenameResult = RenameProjectResult.Failed("project not found")
-        vm.onEvent(SettingsEvent.ProjectNameChange("web"))
-        vm.onEvent(SettingsEvent.SaveProjectRename)
-        runCurrent()
-        assertEquals("project not found", vm.state.value.projectRename?.error)
-
-        ws.projectRenameResult = RenameProjectResult.Renamed
-        vm.onEvent(SettingsEvent.SaveProjectRename)
-        runCurrent()
-        assertNull(vm.state.value.projectRename)
-        assertEquals(listOf("p-web" to "web", "p-web" to "web"), ws.projectRenames)
+        assertEquals(listOf(SettingsNav.Computers, SettingsNav.Account, SettingsNav.About, SettingsNav.Open(SettingsLink.Skills)), nav)
     }
 
     @Test

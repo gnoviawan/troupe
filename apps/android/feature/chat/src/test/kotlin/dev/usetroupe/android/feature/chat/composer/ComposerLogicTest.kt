@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.chat.composer
 
+import dev.usetroupe.android.core.data.composer.TROUPE_TOOLS
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -145,9 +146,11 @@ class ComposerLogicTest {
         assertEquals("Also cover the logout path", s.draft.text)
         // Prompts with attachments cannot be edited back into the draft.
         assertEquals(s.draft, s.reduce(ComposerEvent.EditQueued("q3")).draft)
-        s = s.reduce(ComposerEvent.OpenAddSheet).reduce(ComposerEvent.Assist(AssistEvent.StartMention))
+        s = s.reduce(ComposerEvent.OpenAddSheet).reduce(ComposerEvent.Assist(AssistEvent.OpenPage(AddPage.Tools)))
+        assertEquals(ComposerSheet.Add, s.sheet)
+        s = s.reduce(ComposerEvent.Assist(AssistEvent.PickTool(TROUPE_TOOLS.first(), null)))
         assertNull(s.sheet)
-        assertTrue(s.draft.text.endsWith(" @"))
+        assertEquals("Also cover the logout path Browser ", s.draft.text)
         val err = ComposerFakes.composerError.reduce(ComposerEvent.ToggleErrorDetails)
         assertFalse((err.notice as ComposerNotice.TurnError).detailsOpen)
         assertNull(err.reduce(ComposerEvent.DismissError).notice)
@@ -162,7 +165,7 @@ class ComposerLogicTest {
         assertFalse(base.copy(agentReady = false).canLaunch)
         val ws = base.workspace!!
         assertFalse(base.copy(workspace = ws.copy(mode = WorkspaceMode.Existing)).canLaunch)
-        assertTrue(base.copy(workspace = ws.copy(mode = WorkspaceMode.Existing, worktree = "feat-x")).canLaunch)
+        assertTrue(base.copy(workspace = ws.copy(mode = WorkspaceMode.Existing, worktree = LauncherWorktree("/w/feat-x", "feat-x", "feat-x"))).canLaunch)
         assertFalse(base.copy(workspace = ws.copy(mode = WorkspaceMode.New, baseBranch = null)).canLaunch)
         assertTrue(base.copy(workspace = null).canLaunch)
         assertEquals("What should we build?", base.heroText)
@@ -181,8 +184,8 @@ class ComposerLogicTest {
     @Test
     fun launcherReducerSkipsDisabledWorkspaceModes() {
         val s = ComposerFakes.launcherWorkspace
-        assertEquals(s, s.reduce(LauncherEvent.PickWorkspace(WorkspaceMode.Existing)))
-        val next = s.reduce(LauncherEvent.PickWorkspace(WorkspaceMode.New))
+        assertEquals("not in the list", s, s.reduce(LauncherEvent.UseWorktree("/w/feat-x")))
+        val next = s.reduce(LauncherEvent.UseNewWorktree)
         assertEquals(WorkspaceMode.New, next.workspace?.mode)
         assertNull(next.sheet)
     }

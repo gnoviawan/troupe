@@ -117,8 +117,9 @@ private const val SUBVIEW_BENEATH_SHIFT = 0.3f
  * - A grab handle (a tap closes), then the title at the 24dp text edge with [actions] at its end, and
  *   Back in front of it on a pushed view. An empty [title] leaves the header out.
  * - It follows the finger 1:1 when pulled by the handle, the header or a body that is at its top, and
- *   resists upward. Let go past 64dp, 15% of its height or with a flick and it goes on at the finger's
- *   speed ([SheetDrag]); else it comes back. It can be caught until it is out, and only then calls
+ *   resists upward. A drag that scrolled the body first leaves the sheet alone until the finger is up.
+ *   Let go past 64dp, 15% of its height or with a flick and it goes on at the finger's speed
+ *   ([SheetDrag]); else it comes back. It can be caught until it is out, and only then calls
  *   [onDismissRequest]. An owner that keeps [visible] true gets it back too.
  * - [path] is the stack of pushed views above the root. A push brings the new view in from the right
  *   while the old one goes 30% left under a 35% dim (300ms), and the height of the sheet moves along; a
@@ -207,6 +208,7 @@ fun TroupeMobileSheet(
         last.title = title
         last.path = path
     }
+    LaunchedEffect(last.path) { drag.pageChanged() }
 
     Box(modifier.fillMaxSize().inertWhile(closing = !shown)) {
         // Scrim: `overlay` at 80%, fading with the open progress and the drag.
@@ -255,7 +257,7 @@ fun TroupeMobileSheet(
                     footer = footer,
                     touch = drag.touch,
                     content = content,
-                    modifier = Modifier.weight(1f, fill = tall).nestedScroll(drag),
+                    modifier = Modifier.weight(1f, fill = tall).watchBody(drag).nestedScroll(drag),
                 )
             }
         }

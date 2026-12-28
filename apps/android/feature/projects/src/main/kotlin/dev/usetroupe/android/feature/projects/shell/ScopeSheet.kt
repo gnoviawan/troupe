@@ -91,7 +91,7 @@ fun ScopeSheet(
         },
     ) { route ->
         when (route) {
-            ACTIONS_VIEW -> ProjectActions(project, onEvent)
+            ACTIONS_VIEW -> ProjectActions(project, state.canWrite, onEvent)
             RENAME_VIEW -> RenameProject(sheet.renameDraft.orEmpty(), onEvent)
             else -> {
                 Computers(state, onEvent)
@@ -151,7 +151,7 @@ private fun ComputerChip(host: HostEntry, link: ScopeLink, onClick: () -> Unit) 
             .clip(TroupeRadii.ButtonShape)
             .selectable(selected = host.isActive, interactionSource = null, indication = null, role = Role.Tab, onClick = onClick)
             .pressFill()
-            .semantics { contentDescription = computerLabel(host) }
+            .semantics { contentDescription = computerLabel(host, link) }
             .heightIn(min = TroupeTouch.Floor)
             .padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -171,7 +171,8 @@ private fun ComputerChip(host: HostEntry, link: ScopeLink, onClick: () -> Unit) 
 }
 
 /** `Studio, Online, via relay`: what a screen reader says for a computer. */
-internal fun computerLabel(host: HostEntry): String = listOfNotNull(host.name, host.status.word, host.detail).joinToString(", ")
+private fun computerLabel(host: HostEntry, link: ScopeLink): String =
+    if (link == ScopeLink.NotAllowed) "${host.name}, ${link.word}" else listOfNotNull(host.name, host.status.word, host.detail).joinToString(", ")
 
 private val HostStatus.link: ScopeLink
     get() = when (this) {
@@ -187,7 +188,8 @@ private val ScopeLink.word: String?
         ScopeLink.Online -> null
         ScopeLink.Connecting -> "connecting"
         ScopeLink.Reconnecting -> "reconnecting"
-        ScopeLink.Offline, ScopeLink.NotAllowed -> "offline"
+        ScopeLink.Offline -> "offline"
+        ScopeLink.NotAllowed -> "remote access is off"
         ScopeLink.NeedsYou -> "needs you"
     }
 
@@ -209,7 +211,7 @@ private fun Choices(onChats: Boolean, state: ShellUiState, changes: Map<String, 
                 leading = { RowTile { Text(project.letter, style = TroupeTheme.typography.control, color = TroupeTheme.colors.secondaryForeground) } },
                 value = changes[project.id]?.words(),
                 selected = if (onChats) state.filter == filter else project.isCurrent,
-                onLongClick = { onEvent(ShellEvent.OpenProjectActions(project.id)) },
+                onLongClick = if (state.canWrite) ({ onEvent(ShellEvent.OpenProjectActions(project.id)) }) else null,
                 onLongClickLabel = "Project actions",
                 onClick = { onEvent(ShellEvent.SetFilter(filter)) },
             )
@@ -298,18 +300,18 @@ private fun HomeViews(state: ShellUiState, onEvent: (ShellEvent) -> Unit) {
 
 /** The long press on a project. */
 @Composable
-private fun ProjectActions(project: ProjectEntry?, onEvent: (ShellEvent) -> Unit) {
-    if (project == null) {
-        RowNote("This project is no longer on the computer.")
+private fun ProjectActions(project: ProjectEntry?, canWrite: Boolean, onEvent: (ShellEvent) -> Unit) {
+    if (project == null || !canWrite) {
+        RowNote(if (project == null) "This project is no longer on the computer." else "This phone can only view.")
         return
     }
     SheetRow(title = "Rename project", icon = TroupeIcons.Edit, onClick = { onEvent(ShellEvent.StartRenameProject) })
     SheetRow(
-        title = "Set as host default",
+        title = "Set as default project",
         icon = TroupeIcons.Home,
         subtitle = "New devices start in this project",
         enabled = project.hasPath && !project.isDefault,
-        reason = if (project.isDefault) "It is the host default" else "It has no folder on the computer",
+        reason = if (project.isDefault) "It is the default project" else "It has no folder on the computer",
         onClick = { onEvent(ShellEvent.SetProjectDefault(project.id)) },
     )
 }
