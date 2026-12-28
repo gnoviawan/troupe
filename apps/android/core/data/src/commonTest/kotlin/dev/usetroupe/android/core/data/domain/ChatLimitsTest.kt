@@ -19,6 +19,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
@@ -45,8 +46,12 @@ class ChatLimitsTest : PlatformTest() {
         }
     }
 
-    private suspend fun TestScope.watch(provider: AccountProvider = AccountProvider.Claude, configure: FakeHostLink.() -> Unit = {}): Watched {
-        val h = accountHost(provider, configure = configure)
+    private suspend fun TestScope.watch(
+        provider: AccountProvider = AccountProvider.Claude,
+        clock: () -> Long = { AccountFrames.NOW },
+        configure: FakeHostLink.() -> Unit = {},
+    ): Watched {
+        val h = accountHost(provider, clock = clock, configure = configure)
         h.transcripts.open(chat)
         val seen = mutableListOf<ChatLimit?>()
         backgroundScope.launch { h.limits.of(chat).collect { seen += it } }
@@ -214,6 +219,20 @@ class ChatLimitsTest : PlatformTest() {
 
         assertEquals("Work", w.limit?.account?.name)
         assertEquals(listOf("Spare"), w.limit?.alternatives?.map { it.name })
+    }
+
+    @Test
+    fun `an account whose window starts again joins the others while the card is up`() = runTest(UnconfinedTestDispatcher()) {
+        val w = watch(clock = { AccountFrames.NOW + testScheduler.currentTime }) {
+            answer(AccountProvider.Claude.methods.listUsage, AccountFrames.CLAUDE_USAGE.replace(""""percent":71.0""", """"percent":100.0"""))
+        }
+        w.event("agent_error", """"message":"Claude 5-hour limit reached","code":-32603,"providerCode":"provider_quota_exceeded"""")
+        assertEquals(listOf("Spare"), w.limit?.alternatives?.map { it.name })
+
+        advanceTimeBy(AccountFrames.RESET - AccountFrames.NOW)
+        runCurrent()
+
+        assertEquals(listOf("Work", "Spare"), w.limit?.alternatives?.map { it.name })
     }
 
     @Test

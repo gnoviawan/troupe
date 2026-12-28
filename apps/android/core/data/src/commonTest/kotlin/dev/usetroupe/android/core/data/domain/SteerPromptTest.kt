@@ -180,6 +180,26 @@ class SteerPromptTest : PlatformTest() {
     }
 
     @Test
+    fun `an agent that neither steers nor stops says so and the message goes out later`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val actions = running(link)
+        link.refuse(WsRequestType.SteerPrompt, "unsupported")
+        link.refuse(WsRequestType.CancelPrompt, "acp_error", "The agent hangs.")
+        actions.steer(chat, agent, "now")
+        runCurrent()
+
+        assertEquals(
+            "This agent takes no message while it works, and it could not be stopped. The message goes out when the agent is done. The agent hangs.",
+            actions.prompt(chat).value.lastError?.message,
+        )
+        assertEquals(listOf<String?>("long turn"), link.sent())
+
+        endTurn()
+        assertEquals(listOf<String?>("long turn", "now"), link.sent())
+        assertNull(actions.prompt(chat).value.lastError)
+    }
+
+    @Test
     fun `a lost answer shows no failure and the message goes out when the turn ends`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         val actions = running(link)
@@ -263,7 +283,7 @@ class SteerPromptTest : PlatformTest() {
         runCurrent()
 
         assertEquals(listOf("refused", "waits"), actions.queue())
-        assertEquals(PromptError("not_found", "That chat has no live agent."), actions.prompt(chat).value.lastError)
+        assertEquals(PromptError("not_found", "That chat has no live agent.", queued = true), actions.prompt(chat).value.lastError)
         assertEquals(emptyList(), actions.steers())
     }
 

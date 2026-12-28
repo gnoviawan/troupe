@@ -41,6 +41,7 @@ fun HomeComposer(
     placeholder: String = state.placeholder,
 ) {
     val toLauncher = launcherEvents(onEvent)
+    ClosesOnBack(opening)
     Composer(
         state = state.card(placeholder),
         onEvent = { event ->
