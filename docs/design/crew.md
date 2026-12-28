@@ -1,6 +1,29 @@
 # Crew
 
-Crew is Rune-only. That is a written exception to the AGENTS.md parity rule: React gets no Crew UI in this program. Proof is Rune snapshot scenes (`crew-shell`, `crew-shell-phone`) and unit tests, not a React/Rune parity matrix.
+Crew is Rune-only. That is a written exception to the AGENTS.md parity rule: React gets no Crew UI in this program. Proof is Rune snapshot scenes (`crew-shell`, `crew-shell-phone`) and unit tests, not a React/Rune parity matrix. CI draws the scenes that `apps/rune/crew-scenes.txt` names, one per line.
+
+## One word for each thing
+
+A shop owner reads these pages, not a developer. Every page of Crew, and every place in Code that shows the crew, uses the left word and never the right one.
+
+| Say | Do not say |
+|---|---|
+| teammate | member, helper, assistant, agent |
+| Hire someone | New member, Hire a teammate |
+| Needs you | Waiting on you, needs your attention |
+| Ask me first | Ask first, Set to ask first |
+| Without asking | On their own, On its own, Just do it |
+| About Leo, About this group | Profile, Settings of a teammate, Open in Crew |
+| Edit | Change it |
+| Routine | automation, for a teammate's own work |
+| AI ("Thinks with Claude") | agent, model provider, runtime |
+| your computer | host, server, client |
+| Crew | anything but the workspace and the list of people |
+
+- A name in place of a pronoun: "Mia is paused. Routines wait until you resume Mia."
+- No word that only we know: bytes, JSON, host, record, digest, hand-off, mode, npx, MCP, an error code. What a developer needs stands under "Details" or in Detailed.
+- A refusal says what happened and what to do next, in one sentence each. The code goes to the log.
+- Nothing is grey for ever. A control that does not work yet is not drawn.
 
 ## Two workspaces
 
