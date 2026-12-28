@@ -1,9 +1,11 @@
-//! The approval card (mockups 11, 14, 66): Today's "Needs you N" group and the card in a
-//! member chat's transcript. Today opens one request and lists the rest as rows, which stay
-//! rows after it resolves until the user presses Look; the chat adds the "without asking"
-//! switch. An answered request reads as one line.
+//! The approval card (mockups 11, 14, 66): Today's "Needs you N" group and the card in a member's
+//! chat or a group. Today opens one request and lists the rest as rows, which stay rows after it
+//! resolves until the user presses Look; the talks add the "without asking" switch. An answered
+//! request reads as one line. The words are in `model::crew_request_words`, what is in the request
+//! in `approval_contents`.
 
-use model::crew_requests::{Act, ApprovalRequest, MAX_EDIT_BYTES, Preview, READ_ONLY_COPY, Support};
+use model::crew_request_words::{Missing, Words, room_words};
+use model::crew_requests::{Act, ApprovalRequest, READ_ONLY_COPY, RequestState, Support};
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -11,12 +13,15 @@ use ui::type_::sans;
 use ui::overlay::FieldMenu as _;
 use ui::{Button, ButtonSize, ButtonVariant, Switch, Textarea};
 
+use super::approval_contents::{open_chat, view as contents};
 use crate::State;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Place {
     Today,
+    /// The member's own chat, which has everything there is to show.
     Chat,
+    Group,
 }
 
 /// Everything that needs the user: the requests, the first one open, then who asks something
@@ -74,6 +79,8 @@ pub(super) fn shape(s: &State, r: &ApprovalRequest) -> String {
         ui.preview_open.contains(id),
         s.crew_ui.approvals.errors.contains_key(id),
         s.crew_ui.approvals.view_only,
+        // The call shows who gets it, which the ledger does not have.
+        s.session.chat.acp.pending_permissions.contains_key(id),
     ];
     format!("{id} {parts:?}")
 }
@@ -106,136 +113,123 @@ pub(super) fn muted_line(s: &State, r: &ApprovalRequest) -> String {
     }
 }
 
+/// The card's words. The member's chat has the call itself while it waits there.
+fn words(s: &State, r: &ApprovalRequest) -> Words {
+    let mut waiting = s.session.chat.acp.pending_permissions.values();
+    let call = waiting.find(|p| p.request_id == r.request_id).and_then(|p| p.tool_call.as_ref());
+    r.words(&s.crew_approval_name(r), call)
+}
+
 fn region(s: &State, t: &Tokens, r: &ApprovalRequest) -> El {
     col()
         .key(format!("crew-approval-{}", r.request_id))
         .role("region")
-        .label(format!("{} is waiting on you", s.crew_approval_name(r)))
+        .label(format!("{} needs you", s.crew_approval_name(r)))
         .w_full()
         .radius(12.0)
         .fill(t.colors.card)
         .border(1.0, t.colors.border)
 }
 
-fn title(t: &Tokens, r: &ApprovalRequest, phone: bool) -> El {
-    text(r.title.clone())
-        .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 22.0))
+fn title(t: &Tokens, r: &ApprovalRequest, words: &Words, phone: bool) -> El {
+    text(words.title.clone())
+        .font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0))
         .color(t.colors.foreground)
-        .wrap()
+        .wrap_anywhere()
         .key(format!("crew-approval-title-{}", r.request_id))
 }
 
-/// Today's open card: who asks, what for, the preview in a well, the actions.
-fn today_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> El {
-    let c = &t.colors;
-    let id = &r.request_id;
-    let mut head = row()
-        .w_full()
+fn muted(t: &Tokens, words: String, phone: bool) -> El {
+    text(words).font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 })).color(t.colors.muted_foreground).wrap_anywhere()
+}
+
+/// The title, the tool it is for and since when, and the mark of a kind that always asks.
+fn head(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone: bool, under: Option<String>) -> El {
+    let always = r.always_asks(&s.crew_ui.approvals.always_asks).map(|label| always_chip(t, &r.request_id, &label, phone));
+    row()
         .gap(10.0)
-        .items_center()
-        .child(face(s, t, r, if phone { 32.0 } else { 28.0 }))
+        .items_start()
         .child(
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .child(text(s.crew_approval_name(r)).font(sans(if phone { 15.0 } else { 13.0 }, 500.0, 18.0)).color(c.foreground))
-                .child(
-                    text(muted_line(s, r))
-                        .font(sans(if phone { 14.0 } else { 12.0 }, 400.0, 16.0))
-                        .color(c.muted_foreground)
-                        .single_line()
-                        .truncate(),
-                ),
-        );
-    if let Some(label) = r.always_asks(&s.crew_ui.approvals.always_asks) {
-        head = head.child(always_chip(t, id, &label));
-    }
-    let out = region(s, t, r).px(16.0).py(16.0).gap(12.0).child(head).child(title(t, r, phone));
-    let editing = editing(s, id);
-    let out = if editing {
-        out.child(edit_field(s, t, r, phone))
-    } else {
-        out.children(preview(s, t, r, phone).map(|p| p.px(12.0).py(10.0).radius(8.0).fill(c.muted)))
-    };
-    out.children(error_line(s, t, id, phone)).child(foot(s, t, r, phone, Place::Today))
+                .gap(2.0)
+                .child(title(t, r, words, phone))
+                .children(under.map(|under| muted(t, under, phone).key(format!("crew-approval-uses-{}", r.request_id)))),
+        )
+        .children(always)
 }
 
-/// The card in the transcript (mockup 14). The message above it already names the member, so
-/// it opens with what is asked, then the words, then the actions, a hairline between each.
+/// Today's open card: who wants to do what, what is in it, the actions.
+fn today_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> El {
+    let id = &r.request_id;
+    let words = words(s, r);
+    let age = model::crew_requests::age(r.created_at, crate::ids::now_ms() as u64);
+    let under = match &words.uses {
+        Some(uses) => format!("{uses} · {age}"),
+        None => age,
+    };
+    let head = row()
+        .w_full()
+        .gap(10.0)
+        .items_start()
+        .child(face(s, t, r, if phone { 32.0 } else { 28.0 }))
+        .child(head(s, t, r, &words, phone, Some(under)).grow(1.0).min_w(0.0));
+    region(s, t, r)
+        .px(16.0)
+        .py(16.0)
+        .gap(12.0)
+        .child(head)
+        .children(if editing(s, id) { Some(edit_field(s, t, r, phone)) } else { contents(s, t, r, &words, phone, true) })
+        .children(consequence(s, t, r, phone))
+        .children(error_line(s, t, id, phone))
+        .child(foot(s, t, r, &words, phone, Place::Today))
+}
+
+/// The card in a talk (mockup 14): what is asked, what is in it, then the actions, a hairline
+/// between each.
 fn chat_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> El {
     let c = &t.colors;
     let id = &r.request_id;
-    let head = row()
-        .w_full()
-        .px(16.0)
-        .py(12.0)
-        .gap(10.0)
-        .items_start()
-        .child(title(t, r, phone).grow(1.0).min_w(0.0))
-        .children(r.always_asks(&s.crew_ui.approvals.always_asks).map(|label| always_chip(t, id, &label)));
+    let words = words(s, r);
+    let place = if s.crew_member_for_chat(&r.session_id).is_some() { Place::Chat } else { Place::Group };
     let body = if editing(s, id) {
         Some(col().w_full().px(10.0).py(10.0).gap(8.0).child(edit_field(s, t, r, phone)))
     } else {
-        preview(s, t, r, phone).map(|p| p.px(16.0).py(14.0))
+        contents(s, t, r, &words, phone, place != Place::Chat).map(|p| p.px(16.0).py(14.0))
     };
     region(s, t, r)
-        .child(head)
+        .child(head(s, t, r, &words, phone, words.uses.clone()).w_full().px(16.0).py(12.0))
         .children(body.map(|b| b.border_sides([0.5, 0.0, 0.0, 0.0], c.border)))
-        .children(error_line(s, t, id, phone).map(|e| col().w_full().px(16.0).pb(12.0).child(e)))
         .child(
-            foot(s, t, r, phone, Place::Chat)
+            col()
+                .w_full()
                 .px(16.0)
                 .py(12.0)
-                .border_sides([0.5, 0.0, 0.0, 0.0], c.border),
+                .gap(12.0)
+                .border_sides([0.5, 0.0, 0.0, 0.0], c.border)
+                .children(consequence(s, t, r, phone))
+                .children(error_line(s, t, id, phone))
+                .child(foot(s, t, r, &words, phone, place)),
         )
+}
+
+/// What can follow from a yes, right over the buttons.
+fn consequence(s: &State, t: &Tokens, r: &ApprovalRequest, phone: bool) -> Option<El> {
+    let words = r.consequence(&s.crew_approval_name(r))?;
+    let font = if phone { sans(15.0, 400.0, 22.0) } else { sans(14.0, 400.0, 20.0) };
+    Some(text(words).font(font).color(t.colors.foreground).wrap().key(format!("crew-approval-consequence-{}", r.request_id)))
 }
 
 fn editing(s: &State, id: &str) -> bool {
     !s.crew_ui.approvals.view_only && s.crew_ui.approval.editing.contains(id)
 }
 
-/// The words, or what the host says about them. A phone clamps them to three lines.
-fn preview(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> Option<El> {
-    let c = &t.colors;
-    let (words, color) = match r.preview_line()? {
-        Preview::Text(words) => (words, c.foreground),
-        Preview::Shape(words) => (words, c.muted_foreground),
-    };
-    let id = r.request_id.clone();
-    let long = phone && phone_lines(&words) > 3;
-    let open = s.crew_ui.approval.preview_open.contains(&id);
-    let font = if phone { sans(15.0, 400.0, 24.0) } else { sans(14.0, 400.0, 22.0) };
-    let mut line = text(words).font(font).color(color).wrap().w_full().key(format!("crew-approval-preview-{id}"));
-    if long && !open {
-        line = line.max_lines(3);
-    }
-    let more = long.then(|| {
-        Button::new(if open { "Show less" } else { "Show more" })
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::Touch)
-            .build(t)
-            .key(format!("crew-approval-more-{id}"))
-            .on_press(move |s: &mut State| {
-                let open = &mut s.crew_ui.approval.preview_open;
-                if !open.remove(&id) {
-                    open.insert(id.clone());
-                }
-            })
-    });
-    Some(col().w_full().gap(4.0).items_start().child(line).children(more))
-}
-
-/// About how many lines `words` take in a phone card (about 34 letters a line). A low guess
-/// only leaves the text unclamped, so nothing is ever cut without a way to see it.
-fn phone_lines(words: &str) -> usize {
-    words.split('\n').map(|l| l.chars().count().div_ceil(34).max(1)).sum()
-}
-
 fn error_line(s: &State, t: &Tokens, id: &str, phone: bool) -> Option<El> {
     let error = s.crew_ui.approvals.errors.get(id)?;
     Some(
         text(error.clone())
-            .font(sans(if phone { 14.0 } else { 12.0 }, 400.0, 18.0))
+            .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 22.0 } else { 18.0 }))
             .color(t.colors.destructive)
             .wrap()
             .role("alert")
@@ -244,129 +238,112 @@ fn error_line(s: &State, t: &Tokens, id: &str, phone: bool) -> Option<El> {
 }
 
 /// The card's last row: the edit's buttons, the read-only line, or the answers.
-fn foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, place: Place) -> El {
+fn foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone: bool, place: Place) -> El {
     let id = &r.request_id;
     if s.crew_ui.approvals.view_only {
-        return row().w_full().child(
-            text(READ_ONLY_COPY)
-                .font(sans(if phone { 14.0 } else { 12.0 }, 400.0, 18.0))
-                .color(t.colors.muted_foreground)
-                .key(format!("crew-approval-readonly-{id}")),
-        );
+        let read = (words.missing == Missing::All && place != Place::Chat).then(|| open_chat(s, t, r, phone)).flatten();
+        let line = muted(t, READ_ONLY_COPY.to_owned(), phone).min_w(0.0).shrink();
+        return row().w_full().gap(8.0).items_center().flex_wrap().child(line.key(format!("crew-approval-readonly-{id}"))).children(read);
     }
     if editing(s, id) {
         return edit_foot(s, t, r, phone);
     }
     if !r.offer(false).answerable() {
         // Nothing here can answer it; the chat's own prompt draws every option.
-        let member = s.crew_approval_member(r).map(|m| m.id.clone());
-        return row().w_full().children(member.map(|member| {
-            Button::new("Open chat")
-                .variant(ButtonVariant::Secondary)
-                .size(if phone { ButtonSize::Touch } else { ButtonSize::Default })
-                .build(t)
-                .key(format!("crew-approval-open-{id}"))
-                .on_press(move |s: &mut State| s.open_member_here(&member))
-        }));
+        return row().w_full().children(open_chat(s, t, r, phone).filter(|_| words.missing != Missing::Rest));
     }
-    actions(s, t, r, phone, place)
+    actions(s, t, r, words, phone, place)
 }
 
-fn always_chip(t: &Tokens, id: &str, label: &str) -> El {
+fn always_chip(t: &Tokens, id: &str, label: &str, phone: bool) -> El {
     row()
         .key(format!("crew-approval-always-{id}"))
         .label(format!("Always asks: {label}"))
         .help(label.to_owned())
-        .h(22.0)
+        .h(if phone { 26.0 } else { 22.0 })
         .px(8.0)
         .gap(4.0)
         .items_center()
-        .radius(11.0)
+        .radius(13.0)
         .fill(t.colors.warning.alpha(0.16))
         .child(el().size(5.0, 5.0).radius(2.5).fill(t.colors.warning))
-        .child(text("Always asks").font(sans(12.0, 500.0, 16.0)).color(t.colors.warning))
+        .child(text("Always asks").font(sans(if phone { 15.0 } else { 12.0 }, 500.0, 16.0)).color(t.colors.warning).single_line())
 }
 
-/// Send / Edit / Don't send, and in a chat the rule switch. Buttons wrap at phone width.
-fn actions(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, place: Place) -> El {
+/// Yes, Edit and no, and in a talk the "without asking" switch under them. What the card can't
+/// show is read in the chat first, so there "Open chat" leads and the yes steps back.
+fn actions(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone: bool, place: Place) -> El {
     let a = &s.crew_ui.approvals;
-    let ui = &s.crew_ui.approval;
     let id = r.request_id.clone();
-    let busy = ui.busy.contains(&id);
+    let busy = s.crew_ui.approval.busy.contains(&id);
     let offer = r.offer(a.edit == Support::Yes);
     let size = if phone { ButtonSize::Touch } else { ButtonSize::Default };
-    let mut buttons: Vec<El> = Vec::new();
-    if let Some((_, label)) = &offer.allow {
-        let send_id = id.clone();
-        let label = if place == Place::Today && *label == "Send" && r.replies() { "Send reply" } else { *label };
-        let mut b = Button::new(label).size(size).disabled(busy).build(t).key(format!("crew-approval-send-{id}"));
-        if phone {
-            b = b.w_full();
-        }
-        buttons.push(b.on_press(move |s: &mut State| s.crew_approval_act(&send_id, Act::Allow)));
-    }
-    let mut rest: Vec<El> = Vec::new();
-    if offer.edit {
-        let edit_id = id.clone();
-        rest.push(
-            Button::new(if phone { "Change it" } else { "Edit" })
-                .variant(ButtonVariant::Secondary)
-                .size(size)
-                .disabled(busy)
-                .build(t)
-                .key(format!("crew-approval-edit-{id}"))
-                .grow(if phone { 1.0 } else { 0.0 })
-                .on_press(move |s: &mut State| s.crew_approval_edit_open(&edit_id)),
-        );
-    }
-    if let Some((_, label)) = &offer.reject {
-        let reject_id = id.clone();
-        rest.push(
-            Button::new(*label)
-                .variant(ButtonVariant::Ghost)
-                .size(size)
-                .disabled(busy)
-                .build(t)
-                .key(format!("crew-approval-reject-{id}"))
-                .grow(if phone { 1.0 } else { 0.0 })
-                .on_press(move |s: &mut State| s.crew_approval_act(&reject_id, Act::Reject)),
-        );
-    }
-    let mut out = if phone {
-        col().w_full().gap(8.0).children(buttons).child(row().w_full().gap(8.0).children(rest))
-    } else {
-        row().w_full().gap(8.0).items_center().flex_wrap().children(buttons).children(rest)
+    let unseen = words.missing == Missing::All;
+    let read = (unseen && place != Place::Chat).then(|| open_chat(s, t, r, phone)).flatten();
+    let button = |label: &str, variant: ButtonVariant, name: &str| {
+        Button::new(label).variant(variant).size(size).disabled(busy).build(t).key(format!("crew-approval-{name}-{id}"))
     };
-    if place == Place::Chat && r.rule_switch(a.rules, &a.always_asks) {
-        let on = ui.rule_on.contains(&id);
-        let toggle_id = id.clone();
-        let text_id = id.clone();
-        let label = if r.sends() { "Send replies like this without asking" } else { "Allow this without asking" };
-        let switch = row()
-            .key(format!("crew-approval-rule-{id}"))
-            .gap(8.0)
-            .items_center()
-            .min_h(if phone { 44.0 } else { 32.0 })
-            .child(
-                Switch::new(on)
-                    .label(label)
-                    .disabled(busy)
-                    .build(t)
-                    .key(format!("crew-approval-rule-switch-{id}"))
-                    .on_press(move |s: &mut State| s.crew_approval_rule_toggle(&toggle_id)),
-            )
-            .child(text(label).font(sans(if phone { 14.0 } else { 12.0 }, 400.0, 16.0)).color(t.colors.muted_foreground).wrap().min_w(0.0).a11y_hidden().on_press(move |s: &mut State| {
-                if !s.crew_ui.approval.busy.contains(&text_id) {
-                    s.crew_approval_rule_toggle(&text_id);
-                }
-            }));
-        out = if phone {
-            out.child(switch)
-        } else {
-            out.child(el().grow(1.0).h(1.0).a11y_hidden()).child(switch)
+
+    let yes = offer.allow.as_ref().map(|(_, label)| {
+        let variant = match (&read, unseen) {
+            (Some(_), _) => ButtonVariant::Ghost,
+            (None, true) => ButtonVariant::Secondary,
+            (None, false) => ButtonVariant::Default,
         };
-    }
-    out
+        let id = id.clone();
+        button(label, variant, "send").on_press(move |s: &mut State| s.crew_approval_act(&id, Act::Allow))
+    });
+    let edit = offer.edit.then(|| {
+        let id = id.clone();
+        let variant = if read.is_some() { ButtonVariant::Ghost } else { ButtonVariant::Secondary };
+        button("Edit", variant, "edit").on_press(move |s: &mut State| s.crew_approval_edit_open(&id))
+    });
+    let no = offer.reject.as_ref().map(|(_, label)| {
+        let id = id.clone();
+        button(label, ButtonVariant::Ghost, "reject").on_press(move |s: &mut State| s.crew_approval_act(&id, Act::Reject))
+    });
+
+    let buttons = if phone {
+        let (first, rest) = match read {
+            Some(read) => (Some(read), vec![yes, edit, no]),
+            None => (yes, vec![edit, no]),
+        };
+        let rest = rest.into_iter().flatten().map(|b| b.grow(1.0));
+        col().w_full().gap(8.0).children(first.map(|b| b.w_full())).child(row().w_full().gap(8.0).children(rest))
+    } else {
+        row().w_full().gap(8.0).items_center().flex_wrap().children(read).children(yes).children(edit).children(no)
+    };
+    let rule = (place != Place::Today && r.rule_switch(a.rules, &a.always_asks)).then(|| rule_switch(s, t, r, phone)).flatten();
+    col().w_full().gap(12.0).child(buttons).children(rule)
+}
+
+/// "Let Mia send with Gmail without asking", and under it all that it covers.
+fn rule_switch(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> Option<El> {
+    let c = &t.colors;
+    let id = r.request_id.clone();
+    let ui = &s.crew_ui.approval;
+    let busy = ui.busy.contains(&id);
+    let (label, covers) = r.rule_words(&s.crew_approval_name(r))?;
+    let (toggle_id, text_id) = (id.clone(), id.clone());
+    let toggle = Switch::new(ui.rule_on.contains(&id))
+        .label(format!("{label}. {covers}"))
+        .disabled(busy)
+        .build(t)
+        .key(format!("crew-approval-rule-switch-{id}"))
+        .on_press(move |s: &mut State| s.crew_approval_rule_toggle(&toggle_id));
+    let words = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(2.0)
+        .a11y_hidden()
+        .child(text(label).font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0)).color(c.foreground).wrap())
+        .child(muted(t, covers, phone).key(format!("crew-approval-rule-covers-{id}")))
+        .on_press(move |s: &mut State| {
+            if !s.crew_ui.approval.busy.contains(&text_id) {
+                s.crew_approval_rule_toggle(&text_id);
+            }
+        });
+    Some(row().key(format!("crew-approval-rule-{id}")).w_full().gap(10.0).items_start().min_h(if phone { 44.0 } else { 32.0 }).child(toggle).child(words))
 }
 
 /// The Edit field (mockup 14): the words in place, a ring around them while they have focus.
@@ -378,7 +355,7 @@ fn edit_field(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -
     let field_id = id.clone();
     Textarea::new(edit)
         .label(format!("Your version for {}", s.crew_approval_name(r)))
-        .placeholder("Write the version to send instead")
+        .placeholder("Write it the way you want it")
         .rows(6)
         .coarse(phone)
         .disabled(ui.busy.contains(&id))
@@ -409,29 +386,29 @@ fn close_edit(s: &mut State, id: &str, tx: &mut rune::Tx) {
     }
 }
 
-/// Send edited, Cancel, and what sending does; near the host's limit, the byte count.
+/// "Use my version", Cancel, and what the first does: the member gets the words, and nobody else.
+/// Near the host's limit, how much room there is.
 fn edit_foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> El {
     let ui = &s.crew_ui.approval;
     let id = r.request_id.clone();
     let busy = ui.busy.contains(&id);
     let size = if phone { ButtonSize::Touch } else { ButtonSize::Default };
-    let bytes = ui.edits.get(&id).map_or(0, |e| e.text.len());
-    let over = bytes > MAX_EDIT_BYTES;
     let (send_id, cancel_id) = (id.clone(), id.clone());
-    let (hint, color) = if over {
-        (format!("Too long: {bytes} / {MAX_EDIT_BYTES} bytes"), t.colors.destructive)
-    } else if bytes * 4 >= MAX_EDIT_BYTES * 3 {
-        (format!("{bytes} / {MAX_EDIT_BYTES} bytes"), t.colors.muted_foreground)
-    } else {
-        (format!("{} gets this as your next message", s.crew_approval_name(r)), t.colors.muted_foreground)
-    };
+    let room = ui.edits.get(&id).and_then(|e| room_words(&e.text));
+    let over = room.as_ref().is_some_and(|(_, over)| *over);
+    let hint = room.map_or_else(
+        || format!("Nothing goes out yet. {} gets this as your next message.", s.crew_approval_name(r)),
+        |(words, _)| words,
+    );
+    let hint = muted(t, hint, phone).min_w(0.0).shrink();
+    let hint = if over { hint.color(t.colors.destructive) } else { hint };
     row()
         .w_full()
         .gap(8.0)
         .items_center()
         .flex_wrap()
         .child(
-            Button::new("Send edited")
+            Button::new("Use my version")
                 .size(size)
                 .disabled(busy || over)
                 .build(t)
@@ -447,17 +424,21 @@ fn edit_foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) ->
                 .key("crew-approval-edit-cancel")
                 .on_press(move |s: &mut State, tx: &mut rune::Tx| close_edit(s, &cancel_id, tx)),
         )
-        .child(el().grow(1.0).h(1.0).a11y_hidden())
-        .child(text(hint).font(sans(12.0, 400.0, 16.0)).color(color).wrap().key("crew-approval-edit-hint"))
+        .child(hint.key("crew-approval-edit-hint"))
 }
 
-/// One of the other pending requests on Today: face, "<Name> <title>", Look. On a phone the
-/// whole row opens it (mockup 66), which leaves the title its room.
+/// One of the other pending requests on Today: face, "Raka wants to post on Instagram", Look. On a
+/// phone the whole row opens it (mockup 66), which leaves the title its room.
 fn compact_row(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> El {
     let id = r.request_id.clone();
     let who = s.crew_approval_name(r);
     let look = format!("Look at {who}'s request");
-    let words = text(format!("{who} {}", r.title))
+    let asked = words(s, r);
+    let title = match &asked.command {
+        Some(command) => format!("{}: {command}", asked.title),
+        None => asked.title,
+    };
+    let words = text(title.clone())
         .spans(vec![rune::Span::new(0, who.len()).weight(500.0)])
         .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, if phone { 22.0 } else { 20.0 }))
         .color(t.colors.foreground)
@@ -478,7 +459,7 @@ fn compact_row(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) 
     if phone {
         return line
             .role("button")
-            .label(format!("{look}: {}", r.title))
+            .label(format!("{look}: {title}"))
             .focusable(true)
             .radius(8.0)
             .press(t.colors.row_hover)
@@ -495,47 +476,51 @@ fn compact_row(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) 
     )
 }
 
-/// An answered request in one line: "Sent · from Dina's phone" and what it was, or why it
-/// never reached the member. In the chat it is the mockup's folded row.
+/// An answered request in one line: "Allowed to send · from your phone" and what it was, or why
+/// it never reached the member. In a talk it is the mockup's folded row. A phone has two lines.
 fn result_line(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, place: Place) -> El {
     let c = &t.colors;
     let id = r.request_id.clone();
-    let size = if phone { 14.0 } else { 12.0 };
-    let failure = s.crew_ui.approvals.failure(r, &s.crew_approval_name(r));
+    let name = s.crew_approval_name(r);
+    let font = |weight: f32| sans(if phone { 15.0 } else { 12.0 }, weight, if phone { 20.0 } else { 16.0 });
+    let failure = s.crew_ui.approvals.failure(r, &name);
     let failed = failure.is_some();
-    let line = failure.unwrap_or_else(|| s.crew_ui.approvals.result_line(r));
+    let went = !failed && (r.allowed() || r.state == RequestState::AutoAllowed);
+    let line = failure.unwrap_or_else(|| {
+        // The computer's own window is no paired device: it signs in under its own id.
+        let own = s.device_trust.list.current_device_id.as_deref().unwrap_or(&s.session.device_id);
+        r.outcome(&name, Some(own))
+    });
+    let asked = words(s, r).asked(&name);
+    let asked = if place == Place::Today { format!("{name}: {asked}") } else { asked };
     let mut out = row()
         .key(format!("crew-approval-result-{id}"))
         .role(if failed { "alert" } else { "status" })
-        .label(format!("{line}: {}", r.title))
+        .label(format!("{line}: {asked}"))
         .w_full()
-        .min_h(if place == Place::Chat { 40.0 } else { 32.0 })
-        .gap(if place == Place::Chat { 10.0 } else { 8.0 })
+        .min_h(if place == Place::Today { 32.0 } else { 40.0 })
+        .py(6.0)
+        .gap(if place == Place::Today { 8.0 } else { 10.0 })
         .items_center()
-        .child(icon(if failed { &i::X } else { &i::CIRCLE_CHECK }, 14.0).color(if failed { c.destructive } else { c.muted_foreground }));
-    if place == Place::Chat {
+        .child(icon(if went { &i::CIRCLE_CHECK } else { &i::X }, 14.0).color(if failed { c.destructive } else { c.muted_foreground }));
+    if place != Place::Today {
         out = out.px(14.0).radius(10.0).fill(c.card).border(1.0, c.border);
     }
     if failed {
         let gone = id.clone();
-        return out
-            .child(text(line).font(sans(size, 500.0, 18.0)).color(c.destructive).wrap().py(6.0).grow(1.0).min_w(0.0))
-            .child(
-                Button::new("Dismiss")
-                    .variant(ButtonVariant::Ghost)
-                    .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
-                    .build(t)
-                    .key(format!("crew-approval-dismiss-{id}"))
-                    .on_press(move |s: &mut State| s.crew_result_dismiss(&gone)),
-            );
+        return out.child(text(line).font(font(500.0)).color(c.destructive).wrap().grow(1.0).min_w(0.0)).child(
+            Button::new("Dismiss")
+                .variant(ButtonVariant::Ghost)
+                .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+                .build(t)
+                .key(format!("crew-approval-dismiss-{id}"))
+                .on_press(move |s: &mut State| s.crew_result_dismiss(&gone)),
+        );
     }
-    out.child(text(line).font(sans(size, 500.0, 16.0)).color(c.foreground)).child(
-        text(r.title.clone())
-            .font(sans(size, 400.0, 16.0))
-            .color(c.muted_foreground)
-            .single_line()
-            .truncate()
-            .grow(1.0)
-            .min_w(0.0),
-    )
+    let line = text(line).font(font(500.0)).color(c.foreground);
+    let asked = text(asked).font(font(400.0)).color(c.muted_foreground).single_line().truncate();
+    if phone {
+        return out.child(col().grow(1.0).min_w(0.0).child(line.wrap()).child(asked.w_full()));
+    }
+    out.child(line.single_line()).child(asked.grow(1.0).min_w(0.0))
 }

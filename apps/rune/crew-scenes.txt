@@ -21,9 +21,12 @@ crew-activity-failed
 crew-activity-handoffs
 crew-activity-needs-you
 crew-approval-chat
+crew-approval-command
 crew-approval-edit
+crew-approval-many
 crew-approval-payment
 crew-approval-shape
+crew-approval-unseen
 crew-apps
 crew-apps-all
 crew-apps-connect
@@ -108,6 +111,7 @@ crew-offers-answered
 crew-offers-view-only
 crew-pause-all
 crew-paused
+crew-question
 crew-rail 1440x900
 crew-rail-folded 1440x900
 crew-rail-phone 390x844 320x640

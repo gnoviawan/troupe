@@ -18,8 +18,13 @@ pub(crate) mod app_source;
 mod app_source_view;
 pub(crate) mod approvals;
 mod approval_card;
+mod approval_contents;
 mod approval_scenes;
-pub use approval_scenes::{chat_scene as approval_chat_scene, edit_scene as approval_edit_scene, payment_scene as approval_payment_scene, shape_scene as approval_shape_scene, today_waiting_scene};
+pub use approval_scenes::{
+    chat_scene as approval_chat_scene, command_scene as approval_command_scene, edit_scene as approval_edit_scene,
+    many_scene as approval_many_scene, payment_scene as approval_payment_scene, question_scene, shape_scene as approval_shape_scene,
+    today_waiting_scene, unseen_scene as approval_unseen_scene,
+};
 pub(crate) mod about_state;
 mod about_tab;
 pub(crate) mod approval_settings;
@@ -118,6 +123,7 @@ mod own_rules;
 mod page;
 pub(crate) mod page_swap;
 pub(crate) mod pause;
+mod question;
 mod rail;
 mod rail_marks;
 mod rail_scenes;

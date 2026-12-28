@@ -95,6 +95,22 @@ A hire starts from a job, a sub-agent profile or a blank role, in Crew too: ther
 
 After a hire in Code the first chat opens as an ordinary Code tab with the member's face, a card over the transcript, the "Hired" work row, and the member's face, name and time over each answer. Snapshot scenes: `code-crew-menu`, `code-crew-home-empty`, `code-crew-home`, `code-crew-hire-profile`, `code-crew-first-chat`, `code-crew-groups`, `code-crew-group`, `code-crew-group-settings`, `code-crew-new-group`.
 
+## Requests and questions
+
+A request to approve is one card (`crew/approval_card.rs`, `crew/approval_contents.rs`, words in `model::crew_request_words`): under Needs you on Today, in the teammate's chat, and in a group under the turn that made it. Its title says who wants to do what: "Raka wants to post the weekend promo on Instagram". A teammate writes that title, so it is never proof. What says how much a yes allows comes from the host instead: under the title the tool and its app ("Send reply" in Gmail), and the words of the buttons. They read Send, Post or Pay with their "Don't", only when the tool's name says that and nothing else. In every other case they read Allow and Don't allow. A command is always "Mia wants to run a command on your computer", with the whole command under it.
+
+**What is in it.** The teammate's chat holds the call itself, so there the card shows every field: who gets it, the subject, the words. Anywhere else the host keeps only the draft. A card that shows less than all of it says so and has **Open chat**. With nothing to show, Open chat is the first button and the yes is a quiet one: "Troupe can't show the content here. Open the chat to read it first." A long text fades out on its last line over "Show more". A size is never shown, and room for an edit only when nine tenths are used ("120 characters left").
+
+**What follows from a yes** stands over the buttons for the kinds that always ask: "This can reach more than 10 people at once. Troupe can't undo it." The host tells the kind, not the number of people, and nothing on whether an app can take something back. So the line says what can happen and what Troupe can't do, and no more. The host's answer to a request has no place for a reason, so there is no "Tell Mia why".
+
+**Without asking.** In a talk the card has a switch: "Let Mia send with Gmail without asking". The rule lets through every use of that tool, so the line under it says all it covers: "Covers every "Send reply" in Gmail, whoever gets it and whatever it says. You can change this in About Mia." Never word it as "like this". Kinds that always ask have no switch, and Today has none. An AI can offer an "Always allow" of its own, in Code and in a teammate's chat on a host without the list of requests. That one is kept by the AI, About can't show or end it, and the prompt in a teammate's chat says so.
+
+**The answer** leaves one line: "Allowed to send", because the host knows the answer and not whether the app did it, or "Not sent". It adds where the answer came from only when that was another device ("from your phone").
+
+A question is one card too (`crew/question.rs`), the last thing in the teammate's chat and in the group's turn: the question in the teammate's words, its answers as chips of 32 px (44 on a phone), a field when other words are taken, Send, and in the teammate's chat Skip. One chip is the whole answer, unless several can be picked. The composer stays. A form that is one question is the same card. A form of more keeps the sheet that Code has, and so does every question in Code; in a teammate's chat its title is "Leo asks" and its button "Answer". Nothing that waits for an answer grows or fades in.
+
+Snapshot scenes: `crew-today-waiting`, `crew-approval-chat`, `crew-approval-command`, `crew-approval-edit`, `crew-approval-many`, `crew-approval-payment`, `crew-approval-shape`, `crew-approval-unseen` and `crew-question`.
+
 ## Today
 
 Today answers four questions in one look: who needs me, what is done, who works, what comes. It is one page that scrolls as a whole. A window that is wide enough (820 px for the page) has the box, what needs you, the ideas and who works in a column of 640 px, and what comes and what is done in a column of 260 px beside it. A narrower one puts the second column under the first. A phone starts with what needs you and has no box: a person there writes to someone on that one's page.

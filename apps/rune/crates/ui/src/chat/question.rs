@@ -13,7 +13,7 @@ use theme::icons as i;
 
 use super::Lenses;
 use super::prompt_card::panel;
-use super::question_card::{Choice, Mark, choice, choices, folded, footer, header, no_choices, own_answer, prompt, resume_button, send, window_button};
+use super::question_card::{Choice, Mark, choice, choices, folded, footer, header, no_choices, own_answer, prompt, resume_button, send, submit_words, window_button};
 use crate::type_::{TEXT_BASE, TEXT_SM};
 
 /// One option of a question (`StepperOption`), with its `cardinality`.
@@ -46,16 +46,17 @@ pub fn question_is_multi(q: &PendingQuestion) -> bool {
     q.multi_select == Some(true) || question_options(q).iter().any(|o| o.multi)
 }
 
-/// The question card: its title with minimise and `×` (cancel), the question, a numbered row per
-/// option (a pick fills its number; a question that takes several adds a check box), the row for
-/// the user's own words, and the footer with the key hints and Submit, which waits for an answer.
-#[allow(clippy::too_many_arguments)]
 /// The own answer's placeholder; the phone's row has no room for the question before it.
 pub(super) fn other_placeholder(phone: bool) -> &'static str {
     if phone { "Type your own answer" } else { "Something else? Type your own answer" }
 }
 
-pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked: &[String], other: Option<&rune::TextEdit>, minimized: bool, phone: bool, lenses: Lenses<S>) -> El {
+/// The question card of `asker`, a teammate, or of the chat's agent: its title with minimise and
+/// `×` (cancel), the question, a numbered row per option (a pick fills its number; a question that
+/// takes several adds a check box), the row for the user's own words, and the footer with the key
+/// hints and Submit, which waits for an answer.
+#[allow(clippy::too_many_arguments)]
+pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked: &[String], other: Option<&rune::TextEdit>, minimized: bool, phone: bool, lenses: Lenses<S>, asker: Option<&str>) -> El {
     let c = &t.colors;
     let options = question_options(q);
     let multi = question_is_multi(q);
@@ -123,7 +124,7 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
                 tx.focus(minimize_key(&qid), true);
             }
         };
-        let bar = folded(t, &heading, &[Mark::Current], None, resume_button(t, phone).key(resume_key(&qid)).on_press(resume), phone);
+        let bar = folded(t, asker, &heading, &[Mark::Current], None, resume_button(t, phone).key(resume_key(&qid)).on_press(resume), phone);
         return panel(t, col().key(format!("question-{qid}")).role("dialog").label(heading).on_key(on_key).child(bar));
     }
     let minimize = {
@@ -190,7 +191,7 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
     }
     let count = rows.len();
     let body = if rows.is_empty() {
-        no_choices(t, phone)
+        no_choices(t, asker, phone)
     } else {
         // `QUESTION_PANEL_MAX_H`: the rows scroll, the header and the footer stay.
         col().w_full().max_h(380.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(choices(&heading, multi, rows)).thin_bar(t)
@@ -201,12 +202,12 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
         .label(heading.clone())
         .w_full()
         .on_key(on_key)
-        .child(header(t, &[Mark::Current], vec![minimize, close], phone))
+        .child(header(t, asker, &[Mark::Current], vec![minimize, close], phone))
         .child(prompt(t, None, text(heading), notes, phone))
         .child(body);
     if count > 0 {
         let status = (multi && !picked.is_empty()).then(|| format!("{} selected", picked.len()));
-        let submit = send(t, "Submit", picked.is_empty() && !typed, phone).key(format!("question-submit-{qid}")).on_press(answer);
+        let submit = send(t, submit_words(asker), picked.is_empty() && !typed, phone).key(format!("question-submit-{qid}")).on_press(answer);
         card = card.child(footer(t, count, status, vec![submit], phone));
     }
     // Its first option takes focus as the card appears; with none, Minimize does (the field

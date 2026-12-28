@@ -17,7 +17,7 @@ use super::approval_settings::NEEDS_FULL_CONTROL;
 use super::page::Page;
 use crate::State;
 
-const EMPTY: &str = "Nothing yet. When you tick \"Send replies like this without asking\" it shows up here.";
+const EMPTY: &str = "Nothing yet. When you let a teammate do something without asking, it shows up here.";
 const OLDER_HOST: &str = "Update Troupe on this computer to see this here.";
 const FAILED: &str = "Could not load this.";
 const LOADING: &str = "Loading…";
