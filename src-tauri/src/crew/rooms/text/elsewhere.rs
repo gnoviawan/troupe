@@ -21,8 +21,19 @@ const MAX_LINES: usize = 8;
 const MAX_BYTES: usize = 2 * 1024;
 /// One request or one answer, in characters.
 const MAX_QUOTE: usize = 160;
+/// The request in a line that comes again with every turn.
+const MAX_QUOTE_NOW: usize = 60;
+/// The newest finished work, which gets its lines before what goes on now.
+const DONE_FIRST: usize = 3;
 /// Places that are counted one by one.
 const MAX_COUNTED: usize = 3;
+
+/// A line of the block, by its place in `done` or `now`.
+#[derive(Clone, Copy, PartialEq)]
+enum Line {
+    Done(usize),
+    Now(usize),
+}
 
 /// The hidden block for a turn that starts at `now`, and what clients show of
 /// it. `None` when there is nothing to tell.
@@ -31,35 +42,40 @@ pub fn elsewhere_block(crew: &CrewState, news: &Elsewhere, now: i64) -> Option<P
     if news.done.is_empty() && news.now.is_empty() {
         return None;
     }
-    // The newest first, each with its place in `done`.
-    let quoted: Vec<(usize, String)> = news
-        .done
-        .iter()
-        .take(MAX_QUOTED)
-        .enumerate()
-        .filter_map(|(at, did)| Some((at, done_line(crew, did, now)?)))
-        .collect();
-    let going_on: Vec<String> = news.now.iter().map(|did| now_line(crew, did)).collect();
-    let (mut shown, mut going) = (quoted.len(), going_on.len());
-    let text = loop {
-        let told = &quoted[..shown];
+    // The newest first. `None` for one that is only counted.
+    let quoted = news.done.iter().take(MAX_QUOTED);
+    let quoted: Vec<Option<String>> = quoted.map(|did| done_line(crew, did, now)).collect();
+    let block = |shown: &[Line]| {
+        let told = (0..quoted.len()).rev();
+        let told = told.filter(|at| shown.contains(&Line::Done(*at)));
+        let mut lines: Vec<String> = told.filter_map(|at| quoted[at].clone()).collect();
         let left_out = news.done.iter().enumerate();
-        let left_out = left_out.filter(|(at, _)| !told.iter().any(|(told, _)| told == at));
-        let mut lines: Vec<String> = told.iter().rev().map(|(_, line)| line.clone()).collect();
+        let left_out = left_out.filter(|(at, _)| !shown.contains(&Line::Done(*at)));
         lines.extend(more(&places(crew, left_out.map(|(_, did)| did))));
-        lines.extend_from_slice(&going_on[..going]);
+        let going_on = news.now.iter().enumerate();
+        let going_on = going_on.filter(|(at, _)| shown.contains(&Line::Now(*at)));
+        lines.extend(going_on.map(|(_, did)| now_line(crew, did)));
         let text = format!("<{BLOCK}>\n{ABOUT}\n{}\n</{BLOCK}>", lines.join("\n"));
-        if lines.len() <= MAX_LINES && text.len() <= MAX_BYTES {
-            break text;
-        }
-        if shown > 0 {
-            shown -= 1;
-        } else if going > 0 {
-            going -= 1;
-        } else {
-            break text;
-        }
+        (lines.len() <= MAX_LINES && text.len() <= MAX_BYTES).then_some(text)
     };
+
+    let done = (0..quoted.len()).filter(|at| quoted[*at].is_some());
+    let mut wanted: Vec<Line> = done.map(Line::Done).collect();
+    // Finished work has this one chance; what goes on is told again next time.
+    let first = wanted.len().min(DONE_FIRST);
+    wanted.splice(first..first, (0..news.now.len()).map(Line::Now));
+    let mut shown = Vec::new();
+    // At most a few counts, which always fit.
+    let mut text = block(&shown).unwrap_or_default();
+    for line in wanted {
+        shown.push(line);
+        match block(&shown) {
+            Some(with) => text = with,
+            None => {
+                shown.pop();
+            }
+        }
+    }
     Some(PromptKnows {
         places: places(crew, news.done.iter()),
         text,
@@ -69,26 +85,30 @@ pub fn elsewhere_block(crew: &CrewState, news: &Elsewhere, now: i64) -> Option<P
 /// `- Shop team, today 14:05, the user asked: "Is it paid?" You said: "Yes."`
 /// `None` when it may hold a secret.
 fn done_line(crew: &CrewState, did: &Did, now: i64) -> Option<String> {
-    let turn = &did.turn;
     let request = did.asked.request();
-    let said = [request, turn.text.as_deref()];
+    let said = [request, did.text.as_deref()];
     if said.into_iter().flatten().any(contains_secret) {
         return None;
     }
-    let who = match &did.asked {
-        AskedBy::User(_) => "the user asked".to_string(),
-        AskedBy::Teammate { name, .. } => format!("{} asked", one_line(&teammate(name))),
-        AskedBy::Nobody => "you began this by yourself".to_string(),
+    let request = request.map(|request| quote(request, MAX_QUOTE));
+    let asked = match (&did.asked, request) {
+        (AskedBy::User(_), Some(request)) => format!("the user asked: {request}"),
+        (AskedBy::Teammate { name, .. }, request) => {
+            let who = one_line(&teammate(name));
+            request.map_or_else(
+                || format!("{who} asked."),
+                |request| format!("{who} asked: {request}"),
+            )
+        }
+        (AskedBy::Nobody, _) => "you began this by yourself.".to_string(),
+        (_, Some(request)) => format!("you worked on {request}."),
+        (_, None) => "you worked on something.".to_string(),
     };
-    let asked = match request {
-        Some(request) => format!("{who}: {}", quote(request)),
-        None => format!("{who}."),
-    };
-    let answer = match &turn.text {
-        Some(text) => format!("You said: {}", quote(text)),
+    let answer = match &did.text {
+        Some(text) => format!("You said: {}", quote(text, MAX_QUOTE)),
         None => "You wrote no answer.".to_string(),
     };
-    let at = when(turn.finished_at.unwrap_or(turn.created_at), now);
+    let at = when(did.at, now);
     Some(match group_name(crew, did) {
         Some(group) => format!("- {}, {at}, {asked} {answer}", one_line(&group)),
         None => format!("- {at}, {asked} {answer}"),
@@ -97,16 +117,17 @@ fn done_line(crew: &CrewState, did: &Did, now: i64) -> Option<String> {
 
 /// `- Shop team, now: you are working on "Count the stock".`
 fn now_line(crew: &CrewState, did: &Did) -> String {
-    let turn = &did.turn;
     let request = did.asked.request();
     let on = request
         .filter(|request| !contains_secret(request))
-        .map_or_else(String::new, |request| format!(" on {}", quote(request)));
-    let what = match (turn.state, &turn.question) {
-        (TurnState::Running, None) => format!("you are working{on}."),
-        (TurnState::Running, Some(_)) => format!("your work{on} waits for the user."),
+        .map_or_else(String::new, |request| {
+            format!(" on {}", quote(request, MAX_QUOTE_NOW))
+        });
+    let what = match (did.state, did.asks_user) {
+        (TurnState::Running, false) => format!("you are working{on}."),
+        (TurnState::Running, true) => format!("your work{on} waits for the user."),
         _ => {
-            let why = why(turn.reason.as_deref().unwrap_or_default());
+            let why = why(did.reason.as_deref().unwrap_or_default());
             format!("your work{on} did not finish: {why}.")
         }
     };
@@ -139,13 +160,13 @@ fn more(places: &[PromptKnowsPlace]) -> Vec<String> {
 fn places<'a>(crew: &CrewState, done: impl Iterator<Item = &'a Did>) -> Vec<PromptKnowsPlace> {
     let mut places: Vec<PromptKnowsPlace> = Vec::new();
     for did in done {
-        let group_id = did.turn.group_id.clone();
+        let group_id = did.group_id.clone();
         let name = match (group_name(crew, did), &did.asked) {
             (Some(group), _) => Some(group),
             (None, AskedBy::Teammate { name, .. }) => Some(teammate(name)),
-            (None, AskedBy::User(_) | AskedBy::Nobody) => None,
+            (None, _) => None,
         };
-        let since = u64::try_from(did.turn.finished_at.unwrap_or_default()).unwrap_or_default();
+        let since = u64::try_from(did.at).unwrap_or_default();
         let known = places
             .iter_mut()
             .find(|place| place.group_id == group_id && place.name == name);
@@ -167,7 +188,7 @@ fn places<'a>(crew: &CrewState, done: impl Iterator<Item = &'a Did>) -> Vec<Prom
 
 /// `None` for work outside a group.
 fn group_name(crew: &CrewState, did: &Did) -> Option<String> {
-    let id = did.turn.group_id.as_deref()?;
+    let id = did.group_id.as_deref()?;
     let group = crew.group(id);
     Some(group.map_or_else(|| "A group".to_string(), |group| group.name.clone()))
 }
@@ -176,10 +197,10 @@ fn teammate(name: &Option<String>) -> String {
     name.clone().unwrap_or_else(|| "A teammate".to_string())
 }
 
-/// The start of `text` on one line. It cannot end its own quotation marks.
-fn quote(text: &str) -> String {
+/// The first `max` characters of `text` on one line. It cannot end its own quotation marks.
+fn quote(text: &str, max: usize) -> String {
     let flat = flat(text).replace('"', "'");
-    let short: String = flat.chars().take(MAX_QUOTE).collect();
+    let short: String = flat.chars().take(max).collect();
     let more = if short.len() < flat.len() { "…" } else { "" };
     format!("\"{}{more}\"", escape_troupe_tags(&short))
 }

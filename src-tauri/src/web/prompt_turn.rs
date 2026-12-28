@@ -40,6 +40,7 @@ use super::starting_turns::StartingTurn;
 use crate::acp::events::{self, AcpErrorDetail};
 use crate::acp::manager::{PromptAcceptHook, StartedPrompt};
 use crate::acp::{AcpManager, AgentId, SessionId};
+use crate::crew::rooms::{news_for, News};
 use crate::web::permissions::TurnClaim;
 use crate::web::WsRelaySink;
 
@@ -244,6 +245,8 @@ impl Drop for PromptClaim {
 pub struct RunningPrompt {
     started: StartedPrompt,
     claim: PromptClaim,
+    /// What the turn tells a crew member of its other chats.
+    news: Option<News>,
 }
 
 pub enum PromptAdmission {
@@ -497,7 +500,7 @@ async fn start_claimed_prompt(
     let news = if ephemeral {
         None
     } else {
-        crate::crew::rooms::news_for(&session_id.0)
+        news_for(&session_id.0)
     };
     let knows = news.as_ref().and_then(|news| news.knows.as_ref());
     if let Some(knows) = knows {
@@ -521,16 +524,12 @@ async fn start_claimed_prompt(
         if let Some(knows) = knows {
             payload["knows"] = json!(knows);
         }
-        let news = news.clone();
         let relay = Arc::clone(relay);
         let sinks = acp.sinks().to_vec();
         let sid = session_id.0.clone();
         let accepted_turn_id = turn_id.clone();
         Box::new(move || {
             relay.record_user_prompt(&sid, payload);
-            if let Some(news) = &news {
-                news.told();
-            }
             for sink in &sinks {
                 sink.note_prompt_accepted(&sid, accepted_turn_id.as_deref(), origin);
             }
@@ -539,11 +538,8 @@ async fn start_claimed_prompt(
 
     let started = acp
         .start_prompt(&agent_id, session_id.clone(), content, turn_id, on_accept)
-        .await;
-    if let (Err(_), Some(news)) = (&started, &news) {
-        news.give_back();
-    }
-    let started = started.map_err(PromptTurnError::Failed)?;
+        .await
+        .map_err(PromptTurnError::Failed)?;
     // A Stop that reached the driver just before the prompt ended nothing. The
     // claim is still held, so this is the turn it meant.
     if starting.is_stopped()
@@ -577,7 +573,11 @@ async fn start_claimed_prompt(
         // prompt titled it).
         relay.notify_prompt_recorded(&session_id.0);
     }
-    Ok(RunningPrompt { started, claim })
+    Ok(RunningPrompt {
+        started,
+        claim,
+        news,
+    })
 }
 
 /// Wait for the accepted turn and release its claim on ANY terminal outcome
@@ -586,9 +586,17 @@ pub async fn complete_prompt_turn(
     acp: &Arc<AcpManager>,
     running: RunningPrompt,
 ) -> Result<StopReason, String> {
-    let RunningPrompt { started, claim } = running;
+    let RunningPrompt {
+        started,
+        claim,
+        news,
+    } = running;
     let release_session = claim.turn_id.is_none().then(|| claim.session_id.clone());
     let result = acp.wait_prompt(started).await;
+    // Before the claim goes: the next turn is not told the same.
+    if let (Ok(_), Some(news)) = (&result, news) {
+        news.told();
+    }
     claim.complete();
     if let Some(sid) = release_session {
         for sink in acp.sinks() {
