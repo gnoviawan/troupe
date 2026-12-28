@@ -1,12 +1,17 @@
 package dev.usetroupe.android.core.data.domain
 
+import dev.usetroupe.android.core.data.connectors.ConnectorsRepository
+import dev.usetroupe.android.core.data.connectors.HostConnectors
 import dev.usetroupe.android.core.data.epochMillis
 import dev.usetroupe.android.core.data.randomUuid
 import dev.usetroupe.android.core.data.workspace.HttpWorkspaceApi
+import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 
 /**
@@ -23,13 +28,16 @@ import kotlinx.coroutines.launch
  * - [chatDetails], [changes] and [answers] are for a chat list: what each chat asks and does, a
  *   project's uncommitted changes, and answering without opening the chat. Pins and the archive are in [chats].
  * - [settings] is what the app settings of every device say on this host.
+ * - [connectors] are the MCP servers of this host: the list, the catalog, installs and sign-ins.
+ *   [actions] and [switches] start chats with the ones that are on.
  * - [switches] moves a running chat to another agent; [handoff] builds what the new agent reads.
  *
  * The wiring that is not obvious: the picker's per-chat controls are fed by the transcript's live
  * events and history pages (they are not in `SessionControls`' own stream), the prompt queue is
- * released by the transcript's turn ends, and an answered question leaves the transcript through
- * the actions, and an open chat stops working when the chat list's activity watch says so. Doing
- * that here keeps the classes independently testable.
+ * released by the transcript's turn ends, an answered question leaves the transcript through the
+ * actions, an open chat stops working when the chat list's activity watch says so, and the
+ * connector list is read again when the agent of an open chat installed one. Doing that here keeps
+ * the classes independently testable.
  */
 class HostDomain(
     link: HostLink,
@@ -62,6 +70,8 @@ class HostDomain(
     val transcript: TranscriptRepository =
         TranscriptRepository(link, hostId, scope, cache, clock, pageSize, onHistoryPage = picker::seedFromHistory)
 
+    private val connectorList = ConnectorsRepository(link, scope, idFactory)
+
     val actions: ChatActions = ChatActions(
         link = link,
         agents = agents,
@@ -74,7 +84,10 @@ class HostDomain(
         chats = chats,
         onQuestionSettled = transcript::settleQuestion,
         onElicitationSettled = transcript::settleElicitation,
+        connectors = connectorList,
     )
+
+    val connectors: HostConnectors = HostConnectors(link, scope, connectorList, agents, picker, actions, transcript::settleInstall)
 
     val answers: ListAnswers = ListAnswers(actions)
 
@@ -88,11 +101,15 @@ class HostDomain(
         scope = scope,
         handoff = handoff,
         idFactory = idFactory,
+        connectors = connectorList,
     )
 
     init {
         scope.launch {
             transcript.liveEvents.collect { event -> picker.apply(event.event) }
+        }
+        scope.launch {
+            transcript.liveEvents.filter { it.event is SessionEvent.ConnectorsChanged }.conflate().collect { connectorList.refresh() }
         }
         scope.launch { chats.busyChats.collect(transcript::onHostActivity) }
     }
