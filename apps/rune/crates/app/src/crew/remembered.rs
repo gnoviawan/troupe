@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::acp::types::ChatMessage;
-use model::crew::CrewMemberView;
+use model::crew::{CrewMemberView, MemoryNote};
 use model::crew_places::Place;
 use model::crew_posts::turn_id;
 use model::crew_remembered::{self as notes, Remembered};
@@ -13,7 +13,7 @@ use model::crew_rooms::Turn;
 use rune::{El, Span, col, icon, row, text};
 use serde_json::{Value, json};
 use theme::icons as i;
-use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewRemembered, DeviceAccess, WsError, WsRequestType, WsWatchName};
+use troupe_protocol::ws::{CrewNoteBy, CrewNoteFrom, CrewRemembered, CrewRememberedKind as Kind, DeviceAccess, WsError, WsRequestType, WsWatchName};
 use ui::markdown::Noted;
 use ui::{Button, ButtonSize, ButtonVariant};
 
@@ -148,19 +148,25 @@ fn in_notes(s: &State, look: Look, chat: &str, turn: &str, placed: impl Fn(&str)
     let toggled = s.session.chat.reader.is_tool_open(&key);
     if more.is_empty() {
         let arrow = notes::has_more(first).then(|| arrow(look, key.clone(), toggled));
-        return Some(change(s, look, first, toggled, true, arrow).key(key));
+        return Some(change(s, look, first, toggled, true, kept_words(s, &first.only_in), arrow).key(key));
     }
     // What may be a password is not behind a press.
     let open = toggled != first.secret;
+    // What holds for all that is still in the notes is said once.
+    let there = changes.iter().filter(|change| !change.undone && change.kind != Kind::Removed);
+    let mut kept: Vec<Option<String>> = there.map(|change| kept_words(s, &change.only_in)).collect();
+    kept.dedup();
+    let all = if let [all] = kept.as_slice() { all.clone() } else { None };
     let line = row()
         .w_full()
         .gap(2.0)
         .items_start()
         .child(mark(look))
-        .child(words(look, notes::several_words(&changes)))
+        .child(words(look, with(notes::several_words(&changes), all.as_deref())))
         .child(arrow(look, key.clone(), open));
     let list = open.then(|| {
-        let rows: Vec<El> = changes.iter().map(|one| change(s, look, one, true, false, None).role("listitem")).collect();
+        let kept = |one: &CrewRemembered| kept_words(s, &one.only_in).filter(|_| all.is_none());
+        let rows: Vec<El> = changes.iter().map(|one| change(s, look, one, true, false, kept(one), None).role("listitem")).collect();
         col().key("list").role("list").label("What changed in the notes").w_full().pl(INDENT).children(rows)
     });
     Some(col().key(key).w_full().child(line).children(list))
@@ -193,8 +199,22 @@ fn arrow(look: Look, key: String, open: bool) -> El {
         .on_press(move |s: &mut State| s.session.chat.reader.toggle_tool(&key))
 }
 
-/// One change with its Undo. `whole` shows every word of it.
-fn change(s: &State, look: Look, change: &CrewRemembered, whole: bool, marked: bool, arrow: Option<El>) -> El {
+/// Where a note counts that the groups `only_in` keep to themselves. None when it counts everywhere.
+fn kept_words(s: &State, only_in: &[String]) -> Option<String> {
+    let names: Vec<Option<&str>> = only_in.iter().map(|id| s.group_named(id).map(|group| group.name.as_str())).collect();
+    notes::kept_words(&names)
+}
+
+fn with(said: String, kept: Option<&str>) -> String {
+    match kept {
+        Some(kept) => format!("{said} \u{b7} {kept}"),
+        None => said,
+    }
+}
+
+/// One change with its Undo. `whole` shows every word of it, and `kept` is where the note counts when
+/// that is not everywhere.
+fn change(s: &State, look: Look, change: &CrewRemembered, whole: bool, marked: bool, kept: Option<String>, arrow: Option<El>) -> El {
     let c = &look.t.colors;
     let ui = &s.crew_ui.remembered;
     let gone = ui.gone.get(&change.id) == Some(&change.rev);
@@ -218,7 +238,7 @@ fn change(s: &State, look: Look, change: &CrewRemembered, whole: bool, marked: b
         .gap(2.0)
         .items_start()
         .children(marked.then(|| mark(look)))
-        .child(words(look, said))
+        .child(words(look, with(said, kept.as_deref())))
         .children(undo)
         .children(arrow);
     let other = notes::other(change).filter(|_| whole && !change.secret).map(|other| format!("It was \u{201c}{other}\u{201d}."));
@@ -325,22 +345,30 @@ fn way(s: &State, from: &CrewNoteFrom) -> Option<Way> {
     })
 }
 
-/// Where and when a note of `member` was learned. None when nobody knows more than the date.
-pub(super) fn origin_words(s: &State, member: &CrewMemberView, from: &CrewNoteFrom, now: i64) -> Option<String> {
-    let group = from.place.as_ref().and_then(|place| s.group_named(place.group()?));
-    let when = local_time::since(i64::try_from(from.at).unwrap_or(i64::MAX), now);
-    notes::origin_words(from, &member.name, group.map(|group| group.name.as_str()), &when)
+/// Where and when a note of `member` was learned, and where it counts when a group keeps it to itself.
+/// None when nobody knows more than the date.
+pub(super) fn origin_words(s: &State, member: &CrewMemberView, note: &MemoryNote, now: i64) -> Option<String> {
+    let from = note.from.as_ref();
+    let when = from.map(|from| local_time::since(i64::try_from(from.at).unwrap_or(i64::MAX), now));
+    let group = from.and_then(|from| s.group_named(from.place.as_ref()?.group()?));
+    let origin = from.zip(when.as_deref()).and_then(|(from, when)| {
+        notes::origin_words(from, &member.name, group.map(|group| group.name.as_str()), when)
+    });
+    let Some(kept) = kept_words(s, &note.only_in) else { return origin };
+    let learned_there = group.is_some_and(|group| note.only_in == [group.id.as_str()]);
+    Some(notes::kept_origin(&kept, origin.as_deref(), learned_there, when.as_deref()))
 }
 
 /// These words under a note in About → Memory, a link to the answer it was learned in while there is
-/// one.
-pub(super) fn origin(s: &State, look: Look, note: &str, from: &CrewNoteFrom, words: String) -> El {
+/// one. `more` stands after them.
+pub(super) fn origin(s: &State, look: Look, note: &MemoryNote, words: String, more: Option<El>) -> El {
     let c = &look.t.colors;
     let label = text(words.clone()).font(look.small(400.0)).color(c.muted_foreground).wrap_anywhere().min_w(0.0).shrink();
     let whole = Span::new(0, words.len()).underline(c.muted_foreground);
-    let line = row().key(format!("crew-memory-from-{note}")).min_w(0.0).shrink().items_center();
-    let way = way(s, from).filter(|_| from.by == CrewNoteBy::Member);
-    let Some(way) = way else { return row().w_full().child(line.child(label)) };
+    let line = row().key(format!("crew-memory-from-{}", note.id)).min_w(0.0).shrink().items_center();
+    let around = row().w_full().gap(4.0).items_center();
+    let from = note.from.as_ref().filter(|from| from.by == CrewNoteBy::Member);
+    let Some(way) = from.and_then(|from| way(s, from)) else { return around.child(line.child(label)).children(more) };
     let line = line
         .role("button")
         .label(format!("{words}. Open it"))
@@ -365,5 +393,5 @@ pub(super) fn origin(s: &State, look: Look, note: &str, from: &CrewNoteFrom, wor
                 s.open_chat_in_place(chat);
             }
         });
-    row().w_full().child(line)
+    around.child(line).children(more)
 }
