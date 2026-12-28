@@ -29,16 +29,16 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** The waiting messages of a chat as they go out, and the turn they waited for. A line each in its record. */
-internal data class QueueNote(val behind: String? = null, val ids: List<String> = emptyList()) {
-    fun record(): ComposerDraft = if (ids.isEmpty()) ComposerDraft() else ComposerDraft((listOf(behind ?: NONE) + ids).joinToString("\n"))
+/** The waiting messages of a chat as they go out, the turn they waited for and the [mode] the chat was seen in. A line each in its record. */
+internal data class QueueNote(val behind: String? = null, val mode: String? = null, val ids: List<String> = emptyList()) {
+    fun record(): ComposerDraft = if (ids.isEmpty()) ComposerDraft() else ComposerDraft((listOf(behind ?: NONE, mode ?: NONE) + ids).joinToString("\n"))
 
     companion object {
         private const val NONE = "-"
 
         fun of(record: ComposerDraft?): QueueNote {
             val lines = record?.text?.lines().orEmpty().filter { it.isNotBlank() }
-            return QueueNote(lines.firstOrNull()?.takeIf { it != NONE }, lines.drop(1))
+            return QueueNote(lines.getOrNull(0)?.takeIf { it != NONE }, lines.getOrNull(1)?.takeIf { it != NONE }, lines.drop(2))
         }
     }
 }
@@ -74,6 +74,7 @@ class Outbox internal constructor(
         /** The ones that will be in the queue and are not yet. */
         val coming = LinkedHashSet<String>()
         var behind: String? = null
+        var mode: String? = null
         var now = PromptState()
         var job: Job? = null
     }
@@ -216,7 +217,16 @@ class Outbox internal constructor(
         lines[key]?.let { if (it.workspace === ws) return it else it.end() }
         val line = Line(key, ws)
         lines[key] = line
-        line.job = scope.launch { ws.prompt(chat).collect { follow(line, it) } }
+        line.mode = ws.controls(chat).value.currentModeId
+        line.job = scope.launch {
+            launch {
+                ws.controls(chat).collect {
+                    line.mode = it.currentModeId
+                    write(line)
+                }
+            }
+            ws.prompt(chat).collect { follow(line, it) }
+        }
         return line
     }
 
@@ -277,7 +287,7 @@ class Outbox internal constructor(
     private fun write(line: Line) {
         val waits = _held.value[DraftKey.Chat(line.key.hostId, line.key.chatId)]?.messages.orEmpty().map { it.id }
         val ids = (waits + line.now.queued.map { it.id } + line.coming).distinct()
-        val note = if (ids.isEmpty()) QueueNote() else QueueNote(line.behind.takeIf { waits.isEmpty() }, ids)
+        val note = if (ids.isEmpty()) QueueNote() else QueueNote(line.behind.takeIf { waits.isEmpty() }, line.mode, ids)
         if ((written[line.key] ?: QueueNote()) == note) return
         written[line.key] = note
         drafts.keep(line.key, note.record())
@@ -340,19 +350,25 @@ class Outbox internal constructor(
             if (others.isNotEmpty()) back(chat, others.map { it.id }, others.map { it.draft }.reduce(ComposerDraft::backBefore), if (others.any { it.id.startsWith(ANSWER) }) UNSURE else CLOSED)
             val turn = there.lastTurn?.value
             val runs = turn != null && (there.turnActive == true || row?.busy == true)
-            if (runs && (turn == note.behind || got.any { it.id == turn })) goOn(ws, chat, waited, turn) else hold(chat, waited, asking = false)
+            if (runs && (turn == note.behind || got.any { it.id == turn }) && seenIn(ws, chat, note.mode)) goOn(ws, chat, waited, turn) else hold(chat, waited, asking = false)
         }
         return true
+    }
+
+    /** Whether [chat] still is in the [mode] its person saw when the messages were queued: they go out by themselves in no other one. */
+    private suspend fun seenIn(ws: HostWorkspace, chat: DraftKey.Chat, mode: String?): Boolean {
+        val id = SessionId(chat.chatId)
+        return mode == null || mode == (ws.controls(id).value.currentModeId ?: ws.storedControls(id)?.currentModeId)
     }
 
     /** The turn they waited for still runs, so they wait on in the queue as if nothing had happened. */
     private suspend fun goOn(ws: HostWorkspace, chat: DraftKey.Chat, messages: List<Message>, behind: String?) {
         val id = SessionId(chat.chatId)
         for (message in messages) {
-            val agent = ws.agentFor(id)
+            val whole = message.prompt?.let { ws.withMentionedChats(it) }
+            val agent = ws.readyAgent(id)
             // Without an agent, or with a skill that is gone, the person decides. What comes after it waits too.
-            if (agent == null || message.prompt == null) return hold(chat, messages, asking = false)
-            val whole = ws.withMentionedChats(message.prompt)
+            if (agent == null || whole == null) return hold(chat, messages, asking = false)
             val key = keys[message.id] ?: continue
             take(ws, id, key, queued = true, behind)
             hide(message.id)

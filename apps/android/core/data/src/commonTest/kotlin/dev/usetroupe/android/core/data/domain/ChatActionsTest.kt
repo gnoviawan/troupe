@@ -597,15 +597,21 @@ class ChatActionsTest : PlatformTest() {
             respond(WsRequestType.ListAgents, Fixtures.agents(ownedAgents()))
             listed = hold(WsRequestType.ListAgents)
         }
-        link.hold(WsRequestType.SetModel)
+        link.respond(WsRequestType.SetModel, Empty)
+        val firstSet = link.hold(WsRequestType.SetModel)
         val actions = actions(link)
 
         val launcher = async { actions.newChat(project, entry, modelId = "opus-5-5") }
         assertEquals(1, link.callsOf(WsRequestType.SetModel).size)
         launcher.cancel()
+        firstSet.complete(Unit)
+        val set = link.hold(WsRequestType.SetModel)
         val second = async { actions.openChat(chatRow(), entry) }
         listed.complete(Unit)
+        assertFalse(second.isCompleted, "the model the chat shows is not set yet")
+        assertEquals(2, link.callsOf(WsRequestType.SetModel).size)
 
+        set.complete(Unit)
         assertEquals(ReopenResult.AlreadyLive(agent), second.await())
         assertEquals(1, link.callsOf(WsRequestType.SpawnAgent).size)
     }

@@ -150,6 +150,8 @@ sealed interface SubmitResult {
  *   `src/renderer/stores/acp-store/slices/prompt-steer.ts`. A lost answer shows no failure: a steer
  *   the host recorded is done, any other goes out when the turn ends. The queue waits while a
  *   steer's answer is out, so an older message never overtakes it.
+ * - **Picks** of a model or a mode come first: the queue waits until the agent has them, and pauses with
+ *   the reason when it did not take one.
  * - **Hold** keeps everything in the queue while the chat goes to another agent ([AccountMoves]).
  */
 internal class PromptQueue(
@@ -162,6 +164,10 @@ internal class PromptQueue(
     private val hostBusy: (SessionId) -> Boolean,
     /** Whether the host recorded this steer as part of the chat; null when it could not be asked. */
     private val steerLanded: suspend (chatId: SessionId, steerId: String) -> Boolean?,
+    /** Whether the chat shows a pick its agent does not have yet. */
+    private val picksPending: (SessionId) -> Boolean,
+    /** Waits until the agent has them. Why the next prompt may not go out, when the agent did not take one. */
+    private val pickRefusal: suspend (SessionId) -> String?,
 ) {
     private val chats = ConcurrentMap<String, Chat>()
 
@@ -414,6 +420,11 @@ internal class PromptQueue(
                 flushWaits = true
                 return
             }
+            if (current.route is PromptRoute.Open && (current.queued.isNotEmpty() || current.steering.any { it.stage == SteerStage.Returned }) && picksPending(id)) {
+                if (!flushWaits) scope.launch { settlePicks() }
+                flushWaits = true
+                return
+            }
             flushWaits = false
             val waiting = current.steering.filter { it.stage == SteerStage.Returned }.map { it.prompt } + current.queued
             val rested = current.copy(queued = waiting, steering = emptyList())
@@ -489,6 +500,14 @@ internal class PromptQueue(
             if (!flushWaits || state.value.steering.any { it.stage == SteerStage.Sending }) return
             flushWaits = false
             flush()
+        }
+
+        private suspend fun settlePicks() {
+            val refusal = pickRefusal(id) ?: return flushIfItWaits()
+            flushWaits = false
+            state.update {
+                it.copy(route = if (it.route is PromptRoute.Open) PromptRoute.Paused else it.route, lastError = PromptError(null, refusal))
+            }
         }
 
         /** The turn is over, so a steer without an answer is in the chat now or never went in. */

@@ -26,6 +26,8 @@ import dev.usetroupe.android.core.model.CreateSessionPayload
 import dev.usetroupe.android.core.model.Empty
 import dev.usetroupe.android.core.model.PersistedSessionStatus
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.SessionMode
+import dev.usetroupe.android.core.model.SessionModeState
 import dev.usetroupe.android.core.model.SessionReopenOutcome
 import dev.usetroupe.android.core.model.SessionReopenPayload
 import dev.usetroupe.android.core.model.StoreReadPayload
@@ -189,6 +191,20 @@ class ChatConnectorsTest : PlatformTest() {
         assertEquals(listOf("kill_agent", "spawn_agent", "resume_session"), link.calls.map { it.type }.filter { it in RESTART_FRAMES })
         assertEquals(1, resumed().single().mcpServers?.size)
         assertTrue(host.chats.restarting.value.isEmpty())
+    }
+
+    @Test
+    fun `a restart whose agent refuses the mode of the chat says so and holds what waits`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host(live = owning(Fixtures.CHAT))
+        fun modes(current: String) = SessionModeState(current, listOf(SessionMode("default", "Default"), SessionMode("plan", "Plan")))
+        link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL).copy(modes = modes("plan")))
+        link.respond(WsRequestType.ResumeSession, SessionReopenOutcome(modes = modes("default")))
+        link.refuse(WsRequestType.SetMode, "acp_error", "Plan mode is off.")
+
+        val restarted = assertIs<RestartResult.Restarted>(host.chats.restart(chat, idle))
+
+        assertEquals("Fake Longrun did not switch to the mode shown. Plan mode is off.", restarted.notice)
+        assertEquals(PromptRoute.Paused, host.actions.prompt(chatId).value.route)
     }
 
     @Test

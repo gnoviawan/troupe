@@ -83,7 +83,8 @@
  * Composer fixture (mobile-composer-row suite, additive): a `session/new`
  * whose cwd contains `composer-row-e2e` advertises two modes plus a model and
  * a thought-level config option (so the composer toolbar has every chip), and
- * answers `session/set_config_option` for them. A `[USAGE]` prompt marker
+ * answers `session/set_config_option` for them. A `session/load` there answers
+ * the same defaults, as an agent that starts again does. A `[USAGE]` prompt marker
  * reports a baseline and a grown context-window snapshot (with a reported
  * cost) so the context ring appears. Any other cwd or prompt behaves as before.
  *
@@ -616,6 +617,22 @@ function composerConfigOptions(values: ComposerOptionValues): JsonValue[] {
       ]
     }
   ]
+}
+
+/** The composer fixture's answer to a session that opens, new or again: on the agent's defaults. */
+function composerSession(sessionId: string): JsonValue {
+  return {
+    sessionId,
+    modes: {
+      currentModeId: 'default',
+      availableModes: [
+        { id: 'default', name: 'Default' },
+        { id: 'plan', name: 'Plan' }
+      ]
+    },
+    models: [],
+    configOptions: composerConfigOptions({})
+  }
 }
 
 /** Report a baseline then a grown context window, so the ring clears its 1% floor. */
@@ -1699,18 +1716,7 @@ function handle(msg: JsonRpcMessage): void {
       rememberConnectors(sid, p)
       if (String(p.cwd ?? '').includes(COMPOSER_CWD_MARKER)) {
         composerValuesBySession.set(sid, {})
-        respond(id, {
-          sessionId: sid,
-          modes: {
-            currentModeId: 'default',
-            availableModes: [
-              { id: 'default', name: 'Default' },
-              { id: 'plan', name: 'Plan' }
-            ]
-          },
-          models: [],
-          configOptions: composerConfigOptions({})
-        })
+        respond(id, composerSession(sid))
         break
       }
       respond(id, { sessionId: sid, modes: [], models: [] })
@@ -1739,6 +1745,11 @@ function handle(msg: JsonRpcMessage): void {
       if (troupeMcp) troupeMcpBySession.set(sid, troupeMcp)
       rememberCwd(sid, p)
       rememberConnectors(sid, p)
+      if (String(p.cwd ?? '').includes(COMPOSER_CWD_MARKER)) {
+        composerValuesBySession.set(sid, {})
+        respond(id, composerSession(sid))
+        break
+      }
       respond(id, { sessionId: sid, modes: [], models: [] })
       break
     }

@@ -244,6 +244,21 @@ class NothingLostTest {
     }
 
     @Test
+    fun aQueueDoesNotGoOnInAModeItsPersonHasNotSeen() = runTest(main.dispatcher) {
+        fun FakeWorkspace.runsIn(mode: String) = apply { liveControls["c2"] = MutableStateFlow(Fixtures.controls.let { it.copy(modes = it.modes?.copy(currentModeId = mode)) }) }
+        val before = App(this, computer().runsIn("default").apply { works("c2", "t-now") })
+        before.open("c2")
+        before.send("first")
+        before.kill()
+
+        val after = App(this, computer().runsIn("bypassPermissions").apply { works("c2", "t-now") })
+        after.open("c2")
+        after.passes()
+        assertEquals(emptyList<String>(), after.sent)
+        assertTrue(after.chat.composer.value.queue.single().held)
+    }
+
+    @Test
     fun aQueuedMessageTheComputerGotIsNotOfferedAgain() = runTest(main.dispatcher) {
         val before = App(this, computer().apply { works("c2", "t-now") })
         before.open("c2")

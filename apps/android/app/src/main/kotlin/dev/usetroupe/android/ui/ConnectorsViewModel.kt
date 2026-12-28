@@ -404,7 +404,7 @@ class ConnectorsViewModel internal constructor(
         viewModelScope.launch {
             when (val result = connectors.restart(chat, gate, mayStopWork)) {
                 is RestartResult.Restarted -> {
-                    say(host, "Chat restarted")
+                    say(host, listOfNotNull("Chat restarted", result.notice).joinToString(". "), error = result.notice != null)
                     started(host, agentName, result.connectors)
                 }
                 is RestartResult.Blocked -> say(host, result.block.reason)
