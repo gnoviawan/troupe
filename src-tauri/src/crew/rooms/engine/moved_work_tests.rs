@@ -141,15 +141,16 @@ async fn a_turn_that_lost_its_place_still_goes_on_after_a_move() {
     tokio::time::sleep(Duration::from_millis(5)).await;
     let chat = SessionId(group_chat_of("ana"));
     let agent = agent_of("ana");
-    send_notice(
+    let taken = send_notice(
         &host.acp,
         &host.relay,
         &agent,
         &chat,
         "Go on",
         "claude-limit",
-    )
-    .await;
+        None,
+    );
+    assert_eq!(taken.await, Ok(()));
     let runs = host.engine.sink.running_turn(&chat.0);
     assert!(runs.is_some_and(|turn| is_notice_turn(&turn)));
     drop(moving);

@@ -12,7 +12,7 @@ use super::super::chat_modes::ChatMode;
 use super::*;
 use crate::acp::chat_turn::{live_owner, owner_for_send};
 use crate::acp::claude_limit::real_loop_tests::{texts, Host};
-use crate::acp::limit_runtime::{relaunch, send_notice, Relaunch};
+use crate::acp::limit_runtime::{relaunch, send_notice, NotTaken, Relaunch};
 use crate::crew::requests::{ApprovalRequest, RequestState};
 use crate::crew::{chat::open_member_chat, installed_for_test, test_member};
 use crate::web::prompt_turn::{run_prompt_turn, PromptTurnError, PromptTurnRequest, TurnOrigin};
@@ -1226,10 +1226,10 @@ fn follow_up(store: &CrewStore, id: &str) -> serde_json::Value {
     request["answer"]["followUp"].clone()
 }
 
-/// Nobody waits for the answer of a turn the host starts, so the chat says why
-/// it did not run. A client that sent the turn itself gets it as the reply.
+/// A client that sent the turn itself gets the refusal as the reply, and so does
+/// what sends the turn after an account limit: that tells the clients itself.
 #[tokio::test]
-async fn a_refused_turn_of_the_host_says_why_in_the_chat() {
+async fn a_refusal_that_someone_waits_for_is_not_said_in_the_chat_too() {
     let (_store, chat) = member_in("asking-told", &["yolo"]);
     let (acp, relay, notices) = host_that_notices();
     let agent = AgentId("asking-told-agent".into());
@@ -1238,13 +1238,33 @@ async fn a_refused_turn_of_the_host_says_why_in_the_chat() {
     let own = ask_for_mode(&agent, &chat, "own", TurnOrigin::User);
     let refused = run_prompt_turn(&acp, &relay, own).await;
     assert!(matches!(refused, Err(PromptTurnError::CannotAsk(_))));
-    assert!(notices.0.lock().is_empty());
 
     // This host does not know the work that the chat goes on with.
-    send_notice(&acp, &relay, &agent, &chat, "Go on", "claude-limit").await;
+    let taken = send_notice(&acp, &relay, &agent, &chat, "Go on", "claude-limit", None).await;
+    let Err(NotTaken::Refused(why)) = taken else {
+        panic!("the turn was not refused: {taken:?}");
+    };
     let words = "Troupe cannot tell which work this goes on with, so Member asking-told has to";
-    notices.are_one(&chat, words);
+    assert!(why.starts_with(words), "{why}");
+    assert!(notices.0.lock().is_empty());
     assert!(prompts.lock().is_empty());
+}
+
+/// Tried again, it would only be refused again, and a person can end this.
+#[tokio::test]
+async fn work_after_a_limit_does_not_wait_for_a_member_that_is_paused() {
+    let id = "asking-paused";
+    let (store, chat) = member_in(id, &["default"]);
+    let mut member = store.state().member(id).cloned().unwrap();
+    member.paused = true;
+    store.upsert_member(member, None).unwrap();
+    let (acp, relay, _notices) = host_that_notices();
+    let agent = AgentId("asking-paused-agent".into());
+    acp.install_scripted_agent(agent.clone(), &chat.0, vec![]);
+    let taken = send_notice(&acp, &relay, &agent, &chat, "Go on", "claude-limit", None).await;
+    let words = "Member asking-paused is paused. Resume Member asking-paused, then send a \
+                 message to continue.";
+    assert_eq!(taken, Err(NotTaken::Refused(words.to_string())));
 }
 
 /// An edited draft waits for a busy chat, but not for a member that cannot

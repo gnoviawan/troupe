@@ -213,6 +213,18 @@ pub struct PromptTurnRequest {
 /// gets it: getting the chat ready can take many seconds.
 pub(crate) type StillWanted = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// What the host adds to a turn it starts.
+#[derive(Default)]
+pub(crate) struct HostPart {
+    /// What the record of the turn says it was sent for.
+    pub sent_for: Option<PromptOrigin>,
+    pub still_wanted: Option<StillWanted>,
+    /// Runs once the agent took the turn, right before its prompt is recorded:
+    /// what it says stands before the first word of the turn. Dropped when the
+    /// turn does not start.
+    pub on_taken: Option<PromptAcceptHook>,
+}
+
 /// Holds the session turn claim while the prompt runs.
 pub struct PromptClaim {
     relay: Arc<WsRelaySink>,
@@ -287,17 +299,21 @@ pub(crate) async fn accept_turn_for(
     request: PromptTurnRequest,
     sent_for: Option<PromptOrigin>,
 ) -> Result<PromptAdmission, PromptTurnError> {
-    accept_turn_while(acp, relay, request, sent_for, None).await
+    let part = HostPart {
+        sent_for,
+        ..HostPart::default()
+    };
+    accept_host_turn(acp, relay, request, part).await
 }
 
-/// [`accept_turn_for`] for a turn that ends as [`PromptTurnError::Stopped`]
-/// when it is not `still_wanted` once the chat is ready for it.
-pub(crate) async fn accept_turn_while(
+/// [`accept_turn_for`] with everything the host may add. The turn ends as
+/// [`PromptTurnError::Stopped`] when it is not `still_wanted` once the chat is
+/// ready for it.
+pub(crate) async fn accept_host_turn(
     acp: &Arc<AcpManager>,
     relay: &Arc<WsRelaySink>,
     request: PromptTurnRequest,
-    sent_for: Option<PromptOrigin>,
-    still_wanted: Option<StillWanted>,
+    part: HostPart,
 ) -> Result<PromptAdmission, PromptTurnError> {
     let PromptTurnRequest {
         agent_id,
@@ -431,8 +447,7 @@ pub(crate) async fn accept_turn_while(
             record_content,
             turn_id,
             origin,
-            sent_for,
-            still_wanted,
+            part,
         )
         .await;
         let refused = outcome.as_ref().err().cloned();
@@ -448,6 +463,8 @@ pub(crate) async fn accept_turn_while(
         let by_host = origin == TurnOrigin::Host;
         match refused {
             Some(PromptTurnError::Stopped) if by_host => {}
+            // Whoever sent it tells the clients itself.
+            Some(_) if after_limit => {}
             Some(error) if by_host || unheard => tell_refused(&acp, &agent, &chat, &error),
             _ => {}
         }
@@ -477,9 +494,13 @@ async fn start_claimed_prompt(
     record_content: Vec<ContentBlock>,
     turn_id: Option<String>,
     origin: TurnOrigin,
-    sent_for: Option<PromptOrigin>,
-    still_wanted: Option<StillWanted>,
+    part: HostPart,
 ) -> Result<RunningPrompt, PromptTurnError> {
+    let HostPart {
+        sent_for,
+        still_wanted,
+        on_taken,
+    } = part;
     let ephemeral = acp
         .is_ephemeral_session(&agent_id, session_id.clone())
         .await
@@ -557,7 +578,7 @@ async fn start_claimed_prompt(
     // Durable `user_prompt`: sequenced + fanned out on the driver thread the
     // moment the driver accepts (never before, never after a chunk of its
     // turn). Ephemeral sessions have no durable history, so no record.
-    let on_accept: Option<PromptAcceptHook> = (!ephemeral).then(|| {
+    let record: Option<PromptAcceptHook> = (!ephemeral).then(|| {
         let mut payload = json!({
             "agentId": agent_id.clone(),
             "sessionId": session_id.clone(),
@@ -581,6 +602,13 @@ async fn start_claimed_prompt(
             }
         }) as PromptAcceptHook
     });
+    let on_accept = match (on_taken, record) {
+        (Some(taken), Some(record)) => Some(Box::new(move || {
+            taken();
+            record();
+        }) as PromptAcceptHook),
+        (taken, record) => taken.or(record),
+    };
 
     let started = acp
         .start_prompt(&agent_id, session_id.clone(), content, turn_id, on_accept)

@@ -1,13 +1,11 @@
 //! Shared pieces of the Claude, Codex and Antigravity limit supervisors: the
 //! turn clock, the set of accounts that just reached a limit, the roomiest
-//! account for a new chat, and moving one chat onto a new agent. Each
-//! supervisor keeps its own schedule and its own decision.
+//! account for a new chat, moving one chat onto a new agent, and the turn that
+//! goes on there ([`notice`]). Each supervisor keeps its own schedule and its
+//! own decision.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::time::SystemTime;
-
-use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
 
 use crate::acp::claude_limit::decide::{first_with_room, rank_alternatives, Candidate};
 use crate::acp::config::{AgentId, SessionId};
@@ -16,10 +14,9 @@ use crate::acp::manager::{
 };
 use crate::acp::{AcpManager, LaunchChat, SpawnScope};
 use crate::logging::redact_session_id;
-use crate::web::prompt_turn::{
-    accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnRequest, TurnOrigin,
-};
-use crate::web::WsRelaySink;
+
+mod notice;
+pub(crate) use notice::{is_notice_turn, next_step, send_notice, NextStep, NotTaken};
 
 /// Numbers the turns of every chat. A supervisor acts on one input at a
 /// time, so a `TurnStarted` can wait in its inbox while it resumes another
@@ -309,60 +306,6 @@ pub(crate) async fn reopen(
     .await
     .map(|_| ())
     .map_err(|load| ReopenFailure { resume, load })
-}
-
-/// The labels of [`send_notice`], which begin the ids of its turns.
-const NOTICE_LABELS: [&str; 3] = ["claude-limit", "codex-limit", "antigravity-limit"];
-
-/// Whether `turn_id` is that of a turn from [`send_notice`].
-pub(crate) fn is_notice_turn(turn_id: &str) -> bool {
-    NOTICE_LABELS.iter().any(|label| {
-        turn_id
-            .strip_prefix(label)
-            .is_some_and(|rest| rest.starts_with('-'))
-    })
-}
-
-/// Start the continuation turn and return once the agent accepted it, so a
-/// client that waited for the move finds the chat busy on the new agent.
-pub(crate) async fn send_notice(
-    acp: &Arc<AcpManager>,
-    relay: &Arc<WsRelaySink>,
-    agent_id: &AgentId,
-    session_id: &SessionId,
-    notice: &str,
-    label: &str,
-) {
-    debug_assert!(NOTICE_LABELS.contains(&label));
-    let chat = redact_session_id(&session_id.0);
-    let blocks = vec![ContentBlock::Text(TextContent::new(notice))];
-    let request = PromptTurnRequest {
-        agent_id: agent_id.clone(),
-        session_id: session_id.clone(),
-        content: blocks.clone(),
-        record_content: blocks,
-        turn_id: Some(format!("{label}-{}", uuid::Uuid::new_v4())),
-        origin: TurnOrigin::Host,
-    };
-    match accept_prompt_turn(acp, relay, request).await {
-        Ok(PromptAdmission::Running(running)) => {
-            let acp = Arc::clone(acp);
-            let label = label.to_string();
-            tokio::spawn(async move {
-                match complete_prompt_turn(&acp, running).await {
-                    Ok(reason) => {
-                        log::info!("[{label}] chat {chat} continued; turn ended ({reason:?})")
-                    }
-                    Err(_) => log::warn!("[{label}] the continuation turn of chat {chat} failed"),
-                }
-            });
-        }
-        Ok(PromptAdmission::Receipt(_)) => log::info!("[{label}] chat {chat} continued"),
-        Err(error) => log::warn!(
-            "[{label}] the continuation prompt of chat {chat} failed ({})",
-            error.kind()
-        ),
-    }
 }
 
 #[cfg(test)]

@@ -21,7 +21,7 @@ use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::AcpManager;
 use crate::logging::redact_session_id;
 use crate::web::prompt_turn::{
-    accept_turn_while, PromptAdmission, PromptTurnError, PromptTurnRequest, RunningPrompt,
+    accept_host_turn, HostPart, PromptAdmission, PromptTurnError, PromptTurnRequest, RunningPrompt,
     StillWanted, TurnOrigin,
 };
 use crate::web::WsRelaySink;
@@ -256,8 +256,12 @@ pub(super) async fn send(
             turn_id: Some(turn.turn_id.clone()),
             origin: turn.origin,
         };
-        let (sent_for, still_wanted) = (turn.sent_for.clone(), turn.still_wanted.clone());
-        let accepting = accept_turn_while(acp, relay, request, sent_for, still_wanted);
+        let part = HostPart {
+            sent_for: turn.sent_for.clone(),
+            still_wanted: turn.still_wanted.clone(),
+            on_taken: None,
+        };
+        let accepting = accept_host_turn(acp, relay, request, part);
         tokio::pin!(accepting);
         let accepted = tokio::select! {
             biased;

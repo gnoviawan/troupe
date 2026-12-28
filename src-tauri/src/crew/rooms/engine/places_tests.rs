@@ -292,15 +292,16 @@ async fn every_chat_goes_on_when_the_limit_of_its_account_resets() {
     host.agent_in_teams("ana", vec![first, second]);
     for group in [SHOP, ADS] {
         let (agent, chat) = (agent_of("ana"), SessionId(chat_in(group, "ana")));
-        send_notice(
+        let taken = send_notice(
             &host.acp,
             &host.relay,
             &agent,
             &chat,
             "Go on",
             "claude-limit",
-        )
-        .await;
+            None,
+        );
+        assert_eq!(taken.await, Ok(()));
         assert!(host.engine.sink.is_busy(&chat.0), "{group} goes on");
     }
     // Any other turn of the host still waits for them.
