@@ -4,6 +4,7 @@
 
 use rune::{El, col};
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::composer::view::Place;
 
 use crate::State;
@@ -80,11 +81,19 @@ pub(crate) fn card_waits(s: &State, session_id: &str) -> bool {
 fn permission_request<'s>(s: &'s State, session_id: &str) -> Option<&'s model::acp::approvals::PendingPermission> {
     let pending = s.session.chat.acp.pending_permissions.values().find(|p| p.session_id == session_id)?;
     let in_transcript = s.crew_member_for_chat(session_id).is_some() && s.crew_covers_permission(session_id, &pending.request_id);
-    (!in_transcript && !standing_in(s, session_id)).then_some(pending)
+    let answered = s.crew_answered(session_id, &pending.request_id);
+    (!in_transcript && !answered && !standing_in(s, session_id)).then_some(pending)
 }
 
 fn permission_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
     let request = permission_request(s, session_id)?;
+    // A teammate's request is the crew's card here too. The prompt is for what that card can't answer
+    // and for an older host, so one of the two is always drawn.
+    if let Some(card) = crate::crew::approval_dock_card(s, t, session_id, phone) {
+        // In a window too short for it the card scrolls.
+        let dock = col().key(format!("crew-approval-dock-{session_id}")).w_full().shrink().min_h(0.0);
+        return Some(dock.scroll(rune::ScrollSpec { stick_bottom: false }).child(card).thin_bar(t));
+    }
     // `askingOrchestratedSubagent`: an orchestrated child's request names it.
     let child = s.session.chat.acp.asking_subagent(session_id, &request.agent_id);
     let asking = child.as_ref().map(|child| ui::chat::approvals::Asking {

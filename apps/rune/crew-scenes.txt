@@ -3,6 +3,7 @@
 # 320 is the narrowest phone, 1024x768 a narrow window with the window's own buttons.
 code-crew-about
 code-crew-activity
+code-crew-approval
 code-crew-collapsed
 code-crew-expanded
 code-crew-first-chat

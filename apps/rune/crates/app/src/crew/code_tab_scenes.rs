@@ -31,6 +31,12 @@ pub fn code_activity_scene(s: &mut State) {
     s.open_code_page(CrewTab::Activity);
 }
 
+/// `--scene code-crew-approval`: Mia asks in her chat in Code, with the card Crew has.
+pub fn code_approval_scene(s: &mut State) {
+    in_code(s, approval_scenes::chat_scene);
+    s.show_home_chat_in_code("crew-mia");
+}
+
 /// `--scene code-crew-folded`: the section is closed and says how many things need the user.
 pub fn code_folded_scene(s: &mut State) {
     in_code(s, approval_scenes::today_waiting_scene);

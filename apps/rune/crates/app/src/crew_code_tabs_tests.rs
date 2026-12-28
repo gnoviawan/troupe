@@ -179,7 +179,8 @@ fn a_hire_in_code_and_one_in_crew_keep_their_own_words() {
 
 #[test]
 fn the_scenes_of_the_tabs_draw_on_a_desktop_and_a_phone() {
-    let scenes: [(fn(&mut State), &str); 6] = [
+    let scenes: [(fn(&mut State), &str); 7] = [
+        (crew::code_approval_scene, "crew-approval-perm-mia"),
         (crew::code_palette_scene, "cmd-crew-teammate:leo"),
         (crew::code_about_scene, "crew-about-tab-job"),
         (crew::code_activity_scene, "crew-activity"),
@@ -308,4 +309,61 @@ fn the_palette_finds_the_crew_and_opens_it_in_the_workspace_on_screen() {
     assert!(says(&rt, "Schedule in Crew"));
     tap(&mut rt, "cmd-crew-schedule");
     assert!(rt.state.in_crew() && rt.state.page_from_code().is_some());
+}
+
+/// Whether Crew's card and the chat's own prompt ask for Mia's request.
+fn askers(rt: &Runtime<State>) -> (bool, bool) {
+    (
+        present(rt, "crew-approval-perm-mia"),
+        present(rt, "permission-perm-mia"),
+    )
+}
+
+#[test]
+fn a_teammates_request_is_one_card_in_code_and_in_crew() {
+    for size in [DESKTOP, PHONE] {
+        let rt = runtime_with(scene(crew::code_approval_scene), size);
+        assert_eq!(askers(&rt), (true, false), "in Code at {size:?}");
+        assert!(present(&rt, "crew-approval-send-perm-mia"));
+        let [_, _, _, tall] = info(&rt, "crew-approval-perm-mia").rect;
+        assert!(tall > 0.0, "it has its room over the message box");
+        assert!(!says(&rt, "Approval needed"));
+
+        let mut s = rt.state;
+        s.switch_workspace(WorkspaceMode::Crew);
+        s.open_crew_page(CrewPage::Member { id: "mia".into() });
+        let rt = runtime_with(s, size);
+        assert_eq!(askers(&rt), (true, false), "in Crew at {size:?}");
+
+        // A chat shown by its own address has no reading view.
+        let mut s = rt.state;
+        s.open_crew_page(CrewPage::Chat {
+            session_id: "crew-mia".into(),
+        });
+        let rt = runtime_with(s, size);
+        assert_eq!(
+            askers(&rt),
+            (true, false),
+            "in a chat of its own at {size:?}"
+        );
+    }
+}
+
+#[test]
+fn a_request_crews_card_cannot_answer_keeps_the_chats_own_prompt() {
+    // An older host has no ledger.
+    let mut s = scene(crew::code_approval_scene);
+    s.crew_ui.approvals.requests.clear();
+    assert_eq!(askers(&runtime_with(s, DESKTOP)), (false, true));
+
+    // None of its answers is a yes or a no that the card has a button for.
+    let mut s = scene(crew::code_approval_scene);
+    s.crew_ui.approvals.requests[0].options.clear();
+    assert_eq!(askers(&runtime_with(s, DESKTOP)), (false, true));
+
+    // The same request in a chat that is no teammate's.
+    let mut s = scene(crew::code_approval_scene);
+    s.crew.members.clear();
+    s.crew.member_chat = model::crew::MemberChat::Idle;
+    assert_eq!(askers(&runtime_with(s, DESKTOP)), (false, true));
 }
