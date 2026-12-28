@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.drafts.DraftKeeper
+import dev.usetroupe.android.drafts.DraftKey
 import dev.usetroupe.android.drafts.FileDraftStore
 import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
@@ -32,6 +33,7 @@ import dev.usetroupe.android.session.LinkState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -61,6 +63,7 @@ class DictationLeftTest {
     private val sessions = FakeSessions(ws)
     private var back: () -> Unit = {}
     private lateinit var app: AppRoutesScreenshotTest.App
+    private lateinit var drafts: DraftKeeper
 
     @After
     fun closed() = scope.cancel()
@@ -71,7 +74,7 @@ class DictationLeftTest {
         shadowOf(phone.packageManager).addServiceIfNotPresent(recognizer)
         shadowOf(phone.packageManager).addIntentFilterForService(recognizer, IntentFilter(RecognitionService.SERVICE_INTERFACE))
         shadowOf(phone).grantPermissions(Manifest.permission.RECORD_AUDIO)
-        val drafts = DraftKeeper(FileDraftStore(disk.root, io = Dispatchers.Main.immediate), scope)
+        drafts = DraftKeeper(FileDraftStore(disk.root, io = Dispatchers.Main.immediate), scope)
         app = AppRoutesScreenshotTest.App(FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio")), signedIn = true), sessions, drafts = drafts)
         composeRule.setContent {
             back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher::onBackPressed
@@ -120,6 +123,31 @@ class DictationLeftTest {
     private val field get() = app.vms.chat.composer.value.draft.text
     private val homeField get() = app.vms.launcher.state.value.draft.text
 
+    /** The draft of [chatId] as the next start of the app finds it. */
+    private fun onDisk(chatId: String): String {
+        composeRule.runOnUiThread { drafts.flush() }
+        composeRule.waitForIdle()
+        return runBlocking { FileDraftStore(disk.root, io = Dispatchers.Unconfined).read(DraftKey.Chat(Fixtures.HOST_A, chatId))?.text.orEmpty() }
+    }
+
+    /** Speaks into a chat that has words, does [leaves], and finds all of them in that chat and nowhere else. */
+    private fun keepsThemWhenItIsLeftBy(leaves: ShellEvent) {
+        start()
+        open("c3")
+        type("for the other chat")
+        open("c2")
+        type("look at")
+        say("the footer")
+        app.vms.shell.onEvent(leaves)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Chat menu").assertDoesNotExist()
+        listensNoMore()
+        assertEquals("not in Home's composer", "", homeField)
+        assertEquals("look at the footer", onDisk("c2"))
+        assertEquals("for the other chat", onDisk("c3"))
+        assertEquals("never sent", emptyList<Any>(), ws.submitted)
+    }
+
     private fun listensNoMore() {
         composeRule.onNodeWithTag("voice-words", useUnmergedTree = true).assertDoesNotExist()
         assertTrue("the microphone is off", shadowOf(ShadowSpeechRecognizer.getLatestSpeechRecognizer()).isDestroyed)
@@ -138,6 +166,7 @@ class DictationLeftTest {
         listensNoMore()
         assertEquals("not in Home's composer", "", homeField)
 
+        assertEquals("look at the footer", onDisk("c2"))
         open("c3")
         assertEquals("not in another chat", "", field)
         open("c2")
@@ -154,9 +183,37 @@ class DictationLeftTest {
         composeRule.waitForIdle()
         listensNoMore()
         assertEquals("", field)
+        assertEquals("", onDisk("c3"))
+        assertEquals("fix the footer", onDisk("c2"))
         open("c2")
         assertEquals("fix the footer", field)
     }
+
+    @Test
+    fun anotherChatWithADraftOfItsOwnKeepsIt() {
+        start()
+        open("c3")
+        type("for the other chat")
+        open("c2")
+        type("look at")
+        say("the footer")
+        open("c3")
+        listensNoMore()
+        assertEquals("for the other chat", field)
+        assertEquals("for the other chat", onDisk("c3"))
+        assertEquals("look at the footer", onDisk("c2"))
+        open("c2")
+        assertEquals("look at the footer", field)
+    }
+
+    @Test
+    fun aNewTaskKeepsThemInTheChat() = keepsThemWhenItIsLeftBy(ShellEvent.NewTask("p-web"))
+
+    @Test
+    fun theFilesOfTheChatKeepThemInIt() = keepsThemWhenItIsLeftBy(ShellEvent.OpenFiles)
+
+    @Test
+    fun anArchivedChatKeepsThem() = keepsThemWhenItIsLeftBy(ShellEvent.SetArchived("c2", archived = true))
 
     @Test
     fun aPageOverTheChatKeepsThemInItsField() {
