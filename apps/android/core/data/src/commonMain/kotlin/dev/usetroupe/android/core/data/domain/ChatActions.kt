@@ -511,7 +511,7 @@ class ChatActions(
         scope.launch { onAgentControls(entry.configId, offered) }
         picker.seed(created.sessionId, agentId, created.models, created.modes, created.configOptions)
         val refusal = applyPicks(created.sessionId, agentId, modelId, configOption) { real ->
-            modeId?.takeIf { modePicked || (!real.isNullOrEmpty() && goesPast(entry.configId, real, shown = it)) }
+            modeId?.takeIf { modePicked || (!real.isNullOrEmpty() && goesPast(entry.templateId, real, shown = it)) }
         }
         if (refusal != null) {
             val left = if (delete(created.sessionId) is DeleteResult.Failed) " An empty chat stayed on the computer." else ""
