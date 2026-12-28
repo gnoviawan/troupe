@@ -19,6 +19,8 @@ const ABOUT: &str = "What you did in your other chats since you were last here, 
                      yes to anything.";
 const MAX_LINES: usize = 8;
 const MAX_BYTES: usize = 2 * 1024;
+/// Goes under the finished work.
+const READ_MORE: &str = "Read one in full with crew_look_back.";
 /// One request or one answer, in characters.
 const MAX_QUOTE: usize = 160;
 /// The request in a line that comes again with every turn.
@@ -55,8 +57,12 @@ pub fn elsewhere_block(crew: &CrewState, news: &Elsewhere, now: i64) -> Option<P
         let going_on = news.now.iter().enumerate();
         let going_on = going_on.filter(|(at, _)| shown.contains(&Line::Now(*at)));
         lines.extend(going_on.map(|(_, did)| now_line(crew, did)));
+        let is_full = lines.len() > MAX_LINES;
+        if shown.iter().any(|line| matches!(line, Line::Done(_))) {
+            lines.push(READ_MORE.to_string());
+        }
         let text = format!("<{BLOCK}>\n{ABOUT}\n{}\n</{BLOCK}>", lines.join("\n"));
-        (lines.len() <= MAX_LINES && text.len() <= MAX_BYTES).then_some(text)
+        (!is_full && text.len() <= MAX_BYTES).then_some(text)
     };
 
     let done = (0..quoted.len()).filter(|at| quoted[*at].is_some());
@@ -82,7 +88,7 @@ pub fn elsewhere_block(crew: &CrewState, news: &Elsewhere, now: i64) -> Option<P
     })
 }
 
-/// `- Shop team, today 14:05, the user asked: "Is it paid?" You said: "Yes."`
+/// `- Shop team, today 14:05, the user asked: "Is it paid?" You said: "Yes." [turn 812]`
 /// `None` when it may hold a secret.
 fn done_line(crew: &CrewState, did: &Did, now: i64) -> Option<String> {
     let request = did.asked.request();
@@ -91,7 +97,21 @@ fn done_line(crew: &CrewState, did: &Did, now: i64) -> Option<String> {
         return None;
     }
     let request = request.map(|request| quote(request, MAX_QUOTE));
-    let asked = match (&did.asked, request) {
+    let asked = who_asked(&did.asked, request);
+    let answer = match &did.text {
+        Some(text) => format!("You said: {}", quote(text, MAX_QUOTE)),
+        None => "You wrote no answer.".to_string(),
+    };
+    let at = when(did.at, now);
+    Some(match group_name(crew, did) {
+        Some(group) => format!("- {}, {at}, {asked} {answer} [turn {}]", one_line(&group), did.seq),
+        None => format!("- {at}, {asked} {answer} [turn {}]", did.seq),
+    })
+}
+
+/// `the user asked: "Is it paid?"`, with the `request` as it is quoted.
+pub(super) fn who_asked(asked: &AskedBy, request: Option<String>) -> String {
+    match (asked, request) {
         (AskedBy::User(_), Some(request)) => format!("the user asked: {request}"),
         (AskedBy::Teammate { name, .. }, request) => {
             let who = one_line(&teammate(name));
@@ -103,16 +123,7 @@ fn done_line(crew: &CrewState, did: &Did, now: i64) -> Option<String> {
         (AskedBy::Nobody, _) => "you began this by yourself.".to_string(),
         (_, Some(request)) => format!("you worked on {request}."),
         (_, None) => "you worked on something.".to_string(),
-    };
-    let answer = match &did.text {
-        Some(text) => format!("You said: {}", quote(text, MAX_QUOTE)),
-        None => "You wrote no answer.".to_string(),
-    };
-    let at = when(did.at, now);
-    Some(match group_name(crew, did) {
-        Some(group) => format!("- {}, {at}, {asked} {answer}", one_line(&group)),
-        None => format!("- {at}, {asked} {answer}"),
-    })
+    }
 }
 
 /// `- Shop team, now: you are working on "Count the stock".`
@@ -193,7 +204,7 @@ fn group_name(crew: &CrewState, did: &Did) -> Option<String> {
     Some(group.map_or_else(|| "A group".to_string(), |group| group.name.clone()))
 }
 
-fn teammate(name: &Option<String>) -> String {
+pub(super) fn teammate(name: &Option<String>) -> String {
     name.clone().unwrap_or_else(|| "A teammate".to_string())
 }
 
@@ -207,7 +218,7 @@ fn quote(text: &str, max: usize) -> String {
 
 /// The host's local time of `at` (epoch ms), with its day when that is not
 /// the day of `now`.
-fn when(at: i64, now: i64) -> String {
+pub(super) fn when(at: i64, now: i64) -> String {
     let local = |ms: i64| chrono::Local.timestamp_millis_opt(ms).single();
     let (Some(at), Some(now)) = (local(at), local(now)) else {
         return "earlier".to_string();

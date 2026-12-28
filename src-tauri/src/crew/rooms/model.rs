@@ -265,6 +265,10 @@ pub struct Turn {
     /// Empty when the host no longer knows that turn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follows: Option<String>,
+    /// The member's other places it looked in during the turn (`crew_look_back`).
+    /// Clients say so, and no agent reads it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub looked_in: Vec<Place>,
     pub chat_id: Option<String>,
     /// Set once the member's chat took the turn.
     pub chat_turn_id: Option<String>,
