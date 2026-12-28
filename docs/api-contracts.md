@@ -640,7 +640,8 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_group_delete` | idempotent | Payload `{ groupId }`. Stops the group's work and deletes its conversation. The chats its members have for the group are deleted too, after the reply (see [A member's chats](#a-members-chats)). A group already gone is not an error. Replies the new view. |
 | `crew_group_messages` | read | `{groupId, before?, limit?}` → `{entries, hasMore}`, oldest first; `limit` is 1 to 100, default 50. See Crew group chats below. |
 | `crew_turn_steps` | read | `{turnId}` → `{steps}`: the tools the member used in that turn, at most the newest 100, oldest first. |
-| `crew_group_send` | command | Write access and `command_id`; `{groupId, text, mentions}` posts a person's message and returns `{entries}`: the message and the turns it began. |
+| `crew_group_file` | idempotent | Write access; `{groupId, fileId, name, mimeType, data}` keeps one file for a message that is still to be sent and returns `{file}`. See [Files in a group](#files-in-a-group). |
+| `crew_group_send` | command | Write access and `command_id`; `{groupId, text, mentions, files?}` posts a person's message and returns `{entries}`: the message and the turns it began. |
 | `crew_message_take_back` | idempotent | Write access; `{groupId, messageId}` takes a person's message out of the group while no member has read it and returns `{takenBack, readBy}`. See [Taking a message back](#taking-a-message-back). |
 | `crew_turn_stop` | idempotent | Write access; exactly one of `{turnId}` and `{requestId}`; returns `{stopped}`, how many turns were still open. |
 | `crew_turn_retry` | command | Write access and `command_id`; `{turnId}` of a `failed` or `stopped` turn queues the same work again and returns `{turn}`. |
@@ -1892,9 +1893,14 @@ An entry is a message or a turn. `seq` orders a conversation and never changes.
 ```json
 {
   "kind": "message", "id": "<uuid>", "seq": 1, "rev": 1, "groupId": "launch",
-  "at": 1766102400000, "text": "Draft the launch post, please.", "mentions": ["ben"]
+  "at": 1766102400000, "text": "Draft the launch post, please.", "mentions": ["ben"],
+  "files": [{ "id": "<uuid>", "name": "photo.png", "mimeType": "image/png", "size": 20480 }]
 }
 ```
+
+`files` is left out when the message has none. `onlyFiles: true` says that the person wrote
+nothing: `text` is then words like `1 picture` for a client that does not know files, and one
+that does shows only the files.
 
 ```json
 {
@@ -2191,7 +2197,7 @@ most 160 characters, with `memberId: null` for a person. A group with no message
 `last` and `lastAt: 0`.
 
 `watch {watch:"crew", scope:"group:<groupId>"}` starts with the newest 50 entries,
-`{groupId, entries, hasMore, canTakeBack, live}`. A delta is `{groupId, entries}` with only new and
+`{groupId, entries, hasMore, canTakeBack, takesFiles, live}`. A delta is `{groupId, entries}` with only new and
 changed entries, and `removed` when a message was taken back. When the group is deleted the watch ends with one last delta
 `{groupId, entries: [], deleted: true}`. An unknown group is `not_found`.
 
@@ -2210,6 +2216,53 @@ is held back until it is whole, and nothing more is sent once the words hold som
 looks like a secret. All turns of a group share one delta, at most one every 400 ms, with
 `entries: []` for a client that does not know `live`. When the entry of a turn is no longer
 `running`, drop its words: the host sends no `live` for that. The words are never stored.
+
+#### Files in a group
+
+The state of the `group:<groupId>` scope has `takesFiles: true` on a host that takes files. One
+that leaves it out refuses `files` and does not know `crew_group_file`.
+
+Each file goes to the host first, in a request of its own, and the message then names them:
+
+```json
+{
+  "id": "req-8", "type": "crew_group_file",
+  "payload": {
+    "groupId": "launch", "fileId": "<uuid>", "name": "photo.png",
+    "mimeType": "image/png", "data": "<base64>"
+  }
+}
+```
+
+```json
+{
+  "id": "req-9", "type": "crew_group_send", "command_id": "cmd-9",
+  "payload": { "groupId": "launch", "text": "", "mentions": [], "files": ["<uuid>"] }
+}
+```
+
+- `fileId` is a UUID in lower case that the client makes for this send. The same one again
+  stores nothing twice and answers the same `{file}`.
+- A file may hold 10 MB, and a message may have 8 of them. `text` may be empty when there is one.
+- The host reads the size and the type from the bytes. `mimeType` starts with `image/` only when
+  the bytes are a picture. `name` is a label: the host drops folders, control characters and what
+  a file name may not have, and shortens a long one. Show the name it answers.
+- `CREW_FILE_NOT_FOUND` for `crew_group_send` means that one of the files is not here, or went
+  with another message. Send them again under new ids.
+- A file that no message has after a day is deleted. One that was sent goes with its message:
+  when it is taken back, when its group is deleted, and when the oldest entries of a long
+  conversation go. While a turn that was given it runs it stays on the host, but is no longer
+  served.
+
+`GET /fs/group-file?group=<groupId>&file=<fileId>` answers the bytes, with `offset` and `length`
+for one window as in `GET /fs/raw`, behind the same sign-in. Only a file that a message of that
+group has is found. A picture has its own type; everything else is `application/octet-stream`
+with `Content-Disposition: attachment`.
+
+Every member that is asked gets a copy in its home folder, `groups/<groupId>/files/`, and an agent
+that takes pictures gets those of the message with its prompt. A member that is asked later is told
+of the files of the messages it missed and gets copies of the newest 8. A hand-off brings the files
+of the message it is about. A copy the member changed is its own and is never deleted.
 
 #### Taking a message back
 

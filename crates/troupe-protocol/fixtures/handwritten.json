@@ -4030,6 +4030,23 @@
   },
   {
     "file": "ws-request.json",
+    "name": "crew_group_file",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_group_file",
+      "type": "crew_group_file",
+      "payload": {
+        "groupId": "launch",
+        "fileId": "0b9f3f0a-6a55-4c6a-8a0e-2f6c1f1c9a11",
+        "name": "photo.png",
+        "mimeType": "image/png",
+        "data": "iVBORw0KGgo="
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
     "name": "crew_group_send",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_rooms.rs",
@@ -4039,7 +4056,8 @@
       "payload": {
         "groupId": "launch",
         "text": "Draft the launch post, please.",
-        "mentions": ["ben"]
+        "mentions": ["ben"],
+        "files": ["0b9f3f0a-6a55-4c6a-8a0e-2f6c1f1c9a11"]
       },
       "command_id": "cmd-crew_group_send"
     }
@@ -4202,6 +4220,24 @@
   },
   {
     "file": "ws-reply.json",
+    "name": "crew_group_file",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_group_file",
+      "ok": true,
+      "payload": {
+        "file": {
+          "id": "0b9f3f0a-6a55-4c6a-8a0e-2f6c1f1c9a11",
+          "name": "photo.png",
+          "mimeType": "image/png",
+          "size": 8
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
     "name": "crew_group_send",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_rooms.rs",
@@ -4218,7 +4254,15 @@
             "groupId": "launch",
             "at": 1766102400000,
             "text": "Draft the launch post, please.",
-            "mentions": ["ben"]
+            "mentions": ["ben"],
+            "files": [
+              {
+                "id": "0b9f3f0a-6a55-4c6a-8a0e-2f6c1f1c9a11",
+                "name": "photo.png",
+                "mimeType": "image/png",
+                "size": 8
+              }
+            ]
           },
           {
             "kind": "turn",

@@ -291,8 +291,10 @@ wire_enum! {
         CrewGroupUpsert = "crew_group_upsert",
         CrewGroupDelete = "crew_group_delete",
         // A group's conversation: `crew_group_messages` `{ groupId, before?,
-        // limit? }` → `{ entries, hasMore }`, `crew_group_send` `{ groupId,
-        // text, mentions }` → `{ entries }` (the message and its turns),
+        // limit? }` → `{ entries, hasMore }`, `crew_group_file` `{ groupId,
+        // fileId, name, mimeType, data }` → `{ file }` (kept for a message that
+        // is still to come), `crew_group_send` `{ groupId, text, mentions,
+        // files? }` → `{ entries }` (the message and its turns),
         // `crew_message_take_back` `{ groupId, messageId }` → `{ takenBack,
         // readBy }` (who has read it, and then it stays),
         // `crew_turn_steps` `{ turnId }` → `{ steps }` (the tools it used),
@@ -304,6 +306,7 @@ wire_enum! {
         // `CREW_TURN_STATE` or `CREW_ROOMS_UNAVAILABLE`.
         CrewGroupMessages = "crew_group_messages",
         CrewTurnSteps = "crew_turn_steps",
+        CrewGroupFile = "crew_group_file",
         CrewGroupSend = "crew_group_send",
         CrewMessageTakeBack = "crew_message_take_back",
         CrewTurnStop = "crew_turn_stop",
