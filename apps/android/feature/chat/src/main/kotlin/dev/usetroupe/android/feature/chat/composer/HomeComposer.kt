@@ -23,6 +23,7 @@ import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.hairlineBottom
+import dev.usetroupe.android.core.design.sheet.LocalPageScrims
 
 /**
  * Home's composer, the one place a chat starts. While it is open it dims the page over it, which is
@@ -47,7 +48,7 @@ fun HomeComposer(
             if (event == ComposerCardEvent.Submit) opening.close()
             toLauncher(event)
         },
-        modifier = modifier.dimsThePage(opening, TroupeTheme.colors.background).padding(horizontal = TroupeLayout.RaisedMargin),
+        modifier = modifier.dimsThePage(opening, TroupeTheme.colors.background, LocalPageScrims.current).padding(horizontal = TroupeLayout.RaisedMargin),
         editor = editor,
         voice = voice,
         opening = opening,

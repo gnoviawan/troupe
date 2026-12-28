@@ -220,6 +220,8 @@ private fun OpenSheet(
         }
     }
     DarkenBars(up = shown, navigation = false)
+    val scrim = remember { { openness.value * SheetDrag.scrimFactor(drag.offsetPx, drag.heightPx.coerceAtLeast(1f)) } }
+    LocalPageScrims.current.Count(remember { { scrim() * SCRIM_ALPHA } })
 
     BackHandler(enabled = shown) {
         if (path.isNotEmpty()) onBack() else onDismissRequest()
@@ -238,9 +240,7 @@ private fun OpenSheet(
         Box(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    alpha = openness.value * SheetDrag.scrimFactor(drag.offsetPx, drag.heightPx.coerceAtLeast(1f))
-                }
+                .graphicsLayer { alpha = scrim() }
                 .background(colors.overlay.copy(alpha = SCRIM_ALPHA))
                 .pointerInput(Unit) { detectTapGestures { dismiss() } },
         )
