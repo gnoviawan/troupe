@@ -79,6 +79,8 @@ pub struct ChatRestore {
     /// The sessions `open` was collected from, in tree order: while the tabs walk the same,
     /// `open` holds and the sync is skipped.
     walked: Vec<String>,
+    /// The chats that closed while Crew kept them, until its page is another one.
+    kept_for_crew: BTreeSet<String>,
     /// Resumable stopped chats whose draft was empty at the last render (`draftEmptyRef`):
     /// the first user edit or paste into one starts its resume.
     empty_drafts: RefCell<BTreeSet<String>>,
@@ -204,6 +206,7 @@ impl State {
     /// tab a project switch parked stays open and keeps its restore. The model's open itself
     /// runs on, as React's store open does after the panel's `cancelled` flag is set.
     pub(crate) fn forget_closed_restores(&mut self) {
+        self.free_chats_crew_left();
         if self.open_chats_are(true, &self.session.chat.restore.walked) {
             return;
         }
@@ -228,10 +231,29 @@ impl State {
                 log::debug!("[chat] a chat tab closed; dropping its restore");
             }
             self.session.chat.requested.remove(session);
-            // A tree still loading is a placeholder: its tabs can come back.
-            if self.workspace_settled() && !self.crew_keeps_chat(session) {
+            if self.crew_keeps_chat(session) {
+                self.session.chat.restore.kept_for_crew.insert(session.clone());
+            } else if self.workspace_settled() {
+                // A tree still loading is a placeholder: its tabs can come back.
                 self.acp_step(Event::ChatTabsClosed(session.clone()));
             }
+        }
+    }
+
+    /// Frees the closed chats Crew kept, once it does not come back to them any more.
+    fn free_chats_crew_left(&mut self) {
+        if self.session.chat.restore.kept_for_crew.is_empty() || !self.workspace_settled() {
+            return;
+        }
+        let kept = std::mem::take(&mut self.session.chat.restore.kept_for_crew);
+        let (kept, left): (BTreeSet<String>, BTreeSet<String>) = kept.into_iter().partition(|chat| self.crew_keeps_chat(chat));
+        self.session.chat.restore.kept_for_crew = kept;
+        if left.is_empty() {
+            return;
+        }
+        let open = self.chats_open_anywhere();
+        for session in left.difference(&open) {
+            self.acp_step(Event::ChatTabsClosed(session.clone()));
         }
     }
 

@@ -796,6 +796,48 @@ fn a_stopped_chat_on_crews_page_is_freed_once_that_page_is_left_and_read_again_o
 }
 
 #[test]
+fn a_stopped_chat_on_crews_page_is_freed_when_crew_comes_back_on_another_page() {
+    use model::crew::{CrewPage, WorkspaceMode};
+    let mut rt = stopped_chat();
+    let kept = |rt: &Runtime<State>| rt.state.session.chat.acp.messages.contains_key("chat-1");
+    set(&mut rt, |s| {
+        s.session.chat.acp.messages.entry("chat-1".into()).or_default();
+        s.switch_workspace(WorkspaceMode::Crew);
+        s.open_crew_page(CrewPage::Chat { session_id: "chat-1".into() });
+        s.sync_chats();
+        close_tab(s, "chat-1");
+        s.sync_chats();
+        s.switch_workspace(WorkspaceMode::Code);
+        s.sync_chats();
+    });
+    assert!(kept(&rt), "Crew comes back to this page as it was");
+    set(&mut rt, |s| {
+        s.leave_code_for(CrewPage::Today);
+        s.sync_chats();
+    });
+    assert!(!kept(&rt), "no page shows it any more");
+}
+
+#[test]
+fn a_members_page_reads_the_messages_again_when_the_host_stopped_the_chat_off_screen() {
+    use model::crew::WorkspaceMode;
+    let mut rt = stopped_chat();
+    set(&mut rt, |s| {
+        let mia = json!({ "id": "mia", "name": "Mia", "title": "Teammate", "brain": { "agentId": "assistant" }, "chatId": "chat-1" });
+        s.crew.apply_watch(json!({ "members": [mia] })).expect("the crew");
+        close_tab(s, "chat-1");
+        s.sync_chats();
+        s.session.chat.acp.messages.remove("chat-1");
+        s.switch_workspace(WorkspaceMode::Crew);
+        s.open_crew_member("mia");
+    });
+    let before = payload_reads(&rt.state).len();
+    let (call, _) = reads(&rt.state, WsRequestType::CrewMemberOpenChat).pop().expect("the page asks for her chat");
+    answer(&mut rt, call, &Ok(Some(json!({ "memberId": "mia", "chatId": "chat-1" }))));
+    assert_eq!(payload_reads(&rt.state).len(), before + 1, "the page reads its history");
+}
+
+#[test]
 fn a_switched_chat_follows_live_only_from_its_whole_history() {
     let mut rt = stopped_chat();
     set(&mut rt, |s| {
