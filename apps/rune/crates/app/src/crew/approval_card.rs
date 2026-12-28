@@ -340,7 +340,7 @@ fn actions(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, ph
             None => (yes, vec![edit, no]),
         };
         let rest = rest.into_iter().flatten().map(|b| b.grow(1.0));
-        col().w_full().gap(8.0).children(first.map(|b| b.w_full())).child(row().w_full().gap(8.0).children(rest))
+        col().w_full().gap(8.0).children(first.map(|b| b.w_full())).child(row().w_full().gap(8.0).flex_wrap().children(rest))
     } else {
         row().w_full().gap(8.0).items_center().flex_wrap().children(read).children(yes).children(edit).children(no)
     };

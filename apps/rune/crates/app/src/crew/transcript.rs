@@ -273,7 +273,7 @@ pub fn view(
 /// Something the member did and said: face, name, time, then `parts`.
 fn said(s: &State, look: Look, member: &CrewMemberView, at: f64, copy: Option<El>, parts: Vec<El>) -> El {
     let face = super::member_view::avatar(s, member, FACE, ui::crew_face::Motion::Still);
-    talk::said(look, face, NameLine { name: member.name.clone(), time: clock(at), after: None, copy }, parts)
+    talk::said(look, face, NameLine { name: member.name.clone(), time: clock(at), so_far: None, after: None, copy }, parts)
 }
 
 /// Steps that no words came after yet.

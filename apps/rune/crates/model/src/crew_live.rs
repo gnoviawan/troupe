@@ -6,13 +6,19 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 /// The words so far, by turn.
+type Words = BTreeMap<String, String>;
+
+/// What came, and what shows: the same, until the words stand still for a while.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Live(BTreeMap<String, String>);
+pub struct Live {
+    came: Words,
+    still: Option<Words>,
+}
 
 impl Live {
     /// All words there are now, with the state of a watch. An older host has none.
     pub fn newest(&mut self, state: &Value) {
-        self.0.clear();
+        self.came.clear();
         self.changed(state);
     }
 
@@ -22,7 +28,7 @@ impl Live {
         for piece in pieces.into_iter().flatten() {
             let Some(turn) = piece.get("turnId").and_then(Value::as_str) else { continue };
             let from = piece.get("from").and_then(Value::as_u64).unwrap_or(0);
-            let words = self.0.entry(turn.to_owned()).or_default();
+            let words = self.came.entry(turn.to_owned()).or_default();
             match place(words, from) {
                 Some(at) => {
                     words.truncate(at);
@@ -35,19 +41,50 @@ impl Live {
     }
 
     pub fn keep(&mut self, runs: impl Fn(&str) -> bool) {
-        self.0.retain(|turn, _| runs(turn));
+        for words in [Some(&mut self.came), self.still.as_mut()].into_iter().flatten() {
+            words.retain(|turn, _| runs(turn));
+        }
+    }
+
+    /// Show the words as they are now until this is called with false, whatever comes. True when
+    /// other words show than before.
+    pub fn stand_still(&mut self, still: bool) -> bool {
+        if still {
+            self.still.get_or_insert_with(|| self.came.clone());
+            return false;
+        }
+        self.still.take().is_some_and(|shown| shown != self.came)
+    }
+
+    #[must_use]
+    pub fn stands_still(&self) -> bool {
+        self.still.is_some()
+    }
+
+    fn shown(&self) -> &Words {
+        self.still.as_ref().unwrap_or(&self.came)
     }
 
     #[must_use]
     pub fn of(&self, turn: &str) -> Option<&str> {
-        self.0.get(turn).map(String::as_str).filter(|words| !words.trim().is_empty())
+        said(self.shown(), turn)
+    }
+
+    /// Words came, shown or not.
+    #[must_use]
+    pub fn came(&self, turn: &str) -> bool {
+        said(&self.came, turn).is_some()
     }
 
     /// The turn said something, also when that does not count any more.
     #[must_use]
     pub fn spoke(&self, turn: &str) -> bool {
-        self.0.contains_key(turn)
+        self.shown().contains_key(turn)
     }
+}
+
+fn said<'a>(words: &'a Words, turn: &str) -> Option<&'a str> {
+    words.get(turn).map(String::as_str).filter(|words| !words.trim().is_empty())
 }
 
 /// Where the UTF-16 unit `unit` of `words` is, in bytes.

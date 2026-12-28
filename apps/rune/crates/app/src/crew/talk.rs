@@ -55,6 +55,8 @@ impl Look {
 pub(super) struct NameLine {
     pub name: String,
     pub time: String,
+    /// "· writing…". It stands right after the time, so that what follows gives way and not this.
+    pub so_far: Option<&'static str>,
     /// For whom, or what they run on.
     pub after: Option<String>,
     pub copy: Option<El>,
@@ -71,6 +73,9 @@ pub(super) fn name_line(look: Look, line: NameLine) -> El {
         .items_center()
         .child(text(line.name).font(look.small(500.0)).color(c.foreground).single_line().truncate().shrink().min_w(0.0))
         .child(text(line.time).font(look.time()).color(c.muted_foreground).single_line().shrink_by(0.0))
+        .children(line.so_far.map(|so_far| {
+            text(so_far).key("so-far").font(look.small(400.0)).color(c.muted_foreground).single_line().shrink_by(0.0)
+        }))
         .children(line.after.map(|after| {
             text(after).font(look.small(400.0)).color(c.muted_foreground).single_line().truncate().shrink().min_w(0.0)
         }))

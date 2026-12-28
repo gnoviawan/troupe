@@ -577,6 +577,24 @@ impl Room {
         self.live.of(&turn.id).filter(|_| runs)
     }
 
+    /// Whether words of an answer that is not finished came, also while [`Self::writing`] does not
+    /// have them.
+    #[must_use]
+    pub fn words_came(&self, turn: &Turn) -> bool {
+        turn.state == TurnState::Running && turn.said().is_none() && self.live.came(&turn.id)
+    }
+
+    /// Keep what [`Self::writing`] says as it is, until this is called with false. True when it says
+    /// something else than before.
+    pub fn keep_words(&mut self, still: bool) -> bool {
+        self.live.stand_still(still)
+    }
+
+    #[must_use]
+    pub fn keeps_words(&self) -> bool {
+        self.live.stands_still()
+    }
+
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
