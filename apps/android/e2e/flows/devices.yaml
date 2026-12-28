@@ -65,12 +65,14 @@ appId: ${APP_ID}
     timeout: 10000
 - waitForAnimationToEnd
 - takeScreenshot: devices-raise
-# The sheet behind the question has a row with the same words, under it.
+# The page behind the question says the same words above it and under it.
 - tapOn:
     text: "Make changes"
+    below: "(?s)It can then prompt agents.*"
     above: "Cancel"
+# The sheet closes once the computer took it.
 - extendedWaitUntil:
-    notVisible: "Let Firefox on Linux make changes\\?"
+    notVisible: "What it may do"
     timeout: 15000
 - waitForAnimationToEnd
 - runScript:
@@ -80,14 +82,10 @@ appId: ${APP_ID}
       OUTPUT: raised
 - assertTrue: ${output.raised.access == 'full-control'}
 
-- runFlow:
-    when:
-      notVisible: "What it may do"
-    commands:
-      - tapOn: "(?s)Firefox on Linux.*"
-      - extendedWaitUntil:
-          visible: "What it may do"
-          timeout: 10000
+- tapOn: "(?s)Firefox on Linux.*"
+- extendedWaitUntil:
+    visible: "What it may do"
+    timeout: 10000
 - tapOn: "Remove this device"
 - extendedWaitUntil:
     visible: "Remove Firefox on Linux\\?"
