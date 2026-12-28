@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.chat.composer
 
+import android.os.SystemClock
 import android.view.View
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Box
@@ -33,6 +34,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -43,6 +45,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -370,10 +373,86 @@ class ComposerOpeningTest {
         composeRule.onNodeWithContentDescription("Dictate").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("run the tests", useUnmergedTree = true).assertIsDisplayed()
+        SystemClock.sleep(500)
         composeRule.onNodeWithContentDescription("Use dictated text").performClick()
         assertTrue(isOpen())
         assertEquals("run the tests", state.draft.text)
         assertEquals(true, field().fetchSemanticsNode().config.getOrNull(SemanticsProperties.Focused))
+    }
+
+    /** Back while it listens leaves the line. The words still go where the caret was, and the card opens for them. */
+    @Test
+    fun wordsUsedFromTheClosedLineStayInTheDraft() {
+        state = state.copy(draft = ComposerDraft("Fix the footer", selectionStart = 3, selectionEnd = 3))
+        chat()
+        composeRule.onNodeWithContentDescription("Dictate").performClick()
+        composeRule.runOnIdle { back() }
+        composeRule.waitForIdle()
+        SystemClock.sleep(500)
+        composeRule.onNodeWithContentDescription("Use dictated text").performClick()
+        assertTrue(isOpen())
+        assertEquals(ComposerDraft("Fix the footer", selectionStart = 3, selectionEnd = 3).insertDictation("run the tests").text, state.draft.text)
+    }
+
+    @Test
+    fun whileTheComputerIsAwayADraftOpensToBeRead() {
+        val files = MenuFakes.attachments.draft.attachments
+        val draft = ComposerDraft("Fix the footer\non every page\nand on Home", attachments = files)
+        state = state.copy(draft = draft, enabled = false)
+        chat()
+        composeRule.onNodeWithTag("composer-input").performClick()
+        assertTrue(isOpen())
+        assertEquals("all of it shows", 72.dp, place("composer-input").height)
+        composeRule.onNodeWithTag("composer-attachments").assertIsDisplayed()
+        listOf("composer-send", "composer-mic", "agent-picker").forEach { composeRule.onNodeWithTag(it).assertIsNotEnabled() }
+        composeRule.onAllNodesWithTag("composer-attachment-remove")[0].assertIsNotEnabled()
+        composeRule.runOnIdle { back() }
+        assertTrue(!isOpen())
+        assertEquals(draft, state.draft)
+    }
+
+    /** The keyboard goes with the connection. What was typed stays open, and goes on when the computer is back. */
+    @Test
+    fun aComputerThatGoesAwayLeavesTheDraftOpen() {
+        chat()
+        field().performClick()
+        keyboard(300)
+        field().performTextInput("Fix the footer")
+        composeRule.runOnIdle { state = state.copy(enabled = false) }
+        keyboard(0)
+        assertTrue(isOpen())
+        composeRule.runOnIdle { state = state.copy(enabled = true) }
+        field().performTextInput(" now")
+        assertEquals("Fix the footer now", state.draft.text)
+    }
+
+    @Test
+    fun theSameRefusalTwiceIsSaidTwice() {
+        chat()
+        repeat(2) {
+            composeRule.runOnIdle { state = state.reduce(ComposerEvent.Assist(AssistEvent.Refused("too large.mov is too large"))) }
+            assertTrue("refusal ${it + 1}", isOpen())
+            composeRule.onNodeWithText("too large.mov is too large", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.runOnIdle { back() }
+            assertTrue(!isOpen())
+        }
+    }
+
+    @Test
+    fun removeHasRoomForAFingerAndATapOnThePhotoStillOpensIt() {
+        state = MenuFakes.attachments
+        chat()
+        field().performClick()
+        val remove = composeRule.onAllNodesWithTag("composer-attachment-remove")[0].getUnclippedBoundsInRoot()
+        assertTrue("$remove", remove.width >= 44.dp && remove.height >= 44.dp)
+        val next = composeRule.onNodeWithContentDescription("File console-log.txt").getUnclippedBoundsInRoot()
+        assertTrue("not over the next file: $remove, $next", remove.right <= next.left)
+        composeRule.onNodeWithContentDescription("Photo login-error.jpg").performClick()
+        composeRule.waitForIdle()
+        assertEquals("a1", state.assist.local.openAttachment)
+        composeRule.onNodeWithContentDescription("Remove login-error.jpg").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf("a2"), state.draft.attachments.map { it.id })
     }
 
     @Test

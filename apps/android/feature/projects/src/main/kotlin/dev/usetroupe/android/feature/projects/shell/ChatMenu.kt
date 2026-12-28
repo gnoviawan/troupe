@@ -48,29 +48,29 @@ enum class ChatMenuItem(val label: String, val icon: ImageVector) {
     Delete("Delete chat", TroupeIcons.Trash2),
 }
 
-/** The rows of [menu] over [state], the same ones from a held row and from the chat's own dots. */
+/**
+ * The rows of [menu] over [state], the same ones from a held row and from the chat's own dots. None for a
+ * chat the computer does not list. An archived one is not pinned from here, as on the desktop.
+ */
 fun chatMenuItems(menu: ShellSheet.ChatMenu, state: ShellUiState): List<ChatMenuItem> {
-    val chat = state.chat(menu.chatId)
+    val chat = state.chat(menu.chatId) ?: return emptyList()
     return buildList {
-        // A chat that is starting is not in the list yet: nothing about it can be stored.
-        if (chat != null) {
-            if (state.canPlace) add(if (chat.pinned) ChatMenuItem.Unpin else ChatMenuItem.Pin)
-            if (chat.canRename) add(ChatMenuItem.Rename)
-            if (state.projects.any { it.id == chat.projectId && !it.archived }) {
-                add(ChatMenuItem.OpenFiles)
-                add(ChatMenuItem.OpenTerminal)
-            }
-            if (state.canPlace) add(if (chat.archived) ChatMenuItem.Unarchive else ChatMenuItem.Archive)
+        if (state.canPlace && !chat.archived) add(if (chat.pinned) ChatMenuItem.Unpin else ChatMenuItem.Pin)
+        if (chat.canRename) add(ChatMenuItem.Rename)
+        if (state.projects.any { it.id == chat.projectId && !it.archived }) {
+            add(ChatMenuItem.OpenFiles)
+            add(ChatMenuItem.OpenTerminal)
         }
-        if (menu.more || chat == null) {
-            if (chat?.unread == true && state.canWrite) add(ChatMenuItem.MarkRead)
+        if (state.canPlace) add(if (chat.archived) ChatMenuItem.Unarchive else ChatMenuItem.Archive)
+        if (menu.more) {
+            if (chat.unread && state.canWrite) add(ChatMenuItem.MarkRead)
             add(ChatMenuItem.Reload)
             add(ChatMenuItem.CopyId)
             if (menu.live && state.canWrite) add(ChatMenuItem.Close)
         } else {
             add(ChatMenuItem.More)
         }
-        if (chat?.canDelete == true) add(ChatMenuItem.Delete)
+        if (chat.canDelete) add(ChatMenuItem.Delete)
     }
 }
 

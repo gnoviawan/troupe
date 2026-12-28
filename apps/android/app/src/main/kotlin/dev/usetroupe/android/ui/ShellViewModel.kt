@@ -229,7 +229,11 @@ class ShellViewModel(
                 canPlace = ShellMapping.canWrite(link) && data?.hasLayout == true,
                 filter = filter,
                 composerTarget = ShellMapping.composerTarget(filter, projects),
-            )
+            ).let { shown ->
+                // A menu goes with its chat, when another device deletes it.
+                val menu = shown.sheet as? ShellSheet.ChatMenu
+                if (menu != null && shown.chat(menu.chatId) == null) shown.copy(sheet = null) else shown
+            }
         }
 
     val state: StateFlow<ShellUiState> = combine(base, ticks) { ui, _ ->
@@ -246,11 +250,14 @@ class ShellViewModel(
      */
     val search: StateFlow<SearchUi> = found.asStateFlow()
 
-    /** The uncommitted lines of each project that has some, by its id. The computer reads them while this is collected. */
+    /** The uncommitted lines of each project that has chats and some lines, by its id. The computer reads them while this is collected. */
     val projectChanges: StateFlow<Map<String, DiffStat>> = sessions.workspace.flatMapLatest { ws ->
         if (ws == null) return@flatMapLatest flowOf(emptyMap<String, DiffStat>())
-        ws.projects
-            .map { all -> all.projects.filterNot { it.archived }.mapNotNull { p -> p.path?.let { p.id.value to it } } }
+        combine(ws.projects, ws.chats) { all, chats ->
+            // By project has a head only for these.
+            val listed = chats.mapNotNullTo(HashSet()) { chat -> chat.projectId.takeUnless { chat.archived || chat.quick || chat.legacy } }
+            all.projects.filter { !it.archived && it.id in listed }.mapNotNull { p -> p.path?.let { p.id.value to it } }
+        }
             .distinctUntilChanged()
             .flatMapLatest { folders ->
                 if (folders.isEmpty()) return@flatMapLatest flowOf(emptyMap<String, DiffStat>())
@@ -535,6 +542,8 @@ class ShellViewModel(
      * computer that does not answer is a failure.
      */
     private fun close(chatId: String, before: ShellUiState) {
+        // Nothing the computer knows of could be stopped, and a chat that is starting would go on.
+        if (before.chat(chatId) == null) return
         val workspace = sessions.workspace.value ?: return
         val link = currentLink() as? LinkState.Connected
         if (link?.write == false || held(chatId, before)) return

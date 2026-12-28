@@ -269,6 +269,31 @@ class SidebarLayoutTest : PlatformTest() {
     }
 
     @Test
+    fun `an undo while the archive is still being written shows at once and is written after it`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host()
+        host.layout("""{"exists":true,"value":{"_version":1,"data":{"version":1,"chats":{"a":{"pinKey":"V"}}}}}""")
+        val gate = host.link.hold(WsRequestType.StoreWrite)
+
+        val archive = async { host.chats.setArchived(SessionId("a"), true) }
+        runCurrent()
+        assertTrue(host.row("a").archived)
+        val undo = async { host.chats.setArchived(SessionId("a"), false) }
+        runCurrent()
+        assertFalse(host.row("a").archived)
+        gate.complete(Unit)
+
+        assertEquals(listOf<PlaceResult>(PlaceResult.Saved, PlaceResult.Saved), listOf(archive.await(), undo.await()))
+        assertFalse(host.row("a").archived)
+        assertEquals(
+            listOf(
+                Fixtures.json("""{"_version":1,"data":{"version":1,"chats":{"a":{"pinKey":"V","archivedAt":1798390000000}}}}"""),
+                Fixtures.json("""{"_version":1,"data":{"version":1,"chats":{"a":{"pinKey":"V"}}}}"""),
+            ),
+            host.written().map { it.value },
+        )
+    }
+
+    @Test
     fun `what another device writes while a write is out stays on screen`() = runTest(UnconfinedTestDispatcher()) {
         val host = host()
         host.layout("""{"exists":true,"value":{"_version":1,"data":{"version":1,"chats":{}}}}""")

@@ -43,6 +43,8 @@ class ChatTopBarScreenshotTest {
         place = "troupe-web",
         agentName = "Claude Code",
         agentLogo = AgentLogoSpec(templateId = "claude-acp"),
+        chatOnScreen = "footer",
+        chats = listOf(HomeChat(id = "footer", title = "Fix footer overlap on login", open = true)),
     )
 
     private fun capture(
@@ -93,6 +95,14 @@ class ChatTopBarScreenshotTest {
     @Config(qualifiers = "w360dp-h800dp-xxhdpi")
     fun othersWaitLargeText() =
         capture("c-chat_dark-font2", ChatHeaderStatus.NeedsYou, state = chat.copy(title = "Add dark mode to settings", attentionCount = 112), fontScale = 2f)
+
+    /** Until the computer lists a new chat, none of the menu's rows could do what it says. */
+    @Test
+    fun aChatThatIsStartingHasNoMenu() {
+        capture("starting", ChatHeaderStatus.Working, state = chat.copy(chatOnScreen = "new:1", chats = emptyList()))
+        composeRule.onNodeWithContentDescription("Chat menu").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Back").assertIsDisplayed()
+    }
 
     @Test
     fun idleLight() = capture("idle_light", dark = false)

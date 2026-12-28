@@ -26,6 +26,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,7 +83,10 @@ internal data class ComposerCardState(
     val canSteer: Boolean = false,
     /** A chat's context window, drawn round the agent's logo. */
     val context: ContextMeter? = null,
-)
+) {
+    /** Nothing can be sent now, but there is a draft: the card opens to read it. */
+    val isRead: Boolean get() = !enabled && !draft.isBlank
+}
 
 /** What a tap or a keystroke on [Composer] asks for; each screen maps it onto its own event. */
 internal sealed interface ComposerCardEvent {
@@ -164,8 +168,8 @@ private fun OpensByItself(opening: ComposerOpening, state: ComposerCardState, li
         if (picks > seen.intValue && !state.assist.local.untouched) opening.open()
         seen.intValue = picks
     }
-    val refused = state.assist.local.notice
-    LaunchedEffect(refused) { if (refused != null) opening.open() }
+    val local = state.assist.local
+    LaunchedEffect(local.notice, local.refusals) { if (local.notice != null) opening.open() }
 }
 
 @Composable
@@ -182,7 +186,6 @@ private fun ComposerCard(
 ) {
     val shown = rememberOpenParts(opening)
     val style = TroupeTheme.typography.field
-    val submit = { onEvent(ComposerCardEvent.Submit) }
     val use = { voice.use().takeIf { it.isNotBlank() }?.let { onEvent(ComposerCardEvent.DraftChanged(state.draft.insertDictation(it))) } }
     var refocus by remember { mutableStateOf(false) }
     LaunchedEffect(listening == null, refocus) {
@@ -194,6 +197,27 @@ private fun ComposerCard(
     }
     var choosingLanguage by rememberSaveable { mutableStateOf(false) }
     val sendInLine = listening != null || state.sendMode != SendMode.SendDisabled
+    val hasMicrophone = listening == null && voice.phase != VoicePhase.Unavailable
+    val steers = state.canSteer && opening.isOpen
+    val first = rememberSharedPlace(if (listening != null) ComposerTool.CancelDictation else ComposerTool.Add)
+    val beside = rememberSharedPlace(
+        when {
+            listening != null || state.sendMode != SendMode.Queue -> null
+            steers -> ComposerTool.Steer
+            else -> ComposerTool.Stop
+        },
+    )
+    val last = rememberSharedPlace(
+        when {
+            listening != null -> ComposerTool.Use
+            // In the line without Send the microphone is the last one.
+            state.sendMode == SendMode.SendDisabled -> ComposerTool.Dictate.takeIf { hasMicrophone && !opening.isOpen }
+            state.sendMode == SendMode.Stop -> ComposerTool.Stop
+            state.sendMode == SendMode.Queue -> ComposerTool.Queue
+            else -> ComposerTool.Send
+        },
+    )
+    val focus = LocalFocusManager.current
     val parts = ComposerCardParts(
         band = { if (band != null) Column(content = band) },
         context = { if (context != null) shown.Part { context() } },
@@ -209,11 +233,13 @@ private fun ComposerCard(
         add = {
             if (listening != null) {
                 ToolButton(TroupeIcons.X, "Cancel dictation", "voice-cancel", iconSize = 21.dp) {
-                    voice.cancel()
-                    opening.close()
+                    first.tap {
+                        voice.cancel()
+                        opening.close()
+                    }
                 }
             } else {
-                ToolButton(TroupeIcons.Plus, "Add to chat", "composer-add") { onEvent(ComposerCardEvent.OpenAdd) }
+                ToolButton(TroupeIcons.Plus, "Add to chat", "composer-add") { first.tap { onEvent(ComposerCardEvent.OpenAdd) } }
             }
         },
         count = { if (state.draft.attachments.isNotEmpty()) FilesCount(state.draft.attachments) },
@@ -221,34 +247,52 @@ private fun ComposerCard(
             when {
                 listening != null -> shown.Part { VoiceTools(listening, voice.languages, onLanguage = { choosingLanguage = true }) }
                 // Steer needs the room, and the words are for the turn that runs on this model already.
-                !(state.canSteer && state.sendMode == SendMode.Queue) ->
-                    shown.Part { ModelAndMode(state.picker, state.context) { onEvent(ComposerCardEvent.Picker(it)) } }
+                !(state.canSteer && state.sendMode == SendMode.Queue) -> {
+                    val picker = if (state.enabled) state.picker else state.picker.copy(enabled = false)
+                    shown.Part { ModelAndMode(picker, state.context) { beside.tap { onEvent(ComposerCardEvent.Picker(it)) } } }
+                }
             }
         },
         more = {
             if (listening == null && state.sendMode == SendMode.Queue) {
                 // While the reader writes, Steer has the place that Stop has in the line.
-                if (state.canSteer && opening.isOpen) {
-                    shown.Part { SteerButton { onEvent(ComposerCardEvent.Steer) } }
+                if (steers) {
+                    shown.Part { SteerButton { beside.tap { onEvent(ComposerCardEvent.Steer) } } }
                 } else {
-                    StopButton { onEvent(ComposerCardEvent.Stop) }
+                    StopButton { beside.tap { onEvent(ComposerCardEvent.Stop) } }
                 }
             }
         },
-        microphone = { if (listening == null && voice.phase != VoicePhase.Unavailable) MicButton(state.enabled, voice::start) },
+        microphone = {
+            if (hasMicrophone) {
+                MicButton(state.enabled) {
+                    last.tap {
+                        // The words replace the field, so the keyboard has nothing left to type into.
+                        focus.clearFocus()
+                        voice.start()
+                    }
+                }
+            }
+        },
         send = {
+            val submit = { last.tap { onEvent(ComposerCardEvent.Submit) } }
             when {
                 listening != null -> UseWordsButton(enabled = listening.problem == null || listening.words.isNotEmpty()) {
-                    refocus = true
-                    use()
+                    last.tap {
+                        // Open before the field has the focus: a closed one would write its own draft over the words.
+                        opening.open()
+                        refocus = true
+                        use()
+                    }
                 }
-                state.sendMode == SendMode.Stop -> StopButton { onEvent(ComposerCardEvent.Stop) }
+                state.sendMode == SendMode.Stop -> StopButton { last.tap { onEvent(ComposerCardEvent.Stop) } }
                 state.sendMode == SendMode.SendDisabled -> shown.Part { SendButton(state.sendMode, submit, state.sendLabel) }
-                else -> SendButton(state.sendMode, submit, state.sendLabel)
+                // A button of its own, so a finger that is down on the one lets go of it when the other comes.
+                else -> key(state.sendMode == SendMode.Queue) { SendButton(state.sendMode, submit, state.sendLabel) }
             }
         },
     )
-    val typing = state.enabled && listening == null
+    val typing = (state.enabled || state.isRead) && listening == null
     Box(Modifier.fillMaxWidth()) {
         ComposerCardLayout(
             parts = parts,
@@ -303,8 +347,9 @@ private fun ComposerField(
 ) {
     var focused by remember { mutableStateOf(false) }
     val window = LocalWindowInfo.current
-    LaunchedEffect(opening, focused, window.isWindowFocused) {
-        if (!focused || !window.isWindowFocused) return@LaunchedEffect
+    LaunchedEffect(opening, focused, window.isWindowFocused, state.enabled) {
+        // A draft that is only read has no keyboard, so none that leaves closes it.
+        if (!focused || !window.isWindowFocused || !state.enabled) return@LaunchedEffect
         opening.keyboardLeaves()
         // A sheet and the microphone take the focus first: they leave the card open.
         if (focused) opening.close()
@@ -315,7 +360,8 @@ private fun ComposerField(
             draft = state.draft,
             onDraftChange = { onEvent(ComposerCardEvent.DraftChanged(it)) },
             placeholder = state.placeholder,
-            enabled = state.enabled,
+            enabled = state.enabled || state.isRead,
+            readOnly = state.isRead,
             focusRequester = focusRequester,
             contentDescription = state.inputLabel,
             onSubmitShortcut = { if (state.sendMode == SendMode.Send || state.sendMode == SendMode.Queue) onEvent(ComposerCardEvent.Submit) },
@@ -495,14 +541,8 @@ private fun SteerButton(onClick: () -> Unit) {
 }
 
 @Composable
-private fun MicButton(enabled: Boolean, onClick: () -> Unit) {
-    val focus = LocalFocusManager.current
-    ToolButton(ComposerGlyphs.Mic, "Dictate", "composer-mic", enabled, iconSize = 21.dp) {
-        // The words replace the field, so the keyboard has nothing left to type into.
-        focus.clearFocus()
-        onClick()
-    }
-}
+private fun MicButton(enabled: Boolean, onClick: () -> Unit) =
+    ToolButton(ComposerGlyphs.Mic, "Dictate", "composer-mic", enabled, iconSize = 21.dp, onClick = onClick)
 
 /** Puts the dictated words into the draft. Neutral: nothing is sent yet. */
 @Composable

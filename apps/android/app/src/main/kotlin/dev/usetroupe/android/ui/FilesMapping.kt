@@ -226,7 +226,10 @@ object FilesMapping {
         is CommitResult.OtherBranch -> otherBranch(result.now, computer, "committed")
         CommitResult.NoRoot -> GitTrouble("${first(computer)} did not say where this repository starts, so nothing was committed.")
         is CommitResult.Conflict -> GitTrouble("${name(result.path)} has a merge conflict. Solve it on $computer first.", GitHelp.Terminal)
-        is CommitResult.NotAdded -> GitTrouble("${name(result.path)} could not be added. Leave it out, then commit again.")
+        is CommitResult.NotAdded -> GitTrouble(
+            if (result.partStaged) "${name(result.path)} could not be added whole. Switch it to \"staged in part\", then commit again."
+            else "${name(result.path)} could not be added. Leave it out, then commit again.",
+        )
         is CommitResult.Failed -> {
             val text = result.failure.message
             when {

@@ -90,9 +90,12 @@ fun ChatTopBar(
         modifier = modifier,
         waiting = state.attentionCount,
         onWaiting = { state.nextWaiting?.let { onEvent(ShellEvent.SelectChat(it)) } },
-    ) {
-        TroupeIconButton(TroupeIcons.MoreHorizontal, "Chat menu", onClick = { onEvent(ShellEvent.OpenChatMenu()) }, iconSize = 22.dp)
-    }
+        trailing = if (state.listedOnScreen == null) {
+            null
+        } else {
+            { TroupeIconButton(TroupeIcons.MoreHorizontal, "Chat menu", onClick = { onEvent(ShellEvent.OpenChatMenu()) }, iconSize = 22.dp) }
+        },
+    )
 }
 
 /**

@@ -77,7 +77,7 @@ class ConnectorHealthTest : PlatformTest() {
     }
 
     @Test
-    fun `an answer holds for minutes, but not for an edited connector`() = runTest(UnconfinedTestDispatcher()) {
+    fun `an answer holds for minutes but not for an edited connector`() = runTest(UnconfinedTestDispatcher()) {
         val health = health()
         health.look(listOf(files), dark = true)
         health.look(listOf(files), dark = true)
@@ -105,7 +105,7 @@ class ConnectorHealthTest : PlatformTest() {
 
     /** `http_bridge.rs` refuses a route it does not know; the catalog's icons come over a request of their own. */
     @Test
-    fun `an older computer is asked for no status, and gives the logos of its catalog`() = runTest(UnconfinedTestDispatcher()) {
+    fun `an older computer is asked for no status and gives the logos of its catalog`() = runTest(UnconfinedTestDispatcher()) {
         val refused = WorkspaceHttp { WsResult.Err(WsError(WsErrorCode("HTTP_INVOKE_ROUTE_REFUSED"), "refused")) }
         link.respond(WsRequestType.GetMcpCatalogIcon, CatalogIcon("image/svg+xml", "PHN2Zy8+"))
         val health = ConnectorHealth(ConnectorServices(refused), ConnectorCatalog(link), backgroundScope)

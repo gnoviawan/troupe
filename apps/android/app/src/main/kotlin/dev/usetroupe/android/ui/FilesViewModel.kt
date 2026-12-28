@@ -51,6 +51,7 @@ import dev.usetroupe.android.feature.projects.files.NewEntry
 import dev.usetroupe.android.feature.projects.files.TreeUiState
 import dev.usetroupe.android.feature.projects.shell.ScopeLink
 import dev.usetroupe.android.session.HostWorkspace
+import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -257,6 +258,9 @@ class FilesViewModel(
     private val online: StateFlow<Boolean> = sessions.shownLink.map { it.inHeader(null, 0).state == ScopeLink.Online }
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
+    /** The link itself. The header does not say a drop of less than a second, and that can swallow an answer too. */
+    private val connected: Flow<Boolean> = sessions.shownLink.map { it.link is LinkState.Connected }.distinctUntilChanged()
+
     private val writable: Flow<Boolean> = combine(sessions.links, sessions.activeHostId) { links, id ->
         ShellMapping.canWrite(id?.let { links[it] })
     }
@@ -281,7 +285,13 @@ class FilesViewModel(
 
     init {
         viewModelScope.launch { checkouts.collect(::start) }
-        viewModelScope.launch { online.drop(1).collect { back -> if (back && showing) reload() } }
+        viewModelScope.launch { connected.drop(1).collect { back -> if (back) cameBack() } }
+    }
+
+    /** The computer is back. A read it did not answer was lost in the drop, so no list says any more that it may be old. */
+    private fun cameBack() {
+        model.update { it.copy(tree = it.tree.copy(stale = false), changes = it.changes.copy(stale = false)) }
+        if (showing) reload()
     }
 
     private fun start(checkout: Checkout?) {
@@ -387,7 +397,7 @@ class FilesViewModel(
 
     private fun browse(folder: String) {
         if (folder != model.value.tree.folder && !here()) return
-        model.update { it.copy(picked = true) }
+        model.update { it.copy(segment = FilesSegment.Files, picked = true) }
         list(folder)
     }
 

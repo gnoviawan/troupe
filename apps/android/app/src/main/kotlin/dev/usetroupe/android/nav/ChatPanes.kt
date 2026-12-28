@@ -98,7 +98,7 @@ private fun OfflineChatPane(chat: ChatViewModel, hostName: String, onRetry: () -
     val composer by chat.composer.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         ChatOfflineState(hostName, onRetry, Modifier.weight(1f))
-        ChatComposer(composer.copy(enabled = false, disabledPlaceholder = OFFLINE_PLACEHOLDER), onEvent = {})
+        ChatComposer(composer.copy(enabled = false, disabledPlaceholder = OFFLINE_PLACEHOLDER), onEvent = {}, modifier = Modifier.toastFloor())
     }
 }
 
