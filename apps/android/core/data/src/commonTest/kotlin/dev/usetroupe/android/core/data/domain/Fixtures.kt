@@ -94,6 +94,12 @@ object Fixtures {
             """{"toolCallId":"fake-edit-1","kind":"edit","status":"completed","locations":[{"path":"src/auth.ts"}],"diffStat":{"added":10,"removed":0},"seq":6,"timestamp":1795449252418,"restoredSummary":true},""" +
             """{"toolCallId":"fake-edit-3","kind":"edit","status":"completed","locations":[{"path":"src/token.ts"}],"diffStat":{"added":3,"removed":2},"seq":8,"timestamp":1795449252419,"restoredSummary":true}]}}"""
 
+    /** A tail that is the whole of a short chat: the user's message and the answer. */
+    val HISTORY_WHOLE: String =
+        """{"id":"req-43","ok":true,"payload":{"metadata":{"id":"sess-b9ac9edb","agentId":"$AGENT","title":"A short chat","messageCount":2,"lastSeq":62,"logEpoch":"e07754a6-7529-42cf-9d37-1f82a4298cc2","status":"active","turnActive":false},"messages":[""" +
+            """{"id":"user:seq-3","role":"user","blocks":[{"type":"text","text":"a question"}],"streaming":false,"timestamp":1,"seq":3},""" +
+            """{"id":"snapshot:agent:55","role":"agent","blocks":[{"type":"text","text":"the whole answer"}],"streaming":false,"timestamp":2,"seq":55}]}}"""
+
     /** `ws-reply.json` `get_session_payload_before`: trimmed metadata, an empty page, not exhausted. */
     val HISTORY_BEFORE: String =
         """{"id":"req-41","ok":true,"payload":{"metadata":{"id":"sess-b9ac9edb","messageCount":1,"lastSeq":62},"messages":[],"exhausted":false}}"""
