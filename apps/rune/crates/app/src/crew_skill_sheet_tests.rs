@@ -309,6 +309,25 @@ fn a_deleted_skill_goes_at_once_and_comes_back() {
     assert_eq!(sent[0].2, sent[1].2, "the host does it once");
 }
 
+/// With 20 others on there is room for it only when it is off.
+#[test]
+fn a_skill_that_came_back_is_as_the_list_says() {
+    let mut rt = drawn(crew::skill_sheet_scene, DESKTOP);
+    update(&mut rt, State::delete_skill);
+    let from = json!({"by": "user", "at": 1});
+    let mut change = json!({"id": "gone-1", "rev": 1, "memberId": "bima", "skillId": "invoices", "name": "Monthly invoices",
+                            "kind": "deleted", "added": [], "removed": [], "from": from, "undone": false, "canUndo": true});
+    reply(&mut rt, "crew_skill_delete", Ok(change.clone()));
+    let toast = rt.state.toasts.visible().last().map(|t| t.id).expect("the notice");
+    update(&mut rt, |s| s.run_skill_undo(toast));
+    (change["rev"], change["undone"]) = (json!(2), json!(true));
+    reply(&mut rt, "crew_skill_undo", Ok(change));
+    assert!(!present(&rt, "crew-skill-invoices"), "nobody knows yet how it came back");
+    update(&mut rt, |s| s.crew_skills_watched(&frame(&[invoices(&json!({"on": false}))], &[])));
+    assert!(present(&rt, "crew-skill-invoices"));
+    assert!(!rt.state.crew_ui.skills.list.skill("bima", "invoices").expect("the skill").on);
+}
+
 #[test]
 fn a_skill_that_could_not_be_deleted_is_back_in_the_list() {
     let mut rt = drawn(crew::skill_sheet_scene, DESKTOP);
