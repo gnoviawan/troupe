@@ -25,6 +25,7 @@ internal class AppNav(
     private val outer: SnapshotStateList<Route>,
     tabs: MutableState<TabStacks>,
     restored: MutableState<Boolean>,
+    place: MutableState<String?>,
     private val gate: () -> Gate,
 ) {
     var tabs: TabStacks by tabs
@@ -32,6 +33,9 @@ internal class AppNav(
 
     /** The last chat was put back once: a saved stack (rotation, process death) already holds it. */
     private var restored: Boolean by restored
+
+    /** The project the tabs belong to, saved with them. */
+    private var place: String? by place
 
     private val inShell: Boolean get() = gate() == Gate.Shell
 
@@ -102,6 +106,18 @@ internal class AppNav(
         tabs = tabs.select(tab)
     }
 
+    /** Shows [tab]'s first page. */
+    fun showRoot(tab: Tab) {
+        tabs = tabs.copy(current = tab).edit(tab, BackStack::toRoot)
+    }
+
+    /** The app is in [next]'s project ([dev.usetroupe.android.ui.ShellViewModel.place]); null while that is not known. */
+    fun startProject(next: String?) {
+        if (next == null || next == place) return
+        if (place != null) tabs = tabs.startProjectOver()
+        place = next
+    }
+
     fun openChat(chatId: String) {
         tabs = tabs.openChat(chatId)
     }
@@ -129,5 +145,6 @@ internal fun rememberAppNav(gate: StateFlow<Gate>): AppNav {
     val outer = rememberSaveable(saver = Route.StackSaver) { mutableStateListOf<Route>() }
     val tabs = rememberSaveable(stateSaver = TabStacks.Saver) { mutableStateOf(TabStacks.Initial) }
     val restored = rememberSaveable { mutableStateOf(false) }
-    return remember(outer, tabs, restored, gate) { AppNav(outer, tabs, restored) { gate.value } }
+    val place = rememberSaveable { mutableStateOf<String?>(null) }
+    return remember(outer, tabs, restored, place, gate) { AppNav(outer, tabs, restored, place) { gate.value } }
 }

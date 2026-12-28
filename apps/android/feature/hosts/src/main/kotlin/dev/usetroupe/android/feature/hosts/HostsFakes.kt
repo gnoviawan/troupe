@@ -1,49 +1,12 @@
 package dev.usetroupe.android.feature.hosts
 
+
 /**
  * Realistic fake states for previews, screenshots and tests. They mirror the PWA captures in
  * `/root/mobile-research/evidence/ui` and the flows in `connect-relay.md` sections 5 and 6.
  * A wiring unit replaces them with mapped session state; nothing here is reachable at runtime.
  */
 object HostsFakes {
-    private val fleet = listOf(
-        HostRowUi(
-            id = "host-webapp-16bf",
-            name = "webapp-16bf",
-            status = HostStatusWord.Online,
-            e2eeOnly = true,
-            routeLabel = "Troupe Connect",
-            tag = HostTag.ThisComputer,
-            isActive = true,
-        ),
-        HostRowUi(
-            id = "host-studio-mac",
-            name = "studio-mac",
-            status = HostStatusWord.Online,
-            e2eeOnly = true,
-            routeLabel = "Troupe Connect",
-        ),
-        HostRowUi(
-            id = "host-build-box",
-            name = "build-box",
-            status = HostStatusWord.Connecting,
-            routeLabel = "Troupe Connect",
-        ),
-        HostRowUi(
-            id = "host-lab-nuc",
-            name = "lab-nuc",
-            status = HostStatusWord.Offline,
-            lastSeenLabel = "2h",
-            routeLabel = "Same Wi-Fi",
-        ),
-        HostRowUi(
-            id = "host-attic",
-            name = "attic-imac",
-            status = HostStatusWord.Offline,
-            lastSeenLabel = "3d",
-        ),
-    )
-
     private val archived = listOf(
         HostRowUi(
             id = "host-old-mini",
@@ -52,41 +15,6 @@ object HostsFakes {
             lastSeenLabel = "2w",
             archived = true,
         ),
-    )
-
-    val picker: HostPickerUiState = HostPickerUiState(
-        hosts = fleet,
-        archived = archived,
-        activeLabel = "webapp-16bf",
-    )
-
-    val pickerLoading: HostPickerUiState = picker.copy(loading = true)
-
-    /** Deferred so the offline fakes below are initialised first. */
-    val pickerOffline: HostPickerUiState
-        get() = picker.copy(offline = offlineChats.copy(loading = false, archived = false))
-
-    val pickerRename: HostPickerUiState = picker.copy(
-        renamingId = "host-studio-mac",
-        renameValue = "studio-mac",
-    )
-
-    val pickerRemove: HostPickerUiState = picker.copy(removeTarget = fleet[3])
-
-    /** A host stuck retrying and one that failed, each showing why (X1 diagnostics). */
-    val pickerDiagnostics: HostPickerUiState = picker.copy(
-        hosts = listOf(
-            fleet[1],
-            fleet[2].copy(isActive = true, statusDetail = "Relay refused (503) · relay"),
-            HostRowUi(
-                id = "host-home",
-                name = "home",
-                status = HostStatusWord.LinkLost,
-                statusDetail = "Handshake failed: host key mismatch · relay",
-            ),
-        ),
-        activeLabel = "build-box",
-        logCopied = true,
     )
 
     // --- Getting connected (flow A): Studio, Pixel 8, code 482913, login gn ---------
@@ -226,26 +154,17 @@ object HostsFakes {
 
     val offlineNeedsPairing: OfflineHostUiState = offlineCantReach.copy(why = OfflineWhy.NeedsPairing, logCopied = false)
 
-    val changesAvailable: DeviceChangesBannerUi = DeviceChangesBannerUi(
-        status = ChangesRequestStatus.Available,
-        hostName = "webapp-16bf",
-    )
-
-    val changesRequested: DeviceChangesBannerUi = DeviceChangesBannerUi(
-        status = ChangesRequestStatus.Requested,
-        code = "482913",
-        hostName = "webapp-16bf",
-    )
-
-    val changesAsking: DeviceChangesBannerUi = DeviceChangesBannerUi(
-        status = ChangesRequestStatus.Asking,
-        hostName = "webapp-16bf",
-    )
-
-    val changesRefused: DeviceChangesBannerUi = DeviceChangesBannerUi(
-        status = ChangesRequestStatus.Refused,
-        refusal = ChangesRefusal.HostViewOnly,
-        hostName = "webapp-16bf",
+    val offlineReading: OfflineHostUiState = offlineCantReach.copy(
+        chats = offlineCantReach.chats.copy(
+            reader = CachedChatReaderUi(
+                id = "chat-1",
+                title = "Review the auth flow with two reviewers",
+                messages = listOf(
+                    CachedMessageUi(CachedRole.User, "Review the auth flow with two reviewers."),
+                    CachedMessageUi(CachedRole.Agent, "Both reviewers finished. The store has one stale selector."),
+                ),
+            ),
+        ),
     )
 
     val welcome: FirstRunUiState = FirstRunUiState()

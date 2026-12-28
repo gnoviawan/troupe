@@ -35,7 +35,6 @@ import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.TroupeDurations
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeRadii
-import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.TroupeTypography
 import dev.usetroupe.android.core.design.troupeShadow
@@ -43,37 +42,6 @@ import dev.usetroupe.android.core.design.troupeShadow
 /**
  * Small shell-only pieces, built here because :core:design has no equivalent yet.
  */
-
-/**
- * The picker's status line (`shared/remote-access/status.ts:55-69`): a 6dp lamp and one word.
- * Connecting swaps the lamp for a 12dp spinner.
- */
-@Composable
-fun HostStatusLine(status: HostStatus, modifier: Modifier = Modifier) {
-    val colors = TroupeTheme.colors
-    Row(
-        modifier,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (status == HostStatus.Connecting) {
-            TroupeSpinner(size = 12.dp, tint = colors.mutedForeground)
-        } else {
-            val dot = when (status) {
-                HostStatus.Online -> colors.connection
-                HostStatus.NeedsYou -> colors.warning
-                else -> colors.mutedForeground.copy(alpha = 0.5f)
-            }
-            Box(Modifier.size(6.dp).background(dot, TroupeRadii.Full))
-        }
-        Text(
-            text = status.word,
-            style = TroupeTheme.typography.caption,
-            color = if (status == HostStatus.NeedsYou) colors.warning else colors.mutedForeground,
-            maxLines = 1,
-        )
-    }
-}
 
 /** The pressed fill of a plain row. */
 @Composable
@@ -86,7 +54,7 @@ fun pressedRowFill(interactionSource: InteractionSource): Color {
     ).value
 }
 
-/** The one word a computer's state says, in the chip, the sheet and their TalkBack labels. */
+/** The one word a computer's state says to a screen reader. */
 val HostStatus.word: String
     get() = when (this) {
         HostStatus.Online -> "Online"
@@ -207,4 +175,15 @@ fun ShellSectionLabel(text: String, modifier: Modifier = Modifier, trailing: Str
             Text(text = trailing, style = ShellText.chipCount, color = colors.mutedForeground)
         }
     }
+}
+
+/** A muted line of sheet copy. */
+@Composable
+internal fun SheetNote(text: String) {
+    Text(
+        text = text,
+        style = TroupeTheme.typography.body,
+        color = TroupeTheme.colors.mutedForeground,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+    )
 }

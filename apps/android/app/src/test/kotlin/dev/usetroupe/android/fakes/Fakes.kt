@@ -12,6 +12,7 @@ import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.ControlResult
 import dev.usetroupe.android.core.data.domain.DeleteResult
+import dev.usetroupe.android.core.data.domain.DevicesApi
 import dev.usetroupe.android.core.data.domain.ElicitationReply
 import dev.usetroupe.android.core.data.domain.ElicitationResult
 import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
@@ -35,9 +36,9 @@ import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.SetDefaultResult
+import dev.usetroupe.android.core.data.domain.SteeringPrompt
 import dev.usetroupe.android.core.data.domain.StopResult
 import dev.usetroupe.android.core.data.domain.StoredAgentConfig
-import dev.usetroupe.android.core.data.domain.SteeringPrompt
 import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.SwitchBlock
 import dev.usetroupe.android.core.data.domain.SwitchGateInputs
@@ -497,6 +498,7 @@ class FakeWorkspace(
     override val chatsLoaded = MutableStateFlow(true)
     override val agentEntries = MutableStateFlow(entries)
     override val cards = MutableStateFlow(false)
+    override var devices: DevicesApi? = null
     override val cardsKnown = MutableStateFlow(true)
 
     /** Set to have the computer refuse the cards setting. */
@@ -913,8 +915,12 @@ class FakeWorkspace(
     val projectRenames = mutableListOf<Pair<String, String>>()
     var projectRenameResult: RenameProjectResult = RenameProjectResult.Renamed
 
+    /** Holds the answer of a project rename back. */
+    var projectRenameGate: CompletableDeferred<Unit>? = null
+
     override suspend fun renameProject(projectId: ProjectId, name: String): RenameProjectResult {
         projectRenames += projectId.value to name
+        projectRenameGate?.await()
         return projectRenameResult
     }
 

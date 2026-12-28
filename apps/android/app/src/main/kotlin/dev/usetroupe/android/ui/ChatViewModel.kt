@@ -538,8 +538,11 @@ class ChatViewModel(
             agentLogo = agentEntry(i)?.let(ChatMapping::logo),
             git = gitChanges,
             discard = w.discard,
-        ).copy(canReply = (link as? LinkState.Connected)?.write != false)
-    }.flowOn(compute).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatWorkUiState(canOpenFiles = false))
+        ).copy(
+            canReply = (link as? LinkState.Connected)?.write != false,
+            canOpenGit = ShellMapping.projectOf(i.chat, i.projects) != null,
+        )
+    }.flowOn(compute).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatWorkUiState(canOpenFiles = false, canOpenGit = false))
 
     /** How far a dropped link has come, from the moment the header says it; null while there is nothing to say. */
     val drop: StateFlow<ReconnectEscalation.Stage?> = sessions.shownLink
@@ -584,7 +587,7 @@ class ChatViewModel(
             projection = projection,
             entries = i.entries,
             agentLogo = chatLogo,
-        ).copy(canReply = false)
+        ).copy(canReply = false, canOpenGit = ShellMapping.projectOf(i.chat, i.projects) != null)
         val dispatch = p.projection?.calls?.firstOrNull { it.toolCallId == dispatchId }
         val transcript = ChatMapping.transcript(lens?.model, opened, OlderHistoryPhase.Idle, projectName = null, quick = false, projection = projection)
         val status = dispatch?.let { call -> i.model?.let { WorkMapping.subagentStatusIn(it, call, agentLive) } }

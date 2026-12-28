@@ -13,7 +13,7 @@ import org.junit.Test
 class AppNavTest {
     private val home = Route.TabRoot(Tab.Chats)
     private var gate = Gate.Loading
-    private val nav = AppNav(mutableStateListOf(), mutableStateOf(TabStacks.Initial), mutableStateOf(false)) { gate }
+    private val nav = AppNav(mutableStateListOf(), mutableStateOf(TabStacks.Initial), mutableStateOf(false), mutableStateOf(null)) { gate }
     private val visible get() = nav.visible(gate)
 
     private suspend fun settle(next: Gate, lastChat: String? = null) {
@@ -78,6 +78,22 @@ class AppNavTest {
         assertEquals("a tap on the tab on screen", listOf(home), visible)
         nav.showTab(Tab.Files)
         assertEquals(listOf(Route.TabRoot(Tab.Files), FilesRoute.FileSearch), visible)
+    }
+
+    @Test
+    fun anotherProjectStartsItsTabsOverAndLeavesTheChats() = runTest {
+        settle(Gate.Shell)
+        nav.startProject("host-a/p-web")
+        nav.openChat("c1")
+        nav.pushOn(Tab.Files, FilesRoute.FileSearch)
+        nav.pushOn(Tab.Terminal, TerminalRoute.TerminalSnapshots)
+        nav.openOn(Tab.GitHub, GithubRoute.GithubItem("issue", 12))
+        val open = nav.tabs
+        nav.startProject(null)
+        nav.startProject("host-a/p-web")
+        assertEquals("the same project, and a link that is away", open, nav.tabs)
+        nav.startProject("host-a/p-api")
+        assertEquals(TabStacks.Initial.openChat("c1").copy(current = Tab.GitHub), nav.tabs)
     }
 
     @Test

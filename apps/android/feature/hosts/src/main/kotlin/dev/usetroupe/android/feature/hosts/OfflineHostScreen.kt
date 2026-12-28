@@ -1,12 +1,12 @@
 package dev.usetroupe.android.feature.hosts
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -36,64 +36,73 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.ButtonRow
+import dev.usetroupe.android.core.design.HeaderAction
+import dev.usetroupe.android.core.design.ListRow
+import dev.usetroupe.android.core.design.PageHeader
+import dev.usetroupe.android.core.design.RaisedCard
+import dev.usetroupe.android.core.design.RowNote
+import dev.usetroupe.android.core.design.SectionLabel
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
-import dev.usetroupe.android.core.design.fadeEnd
 import dev.usetroupe.android.core.design.hairlineBottom
 import dev.usetroupe.android.core.design.hairlineTop
 
 /**
- * The computer is offline or out of reach (a-offline): a strip that says why in the muted tone
- * (warning only when the phone must pair again), one tap to a computer that works, then the chats
- * saved on this phone in M5's read-only list.
+ * The computer is offline or out of reach (a-offline): why, and one tap to a computer that works, on
+ * a card; then the chats saved on this phone, which can be read but not answered.
  *
- * The root takes the safe-drawing insets because the screen covers the workspace.
+ * It takes the safe-drawing insets because it covers the workspace.
  */
 @Composable
 fun OfflineHostScreen(state: OfflineHostUiState, onEvent: (OfflineHostEvent) -> Unit) {
-    val colors = TroupeTheme.colors
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(colors.background)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        OfflineStrip(state, onEvent)
-        if (state.error != null) FormError(state.error, Modifier.padding(horizontal = 4.dp))
-        Row(
-            Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = ConnectCopy.SAVED_ON_PHONE,
-                style = TroupeTheme.typography.caption.copy(fontWeight = FontWeight.Medium),
-                color = colors.mutedForeground,
-                modifier = Modifier.weight(1f).semantics { heading() },
+    val reader = state.chats.reader
+    BackHandler(enabled = reader != null) { onEvent(OfflineHostEvent.Chats(OfflineHostChatsEvent.BackToChats)) }
+    Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background).windowInsetsPadding(WindowInsets.safeDrawing)) {
+        if (reader != null) {
+            PageHeader(
+                reader.title,
+                onBack = { onEvent(OfflineHostEvent.Chats(OfflineHostChatsEvent.BackToChats)) },
+                line = ConnectCopy.READ_ONLY,
             )
-            Text(ConnectCopy.READ_ONLY, style = TroupeTheme.typography.caption, color = colors.mutedForeground)
+            CachedMessages(
+                reader.messages,
+                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = TroupeLayout.RowEnd, vertical = 8.dp),
+            )
+        } else {
+            val seen = (state.why as? OfflineWhy.Offline)?.lastSeenLabel
+            PageHeader(
+                state.hostName,
+                line = seen?.let(ConnectCopy::lastSeen) ?: ConnectCopy.NOT_CONNECTED,
+                lineDot = TroupeTheme.colors.mutedForeground.copy(alpha = 0.6f),
+            ) {
+                HeaderAction(
+                    if (state.logCopied) TroupeIcons.Check else TroupeIcons.Copy,
+                    if (state.logCopied) ConnectCopy.COPIED else HostsCopy.COPY_CONNECTION_LOG,
+                    { onEvent(OfflineHostEvent.CopyLog) },
+                )
+            }
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 4.dp, bottom = 24.dp)) {
+                WhyCard(state, onEvent)
+                if (state.error != null) FormError(state.error, Modifier.padding(horizontal = TroupeLayout.TextEdge, vertical = 8.dp))
+                SectionLabel(ConnectCopy.SAVED_ON_PHONE, end = ConnectCopy.READ_ONLY)
+                SavedChats(state.chats) { onEvent(OfflineHostEvent.Chats(OfflineHostChatsEvent.OpenChat(it))) }
+            }
         }
-        OfflineHostChatsSection(
-            state = state.chats,
-            onEvent = { onEvent(OfflineHostEvent.Chats(it)) },
-            showBanner = false,
-        )
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun OfflineStrip(state: OfflineHostUiState, onEvent: (OfflineHostEvent) -> Unit) {
+private fun WhyCard(state: OfflineHostUiState, onEvent: (OfflineHostEvent) -> Unit) {
     val colors = TroupeTheme.colors
-    val type = TroupeTheme.typography
     val host = state.hostName
     val why = state.why
     val needsPairing = why is OfflineWhy.NeedsPairing
@@ -115,124 +124,69 @@ private fun OfflineStrip(state: OfflineHostUiState, onEvent: (OfflineHostEvent) 
         OfflineWhy.NeedsPairing -> ConnectCopy.KEY_NOT_ACCEPTED
         is OfflineWhy.Refused -> why.message
     }
-    val seen = (why as? OfflineWhy.Offline)?.lastSeenLabel
-    val recover: Pair<String, OfflineHostEvent> = if (needsPairing) {
-        ConnectCopy.PAIR_AGAIN to OfflineHostEvent.PairAgain
-    } else {
-        ConnectCopy.RETRY to OfflineHostEvent.Retry
-    }
-    val recoverIcon = if (needsPairing) TroupeIcons.KeyRound else TroupeIcons.RefreshCw
-
-    ConnectStrip(if (needsPairing) StripTone.Warning else StripTone.Muted) {
+    val switchTo = state.switchTo
+    RaisedCard(padding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 12.dp)) {
         Row(
-            Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+            Modifier.padding(horizontal = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = if (needsPairing) colors.warning else colors.mutedForeground,
-                modifier = Modifier.size(18.dp),
-            )
+            Icon(icon, contentDescription = null, tint = if (needsPairing) colors.warning else colors.mutedForeground, modifier = Modifier.size(18.dp))
             Text(
                 text = title,
-                style = type.body.copy(fontWeight = FontWeight.Medium),
+                style = TroupeTheme.typography.listTitle.copy(fontWeight = FontWeight.Medium),
                 color = colors.foreground,
-                modifier = Modifier.weight(1f).semantics { heading() },
+                modifier = Modifier.semantics { heading() },
             )
-            if (seen != null) {
-                Text(ConnectCopy.seenAgo(seen), style = type.caption, color = colors.mutedForeground, maxLines = 1)
-            }
         }
-        Text(detail, style = connectBodyStyle(), color = colors.secondaryForeground)
-        FlowRow(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val switchTo = state.switchTo
+        Text(
+            detail,
+            style = TroupeTheme.typography.listSecond.copy(lineHeight = 20.sp),
+            color = colors.mutedForeground,
+            modifier = Modifier.padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 12.dp),
+        )
+        ButtonRow {
             if (switchTo != null) {
-                TroupeButton(
-                    text = ConnectCopy.switchTo(switchTo.name),
-                    onClick = { onEvent(OfflineHostEvent.SwitchHost(switchTo.id)) },
-                    variant = TroupeButtonVariant.Primary,
-                    size = TroupeButtonSize.Touch,
-                    leadingIcon = TroupeIcons.ArrowRightLeft,
-                )
-                TroupeButton(
-                    text = recover.first,
-                    onClick = { onEvent(recover.second) },
-                    variant = TroupeButtonVariant.Ghost,
-                    size = TroupeButtonSize.Touch,
-                    leadingIcon = recoverIcon,
-                )
-            } else {
-                TroupeButton(
-                    text = recover.first,
-                    onClick = { onEvent(recover.second) },
-                    variant = TroupeButtonVariant.Primary,
-                    size = TroupeButtonSize.Touch,
-                    leadingIcon = recoverIcon,
-                )
+                TroupeButton(ConnectCopy.switchTo(switchTo.name), { onEvent(OfflineHostEvent.SwitchHost(switchTo.id)) }, size = TroupeButtonSize.Phone)
+            }
+            TroupeButton(
+                text = if (needsPairing) ConnectCopy.PAIR_AGAIN else ConnectCopy.RETRY,
+                onClick = { onEvent(if (needsPairing) OfflineHostEvent.PairAgain else OfflineHostEvent.Retry) },
+                variant = if (switchTo == null) TroupeButtonVariant.Primary else TroupeButtonVariant.Secondary,
+                size = TroupeButtonSize.Phone,
+            )
+            if (switchTo == null) {
                 TroupeButton(
                     text = ConnectCopy.SWITCH_COMPUTER,
                     onClick = { onEvent(OfflineHostEvent.SwitchComputer) },
-                    variant = TroupeButtonVariant.Ghost,
-                    size = TroupeButtonSize.Touch,
-                    leadingIcon = TroupeIcons.ArrowRightLeft,
+                    variant = TroupeButtonVariant.Secondary,
+                    size = TroupeButtonSize.Phone,
                 )
             }
-            TroupeButton(
-                text = if (state.logCopied) ConnectCopy.COPIED else ConnectCopy.DETAILS,
-                onClick = { onEvent(OfflineHostEvent.CopyLog) },
-                variant = TroupeButtonVariant.Ghost,
-                size = TroupeButtonSize.Touch,
-                leadingIcon = if (state.logCopied) TroupeIcons.Check else TroupeIcons.Copy,
-            )
         }
     }
 }
 
-/** `HostSwitcherRow`'s row trigger: 40dp tall, 12dp sides, server glyph, name, chevron. */
 @Composable
-fun HostSwitcherButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val colors = TroupeTheme.colors
-    Row(
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = 44.dp)
-            .clip(TroupeRadii.LgShape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .semantics { contentDescription = "Switch host: $label" },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Icon(TroupeIcons.Server, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(16.dp))
-        Text(
-            text = label,
-            style = TroupeTheme.typography.sheetRowTitle.copy(fontWeight = FontWeight.Medium),
-            color = colors.foreground,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Clip,
-            modifier = Modifier.weight(1f).fadeEnd(),
-        )
-        Icon(TroupeIcons.ChevronDown, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(14.dp))
+private fun SavedChats(state: OfflineHostChatsUi, onOpen: (String) -> Unit) = when {
+    state.loading -> RowNote(HostsCopy.LOADING_SAVED_CHATS)
+    state.chats.isEmpty() -> RowNote(HostsCopy.NO_SAVED_CHATS)
+    else -> Column {
+        state.chats.forEach { chat ->
+            ListRow(chat.title, { onOpen(chat.id) }, meta = chat.ageLabel.ifEmpty { null }, quiet = chat.preview.ifEmpty { null })
+        }
     }
 }
 
 /**
- * `components/OfflineHostChats.tsx:77-221`: banner, cached list or in-place reader, archive note.
- * [showBanner] false leaves the banner to a screen that says why on its own ([OfflineHostScreen]).
+ * `components/OfflineHostChats.tsx:77-221` in the computer picker: banner, cached list or in-place
+ * reader, archive note.
  */
 @Composable
 fun OfflineHostChatsSection(
     state: OfflineHostChatsUi,
     onEvent: (OfflineHostChatsEvent) -> Unit,
     modifier: Modifier = Modifier,
-    showBanner: Boolean = true,
 ) {
     val colors = TroupeTheme.colors
     Column(
@@ -243,7 +197,7 @@ fun OfflineHostChatsSection(
             },
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (showBanner) OfflineBanner(state, onEvent)
+        OfflineBanner(state, onEvent)
 
         when {
             state.reader != null -> CachedChatReader(state.reader, onEvent)
@@ -433,44 +387,42 @@ private fun CachedChatReader(reader: CachedChatReaderUi?, onEvent: (OfflineHostC
                 modifier = Modifier.weight(1f),
             )
         }
-        if (reader.messages.isEmpty()) {
+        CachedMessages(reader.messages, Modifier.heightIn(max = 192.dp).verticalScroll(rememberScrollState()).padding(end = 4.dp))
+    }
+}
+
+@Composable
+private fun CachedMessages(messages: List<CachedMessageUi>, modifier: Modifier) {
+    val colors = TroupeTheme.colors
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (messages.isEmpty()) {
             Text(
                 text = HostsCopy.NO_SAVED_MESSAGES,
                 style = TroupeTheme.typography.caption,
                 color = colors.mutedForeground,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
             )
-        } else {
+        }
+        messages.forEach { message ->
+            val user = message.role == CachedRole.User
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 192.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(end = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                    .clip(TroupeRadii.MdShape)
+                    .background(if (user) colors.foreground.copy(alpha = 0.06f) else colors.background)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
             ) {
-                reader.messages.forEach { message ->
-                    val user = message.role == CachedRole.User
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(TroupeRadii.MdShape)
-                            .background(if (user) colors.foreground.copy(alpha = 0.06f) else colors.background)
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                    ) {
-                        Text(
-                            text = if (user) HostsCopy.YOU else HostsCopy.AGENT,
-                            style = TroupeTheme.typography.caption.copy(fontWeight = FontWeight.Medium),
-                            color = colors.mutedForeground,
-                            modifier = Modifier.padding(bottom = 2.dp),
-                        )
-                        Text(
-                            text = message.text,
-                            style = TroupeTheme.typography.body,
-                            color = if (user) colors.foreground else colors.secondaryForeground,
-                        )
-                    }
-                }
+                Text(
+                    text = if (user) HostsCopy.YOU else HostsCopy.AGENT,
+                    style = TroupeTheme.typography.caption.copy(fontWeight = FontWeight.Medium),
+                    color = colors.mutedForeground,
+                    modifier = Modifier.padding(bottom = 2.dp),
+                )
+                Text(
+                    text = message.text,
+                    style = TroupeTheme.typography.body,
+                    color = if (user) colors.foreground else colors.secondaryForeground,
+                )
             }
         }
     }
