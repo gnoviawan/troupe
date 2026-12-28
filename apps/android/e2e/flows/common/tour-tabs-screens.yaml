@@ -1,4 +1,4 @@
-# Terminal, Files and GitHub of troupe-web, in THEME (dark or light).
+# Files and GitHub of troupe-web, in THEME (dark or light).
 appId: ${APP_ID}
 ---
 - runScript:
@@ -6,28 +6,7 @@ appId: ${APP_ID}
     env:
       PATH_AND_QUERY: /phone?do=${THEME}
 - runFlow:
-    label: t-term
-    optional: true
-    commands:
-      - runFlow:
-          file: tour-restart.yaml
-      - runFlow:
-          file: show.yaml
-          env:
-            WHAT: troupe-web
-      - tapOn: "Terminal"
-      - extendedWaitUntil:
-          visible: "New terminal"
-          timeout: 15000
-      - extendedWaitUntil:
-          visible: "(?s).*Waiting for input.*"
-          timeout: 15000
-      - waitForAnimationToEnd:
-          timeout: 3000
-      - takeScreenshot: t-term-${THEME}
-- runFlow:
     label: t-files
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -56,7 +35,6 @@ appId: ${APP_ID}
           file: hide-keyboard.yaml
 - runFlow:
     label: t-files2
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -81,7 +59,6 @@ appId: ${APP_ID}
       - takeScreenshot: t-files2-${THEME}
 - runFlow:
     label: t-git
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml

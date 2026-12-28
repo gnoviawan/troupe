@@ -11,7 +11,6 @@ appId: ${APP_ID}
       PATH_AND_QUERY: /tour/seed?stage=empty
 - runFlow:
     label: home-first
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -27,7 +26,6 @@ appId: ${APP_ID}
       PATH_AND_QUERY: /tour/seed?stage=quiet
 - runFlow:
     label: home-quiet
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -39,7 +37,6 @@ appId: ${APP_ID}
       - takeScreenshot: home-quiet-${THEME}
 - runFlow:
     label: home-off
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -61,7 +58,6 @@ appId: ${APP_ID}
       PATH_AND_QUERY: /tour/seed?stage=full
 - runFlow:
     label: home-a-now
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -73,7 +69,6 @@ appId: ${APP_ID}
       - takeScreenshot: home-a-now-${THEME}
 - runFlow:
     label: home-b
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -92,7 +87,6 @@ appId: ${APP_ID}
       - takeScreenshot: home-b-${THEME}
 - runFlow:
     label: home-c
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -114,7 +108,6 @@ appId: ${APP_ID}
       VIEW: Inbox
 - runFlow:
     label: home-scope
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -127,7 +120,6 @@ appId: ${APP_ID}
       - takeScreenshot: home-scope-${THEME}
 - runFlow:
     label: home-search
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -140,7 +132,6 @@ appId: ${APP_ID}
       - takeScreenshot: home-search-${THEME}
 - runFlow:
     label: home-hold
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -156,7 +147,6 @@ appId: ${APP_ID}
       - takeScreenshot: home-hold-${THEME}
 - runFlow:
     label: home-swipe
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -178,7 +168,6 @@ appId: ${APP_ID}
       - tapOn: "Undo"
 - runFlow:
     label: t-retry
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml

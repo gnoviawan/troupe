@@ -7,7 +7,6 @@ appId: ${APP_ID}
       PATH_AND_QUERY: /phone?do=${THEME}
 - runFlow:
     label: c-chat c-chat-open c-model
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -32,7 +31,6 @@ appId: ${APP_ID}
       - takeScreenshot: c-model-${THEME}
 - runFlow:
     label: p-skills
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -51,7 +49,6 @@ appId: ${APP_ID}
       - takeScreenshot: p-skills-${THEME}
 - runFlow:
     label: c-work t-work
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -67,6 +64,13 @@ appId: ${APP_ID}
           timeout: 3000
       - takeScreenshot: c-work-${THEME}
       - tapOn: "Step 3 of 6.*"
+      # It opens on Subagents while some run.
+      - extendedWaitUntil:
+          visible: "Changes\\s+\\d+"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - tapOn: "Changes\\s+\\d+"
       - extendedWaitUntil:
           visible: "Open files"
           timeout: 15000
@@ -75,7 +79,6 @@ appId: ${APP_ID}
       - takeScreenshot: t-work-${THEME}
 - runFlow:
     label: c-steer c-queue
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -115,7 +118,6 @@ appId: ${APP_ID}
       - takeScreenshot: c-queue-${THEME}
 - runFlow:
     label: c-queue, empty again
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -124,6 +126,9 @@ appId: ${APP_ID}
           env:
             TITLE: Rate limit the upload route
             SAYS: The route has no user
+      - extendedWaitUntil:
+          visible: "Remove from queue: .*"
+          timeout: 20000
       - repeat:
           times: 6
           while:
@@ -132,9 +137,9 @@ appId: ${APP_ID}
             - tapOn: "Remove from queue: .*"
             - waitForAnimationToEnd:
                 timeout: 1000
+      - assertNotVisible: "Remove from queue: .*"
 - runFlow:
     label: c-limit
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml

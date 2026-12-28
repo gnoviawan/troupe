@@ -11,7 +11,6 @@ appId: ${APP_ID}
       PATH_AND_QUERY: /tour/connectors
 - runFlow:
     label: s-conns s-conn
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -35,7 +34,6 @@ appId: ${APP_ID}
       - takeScreenshot: s-conn-${THEME}
 - runFlow:
     label: s-catalog s-review
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -54,7 +52,7 @@ appId: ${APP_ID}
       - waitForAnimationToEnd:
           timeout: 3000
       - takeScreenshot: s-catalog-${THEME}
-      - tapOn: "Add (PostgreSQL|Figma|Slack|Stripe|Vercel|Cloudflare|Notion).*"
+      - tapOn: "Add Figma.*"
       - extendedWaitUntil:
           visible: "Who can use it"
           timeout: 30000
@@ -63,7 +61,6 @@ appId: ${APP_ID}
       - takeScreenshot: s-review-${THEME}
 - runFlow:
     label: s-addlink
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -90,7 +87,6 @@ appId: ${APP_ID}
       PATH_AND_QUERY: /connectors/seed
 - runFlow:
     label: s-none
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -111,7 +107,6 @@ appId: ${APP_ID}
       PATH_AND_QUERY: /connectors/seed?servers=sign-in
 - runFlow:
     label: s-conn2 s-signin
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -125,7 +120,7 @@ appId: ${APP_ID}
           timeout: 15000
       - tapOn: "(?s)Locked.*"
       - extendedWaitUntil:
-          visible: "Locked wants you to sign in\\.|(?s).*cannot say how a connector does.*"
+          visible: "Locked wants you to sign in\\.|(?s).*is too old to check this connector.*"
           timeout: 30000
       # A server from before #3684 has no sign-in for a phone. V31's own pictures stand in then.
       - runFlow:

@@ -7,7 +7,6 @@ appId: ${APP_ID}
       PATH_AND_QUERY: /phone?do=${THEME}
 - runFlow:
     label: s-root
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -20,7 +19,6 @@ appId: ${APP_ID}
       - takeScreenshot: s-root-${THEME}
 - runFlow:
     label: s-agents
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -37,7 +35,6 @@ appId: ${APP_ID}
       - takeScreenshot: s-agents-${THEME}
 - runFlow:
     label: s-accounts
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -54,7 +51,6 @@ appId: ${APP_ID}
       - takeScreenshot: s-accounts-${THEME}
 - runFlow:
     label: s-subs
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -71,7 +67,6 @@ appId: ${APP_ID}
       - takeScreenshot: s-subs-${THEME}
 - runFlow:
     label: s-pcs
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -88,7 +83,6 @@ appId: ${APP_ID}
       - takeScreenshot: s-pcs-${THEME}
 - runFlow:
     label: s-notif
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -108,7 +102,6 @@ appId: ${APP_ID}
       - takeScreenshot: s-notif-${THEME}
 - runFlow:
     label: s-devices
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml

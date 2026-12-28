@@ -7,7 +7,6 @@ appId: ${APP_ID}
       PATH_AND_QUERY: /phone?do=${THEME}
 - runFlow:
     label: d-short
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -24,7 +23,6 @@ appId: ${APP_ID}
       - takeScreenshot: d-short-${THEME}
 - runFlow:
     label: d-always
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -45,7 +43,6 @@ appId: ${APP_ID}
       - takeScreenshot: d-always-${THEME}
 - runFlow:
     label: d-question
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -57,13 +54,11 @@ appId: ${APP_ID}
       - extendedWaitUntil:
           visible: "Which footer should I keep\\?"
           timeout: 15000
-      - tapOn: "Compact"
       - waitForAnimationToEnd:
           timeout: 3000
       - takeScreenshot: d-question-${THEME}
 - runFlow:
     label: d-long
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -80,7 +75,6 @@ appId: ${APP_ID}
       - takeScreenshot: d-long-${THEME}
 - runFlow:
     label: d-review
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -101,7 +95,6 @@ appId: ${APP_ID}
       - takeScreenshot: d-review-${THEME}
 - runFlow:
     label: d-type
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -121,7 +114,6 @@ appId: ${APP_ID}
       - eraseText: 90
 - runFlow:
     label: d-plan
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -138,7 +130,6 @@ appId: ${APP_ID}
       - takeScreenshot: d-plan-${THEME}
 - runFlow:
     label: d-form
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -158,7 +149,6 @@ appId: ${APP_ID}
       - takeScreenshot: d-form-${THEME}
 - runFlow:
     label: p-agent
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml

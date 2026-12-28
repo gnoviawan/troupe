@@ -24,4 +24,3 @@ onFlowComplete:
       THEME: light
 - runFlow:
     file: common/tour-watch.yaml
-    optional: true

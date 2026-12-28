@@ -7,7 +7,6 @@ appId: ${APP_ID}
       PATH_AND_QUERY: /phone?do=${THEME}
 - runFlow:
     label: c1-open c-branch c-mode
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -36,7 +35,6 @@ appId: ${APP_ID}
       - takeScreenshot: c-mode-${THEME}
 - runFlow:
     label: c1-text
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -60,7 +58,6 @@ appId: ${APP_ID}
       - tapOn: "Remove .*photo.*"
 - runFlow:
     label: p-add p-tools
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -82,7 +79,6 @@ appId: ${APP_ID}
       - takeScreenshot: p-tools-${THEME}
 - runFlow:
     label: p-mention
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
@@ -98,7 +94,6 @@ appId: ${APP_ID}
       - takeScreenshot: p-mention-${THEME}
 - runFlow:
     label: p-conns
-    optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
