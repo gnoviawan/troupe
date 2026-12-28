@@ -95,7 +95,8 @@ fn a_member_saves_what_the_user_said_and_reads_it_again() {
     let opened = ask("crew_skill_read", json!({ "skill": NAME })).unwrap();
     assert!(opened.contains("2. Total on top"), "{opened}");
     let another = json!({ "name": "Shop reviews", "when": "a review comes in",
-        "steps": ["Thank the writer by name"], "lookOut": ["Never promise money"] });
+        "steps": ["Thank the writer by name"], "lookOut": ["Never promise money"],
+        "otherWork": true });
     let refused = ask("crew_skill_save", another.clone());
     assert_eq!(refused.unwrap_err(), "one_per_message");
 
