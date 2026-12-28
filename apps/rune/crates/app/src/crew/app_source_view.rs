@@ -168,7 +168,7 @@ impl Draw<'_> {
         };
         let add = || {
             let member = picker.member.clone();
-            self.button("crew-source-add", "Add an app", move |s: &mut State| {
+            self.button("crew-source-add", &self.s.app_words("Add an app"), move |s: &mut State| {
                 (host.leave)(s);
                 s.open_crew_apps(Some(&member));
             })
@@ -203,7 +203,7 @@ impl Draw<'_> {
         match app.status {
             AppStatus::SignInNeeded => {
                 let (member, app, server) = (picker.member.clone(), app.name.clone(), id.clone());
-                let sign_in = self.button("crew-source-sign-in", "Sign in", move |s: &mut State| {
+                let sign_in = self.button("crew-source-sign-in", &self.s.app_words("Sign in"), move |s: &mut State| {
                     (host.leave)(s);
                     s.open_member_app(&member, Some(&app), Some(&server));
                 });

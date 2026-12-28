@@ -670,24 +670,20 @@ fn the_members_table_counts_todays_runs_and_settings_open_in_crew() {
 }
 
 #[test]
-fn a_group_in_code_opens_in_the_crew_workspace() {
-    for key in ["code-crew-group-shop-team", "crew-rail-group-shop-team"] {
-        let mut s = code();
-        let team = vec!["mia".to_owned(), "leo".to_owned()];
-        let mut old = CrewGroupView::new("old".into(), "Old".into(), team.clone());
-        old.archived = true;
-        s.crew.groups = vec![CrewGroupView::new("shop-team".into(), "Shop team".into(), team), old];
-        s.open_crew_home();
-        let mut rt = runtime_with(s, TALL);
-        assert!(!present(&rt, "code-crew-group-old") && !present(&rt, "crew-rail-group-old"), "archived");
-        tap(&mut rt, key);
-        assert!(rt.state.in_crew(), "{key}");
-        assert_eq!(rt.state.crew.crew_page, model::crew::CrewPage::Group { id: "shop-team".into() });
-    }
+fn an_archived_group_is_not_listed_in_code() {
+    let mut s = code();
+    let team = vec!["mia".to_owned(), "leo".to_owned()];
+    let mut old = CrewGroupView::new("old".into(), "Old".into(), team.clone());
+    old.archived = true;
+    s.crew.groups = vec![CrewGroupView::new("shop-team".into(), "Shop team".into(), team), old];
+    s.open_crew_home();
+    let rt = runtime_with(s, TALL);
+    assert!(present(&rt, "code-crew-group-shop-team") && present(&rt, "crew-rail-group-shop-team"));
+    assert!(!present(&rt, "code-crew-group-old") && !present(&rt, "crew-rail-group-old"));
 }
 
 #[test]
-fn a_group_from_code_starts_nobodys_agent_and_leads_back_to_code() {
+fn a_crew_page_from_code_starts_nobodys_agent_and_leads_back_to_code() {
     use model::crew::CrewPage;
     for home in [true, false] {
         let mut s = code();
@@ -716,13 +712,13 @@ fn a_group_from_code_starts_nobodys_agent_and_leads_back_to_code() {
 
 #[test]
 fn settings_and_a_new_group_from_code_start_nobodys_agent() {
-    let goes: [fn(&mut State); 2] =
-        [|s| s.leave_code_for(model::crew::CrewPage::Settings), State::new_group_from_code];
-    for go in goes {
+    let goes: [(fn(&mut State), bool); 2] =
+        [(|s| s.leave_code_for(model::crew::CrewPage::Settings), true), (State::new_group, false)];
+    for (go, leaves) in goes {
         let mut s = code();
         s.crew.last_crew_page = model::crew::CrewPage::Member { id: "mia".into() };
         go(&mut s);
-        assert!(s.in_crew());
+        assert_eq!(s.in_crew(), leaves);
         assert!(payloads(&s, WsRequestType::CrewMemberOpenChat).is_empty());
     }
 }
@@ -749,15 +745,6 @@ fn a_member_opened_from_code_leads_back_to_code() {
     relink(&mut s);
     s.leave_crew_page();
     assert!(!s.in_crew(), "the way back outlives a lost link");
-}
-
-#[test]
-fn a_new_group_from_code_starts_in_the_crew_workspace() {
-    let mut rt = runtime_with(code(), DESKTOP);
-    tap_settled(&mut rt, "code-crew-add");
-    tap_settled(&mut rt, "code-crew-add-menu-item1");
-    assert!(rt.state.in_crew());
-    assert!(present(&rt, "crew-group-form-dialog"));
 }
 
 #[test]

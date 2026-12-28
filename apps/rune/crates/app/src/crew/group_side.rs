@@ -26,11 +26,12 @@ const WIDE: f32 = 1100.0;
 const HOPS_NAME: &str = "Hand-offs before asking you";
 
 /// Whether the panel shows. The rail and the page share the window. Detailed takes the whole
-/// page, as the design does.
+/// page, as the design does. Its menus are one of each, so two groups side by side in Code have
+/// none.
 pub(super) fn fits(s: &State, phone: bool) -> bool {
     let record = &s.layout.record;
     let rail = if record.rail_expanded { record.rail_width as f32 } else { ui::shell::COLLAPSED_RAIL };
-    !phone && !s.crew.detailed && s.crew_ui.pane_width.get() + rail >= WIDE
+    !phone && !s.crew.detailed && s.groups_on_screen().len() < 2 && s.crew_ui.pane_width.get() + rail >= WIDE
 }
 
 /// `page` with the panel beside it.
@@ -38,6 +39,14 @@ pub(super) fn beside(page: Page, s: &State, t: &'static Tokens, group: &CrewGrou
     let c = &t.colors;
     let off = s.groups_locked().is_some() || s.group_deleting(&group.id);
     let about = group.id.clone();
+    let heading = text("About this group")
+        .font(sans(12.0, 500.0, 16.0))
+        .color(c.foreground)
+        .role("heading")
+        .single_line()
+        .truncate()
+        .grow(1.0)
+        .min_w(0.0);
     let title = row()
         .key("crew-group-side-title")
         .w_full()
@@ -47,17 +56,8 @@ pub(super) fn beside(page: Page, s: &State, t: &'static Tokens, group: &CrewGrou
         .gap(4.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
-        .child(
-            text("About this group")
-                .font(sans(12.0, 500.0, 16.0))
-                .color(c.foreground)
-                .role("heading")
-                .single_line()
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0)
-                .window_drag(),
-        )
+        // In Code this row is not the window's top.
+        .child(if s.in_crew() { heading.window_drag() } else { heading })
         .child(
             Button::icon_only(&i::SETTINGS, "Group settings", ButtonSize::IconXs)
                 .variant(ButtonVariant::Ghost)
@@ -200,5 +200,5 @@ fn member(s: &State, t: &'static Tokens, group: &CrewGroupView, m: &CrewMemberVi
                 .children((!under.is_empty()).then(|| line(under, c.muted_foreground))),
         )
         .children(badge)
-        .on_press(move |s: &mut State| s.open_crew_member(&id))
+        .on_press(move |s: &mut State| s.open_member_here(&id))
 }

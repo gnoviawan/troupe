@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use model::crew::{CrewMemberView, CrewPage};
+use model::crew::CrewMemberView;
 use model::crew_groups::CrewGroupView;
 use model::crew_handoffs::by_chat_turn;
 use model::crew_posts::{HandOff, Kind, Post};
@@ -160,7 +160,7 @@ impl<'a> HandedOff<'a> {
             .focus_ring(2.0, 2.0, c.focus_ring)
             .radius(6.0)
             .hover(c.row_hover)
-            .on_press(move |s: &mut State| s.open_crew_page(CrewPage::Group { id: to.clone() }));
+            .on_press(move |s: &mut State| s.open_group_here(&to));
         // As wide as its words: the rest of the line is not the way to the group.
         let line = if self.phone { line.min_h(44.0) } else { line };
         row().w_full().child(line.shrink().min_w(0.0))
