@@ -287,7 +287,7 @@ fn a_turn_that_could_not_ask_says_what_to_change() {
 
 #[test]
 fn a_reply_that_handed_work_out_has_its_card_under_it() {
-    let mut rt = runtime_with(scene(crew::chat_hand_offs_scene), TALL);
+    let mut rt = runtime_with(scene(crew::chat_group_gone_scene), TALL);
     let card = top(&rt, "crew-hand-offs-crew-t-nina");
     assert!(top(&rt, "crew-message-a2") < card && card < top(&rt, "crew-hand-off-marker-turn:crew-t-nina-2"));
     for id in ["t-bima", "t-raka", "t-mia"] {
@@ -320,7 +320,7 @@ fn a_row_about_a_group_opens_it_while_it_exists() {
         ("crew-marker-open-turn:crew-t-nina-2", "Nina got 3 replies · Shop team · "),
     ];
     for (key, words) in rows {
-        let mut rt = runtime_with(scene(crew::chat_hand_offs_scene), TALL);
+        let mut rt = runtime_with(scene(crew::chat_hand_offs_detailed_scene), TALL);
         assert!(says(&rt, words), "{words}");
         tap(&mut rt, key);
         assert_eq!(rt.state.crew.crew_page, shop(), "{key}");
@@ -329,6 +329,92 @@ fn a_row_about_a_group_opens_it_while_it_exists() {
     s.crew.groups.clear();
     let rt = runtime_with(s, TALL);
     assert!(present(&rt, "crew-hand-off-marker-turn:crew-t-price") && !present(&rt, "crew-marker-open-turn:crew-t-price"));
+}
+
+/// What was said in Shop team, in Nina's own chat.
+const IN_THE_GROUP: [&str; 6] = [
+    "weekend promo",
+    "Rp 116.000",
+    "I split it three ways",
+    "Check the Gayo stock",
+    "46 regulars know",
+    "From Mia",
+];
+
+#[test]
+fn what_was_said_in_a_group_is_one_line_in_the_members_own_chat() {
+    for size in [TALL, (390.0, 1800.0)] {
+        let mut rt = runtime_with(scene(crew::chat_hand_offs_scene), size);
+        for words in IN_THE_GROUP {
+            assert!(!says(&rt, words), "{words} is in the group already");
+        }
+        assert!(says(&rt, "Shop team · 3 answers · 19 December"));
+        assert!(says(&rt, "Did Toko Rasa pay invoice 0412?") && says(&rt, "Bima keeps the books"), "their own talk stays");
+        assert!(top(&rt, "crew-group-run-turn:crew-t-price") < top(&rt, "crew-message-turn:invoice"));
+        update(&mut rt, |s| s.crew.detailed = true);
+        for words in IN_THE_GROUP {
+            assert!(says(&rt, words), "Detailed shows {words}");
+        }
+        update(&mut rt, |s| s.crew.detailed = false);
+        tap(&mut rt, "crew-marker-open-turn:crew-t-price");
+        assert_eq!(rt.state.crew.crew_page, shop());
+    }
+}
+
+#[test]
+fn what_was_said_in_a_group_that_is_gone_stays_in_full() {
+    let rt = runtime_with(scene(crew::chat_group_gone_scene), TALL);
+    for words in IN_THE_GROUP {
+        assert!(says(&rt, words), "{words} is nowhere else");
+    }
+    assert!(!says(&rt, "3 answers"));
+}
+
+/// One more message in Nina's chat.
+fn say(s: &mut State, id: &str, role: &str, words: &str) {
+    let list = s.session.chat.acp.messages.get_mut("crew-nina").expect("Nina's chat");
+    let at = list.last().map_or(0.0, |last| last.timestamp) + 60_000.0;
+    let blocks = json!([{"type": "text", "text": words}]);
+    let message = json!({"id": id, "role": role, "blocks": blocks, "streaming": false, "timestamp": at});
+    list.push(serde_json::from_value(message).expect("a message"));
+}
+
+#[test]
+fn a_run_of_group_turns_ends_with_the_next_word_said_here() {
+    let mut s = scene(crew::chat_hand_offs_scene);
+    say(&mut s, "turn:crew-t-more", "user", "Group · Shop team\n\nAnd the poster?");
+    say(&mut s, "turn:claude-limit-1", "user", "Troupe moved this chat to Home because Work reached its limit.");
+    say(&mut s, "a5", "agent", "The poster is ready.");
+    say(&mut s, "turn:crew-t-end", "user", "Group · Month-end\n\nClose the books.");
+    s.session.chat.acp.tool_calls.insert("crew-nina".into(), vec![
+        serde_json::from_value(json!({"toolCallId": "books", "title": "Read the ledger", "status": "in_progress", "timestamp": 9e15})).expect("a tool"),
+    ]);
+    let nina = json!({"id": "crew-nina", "agentId": "assistant", "status": "active", "title": null, "activeTurn": true, "openTurnId": "t"});
+    s.session.chat.acp.sessions.insert("crew-nina".into(), serde_json::from_value(nina).expect("a session"));
+    let rt = runtime_with(s, TALL);
+    assert!(present(&rt, "crew-group-run-turn:crew-t-price") && present(&rt, "crew-group-run-turn:crew-t-more"));
+    assert!(says(&rt, "Shop team · 1 answer · 19 December"), "a limit in the middle of a turn does not end it");
+    assert!(!says(&rt, "poster") && !says(&rt, "Troupe moved this chat"));
+    assert!(present(&rt, "crew-group-run-turn:crew-t-end"), "another group has its own line");
+    assert!(!says(&rt, "What I did"), "the steps of a group turn are the group's");
+    assert!(says(&rt, "Nina is working in Month-end…"));
+}
+
+#[test]
+fn a_renamed_group_keeps_what_was_said_in_it() {
+    let mut s = scene(crew::chat_hand_offs_scene);
+    s.crew.groups.iter_mut().find(|group| group.id == "shop-team").expect("the group").name = "Toko".into();
+    let turn = |id: &str| {
+        json!({
+            "kind": "turn", "id": id, "seq": 1, "rev": 1, "requestId": "m1", "memberId": "nina", "memberName": "Nina",
+            "cause": "message", "state": "done", "createdAt": 1,
+        })
+    };
+    let entries = json!([turn("t-price"), turn("t-nina"), turn("t-nina-2")]);
+    let state = json!({"groupId": "shop-team", "entries": entries, "hasMore": false});
+    s.crew_room_watched("group:shop-team", &state, false);
+    let rt = runtime_with(s, TALL);
+    assert!(says(&rt, "Toko · 3 answers · "), "the turns say which group it was");
 }
 
 #[test]
@@ -354,13 +440,13 @@ fn activity_lists_hand_offs_limits_and_failures() {
     for words in [
         "Nina handed 3 jobs to Bima, Raka and Mia",
         "Shop team · Weekend promo",
-        "Nina stopped a hand-off loop in Shop team after 3",
-        "The supplier's price list didn't finish",
+        "Nina stopped the back and forth in Shop team after 3 jobs",
+        "“The supplier's price list” didn't finish",
     ] {
         assert!(says(&rt, words), "{words}");
     }
     tap(&mut rt, "crew-activity-filter/3");
-    assert!(present(&rt, "crew-activity-t-stock") && !present(&rt, "crew-activity-t-bima"));
+    assert!(present(&rt, "crew-activity-t-stock-failed") && !present(&rt, "crew-activity-t-bima"));
     tap(&mut rt, "crew-activity-filter/0");
     tap(&mut rt, "crew-activity-open-t-bima");
     assert_eq!(rt.state.crew.crew_page, shop());
@@ -431,8 +517,9 @@ fn steps_are_read_again_when_a_turn_that_was_done_went_on() {
 
 #[test]
 fn every_scene_draws_on_a_desktop_and_a_phone() {
-    let scenes: [(fn(&mut State), &str); 4] = [
+    let scenes: [(fn(&mut State), &str); 5] = [
         (crew::chat_hand_offs_scene, "crew-hand-offs-invoice"),
+        (crew::chat_group_gone_scene, "crew-hand-offs-crew-t-nina"),
         (crew::chat_hand_offs_detailed_scene, "crew-hand-offs-t-bima"),
         (crew::activity_hand_offs_scene, "crew-activity-t-bima"),
         (crew::code_groups_scene, "crew-rail-group-shop-team"),

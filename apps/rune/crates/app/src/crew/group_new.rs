@@ -5,20 +5,26 @@ use model::crew_groups::{MAX_NAME_CHARS, MIN_HOPS};
 use rune::{El, TextEdit, col, row, text};
 use theme::Tokens;
 use ui::overlay::{Dialog, FieldMenu, MobileSheet};
+use ui::ThinBar as _;
 use ui::settings::card;
 use ui::type_::sans;
-use ui::{Button, ButtonVariant, Input};
+use ui::{Button, ButtonSize, ButtonVariant, Input, Switch, SwitchSize};
 
-use super::group_parts::{ACTS, ANSWERS, ANSWERS_NOTE, Answerers, before_acting, hop_labels, new_group_notes, setting};
+use super::group_parts::{
+    ACTS, ANSWERS, ANSWERS_NOTE, Answerers, HOPS, HOPS_NOTE, before_acting, hop_labels, new_group_notes, setting,
+};
 use super::groups::{Answers, Draft, NEW_ANSWERS, NEW_HOPS};
 use super::routine_parts::{FADE, choices, picker};
 use crate::State;
 
 const TITLE: &str = "New group";
-const NOTE: &str = "A shared chat where members work together on one job.";
-/// A tile and the face in it.
-const TILE: f32 = 84.0;
-const FACE: f32 = 72.0;
+const NOTE: &str = "A shared chat where teammates work together on one job.";
+const WHO: &str = "Who's in it";
+const FACE: f32 = 28.0;
+/// More teammates than this have a search over them.
+const LONG_CREW: usize = 8;
+/// Six rows and a half, so that a long list is seen to go on.
+const LIST: f32 = 286.0;
 
 /// `phone` is the window on a phone. Menus go in `menus`, over the form.
 pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, layer: &mut Vec<El>, menus: &mut Vec<El>) {
@@ -117,53 +123,97 @@ fn name_field(t: &'static Tokens, draft: &Draft, touch: bool) -> El {
     labelled(t, "Name", touch, field)
 }
 
-fn who_field(s: &State, t: &'static Tokens, draft: &Draft, touch: bool) -> El {
-    let tiles = s.crew.members.iter().map(|m| tile(s, t, m, draft, touch));
-    let grid = row().key("crew-group-who").role("group").label("Who's in it").w_full().gap(4.0).flex_wrap().children(tiles);
-    labelled(t, "Who's in it", touch, grid)
+fn edit_find(s: &mut State) -> &mut TextEdit {
+    let ui = &mut s.crew_ui.groups;
+    match &mut ui.draft {
+        Some(draft) => &mut draft.find,
+        None => &mut ui.scratch,
+    }
 }
 
-fn tile(s: &State, t: &'static Tokens, m: &CrewMemberView, draft: &Draft, touch: bool) -> El {
+/// The crew as one list with a switch on each row, and a search over it for more than
+/// [`LONG_CREW`]. On a desktop window a long list scrolls inside the form; a sheet scrolls whole.
+fn who_field(s: &State, t: &'static Tokens, draft: &Draft, touch: bool) -> El {
+    let c = &t.colors;
+    let (size, line) = if touch { (15.0, 20.0) } else { (12.0, 16.0) };
+    let quiet = |words: String| text(words).font(sans(size, 400.0, line)).color(c.muted_foreground);
+    let count = match draft.picked.len() {
+        0 | 1 => "Pick 2 or more".to_owned(),
+        n => format!("{n} picked"),
+    };
+    let heading = row()
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .child(text(WHO).font(sans(size, 500.0, line)).color(c.secondary_foreground).grow(1.0).min_w(0.0))
+        .child(quiet(count).key("crew-group-picked").role("status"));
+    let long = s.crew.members.len() > LONG_CREW;
+    let words = if long { draft.find.text.trim().to_lowercase() } else { String::new() };
+    let found = |m: &&CrewMemberView| [&m.name, &m.job].iter().any(|part| part.to_lowercase().contains(&words));
+    let people: Vec<El> = s.crew.members.iter().filter(found).map(|m| person(s, t, m, draft, touch)).collect();
+    let list = if people.is_empty() {
+        quiet(format!("No teammate matches \"{}\".", draft.find.text.trim())).key("crew-group-find-none").wrap().px(14.0).py(14.0)
+    } else {
+        let list = col().key("crew-group-people").w_full().children(people);
+        if touch { list } else { list.max_h(LIST).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t) }
+    };
+    let find = long.then(|| {
+        Input::new(&draft.find)
+            .label("Search your crew")
+            .placeholder("Search by name or job")
+            .coarse(touch)
+            .disabled(draft.saving)
+            .build(t)
+            .key("crew-group-find")
+            .on_edit_menu(edit_find)
+    });
+    let list = card(t, "crew-group-who", vec![list]).role("group").label(WHO);
+    col().w_full().gap(6.0).child(heading).children(find).child(list)
+}
+
+/// A face, a name and a job, with the switch at the right end. The whole row is the switch.
+fn person(s: &State, t: &'static Tokens, m: &CrewMemberView, draft: &Draft, touch: bool) -> El {
     let c = &t.colors;
     let on = draft.picked.contains(&m.id);
     let (size, line) = if touch { (15.0, 20.0) } else { (12.0, 16.0) };
-    let words = |words: &str, ink: rune::Color| {
-        row().w_full().justify_center().child(
-            text(words.to_owned())
-                .font(sans(size, 400.0, line))
-                .color(ink)
-                .single_line()
-                .truncate_fade_width(FADE)
-                .min_w(0.0),
-        )
+    let words = |words: &str, weight: f32, ink: rune::Color| {
+        text(words.to_owned()).font(sans(size, weight, line)).color(ink).single_line().truncate_fade_width(FADE)
     };
     let label = if m.job.is_empty() { m.name.clone() } else { format!("{}, {}", m.name, m.job) };
-    let mut out = col()
+    let out = row()
         .key(format!("crew-group-pick-{}", m.id))
-        .role("checkbox")
+        .role("switch")
         .label(label)
         .checked(on)
-        .w(TILE)
-        .px(6.0)
-        .pt(6.0)
-        .pb(8.0)
-        .gap(4.0)
+        .w_full()
+        .min_h(44.0)
+        .shrink_by(0.0)
+        .px(14.0)
+        .py(5.0)
+        .gap(10.0)
         .items_center()
-        .radius(12.0)
-        .focus_ring(2.0, 0.0, c.focus_ring)
+        .focus_ring(2.0, -2.0, c.focus_ring)
         .child(super::member_view::avatar(s, m, FACE, ui::crew_face::Motion::Still))
-        .child(words(&m.name, if on { c.foreground } else { c.muted_foreground }));
-    if !m.job.is_empty() {
-        out = out.child(words(&m.job, c.muted_foreground));
-    }
-    if on {
-        out = out.fill(c.foreground.alpha(0.03)).border(1.0, c.foreground.alpha(0.12));
-    }
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .child(words(&m.name, 500.0, c.foreground))
+                .children((!m.job.is_empty()).then(|| words(&m.job, 400.0, c.muted_foreground))),
+        )
+        .child(
+            Switch::new(on)
+                .size(if touch { SwitchSize::Default } else { SwitchSize::Sm })
+                .disabled(draft.saving)
+                .decorative()
+                .build(t)
+                .shrink_by(0.0),
+        );
     if draft.saving {
         return out.disabled(true);
     }
     let id = m.id.clone();
-    out.hover(c.foreground.alpha(0.03)).focusable(true).on_press(move |s: &mut State| {
+    out.hover(c.row_hover).hover_group_pointer().focusable(true).on_press(move |s: &mut State| {
         if let Some(draft) = &mut s.crew_ui.groups.draft {
             draft.toggle(&id);
         }
@@ -202,11 +252,11 @@ fn rules(s: &State, t: &'static Tokens, draft: &Draft, touch: bool, menus: &mut 
     let hops = hop_labels();
     let hops: Vec<&str> = hops.iter().map(String::as_str).collect();
     let picked = usize::from(draft.hops - MIN_HOPS);
-    let hand_offs =
+    let times =
         picker(
             t,
             "crew-group-new-hops-pick",
-            "Hand-offs",
+            HOPS,
             hops[picked],
             s.overlays.is_open(NEW_HOPS),
             locked,
@@ -218,7 +268,7 @@ fn rules(s: &State, t: &'static Tokens, draft: &Draft, touch: bool, menus: &mut 
         t,
         NEW_HOPS,
         "crew-group-new-hops-pick",
-        "Hand-offs",
+        HOPS,
         &hops,
         Some(picked),
         menus,
@@ -230,15 +280,7 @@ fn rules(s: &State, t: &'static Tokens, draft: &Draft, touch: bool, menus: &mut 
     );
     let mut rows = vec![
         setting(t, "crew-group-new-answers-row", ANSWERS, ANSWERS_NOTE, answers, false, touch),
-        setting(
-            t,
-            "crew-group-new-hops-row",
-            "Hand-offs",
-            "How far members can pass a job along before asking you",
-            hand_offs,
-            false,
-            touch,
-        ),
+        setting(t, "crew-group-new-hops-row", HOPS, HOPS_NOTE, times, false, touch),
     ];
     let mut notes = Vec::new();
     if s.group_approvals_offered() {
@@ -256,23 +298,29 @@ fn rules(s: &State, t: &'static Tokens, draft: &Draft, touch: bool, menus: &mut 
         return rules;
     }
     let (size, line) = if touch { (15.0, 20.0) } else { (12.0, 16.0) };
-    col().w_full().gap(8.0).child(rules).children(notes.into_iter().map(|(key, words)| {
+    let line = |key: &'static str, words: String| {
         text(words).key(key).font(sans(size, 400.0, line)).color(t.colors.muted_foreground).wrap()
-    }))
+    };
+    // Leaving the form would lose it, so the way out is told and not a button.
+    let out = notes.iter().any(|note| note.pick_ai().is_some());
+    let out = out.then(|| line("crew-group-new-pick-ai", "You can pick another AI on each teammate's page, under Brain.".to_owned()));
+    col().w_full().gap(8.0).child(rules).children(notes.into_iter().map(|note| line(note.key(), note.words))).children(out)
 }
 
 fn buttons(s: &State, t: &'static Tokens, draft: &Draft, touch: bool) -> [El; 2] {
-    let height = if touch { 44.0 } else { 36.0 };
-    let off = draft.saving || !draft.ready() || s.groups_locked().is_some();
+    let (height, size) = if touch { (44.0, ButtonSize::Touch) } else { (36.0, ButtonSize::Default) };
+    // Pressed too early, it says what the group still needs.
+    let off = draft.saving || s.groups_locked().is_some();
     let create = Button::new(if draft.saving { "Creating…" } else { "Create group" })
+        .size(size)
         .disabled(off)
         .build(t)
         .key("crew-group-create")
         .min_h(height)
         .on_press(|s: &mut State| s.crew_create_group());
-    let create = if draft.ready() { create } else { create.help("Give it a name and pick 2 members or more.") };
     [
         Button::new(if draft.saving { "Close" } else { "Cancel" })
+            .size(size)
             .variant(ButtonVariant::Secondary)
             .build(t)
             .key("crew-group-cancel")

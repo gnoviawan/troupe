@@ -32,6 +32,8 @@ const CACHE_CAP: usize = 512;
 pub enum Motion {
     /// Drawn once and never moves: lists of many faces, and pickers.
     Still,
+    /// The shut-eyes frame, which never moves: a member who is paused.
+    Asleep,
     /// Acts out its state. Faces of 32 pt or less only blink at rest.
     Ambient,
     /// The large hire preview. Each tap counted in `taps` plays the loved reaction once.
@@ -174,6 +176,9 @@ impl Faces {
             };
             fill().pixels_fit(self.image(cache, key, side).pixels(), SurfaceFit::Fit)
         };
+        if motion == Motion::Asleep {
+            return root.child(layer(Layer::Shut));
+        }
         if motion == Motion::Still || crate::base::shimmer_text::reduced_motion() {
             return root.child(layer(Layer::Whole));
         }

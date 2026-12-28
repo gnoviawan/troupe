@@ -356,6 +356,19 @@ fn what_is_typed_on_today_reaches_the_member_it_names() {
 }
 
 #[test]
+fn an_idea_on_a_phone_waits_in_the_members_message_box() {
+    let mut rt = runtime_with(today(), PHONE);
+    tap(&mut rt, "crew-today-try-1");
+    let mut s = rt.state;
+    assert_eq!(opens(&s), [json!({"memberId": "sari"})]);
+    chat_loaded(&mut s);
+    s.crew_intro_tick();
+    assert!(prompts(&s).is_empty(), "the user sends it");
+    let draft = s.draft(&crate::composer::Host::Chat("crew-sari".into())).expect("a draft");
+    assert_eq!(draft.edit.text, "A post for this week");
+}
+
+#[test]
 fn an_ask_the_host_took_is_not_offered_again() {
     let mut s = today();
     s.crew.last_member = Some("sari".into());
@@ -407,7 +420,7 @@ fn a_long_idea_is_cut_short_on_a_narrow_phone_and_the_name_stays() {
         crew::today_ideas_scene(&mut s);
         let member = s.crew.members.iter_mut().find(|m| m.name == "Sekar Ayu").expect("the scene's member");
         member.name = name.into();
-        let rt = runtime_with(s, (WIDTH, 844.0));
+        let rt = runtime_with(s, (WIDTH, 1400.0));
         let all = rt.elements();
         let label = format!("Try: {longest}, goes to {name}");
         let chip = all.iter().find(|e| e.label.as_deref() == Some(label.as_str())).expect("the longest idea").rect;
@@ -454,7 +467,7 @@ fn an_idea_goes_to_nobody_else_when_its_member_leaves() {
         true
     });
     rt.frame(0.1);
-    assert!(shows(&rt, "They left the crew. Clear the field to ask someone else."));
+    assert!(shows(&rt, "Whoever you asked left the crew."));
     let _ = rt.try_click("crew-today-ask-send");
     rt.state.send_today_ask();
     assert!(opens(&rt.state).is_empty(), "Nina does not get what was meant for Raka");
@@ -562,7 +575,7 @@ fn words_given_back_after_their_member_left_go_to_nobody_else() {
 
     s.open_crew_page(CrewPage::Today);
     let mut rt = runtime_with(s, DESKTOP);
-    let left = "They left the crew. Clear the field to ask someone else.";
+    let left = "Whoever you asked left the crew.";
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(left)));
     let asked = opens(&rt.state).len();
     rt.state.send_today_ask();

@@ -49,7 +49,7 @@ fn asked(seq: i64, id: &str, from: (&str, &str), name: &str, title: &str, fields
 }
 
 /// Shop team's page with these entries.
-fn show(s: &mut State, entries: &[Value], running: u32) {
+pub(super) fn show(s: &mut State, entries: &[Value], running: u32) {
     super::group_scenes::crew(s, super::group_scenes::groups());
     s.crew.open_page(CrewPage::Group { id: "shop-team".into() });
     s.crew_rooms_activity(&json!({"groups": [{"groupId": "shop-team", "running": running, "lastAt": at(8)}], "handoffsRev": 1}));
@@ -67,13 +67,13 @@ fn requested(s: &mut State) {
     let post = "Sabtu ini aja: Gayo Wine diskon 20%. Fruity, winey, roasted Kamis kemarin. Cuma 80 bag, siapa cepat dia dapat. Order lewat link di bio.";
     let title = "wants to post the weekend promo on Instagram";
     let request =
-        super::approval_scenes::request("perm-raka", "raka", "crew-raka", 3, title, "mcp__instagram__publish_post", "instagram", Some(post), None);
+        super::approval_scenes::request("perm-raka", "raka", "crew-raka", 3, title, "mcp__instagram__publish_post", "instagram", Some(post), Some("public_posting"));
     let request = with(request, &json!({"turnId": "crew-t-raka"}));
     s.crew_ui.approvals.apply(&json!({"requests": [request]})).expect("scene request");
 }
 
 /// Nina splits the promo three ways: Bima is done, Raka works, Mia works.
-fn promo(raka: &Value) -> Vec<Value> {
+pub(super) fn promo(raka: &Value) -> Vec<Value> {
     let nina = ("t-nina", "Nina");
     vec![
         message(PROMO, &json!(["nina"])),
@@ -192,8 +192,9 @@ fn hand_offs(s: &mut State, rows: Vec<Value>) {
     s.crew_ui.hand_offs.fill(Of::Everyone, rows);
 }
 
-/// `--scene crew-chat-handoff`: Nina's own chat. Mia asked her something, a group turn of hers was
-/// split three ways, and what the person asked here went to Bima, who still works on it.
+/// `--scene crew-chat-handoff`: Nina's own chat. Mia asked her something in Shop team and a group turn
+/// of hers was split three ways: Simple has one line for both. What the person asked here went to
+/// Bima, who still works on it.
 pub fn chat_hand_offs_scene(s: &mut State) {
     super::group_scenes::crew(s, super::group_scenes::groups());
     s.crew.open_page(CrewPage::Member { id: "nina".into() });
@@ -236,6 +237,13 @@ pub fn chat_hand_offs_scene(s: &mut State) {
     ];
     hand_offs(s, rows);
     s.hand_offs_tick();
+}
+
+/// `--scene crew-chat-group-gone`: the same chat once Shop team was deleted. What was said there
+/// stands here in full, because this is the only copy.
+pub fn chat_group_gone_scene(s: &mut State) {
+    chat_hand_offs_scene(s);
+    s.crew.groups.retain(|group| group.id != "shop-team");
 }
 
 /// `--scene crew-chat-handoff-phone`: the same chat, for a narrow window.

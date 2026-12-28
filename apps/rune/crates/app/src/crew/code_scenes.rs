@@ -23,7 +23,7 @@ fn with_project(s: &mut State) {
     s.session.workspace.activate("shop", None);
 }
 
-fn profiles(s: &mut State) {
+pub(super) fn profiles(s: &mut State) {
     let list = json!({"profiles": [
         {"id": "reviewer", "agentId": "assistant", "agentName": "Assistant", "model": "large", "mode": "auto", "approvals": "ask",
          "description": "Review changes for bugs before they merge. Say what breaks and how to see it."},
@@ -120,7 +120,7 @@ pub fn code_new_group_scene(s: &mut State) {
 }
 
 /// Two groups open in Code's panes, Shop team in front.
-fn group_tab(s: &mut State, conversation: fn(&mut State)) {
+pub(super) fn group_tab(s: &mut State, conversation: fn(&mut State)) {
     with_project(s);
     conversation(s);
     s.crew.mode = WorkspaceMode::Code;

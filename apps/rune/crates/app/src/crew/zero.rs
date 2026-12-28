@@ -21,26 +21,21 @@ pub(super) fn view(s: &State, t: &'static Tokens, phone: bool, pad: f32) -> El {
     let head = heading(
         t,
         "No one on your crew yet",
-        note(t, "Tell Nina what eats your day and she'll suggest people. Or pick a job yourself.", phone),
+        note(t, "Tell Nina what eats your day and she'll suggest people.", phone),
     );
-    let mut jobs = row().key("jobs").w_full().gap(4.0).flex_wrap();
+    let blocked = s.crew.hire_blocked();
+    // The cards' hover fill stands outside their faces, so the faces are in line with the page.
+    let mut jobs = row().key("jobs").mx(-8.0).gap(4.0).flex_wrap();
     for (job, ..) in JOBS {
-        // Custom has nobody to show: the button under the jobs opens a blank hire.
+        // Custom has nobody to show: the rail's "Hire someone" opens a blank hire.
         if let Some(person) = person(job) {
             jobs = jobs.child(job_tile(s, t, job, person.face, person.line, phone));
         }
     }
-    let hire = Button::new("Hire your first teammate")
-        .variant(ButtonVariant::Secondary)
-        .size(ButtonSize::Sm)
-        .disabled(s.crew.hire_blocked().is_some())
-        .build(t)
-        .key("crew-hire-first")
-        .on_press(|s: &mut State| s.edit_crew_member(None));
     column.child(
         col()
             .w_full()
-            .max_w(760.0)
+            .max_w(640.0)
             .gap(24.0)
             .child(head)
             .child(ask(s, t, phone))
@@ -48,10 +43,10 @@ pub(super) fn view(s: &State, t: &'static Tokens, phone: bool, pad: f32) -> El {
                 col()
                     .w_full()
                     .gap(12.0)
-                    .child(text("Pick a job").font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0)).color(c.foreground).role("heading"))
+                    .child(text("Or pick a job").font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0)).color(c.foreground).role("heading"))
+                    .children(blocked.map(|why| note(t, why, phone).key("crew-zero-blocked")))
                     .child(jobs),
-            )
-            .child(row().w_full().child(super::rail::hire_help(s, touch(hire, phone)))),
+            ),
     )
 }
 
@@ -96,7 +91,7 @@ fn job_tile(s: &State, t: &'static Tokens, job: &'static str, who: model::crew_f
     let c = &t.colors;
     col()
         .key(format!("crew-zero-job-{job}"))
-        .w(if phone { 156.0 } else { 123.0 })
+        .w(if phone { 156.0 } else { 106.0 })
         .padding(8.0)
         .gap(8.0)
         .radius(12.0)
@@ -104,9 +99,9 @@ fn job_tile(s: &State, t: &'static Tokens, job: &'static str, who: model::crew_f
         .label(format!("Hire for {job}: {line}"))
         .focusable(s.crew.hire_blocked().is_none())
         .hover(c.row_hover)
-        .child(face(s, who, 107.0))
-        .child(text(job).font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0)).color(c.foreground).px(4.0))
-        .child(note(t, line, phone).pl(4.0).w_full())
+        .child(face(s, who, if phone { 107.0 } else { 90.0 }))
+        .child(text(job).font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0)).color(c.foreground))
+        .child(note(t, line, phone).w_full())
         .on_press(move |s: &mut State| {
             s.edit_crew_member(None);
             s.crew_job(job);

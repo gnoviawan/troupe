@@ -39,19 +39,29 @@ pub fn progress(t: &Tokens, marks: &[Mark], width: Option<f32>) -> El {
     if width.is_some() { bars.shrink() } else { bars.w_full() }
 }
 
-fn title(count: usize) -> &'static str {
-    if count > 1 { "Agent questions" } else { "Agent question" }
+/// "Leo asks" for a teammate, else what any chat's agent asks.
+fn title(asker: Option<&str>, count: usize) -> String {
+    match asker {
+        Some(name) => format!("{name} asks"),
+        None if count > 1 => "Agent questions".to_owned(),
+        None => "Agent question".to_owned(),
+    }
+}
+
+/// What the button that sends a single answer says.
+pub fn submit_words(asker: Option<&str>) -> &'static str {
+    if asker.is_some() { "Answer" } else { "Submit" }
 }
 
 /// The top of the card: its title, then the `controls` (pager, minimise, close), with the
 /// progress of a batch under them.
-pub fn header(t: &Tokens, marks: &[Mark], controls: Vec<El>, phone: bool) -> El {
+pub fn header(t: &Tokens, asker: Option<&str>, marks: &[Mark], controls: Vec<El>, phone: bool) -> El {
     let font = if phone { TEXT_TOUCH_MEDIUM } else { TEXT_SM_MEDIUM };
     let line = row()
         .w_full()
         .gap(if phone { 2.0 } else { 8.0 })
         .items_center()
-        .child(text(title(marks.len())).font(font).color(t.colors.foreground).single_line().truncate().grow(1.0).min_w(0.0))
+        .child(text(title(asker, marks.len())).font(font).color(t.colors.foreground).single_line().truncate().grow(1.0).min_w(0.0))
         .children(controls);
     let mut head = col().w_full().gap(10.0).pt(10.0).pb(4.0).pl(16.0).pr(8.0).child(line);
     if marks.len() > 1 {
@@ -165,8 +175,8 @@ pub fn choices(label: &str, multi: bool, rows: Vec<El>) -> El {
 }
 
 /// "The agent provided no options.", in place of the rows.
-pub fn no_choices(t: &Tokens, phone: bool) -> El {
-    text("The agent provided no options.").font(small(phone)).color(t.colors.muted_foreground).px(16.0).pb(12.0)
+pub fn no_choices(t: &Tokens, asker: Option<&str>, phone: bool) -> El {
+    text(asker.map_or_else(|| "The agent provided no options.".to_owned(), |name| format!("{name} gave no answers to pick from."))).font(small(phone)).color(t.colors.muted_foreground).px(16.0).pb(12.0)
 }
 
 /// The foot of the card: what the keys do (`rows` is how many the digits reach), how many are
@@ -227,7 +237,7 @@ pub fn resume_button(t: &Tokens, phone: bool) -> El {
 }
 
 /// The card folded to one bar: the question on a line, the place in its batch, and Resume.
-pub fn folded(t: &Tokens, heading: &str, marks: &[Mark], place: Option<String>, resume: El, phone: bool) -> El {
+pub fn folded(t: &Tokens, asker: Option<&str>, heading: &str, marks: &[Mark], place: Option<String>, resume: El, phone: bool) -> El {
     let c = &t.colors;
     let batch = marks.len() > 1;
     // In a narrow pane the track gives way first: the place says the same.
@@ -235,7 +245,7 @@ pub fn folded(t: &Tokens, heading: &str, marks: &[Mark], place: Option<String>, 
         .w(0.0)
         .grow(1.0)
         .min_w(84.0)
-        .child(text(title(marks.len())).font(small(phone)).color(c.muted_foreground).single_line().truncate())
+        .child(text(title(asker, marks.len())).font(small(phone)).color(c.muted_foreground).single_line().truncate())
         .child(text(heading.to_owned()).font(if phone { TEXT_TOUCH } else { TEXT_SM }).color(c.foreground).single_line().truncate());
     row()
         .key("question-minimized")

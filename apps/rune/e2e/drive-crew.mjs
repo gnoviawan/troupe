@@ -323,15 +323,10 @@ async function openHire() {
   for (;;) {
     const elements = await tree()
     if (findElement(elements, { key: 'crew-hire-dialog' })) return
-    // The rail's + is always there; the zero state's "Hire your first
-    // teammate" only while the crew is empty. Both stay disabled until the
-    // crew record loads, so the click is retried until one lands.
-    const key = findElement(elements, { key: 'crew-hire-add' })
-      ? 'crew-hire-add'
-      : findElement(elements, { key: 'crew-hire-first' })
-        ? 'crew-hire-first'
-        : null
-    if (key) {
+    // The rail's + is always there. It stays disabled until the crew record
+    // loads, so the click is retried until one lands.
+    const key = 'crew-hire-add'
+    if (findElement(elements, { key })) {
       try {
         await cmd({ cmd: 'click', key })
         clicks += 1
@@ -384,19 +379,13 @@ async function openMenu(key, menu) {
 
 async function fillHireForm(name = 'Ana') {
   await typeInto('crew-hire-name', name)
-  // The job card is how the page is meant to be filled: one press writes the
-  // title and the role template (and the face). Title and role inputs accept
-  // free text too, but they sit behind "More options" and the role carries a
-  // template; the card is the staffed path and exercises the same validation.
+  // One press on a job card writes the job, what they will do and the face.
   await clickKey('crew-job-Writer')
   await clickKey('crew-runs-on')
-  // The agent rows are a menu overlay without keys; the one installed agent
-  // is the fixture's fake. Its menuitem row reads "Fake Longrun · Agent
-  // default" — the same words the closed Runs-on button shows, so the role
-  // keeps the menu row from the button's inner text.
+  // The one installed agent is the fixture's fake.
   const item = await poll(
     'the fake agent menu item',
-    { text: 'Fake Longrun · Agent default', role: 'menuitemcheckbox' },
+    { text: 'Fake Longrun', role: 'menuitemradio' },
     10_000
   )
   await clickElement(item)
@@ -646,15 +635,15 @@ async function run() {
     return await snapSettled('chat-approval-card')
   })
 
-  await step('answer it from Waiting on you on Today', async () => {
+  await step('answer it from Needs you on Today', async () => {
     await clickKey('crew-nav-Today')
-    await poll('Waiting on you on Today', { key: 'crew-waiting' }, 15_000)
+    await poll('Needs you on Today', { key: 'crew-waiting' }, 15_000)
     await poll('the Today approval card', { key: `crew-approval-${approvalId}` }, 10_000)
     // Today cross-fades in over the chat; shoot once it has settled.
     await sleep(1_500)
     const waiting = await snapSettled('today-waiting')
     await clickKey(`crew-approval-send-${approvalId}`)
-    await pollGone('Waiting on you', { key: 'crew-waiting' }, 20_000)
+    await pollGone('Needs you', { key: 'crew-waiting' }, 20_000)
     const answered = await snapSettled('today-answered')
     return `${waiting}, ${answered}`
   })
@@ -772,14 +761,22 @@ async function run() {
     const today = await snapSettled('today-coming-up')
     // A routine turned off has no slot either, so the week comes before the switch too.
     await clickKey('crew-nav-Schedule')
-    await poll('the routine in the week', { keyPrefix: 'crew-schedule-slot-' }, 15_000)
+    await poll('the routine under Every day', { keyPrefix: 'crew-schedule-daily-' }, 15_000)
     const week = await snapSettled('schedule-week')
     await clickKey('crew-nav-Activity')
     // Schedule shows the same words, so the page has to be there first.
     await poll('the Activity list', { key: 'crew-activity-list' }, 15_000)
-    await poll("the routine's run in Activity", { text: 'Ana · Say good morning' }, 15_000)
+    await poll("the routine's run in Activity", { text: 'Ana finished “Say good morning”' }, 15_000)
     const feed = await snapSettled('activity-feed')
-    await clickKey('crew-member-ana')
+    // The row opens Ana's chat at that run.
+    await clickElement(
+      await poll(
+        'the row of the run',
+        { keyPrefix: 'crew-activity-open-', contains: 'Say good morning' },
+        10_000
+      )
+    )
+    await poll('the run in the chat', { keyPrefix: 'crew-routine-marker-' }, 15_000)
     await waitForComposerReady()
     await clickKey('crew-member-about')
     await clickKey('crew-about-tab-routines')
@@ -816,23 +813,23 @@ async function run() {
     await clickKey('crew-group-create')
     await pollGone('the new group form', { key: 'crew-group-form-dialog' }, 15_000)
     await poll('Shop team in the rail', { key: 'crew-rail-group-shop-team' }, 10_000)
-    await poll("the group's page", { text: '2 members · Ana leads' }, 10_000)
+    await poll("the group's page", { text: '2 teammates · Ana leads' }, 10_000)
     return `${form}, ${await snapSettled('group-page')}`
   })
 
-  await step('set its hand-offs to 1 on About this group', async () => {
+  await step('have it ask after 1 time on About this group', async () => {
+    const once = { key: 'crew-group-hops-pick', contains: '1 time' }
     await clickKey('crew-group-about')
     await poll('About this group', { key: 'crew-group-about-page' }, 10_000)
     const about = await snapSettled('group-about')
-    await clickKey('crew-group-hops-dec')
-    await poll('2 hand-offs', { key: 'crew-group-hops-value', text: '2' }, 10_000)
-    await clickKey('crew-group-hops-dec')
-    await poll('1 hand-off', { key: 'crew-group-hops-value', text: '1' }, 10_000)
+    await openMenu('crew-group-hops-pick', 'crew-group-hops-menu')
+    await clickKey('crew-group-hops-item0')
+    await poll('1 time', once, 10_000)
     // The number outlives the page. It can still be on its way to the host.
     await clickKey('crew-nav-Today')
     await clickKey('crew-rail-group-shop-team')
     await clickKey('crew-group-about')
-    await poll('the same hand-off', { key: 'crew-group-hops-value', text: '1' }, 10_000)
+    await poll('the same number', once, 10_000)
     return about
   })
 
@@ -866,10 +863,12 @@ async function run() {
     return `${menu}, ${await snapSettled('group-mention')}`
   })
 
-  await step("find the group's marker in Bo's own chat", async () => {
+  await step("find one line for the group's talk in Bo's own chat", async () => {
     await clickKey('crew-member-bo')
     await waitForComposerReady()
-    await poll('the group marker', { keyPrefix: 'crew-group-marker-' }, 15_000)
+    await poll('the line for the group', { keyPrefix: 'crew-group-run-' }, 15_000)
+    if ((await countElements({ contains: 'the reader scrolls back' })) > 0)
+      throw new Error("what was said in the group stands in Bo's own chat again")
     return await snapSettled('group-marker')
   })
 
@@ -877,8 +876,8 @@ async function run() {
     await clickKey('crew-rail-group-shop-team')
     await poll('the conversation again', { keyPrefix: 'crew-group-turn-' }, 15_000)
     await clickKey('crew-mode/1')
-    // Detailed takes the whole page: the panel beside the conversation leaves.
-    await pollGone('About this group beside the conversation', { key: 'crew-group-side' }, 10_000)
+    // Reading more takes nothing away: the panel stays beside the conversation.
+    await poll('About this group beside the conversation', { key: 'crew-group-side' }, 10_000)
     // The whole page fades here, and the software renderer needs longer than one settle.
     await sleep(1500)
     const shot = await snapSettled('group-detailed')
@@ -930,9 +929,14 @@ async function run() {
   await step("see in Bo's own chat who asked him", async () => {
     await clickKey('crew-member-bo')
     await waitForComposerReady()
+    // Simple has one line for all of the group's talk. Detailed says who asked.
+    await clickKey('crew-mode/1')
     const from = { keyPrefix: 'crew-marker-open-', contains: 'From Ana · Shop team' }
     await poll('the row for what Ana asked', from, 20_000)
-    return await snapSettled('member-from-row')
+    const shot = await snapSettled('member-from-row')
+    await clickKey('crew-mode/0')
+    await poll('the line for the group', { keyPrefix: 'crew-group-run-' }, 10_000)
+    return shot
   })
 
   await step('let Ana ask Bo from her own chat and see his reply come back', async () => {
@@ -959,7 +963,7 @@ async function run() {
     await clickKey('crew-nav-Activity')
     const row = { keyPrefix: 'crew-activity-open-', contains: 'Ana handed 1 job to Bo' }
     await poll('the hand-off row', row, 20_000)
-    await poll('the limit', { contains: 'stopped a hand-off loop in Shop team' }, 10_000)
+    await poll('the limit', { contains: 'stopped the back and forth in Shop team' }, 10_000)
     const feed = await snapSettled('activity-handoffs')
     await clickKey('crew-nav-Today')
     const done = { keyPrefix: 'crew-today-done-', contains: 'E2E hand-off' }
@@ -971,9 +975,8 @@ async function run() {
     await clickKey('crew-pause-all-open')
     await poll('the question', { key: 'crew-pause-all-dialog' }, 10_000)
     await sleep(500)
-    await clickElement(
-      await poll('Pause for 24 hours', { text: 'Pause for 24 hours', role: 'button' }, 10_000)
-    )
+    await clickKey('crew-pause-open')
+    await clickKey('crew-pause-save')
     await poll('the way to resume', { key: 'crew-resume-now' }, 20_000)
     await clickKey('crew-rail-group-shop-team')
     await writeInGroup('ana', '[HANDOFF:bo:when we are back]')
@@ -1027,19 +1030,12 @@ async function run() {
     return confirm
   })
 
-  await step('hire the same name again and see the suggested id', async () => {
+  await step('hire the same name again, which needs a new id and says nothing of it', async () => {
     await openHire()
     await poll('the Hire page again', { key: 'crew-hire-dialog' })
     await fillHireForm()
     await clickKey('crew-hire-save')
-    await poll('the previously-let-go suggested-id error', { contains: 'was let go' }, 10_000)
-    await poll('the retry-as-suggested-id action', { key: 'crew-hire-retry-id' }, 10_000)
-    return await snap('suggested-id')
-  })
-
-  await step('retry with the suggested id so a member exists for the phone pass', async () => {
-    await clickKey('crew-hire-retry-id')
-    await poll('Ana in the rail after the suggested-id retry', { key: 'crew-member-ana-2' }, 20_000)
+    await poll('the second Ana in the rail', { key: 'crew-member-ana-2' }, 20_000)
     await firstTurn('the rehired Ana')
     return await snap('member-rehired')
   })
@@ -1112,7 +1108,6 @@ async function run() {
     await poll('the routine dialog', { key: 'crew-routine-dialog' }, 10_000)
     await sleep(500)
     await typeInto('crew-routine-message', 'Tell me about the new order')
-    await clickKey('crew-routine-when')
     await clickKey('crew-routine-start/1')
     await openMenu('crew-source-app-pick', 'crew-source-app-menu')
     await clickKey('crew-source-app-item0')
@@ -1222,7 +1217,6 @@ async function run() {
     const turns = await countElements(TURN_END)
     await clickKey('crew-nav-Today')
     await poll('the idea', { key: `crew-idea-start-${ideas.start}` }, 20_000)
-    await poll("why Ana doesn't look around", { key: 'crew-looking-ana-2' }, 10_000)
     const shown = await snapSettled('ideas')
     await clickKey(`crew-idea-dismiss-${ideas.away}`)
     await clickKey(`crew-idea-undo-${ideas.away}`)
@@ -1296,7 +1290,11 @@ async function run() {
     await pollGone('the phone drawer', { key: 'crew-drawer' }, 10_000)
     await poll('the Approvals page', { key: 'crew-approvals-page' }, 10_000)
     await poll('the always-asks list', { key: 'crew-always-payments' }, 15_000)
-    const line = await poll('the empty rules line', { contains: 'it shows up here' }, 10_000)
+    const line = await poll(
+      'the empty rules line',
+      { contains: 'Nobody acts without asking yet' },
+      10_000
+    )
     const card = await poll('the rules card', { key: 'crew-rules-card' }, 10_000)
     const over = line.rect[0] + line.rect[2] - (card.rect[0] + card.rect[2])
     if (over > 0 || line.rect[3] < 40)
@@ -1329,7 +1327,7 @@ async function run() {
       // Both name the search they answer, so the list from before it cannot pass.
       const answers = [
         { key: 'crew-apps-results-notion' },
-        { contains: 'No apps match "notion"' },
+        { contains: 'Nothing called "notion" yet' },
         none
       ]
       await pollAny('the search results', answers, 15_000)
@@ -1381,7 +1379,7 @@ async function run() {
       await sleep(1_000)
       const offered = await snapSettled('offer')
       await clickKey(yes.key)
-      const done = { key: `crew-offer-title-${offer}`, contains: 'You can stop this in About Ana' }
+      const done = { key: `crew-offer-said-${offer}`, contains: 'You can stop this in About Ana' }
       await poll('that she may', done, 15_000)
       const taken = await snapSettled('offer-taken')
       await ask()
@@ -1393,7 +1391,7 @@ async function run() {
       const more = await poll('its menu button', { keyPrefix: 'crew-done-more-' }, 5_000)
       await openMenu(more.key, 'crew-done-menu-menu')
       const menu = await snapSettled('done-alone-menu')
-      await clickElement(await poll('the way to stop', { text: 'Stop allowing this' }, 5_000))
+      await clickElement(await poll('the way to stop', { text: 'Ask me again' }, 5_000))
       await pollGone('the menu', { key: 'crew-done-menu-menu' }, 10_000)
       await sleep(1_000)
       await openMenu(more.key, 'crew-done-menu-menu')
@@ -1427,7 +1425,10 @@ async function run() {
   await step('hire Budi from a job on the page over Code', async () => {
     await clickKey('code-crew-add-menu-item0')
     await poll('the New member page', { key: 'crew-hire-dialog' }, 10_000)
-    await clickKey('crew-job-Writer')
+    await openMenu('crew-start', 'crew-start-menu')
+    // Blank comes first, then the jobs.
+    await clickKey('crew-start-menu-item1')
+    await poll('the picked job', { key: 'crew-start', contains: 'Writer' }, 10_000)
     await typeInto('crew-hire-name', 'Budi')
     await poll('the Before acting switch', { key: 'crew-hire-ask-first' }, 10_000)
     await poll('the Can ask button', { key: 'crew-hire-can-ask' }, 10_000)

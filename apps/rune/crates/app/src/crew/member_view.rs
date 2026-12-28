@@ -9,6 +9,12 @@ use ui::type_::sans;
 use ui::{Button, ButtonVariant};
 
 pub fn banner(s: &State, t: &Tokens, phone: bool) -> El {
+    let Some(card) = banner_card(s, t, phone) else { return col() };
+    row().w_full().px(if phone { 12.0 } else { 24.0 }).pt(16.0).child(card)
+}
+
+/// The banner without the room around it, for a page that draws it in its own column.
+pub(super) fn banner_card(s: &State, t: &Tokens, phone: bool) -> Option<El> {
     let now = crate::ids::now_ms() as u64;
     if s.crew.read_only {
         let message = s
@@ -16,68 +22,70 @@ pub fn banner(s: &State, t: &Tokens, phone: bool) -> El {
             .read_only_reason
             .as_deref()
             .unwrap_or("This crew record is read-only.");
-        return text(message.to_owned())
-            .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
-            .color(t.colors.warning)
-            .wrap()
-            .px(16.0)
-            .py(8.0)
-            .key("crew-record-banner");
+        return Some(
+            text(message.to_owned())
+                .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
+                .color(t.colors.warning)
+                .wrap()
+                .key("crew-record-banner"),
+        );
     }
     if !s.crew.paused_at(now) {
-        return col();
+        return None;
     }
-    let title = s
+    let title = paused_words(s, now);
+    Some(
+        row()
+            .key("crew-record-banner")
+            .role("status")
+            .w_full()
+            .max_w(680.0)
+            .px(16.0)
+            .py(12.0)
+            .gap(12.0)
+            .items_center()
+            .radius(12.0)
+            .fill(t.colors.card)
+            .border(1.0, t.colors.border)
+            .child(icon(&i::PAUSE, 16.0).color(t.colors.muted_foreground))
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .child(
+                        text(title)
+                            .font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0))
+                            .color(t.colors.foreground)
+                            .wrap(),
+                    )
+                    .child(
+                        text("You can still chat with anyone.")
+                            .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0))
+                            .color(t.colors.muted_foreground)
+                            .wrap(),
+                    ),
+            )
+            .child(
+                Button::new("Resume now")
+                    .disabled(s.crew_ui.mutation_pending)
+                    .build(t)
+                    .min_h(if phone { 44.0 } else { 36.0 })
+                    .key("crew-resume-now")
+                    .on_press(|s: &mut State| s.set_crew_paused(false)),
+            ),
+    )
+}
+
+/// "Your crew is paused until 08:00".
+pub(super) fn paused_words(s: &State, now: u64) -> String {
+    s
         .crew
         .paused_until
+        .filter(|until| *until < super::pause::OPEN_END)
         .and_then(|until| until_label(until, now))
         .map_or_else(
             || "Your crew is paused".to_owned(),
             |until| format!("Your crew is paused until {until}"),
-        );
-    row()
-        .w_full()
-        .px(if phone { 12.0 } else { 24.0 })
-        .pt(16.0)
-        .child(
-            row()
-                .key("crew-record-banner")
-                .role("status")
-                .w_full()
-                .max_w(680.0)
-                .px(16.0)
-                .py(12.0)
-                .gap(12.0)
-                .items_center()
-                .radius(12.0)
-                .fill(t.colors.card)
-                .border(1.0, t.colors.border)
-                .child(icon(&i::PAUSE, 16.0).color(t.colors.muted_foreground))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .child(
-                            text(title)
-                                .font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0))
-                                .color(t.colors.foreground)
-                                .wrap(),
-                        )
-                        .child(
-                            text("You can still chat with anyone.")
-                                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0))
-                                .color(t.colors.muted_foreground)
-                                .wrap(),
-                        ),
-                )
-                .child(
-                    Button::new("Resume now")
-                        .disabled(s.crew_ui.mutation_pending)
-                        .build(t)
-                        .min_h(if phone { 44.0 } else { 36.0 })
-                        .key("crew-resume-now")
-                        .on_press(|s: &mut State| s.set_crew_paused(false)),
-                ),
         )
 }
 
@@ -190,6 +198,7 @@ fn header(s: &State, t: &'static Tokens, m: &model::crew::CrewMemberView, phone:
         &["Simple", "Detailed"],
         usize::from(s.crew.detailed),
     )
+    .page(&[])
     .build(t, "crew-mode", false, |s: &mut State, i| {
         s.crew.detailed = i == 1;
         s.persist_crew();
@@ -214,24 +223,29 @@ pub(super) fn about_button(s: &State, t: &'static Tokens, glyph: &'static rune::
     if phone { icon.min_w(44.0) } else { icon.min_w(28.0).help(words) }
 }
 
-/// The host gave no Crew view, with its reason.
+/// No crew from this computer: why, and the way out where there is one.
 pub fn unavailable(t: &Tokens, reason: &str, phone: bool) -> El {
-    col()
-        .key("crew-unavailable")
+    let words = text(reason.to_owned())
+        .font(sans(if phone { 16.0 } else { 14.0 }, 500.0, if phone { 24.0 } else { 20.0 }))
+        .color(t.colors.foreground)
+        .wrap()
         .w_full()
-        .gap(8.0)
-        .child(
-            text(model::crew::UNAVAILABLE)
-                .font(sans(if phone { 16.0 } else { 14.0 }, 500.0, 20.0))
-                .color(t.colors.foreground)
-                .role("heading"),
-        )
-        .child(
-            text(reason.to_owned())
-                .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
-                .color(t.colors.muted_foreground)
-                .wrap(),
-        )
+        .role("heading");
+    let mut out = col().key("crew-unavailable").w_full().gap(12.0).items_start().child(words);
+    if reason == model::crew::OUTDATED {
+        out = out.child(how_to_update(t, phone));
+    }
+    out
+}
+
+/// Opens the page the newest Troupe comes from.
+pub(super) fn how_to_update(t: &Tokens, phone: bool) -> El {
+    Button::new("How to update")
+        .variant(ButtonVariant::Secondary)
+        .size(if phone { ui::ButtonSize::Touch } else { ui::ButtonSize::Sm })
+        .build(t)
+        .key("crew-how-to-update")
+        .on_press(|s: &mut State, tx: &mut rune::Tx| s.add_computer_open_download(tx))
 }
 
 /// The home chat this member's page shows: the one the host opened, or while that call is on its
@@ -318,7 +332,7 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Ve
     }
 }
 
-/// The member's face acting out its home chat. A paused member is dimmed and holds still.
+/// The member's face acting out its home chat. A paused member is dimmed and sleeps.
 pub fn avatar(
     s: &State,
     m: &model::crew::CrewMemberView,
@@ -329,18 +343,19 @@ pub fn avatar(
         &m.id,
         m.rest.get("avatar").and_then(serde_json::Value::as_str),
     );
-    let motion = if m.paused {
-        ui::crew_face::Motion::Still
+    let paused = super::rail_marks::is_paused(s, m);
+    let motion = if paused {
+        ui::crew_face::Motion::Asleep
     } else {
         motion
     };
     let state = match motion {
-        ui::crew_face::Motion::Still => model::crew_face::FaceState::Idle,
+        ui::crew_face::Motion::Still | ui::crew_face::Motion::Asleep => model::crew_face::FaceState::Idle,
         _ => s.crew_face_state(m.chat_id.as_deref()),
     };
     s.crew_faces
         .view(face, state, side, motion)
         // Beside a long line on a phone it keeps its size.
         .min_w(side)
-        .opacity(if m.paused { 0.5 } else { 1.0 })
+        .opacity(if paused { 0.5 } else { 1.0 })
 }

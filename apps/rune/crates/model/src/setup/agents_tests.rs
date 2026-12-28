@@ -148,27 +148,77 @@ fn the_pick_falls_back_to_the_preferred_ready_agent() {
 }
 
 #[test]
-fn crew_calls_an_agent_ready_only_when_its_login_was_read() {
-    let label = |sign_in| crew_word(Status::Ready, sign_in).label;
-    assert_eq!(label(Some(SignIn::Ready)), "Ready");
-    assert_eq!(label(None), "Can't check sign-in");
-    assert_eq!(label(Some(SignIn::Unconfirmed)), "Can't check sign-in");
-    assert_eq!(crew_word(Status::NeedsSignIn, Some(SignIn::SignedOut)).label, "Needs sign-in");
-    assert_eq!(crew_word(Status::Installable, None).label, "Not installed");
+fn crew_calls_an_ai_ready_only_when_its_sign_in_was_read() {
+    let label = |status, sign_in| crew_word(status, sign_in).map(|w| w.label);
+    assert_eq!(label(Status::Ready, Some(SignIn::Ready)).as_deref(), Some("Ready"));
+    for unread in [None, Some(SignIn::Unconfirmed)] {
+        assert_eq!(label(Status::Ready, unread), None);
+        let detail = crew_detail("codex-acp", Status::Ready, unread, Some("dina@kopiarunika.id"));
+        assert_eq!(detail.as_deref(), Some("Troupe can't see if you're signed in"));
+    }
+    assert_eq!(label(Status::NeedsSignIn, Some(SignIn::SignedOut)).as_deref(), Some("Needs sign-in"));
+    for missing in [Status::Installable, Status::ManualInstall, Status::NeedsRuntime(Runtime::Npx), Status::Unavailable] {
+        assert_eq!(label(missing, None).as_deref(), Some("Not set up"));
+    }
 }
 
 #[test]
-fn the_crews_default_is_an_agent_known_to_be_signed_in() {
+fn a_crew_row_says_who_is_signed_in_or_which_plan_it_uses() {
+    let ready = |account| crew_detail("claude-acp", Status::Ready, Some(SignIn::Ready), account);
+    assert_eq!(ready(Some("dina@kopiarunika.id")).as_deref(), Some("dina@kopiarunika.id"));
+    assert_eq!(ready(Some("Default")).as_deref(), Some("Uses your Claude plan"));
+    assert_eq!(crew_detail("codex-acp", Status::Installable, None, None).as_deref(), Some("Uses your ChatGPT plan"));
+    assert_eq!(crew_detail("opencode", Status::Installable, None, None), None);
+}
+
+#[test]
+fn why_is_there_only_when_troupe_cannot_do_it() {
+    assert_eq!(
+        crew_why("Gemini", Status::NeedsRuntime(Runtime::Npx)).as_deref(),
+        Some("Gemini needs Node.js, which is free. Install it on your computer, then restart Troupe.")
+    );
+    assert!(crew_why("Cursor", Status::ManualInstall).is_some_and(|why| why.contains("press Check again")));
+    assert!(crew_why("Cursor", Status::Unavailable).is_some());
+    for fine in [Status::Ready, Status::CheckingSignIn, Status::NeedsSignIn, Status::Installable] {
+        assert_eq!(crew_why("Claude", fine), None);
+    }
+}
+
+#[test]
+fn crews_list_is_the_users_own_then_three_then_the_rest() {
+    let entries = [
+        entry("amp", AgentStatus::ManualInstall),
+        entry("codex-acp", AgentStatus::Ready),
+        entry("gemini", AgentStatus::InstallRequired),
+        entry("claude-acp", AgentStatus::InstallRequired),
+        entry("opencode", AgentStatus::InstallRequired),
+        entry("saved", AgentStatus::Ready),
+    ];
+    let ids = |ix: &[usize]| ix.iter().map(|&i| entries[i].id.clone()).collect::<Vec<_>>();
+    let yours = |e: &SupportedEntry| ["codex-acp", "saved"].contains(&e.id.as_str());
+    let list = crew_list(&entries, yours, |e| e.id == "saved");
+    assert_eq!(ids(&list.yours), ["saved", "codex-acp"], "the one signed in for sure is first");
+    assert_eq!(ids(&list.suggested), ["claude-acp", "gemini"]);
+    assert_eq!(ids(&list.other), ["opencode", "amp"], "what Troupe can set up is first");
+    let nobody = crew_list(&entries, |_| false, |_| false);
+    assert_eq!(ids(&nobody.suggested), ["claude-acp", "codex-acp", "gemini"]);
+}
+
+#[test]
+fn the_crew_starts_on_the_pick_or_the_first_of_the_users_own() {
     let entries = [entry("codex-acp", AgentStatus::Ready), entry("claude-acp", AgentStatus::Ready)];
     let ready: Vec<&SupportedEntry> = entries.iter().collect();
     let id = |e: Option<&SupportedEntry>| e.map(|e| e.id.clone());
-    assert_eq!(id(crew_chosen(&ready, &ready[1..], None)).as_deref(), Some("claude-acp"));
-    assert_eq!(id(crew_chosen(&ready, &ready[1..], Some("acp-registry:codex-acp"))).as_deref(), Some("codex-acp"), "the user's pick wins");
-    assert_eq!(id(crew_chosen(&ready, &[], None)).as_deref(), Some("codex-acp"), "one nobody could check beats none");
-    assert_eq!(id(crew_chosen(&[], &[], None)), None);
-    assert_eq!(crew_heading(false, 1, 2), "Found 1 ready on this computer");
-    assert_eq!(crew_heading(false, 0, 2), "2 agents can run on this computer");
-    assert_eq!(crew_heading(false, 0, 1), "1 agent can run on this computer");
-    assert_eq!(crew_heading(false, 0, 0), "Found 0 ready on this computer");
-    assert_eq!(crew_heading(true, 0, 0), "Looking for agents…");
+    assert_eq!(id(crew_chosen(&ready, Some(ready[1]), None)).as_deref(), Some("claude-acp"));
+    assert_eq!(id(crew_chosen(&ready, Some(ready[1]), Some("acp-registry:codex-acp"))).as_deref(), Some("codex-acp"), "the user's pick wins");
+    assert_eq!(id(crew_chosen(&ready[1..], Some(ready[1]), Some("acp-registry:codex-acp"))).as_deref(), Some("claude-acp"), "not while it is not ready");
+    assert_eq!(id(crew_chosen(&ready, None, None)), None);
+}
+
+#[test]
+fn crew_calls_an_ai_by_the_name_people_know() {
+    assert_eq!(crew_name("acp-registry:claude-acp", "Claude Agent"), "Claude");
+    assert_eq!(crew_name("codex-acp", "Codex CLI"), "ChatGPT");
+    assert_eq!(crew_name("acp-registry:gemini", "Gemini CLI"), "Gemini");
+    assert_eq!(crew_name("custom:mine", "Fake Longrun"), "Fake Longrun");
 }

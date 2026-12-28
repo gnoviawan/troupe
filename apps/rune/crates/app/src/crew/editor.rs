@@ -1,38 +1,59 @@
-//! Hiring and job editing, using the same installed agent list as new chat.
+//! The form that hires a teammate, and the sheets that change one later: their name and face, and
+//! what they think with. It draws fields; where they scroll is the page's or the sheet's to say.
 use crate::State;
+use model::automations::agents::{Picker, model_picker};
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
-use ui::ThinBar as _;
-use ui::overlay::{Dialog, FieldMenu, Menu, MenuItem, Sheet, SheetSide};
+use ui::overlay::mobile_sheet::safe_area_bottom;
+use ui::overlay::{FieldMenu, Menu, MenuItem, Sheet, SheetSide};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Input, Textarea};
 
-/// Overlay key of the "Runs on" agent menu.
+use super::hire_form::{Editor, MAX_NAME, NO_NAME};
+
+/// Overlay key of the menu that picks the AI.
 pub const RUNS_MENU: &str = "crew-runs-on-menu";
+/// Overlay key of the menu that picks its model.
+const MODEL_MENU: &str = "crew-hire-model-menu";
 
 /// Close the member editor and every popover its form can open.
 pub(crate) fn close_editor(s: &mut State) {
     s.crew_ui.editor = None;
     s.drop_code_hire_page();
     s.close(RUNS_MENU);
+    s.close(MODEL_MENU);
     s.close(super::face_picker::FACE_POPOVER);
     s.close(super::code_hire_brain::ASK_MENU);
+    s.close(super::code_hire_page::START_MENU);
 }
 
 pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     if let Some(e) = &s.crew_ui.editor
-        && e.id.is_some()
+        && let Some(id) = &e.id
     {
-        let (body, footer) = form(s, t, phone);
-        Sheet::new("crew-hire", "Edit job")
-            .side(if phone {
-                SheetSide::Bottom
-            } else {
-                SheetSide::Right
-            })
+        let member = s.crew.members.iter().find(|m| m.id == *id);
+        let title = if e.brain {
+            format!("What {} thinks with", member.map_or("your teammate", |m| m.name.as_str()))
+        } else {
+            "Edit name and face".to_owned()
+        };
+        let fields = if e.brain { brain_fields(s, t, phone) } else { who_fields(s, t, phone) };
+        let body = col().w_full().gap(16.0).children(fields).children(problems(s, t, phone));
+        let size = if phone { ButtonSize::Touch } else { ButtonSize::Sm };
+        let save = save_button(s, t, size);
+        Sheet::new("crew-hire", title)
+            .side(if phone { SheetSide::Bottom } else { SheetSide::Right })
             .child(body)
-            .footer(footer)
+            .footer(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .justify_end()
+                    .pb(if phone { safe_area_bottom() } else { 0.0 })
+                    .child(cancel_button(s, t, ButtonVariant::Secondary, size))
+                    .child(if phone { save.grow(1.0) } else { save }),
+            )
             .open(true)
             .on_close(|s: &mut State| {
                 if !s.crew_ui.editor.as_ref().is_some_and(|e| e.saving) {
@@ -42,76 +63,88 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
             .build(t, layer);
     }
     form_menus(s, t, phone, layer);
-    if s.crew_ui.pause_all {
-        Dialog::new("crew-pause-all", "Pause everyone")
-            .child(
-                text("Holiday, a busy day, or something looks wrong. You can still chat with anyone. Work resumes in 24 hours, or whenever you turn it back on.")
-                    .font(sans(16.0, 400.0, 24.0))
-                    .color(t.colors.muted_foreground)
-                    .wrap(),
-            )
-            .footer(
-                Button::new("Cancel")
-                    .variant(ButtonVariant::Outline)
-                    .build(t)
-                    .min_h(44.0)
-                    .on_press(|s: &mut State| s.crew_ui.pause_all = false),
-            )
-            .footer(
-                Button::new("Pause for 24 hours")
-                    .disabled(s.crew.read_only || s.crew_ui.mutation_pending)
-                    .build(t)
-                    .min_h(44.0)
-                    .on_press(|s: &mut State| s.set_crew_paused(true)),
-            )
-            .open(true)
-            .on_close(|s: &mut State| s.crew_ui.pause_all = false)
-            .build(t, layer);
-    }
-    super::about::let_go_dialog(s, t, layer);
+    super::pause::dialog(s, t, phone, layer);
+    super::about::let_go_dialog(s, t, phone, layer);
 }
 
-/// What the open form hangs over itself: the agent menu and the face picker.
+/// What the open form hangs over itself: its menus and the face picker.
 pub(super) fn form_menus(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
+    let Some(e) = &s.crew_ui.editor else { return };
     if s.overlays.is_open(RUNS_MENU) {
-        runs_menu(s, t, layer);
+        runs_menu(s, t, e, phone, layer);
     }
-    if s.crew_ui.editor.is_some() && s.overlays.is_open(super::face_picker::FACE_POPOVER) {
+    if s.overlays.is_open(MODEL_MENU) {
+        model_menu(s, t, e, phone, layer);
+    }
+    if s.overlays.is_open(super::code_hire_page::START_MENU) {
+        super::code_hire_page::start_menu(s, t, e, layer);
+    }
+    if s.overlays.is_open(super::face_picker::FACE_POPOVER) {
         super::face_picker::overlay(s, t, phone, layer);
     }
 }
 
-fn runs_menu(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
-    let Some(e) = &s.crew_ui.editor else {
-        return;
-    };
+/// Crew says what a teammate thinks with, Code what it runs on.
+fn brain_title(e: &Editor) -> &'static str {
+    if e.in_code { "Runs on" } else { "Thinks with" }
+}
+
+fn runs_menu(s: &State, t: &'static Tokens, e: &Editor, phone: bool, layer: &mut Vec<El>) {
     let recommended = super::members::recommended_agent(&s.session.composer.agents);
     let mut menu = Menu::new(RUNS_MENU)
-        .name("Runs on")
+        .name(brain_title(e))
         .width(320.0)
+        .touch(phone)
         .open(true)
         .on_close(|s: &mut State| s.close(RUNS_MENU));
     if s.session.composer.agents.is_empty() {
-        menu = menu.item(MenuItem::new("No agents installed yet").disabled(true));
+        menu = menu.item(MenuItem::new("Nothing is set up yet").disabled(true));
     }
     for agent in &s.session.composer.agents {
         let id = agent.id.clone();
-        let mut item = MenuItem::new(format!("{} · Agent default", agent.name))
-            .checked(agent.id == e.agent)
-            .on_select(move |s: &mut State| {
+        let mut item = MenuItem::new(agent_label(e, &agent.id, &agent.name)).picked(agent.id == e.agent).on_select(
+            move |s: &mut State| {
                 if let Some(e) = &mut s.crew_ui.editor
                     && !e.saving
                 {
                     e.pick_agent(&id);
                 }
                 s.close(RUNS_MENU);
-            });
+            },
+        );
         if recommended == Some(agent.id.as_str()) {
             item = item.badge("Recommended");
         }
         menu = menu.item(item);
     }
     menu.overlay(t, layer, "crew-runs-on");
+}
+
+/// The models of the picked agent, when it has more than one or one was picked.
+fn models(s: &State, e: &Editor) -> Option<Picker> {
+    let models = s.agent_models(&e.agent);
+    let picked = (!e.model.is_empty()).then_some(e.model.as_str());
+    (models.len() > 1 || picked.is_some()).then(|| model_picker(&e.agent, &models, picked))
+}
+
+fn model_menu(s: &State, t: &'static Tokens, e: &Editor, phone: bool, layer: &mut Vec<El>) {
+    let Some(picker) = models(s, e) else { return };
+    let mut menu = Menu::new(MODEL_MENU)
+        .name("Model")
+        .width(264.0)
+        .touch(phone)
+        .open(true)
+        .on_close(|s: &mut State| s.close(MODEL_MENU));
+    for (n, option) in picker.options.into_iter().enumerate() {
+        let value = option.value;
+        menu = menu.item(MenuItem::new(option.label).picked(picker.selected == Some(n)).on_select(move |s: &mut State| {
+            if let Some(e) = s.crew_ui.editor.as_mut().filter(|e| !e.saving) {
+                e.model.clone_from(&value);
+            }
+            s.close(MODEL_MENU);
+        }));
+    }
+    menu.overlay(t, layer, "crew-hire-model");
 }
 
 /// A control under its name.
@@ -134,7 +167,7 @@ pub(super) fn note(t: &Tokens, words: impl Into<String>, phone: bool) -> El {
         .wrap()
 }
 
-fn open_editor(s: &State) -> &super::members::Editor {
+fn open_editor(s: &State) -> &Editor {
     s.crew_ui.editor.as_ref().expect("open editor")
 }
 
@@ -150,6 +183,7 @@ pub(super) fn name_input(s: &State, t: &'static Tokens, phone: bool) -> El {
         .disabled(locked(s))
         .build(t)
         .key("crew-hire-name")
+        .max_len(MAX_NAME)
         .on_edit_menu(|s: &mut State| &mut s.crew_ui.editor.as_mut().expect("open editor").name)
         .on_input_key(|s: &mut State, key, _| {
             if key.key == rune::Key::Enter {
@@ -161,31 +195,31 @@ pub(super) fn name_input(s: &State, t: &'static Tokens, phone: bool) -> El {
         })
 }
 
-/// `label` is the name it stands under: Crew's form says Title, Code's says Job.
-pub(super) fn title_input(s: &State, t: &'static Tokens, label: &str, phone: bool) -> El {
+pub(super) fn title_input(s: &State, t: &'static Tokens, phone: bool) -> El {
     Input::new(&open_editor(s).title)
-        .label(label)
+        .label("Job")
         .coarse(phone)
         .disabled(locked(s))
         .build(t)
         .key("crew-hire-title")
+        .max_len(MAX_NAME)
         .on_edit_menu(|s: &mut State| &mut s.crew_ui.editor.as_mut().expect("open editor").title)
 }
 
-pub(super) fn model_input(s: &State, t: &'static Tokens, phone: bool) -> El {
-    Input::new(&open_editor(s).model)
-        .label("Model")
-        .placeholder("Agent default")
-        .coarse(phone)
-        .disabled(locked(s))
-        .build(t)
-        .key("crew-hire-model")
-        .on_edit_menu(|s: &mut State| &mut s.crew_ui.editor.as_mut().expect("open editor").model)
+/// The model's picker, when there is a choice to make.
+pub(super) fn model_control(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
+    let picker = models(s, open_editor(s))?;
+    let words = picker.selected.and_then(|n| picker.options.get(n)).map_or("", |option| option.label.as_str());
+    let control = picker_button(s, t, "crew-hire-model", MODEL_MENU, phone)
+        .label(format!("Model {words}"))
+        .child(picker_words(t, words, phone))
+        .child(chevrons(t));
+    Some(control)
 }
 
 /// Preview | Markdown, over [`role_body`].
 pub(super) fn role_switch(s: &State, t: &'static Tokens) -> El {
-    ui::Segmented::new("Role view", &["Preview", "Markdown"], usize::from(!open_editor(s).preview)).build(
+    ui::Segmented::new("Role view", &["Preview", "Markdown"], usize::from(!open_editor(s).preview)).page(&[]).build(
         t,
         "crew-hire-role-view",
         false,
@@ -215,15 +249,6 @@ pub(super) fn role_body(s: &State, t: &'static Tokens, phone: bool) -> El {
     } else {
         out.child(role_input(s, t, phone))
     };
-    if e.role_locked {
-        out = out.child(
-            text(super::members::ROLE_TOO_LONG)
-                .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
-                .color(t.colors.muted_foreground)
-                .wrap()
-                .key("crew-hire-role-locked"),
-        );
-    }
     // The cap is far past any role a person writes, so the count shows only close to it.
     if e.role.text.len() * 10 >= model::crew::MAX_ROLE_BYTES * 9 {
         out = out.child(
@@ -245,10 +270,11 @@ pub(super) fn role_body(s: &State, t: &'static Tokens, phone: bool) -> El {
 fn role_input(s: &State, t: &'static Tokens, phone: bool) -> El {
     let e = open_editor(s);
     Textarea::new(&e.role)
-        .label("Role")
-        .rows(3)
+        .label("What they will do")
+        .placeholder("What should they do? For example: answer customers on WhatsApp and ask me before sending")
+        .rows(if phone { 5 } else { 4 })
         .coarse(phone)
-        .disabled(locked(s) || e.role_locked)
+        .disabled(locked(s))
         .build(t)
         .key("crew-hire-role")
         .max_len(model::crew::MAX_ROLE_BYTES)
@@ -267,47 +293,37 @@ fn role_input(s: &State, t: &'static Tokens, phone: bool) -> El {
         })
 }
 
-/// Whose sign-in the picked agent uses, or how to get an agent.
+/// Whose sign-in the picked AI uses, or how to get one.
 pub(super) fn runs_on_hint(s: &State, t: &'static Tokens, phone: bool) -> El {
     let e = open_editor(s);
     let agents = &s.session.composer.agents;
-    match agents.iter().find(|a| a.id == e.agent) {
-        Some(a) => note(
-            t,
-            format!("Uses {}'s sign-in on this computer. Any installed agent works too.", a.name),
-            phone,
-        ),
-        None if agents.is_empty() => row().w_full().child(
-            Button::new("Install an agent to get started")
-                .variant(ButtonVariant::Secondary)
-                .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
-                .build(t)
-                .key("crew-hire-install-agent")
-                .on_press(|s: &mut State| s.open_settings(Some(model::settings::agents::PAGE))),
-        ),
-        None => note(t, "Pick the agent this teammate runs on.", phone),
+    if agents.iter().any(|a| a.id == e.agent) {
+        return note(t, format!("Uses the {} sign-in on your computer.", s.hire_agent_name(e)), phone);
     }
+    if !agents.is_empty() {
+        return note(t, if e.in_code { "Pick the agent they run on." } else { "Pick the AI they think with." }, phone);
+    }
+    row().w_full().child(
+        Button::new("Set up an AI")
+            .variant(ButtonVariant::Secondary)
+            .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
+            .build(t)
+            .key("crew-hire-install-agent")
+            .on_press(|s: &mut State| s.open_settings(Some(model::settings::agents::PAGE))),
+    )
 }
 
-/// What the host refused, and the id it offers instead.
-pub(super) fn problems(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
-    let e = open_editor(s);
-    let error = e.error.as_ref().map(|error| {
+/// Why the last save did not go through.
+pub(super) fn problems(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
+    let error = open_editor(s).error.as_ref()?;
+    Some(
         text(error.clone())
-            .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
+            .key("crew-hire-error")
+            .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
             .color(t.colors.destructive)
             .wrap()
-            .role("alert")
-    });
-    let retry = e.suggestion.as_ref().map(|id| {
-        Button::new(format!("Retry as {id}"))
-            .variant(ButtonVariant::Outline)
-            .disabled(locked(s))
-            .build(t)
-            .key("crew-hire-retry-id")
-            .on_press(|s: &mut State| s.save_crew_member(true))
-    });
-    error.into_iter().chain(retry).collect()
+            .role("alert"),
+    )
 }
 
 pub(super) fn cancel_button(s: &State, t: &'static Tokens, variant: ButtonVariant, size: ButtonSize) -> El {
@@ -328,27 +344,40 @@ pub(super) fn save_button(s: &State, t: &'static Tokens, size: ButtonSize) -> El
     } else if e.id.is_some() {
         "Save changes".to_owned()
     } else if name.is_empty() {
-        "Hire teammate".to_owned()
+        "Hire".to_owned()
     } else {
         format!("Hire {name}")
     };
-    Button::new(words)
+    let button = Button::new(words)
         .size(size)
-        .disabled(locked(s) || !s.crew.loaded)
+        .disabled(locked(s) || !s.crew.loaded || name.is_empty())
         .build(t)
         .key("crew-hire-save")
-        .on_press(|s: &mut State| s.save_crew_member(false))
+        .on_press(|s: &mut State| s.save_crew_member(false));
+    if name.is_empty() { button.help(NO_NAME) } else { button }
 }
 
-pub(super) fn form(s: &State, t: &'static Tokens, phone: bool) -> (El, El) {
+/// Their face, name and job.
+fn who_fields(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
+    vec![
+        super::face_picker::header(s, field(t, "Name", phone, name_input(s, t, phone))),
+        field(t, "Job", phone, title_input(s, t, phone)),
+    ]
+}
+
+/// The AI and, when it has more than one, its model.
+fn brain_fields(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
     let e = open_editor(s);
-    let locked = locked(s);
+    let mut out = vec![field(t, brain_title(e), phone, runs_on(s, t, phone)).child(runs_on_hint(s, t, phone))];
+    out.extend(model_control(s, t, phone).map(|control| field(t, "Model", phone, control)));
+    out
+}
+
+/// The fields of a hire, as tall as they are: the page scrolls them.
+pub(super) fn form(s: &State, t: &'static Tokens, phone: bool) -> El {
+    let e = open_editor(s);
     let name = e.name.text.trim();
-    let shown = if name.is_empty() {
-        "your teammate"
-    } else {
-        name
-    };
+    let shown = if name.is_empty() { "they" } else { name };
     let role = col()
         .w_full()
         .gap(6.0)
@@ -365,102 +394,87 @@ pub(super) fn form(s: &State, t: &'static Tokens, phone: bool) -> (El, El) {
                         .min_w(0.0)
                         .wrap(),
                 )
-                .child(role_switch(s, t)),
+                .children(e.in_code.then(|| role_switch(s, t))),
         )
         .child(role_body(s, t, phone));
-    let mut body = col()
+    col()
         .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .gap(16.0)
-        .scroll(rune::ScrollSpec {
-            stick_bottom: false,
-        })
-        .child(super::face_picker::header(s, field(t, "Name", phone, name_input(s, t, phone))))
+        .gap(if phone { 20.0 } else { 16.0 })
+        .children(who_fields(s, t, phone))
         .children(super::code_hire::copied(s, t, phone))
         .child(role)
-        .child(field(t, "Runs on", phone, runs_on(s, t, phone, locked)).child(runs_on_hint(s, t, phone)));
-    if e.in_code {
-        body = body.children(super::code_hire_brain::fields(s, t));
-    } else if e.id.is_none() {
-        body = body.children(super::code_hire_brain::acting_note(s, t, phone));
-    }
-    let editing = e.id.is_some();
-    if !editing {
-        let open = s.crew_ui.more_open;
-        body = body.child(field(t, "Apps", phone, super::hire::apps(s, t, phone, locked))).child(
-            row()
-                .key("crew-hire-more")
-                .role("button")
-                .label("More options")
-                .expanded(open)
-                .focusable(true)
-                .min_h(if phone { 44.0 } else { 32.0 })
-                .items_center()
-                .gap(6.0)
-                .radius(6.0)
-                .hover(t.colors.row_hover)
-                .child(
-                    icon(
-                        if open {
-                            &i::CHEVRON_DOWN
-                        } else {
-                            &i::CHEVRON_RIGHT
-                        },
-                        14.0,
-                    )
-                    .color(t.colors.muted_foreground),
-                )
-                .child(
-                    text("More options")
-                        .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0))
-                        .color(t.colors.secondary_foreground),
-                )
-                .child(note(t, "Title, model", phone))
-                .on_press(|s: &mut State| s.crew_ui.more_open = !s.crew_ui.more_open),
-        );
-    }
-    if editing || s.crew_ui.more_open {
-        body = body
-            .child(field(t, "Title", phone, title_input(s, t, "Title", phone)))
-            .child(field(t, "Model", phone, model_input(s, t, phone)));
-    }
-    let body = body.children(problems(s, t, phone)).thin_bar(t);
-    let foot = if phone { ButtonSize::Touch } else { ButtonSize::Sm };
-    let footer = row()
-        .w_full()
-        .gap(8.0)
-        .justify_end()
-        .child(cancel_button(s, t, ButtonVariant::Secondary, foot))
-        .child(save_button(s, t, foot));
-    (body, footer)
+        .children(brain_fields(s, t, phone))
+        .children(if e.in_code {
+            super::code_hire_brain::fields(s, t)
+        } else {
+            super::code_hire_brain::acting_note(s, t, phone).into_iter().collect()
+        })
+        .child(field(t, "Apps", phone, super::hire::apps(s, t, phone, locked(s))))
 }
 
-/// One field-like control: "Agent · model", a Recommended tag, and the menu chevron.
-pub(super) fn runs_on(s: &State, t: &'static Tokens, phone: bool, locked: bool) -> El {
-    let e = s.crew_ui.editor.as_ref().expect("open editor");
+/// Cancel and Hire under the form, where they stay on screen however long the form is.
+pub(super) fn foot(s: &State, t: &'static Tokens, phone: bool) -> El {
+    let size = if phone { ButtonSize::Touch } else { ButtonSize::Sm };
+    let save = save_button(s, t, size);
+    let edge = if phone { 16.0 } else { 24.0 };
+    col()
+        .key("crew-hire-foot")
+        .w_full()
+        .px(edge)
+        .pt(12.0)
+        .pb(12.0 + if phone { safe_area_bottom() } else { 0.0 })
+        .gap(8.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], t.colors.border)
+        .children(problems(s, t, phone))
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .justify_end()
+                .child(cancel_button(s, t, ButtonVariant::Secondary, size))
+                .child(if phone { save.grow(1.0) } else { save }),
+        )
+}
+
+/// What the form calls an agent it lists: Crew by the AI's name, Code by the agent's own.
+fn agent_label(e: &Editor, id: &str, name: &str) -> String {
+    if e.in_code { name.to_owned() } else { model::setup::agents::crew_name(id, name) }
+}
+
+/// The AI, a Recommended tag, and the menu chevron.
+pub(super) fn runs_on(s: &State, t: &'static Tokens, phone: bool) -> El {
+    let e = open_editor(s);
     let agent = s.session.composer.agents.iter().find(|a| a.id == e.agent);
-    let model = if e.model.text.trim().is_empty() {
-        "Agent default"
-    } else {
-        e.model.text.trim()
-    };
-    let words = agent.map_or_else(
-        || "Choose an agent".to_owned(),
-        |a| format!("{} · {model}", a.name),
-    );
+    let words = agent.map_or_else(|| "Pick one".to_owned(), |a| agent_label(e, &a.id, &a.name));
     let recommended = agent.is_some()
         && super::members::recommended_agent(&s.session.composer.agents) == Some(e.agent.as_str());
-    let size = if phone { 15.0 } else { 14.0 };
+    picker_button(s, t, "crew-runs-on", RUNS_MENU, phone)
+        .label(format!("{} {words}", brain_title(e)))
+        .children(agent.map(|a| {
+            let data = crate::agent_icons::agent_ref_data(s, &a.id, Some(a.name.as_str()));
+            crate::agent_icons::glyph(s, t, &data, 16.0)
+        }))
+        .child(picker_words(t, &words, phone))
+        .children(recommended.then(|| {
+            text("Recommended")
+                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
+                .color(t.colors.muted_foreground)
+        }))
+        .child(chevrons(t))
+}
+
+/// A field that opens `menu`, before its words.
+pub(super) fn picker_button(s: &State, t: &'static Tokens, key: &'static str, menu: &'static str, phone: bool) -> El {
+    let locked = locked(s);
     row()
-        .key("crew-runs-on")
+        .key(key)
         .role("button")
-        .label(format!("Runs on {words}"))
-        .expanded(s.overlays.is_open(RUNS_MENU))
+        .expanded(s.overlays.is_open(menu))
         .focusable(!locked)
         .disabled(locked)
+        .focus_ring(2.0, -2.0, t.colors.focus_ring)
         .w_full()
-        .h(if phone { 44.0 } else { 40.0 })
+        .h(if phone { 44.0 } else { 36.0 })
         .px(12.0)
         .gap(8.0)
         .items_center()
@@ -468,31 +482,27 @@ pub(super) fn runs_on(s: &State, t: &'static Tokens, phone: bool, locked: bool) 
         .fill(t.colors.card)
         .border(1.0, t.colors.border.alpha(0.6))
         .hover(t.colors.row_hover)
-        .children(agent.map(|a| {
-            let data = crate::agent_icons::agent_ref_data(s, &a.id, Some(a.name.as_str()));
-            crate::agent_icons::glyph(s, t, &data, 16.0)
-        }))
-        .child(
-            text(words)
-                .font(sans(size, 400.0, 20.0))
-                .color(t.colors.foreground)
-                .single_line()
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        )
-        .children(recommended.then(|| {
-            text("Recommended")
-                .font(sans(size, 400.0, 20.0))
-                .color(t.colors.muted_foreground)
-        }))
-        .child(icon(&i::CHEVRONS_UP_DOWN, 14.0).color(t.colors.muted_foreground))
-        .on_press(|s: &mut State| {
-            if s.overlays.is_open(RUNS_MENU) {
-                s.close(RUNS_MENU);
-            } else if s.crew_ui.editor.as_ref().is_some_and(|e| !e.saving) {
-                s.close(super::face_picker::FACE_POPOVER);
-                s.overlays.open(RUNS_MENU);
+        .on_press(move |s: &mut State| {
+            let open = s.overlays.is_open(menu);
+            for other in [RUNS_MENU, MODEL_MENU, super::code_hire_page::START_MENU, super::face_picker::FACE_POPOVER] {
+                s.close(other);
+            }
+            if !open && s.crew_ui.editor.as_ref().is_some_and(|e| !e.saving) {
+                s.overlays.open(menu);
             }
         })
+}
+
+pub(super) fn picker_words(t: &Tokens, words: &str, phone: bool) -> El {
+    text(words.to_owned())
+        .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
+        .color(t.colors.foreground)
+        .single_line()
+        .truncate()
+        .grow(1.0)
+        .min_w(0.0)
+}
+
+pub(super) fn chevrons(t: &Tokens) -> El {
+    icon(&i::CHEVRONS_UP_DOWN, 14.0).color(t.colors.muted_foreground)
 }

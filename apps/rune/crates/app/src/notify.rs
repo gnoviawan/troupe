@@ -291,13 +291,16 @@ impl State {
             {
                 continue;
             }
+            if self.crew_keeps_quiet(&event) {
+                continue;
+            }
             let session_id = event.session_id();
             let session = self.session.chat.acp.sessions.get(session_id);
             let project = session
                 .and_then(|s| s.rest.get("projectId"))
                 .and_then(Value::as_str)
                 .and_then(|id| self.project_name(id));
-            let title = self.chat_notice_title(session_id);
+            let title = self.crew_chat_name(session_id).or_else(|| self.chat_notice_title(session_id));
             let notice = crate::push::chat_notice(&event, project.as_deref(), title.as_deref(), self.push.hide_content);
             self.post_notice(notice);
         }

@@ -14,6 +14,8 @@ use super::routine_app::count_today;
 use super::routines::{RUNS_READ, RunsOf};
 use crate::State;
 
+/// The question about a run that comes due while the computer sleeps.
+pub(super) const ASLEEP: &str = "If your computer is asleep";
 pub(super) const MISSED_LABELS: [&str; 2] = ["Run when it wakes", "Skip it"];
 
 pub(super) fn missed_at(missed: Missed) -> Option<usize> {
@@ -47,9 +49,9 @@ pub(super) fn held(s: &State, member: &str, at: i64) -> bool {
 /// Why nothing runs right now, over the routines of a paused member.
 pub(super) fn paused_note(s: &State, t: &Tokens, m: &CrewMemberView, phone: bool) -> Option<El> {
     let words = if m.paused {
-        format!("{} is paused. Their routines don't run until you resume them.", m.name)
+        format!("{0} is paused. Routines wait until you resume {0}.", m.name)
     } else if held(s, &m.id, crate::ids::now_ms() as i64) {
-        "Your crew is paused. Routines don't run until you resume it.".to_owned()
+        "Your crew is paused. Routines wait until you resume it.".to_owned()
     } else {
         return None;
     };
@@ -68,9 +70,9 @@ pub(super) fn runs_failed(t: &'static Tokens, key: &str, of: RunsOf, phone: bool
     read_failed(t, key, "Could not read the runs.", phone, move |s| s.retry_runs(&of))
 }
 
-/// The same for the crew's hand-offs.
+/// The same for the work teammates gave each other.
 pub(super) fn hand_offs_failed(t: &'static Tokens, key: &str, phone: bool) -> El {
-    read_failed(t, key, "Could not read the hand-offs.", phone, State::retry_hand_offs)
+    read_failed(t, key, "Could not read who gave work to whom.", phone, State::retry_hand_offs)
 }
 
 pub(super) fn read_failed(t: &'static Tokens, key: &str, words: &str, phone: bool, retry: impl Fn(&mut State) + 'static) -> El {
@@ -115,7 +117,8 @@ pub(super) fn try_again(t: &'static Tokens) -> El {
 pub(super) fn stops_words(s: &State, member: &str) -> Option<String> {
     let list = &s.crew_ui.routines.list;
     let count = list.count(member).filter(|n| *n > 0)?;
-    let stops = if count == 1 { "Their routine stops.".to_owned() } else { format!("Their {count} routines stop.") };
+    let name = s.crew_name(member);
+    let stops = if count == 1 { format!("{name}'s routine stops.") } else { format!("{name}'s {count} routines stop.") };
     let now = crate::ids::now_ms() as i64;
     let tomorrow = |r: &&CrewRoutine| {
         let due = |at: &i64| local_time::is_tomorrow(*at, now) && !held(s, member, *at);
