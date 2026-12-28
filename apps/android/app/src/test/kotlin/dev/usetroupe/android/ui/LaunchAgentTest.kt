@@ -9,10 +9,14 @@ import dev.usetroupe.android.core.data.session.LaunchPicks
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.feature.chat.composer.BannerAction
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
+import dev.usetroupe.android.session.LinkState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -193,5 +197,44 @@ class LaunchAgentTest {
         runCurrent()
         assertEquals("goose", vm.agent)
         assertTrue(vm.state.value.canLaunch)
+    }
+
+    @Test
+    fun agentsThatCouldNotBeReadSaySoAndCanBeReadAgain() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace(chats = listOf(chat("c1", goose)), entries = emptyList()).apply { agentsLoaded.value = false }
+        val sessions = FakeSessions(ws)
+        val vm = LauncherViewModel(sessions, computerName = flowOf("Studio"), compute = main.dispatcher)
+        backgroundScope.launch { vm.state.collect {} }
+        vm.open("p-web")
+        runCurrent()
+        assertNull("they are on their way", vm.state.value.banner)
+
+        ws.agentsUnread.value = true
+        runCurrent()
+        assertEquals("Could not read the agents on Studio.", vm.state.value.banner?.title)
+        assertEquals("Try again", vm.state.value.banner?.action?.label)
+        val answer = CompletableDeferred<Unit>()
+        ws.agentReads = answer
+        vm.onEvent(LauncherEvent.BannerActionTapped(BannerAction.TryAgain))
+        vm.onEvent(LauncherEvent.BannerActionTapped(BannerAction.TryAgain))
+        runCurrent()
+        assertEquals("a second tap asks nothing more", 1, ws.agentRefreshes)
+        assertEquals("Reading the agents on Studio…", vm.state.value.banner?.title)
+        assertNull("it works on it", vm.state.value.banner?.action)
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals("Could not read the agents on Studio.", vm.state.value.banner?.title)
+
+        sessions.setLink(LinkState.Reconnecting(attempt = 1))
+        runCurrent()
+        assertNull("the page says that the computer is away", vm.state.value.banner)
+
+        sessions.setLink(LinkState.Connected(write = true))
+        ws.agentsUnread.value = false
+        ws.agentEntries.value = all
+        ws.agentsLoaded.value = true
+        runCurrent()
+        assertNull(vm.state.value.banner)
+        assertEquals("goose", vm.agent)
     }
 }

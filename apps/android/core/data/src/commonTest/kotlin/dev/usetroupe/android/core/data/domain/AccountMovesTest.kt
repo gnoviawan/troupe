@@ -268,6 +268,23 @@ class AccountMovesTest : PlatformTest() {
     }
 
     @Test
+    fun `a mode picked while a second call finds the agent there is set before the notice`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped { startsOutsidePlanMode(it) }
+        s.h.link.refuse(WsRequestType.SetMode, "acp_error", "Plan mode is off.")
+        assertIs<MoveResult.Failed>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        s.h.link.respond(WsRequestType.SetMode, Empty)
+        val reads = s.h.link.hold(claude.methods.listAccounts.type)
+
+        val moved = async { s.h.moves.goOn(chat, s.limit, AccountFrames.WORK) }
+        val picked = async { s.h.actions.pick(chat, ControlPick.Mode("plan")) }
+        reads.complete(Unit)
+
+        assertIs<MoveResult.Moved>(moved.await())
+        assertEquals(ControlResult.Ok, picked.await())
+        assertEquals(listOf("set_mode", "set_mode", "send_prompt"), s.h.frames(setOf("set_mode", "send_prompt")))
+    }
+
+    @Test
     fun `an agent other chats run on stays`() = runTest(UnconfinedTestDispatcher()) {
         val s = stopped(others = "sess-other")
 
@@ -715,7 +732,9 @@ class AccountMovesTest : PlatformTest() {
         s.h.link.refuse(setChat, "forbidden", "`set_chat_claude_account` requires write capability; this connection is view-only")
         assertEquals(MoveResult.ViewOnly, s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
         s.h.link.refuse(setChat, "claude_account_signed_out", "Work is not signed in.")
+        val reads = s.h.link.callsOf(claude.methods.listAccounts.type).size
         assertEquals(MoveResult.SignedOut("Work is not signed in."), s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        assertEquals(2, s.h.link.callsOf(claude.methods.listAccounts.type).size - reads, "the list was wrong, so it is read again")
 
         assertEquals(listOf("set_chat_claude_account", "set_chat_claude_account"), s.moveFrames)
     }

@@ -32,6 +32,7 @@ import dev.usetroupe.android.feature.chat.composer.ComposerNotice
 import dev.usetroupe.android.feature.chat.composer.LimitWay
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
+import dev.usetroupe.android.session.LinkState
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.Locale
@@ -121,6 +122,7 @@ class UsageMappingTest {
         assertEquals("Client account", row(accounts(workName = "Client account")).name)
         assertEquals("AccountUse", AccountUse("me@example.com", "x").toString().substringBefore('('))
         assertFalse("me@example.com" in AccountUse("me@example.com", "x").toString())
+        assertFalse("me@example.com" in ComposerNotice.Limit("Claude limit reached", "The limit on me@example.com is used up.", LimitWay.Account("me@example.com")).toString())
     }
 
     @Test
@@ -244,8 +246,8 @@ class UsageMappingTest {
     private val chat = SessionId("c1")
     private val later = limit.copy(resetsAt = Fixtures.NOW + 3_600_000)
 
-    private fun TestScope.open(ws: FakeWorkspace, clock: () -> Long = { Fixtures.NOW }): ChatViewModel {
-        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), clock = clock, compute = main.dispatcher, computerName = flowOf("Studio"))
+    private fun TestScope.open(ws: FakeWorkspace, clock: () -> Long = { Fixtures.NOW }, sessions: FakeSessions = FakeSessions(ws)): ChatViewModel {
+        val vm = ChatViewModel(sessions, InMemoryLastPlaceStore(), clock = clock, compute = main.dispatcher, computerName = flowOf("Studio"))
         backgroundScope.launch { vm.composer.collect {} }
         vm.show("c1")
         runCurrent()
@@ -286,6 +288,61 @@ class UsageMappingTest {
         ws.limits.value = emptyMap()
         runCurrent()
         assertNull("the agent goes on", vm.composer.value.notice)
+    }
+
+    @Test
+    fun theWordsAboutMissingRightsGoWhenTheRightsCome() = runTest(main.dispatcher) {
+        val ws = stopped().apply { moveResult = { _, _ -> MoveResult.ViewOnly } }
+        val sessions = FakeSessions(ws)
+        val vm = open(ws, sessions = sessions)
+        vm.onComposer(ComposerEvent.GoOn)
+        runCurrent()
+        assertEquals("This phone may only look, so it cannot move the chat.", vm.limit?.text)
+
+        sessions.setLink(LinkState.Connected(write = false))
+        runCurrent()
+        assertEquals("This phone may only look, so it cannot move the chat.", vm.limit?.text)
+        sessions.setLink(LinkState.Connected(write = true))
+        runCurrent()
+        assertTrue(vm.limit!!.text, vm.limit!!.text.startsWith("The 5-hour limit on Work resets"))
+    }
+
+    @Test
+    fun theWordsAboutASignInGoWhenItIsDone() = runTest(main.dispatcher) {
+        fun signedIn(it: Boolean) = AccountsState.Loaded(
+            ProviderAccounts(
+                AccountProvider.Claude,
+                AccountsSnapshot(listOf(AccountEntry(work, "Work", builtin = true, signedIn = true), AccountEntry(personal, "Personal", signedIn = it)), work),
+            ),
+        )
+        val ws = stopped().apply { moveResult = { _, _ -> MoveResult.SignedOut("Personal is not signed in.") } }
+        ws.accountState(AccountProvider.Claude).value = signedIn(true)
+        val vm = open(ws)
+        vm.onComposer(ComposerEvent.GoOn)
+        runCurrent()
+        assertEquals("the list can be behind", "Personal was signed out. Sign in to it, then go on.", vm.limit?.text)
+
+        ws.accountState(AccountProvider.Claude).value = signedIn(false)
+        runCurrent()
+        assertEquals("Personal was signed out. Sign in to it, then go on.", vm.limit?.text)
+        ws.accountState(AccountProvider.Claude).value = signedIn(true)
+        runCurrent()
+        assertTrue(vm.limit!!.text, vm.limit!!.text.startsWith("The 5-hour limit on Work resets"))
+        assertEquals(LimitWay.Account("Personal"), vm.limit?.way)
+    }
+
+    @Test
+    fun openAgainSaysThatTheChatIsOpenWhenItsAgentRunsAlready() = runTest(main.dispatcher) {
+        val ws = stopped().apply { moveResult = { limit, _ -> MoveResult.MovedElsewhere(limit.alternatives.first()) } }
+        val vm = open(ws)
+        vm.onComposer(ComposerEvent.GoOn)
+        runCurrent()
+        assertEquals(LimitWay.Reopen, vm.limit?.way)
+
+        vm.onComposer(ComposerEvent.ResumeChat)
+        runCurrent()
+        assertEquals("The chat is open. Try again to go on.", vm.limit?.text)
+        assertEquals(LimitWay.Retry, vm.limit?.way)
     }
 
     @Test

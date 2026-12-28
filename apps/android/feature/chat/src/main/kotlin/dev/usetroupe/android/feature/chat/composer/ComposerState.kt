@@ -259,7 +259,10 @@ sealed interface ComposerNotice {
         val way: LimitWay? = null,
         /** The chat restarts, or moves to another agent, so no way on is open now. */
         val busy: Boolean = false,
-    ) : ComposerNotice
+    ) : ComposerNotice {
+        /** The words name an account, which can be an email. */
+        override fun toString(): String = "Limit(way=$way, busy=$busy)"
+    }
 
     /** `ChatStoppedNotice`: the chat is closed. */
     @Immutable

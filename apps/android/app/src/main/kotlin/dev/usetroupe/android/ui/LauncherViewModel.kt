@@ -127,6 +127,8 @@ private data class LauncherLocal(
     val savedIn: List<String> = emptyList(),
     /** Home without a project got the words of a project that is gone. */
     val fromGone: Boolean = false,
+    /** The computer whose agents Try again reads now. */
+    val readsAgentsOf: String? = null,
     val assist: AssistLocal = AssistLocal(),
 ) {
     /** The picks made on [agentId]. A computer without that agent shows another one, which takes none of them. */
@@ -147,6 +149,8 @@ private data class LauncherData(
     val chats: List<ChatSummary> = emptyList(),
     /** [entries] and [chats] are what the computer has; until then some may still come. */
     val listed: Boolean = false,
+    /** The computer is there and [entries] could not be read. */
+    val unread: Boolean = false,
 )
 
 /** What [chatId] on [host] runs with. */
@@ -262,6 +266,8 @@ class LauncherViewModel(
         if (ws == null) return@flatMapLatest flowOf(LauncherData())
         combine(ws.projects, ws.agentEntries, ws.chats, combine(ws.agentsLoaded, ws.chatsLoaded) { agents, chats -> agents && chats }) { p, e, c, listed ->
             LauncherData(ws.hostId, p, e, c, listed)
+        }.combine(combine(ws.agentsUnread, sessions.links) { unread, links -> unread && links[ws.hostId] is LinkState.Connected }) { d, unread ->
+            d.copy(unread = unread)
         }
     }
 
@@ -530,9 +536,21 @@ class LauncherViewModel(
             is LauncherEvent.BannerActionTapped -> when {
                 event.action == BannerAction.OpenAgents -> _nav.tryEmit(LauncherNav.Agents)
                 local.value.error != null && current.canLaunch -> onEvent(LauncherEvent.Launch)
-                else -> viewModelScope.launch { sessions.workspace.value?.refresh() }
+                else -> sessions.workspace.value?.let { ws -> if (ws.agentsUnread.value) readAgents(ws) else viewModelScope.launch { ws.refresh() } }
             }
             else -> Unit
+        }
+    }
+
+    private fun readAgents(ws: HostWorkspace) {
+        if (local.value.readsAgentsOf == ws.hostId) return
+        local.update { it.copy(readsAgentsOf = ws.hostId) }
+        viewModelScope.launch {
+            try {
+                ws.refreshAgents()
+            } finally {
+                local.update { if (it.readsAgentsOf == ws.hostId) it.copy(readsAgentsOf = null) else it }
+            }
         }
     }
 
@@ -759,6 +777,7 @@ class LauncherViewModel(
         val banner = l.error?.let { LauncherBanner.setupFailed(entry?.name ?: "Agent", "Could not start", it) }
             ?: LauncherBanner.FromGone.takeIf { l.fromGone && l.projectId == null }
             ?: l.savedIn.takeIf { it.isNotEmpty() }?.let { LauncherBanner.savedIn(it) }
+            ?: LauncherBanner.agentsUnread(facts.computer, reading = l.readsAgentsOf == d.hostId).takeIf { entry == null && d.unread }
             ?: ChatMapping.banner(entry)
         return LauncherUiState(
             projectName = project?.name,

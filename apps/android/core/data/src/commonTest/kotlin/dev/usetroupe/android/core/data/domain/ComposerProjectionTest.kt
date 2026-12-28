@@ -14,6 +14,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -167,6 +168,37 @@ class ComposerProjectionTest : PlatformTest() {
         link.respond(WsRequestType.ListAcpCatalog, TroupeJson.decodeFromJsonElement(AcpCatalog.serializer(), Fixtures.json(Fixtures.CATALOG)))
         picker.refresh()
         assertTrue(picker.loaded.value)
+    }
+
+    @Test
+    fun `a list that did not come is unread until the next answer`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.refuse(WsRequestType.StoreRead, "not_found")
+        link.failWith(WsRequestType.ListAcpCatalog, RequestFailure.Timeout)
+        val picker = PickerRepository(link, backgroundScope)
+        runCurrent()
+        assertTrue(picker.unread.value, "nobody answered for the catalog")
+
+        link.failWith(WsRequestType.ListAcpCatalog, RequestFailure.Closed)
+        picker.refresh()
+        assertFalse(picker.unread.value, "the connection went away, which the app shows by itself")
+
+        link.refuse(WsRequestType.ListAcpCatalog, "internal")
+        picker.refresh()
+        assertTrue(picker.unread.value, "the computer refused the catalog")
+
+        link.refuse(WsRequestType.ListAcpCatalog, "not_implemented")
+        val answer = link.hold(WsRequestType.ListAcpCatalog)
+        backgroundScope.launch { picker.refresh() }
+        runCurrent()
+        assertTrue(picker.unread.value, "still true while it is read again")
+        answer.complete(Unit)
+        runCurrent()
+        assertFalse(picker.unread.value, "an older computer has no catalog, and that is all there is to say")
+
+        link.respond(WsRequestType.ListAcpCatalog, TroupeJson.decodeFromJsonElement(AcpCatalog.serializer(), Fixtures.json(Fixtures.CATALOG)))
+        picker.refresh()
+        assertFalse(picker.unread.value)
     }
 
     @Test
