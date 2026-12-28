@@ -2320,6 +2320,7 @@ Not covered:
 - What the member's agent does by itself after its turn, such as after a background command, counts for that turn. The host notices it only when the agent shows text or a tool call. A request of a native sub-agent that comes before that, and before the message that gave it the work, is judged by its earlier work.
 - What a background command of a turn brings has no turn of its own. The member's agent may go on with it in a later turn, and that work is judged by the later turn.
 - When a sub-agent [reported other work](#act), the member's own requests ask. The mode of the running turn stays as it is, and the next turn takes the member's own mode. In a mode that does something unasked, such as Claude `acceptEdits`, the agent sends the host no request for that, so there is nothing to ask about.
+- A request of the chat itself that reaches the host before the report is judged by the turn alone.
 - A report counts until the end of the next turn. What the agent still does with it after that is judged by the turn that runs then.
 - A report that the agent does not show counts only once the sub-agent ends, or not at all when the agent does not report its sub-agents. For a sub-agent started with `subagent_start` it counts when the member's chat reads the result, or gets a wake for it; not when only a sub-agent of the chat reads it.
 - A wake for a sub-agent whose chat turn is not known, such as one an older host started before an update, asks, whatever the chat did since.
