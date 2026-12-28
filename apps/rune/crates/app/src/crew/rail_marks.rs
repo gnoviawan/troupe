@@ -241,8 +241,8 @@ fn moved(at: i64, now: i64) -> String {
 }
 
 /// This member's share of [`super::today::things_waiting`]: their requests, the jobs that stand
-/// still, plus their home chat when it needs the user for something else. The same for their chats that no list has: the
-/// home chat says where those are.
+/// still, plus their home chat when it needs the user for something else. The same for their chats
+/// that no list has: the home chat says where those are.
 pub(super) fn member_waiting(s: &State, member: &CrewMemberView) -> usize {
     let approvals = &s.crew_ui.approvals;
     let asked = approvals
