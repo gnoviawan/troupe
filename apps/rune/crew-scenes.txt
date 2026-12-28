@@ -12,6 +12,8 @@ code-crew-home
 code-crew-home-empty
 code-crew-menu
 code-crew-new-group
+code-crew-rail 1440x900
+code-crew-rail-folded 1440x900
 crew-about
 crew-about-routines
 crew-activity
@@ -94,6 +96,9 @@ crew-offers-answered
 crew-offers-view-only
 crew-pause-all
 crew-paused
+crew-rail 1440x900
+crew-rail-folded 1440x900
+crew-rail-phone 390x844 320x640
 crew-routine-app
 crew-routine-app-details 1440x900 390x844 320x640
 crew-routine-app-edit 1440x900 390x844 320x640

@@ -318,7 +318,7 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Ve
     }
 }
 
-/// The member's face acting out its home chat. A paused member is dimmed and holds still.
+/// The member's face acting out its home chat. A paused member is dimmed and sleeps.
 pub fn avatar(
     s: &State,
     m: &model::crew::CrewMemberView,
@@ -329,18 +329,19 @@ pub fn avatar(
         &m.id,
         m.rest.get("avatar").and_then(serde_json::Value::as_str),
     );
-    let motion = if m.paused {
-        ui::crew_face::Motion::Still
+    let paused = super::rail_marks::is_paused(s, m);
+    let motion = if paused {
+        ui::crew_face::Motion::Asleep
     } else {
         motion
     };
     let state = match motion {
-        ui::crew_face::Motion::Still => model::crew_face::FaceState::Idle,
+        ui::crew_face::Motion::Still | ui::crew_face::Motion::Asleep => model::crew_face::FaceState::Idle,
         _ => s.crew_face_state(m.chat_id.as_deref()),
     };
     s.crew_faces
         .view(face, state, side, motion)
         // Beside a long line on a phone it keeps its size.
         .min_w(side)
-        .opacity(if m.paused { 0.5 } else { 1.0 })
+        .opacity(if paused { 0.5 } else { 1.0 })
 }

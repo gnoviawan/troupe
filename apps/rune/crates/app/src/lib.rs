@@ -252,6 +252,8 @@ mod crew_page_switch_tests;
 #[cfg(test)]
 mod crew_shell_tests;
 #[cfg(test)]
+mod crew_rail_tests;
+#[cfg(test)]
 mod crew_transcript_tests;
 mod device_trust;
 mod device_trust_access;
@@ -1593,6 +1595,11 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about", crew::about_scene),
             ("crew-member-working", crew::working_scene),
             ("crew-switch", crew::switch_scene),
+            ("crew-rail", crew::rail_scene),
+            ("crew-rail-folded", crew::rail_folded_scene),
+            ("crew-rail-phone", crew::rail_phone_scene),
+            ("code-crew-rail", crew::code_rail_scene),
+            ("code-crew-rail-folded", crew::code_rail_folded_scene),
             ("crew-shell", crew::shell_scene),
             ("crew-shell-phone", crew::shell_phone_scene),
             ("crew-members", crew::members_scene),

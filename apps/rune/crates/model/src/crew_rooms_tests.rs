@@ -300,8 +300,9 @@ fn scopes_steps_and_activity_read_back() {
     let steps = parse_steps(&json!({"steps": [{"id": "a", "title": "Read the sheet", "status": "completed", "startedAt": 5, "finishedAt": 905}, 3]}));
     assert_eq!((steps.len(), steps[0].took_ms(), steps[0].open()), (1, Some(900), false));
     assert!(parse_steps(&json!({})).is_empty());
-    let busy = parse_activity(&json!({"groups": [{"groupId": "shop-team", "running": 2, "lastAt": 0}], "handoffsRev": 0}));
-    assert_eq!(busy, [Activity { group_id: "shop-team".into(), running: 2 }]);
+    let busy = parse_activity(&json!({"groups": [{"groupId": "shop-team", "running": 2, "lastAt": 9}, {"groupId": "month-end"}]}));
+    let quiet = Activity { group_id: "month-end".into(), ..Activity::default() };
+    assert_eq!(busy, [Activity { group_id: "shop-team".into(), running: 2, last_at: 9 }, quiet]);
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! Crew rail: Today, members, groups, Settings. Empty sections show their zero state.
 //! The Troupe mark opens the Code / Crew menu on both workspaces.
 
+use model::chat_activity::needs_you_label;
 use model::crew::{CrewPage, WorkspaceMode};
 use model::shortcuts::format_key_for_display;
 use rune::{El, col, el, icon, row, text};
@@ -12,6 +13,8 @@ use ui::shell::{self, COLLAPSED_RAIL, TOP_ROW};
 use ui::type_::sans;
 
 use super::SWITCH_MENU;
+pub(super) use super::rail_marks::member_waiting;
+use super::rail_marks::{Marks, dot};
 use crate::State;
 
 pub(super) fn glyph(name: &str) -> &'static rune::Icon {
@@ -63,7 +66,6 @@ pub fn body(
     };
     let open = (!hiring).then_some(&s.crew.crew_page);
     let side = if phone { 44.0 } else { 28.0 };
-    let cell = if phone { 44.0 } else { 32.0 };
     let mut nav = col()
         .w_full()
         .pt(8.0)
@@ -79,8 +81,18 @@ pub fn body(
         CrewPage::Today,
     );
     let waiting = super::today::things_waiting(s);
-    if waiting > 0 && !(collapsed && !phone) {
-        today = today.child(count_pill(t, waiting, "crew-nav-Today-count", phone));
+    if waiting > 0 {
+        today = if collapsed && !phone {
+            let place = el().absolute(7.0, 7.0).size(16.0, 16.0);
+            let help = format!("Today · {}", needs_you_label(waiting));
+            today
+                .label(format!("Today, {}", needs_you_label(waiting)))
+                .help(help)
+                .help_side(rune::Side::Right)
+                .child(place.child(dot(t.colors.warning, t.colors.rail_ground, 16.0).key("crew-nav-Today-dot")))
+        } else {
+            today.child(count_pill(t, waiting, "crew-nav-Today-count", phone))
+        };
     }
     nav = nav.child(today);
     for (label, page, glyph_name) in [
@@ -99,7 +111,7 @@ pub fn body(
     }
     nav = nav.children(super::group_rail::rows(s, t, collapsed && !phone, side, phone));
     let blocked = s.crew.hire_blocked().is_some();
-    let add = shell::rail_button(t, &i::PLUS, "Hire a teammate", side, 14.0, hiring)
+    let add = shell::rail_button(t, &i::PLUS, "Hire someone", side, 14.0, hiring)
         .key("crew-hire-add")
         .disabled(blocked);
     let add = if blocked {
@@ -138,6 +150,11 @@ pub fn body(
         collapsed && !phone,
         CrewPage::Settings,
     );
+    let footer = if collapsed && !phone {
+        footer
+    } else {
+        footer.key("crew-settings").h(if phone { 44.0 } else { 32.0 })
+    };
     col()
         .w_full()
         .h_full()
@@ -148,41 +165,7 @@ pub fn body(
                 .w_full()
                 .px(if collapsed && !phone { 0.0 } else { 8.0 })
                 .pb(if collapsed && !phone { 10.0 } else { 8.0 })
-                .child(if collapsed && !phone {
-                    footer
-                } else {
-                    row()
-                        .w_full()
-                        .items_center()
-                        .gap(4.0)
-                        .child(
-                            shell::rail_button(t, &i::SLIDERS, "Settings", cell, 14.0, settings_on)
-                                .key("crew-settings")
-                                .on_press(|s: &mut State| s.open_crew_page(CrewPage::Settings)),
-                        )
-                        .child(
-                            shell::rail_button(t, &i::HELP_CIRCLE, "Help", cell, 14.0, false)
-                                .disabled(true)
-                                .focusable(false)
-                                .opacity(0.4)
-                                .help("Help is coming soon"),
-                        )
-                        .child(
-                            text(
-                                s.active_project()
-                                    .map_or("Workspace", |p| p.name.as_str())
-                                    .to_owned(),
-                            )
-                            .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
-                            .color(t.colors.secondary_foreground)
-                            .single_line()
-                            .truncate()
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .align(rune::Align::End)
-                            .pr(8.0),
-                        )
-                }),
+                .child(footer),
         )
 }
 
@@ -282,6 +265,7 @@ pub(super) fn switch_name(t: &Tokens, workspace: &str, phone: bool) -> El {
         .role("button")
         .label("Switch workspace")
         .focusable(true)
+        .focus_ring(2.0, 0.0, t.colors.focus_ring)
         .h(if phone { 44.0 } else { 28.0 })
         .px(4.0)
         .gap(if phone { 8.0 } else { 6.0 })
@@ -309,6 +293,7 @@ pub(super) fn mark_button(s: &State, t: &'static Tokens, layer: &mut Vec<El>, ph
         .radius(6.0)
         .hover(t.colors.row_hover)
         .focusable(true)
+        .focus_ring(2.0, 0.0, t.colors.focus_ring)
         .child(
             icon(&ui::shell::TROUPE_MARK, 18.0)
                 .color(t.colors.foreground)
@@ -321,32 +306,35 @@ pub(super) fn mark_button(s: &State, t: &'static Tokens, layer: &mut Vec<El>, ph
                 s.overlays.open(SWITCH_MENU);
             }
         });
-    switch_menu(s, t, layer, trigger, open)
+    switch_menu(s, t, layer, trigger, open, phone)
 }
 
 /// The Code / Crew menu. `trigger` is the mark (or another control) the menu hangs from.
-fn switch_menu(s: &State, t: &'static Tokens, layer: &mut Vec<El>, trigger: El, open: bool) -> El {
-    let platform = s.shortcuts.platform;
-    let code_key = format_key_for_display("ctrl+shift+1", platform);
-    let crew_key = format_key_for_display("ctrl+shift+2", platform);
+fn switch_menu(
+    s: &State,
+    t: &'static Tokens,
+    layer: &mut Vec<El>,
+    trigger: El,
+    open: bool,
+    phone: bool,
+) -> El {
+    let item = |name: &str, about: &str, glyph: &'static rune::Icon, chord: &str, mode: WorkspaceMode| {
+        let item = MenuItem::new(name)
+            .description(about)
+            .icon(glyph)
+            .picked(s.crew.mode == mode)
+            .on_select(move |s: &mut State| s.switch_workspace(mode));
+        // A phone has no keys to press.
+        if phone { item } else { item.shortcut(format_key_for_display(chord, s.shortcuts.platform)) }
+    };
     let menu = Menu::new(SWITCH_MENU)
         .name("Switch workspace")
-        .width(260.0)
+        // The narrowest phone is 320 wide.
+        .width(if phone { 296.0 } else { 320.0 })
+        .touch(phone)
         .open(open)
-        .item(
-            MenuItem::new("Code")
-                .description("Projects, agents and terminals")
-                .shortcut(code_key)
-                .checked(s.crew.mode == WorkspaceMode::Code)
-                .on_select(|s: &mut State| s.switch_workspace(WorkspaceMode::Code)),
-        )
-        .item(
-            MenuItem::new("Crew")
-                .description("Your helpers, in plain words")
-                .shortcut(crew_key)
-                .checked(s.crew.mode == WorkspaceMode::Crew)
-                .on_select(|s: &mut State| s.switch_workspace(WorkspaceMode::Crew)),
-        )
+        .item(item("Code", "Projects and terminals", &i::TERMINAL_SQUARE, "ctrl+shift+1", WorkspaceMode::Code))
+        .item(item("Crew", "People who work for you", &i::USERS, "ctrl+shift+2", WorkspaceMode::Crew))
         .on_close(|s: &mut State| s.close(SWITCH_MENU));
     menu.build(t, layer, trigger)
 }
@@ -385,6 +373,7 @@ fn phone_nav_row(t: &Tokens, glyph: &'static rune::Icon, label: &str) -> El {
         .radius(8.0)
         .hover(t.colors.row_hover)
         .focusable(true)
+        .focus_ring(2.0, 0.0, t.colors.focus_ring)
         .child(
             icon(glyph, 18.0)
                 .color(t.colors.muted_foreground)
@@ -404,6 +393,31 @@ fn phone_nav_row(t: &Tokens, glyph: &'static rune::Icon, label: &str) -> El {
 pub(super) const CODE_ROW: f32 = 30.0;
 pub(super) const CODE_FACE: f32 = 20.0;
 
+/// A row of the folded rail: its fill leaves the rail's edge free, and its face stands in line
+/// with the icons above it.
+pub(super) fn folded(row: El) -> El {
+    const WIDE: f32 = 44.0;
+    row.w(WIDE).ml((COLLAPSED_RAIL - WIDE) / 2.0).px(0.0).justify_center()
+}
+
+/// The name of a member or a group, with the moon of a paused one right behind it.
+pub(super) fn name_line(t: &Tokens, name: &str, marks: &Marks, phone: bool) -> El {
+    let (size, line) = if phone { (15.0, 20.0) } else { (12.0, 16.0) };
+    row()
+        .min_w(0.0)
+        .gap(if phone { 6.0 } else { 4.0 })
+        .items_center()
+        .child(
+            text(name.to_owned())
+                .font(sans(size, marks.weight(), line))
+                .color(t.colors.foreground)
+                .single_line()
+                .shrink()
+                .truncate(),
+        )
+        .children(marks.moon(t))
+}
+
 pub(super) fn member_row(
     s: &State,
     t: &'static Tokens,
@@ -413,58 +427,37 @@ pub(super) fn member_row(
     phone: bool,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
-    let mut e = row()
+    const FACE: f32 = 32.0;
+    let marks = Marks::of_member(s, member);
+    let face = super::member_view::avatar(s, member, FACE, ui::crew_face::Motion::Ambient);
+    let e = row()
         .key(format!("crew-member-{}", member.id))
         .role("button")
-        .label(member.name.clone())
+        .label(marks.label())
         .h(if phone { 64.0 } else { 44.0 })
-        .px(if collapsed { 0.0 } else { 12.0 })
+        .px(12.0)
         .gap(9.0)
         .items_center()
         .radius(8.0)
         .hover(t.colors.row_hover)
         .focusable(true)
-        .child(super::member_view::avatar(
-            s,
-            member,
-            32.0,
-            ui::crew_face::Motion::Ambient,
-        ));
-    if !collapsed {
-        e = e.child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .child(
-                    text(member.name.clone())
-                        .font(sans(
-                            if phone { 15.0 } else { 12.0 },
-                            500.0,
-                            if phone { 20.0 } else { 16.0 },
-                        ))
-                        .color(t.colors.foreground)
-                        .single_line()
-                        .truncate(),
-                )
-                .children((!member.job.is_empty()).then(|| {
-                    text(member.job.clone())
-                        .font(sans(
-                            if phone { 15.0 } else { 12.0 },
-                            400.0,
-                            if phone { 20.0 } else { 16.0 },
-                        ))
-                        .color(t.colors.muted_foreground)
-                        .single_line()
-                        .truncate()
-                })),
-        );
-    }
-    if !collapsed {
-        e = e.children(member_badge(s, t, member, phone));
-    }
-    if selected {
-        e = e.fill(t.colors.foreground.alpha(0.10));
-    }
+        .focus_ring(2.0, -2.0, t.colors.focus_ring);
+    let e = if collapsed {
+        folded(e).help(marks.help()).help_side(rune::Side::Right).child(marks.on_face(t, face, FACE))
+    } else {
+        let (size, line) = if phone { (15.0, 20.0) } else { (12.0, 16.0) };
+        let job = (!member.job.is_empty()).then(|| {
+            text(member.job.clone())
+                .font(sans(size, 400.0, line))
+                .color(t.colors.muted_foreground)
+                .single_line()
+                .truncate()
+        });
+        e.child(face)
+            .child(col().grow(1.0).min_w(0.0).child(name_line(t, &member.name, &marks, phone)).children(job))
+            .children(marks.trail(t, phone))
+    };
+    let e = if selected { e.fill(t.colors.foreground.alpha(0.10)) } else { e };
     e.on_press(on_press)
 }
 
@@ -476,10 +469,11 @@ pub(super) fn code_member_row(
     selected: bool,
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
+    let marks = Marks::of_member(s, member);
     row()
         .key(format!("crew-member-{}", member.id))
         .role("button")
-        .label(member.name.clone())
+        .label(marks.label())
         .w_full()
         .h(CODE_ROW)
         .pl(10.0)
@@ -489,80 +483,12 @@ pub(super) fn code_member_row(
         .radius(8.0)
         .hover(t.colors.row_hover)
         .focusable(true)
+        .focus_ring(2.0, -2.0, t.colors.focus_ring)
         .fill(if selected { t.colors.foreground.alpha(0.10) } else { rune::Color::TRANSPARENT })
         .child(super::member_view::avatar(s, member, CODE_FACE, ui::crew_face::Motion::Ambient))
-        .child(
-            text(member.name.clone())
-                .font(sans(12.0, 500.0, 16.0))
-                .color(t.colors.foreground)
-                .single_line()
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        )
-        .children(member_badge(s, t, member, false))
+        .child(name_line(t, &member.name, &marks, false).grow(1.0))
+        .children(marks.trail(t, false))
         .on_press(on_press)
-}
-
-/// The right side of a member row: Paused, how many things need you, a busy spinner, or New.
-fn member_badge(
-    s: &State,
-    t: &'static Tokens,
-    member: &model::crew::CrewMemberView,
-    phone: bool,
-) -> Option<El> {
-    if member.paused || s.crew.paused_at(crate::ids::now_ms() as u64) {
-        return Some(
-            text("Paused")
-                .key(format!("crew-member-{}-paused", member.id))
-                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
-                .color(t.colors.muted_foreground),
-        );
-    }
-    let waiting = member_waiting(s, member);
-    if waiting > 0 {
-        return Some(count_pill(
-            t,
-            waiting,
-            &format!("crew-member-{}-count", member.id),
-            phone,
-        ));
-    }
-    let activity = &s.rail.live.activity;
-    if member.chat_id.as_deref().and_then(|chat| activity.get(chat)).is_some_and(|a| a.busy) {
-        return Some(
-            ui::Spinner::new()
-                .size(12.0)
-                .label(format!("{} is working", member.name))
-                .build(t.colors.muted_foreground, false)
-                .key(format!("crew-member-{}-busy", member.id)),
-        );
-    }
-    model::crew_intro::is_new(member, activity, crate::ids::now_ms() as u64).then(|| {
-        text("New")
-            .key(format!("crew-member-{}-new", member.id))
-            .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
-            .color(t.colors.muted_foreground)
-    })
-}
-
-/// This member's share of [`super::today::things_waiting`]: their requests, plus their home
-/// chat when it needs the user for something else.
-pub(super) fn member_waiting(s: &State, member: &model::crew::CrewMemberView) -> usize {
-    let approvals = &s.crew_ui.approvals;
-    let asked = approvals
-        .pending()
-        .filter(|r| s.crew_approval_member(r).is_some_and(|m| m.id == member.id))
-        .count();
-    let chat = member.chat_id.as_deref().is_some_and(|chat| {
-        !approvals.pending().any(|r| r.session_id == chat)
-            && s.rail
-                .live
-                .activity
-                .get(chat)
-                .is_some_and(|record| model::chat_activity::chat_needs_you(Some(record), None))
-    });
-    asked + usize::from(chat)
 }
 
 /// The amber "● n" pill the design puts beside Today and a member who needs you.
@@ -600,7 +526,7 @@ fn hire_row(s: &State, t: &Tokens, collapsed: bool, phone: bool) -> El {
     let row = row()
         .key("crew-zero-Hire someone")
         .role("button")
-        .label("Hire a teammate")
+        .label("Hire someone")
         .w_full()
         .h(if phone { 44.0 } else { 36.0 })
         .px(12.0)
@@ -618,6 +544,7 @@ fn hire_row(s: &State, t: &Tokens, collapsed: bool, phone: bool) -> El {
     }
     row.hover(t.colors.row_hover)
         .focusable(true)
+        .focus_ring(2.0, 0.0, t.colors.focus_ring)
         .on_press(|s: &mut State| s.edit_crew_member(None))
 }
 
