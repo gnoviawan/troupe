@@ -90,6 +90,7 @@ fn a_phone_pauses_the_crew_from_the_menu_beside_the_headline() {
     tap_settled(&mut rt, "crew-today-more");
     tap_settled(&mut rt, "crew-today-menu-item0");
     assert!(rt.state.crew_ui.pause_all, "the question comes first");
+    assert!(!present(&rt, "crew-today-menu-menu"), "and the menu is gone");
 }
 
 #[test]

@@ -223,7 +223,10 @@ fn more(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El> {
         .touch(true)
         .placement(Placement::BottomEnd)
         .on_close(|s: &mut State| s.close(MENU))
-        .item(MenuItem::new("Pause crew").icon(&i::PAUSE).on_select(|s: &mut State| s.crew_ui.pause_all = true))
+        .item(MenuItem::new("Pause crew").icon(&i::PAUSE).on_select(|s: &mut State| {
+            s.close(MENU);
+            s.crew_ui.pause_all = true;
+        }))
         .overlay(t, layer, "crew-today-more");
     // The glyph, not its 44 px box, ends where the page does.
     Some(row().shrink_by(0.0).mt(-8.0).mr(-14.0).child(button))
