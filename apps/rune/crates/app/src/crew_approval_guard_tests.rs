@@ -3,15 +3,15 @@
 
 use client::ws::Command;
 use rune::Runtime;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use troupe_protocol::ws::WsRequestType;
 
-use crate::State;
 use crate::composer::Host;
 use crate::crew;
 use crate::crew::approval_guard::SETTLE_SECS;
 use crate::crew_approvals_tests::{ledger, requests_frame};
 use crate::tests::{present, runtime_with, tap};
+use crate::State;
 
 const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (390.0, 844.0)];
 
@@ -22,7 +22,7 @@ fn scene(make: fn(&mut State)) -> State {
 }
 
 /// The app's look at the cards, which it takes before each frame.
-fn look(rt: &mut Runtime<State>) {
+pub(crate) fn look(rt: &mut Runtime<State>) {
     let now = rt.clock();
     rt.update(|s, tx| {
         s.crew_approvals_tick(now, tx);
@@ -30,14 +30,14 @@ fn look(rt: &mut Runtime<State>) {
     rt.frame(0.016);
 }
 
-fn wait(rt: &mut Runtime<State>) {
+pub(crate) fn wait(rt: &mut Runtime<State>) {
     look(rt);
     rt.frame(SETTLE_SECS + 0.1);
     look(rt);
 }
 
 /// The requests answered so far, each with its option.
-fn answers(s: &State) -> Vec<(String, String)> {
+pub(crate) fn answers(s: &State) -> Vec<(String, String)> {
     let word = |payload: &Value, key: &str| payload[key].as_str().unwrap_or_default().to_owned();
     let sent = s.session.sync.sent.iter().filter_map(|c| match c {
         Command::Call {

@@ -355,29 +355,13 @@ impl State {
             .find(|r| r.session_id == session)
     }
 
-    /// The request a member chat draws in its transcript. None leaves the chat's own prompt
-    /// to ask: an older host, or a request the card has no button for.
-    pub(crate) fn crew_chat_request(&self, session: &str) -> Option<&ApprovalRequest> {
-        self.crew_member_for_chat(session).filter(|_| self.session.chat.loaded.contains(session))?;
-        self.card_request(session)
-    }
-
-    /// The request a member chat shows because it was answered here and the host's list has not
-    /// come yet: the card stays where it is until the line that takes its place.
-    pub(crate) fn crew_chat_answering(&self, session: &str) -> Option<(&ApprovalRequest, &Sent)> {
-        self.crew_member_for_chat(session)?;
-        let sent = self.crew_ui.approval.sent.iter().find(|(_, sent)| sent.prompt.session_id == session);
-        let (id, sent) = sent?;
-        self.crew_ui.approvals.get(id).filter(|r| r.is_pending()).map(|r| (r, sent))
-    }
-
     /// Whether an answer to this request is on its way, so that the card takes no second one.
     pub(crate) fn crew_answer_out(&self, id: &str) -> bool {
         self.crew_ui.approval.busy.contains(id) || self.crew_ui.approval.sent.contains_key(id)
     }
 
     /// An answer leaves. When the chat on screen holds the prompt, the card keeps it to stand on.
-    fn crew_answer_leaves(&mut self, id: &str) {
+    pub(super) fn crew_answer_leaves(&mut self, id: &str) {
         let acp = &self.session.chat.acp;
         if let Some(prompt) = acp.pending_permissions.get(id) {
             let said = acp.messages.get(&prompt.session_id).into_iter().flatten().map(|m| m.timestamp);
@@ -389,48 +373,12 @@ impl State {
         self.crew_ui.approvals.errors.remove(id);
     }
 
-    /// The request of a teammate's chat where Crew's reading view does not draw it: in Code, where
-    /// Crew shows the chat by its own address, and in the chat of their work for a group. Its card
-    /// stands over the message box there, or where the box would be, in place of the chat's own prompt.
-    pub(crate) fn crew_dock_request(&self, session: &str) -> Option<&ApprovalRequest> {
-        if !self.crew_asks_in(session) || self.crew_member_for_chat(session).is_some() {
-            return None;
-        }
-        self.card_request(session)
-    }
-
-    /// Whether a teammate's chat has nothing left to ask with `request_id`: the ledger says it was
-    /// answered, and the chat hears of it a moment later.
-    pub(crate) fn crew_answered(&self, session: &str, request_id: &str) -> bool {
-        self.crew_asks_in(session) && self.crew_ui.approvals.get(request_id).is_some_and(|r| !r.is_pending())
-    }
-
-    /// Whether what this chat asks is the crew's to answer: a teammate's own chat, or one the user
-    /// only reads.
-    fn crew_asks_in(&self, session: &str) -> bool {
-        self.crew_home_member(session).is_some() || self.crew.only_to_read(session)
-    }
-
-    /// The request a chat has waited the longest for, of those a card can answer. The ledger alone
-    /// says what waits: the chat forgets its own copy with the press, before the host has the answer.
-    fn card_request(&self, session: &str) -> Option<&ApprovalRequest> {
-        self.crew_ui.approvals.pending().find(|r| r.session_id == session && r.offer(false).answerable())
-    }
-
     /// The call behind a request, when its chat is here: it has everything. Also while the answer
     /// is on its way, when the chat has let go of its own prompt.
     pub(super) fn crew_call(&self, id: &str) -> Option<&Map<String, Value>> {
         let here = self.session.chat.acp.pending_permissions.get(id);
         let prompt = here.or_else(|| self.crew_ui.approval.sent.get(id).map(|sent| &sent.prompt));
         prompt.and_then(|p| p.tool_call.as_ref())
-    }
-
-    /// Whether the chat's own permission prompt stays hidden: the transcript draws the
-    /// request, or the ledger already says it was answered.
-    pub(crate) fn crew_covers_permission(&self, session: &str, request_id: &str) -> bool {
-        self.crew_chat_request(session).is_some()
-            || (self.crew_member_for_chat(session).is_some()
-                && self.crew_ui.approvals.get(request_id).is_some_and(|r| !r.is_pending()))
     }
 
     /// Whether an answered request still has its line: it resolved while this window watched, and

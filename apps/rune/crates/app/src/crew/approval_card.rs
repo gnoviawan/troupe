@@ -232,6 +232,12 @@ fn after(s: &State, t: &Tokens, r: &ApprovalRequest, phone: bool, place: Place) 
     (more > 0).then(|| muted(t, words, phone).key(format!("crew-approval-after-{}", r.request_id)))
 }
 
+/// The same under the chat's own prompt for request `id`.
+pub(crate) fn after_prompt(s: &State, t: &'static Tokens, id: &str, phone: bool) -> Option<El> {
+    let r = s.crew_ui.approvals.get(id)?;
+    after(s, t, r, phone, Place::Chat).map(|more| more.px(16.0).pt(8.0))
+}
+
 /// What can follow from a yes, right over the buttons.
 fn consequence(s: &State, t: &Tokens, r: &ApprovalRequest, phone: bool) -> Option<El> {
     let words = r.consequence(&s.crew_approval_name(r))?;
@@ -267,7 +273,11 @@ fn foot(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone
         return edit_foot(s, t, r, phone);
     }
     if !r.offer(false).answerable() {
-        // Nothing here can answer it; the chat's own prompt draws every option.
+        // Nothing here can answer it; the chat's own prompt draws every option, once it is there.
+        if place == Place::Chat {
+            let line = format!("The answers that {}'s AI offers are not here yet.", s.crew_approval_name(r));
+            return row().w_full().child(muted(t, line, phone).min_w(0.0).shrink().key(format!("crew-approval-no-answers-{id}")));
+        }
         return row().w_full().children(open_chat(s, t, r, phone).filter(|_| !words.missing.in_part()));
     }
     actions(s, t, r, words, phone, place)

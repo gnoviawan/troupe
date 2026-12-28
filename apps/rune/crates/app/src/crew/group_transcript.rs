@@ -237,7 +237,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         };
         content = content.children(marks.before(at as f64, said.map(|said| said as f64))).child(drawn.key(key(item)));
     }
-    let strays: Vec<&ApprovalRequest> = s.stray_requests(group).filter(|r| s.crew_comes_first(r, true)).collect();
+    let strays: Vec<&ApprovalRequest> = s.stray_requests(group).filter(|r| s.crew_turn_shows(r)).collect();
     let waiting: Vec<_> = s.stray_chats(&group.id).collect();
     if room.room.is_empty() && strays.is_empty() && waiting.is_empty() {
         return empty(&page);

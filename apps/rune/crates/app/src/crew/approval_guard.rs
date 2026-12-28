@@ -1,12 +1,11 @@
 //! A press on a request's card counts once the card has stood there for a moment. The card of the
 //! next request comes to stand where the last one's buttons were, so the second click of a double
 //! click would answer it unread. The chats' own prompt has the same pause on a phone
-//! (`ui::chat::approvals`).
+//! (`ui::chat::approvals`), and in a chat of the crew everywhere.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use model::crew_requests::ApprovalRequest;
-
+use super::approval_talk::Ask;
 use crate::State;
 
 pub(crate) const SETTLE_SECS: f64 = 0.4;
@@ -22,26 +21,6 @@ pub struct Stood {
 }
 
 impl State {
-    /// The requests that wait in the talk `r` is in, itself among them, oldest first. A turn in a
-    /// group has its own.
-    pub(super) fn crew_queue<'a>(
-        &'a self,
-        r: &'a ApprovalRequest,
-        in_turn: bool,
-    ) -> impl Iterator<Item = &'a ApprovalRequest> {
-        let same = move |x: &&ApprovalRequest| {
-            x.session_id == r.session_id && (!in_turn || x.turn_id == r.turn_id)
-        };
-        self.crew_ui.approvals.pending().filter(same)
-    }
-
-    /// Whether `r` is the one its talk shows: an answer never brings another card into place under
-    /// the pointer but the next one, and that one waits for [`SETTLE_SECS`].
-    pub(super) fn crew_comes_first(&self, r: &ApprovalRequest, in_turn: bool) -> bool {
-        let first = self.crew_queue(r, in_turn).next();
-        first.is_none_or(|first| first.request_id == r.request_id)
-    }
-
     /// A card by what it is and which buttons it has.
     fn crew_card_seen(&self, id: &str) -> String {
         let editing = self.crew_ui.approval.editing.contains(id);
@@ -50,13 +29,25 @@ impl State {
     }
 
     fn crew_cards(&self) -> BTreeSet<String> {
-        let first = |r: &&ApprovalRequest| {
-            self.crew_comes_first(r, false) || self.crew_comes_first(r, true)
-        };
-        let talks = self.crew_ui.approvals.pending().filter(first);
-        talks
-            .chain(self.crew_today_card())
-            .map(|r| self.crew_card_seen(&r.request_id))
+        let approvals = &self.crew_ui.approvals;
+        let prompts = &self.session.chat.acp.pending_permissions;
+        let chats = approvals.pending().map(|r| &r.session_id);
+        let chats: BTreeSet<&String> = chats
+            .chain(prompts.values().map(|p| &p.session_id))
+            .collect();
+        let asked = chats.into_iter().filter_map(|chat| self.crew_ask(chat));
+        let in_chats = asked.map(|ask| match ask {
+            Ask::Card(r) => &r.request_id,
+            Ask::Prompt(p) => &p.request_id,
+        });
+        let in_turns = approvals.pending().filter(|r| self.crew_turn_shows(r));
+        in_chats
+            .chain(
+                in_turns
+                    .chain(self.crew_today_card())
+                    .map(|r| &r.request_id),
+            )
+            .map(|id| self.crew_card_seen(id))
             .collect()
     }
 
@@ -78,6 +69,17 @@ impl State {
             page,
             since,
         };
+    }
+
+    /// Whether the chat's own prompt for `id` came to stand here just now.
+    pub(super) fn crew_prompt_too_early(&self, id: &str) -> bool {
+        let since = self
+            .crew_ui
+            .approval
+            .stood
+            .since
+            .get(&self.crew_card_seen(id));
+        since.is_some_and(|at| (0.0..SETTLE_SECS).contains(&(self.now - at)))
     }
 
     fn crew_card_settled(&self, id: &str, now: f64) -> bool {

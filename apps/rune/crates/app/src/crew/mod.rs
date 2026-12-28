@@ -33,8 +33,10 @@ mod app_source_view;
 mod app_source_words;
 pub(crate) mod approvals;
 mod approval_card;
-pub(crate) use approval_card::dock_card as approval_dock_card;
+pub(crate) use approval_card::{after_prompt as after_approval_prompt, dock_card as approval_dock_card};
 mod approval_contents;
+mod ask_scenes;
+pub use ask_scenes::{code_own_answers_scene, own_answers_scene, work_question_scene};
 pub(crate) mod approval_guard;
 mod approval_kept;
 mod approval_more_scenes;
@@ -63,6 +65,8 @@ pub(crate) mod about_state;
 mod about_tab;
 pub(crate) mod approval_settings;
 mod approval_settings_view;
+mod approval_talk;
+pub(crate) use approval_talk::Ask;
 mod box_scenes;
 pub use box_scenes::{
     group_draft_scene, group_nobody_scene, group_only_words_scene, group_read_already_scene, group_send_failed_scene,
@@ -267,7 +271,6 @@ mod turn_asks;
 mod work_scenes;
 pub use work_scenes::{code_work_scene, group_stray_scene, work_asked_scene, work_scene, work_waiting_scene};
 mod work_view;
-pub(crate) use work_view::work_requests;
 pub(crate) use transcript::{hired_words, view as member_transcript};
 mod zero;
 

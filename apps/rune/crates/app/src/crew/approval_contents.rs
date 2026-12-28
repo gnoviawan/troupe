@@ -3,9 +3,9 @@
 
 use model::crew_request_words::{Missing, Verb, Words};
 use model::crew_requests::ApprovalRequest;
-use rune::{El, col, row, text};
+use rune::{col, row, text, El};
 use theme::Tokens;
-use ui::type_::{MONO_SM, MONO_TOUCH, sans};
+use ui::type_::{sans, MONO_SM, MONO_TOUCH};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -210,11 +210,12 @@ fn missing(s: &State, r: &ApprovalRequest, words: &Words, away: bool) -> Option<
     let command = r.is_command();
     let message = r.verb() == Verb::Send;
     let doubt = || {
-        format!(
-            "If you aren't sure, press \"{}\" and ask {}.",
-            r.verb().no(),
-            s.crew_approval_name(r)
-        )
+        let name = s.crew_approval_name(r);
+        if !r.offer(false).answerable() {
+            return format!("If you aren't sure, ask {name}.");
+        }
+        let no = r.verb().no();
+        format!("If you aren't sure, press \"{no}\" and ask {name}.")
     };
     Some(match (words.missing, away) {
         (Missing::Nothing, _) => return None,

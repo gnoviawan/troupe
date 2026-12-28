@@ -188,26 +188,6 @@ fn name<'a>(seat: &Seat<'a>) -> &'a str {
     seat.name.unwrap_or(model::crew_activity::PAST)
 }
 
-/// The requests of a chat that is only read, when neither the card over it
-/// ([`State::crew_dock_request`]) nor the chat itself shows them: one the card has no button for, and
-/// one beside a question that stands in the card's place.
-pub(crate) fn work_requests(s: &State, t: &'static Tokens, chat: &str, phone: bool) -> Vec<El> {
-    let docked = s.crew_dock_request(chat).is_some() && !crate::chat_docks::standing_in(s, chat);
-    if docked || !s.crew.only_to_read(chat) {
-        return Vec::new();
-    }
-    let here = &s.session.chat.acp.pending_permissions;
-    let theirs = s
-        .crew_ui
-        .approvals
-        .pending()
-        .filter(|r| r.session_id == chat && !here.contains_key(&r.request_id))
-        .take(1);
-    theirs
-        .map(|r| super::approval_card::turn_card(s, t, r, phone))
-        .collect()
-}
-
 /// A teammate who waits for something that no turn on the page shows, last in the conversation
 /// like a request without its turn. The way to it is the chat.
 pub(super) fn stray_chat(p: &Talk, seat: &Seat<'_>) -> El {
