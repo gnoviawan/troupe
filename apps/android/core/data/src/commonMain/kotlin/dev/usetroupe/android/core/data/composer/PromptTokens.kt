@@ -190,13 +190,7 @@ internal val TOOL_WIRE_TEXT = mapOf(
 ).mapValues { (_, tools) -> "(Use $tools from the troupe MCP server)" }
 
 /** `TERMUL_TOOLS` labels by id: what a tool pill and a chat title show. */
-internal val TOOL_LABELS = mapOf(
-    "browser" to "Browser",
-    "canvas" to "Canvas",
-    "comu" to "Computer Use",
-    "automations" to "Automations",
-    "orchestrate" to "Orchestrate",
-)
+internal val TOOL_LABELS = TROUPE_TOOLS.associate { it.id to it.label }
 
 /**
  * `\uE00Cid\uE00D` becomes the tool's [text]; an unknown id stays as text, and a start with no

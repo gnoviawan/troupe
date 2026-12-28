@@ -13,6 +13,7 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -64,10 +65,11 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(dark) { followTheme(dark) }
             TroupeTheme(dark = dark) {
                 val hostsVm = viewModel { HostsViewModel(c.hosts, c.sessions, c.signIn, c.appState, offlineChats = c.offlineChats, deviceName = c.deviceName) }
+                val computerName = remember { combine(c.hosts.hosts, c.sessions.activeHostId) { hosts, id -> hosts?.firstOrNull { it.hostId == id }?.name } }
                 val launcherVm = viewModel {
                     LauncherViewModel(
                         c.sessions,
-                        computerName = combine(c.hosts.hosts, c.sessions.activeHostId) { hosts, id -> hosts?.firstOrNull { it.hostId == id }?.name },
+                        computerName = computerName,
                         lastPicks = c.launchPicks,
                     )
                 }
@@ -75,7 +77,7 @@ class MainActivity : ComponentActivity() {
                 val vms = AppViewModels(
                     hosts = hostsVm,
                     shell = shellVm,
-                    chat = viewModel { ChatViewModel(c.sessions, c.appState, starts = launcherVm.starts) },
+                    chat = viewModel { ChatViewModel(c.sessions, c.appState, starts = launcherVm.starts, computerName = computerName) },
                     launcher = launcherVm,
                     settings = viewModel {
                         SettingsViewModel(

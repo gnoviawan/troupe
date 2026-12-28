@@ -40,6 +40,7 @@ import dev.usetroupe.android.core.data.domain.SwitchGateInputs
 import dev.usetroupe.android.core.data.domain.SwitchOutcome
 import dev.usetroupe.android.core.data.domain.SwitchState
 import dev.usetroupe.android.core.data.domain.SwitchTarget
+import dev.usetroupe.android.core.data.domain.TranscriptFold
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.domain.pageTail
 import dev.usetroupe.android.core.data.github.GithubApi
@@ -62,11 +63,13 @@ import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
 import dev.usetroupe.android.core.net.ws.WsResult
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
@@ -235,6 +238,9 @@ interface HostWorkspace {
      * [controls] has them only for a chat this phone opened; null when the host kept none.
      */
     suspend fun storedControls(chatId: SessionId): SessionControls? = null
+
+    /** The last [messages] messages of [chatId] without opening it; null when the computer has none to give. */
+    suspend fun chatTail(chatId: SessionId, messages: Int): TranscriptModel? = null
 
     suspend fun reopen(chat: ChatSummary): ReopenResult
 
@@ -423,6 +429,9 @@ class DomainWorkspace(
     // Not seeded into the picker: held controls win over a page, so a stale one would stick.
     override suspend fun storedControls(chatId: SessionId): SessionControls? =
         link.pageTail(chatId, limit = 1)?.let { SessionControls(models = it.models, modes = it.modes, configOptions = it.configOptions.orEmpty()) }
+
+    override suspend fun chatTail(chatId: SessionId, messages: Int): TranscriptModel? =
+        link.pageTail(chatId, limit = messages)?.let { withContext(Dispatchers.Default) { TranscriptFold.fromHistory(chatId, it) } }
 
     override suspend fun reopen(chat: ChatSummary): ReopenResult = domain.actions.openChat(chat)
 

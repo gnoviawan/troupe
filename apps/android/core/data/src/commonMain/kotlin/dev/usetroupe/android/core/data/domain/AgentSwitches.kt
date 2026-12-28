@@ -367,7 +367,8 @@ class AgentSwitches(
         val config = picker.entryForConfig(target.configId)?.config
             ?: return rollBack(chat.id, attempt, SwitchStep.Spawning, SwitchBlock.UnknownAgent(target.configId).reason, flow)
         val summary = handoff.build(
-            transcripts.observe(chat.id)?.value ?: TranscriptModel(chat.id),
+            // The user can have left the chat while the message waited for the chats it names.
+            transcripts.lastSeen(chat.id) ?: TranscriptModel(chat.id),
             chat.agentConfigId?.let(picker::entryForConfig)?.name,
             draft,
         )

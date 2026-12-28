@@ -27,9 +27,13 @@ data class HandoffSummary(
     val displayBlocks: List<ContentBlock>,
 )
 
+/** How much of a chat a summary holds (`TranscriptBudget`). [wholeLastReply] keeps the last reply uncut when it fits. */
+private class Budget(val maxTurns: Int, val bodyChars: Int, val fragmentChars: Int, val wholeLastReply: Boolean)
+
 /**
  * The mid-chat agent switch's handoff prompt, ported byte for byte from
- * `components/chat/handoff-summary.ts` (`buildHandoffSummary`, `sanitizeHandoffWireBlocks`).
+ * `components/chat/handoff-summary.ts` (`buildHandoffSummary`, `sanitizeHandoffWireBlocks`), and the
+ * same summary for a chat that a message names (`buildConversationContext`).
  * ACP `session/new` takes no context, so the prior conversation reaches the new agent as a bounded
  * summary in its first prompt. Parity is pinned by `HandoffSummaryParityTest` against vectors the
  * TypeScript builder generates (`apps/android/tools/handoff-vectors`).
@@ -42,8 +46,9 @@ object Handoff {
     private const val GENERIC_AGENT_LABEL = "the previous agent"
     private const val ATTACHMENT_ONLY = "[shared an attachment]"
     private const val TRUNCATED_MARKER = "[… summary truncated …]"
-    private const val MAX_BODY_CHARS = 4000
-    private const val MAX_FRAGMENT_CHARS = 200
+
+    /** `CONVERSATION_CONTEXT_BUDGET`. */
+    private val CHAT = Budget(maxTurns = 12, bodyChars = 12_000, fragmentChars = 1_500, wholeLastReply = true)
 
     fun build(
         messages: List<HandoffMessage>,
@@ -53,7 +58,8 @@ object Handoff {
         maxTurns: Int? = null,
     ): HandoffSummary {
         val turnCap = if (maxTurns == null || maxTurns < 1) DEFAULT_MAX_TURNS else maxTurns
-        val body = transcriptBody(messages, toolCalls, turnCap)
+        // `HANDOFF_BUDGET`.
+        val body = transcriptBody(messages, toolCalls, Budget(turnCap, bodyChars = 4_000, fragmentChars = 200, wholeLastReply = false))
         val agentLabel = sanitizeFragment(agentName ?: "").jsTrim().ifEmpty { GENERIC_AGENT_LABEL }
         val summaryText = if (body.isEmpty()) {
             ""
@@ -74,6 +80,17 @@ object Handoff {
             displayBlocks = if (pendingDisplay.isEmpty()) emptyList() else listOf(ContentBlock.Text(pendingDisplay)),
         )
     }
+
+    /** What a message that names the chat [title] hands the agent of it (`buildConversationContext`). */
+    fun chatContext(title: String, messages: List<HandoffMessage>, toolCalls: List<WorkToolCall>, agentName: String?): String {
+        val body = transcriptBody(messages, toolCalls, CHAT)
+        val agent = contextLine(agentName.orEmpty()).ifEmpty { "an agent" }
+        return "Transcript of the Troupe chat \"${contextLine(title)}\" with $agent, attached by the user as context.\n\n" +
+            body.ifEmpty { "(This chat has no messages yet.)" }
+    }
+
+    /** A chat title or an agent name on one line, capped (`capContextFragment`). */
+    fun contextLine(value: String): String = truncateFragment(sanitizeFragment(value).jsTrim(), CHAT.fragmentChars)
 
     /**
      * The first prompt for a structured draft (pills, attachments): the summary as its own text
@@ -98,8 +115,7 @@ object Handoff {
     /** One summary line per fragment, so a newline inside one cannot break the line grammar. */
     private fun sanitizeFragment(value: String): String = sanitizeWireText(value).collapseJsWhitespace()
 
-    private fun truncateFragment(value: String): String =
-        if (value.length <= MAX_FRAGMENT_CHARS) value else value.substring(0, MAX_FRAGMENT_CHARS) + "…"
+    private fun truncateFragment(value: String, max: Int): String = if (value.length <= max) value else value.substring(0, max) + "…"
 
     private sealed interface Item {
         class Message(val message: HandoffMessage) : Item
@@ -136,10 +152,10 @@ object Handoff {
         return sanitizeFragment(if (message.role == MessageRole.Agent) stripTermulPlanFences(text) else text).jsTrim()
     }
 
-    private fun toolOneLiner(call: WorkToolCall): String {
+    private fun toolOneLiner(call: WorkToolCall, max: Int): String {
         val summary = describeToolCall(call)
         val parts = listOfNotNull(summary.verb, summary.primary, summary.detail).filter { it.jsTrim().isNotEmpty() }
-        return truncateFragment(sanitizeFragment(parts.joinToString(" ")).jsTrim())
+        return truncateFragment(sanitizeFragment(parts.joinToString(" ")).jsTrim(), max)
     }
 
     /** One user-to-user turn: the opening user text, if any, then agent and tool lines in arrival order. */
@@ -147,9 +163,15 @@ object Handoff {
         val lines = ArrayList<String>()
     }
 
-    private fun partitionTurns(items: List<Item>): List<Turn> {
+    /** Where the last agent reply stands, whole. */
+    private class LastReply(val turn: Turn, val index: Int, val whole: String)
+
+    private fun partitionTurns(items: List<Item>, budget: Budget): List<Turn> {
         val turns = ArrayList<Turn>()
         var current: Turn? = null
+        var last: LastReply? = null
+        // The lines after the last reply share its room.
+        var afterLast = 0
         fun openTurn(): Turn = current ?: Turn(null).also {
             turns += it
             current = it
@@ -157,13 +179,17 @@ object Handoff {
         for (item in items) {
             when (item) {
                 is Item.Tool -> if (item.call.kind?.value != "think") {
-                    val oneLiner = toolOneLiner(item.call)
-                    if (oneLiner.isNotEmpty()) openTurn().lines += "- $oneLiner"
+                    val oneLiner = toolOneLiner(item.call, budget.fragmentChars)
+                    if (oneLiner.isNotEmpty()) {
+                        openTurn().lines += "- $oneLiner"
+                        afterLast += "- $oneLiner\n".length
+                    }
                 }
                 is Item.Message -> {
                     val message = item.message
                     if (message.role == MessageRole.Thought || message.streaming) continue
-                    val text = truncateFragment(messageText(message))
+                    val whole = messageText(message)
+                    val text = truncateFragment(whole, budget.fragmentChars)
                     if (message.role == MessageRole.User && !message.subagentUpdate) {
                         val userText = when {
                             text.isNotEmpty() -> text
@@ -171,11 +197,21 @@ object Handoff {
                             else -> null
                         }
                         current = Turn(userText).also { turns += it }
+                        if (userText != null) afterLast += "User: $userText\n".length
                     } else if (text.isNotEmpty()) {
-                        openTurn().lines += "Agent: $text"
+                        val turn = openTurn()
+                        turn.lines += "Agent: $text"
+                        last = LastReply(turn, turn.lines.lastIndex, "Agent: $whole")
+                        afterLast = 0
                     }
                 }
             }
+        }
+        // `fitBodyBudget` pins up to two `User:` lines, the omission note and its own marker before the tail.
+        val pinned = 2 * (budget.fragmentChars + "User: …".length) + 128
+        val reply = last
+        if (budget.wholeLastReply && reply != null && reply.whole.length <= budget.bodyChars - pinned - afterLast) {
+            reply.turn.lines[reply.index] = reply.whole
         }
         return turns.filter { it.userText != null || it.lines.isNotEmpty() }
     }
@@ -183,8 +219,9 @@ object Handoff {
     private fun turnSection(turn: Turn): String =
         (listOfNotNull(turn.userText?.let { "User: $it" }) + turn.lines).joinToString("\n")
 
-    private fun transcriptBody(messages: List<HandoffMessage>, toolCalls: List<WorkToolCall>, maxTurns: Int): String {
-        val turns = partitionTurns(mergeByArrival(messages, toolCalls))
+    private fun transcriptBody(messages: List<HandoffMessage>, toolCalls: List<WorkToolCall>, budget: Budget): String {
+        val maxTurns = budget.maxTurns
+        val turns = partitionTurns(mergeByArrival(messages, toolCalls), budget)
         val capped = if (turns.size > maxTurns) turns.subList(turns.size - maxTurns, turns.size) else turns
         // The first user message anchors intent when the cap drops its turn; the omission line
         // counts only the turns neither kept nor anchored.
@@ -196,16 +233,16 @@ object Handoff {
             val dropped = turns.size - capped.size - (if (anchorDropped) 1 else 0)
             if (dropped > 0) frontMatter += "[… $dropped earlier turn${if (dropped == 1) "" else "s"} omitted …]"
         }
-        return fitBodyBudget(frontMatter, capped.map(::turnSection))
+        return fitBodyBudget(frontMatter, capped.map(::turnSection), budget.bodyChars)
     }
 
     /**
      * Over budget, the front matter and the first `User:` line stay pinned and the newest lines
      * fill the rest behind a truncation marker (`fitBodyBudget`).
      */
-    private fun fitBodyBudget(frontMatter: List<String>, turnSections: List<String>): String {
+    private fun fitBodyBudget(frontMatter: List<String>, turnSections: List<String>, maxChars: Int): String {
         val whole = (frontMatter + turnSections).joinToString("\n\n")
-        if (whole.length <= MAX_BODY_CHARS) return whole
+        if (whole.length <= maxChars) return whole
 
         val turnLines = turnSections.flatMap { it.split('\n') }
         val firstUser = turnLines.indexOfFirst { it.startsWith("User: ") }
@@ -215,7 +252,7 @@ object Handoff {
         val kept = ArrayList<String>()
         for (line in rest.asReversed()) {
             val candidate = (pinned + TRUNCATED_MARKER + line + kept).joinToString("\n")
-            if (candidate.length > MAX_BODY_CHARS) break
+            if (candidate.length > maxChars) break
             kept.add(0, line)
         }
         val marker = if (kept.size < rest.size) listOf(TRUNCATED_MARKER) else emptyList()
