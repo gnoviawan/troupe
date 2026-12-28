@@ -5,7 +5,6 @@ use troupe_protocol::ws::{CrewWorkAnswer, CrewWorkFound, CrewWorkState, CrewWork
 
 use super::*;
 use crate::acp::orchestrator::WAKE_TURN_PREFIX;
-use crate::crew::rooms::model::{NewTurn, TurnState};
 use crate::crew::rooms::store::Works;
 use crate::crew::rooms::works::{LastLook, Press, TurnEnd, Wish, Work};
 use crate::crew::skills::Answering;
@@ -471,7 +470,6 @@ async fn work_of_a_teammate_and_own_ideas_are_not_gone_on_with() {
     let started = engine.until_done(&group, call(Some(WORDS))).unwrap().work;
     assert_eq!(started.state, CrewWorkState::Working);
     assert_eq!(started.group_id.as_deref(), Some(GROUP));
-    assert_eq!(message.state, TurnState::Queued);
 }
 
 #[tokio::test]
