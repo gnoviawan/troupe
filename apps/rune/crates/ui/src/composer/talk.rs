@@ -3,10 +3,10 @@
 //! adds what only a chat has (files, `/`, waiting messages); a group and Today call
 //! [`message_box`].
 
-use rune::{El, col, row, text};
+use rune::{col, row, text, El};
 use theme::Tokens;
 
-use super::view::{Rows, card_surface, rows};
+use super::view::{card_surface, rows, Rows};
 use crate::type_::{TEXT_TOUCH, TEXT_XS};
 
 /// The box's corner, on the card and on the strip under it.
@@ -51,7 +51,8 @@ pub struct MessageBox {
 
 pub(super) fn strip(t: &Tokens, strip: Strip, phone: bool) -> El {
     let c = &t.colors;
-    let faces = (!strip.faces.is_empty()).then(|| row().gap(2.0).items_center().children(strip.faces));
+    let faces =
+        (!strip.faces.is_empty()).then(|| row().gap(2.0).items_center().children(strip.faces));
     row()
         .key(strip.key)
         .w_full()
@@ -65,7 +66,11 @@ pub(super) fn strip(t: &Tokens, strip: Strip, phone: bool) -> El {
             text(strip.words)
                 .role(if strip.failed { "alert" } else { "status" })
                 .font(if phone { TEXT_TOUCH } else { TEXT_XS })
-                .color(if strip.failed { c.destructive } else { c.muted_foreground })
+                .color(if strip.failed {
+                    c.destructive
+                } else {
+                    c.muted_foreground
+                })
                 .wrap()
                 .grow(1.0)
                 .min_w(0.0),
@@ -75,7 +80,14 @@ pub(super) fn strip(t: &Tokens, strip: Strip, phone: bool) -> El {
 /// The card on its strip.
 pub(super) fn tray(t: &Tokens, key: String, card: El, strip: El) -> El {
     let c = &t.colors;
-    col().key(key).w_full().radius(RADIUS).border(0.5, c.border).fill(c.muted).child(card).child(strip)
+    col()
+        .key(key)
+        .w_full()
+        .radius(RADIUS)
+        .border(0.5, c.border)
+        .fill(c.muted)
+        .child(card)
+        .child(strip)
 }
 
 /// The whole box, as wide as the column it is put in.

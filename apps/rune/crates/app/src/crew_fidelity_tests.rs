@@ -510,14 +510,14 @@ fn a_members_failed_turn_only_names_the_button_it_has() {
         s.session.chat.acp.messages.get_mut("crew-mia").expect("the transcript").push(serde_json::from_value(message).expect("a message"));
         runtime_with(s, (1280.0, 800.0))
     };
-    let told = |rt: &Runtime<State>, next: &str| shows_text(rt, &format!("Your teammate couldn’t finish this turn. {next}"));
+    let told = |rt: &Runtime<State>, next: &str| shows_text(rt, &format!("Something went wrong while Mia was working. {next}"));
     let retry = "chat-error-crew-mia-retry";
     // The host's notice after a limit is not the person's to send again, so there is no button.
     let rt = say("turn:claude-limit-1", SessionStatus::Active);
     assert!(present(&rt, "chat-error-crew-mia") && !present(&rt, retry));
-    assert!(told(&rt, "Send them a message to carry on."));
+    assert!(told(&rt, "Write to go on."));
     let rt = say("turn:1", SessionStatus::Active);
-    assert!(present(&rt, retry) && told(&rt, "Try it again."));
+    assert!(present(&rt, retry) && told(&rt, "Try again."));
     let rt = say("turn:claude-limit-1", SessionStatus::Error);
-    assert!(present(&rt, retry) && told(&rt, "Try resuming the conversation."));
+    assert!(present(&rt, retry) && told(&rt, "Try again."));
 }

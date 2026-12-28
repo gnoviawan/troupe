@@ -24,6 +24,11 @@ pub(crate) mod about_state;
 mod about_tab;
 pub(crate) mod approval_settings;
 mod approval_settings_view;
+mod box_scenes;
+pub use box_scenes::{
+    group_draft_scene, group_nobody_scene, group_only_words_scene, group_send_failed_scene, group_take_back_scene,
+    member_queued_scene, stopped_failed_scene, stopped_scene,
+};
 mod code_chat;
 pub(crate) use code_chat::{member_card, member_face, member_speaker};
 pub(crate) mod computer;
@@ -54,7 +59,9 @@ pub use first_run_scenes::{
 };
 pub(crate) mod first_run_view;
 mod group_composer;
+mod group_drafts;
 mod group_faces;
+mod group_history;
 mod group_new;
 mod group_page;
 mod group_parts;
@@ -98,6 +105,7 @@ mod local_time;
 pub(crate) mod look_dialog;
 mod member_view;
 pub(crate) mod members;
+mod message_box;
 mod notices;
 mod offer_scenes;
 pub use offer_scenes::{
@@ -151,7 +159,7 @@ mod scenes;
 pub use scenes::{
     about_scene, approval_settings_scene, code_collapsed_scene, code_expanded_scene, detailed_scene, faces_done_scene,
     faces_idle_scene, faces_working_scene, first_scene, hire_scene, let_go_scene, member_window_buttons_scene, members_scene,
-    pause_scene, paused_scene, phone_scene, simple_scene, stopped_scene, switch_scene,
+    pause_scene, paused_scene, phone_scene, simple_scene, switch_scene,
     working_scene,
 };
 mod settings_rail;

@@ -144,19 +144,6 @@ pub fn faces_done_scene(s: &mut State) {
     faces_scene(s, FaceState::Done);
 }
 
-pub fn stopped_scene(s: &mut State) {
-    simple_scene(s);
-    let mut session = serde_json::from_value::<model::acp::types::Session>(json!({"id":"crew-mia","agentId":"assistant","status":"closed","title":null,"activeTurn":false,"openTurnId":null})).expect("scene session");
-    session.status = model::acp::types::SessionStatus::Closed;
-    session.last_error = Some(Some(
-        "Resume failed: AcpTransportError: Resource not found".into(),
-    ));
-    s.session
-        .chat
-        .acp
-        .sessions
-        .insert("crew-mia".into(), session);
-}
 pub fn pause_scene(s: &mut State) {
     members_scene(s);
     s.crew_ui.pause_all = true;

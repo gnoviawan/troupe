@@ -53,12 +53,17 @@ crew-group-about
 crew-group-about-asks
 crew-group-approval
 crew-group-detailed
+crew-group-draft
 crew-group-empty
 crew-group-empty-rail
 crew-group-failed
 crew-group-limit
 crew-group-mention
 crew-group-new
+crew-group-nobody
+crew-group-only-words
+crew-group-send-failed
+crew-group-take-back
 crew-group-unsupported
 crew-group-waiting
 crew-group-window-buttons 1440x900 390x844 1024x768
@@ -85,6 +90,7 @@ crew-initiative-quiet
 crew-let-go
 crew-looking-around
 crew-member-detailed
+crew-member-queued
 crew-member-simple
 crew-member-window-buttons 1440x900 390x844 1024x768
 crew-member-working
@@ -124,6 +130,7 @@ crew-settings-approvals
 crew-settings-initiative
 crew-shell
 crew-stopped
+crew-stopped-failed
 crew-switch
 crew-today-first
 crew-today-first-day

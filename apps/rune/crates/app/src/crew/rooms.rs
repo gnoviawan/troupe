@@ -96,6 +96,8 @@ pub(crate) struct GroupRoom {
     pub(super) browse: crate::composer_keys::Browse,
     /// The draft as it went to the host, until the host answers.
     sending: Option<String>,
+    /// The message that is taken back, until the host answers.
+    taking: Option<String>,
     /// Why the last message was not taken.
     pub error: Option<String>,
     /// A file was offered, which a group does not take. Said until the draft changes.
@@ -122,6 +124,7 @@ impl Default for GroupRoom {
             saved: Default::default(),
             browse: Default::default(),
             sending: None,
+            taking: None,
             error: None,
             only_words: false,
             open_rows: BTreeSet::new(),
@@ -500,6 +503,10 @@ impl State {
     pub(crate) fn stop_group_request(&mut self, id: &str, act: Act) {
         let Some(request) = self.running_group_request(id) else { return };
         if self.groups_locked().is_none() {
+            if act == Act::TakeBack {
+                let room = self.crew_ui.rooms.group_mut(id);
+                room.taking = room.room.unread_request().map(|message| message.text.clone());
+            }
             self.room_command(act.kind(), json!({"requestId": request}), RoomCall::Act(id.to_owned(), act));
         }
     }
@@ -556,6 +563,11 @@ impl State {
                     // Stop answers with a count; the watch brings the stopped turns.
                     if let Some(turn) = value.as_ref().and_then(|v| v.get("turn")).filter(|turn| turn.is_object()) {
                         self.crew_ui.rooms.group_mut(&group).room.changed(&json!({"entries": [turn]}));
+                    }
+                    if act == Act::TakeBack
+                        && let Some(words) = self.crew_ui.rooms.group_mut(&group).taking.take()
+                    {
+                        self.put_group_words_back(&group, &words);
                     }
                 }
                 Err(e) => {

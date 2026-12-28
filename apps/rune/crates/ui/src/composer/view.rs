@@ -544,8 +544,10 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
     let stack = match spec.talk.take() {
         Some(talk) => talk::tray(t, tray, card, talk::strip(t, talk.strip, phone)),
         None => {
-            let foot = foot(t, &spec, hooks, &mut layer);
-            col().key(tray).w_full().gap(if phone { 4.0 } else { 6.0 }).child(card).child(foot)
+            // On a phone a teammate's row has only the context ring.
+            let empty = phone && matches!(spec.foot, Foot::Member { .. }) && !spec.usage.as_ref().is_some_and(|u| u.shown());
+            let foot = (!empty).then(|| foot(t, &spec, hooks, &mut layer));
+            col().key(tray).w_full().gap(if phone { 4.0 } else { 6.0 }).child(card).children(foot)
         }
     };
     // `useAttachmentDropZone`: files dragged from another app attach to this composer.

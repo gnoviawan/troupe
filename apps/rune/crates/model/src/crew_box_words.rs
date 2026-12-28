@@ -45,11 +45,18 @@ pub fn group(named: &[&str], lead: Option<&str>, busy: &[&str], paused: bool) ->
     let wait = match busy {
         [] => None,
         [one] => Some(format!("{one} is busy and gets to it after that.")),
-        more => Some(format!("{} are busy and get to it after that.", name_list(more))),
+        more => Some(format!(
+            "{} are busy and get to it after that.",
+            name_list(more)
+        )),
     };
     let paused = paused.then(|| "While your crew is paused, nobody passes work on.".to_owned());
     let more: Vec<String> = wait.into_iter().chain(paused).collect();
-    if more.is_empty() { who } else { format!("{who}. {}", more.join(" ")) }
+    if more.is_empty() {
+        who
+    } else {
+        format!("{who}. {}", more.join(" "))
+    }
 }
 
 #[cfg(test)]

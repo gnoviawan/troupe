@@ -13,6 +13,8 @@ use crate::composer::Host;
 
 /// The gap between a waiting card and what is under it.
 const CARD_GAP: f32 = 14.0;
+/// How wide a conversation with a teammate is in Crew.
+pub(crate) const MEMBER_COLUMN: f32 = 680.0;
 
 /// The bottom of `session_id`'s chat, 12 points under what is above and 24 over the edge;
 /// `place` is `Phone` in the phone workspace.
@@ -41,7 +43,13 @@ pub(crate) fn bottom(s: &State, t: &'static Tokens, session_id: &str, place: Pla
     let tray = (name == "composer-dock" && s.crew_member_for_chat(session_id).is_none()).then(|| crate::chat_agents_tray::agents_tray(s, t, session_id, place)).flatten();
     let stack = col().w_full().shrink().min_h(0.0).children(tray).children(prompt_cards(s, t, session_id, phone)).children(parts);
     let narrow = s.composer_narrow(&Host::Chat(session_id.to_owned()));
-    gutter(format!("{name}-{session_id}"), phone, narrow, 12.0, 24.0, stack).shrink().min_h(0.0)
+    // A teammate's message box is as wide as their words, and as far from the edge as a group's.
+    let (stack, edge) = if s.crew_member_for_chat(session_id).is_some() {
+        (stack.max_w(MEMBER_COLUMN).self_center(), if phone { 12.0 } else { 18.0 })
+    } else {
+        (stack, 24.0)
+    };
+    gutter(format!("{name}-{session_id}"), phone, narrow, 12.0, edge, stack).shrink().min_h(0.0)
 }
 
 /// The cards that wait on the user over the composer, each with its gap under it: the browser and

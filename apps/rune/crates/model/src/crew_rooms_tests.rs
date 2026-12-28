@@ -342,3 +342,20 @@ fn a_group_turns_post_is_told_from_a_persons_message() {
     assert_eq!(chat_marker("Routine · Shop team\n\nCount the beans."), None);
     assert_eq!(chat_marker("Which Group · is it?"), None);
 }
+
+#[test]
+fn the_messages_come_oldest_first_and_without_the_answers() {
+    let room = room(&[message("m2", 20), turn("t1", 2, json!({})), message("m1", 1)]);
+    assert_eq!(room.messages().iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["m1", "m2"]);
+}
+
+#[test]
+fn a_message_is_unread_only_while_everybody_it_goes_to_still_waits() {
+    let unread = |entries: &[Value]| room(entries).unread_request().map(|m| m.id.clone());
+    let waits = |id: &str, seq: i64| turn(id, seq, json!({"state": "queued", "startedAt": null}));
+    assert_eq!(unread(&[message("m1", 1), waits("t1", 2), waits("t2", 3)]).as_deref(), Some("m1"));
+    assert_eq!(unread(&[message("m1", 1), waits("t1", 2), turn("t2", 3, json!({}))]), None, "one of them reads it");
+    assert_eq!(unread(&[message("m1", 1), turn("t1", 2, json!({"state": "done"}))]), None, "it was answered");
+    // The host sends a page, which may begin after the message.
+    assert_eq!(unread(&[waits("t1", 2)]), None);
+}
