@@ -4,6 +4,7 @@ import dev.usetroupe.android.core.data.domain.PermissionCard
 import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QuestionCard
 import dev.usetroupe.android.core.data.domain.QueuedPrompt
+import dev.usetroupe.android.core.data.domain.StopResult
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.PermissionOption
@@ -16,6 +17,7 @@ import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.feature.chat.composer.ChangesRequest
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
+import dev.usetroupe.android.feature.chat.composer.ComposerNotice
 import dev.usetroupe.android.feature.chat.composer.DecisionTool
 import dev.usetroupe.android.feature.chat.composer.QuestionEvent
 import dev.usetroupe.android.feature.chat.composer.SendMode
@@ -136,6 +138,27 @@ class DecisionsComposerViewModelTest {
         runCurrent()
         assertEquals("Also run the linter", ws.submitted.single().third)
         assertTrue(vm.composer.value.draft.isBlank)
+    }
+
+    @Test
+    fun aTurnThatDidNotStopSaysWhyUntilItEnds() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live("c1") }
+        val vm = open(ws)
+        val prompt = ws.prompt(SessionId("c1")) as MutableStateFlow<PromptState>
+        prompt.value = PromptState(running = true)
+        ws.stopResult = StopResult.Failed(null, "The computer did not answer.")
+
+        vm.onComposer(ComposerEvent.Stop)
+        runCurrent()
+
+        val notice = vm.composer.value.notice as ComposerNotice.TurnError
+        assertEquals("The agent was not stopped." to "The computer did not answer.", notice.title to notice.message)
+        // Retry would send the draft or the last message again.
+        assertFalse(notice.canRetry)
+
+        prompt.value = PromptState()
+        runCurrent()
+        assertNull(vm.composer.value.notice)
     }
 
     @Test
