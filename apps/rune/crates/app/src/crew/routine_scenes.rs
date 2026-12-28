@@ -315,6 +315,17 @@ pub fn dialog_throw_away_scene(s: &mut State) {
     super::routine_dialog::leave(s);
 }
 
+/// The same over a changed routine that is saved already: that one stays.
+pub fn dialog_throw_changes_scene(s: &mut State) {
+    routines_scene(s);
+    s.edit_routine("sweep");
+    if let Some(draft) = &mut s.crew_ui.routines.dialog {
+        draft.message = rune::TextEdit::new("Sort the new emails, and flag what can't wait.");
+        draft.message_changed();
+    }
+    super::routine_dialog::leave(s);
+}
+
 /// An edit with its title turned into a field.
 pub fn dialog_rename_scene(s: &mut State) {
     routines_scene(s);

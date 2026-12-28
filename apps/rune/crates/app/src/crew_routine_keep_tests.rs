@@ -9,7 +9,7 @@ use crate::chat_strips::{device_timezone, user_timezone};
 use crate::crew::about_state::AboutTab;
 use crate::crew::routine_ask::AskNote;
 use crate::crew::routines::Then;
-use crate::crew_routines_tests::{answer, calls, dialog, routine, set_message, with};
+use crate::crew_routines_tests::{answer, calls, dialog, proposal, routine, set_message, with};
 use crate::tests::{present, runtime_with, tap_settled};
 use crate::{State, crew};
 
@@ -122,6 +122,29 @@ fn a_dialog_with_nothing_new_in_it_closes_at_once() {
             assert!(rt.state.crew_ui.routines.dialog.is_none() && !present(&rt, QUESTION), "{way}");
         }
     }
+}
+
+#[test]
+fn the_question_says_what_stays_of_a_routine_the_host_has() {
+    let cases: [(fn(&str) -> serde_json::Value, &str); 2] =
+        [(routine, "The routine stays as it was."), (proposal, "Mia's proposal stays.")];
+    for (stored, stays) in cases {
+        for (way, leave, size) in WAYS {
+            let mut s = with(&[stored("a")]);
+            s.edit_routine("a");
+            set_message(&mut s, WORDS);
+            let mut rt = runtime_with(s, size);
+            settle(&mut rt);
+            leave(&mut rt);
+            settle(&mut rt);
+            assert!(present(&rt, QUESTION) && says(&rt, "Throw your changes away?") && says(&rt, stays), "{way}");
+            assert!(!says(&rt, "It isn't saved yet, and what you filled in is lost."), "{way}");
+        }
+    }
+    let mut rt = runtime_with(filled(), DESKTOP);
+    escape(&mut rt);
+    settle(&mut rt);
+    assert!(says(&rt, "It isn't saved yet, and what you filled in is lost."), "a new one is not anywhere yet");
 }
 
 #[test]

@@ -15,7 +15,7 @@ use super::group_parts::{
     setting,
 };
 use super::groups::{Answers, Draft, NEW_ANSWERS, NEW_HOPS};
-use super::keep_draft::{Form, leave, question};
+use super::keep_draft::{Form, NEW, leave, question};
 use super::routine_parts::{FADE, choices, picker};
 use crate::State;
 
@@ -31,7 +31,8 @@ const LIST: f32 = 286.0;
 /// The form as something that is not lost by one wrong press.
 pub(super) static FORM: Form = Form {
     key: "crew-group-throw-away",
-    lost: "The group isn't made yet, and what you filled in is lost.",
+    title: |_| NEW,
+    lost: |_| "The group isn't made yet, and what you filled in is lost.".to_owned(),
     filled: |s| s.crew_ui.groups.draft.as_ref().is_some_and(Draft::filled),
     close: State::close_new_group,
 };

@@ -107,7 +107,7 @@ fn a_group_that_landed_after_all_takes_the_question_with_it() {
 
 #[test]
 fn delete_says_what_stops_and_who_works_now() {
-    let rest = "Work under way here stops. Its conversation is deleted. What teammates did in other chats stays.";
+    let rest = "Work under way here stops. The conversation and what each teammate did for it are deleted. Their own chats stay.";
     let mut s = live(crew::group_chat_scene);
     s.open_group_about("shop-team");
     s.crew_ui.groups.delete = Some("shop-team".into());

@@ -559,7 +559,9 @@ fn working_now(s: &State, group: &str) -> Option<String> {
 pub(super) fn delete_dialog(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let Some(group) = s.crew_ui.groups.delete.as_ref().and_then(|id| s.shown_group(id)) else { return };
     let now = working_now(s, &group.id).map_or_else(String::new, |who| format!("{who} working in it now. "));
-    let words = format!("{now}Work under way here stops. Its conversation is deleted. What teammates did in other chats stays.");
+    let words = format!(
+        "{now}Work under way here stops. The conversation and what each teammate did for it are deleted. Their own chats stay."
+    );
     ConfirmDialog::new("crew-group-delete", format!("Delete {}?", group.name), words)
         .variant(ConfirmVariant::Danger)
         .confirm_label("Delete group")

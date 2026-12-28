@@ -217,6 +217,7 @@ crew-routine-proposal
 crew-routine-rename
 crew-routine-sign-in
 crew-routine-throw-away
+crew-routine-throw-changes
 crew-routines
 crew-routines-empty
 crew-routines-failing

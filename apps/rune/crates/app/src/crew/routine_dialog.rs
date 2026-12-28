@@ -17,7 +17,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Segmented, Textarea};
 
 use super::form_rows::{choices_for, error, line, more, note, ringed, small_button, under, value};
-use super::keep_draft::{self, Form};
+use super::keep_draft::{self, CHANGES, Form, NEW};
 use super::routine_draft::{Draft, Field};
 use super::routine_parts::{ASLEEP, MISSED_LABELS, device_zone, missed_at, picker};
 use super::routines::Then;
@@ -39,10 +39,23 @@ const AROUND: f32 = 32.0 + 50.0 + 50.0 + 36.0 + 32.0;
 /// The dialog as a form that is not lost by one wrong press.
 pub(super) static FORM: Form = Form {
     key: "crew-routine-throw-away",
-    lost: "It isn't saved yet, and what you filled in is lost.",
+    title: |s| {
+        s.crew_ui.routines.dialog.as_ref().map_or(NEW, |draft| if draft.routine.is_some() { CHANGES } else { NEW })
+    },
+    lost,
     filled: |s| s.crew_ui.routines.dialog.as_ref().is_some_and(Draft::filled),
     close,
 };
+
+/// What throwing it away costs. A routine the host has stays there as it was, a proposal too.
+fn lost(s: &State) -> String {
+    let Some(draft) = &s.crew_ui.routines.dialog else { return String::new() };
+    match draft.proposal_of() {
+        Some(member) => format!("{}'s proposal stays.", s.crew_name(member)),
+        None if draft.routine.is_some() => "The routine stays as it was.".to_owned(),
+        None => "It isn't saved yet, and what you filled in is lost.".to_owned(),
+    }
+}
 
 /// A way out that can be pressed by mistake: Escape, a press beside it, the ✕ and a phone's Back.
 /// While a save is on the wire there is nothing to ask, and a refusal still finds the words.

@@ -545,6 +545,12 @@ impl Draft {
         self.routine.is_none() || self.proposed
     }
 
+    /// Whose proposal it is, while nobody has turned it on. Picking another member here does not
+    /// change that until it is saved.
+    pub fn proposal_of(&self) -> Option<&str> {
+        (self.routine.is_some() && self.proposed).then_some(self.home.as_str())
+    }
+
     /// The proposal that a save for another member takes the place of. The host never moves a
     /// routine between members, so that save makes a new one.
     pub fn replaces(&self) -> Option<&String> {

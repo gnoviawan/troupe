@@ -1709,6 +1709,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-routine-31st", crew::dialog_late_date_scene),
             ("crew-routine-31st-saved", crew::panel_late_date_scene),
             ("crew-routine-throw-away", crew::dialog_throw_away_scene),
+            ("crew-routine-throw-changes", crew::dialog_throw_changes_scene),
             ("crew-routine-rename", crew::dialog_rename_scene),
             ("crew-routine-delete", crew::routine_delete_scene),
             ("crew-routine-proposal", crew::dialog_proposal_scene),
