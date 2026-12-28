@@ -44,6 +44,9 @@ pub enum StartError {
     Paused,
     /// The chat was still busy when the wait ran out.
     Busy,
+    /// The same: something still runs there with an app the member does not
+    /// have any more.
+    KeepsApp,
     /// As many agents are open as this host may have, and all are at work.
     NoRoom,
     MemberGone,
@@ -298,7 +301,18 @@ pub(super) async fn send(
             // member has other apps or another sign-in: the next try opens it.
             Err(PromptTurnError::NotOwned) if !lost_agent => lost_agent = true,
             Err(error) if is_busy(&error) || matches!(error, PromptTurnError::NotOwned) => {
-                wait_for_chat(member, deadline, cancel).await?;
+                let keeps_app = matches!(
+                    error,
+                    PromptTurnError::Busy {
+                        keeps_app: true,
+                        ..
+                    }
+                );
+                let waited = wait_for_chat(member, deadline, cancel).await;
+                waited.map_err(|error| match error {
+                    StartError::Busy if keeps_app => StartError::KeepsApp,
+                    error => error,
+                })?;
             }
             Err(error) => {
                 log::warn!(

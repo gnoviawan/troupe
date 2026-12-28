@@ -100,7 +100,12 @@ pub enum PromptTurnError {
     NotOwned,
     /// A different turn is running for this session, or it is a crew member's
     /// and the host has no place for a turn of its own now.
-    Busy { session_id: String },
+    Busy {
+        session_id: String,
+        /// Its member has other apps now, and something still runs in the chat
+        /// with one that was taken away. That may take as long as it likes.
+        keeps_app: bool,
+    },
     /// A host turn to a crew member's chat while the member or the crew is
     /// paused.
     Paused(crate::crew::PausedTurn),
@@ -152,7 +157,7 @@ impl PromptTurnError {
     pub fn into_message(self) -> String {
         match self {
             Self::NotOwned => "session does not belong to the supplied live agent".to_string(),
-            Self::Busy { session_id } => format!("ACP_TURN_IN_PROGRESS: session {session_id}"),
+            Self::Busy { session_id, .. } => format!("ACP_TURN_IN_PROGRESS: session {session_id}"),
             Self::Paused(paused) => format!("{}: {paused}", crate::crew::PausedTurn::CODE),
             Self::Ended(ended) => format!("{}: {ended}", crate::crew::EndedChat::CODE),
             Self::CannotAsk(refusal) => {
@@ -355,6 +360,7 @@ pub(crate) async fn accept_host_turn(
             let place = crate::crew::rooms::place_for_turn_in(&session_id.0);
             place.map_err(|_| PromptTurnError::Busy {
                 session_id: session_id.0.clone(),
+                keeps_app: false,
             })?
         }
     };
@@ -402,6 +408,7 @@ pub(crate) async fn accept_host_turn(
         TurnClaim::DuplicateInFlight | TurnClaim::Busy => {
             return Err(PromptTurnError::Busy {
                 session_id: session_id.0,
+                keeps_app: false,
             });
         }
     }

@@ -436,7 +436,7 @@ async fn ask(payload: &Value, env: &HandlerEnv, crew: &Arc<CrewStore>) -> Result
     )
     .await
     .map_err(|error| match error {
-        StartError::Busy | StartError::NoRoom => Refusal::new(
+        StartError::Busy | StartError::KeepsApp | StartError::NoRoom => Refusal::new(
             "CREW_MEMBER_BUSY",
             "the member is still working; try again in a moment",
         ),

@@ -1993,6 +1993,11 @@ that does shows only the files.
   - `{ "place": { "kind": "group", "id": "grp-ads" } }`: the member works there. Kinds are those of
     [A member's chats](#a-members-chats). `{ "place": null }` is a place the host does not name: a
     group that `keepsToItself` or is gone. In that group's own conversation it is named.
+- `appsWait: true` beside `waitsFor: { "place": … }` says why the member is busy there: its apps
+  changed, and something, such as a command it left running, still works with one it had
+  before. The turn starts once nothing does, and fails with `waited_too_long` like any other.
+  It is left out otherwise, and by older hosts. A client that does not know it still says
+  where the member is busy.
 - `follows` is set on **late work**: what a member goes on to say or ask in the group's chat
   when no turn is waiting for it, after a sub-agent reported, after the 2 hours of a turn, or
   for an edited draft. Such an entry is a turn of its own, at the end of the conversation, with

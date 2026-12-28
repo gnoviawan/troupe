@@ -91,7 +91,7 @@ async fn begin(host: IdeaHost, idea: Idea, taken: Option<Taken>) {
             Err(error) => {
                 let why = match error {
                     StartError::Unavailable(reason) => reason,
-                    StartError::Busy | StartError::NoRoom => "busy",
+                    StartError::Busy | StartError::KeepsApp | StartError::NoRoom => "busy",
                     StartError::Paused => "paused",
                     StartError::CannotAsk(_) => "cannot_ask_first",
                     StartError::MemberGone | StartError::Cancelled => "gone",

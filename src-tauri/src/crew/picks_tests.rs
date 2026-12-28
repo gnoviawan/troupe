@@ -331,7 +331,7 @@ async fn a_message_in_a_group_waits_while_the_chat_works_with_an_app_taken_away(
     save(&crew, id, |member| apps(member, &[])).await;
 
     let sent = send_as_the_queue(&crew, id, &place, &config).await;
-    assert_eq!(sent.err(), Some(post::StartError::Busy));
+    assert_eq!(sent.err(), Some(post::StartError::KeepsApp));
     assert_eq!(crew.agent(&group).await, agent);
     assert_eq!(reopened_with(&crew, &group), [[""; 0]; 0]);
     crew.stop_agents().await;

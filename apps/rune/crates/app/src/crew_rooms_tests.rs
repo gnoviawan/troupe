@@ -699,6 +699,8 @@ fn each_waiting_row_says_what_it_waits_for() {
             s.apply(room_delta(&json!([turn("t-raka", 90, &paused)])));
         });
         assert!(says(&rt, "Waiting, Raka is paused."), "{size:?}");
+        let rt = runtime_with(scene(crew::group_waiting_apps_scene), size);
+        assert!(says(&rt, "Raka still runs something here, so the change to their apps waits."), "{size:?}");
     }
 }
 

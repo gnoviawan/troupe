@@ -828,6 +828,7 @@ fn read_turn_row(row: &Row<'_>) -> Result<Turn> {
         state: word(row, "state")?.unwrap_or(TurnState::Failed),
         waiting: wait.as_ref().map(|wait| wait.waiting),
         working: wait.as_ref().and_then(|wait| wait.working),
+        apps_wait: wait.as_ref().is_some_and(|wait| wait.apps_wait),
         waits_for: wait.and_then(|wait| wait.waits_for),
         reason: row.get("reason")?,
         question: parse(row, "question_json")?,
