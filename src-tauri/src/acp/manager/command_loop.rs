@@ -1022,9 +1022,11 @@ pub(super) async fn run_command_loop(
                 let cancel_rx = handles.cancel_rx;
                 let cancel_token = handles.cancel_token;
                 let mut idle_rx = handles.idle_rx;
-                driver_state
-                    .lock()
-                    .set_active_turn_id(&session_id.0, turn_id.clone());
+                {
+                    let mut state = driver_state.lock();
+                    state.set_active_turn_id(&session_id.0, turn_id.clone());
+                    state.set_active_prompt(&session_id.0, &content);
+                }
                 // The prompt turn takes over from any work the agent did on
                 // its own in this session.
                 if driver_state.lock().unprompted().end(&session_id.0) {

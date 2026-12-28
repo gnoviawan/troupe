@@ -360,6 +360,38 @@ async fn work_does_not_go_back_to_who_waits_for_it() {
     );
 }
 
+/// What the member is told is true: it is not when its asker gets no reply.
+#[tokio::test]
+async fn a_limit_or_an_asker_that_left_is_told_before_who_waits() {
+    let host = host(&["ana", "ben", "cleo"], Some("ana"));
+    let set_group = |members: &[&str], lead: &str| {
+        let mut small = group(members, Some(lead));
+        small.hop_cap = 1;
+        host.crew.upsert_group(small).unwrap();
+    };
+    set_group(&["ana", "ben", "cleo"], "ana");
+    let (turns, _ana_ends) = holds(1);
+    host.agent("ana", turns);
+    let (turns, _ben_ends) = holds(1);
+    host.agent("ben", turns);
+    let asker = host.send("Go", &[]).remove(0);
+    host.runs(&asker).await;
+    let to_ben = host.asked("ana", "ben");
+    host.runs(&to_ben).await;
+    let goes_back = || host.hand_off("ben", "ana").refused;
+    assert_eq!(goes_back(), Some(Refused::WaitsForYou), "it is no hop more");
+
+    set_group(&["ben", "cleo"], "ben");
+    assert_eq!(goes_back(), Some(Refused::NotInGroup));
+    set_group(&["ana", "ben", "cleo"], "ana");
+    assert_eq!(goes_back(), Some(Refused::WaitsForYou));
+    let limit = host.hand_off("ben", "cleo");
+    assert_eq!(limit.refused, Some(Refused::HopCap));
+    assert_eq!(goes_back(), Some(Refused::HopCap), "the user is told");
+    host.engine.stop_request(&asker.request_id).unwrap();
+    host.quiet().await;
+}
+
 /// The first try may have ended before the agent kept anything of it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_try_is_whole_for_the_agent_and_short_in_the_chat() {

@@ -35,6 +35,7 @@ mod background_commands;
 mod commands;
 mod drained;
 mod mode_switches;
+mod own_prompt;
 mod quota_hits;
 mod reopening;
 pub(crate) mod replay_import;
@@ -117,6 +118,8 @@ struct ActiveTurn {
     number: u64,
     /// The cancel signal, taken once a cancel has been signalled.
     cancel: Option<(oneshot::Sender<()>, CancellationToken)>,
+    /// The texts of its prompt (`own_prompt`).
+    prompt: Vec<String>,
 }
 
 /// Mutable state shared across a single agent's driver thread.
@@ -974,6 +977,7 @@ impl DriverState {
         let turn = ActiveTurn {
             number: self.last_turn,
             cancel: Some((cancel_tx, cancel_token.clone())),
+            prompt: Vec::new(),
         };
         self.active_turns.insert(session_id.to_string(), turn);
         self.idle_resets.insert(session_id.to_string(), idle_tx);

@@ -572,27 +572,62 @@ fn a_turn_of_the_members_own_chat_is_kept_while_it_asks() {
     assert_eq!(store.own_turn("ben-chat", "t-1").unwrap(), None);
 }
 
+/// Stores the message `id` and ben's answer to it without the columns that
+/// came after the first schema.
+fn write_as_an_older_host(db: &Connection, id: &str, text: &str) {
+    db.execute_batch("UPDATE room_rev SET value = value + 2")
+        .unwrap();
+    db.execute(
+        "INSERT INTO entry (id, rev, kind, group_id, request_id, text, created_at)
+         SELECT ?1, value - 1, 'message', ?2, ?1, ?3, 1 FROM room_rev",
+        params![id, GROUP, text],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO entry (id, rev, kind, group_id, request_id, text, created_at,
+             member_id, member_name, hire, cause, state, finished_at)
+         SELECT ?1 || '-turn', value, 'turn', ?2, ?1, ?3 || ', says ben', 1,
+             'ben', 'BEN', 1, 'message', 'done', 2 FROM room_rev",
+        params![id, GROUP, text],
+    )
+    .unwrap();
+}
+
+/// The owner goes back to an older host for a day.
+#[test]
+fn what_an_older_host_wrote_after_the_upgrade_is_told() {
+    let (store, dir) = store();
+    done(&store, &asker(&store, "ana"));
+    drop(store);
+    let db = Connection::open(dir.path().join(DB_FILE_NAME)).unwrap();
+    write_as_an_older_host(&db, "later", "While away");
+    drop(db);
+
+    let store = open(&dir);
+    let ana = asker(&store, "ana");
+    let missed = store.recent(&ana, 20).unwrap();
+    let told: Vec<_> = missed.posted.iter().map(|p| p.text.as_str()).collect();
+    assert_eq!(told, ["While away", "While away, says ben"]);
+    assert_eq!(missed.total, 2);
+}
+
 #[test]
 fn a_store_from_before_hand_offs_is_upgraded() {
     let dir = tempfile::tempdir().unwrap();
     let db = Connection::open(dir.path().join(DB_FILE_NAME)).unwrap();
     db.execute_batch(MIGRATIONS[0]).unwrap();
     db.pragma_update(None, "user_version", 1).unwrap();
-    db.execute(
-        "INSERT INTO entry (id, rev, kind, group_id, request_id, text, created_at)
-         VALUES ('old', 1, 'message', ?1, 'old', 'Hi', 1)",
-        params![GROUP],
-    )
-    .unwrap();
+    write_as_an_older_host(&db, "old", "Hi");
     drop(db);
 
     let store = open(&dir);
     assert_eq!(store.message_text("old").unwrap().as_deref(), Some("Hi"));
     let ana = asker(&store, "ana");
     let missed = store.recent(&ana, 20).unwrap();
-    assert_eq!(missed.total, 1, "what was posted before is not lost");
+    let told: Vec<_> = missed.posted.iter().map(|p| p.text.as_str()).collect();
+    assert_eq!(told, ["Hi", "Hi, says ben"], "nothing from before is lost");
     asked(&store, &ana, "ben");
-    assert_eq!(store.delete_group(GROUP).unwrap(), 4);
+    assert_eq!(store.delete_group(GROUP).unwrap(), 5);
     let requests: i64 = store
         .db
         .lock()
