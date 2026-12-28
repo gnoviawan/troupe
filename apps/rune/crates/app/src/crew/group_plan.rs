@@ -26,8 +26,11 @@ pub(super) fn card(p: &Page, turn: &Turn, foot: &mut Option<El>) -> Option<El> {
 /// The card with what `who` handed to others. A card takes the `foot`.
 pub(super) fn plan<'a>(p: &Page, key: &str, who: &str, rows: impl Iterator<Item = &'a Turn>, foot: &mut Option<El>) -> Option<El> {
     let c = &p.t.colors;
-    let mut rows = rows.peekable();
-    rows.peek()?;
+    let rows: Vec<&Turn> = rows.collect();
+    let alone = rows.len() == 1;
+    if rows.is_empty() {
+        return None;
+    }
     let mut out = col()
         .key(key.to_owned())
         .role("list")
@@ -36,18 +39,21 @@ pub(super) fn plan<'a>(p: &Page, key: &str, who: &str, rows: impl Iterator<Item 
         .radius(10.0)
         .fill(c.card)
         .border(1.0, c.border);
-    for (n, asked) in rows.enumerate() {
-        let line = plan_row(p, asked);
+    for (n, asked) in rows.into_iter().enumerate() {
+        let line = plan_row(p, asked, alone);
         out = out.child(if n == 0 { line } else { line.border_sides([1.0, 0.0, 0.0, 0.0], c.border) });
     }
     Some(out.children(foot.take().map(|foot| foot.px(12.0).py(6.0).border_sides([1.0, 0.0, 0.0, 0.0], c.border))))
 }
 
-fn plan_row(p: &Page, asked: &Turn) -> El {
+/// The state of the only row has nothing to stand under, so it ends at the card's edge.
+fn plan_row(p: &Page, asked: &Turn, alone: bool) -> El {
     let c = &p.t.colors;
     let open = p.room.open_rows.contains(&asked.id);
     let title = words::title(asked);
     let state = progress(p, asked).words;
+    let column = row().shrink_by(0.0).child(word(p, asked));
+    let column = if alone { column } else { column.w(state_column(p)) };
     let line = opens(p, asked, open)
         .label(format!("{}: {title}, {state}", asked.member_name))
         .w_full()
@@ -60,7 +66,7 @@ fn plan_row(p: &Page, asked: &Turn) -> El {
         .focus_ring(2.0, -2.0, c.focus_ring)
         .child(p.face(&asked.member_id, &asked.member_name, if p.phone { 24.0 } else { 20.0 }).key("face"))
         .child(text(title).font(p.body(400.0)).color(c.foreground).wrap_anywhere().max_lines(2).grow(1.0).min_w(0.0))
-        .child(row().w(state_column(p)).shrink_by(0.0).child(word(p, asked)));
+        .child(column);
     col().key(format!("crew-group-asked-{}", asked.id)).role("listitem").w_full().child(line).children(open.then(|| opened(p, asked)))
 }
 

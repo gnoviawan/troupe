@@ -342,7 +342,14 @@ fn a_store_from_before_the_mark_opens_and_an_older_host_reads_it_after() {
         .iter()
         .filter(|column| !known.contains(*column))
         .collect();
-    assert_eq!(later, ["entry.follows TEXT 0", "entry.waits_for TEXT 0"]);
+    assert_eq!(
+        later,
+        [
+            "entry.follows TEXT 0",
+            "entry.looked_json TEXT 0",
+            "entry.waits_for TEXT 0"
+        ]
+    );
     drop(db);
     assert!(news(&open(&dir)).done.is_empty(), "the mark is on disk");
 }

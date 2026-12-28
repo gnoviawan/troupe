@@ -9,7 +9,7 @@ use super::spinner::Spinner;
 use crate::motion::{quick, reduced_motion};
 use crate::paint::shadows;
 use crate::pointer::{TOUCH_TARGET, coarse, hit_area};
-use crate::type_::{TEXT_SM_MEDIUM, TEXT_XS_MEDIUM};
+use crate::type_::{TEXT_SM_MEDIUM, TEXT_TOUCH_MEDIUM, TEXT_XS_MEDIUM};
 
 /// The press squeeze of the main buttons (`active:scale-[0.97]`).
 pub const PRESS_SCALE: f32 = 0.97;
@@ -67,7 +67,7 @@ pub enum ButtonSize {
     IconXs,
     IconSm,
     IconLg,
-    /// The 44 px phone floor: `default`'s 16 px sides, at least 44 wide, with a 6 px invisible
+    /// The 44 px phone floor, with words of 15/24: `default`'s 16 px sides, at least 44 wide, with a 6 px invisible
     /// slop all round (`after:-inset-1.5`).
     Touch,
 }
@@ -108,7 +108,7 @@ impl ButtonSize {
             ButtonSize::Xs => (28.0, Some(8.0), 6.0, 12.0),
             ButtonSize::Sm => (36.0, Some(12.0), 8.0, 14.0),
             ButtonSize::Lg => (44.0, Some(32.0), 8.0, 14.0),
-            ButtonSize::Touch => (44.0, Some(16.0), 8.0, 14.0),
+            ButtonSize::Touch => (44.0, Some(16.0), 8.0, 15.0),
             ButtonSize::Icon => (40.0, None, 8.0, 14.0),
             ButtonSize::IconLg => (44.0, None, 8.0, 14.0),
             ButtonSize::IconXs => (24.0, None, 6.0, 14.0),
@@ -431,7 +431,11 @@ impl Button {
             _ => h,
         };
         let radius = if self.round { h / 2.0 } else { radius };
-        let font = if size < 14.0 { TEXT_XS_MEDIUM } else { TEXT_SM_MEDIUM };
+        let font = match size {
+            s if s < 14.0 => TEXT_XS_MEDIUM,
+            s if s > 14.0 => TEXT_TOUCH_MEDIUM,
+            _ => TEXT_SM_MEDIUM,
+        };
         let spinning = self.loading == Some(true);
         let has_lead = self.icon.is_some() || self.leading.is_some() || self.loading.is_some();
         // The size with a hit area larger than the drawing: `icon-xs`, reached at 40 px with a

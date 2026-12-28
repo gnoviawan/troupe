@@ -32,6 +32,11 @@ fn a_touch_button_is_44_with_its_label_padded_and_its_icon_square() {
     assert!(one[2] >= 44.0 && one[3] == 44.0, "a one-letter touch button is still 44 wide: {}", one[2]);
     let word = info(&run(|| Button::new("Paste").size(ButtonSize::Touch))).rect;
     assert!(word[2] >= 16.0 * 2.0 + 30.0, "a label keeps 16 px each side: {}", word[2]);
+    let line = |build: fn() -> Button| {
+        let rt = run(build);
+        rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Paste")).expect("the label").rect[3]
+    };
+    assert_eq!((line(|| Button::new("Paste").size(ButtonSize::Touch)), line(|| Button::new("Paste"))), (24.0, 20.0), "15/24 on a phone, 14/20 elsewhere");
 }
 
 #[test]

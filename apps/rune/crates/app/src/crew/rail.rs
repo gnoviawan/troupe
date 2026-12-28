@@ -42,7 +42,7 @@ pub(super) fn rail_bar(nav: El, t: &Tokens, folded: bool) -> El {
     if folded { nav.no_bar() } else { nav.thin_bar(t) }
 }
 
-/// Crew's rail body.
+/// Crew's rail body. A phone has `phone_lists` in its place.
 pub fn body(
     s: &State,
     t: &'static Tokens,
@@ -50,39 +50,31 @@ pub fn body(
     lights: f32,
     toggle: Option<El>,
     layer: &mut Vec<El>,
-    phone: bool,
 ) -> El {
     // The hire page is none of the rail's places: only its "+" shows as on. It stays open over
     // Settings while its save runs.
     let hiring = super::shell::hiring(s);
     if s.crew.crew_page == CrewPage::Settings && !hiring {
-        let head = phone.then(|| phone_header(s, t, layer));
-        return super::settings_rail::body(s, t, collapsed && !phone, lights, head);
+        return super::settings_rail::body(s, t, collapsed, lights, None);
     }
-    let header = if phone {
-        phone_header(s, t, layer)
-    } else {
-        header_with_mark(s, t, collapsed, toggle, lights, layer, "Crew")
-    };
+    let header = header_with_mark(s, t, collapsed, toggle, lights, layer, "Crew");
     let open = (!hiring).then_some(&s.crew.crew_page);
-    let side = if phone { 44.0 } else { 28.0 };
     let mut nav = col()
         .w_full()
         .pt(8.0)
-        .px(if collapsed && !phone { 0.0 } else { 8.0 })
+        .px(if collapsed { 0.0 } else { 8.0 })
         .gap(1.0);
     let mut today = nav_item(
-        phone,
         t,
         &i::SUN,
         "Today",
         open == Some(&CrewPage::Today),
-        collapsed && !phone,
+        collapsed,
         CrewPage::Today,
     );
     let waiting = super::today::things_waiting(s);
     if waiting > 0 {
-        today = if collapsed && !phone {
+        today = if collapsed {
             let place = el().absolute(7.0, 7.0).size(16.0, 16.0);
             let help = format!("Today · {}", needs_you_label(waiting));
             today
@@ -91,7 +83,7 @@ pub fn body(
                 .help_side(rune::Side::Right)
                 .child(place.child(dot(t.colors.warning, t.colors.rail_ground, 16.0).key("crew-nav-Today-dot")))
         } else {
-            today.child(count_pill(t, waiting, "crew-nav-Today-count", phone))
+            today.child(count_pill(t, waiting, "crew-nav-Today-count", false))
         };
     }
     nav = nav.child(today);
@@ -100,18 +92,17 @@ pub fn body(
         ("Activity", CrewPage::Activity, "History"),
     ] {
         nav = nav.child(nav_item(
-            phone,
             t,
             glyph(glyph_name),
             label,
             open == Some(&page),
-            collapsed && !phone,
+            collapsed,
             page,
         ));
     }
-    nav = nav.children(super::group_rail::rows(s, t, collapsed && !phone, side, phone));
+    nav = nav.children(super::group_rail::rows(s, t, collapsed, 28.0, false));
     let blocked = s.crew.hire_blocked().is_some();
-    let add = shell::rail_button(t, &i::PLUS, "Hire someone", side, 14.0, hiring)
+    let add = shell::rail_button(t, &i::PLUS, "Hire someone", 28.0, 14.0, hiring)
         .key("crew-hire-add")
         .disabled(blocked);
     let add = if blocked {
@@ -119,9 +110,9 @@ pub fn body(
     } else {
         add.on_press(|s: &mut State| s.edit_crew_member(None))
     };
-    nav = nav.child(section(t, "Crew", hire_help(s, add), phone));
+    nav = nav.child(section(t, "Crew", hire_help(s, add), false));
     if s.crew.members.is_empty() {
-        nav = nav.child(hire_row(s, t, collapsed && !phone, phone));
+        nav = nav.child(hire_row(s, t, collapsed));
     } else {
         for member in &s.crew.members {
             let id = member.id.clone();
@@ -132,8 +123,8 @@ pub fn body(
                 t,
                 member,
                 selected,
-                collapsed && !phone,
-                phone,
+                collapsed,
+                false,
                 move |s: &mut State| {
                     s.open_crew_member(&id);
                 },
@@ -142,29 +133,28 @@ pub fn body(
     }
     let settings_on = open == Some(&CrewPage::Settings);
     let footer = nav_item(
-        phone,
         t,
         &i::SLIDERS,
         "Settings",
         settings_on,
-        collapsed && !phone,
+        collapsed,
         CrewPage::Settings,
     );
-    let footer = if collapsed && !phone {
+    let footer = if collapsed {
         footer
     } else {
-        footer.key("crew-settings").h(if phone { 44.0 } else { 32.0 })
+        footer.key("crew-settings").h(32.0)
     };
     col()
         .w_full()
         .h_full()
         .child(header)
-        .child(rail_bar(nav, t, collapsed && !phone))
+        .child(rail_bar(nav, t, collapsed))
         .child(
             col()
                 .w_full()
-                .px(if collapsed && !phone { 0.0 } else { 8.0 })
-                .pb(if collapsed && !phone { 10.0 } else { 8.0 })
+                .px(if collapsed { 0.0 } else { 8.0 })
+                .pb(if collapsed { 10.0 } else { 8.0 })
                 .child(footer),
         )
 }
@@ -188,29 +178,6 @@ pub(super) fn section(t: &'static Tokens, title: &str, action: El, phone: bool) 
                 .grow(1.0),
         )
         .child(action)
-}
-
-fn phone_header(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
-    let mark = mark_button(s, t, layer, true);
-    row()
-        .key("crew-phone-rail-head")
-        .w_full()
-        .h(56.0)
-        .px(12.0)
-        .gap(8.0)
-        .items_center()
-        .child(mark)
-        .child(
-            text("Crew")
-                .font(sans(16.0, 500.0, 24.0))
-                .color(t.colors.foreground)
-                .grow(1.0),
-        )
-        .child(
-            ui::mobile::icon_button(t, glyph("X"), "Close navigation")
-                .key("crew-drawer-close")
-                .on_press(|s: &mut State| s.close(crate::DRAWER)),
-        )
 }
 
 fn header_with_mark(
@@ -340,7 +307,6 @@ fn switch_menu(
 }
 
 fn nav_item(
-    phone: bool,
     t: &'static Tokens,
     glyph: &'static rune::Icon,
     label: &str,
@@ -348,45 +314,11 @@ fn nav_item(
     collapsed: bool,
     page: CrewPage,
 ) -> El {
-    let mut row = if phone {
-        phone_nav_row(t, glyph, label)
-    } else {
-        shell::nav_row(t, glyph, label, collapsed, false)
-    }
-    .key(format!("crew-nav-{label}"));
+    let mut row = shell::nav_row(t, glyph, label, collapsed, false).key(format!("crew-nav-{label}"));
     if selected {
         row = row.fill(t.colors.foreground.alpha(0.10));
     }
     row.on_press(move |s: &mut State| s.open_crew_page(page.clone()))
-}
-
-/// `shell::nav_row` at the phone's 44 px touch row and 15 px text floor.
-fn phone_nav_row(t: &Tokens, glyph: &'static rune::Icon, label: &str) -> El {
-    row()
-        .role("button")
-        .label(label.to_owned())
-        .w_full()
-        .h(44.0)
-        .px(12.0)
-        .gap(12.0)
-        .items_center()
-        .radius(8.0)
-        .hover(t.colors.row_hover)
-        .focusable(true)
-        .focus_ring(2.0, 0.0, t.colors.focus_ring)
-        .child(
-            icon(glyph, 18.0)
-                .color(t.colors.muted_foreground)
-                .a11y_hidden(),
-        )
-        .child(
-            text(label.to_owned())
-                .font(sans(15.0, 500.0, 24.0))
-                .color(t.colors.secondary_foreground)
-                .single_line()
-                .truncate()
-                .grow(1.0),
-        )
 }
 
 /// The height of a member or group row in Code's desktop rail, and the side of its face.
@@ -519,7 +451,7 @@ pub(super) fn hire_help(s: &State, hire: El) -> El {
 }
 
 /// The empty Members row opens the hire sheet, as "+" does.
-fn hire_row(s: &State, t: &Tokens, collapsed: bool, phone: bool) -> El {
+fn hire_row(s: &State, t: &Tokens, collapsed: bool) -> El {
     if collapsed {
         return el().h(8.0);
     }
@@ -528,17 +460,17 @@ fn hire_row(s: &State, t: &Tokens, collapsed: bool, phone: bool) -> El {
         .role("button")
         .label("Hire someone")
         .w_full()
-        .h(if phone { 44.0 } else { 36.0 })
+        .h(36.0)
         .px(12.0)
         .gap(8.0)
         .items_center()
         .radius(8.0)
         .child(
-            icon(&i::USER_PLUS, if phone { 18.0 } else { 14.0 })
+            icon(&i::USER_PLUS, 14.0)
                 .color(t.colors.muted_foreground)
                 .a11y_hidden(),
         )
-        .child(zero_text(t, "Hire someone", phone));
+        .child(zero_text(t, "Hire someone", false));
     if s.crew.hire_blocked().is_some() {
         return hire_help(s, row);
     }

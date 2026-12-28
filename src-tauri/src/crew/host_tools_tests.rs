@@ -20,14 +20,16 @@ fn given() -> Value {
 }
 
 #[test]
-fn only_the_two_crew_tools_never_ask() {
+fn only_the_crew_tools_never_ask() {
     assert!(allowed(claude("mcp__troupe__crew_hand_off", given())));
     assert!(allowed(claude(
         "mcp__troupe__crew_routine_propose",
         given()
     )));
+    assert!(allowed(claude("mcp__troupe__crew_look_back", given())));
     for other in [
         "mcp__troupe__browser",
+        "mcp__troupe__read_chat",
         "mcp__troupe__crew_hand_off_all",
         "mcp__mail__crew_hand_off",
         "mcp__troupe__x__crew_hand_off",

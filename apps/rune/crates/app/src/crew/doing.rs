@@ -76,8 +76,11 @@ pub(super) fn call_words(tool: &Object) -> String {
         "search" | "fetch" => "looking something up",
         "execute" => "running a command",
         "think" => "thinking",
-        _ if tool_names::troupe_tool_name(tool).as_deref() == Some("crew_hand_off") => "asking a teammate",
-        _ => "working",
+        _ => match tool_names::troupe_tool_name(tool).as_deref() {
+            Some("crew_hand_off") => "asking a teammate",
+            Some("crew_look_back") => "looking through earlier work",
+            _ => "working",
+        },
     };
     words.to_owned()
 }

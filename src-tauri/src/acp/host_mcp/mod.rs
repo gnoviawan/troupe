@@ -237,6 +237,8 @@ pub enum FrameKind {
     ListStartedChats,
     /// `crew_hand_off`: a crew member asks another one to do something.
     Crew,
+    /// `crew_look_back`: a crew member looks up its own earlier work.
+    CrewLookBack,
     /// A `subagent_*` tool call, answered by the host orchestrator engine
     /// for the calling chat.
     Subagent,
@@ -460,6 +462,9 @@ pub struct FrameRequest {
     /// What a `Crew` frame hands off, and to whom.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crew_hand_off: Option<crew_tools::HandOffInput>,
+    /// What a `CrewLookBack` frame looks for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crew_look_back: Option<crew_tools::LookBackInput>,
     /// The tool a `Subagent` frame serves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent_tool: Option<subagent_tools::SubagentTool>,

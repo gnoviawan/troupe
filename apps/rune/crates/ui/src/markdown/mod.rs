@@ -208,9 +208,9 @@ pub struct Hooks<S> {
     pub formulas: bool,
 }
 
-/// Draws who answers: from the host time the answer began, when it is known, and whether this is
-/// the phone shell.
-pub type Speaker<S> = Rc<dyn Fn(&S, &'static Tokens, Option<f64>, bool) -> El>;
+/// Draws who answers: from the id of the message it answers and the host time the answer began,
+/// when they are known, and whether this is the phone shell.
+pub type Speaker<S> = Rc<dyn Fn(&S, &'static Tokens, Option<&str>, Option<f64>, bool) -> El>;
 
 /// How a chat reply's images resolve and open.
 pub struct ChatMedia<S> {

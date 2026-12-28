@@ -139,6 +139,22 @@ fn the_states_of_a_plan_stand_under_each_other() {
 }
 
 #[test]
+fn the_state_of_the_only_job_ends_at_the_cards_edge() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = scene(crew::group_empty_scene);
+        let asked = json!({"cause": "handoff", "hop": 1, "fromTurnId": "t-raka", "fromMemberId": "raka", "fromMemberName": "Raka",
+            "memberId": "mia", "memberName": "Mia", "title": "Weekend promo", "ask": "Write it", "state": "done", "finishedAt": 2});
+        s.apply(room_delta(&json!([turn("t-raka", 3, &json!({})), turn("t-mia", 4, &asked)])));
+        let rt = runtime_with(s, size);
+        let card = rect(&rt, "crew-group-plan-t-raka");
+        let drawn = rt.elements();
+        let word = drawn.iter().find(|e| !e.exiting && e.key.as_deref() == Some("word") && e.path.contains("crew-group-plan-t-raka")).expect("its state").rect;
+        let left = right(card) - right(word);
+        assert!((left - 12.0).abs() <= 1.5, "{left} px left at {size:?}");
+    }
+}
+
+#[test]
 fn a_turn_that_waits_can_be_skipped() {
     let mut s = scene(crew::group_empty_scene);
     s.apply(room_delta(&json!([turn("t-raka", 3, &json!({"state": "queued", "startedAt": null}))])));

@@ -62,7 +62,6 @@ pub(crate) fn desktop_frame(s: &State, t: &'static Tokens, window: f32, caption:
             caption.lights,
             Some(toggle),
             layer,
-            false,
         ));
     let main = col()
         .key("crew-main")

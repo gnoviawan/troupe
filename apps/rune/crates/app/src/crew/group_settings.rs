@@ -13,12 +13,13 @@ use ui::base::panel_styles::panel_field_state;
 use ui::overlay::{ConfirmDialog, ConfirmVariant, FieldMenu, Menu, MenuItem};
 use ui::settings::{self, card};
 use ui::type_::sans;
-use ui::{Button, ButtonSize, ButtonVariant, Textarea};
+use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize, Textarea};
 
+use super::form_rows::pressed;
 use super::about::{COLUMN, PAD, column_width, in_place, section, section_meta};
 use super::group_parts::{
-    ACTS, ACTS_NOTE, ANSWERS as WHO_ANSWERS, ANSWERS_NOTE, Answerers, HOPS as ASK_AFTER, HOPS_NOTE, Note, asks_notes, at_once,
-    before_acting, fold, hop_labels, setting,
+    ACTS, ACTS_NOTE, ANSWERS as WHO_ANSWERS, ANSWERS_NOTE, Answerers, HOPS as ASK_AFTER, HOPS_NOTE, Note, TOLD, TOLD_NOTE, asks_notes,
+    at_once, before_acting, fold, hop_labels, setting,
 };
 use super::groups::{ADD, ANSWERS, FULL, HOPS, name_ok};
 use super::page::Page;
@@ -43,7 +44,7 @@ pub(super) fn page(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: 
     let locked = s.groups_locked();
     let off = locked.is_some() || s.group_deleting(&group.id);
     let width = if phone { 390.0 } else { column_width(s.crew_ui.pane_width.get()) };
-    let sections = settings::page(width, || {
+    let sections = settings::crew_page(width, || {
         vec![
             members(s, t, group, off, phone, layer),
             how_it_works(s, t, group, off, phone, layer),
@@ -376,6 +377,13 @@ fn how_it_works(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool,
                 text(WHY).key("crew-group-asks-because").font(font(phone, 400.0)).color(c.muted_foreground).wrap()
             }));
         }
+    }
+    if let Some(on) = group.told_elsewhere() {
+        let id = group.id.clone();
+        let size = if phone { SwitchSize::Default } else { SwitchSize::Sm };
+        let told = Switch::new(on).size(size).label(TOLD).disabled(off).build(t).key("crew-group-told").shrink_by(0.0);
+        let told = pressed(told, off, move |s| s.change_group(&id, Change::ToldElsewhere(!on)));
+        rows.push(setting(t, "crew-group-told-row", TOLD, TOLD_NOTE, told, false, phone));
     }
     let mut body = vec![card(t, "crew-group-rules-card", rows)];
     if !under.is_empty() {
