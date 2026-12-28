@@ -472,6 +472,18 @@ impl Room {
         }
     }
 
+    /// What people wrote, oldest first.
+    #[must_use]
+    pub fn messages(&self) -> Vec<&Message> {
+        let written = self.entries.values().filter_map(|entry| match entry {
+            Entry::Message(message) => Some(message),
+            Entry::Turn(_) => None,
+        });
+        let mut messages: Vec<&Message> = written.collect();
+        messages.sort_by_key(|message| (message.at, message.seq));
+        messages
+    }
+
     pub fn turns(&self) -> impl Iterator<Item = &Turn> {
         self.entries.values().filter_map(|entry| match entry {
             Entry::Turn(turn) => Some(turn.as_ref()),
@@ -559,6 +571,18 @@ impl Room {
     #[must_use]
     pub fn running_request(&self) -> Option<&str> {
         self.turns().filter(|t| t.open() && !t.request_id.is_empty()).max_by_key(|t| t.seq).map(|t| t.request_id.as_str())
+    }
+
+    /// The message behind the newest request while every turn of it still waits, so nobody has
+    /// read it yet.
+    #[must_use]
+    pub fn unread_request(&self) -> Option<&Message> {
+        let request = self.running_request()?;
+        let waits = self.turns().filter(|t| t.request_id == request).all(|t| t.state == TurnState::Queued);
+        match self.entries.get(request)? {
+            Entry::Message(message) if waits => Some(message),
+            _ => None,
+        }
     }
 
     /// Lay the conversation out: messages by when they were written, turns by when they started.

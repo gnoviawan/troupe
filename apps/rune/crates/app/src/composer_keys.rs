@@ -16,9 +16,9 @@ use crate::composer::Host;
 /// and the composer text that means "the recalled prompt, unedited".
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Browse {
-    nav: Nav,
-    entries: Vec<String>,
-    shown: String,
+    pub(crate) nav: Nav,
+    pub(crate) entries: Vec<String>,
+    pub(crate) shown: String,
 }
 
 impl State {
@@ -161,7 +161,7 @@ impl State {
 /// The caret is collapsed on the first visual line (ArrowUp) or the last (ArrowDown) of the field
 /// keyed `field`, soft wraps and pills included. A field without a layout has hard lines only, as
 /// in React when it cannot measure.
-fn caret_on_edge_line(edit: &rune::TextEdit, field: &str, direction: Direction, tx: &Tx) -> bool {
+pub(crate) fn caret_on_edge_line(edit: &rune::TextEdit, field: &str, direction: Direction, tx: &Tx) -> bool {
     let (a, b) = edit.range();
     if a != b {
         return false;
