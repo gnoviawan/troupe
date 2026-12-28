@@ -186,7 +186,8 @@ impl RoomStore {
     }
 
     /// The id of the member that waits for what `turn` answers: who handed over
-    /// the work it is on. `None` when no member does, or was told already.
+    /// the work it is on. `None` when no member does, or was told already, and
+    /// when the request reached its limit: the user is told then.
     pub fn waits_for(&self, turn: &Turn) -> Result<Option<String>> {
         let asker = self
             .db
@@ -197,7 +198,8 @@ impl RoomStore {
                      UNION SELECT entry.from_turn_id FROM entry JOIN up ON entry.id = up.id
                          WHERE entry.cause = 'replies')
                  SELECT from_member_id FROM entry WHERE id IN (SELECT id FROM up)
-                 AND cause = 'handoff' AND reported_to IS NULL",
+                 AND cause = 'handoff' AND reported_to IS NULL
+                 AND request_id NOT IN (SELECT id FROM request WHERE capped IS NOT NULL)",
                 params![turn.id],
                 |row| row.get::<_, Option<String>>(0),
             )

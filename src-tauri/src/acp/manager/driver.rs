@@ -366,9 +366,10 @@ pub(super) async fn handle_session_notification(
             return Ok(());
         }
     }
-    // The host wrote and recorded the prompt itself, so an agent's live copy
-    // of it would be a second message, and part of the answer after a reload.
-    if is_own_user_chunk(&notification.update) && state.lock().subagent_route(&session_id).is_none()
+    // Before it is recorded: the host did that when it sent the prompt.
+    if state
+        .lock()
+        .is_copy_of_prompt(&session_id, &notification.update)
     {
         log::debug!(
             "[acp] session {}: dropped the agent's copy of a prompt",
@@ -571,16 +572,6 @@ fn is_replayed_history(update: &agent_client_protocol::schema::v1::SessionUpdate
             | SessionUpdate::AgentThoughtChunk(_)
             | SessionUpdate::ToolCall(_)
             | SessionUpdate::ToolCallUpdate(_)
-    )
-}
-
-/// A person's words in the chat itself. With a parent tool call they are the
-/// task a sub-agent was given, which only the agent tells about.
-fn is_own_user_chunk(update: &agent_client_protocol::schema::v1::SessionUpdate) -> bool {
-    matches!(
-        update,
-        agent_client_protocol::schema::v1::SessionUpdate::UserMessageChunk(chunk)
-            if client::chunk_parent_tool_call_id(chunk).is_none()
     )
 }
 

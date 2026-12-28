@@ -77,7 +77,7 @@ fn a_member_reads_who_is_there_and_what_was_said() {
              Raka was asked too and answered above.\n\
              Bima was asked too and did not answer yet.\n\
              Everyone here and the user read what the others post. Do not repeat or sum up what \
-             somebody already wrote, unless the user asks for that. Add what is new, correct what \
+             somebody already wrote, unless you are asked to. Add what is new, correct what \
              is wrong, or say in one sentence that nothing is missing. Answer only your own part.\n\
              The user does not see this block.\n\
              </troupe-group>"

@@ -176,8 +176,10 @@ impl RoomsEngine {
                 return Err(HandOffError::NoTurn);
             }
             let group = group_of(&crew, &from)?;
-            // A turn that ended has no more reply that could say it instead.
-            let answers = from.state == TurnState::Running;
+            let barred = barred(group, asker, to);
+            // A turn that ended has no more reply that could say it instead,
+            // and nobody outside the group gets one.
+            let answers = from.state == TurnState::Running && barred != Some(Refused::NotInGroup);
             if answers && self.store.waits_for(&from)?.as_ref() == Some(&to.id) {
                 log::info!(
                     "[crew-rooms] turn {} of {} may not go back to {}, who waits for it",
@@ -197,7 +199,7 @@ impl RoomsEngine {
                 title,
                 message,
                 chat_turn: &running.turn,
-                barred: barred(group, asker, to),
+                barred,
             };
             let handed = self.store.hand_off(&from, ask, hop_cap(group), now())?;
             (from, handed)
