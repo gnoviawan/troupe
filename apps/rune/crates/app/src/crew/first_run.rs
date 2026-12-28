@@ -390,9 +390,8 @@ impl State {
     /// The link was replaced and took a hire's answer with it: that person is back in line. An
     /// install's answer went with it too, so its row can be pressed again.
     pub(crate) fn crew_hires_relinked(&mut self) {
-        for id in std::mem::take(&mut self.first_run.crew.setting_up) {
-            self.first_run.agents_step.busy.remove(&id);
-        }
+        self.first_run.crew.setting_up.clear();
+        self.first_run.agents_step.busy.clear();
         for p in self.first_run.crew.people.iter_mut().filter(|p| p.hire == Hire::Hiring) {
             log::warn!("[crew] a hire went unanswered: the link was replaced");
             p.hire = Hire::Waiting;

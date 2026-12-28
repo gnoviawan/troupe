@@ -11,6 +11,7 @@ use theme::icons as i;
 use ui::settings::{StatusTone, card};
 use ui::{Button, ButtonSize, ButtonVariant};
 
+use super::first_run::{Path, Step};
 use super::first_run_view::{button_size, footer, heading, named, note, small, state_word};
 use crate::State;
 use crate::first_run_agents::{icon_data, tone};
@@ -24,8 +25,13 @@ impl State {
 
     /// Takes each AI that "Set up" installed to its sign-in, once the computer has said what it
     /// still needs. One sign-in is on screen at a time. Runs on every poll; whether the page
-    /// changed.
+    /// changed. A person who left the step has moved on: the install ends without a word, and
+    /// neither their pick nor their screen changes for it.
     pub(crate) fn crew_ai_goes_on(&mut self) -> bool {
+        if self.first_run.crew.path != Path::Crew(Step::Ai) || !self.onboarding_shown() {
+            self.first_run.crew.setting_up.clear();
+            return false;
+        }
         let step = &self.first_run.agents_step;
         if self.first_run.crew.setting_up.is_empty()
             || step.checking
@@ -166,6 +172,8 @@ fn way_on(s: &State, t: &'static Tokens, chosen: Option<&SupportedEntry>, nobody
         .key("onboarding-continue")
         .on_press(move |s: &mut State| {
             if let Some(id) = &id {
+                // This is the one they want now, whatever they set up before.
+                s.first_run.crew.setting_up.clear();
                 s.onboarding_crew_agent(id);
             }
         });
