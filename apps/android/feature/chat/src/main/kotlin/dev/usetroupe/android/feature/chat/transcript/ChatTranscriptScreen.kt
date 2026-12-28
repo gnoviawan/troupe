@@ -214,7 +214,7 @@ private fun TranscriptRowContent(
         is TranscriptRow.Assistant -> AssistantMessage(row, selecting, notesEnabled, filePathLinks, callbacks)
         is TranscriptRow.AgentSwitch -> AgentSwitchSeparator(row)
         is TranscriptRow.AgentReloaded -> AgentReloadedDivider()
-        is TranscriptRow.AgentWork -> agentWork(row)
+        is TranscriptRow.AgentWork -> TurnWork(row, callbacks, agentWork)
     }
 }
 

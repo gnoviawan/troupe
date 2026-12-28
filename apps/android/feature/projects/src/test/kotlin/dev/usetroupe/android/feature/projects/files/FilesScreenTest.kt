@@ -1,6 +1,9 @@
 package dev.usetroupe.android.feature.projects.files
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
@@ -68,6 +71,23 @@ class FilesScreenTest {
             listOf(FilesEvent.TickFile(state.changes.rows[3]), FilesEvent.OpenChange(state.changes.rows[0])),
             events.toList(),
         )
+    }
+
+    @Test
+    fun `a project without a folder says so on both pages and offers another project`() {
+        var state by mutableStateOf(FilesSamples.noFolder())
+        composeRule.setContent {
+            TroupeTheme(dark = true, reducedMotion = true) {
+                FilesScreen(state, ScopeUi("troupe-web", "Studio", branch = "main"), onEvent = { events += it }, tabBar = {})
+            }
+        }
+        for (segment in listOf(null, FilesSegment.Changes, FilesSegment.Files)) {
+            state = state.copy(segment = segment)
+            composeRule.onNodeWithText("This project has no folder on Studio.").assertIsDisplayed()
+            composeRule.onNodeWithText("No project").assertDoesNotExist()
+        }
+        composeRule.onNodeWithText("Choose another project").performClick()
+        assertEquals(listOf<FilesEvent>(FilesEvent.OpenProjects), events.toList())
     }
 
     @Test

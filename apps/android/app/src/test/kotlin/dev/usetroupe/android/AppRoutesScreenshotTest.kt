@@ -33,6 +33,7 @@ import dev.usetroupe.android.core.data.session.InMemoryConnectionSettings
 import dev.usetroupe.android.core.data.workspace.AgentSkill
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeSignIn
@@ -104,16 +105,17 @@ class AppRoutesScreenshotTest {
         sessions: FakeSessions,
         place: LastPlace = LastPlace(),
         terminals: TerminalPort = TerminalPort.None,
+        drafts: DraftKeeper? = null,
     ) {
         val places = InMemoryLastPlaceStore(place)
         private val hostsVm = HostsViewModel(hosts, sessions, FakeSignIn(), places, clock = { Fixtures.NOW })
-        private val launcher = LauncherViewModel(sessions, clock = { Fixtures.NOW })
+        private val launcher = LauncherViewModel(sessions, clock = { Fixtures.NOW }, drafts = drafts)
         private val shell = ShellViewModel(sessions, hosts, places, clock = { Fixtures.NOW }, starts = launcher.starts)
         val vms = AppViewModels(
             hosts = hostsVm,
             shell = shell,
             home = HomeViewModel(sessions, shell.state, shell.projectChanges, shell.failures, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate),
-            chat = ChatViewModel(sessions, places, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate, starts = launcher.starts),
+            chat = ChatViewModel(sessions, places, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate, starts = launcher.starts, drafts = drafts),
             launcher = launcher,
             connectors = ConnectorsViewModel(sessions),
             settings = SettingsViewModel(

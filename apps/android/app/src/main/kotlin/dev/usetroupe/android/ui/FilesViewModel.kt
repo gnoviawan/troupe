@@ -278,7 +278,7 @@ class FilesViewModel(
         return project?.path?.let { Checkout(workspace.hostId, project.id.value, project.name, it.trimEnd('/').ifEmpty { "/" }) }
     }
 
-    val state: StateFlow<FilesUiState> = combine(model, writable, online) { m, write, on -> rootUi(m, write, away = !on) }
+    val state: StateFlow<FilesUiState> = combine(model, writable, online, sessions.folderless) { m, write, on, folderless -> rootUi(m, write, away = !on, folderless) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FilesUiState())
 
     val search: StateFlow<FileSearchUiState> = model.map { searchUi(it) }
@@ -955,14 +955,15 @@ class FilesViewModel(
 
     // ---- UI projection -----------------------------------------------------------------------
 
-    private fun rootUi(m: FilesModel, write: Boolean, away: Boolean): FilesUiState {
+    private fun rootUi(m: FilesModel, write: Boolean, away: Boolean, folderless: Boolean): FilesUiState {
         val checkout = m.checkout
         val readOnly = if (!write || m.refusedWrites) FilesMapping.READ_ONLY else null
         if (checkout == null) {
+            val phase = if (folderless) LoadPhase.NoFolder else LoadPhase.NoProject
             return FilesUiState(
                 segment = m.segment,
-                tree = TreeUiState(phase = LoadPhase.NoProject),
-                changes = ChangesUiState(phase = LoadPhase.NoProject),
+                tree = TreeUiState(phase = phase),
+                changes = ChangesUiState(phase = phase),
                 readOnlyReason = readOnly,
                 away = away,
             )

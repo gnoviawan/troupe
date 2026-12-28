@@ -28,6 +28,7 @@ internal fun ChangesList(changes: ChangesUiState, canWrite: Boolean, computer: S
     when (val phase = changes.phase) {
         LoadPhase.Loading -> PageLoading("Loading")
         LoadPhase.NoProject -> PageNote("Pick a project to see its changes.", title = "No project")
+        LoadPhase.NoFolder -> NoFolderNote(computer, onEvent)
         is LoadPhase.Failed -> PageNote(phase.message, title = "Couldn't read this", action = "Try again", live = true) { onEvent(FilesEvent.Refresh) }
         LoadPhase.Ready -> when {
             changes.rows.isNotEmpty() -> ChangeRows(changes, canWrite && changes.busy == null, onEvent)
@@ -36,6 +37,11 @@ internal fun ChangesList(changes: ChangesUiState, canWrite: Boolean, computer: S
         }
     }
 }
+
+/** The words of the GitHub tab for the same project. */
+@Composable
+internal fun NoFolderNote(computer: String, onEvent: (FilesEvent) -> Unit) =
+    PageNote("This project has no folder on $computer.", action = "Choose another project") { onEvent(FilesEvent.OpenProjects) }
 
 @Composable
 private fun ChangeRows(changes: ChangesUiState, canTick: Boolean, onEvent: (FilesEvent) -> Unit) {

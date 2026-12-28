@@ -154,6 +154,9 @@ data class ComposerDraft(
         return insert(before + words + if (touches) " " else "")
     }
 
+    /** Dictated [words] behind everything that is there, for a composer that left while it listened. */
+    fun dictatedBehind(words: String): ComposerDraft = copy(selectionStart = text.length, selectionEnd = text.length).insertDictation(words)
+
     /** [extra] after the draft on a new line (the queue's Edit). */
     fun appendBlock(extra: ComposerDraft): ComposerDraft {
         val kept = if (text.isBlank()) 0 else text.trimEnd().length

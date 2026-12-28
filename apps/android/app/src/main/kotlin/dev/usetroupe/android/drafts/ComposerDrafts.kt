@@ -11,6 +11,22 @@ internal fun ComposerDraft.sameAs(other: ComposerDraft): Boolean =
     text == other.text && tokens == other.tokens && attachments == other.attachments
 
 /**
+ * One stay of a composer with a draft. What is dictated belongs to the stay it began in, and it can come when the
+ * composer has another draft already: [key] still says where it goes, with [host] as in [DraftKeeper.changed].
+ */
+class DraftStay {
+    var key: DraftKey? = null
+        private set
+    var host: String? = null
+        private set
+
+    fun isOf(key: DraftKey, host: String? = key.hostId) {
+        this.key = key
+        this.host = host
+    }
+}
+
+/**
  * The drafts of Home's composer. Words belong to the project the
  * composer was set to when they were typed, or to none on that computer, and stay there when Home is
  * set to another one. They go along only when the user picks another project in the composer, or typed

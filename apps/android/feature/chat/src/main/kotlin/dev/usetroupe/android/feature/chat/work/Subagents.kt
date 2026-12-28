@@ -161,7 +161,7 @@ fun SubagentRow(
         SubagentStatusIcon(row.status, row.waiting)
         val elapsed = row.elapsedMs
         Text(
-            text = if (elapsed != null) formatSubagentElapsed(elapsed) else "",
+            text = if (elapsed != null) formatStepDuration(elapsed) else "",
             style = type.numeric,
             color = colors.mutedForeground,
             textAlign = TextAlign.End,
@@ -248,7 +248,7 @@ fun SubagentGroup(calls: List<WorkToolCall>, parentTurn: ParentTurn, modifier: M
             }
             val span = subagentSpanMs(members, env.nowMs)
             if (span != null) {
-                Text(formatSubagentElapsed(span), style = type.numeric, color = colors.mutedForeground, maxLines = 1)
+                Text(formatStepDuration(span), style = type.numeric, color = colors.mutedForeground, maxLines = 1)
             }
             DisclosureChevron(expanded, size = 14.dp, tint = colors.mutedForeground)
         }

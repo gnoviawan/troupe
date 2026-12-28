@@ -282,7 +282,7 @@ private fun SubagentRowState.words(): AnnotatedString {
     }
     return buildAnnotatedString {
         if (ink == null) append(word) else withStyle(SpanStyle(color = ink)) { append(word) }
-        listOfNotNull(elapsedMs?.let(::formatSubagentElapsed), detail?.takeIf { it != word }).forEach { append(", $it") }
+        listOfNotNull(elapsedMs?.let(::formatStepDuration), detail?.takeIf { it != word }).forEach { append(", $it") }
     }
 }
 
@@ -324,12 +324,12 @@ fun BackgroundRow.outcome(): CommandOutcome = when {
     else -> CommandOutcome.Ended
 }
 
-/** The row's second line: "Running, 4m 00s", "Passed, 38s", "Failed, exit 1, 6s". */
+/** The row's second line: "Running, 4m 0s", "Passed, 38s", "Failed, exit 1, 6s". */
 fun BackgroundRow.detail(nowMs: Long): String {
     val outcome = outcome()
     val end = if (outcome == CommandOutcome.Running) nowMs else command.endedAtMs ?: nowMs
     val exit = "exit $exitCode".takeIf { outcome == CommandOutcome.Failed }
-    return listOfNotNull(outcome.word, exit, formatSubagentElapsed(end - command.startedAtMs)).joinToString(", ")
+    return listOfNotNull(outcome.word, exit, formatStepDuration(end - command.startedAtMs)).joinToString(", ")
 }
 
 /** The commands, running ones first. One with output opens to its last lines. The host has no way to stop one, so there is no Stop. */

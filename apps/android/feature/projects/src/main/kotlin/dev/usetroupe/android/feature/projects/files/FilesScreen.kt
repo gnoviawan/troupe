@@ -92,9 +92,9 @@ fun FilesScreen(
                 when {
                     state.away && phase == LoadPhase.Loading && scope.link == ScopeLink.Connecting -> PageLoading("Loading")
                     state.away && phase != LoadPhase.Ready && scope.computer != null -> PageNote("The files show here when $computer is back.", title = "Nothing to show yet")
-                    state.segment == null -> if (phase == LoadPhase.NoProject) FilesTree(tree, state.canWrite, onEvent) else PageLoading("Loading")
+                    state.segment == null -> if (phase == LoadPhase.NoProject || phase == LoadPhase.NoFolder) FilesTree(tree, state.canWrite, computer, onEvent) else PageLoading("Loading")
                     state.segment == FilesSegment.Changes -> ChangesList(state.changes, state.canWrite, computer, onEvent)
-                    else -> FilesTree(tree, state.canWrite, onEvent)
+                    else -> FilesTree(tree, state.canWrite, computer, onEvent)
                 }
                 // The list goes under the box at the bottom, as it does under the composer.
                 Box(
