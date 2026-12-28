@@ -231,6 +231,19 @@ fn a_limit_that_was_reached_there_can_be_lifted_there() {
     assert_eq!(calls(&rt.state, "crew_turn_continue").len(), 1);
 }
 
+#[test]
+fn an_idea_opens_the_chat_it_really_runs_in() {
+    let mut s = scene(crew::apart_scene);
+    s.open_crew_page(CrewPage::Today);
+    s.open_idea_chat("late");
+    assert_eq!(s.crew.crew_page, chat(IDEAS));
+    let mut idea = s.crew_ui.initiative.list.idea("late").expect("the idea").clone();
+    idea.chat_id = Some("crew-bima".into());
+    s.crew_ui.initiative.list.upsert(idea);
+    s.open_idea_chat("late");
+    assert_eq!(s.crew.crew_page, bima());
+}
+
 fn idea_watches(s: &State) -> usize {
     let asks = |c: &&Command| matches!(c, Command::Watch { watch: WsWatchName::Crew, scope } if scope == "initiative");
     s.session.sync.sent.iter().filter(asks).count()
