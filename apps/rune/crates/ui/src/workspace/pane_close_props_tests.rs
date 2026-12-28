@@ -360,24 +360,34 @@ fn a_tab_that_waits_closes_in_the_new_split_it_was_dragged_to() {
     assert!(others.tabs.iter().any(|tab| tab.id() == store::editor_tab_id(&path(0))), "the second pane keeps its own");
 }
 
+/// The app isn't told how a save ends once its project is left. The other project shows a file of
+/// the same path.
 #[test]
-fn a_tab_that_waits_outlasts_a_visit_to_another_project() {
-    let mut world = waiting(&vec![vec![false; FILES]; PANES]);
+fn a_tab_that_waits_stays_open_when_its_project_is_left() {
+    let mut world = World::new(&vec![vec![false; FILES]; PANES]);
     world.ws.activate("q", None);
     world.ws.step(Event::AddEditorTab(path(0), None));
     world.ws.activate("p", None);
-    assert_eq!(shows(&world, 0), 1);
+    [Step::Edit(0), Step::Close(0, 0), Step::Save].iter().for_each(|step| world.step(step));
+    world.ws.activate("q", None);
     world.ws.saved(&path(0));
-    assert_eq!(shows(&world, 0), 0);
+    assert_eq!(shows(&world, 0), 1, "the other project's own tab");
+    world.ws.activate("p", None);
+    world.ws.saved(&path(0));
+    assert_eq!(shows(&world, 0), 1, "a later save closes nothing");
 }
 
+/// File 1 takes the name of file 0, whose tab waits in the same pane: that tab goes, and the
+/// renamed file's tab is not the one that was closed.
 #[test]
-fn a_save_that_lands_in_another_project_closes_no_tab_there() {
-    let mut world = waiting(&vec![vec![false; FILES]; PANES]);
-    world.ws.activate("q", None);
-    world.ws.step(Event::AddEditorTab(path(0), None));
+fn a_file_renamed_over_one_that_waits_stays_open() {
+    let mut world = World::new(&[vec![false, true, false], vec![false; FILES], vec![false; FILES]]);
+    [Step::Edit(0), Step::Close(0, 0), Step::Save].iter().for_each(|step| world.step(step));
+    world.ws.step(Event::RenameEditorTab(path(1), path(0)));
+    let renamed = shows(&world, 0);
+    assert!(renamed > 0);
     world.ws.saved(&path(0));
-    assert_eq!(shows(&world, 0), 1);
+    assert_eq!(shows(&world, 0), renamed);
 }
 
 /// Close without a pane, as a shortcut does, is for the first pane that shows the file.

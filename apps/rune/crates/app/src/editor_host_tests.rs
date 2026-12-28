@@ -632,3 +632,20 @@ fn save_in_the_dialog_with_a_draft_conflict_shows_the_file_and_does_not_close_it
     s.session.workspace.saved("/p/a.md");
     assert_eq!(tabs(&s), before, "a later save closes nothing");
 }
+
+#[test]
+fn a_tab_that_waits_for_its_save_stays_open_when_its_project_is_left() {
+    let mut s = State::default();
+    closing_in_the_first_pane(&mut s);
+    let before = tabs(&s);
+    activate_project(&mut s, "project-b", "/q", Vec::new(), Vec::new(), "");
+    assert!(s.session.editor_host.closing.is_empty(), "nobody is told how the save ends");
+    s.editor_fetched(Fetch::FileWrite { path: "/p/a.md".into(), content: "ab".into() }, refused());
+    s.activate_workspace("project-a", None);
+    s.sync_editors();
+    assert_eq!(tabs(&s), before);
+    let text = s.session.workspace.files.get("/p/a.md").map(|file| file.is_dirty);
+    assert_eq!(text, Some(true), "with its unsaved text");
+    s.session.workspace.saved("/p/a.md");
+    assert_eq!(tabs(&s), before, "a later save closes nothing");
+}

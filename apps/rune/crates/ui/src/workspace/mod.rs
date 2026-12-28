@@ -316,17 +316,15 @@ impl Workspace {
 
     /// Run one store action and follow it with the open-file list.
     pub fn step(&mut self, event: Event) -> store::Out {
-        let before = self.follows_closing(&event).then(|| self.closing_panes());
+        let before = self.closing_panes();
         let renamed = match &event {
-            Event::RenameEditorTab(from, to) => Some((from.clone(), to.clone())),
+            Event::RenameEditorTab(from, to) if from != to => Some((from.clone(), to.clone())),
             _ => None,
         };
         let out = store::step(&mut self.store, event, self.ids.as_mut());
         if let Some((from, to)) = renamed {
-            let project = self.store.active_project_id.clone();
-            closing::rename(&mut self.closing, &project, &from, &to);
-        }
-        if let Some(before) = before {
+            self.rename_closing(&from, &to);
+        } else {
             self.follow_closing(&before);
         }
         self.logs.extend(out.effects.iter().cloned());
@@ -359,6 +357,8 @@ impl Workspace {
         self.confirm_close_pane = None;
         self.confirm_terminal = None;
         if switching {
+            // How a save ends isn't told once its project is left: its tab stays open.
+            self.closing.clear();
             self.bulk_close = None;
         }
         self.step(Event::ActivateProject(project_id.to_owned(), tree));
@@ -513,7 +513,6 @@ impl Workspace {
             if let Some(file) = files.open.iter_mut().find(|f| f.file_path == path) {
                 file.file_path.clone_from(&to);
             }
-            closing::rename(&mut self.closing, project, &path, &to);
             let out = store::step(&mut parked, Event::RenameEditorTab(path, to), self.ids.as_mut());
             self.logs.extend(out.effects);
         }
