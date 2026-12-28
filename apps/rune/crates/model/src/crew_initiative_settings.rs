@@ -200,7 +200,7 @@ impl LookRun {
             },
             LookOutcome::NoIdeas => "Nothing new".to_owned(),
             LookOutcome::Skipped => match reason {
-                "paused" => "Stopped, it was paused",
+                "paused" => return format!("Stopped: {name} was paused"),
                 "outside_hours" => "Stopped, the hours were over",
                 "plan_limit" => "Stopped, the plan is almost used up",
                 "cancelled" => "Stopped, something was changed here",

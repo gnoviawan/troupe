@@ -16,7 +16,7 @@ use super::local_time;
 use super::routine_app::{count_today, failing_line, failing_reason, offers_edit};
 use super::routine_commands::run_now;
 use super::routine_parts::{
-    ASLEEP, MISSED_LABELS, last_failure, missed_at, paused_note, picker, runs_failed, time, when_words,
+    ASLEEP, MISSED_LABELS, last_failure, missed_at, panel_when_words, paused_note, picker, runs_failed, time,
 };
 use super::routines::RunsOf;
 use crate::State;
@@ -130,7 +130,7 @@ fn about(s: &State, t: &'static Tokens, routine: &CrewRoutine, m: &CrewMemberVie
     }
     let (run, edit) = (routine.id.clone(), routine.id.clone());
     let running = s.routine_busy("crew_routine_run_now", &run_now(&routine.id, routine.revision));
-    let when = [Some(when_words(routine)), count_today(s, routine)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    let when = [Some(panel_when_words(s, routine)), count_today(s, routine)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let last_failed = routine.last_run.as_ref().is_some_and(|run| run.status == RunStatus::Failed);
     let out = section(t, "crew-routine-panel-about")
         .child(

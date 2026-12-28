@@ -511,6 +511,8 @@ impl Draw<'_> {
         };
         let glyph = if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT };
         shell("crew-initiative-limits-fold", self.phone)
+            // As `line` has it, whose rows it stands over.
+            .px(14.0)
             .role("button")
             .label(format!("Limits: {words}"))
             .expanded(open)

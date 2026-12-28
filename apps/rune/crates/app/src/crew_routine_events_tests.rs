@@ -175,6 +175,14 @@ fn a_real_label_reads_as_where_something_new_shows_up() {
     crew::schedule_scene(&mut s);
     let rt = runtime_with(s, PHONE);
     assert!(tells(&rt, "Leo, new in Gmail, checked every 10 minutes"));
+    for detailed in [false, true] {
+        let mut s = State::default();
+        crew::panel_sign_in_scene(&mut s);
+        s.crew.detailed = detailed;
+        let rt = runtime_with(s, DESKTOP);
+        assert!(tells(&rt, "Mia · New in Gmail, checked every 10 minutes"));
+        assert_eq!(tells(&rt, " · Uses Search mail · 6 times today"), detailed, "its panel has it in Detailed");
+    }
 }
 
 #[test]
