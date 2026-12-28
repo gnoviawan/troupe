@@ -61,6 +61,7 @@ struct LogBuilder<'a> {
     seq: u64,
     rng: Rng,
     tool_ids: Vec<String>,
+    plans: bool,
 }
 
 impl<'a> LogBuilder<'a> {
@@ -71,7 +72,16 @@ impl<'a> LogBuilder<'a> {
             seq: 0,
             rng: Rng(seed),
             tool_ids: Vec::new(),
+            plans: false,
         }
+    }
+
+    /// Adds a plan after each usage report, to prove that the payloads agree
+    /// on both. A log that measures how much is parsed goes without: the extra
+    /// lines leave fewer messages in the same window.
+    fn with_plans(mut self) -> Self {
+        self.plans = true;
+        self
     }
 
     fn push(&mut self, type_: &str, mut payload: Value) {
@@ -224,10 +234,12 @@ impl<'a> LogBuilder<'a> {
             self.chunks(role, count);
             if self.rng.chance(10) {
                 self.push("usage_update", json!({"used": self.seq, "size": 1000}));
-                self.push(
-                    "plan_update",
-                    json!({"plan": {"entries": [{"content": format!("step {turn}")}]}}),
-                );
+                if self.plans {
+                    self.push(
+                        "plan_update",
+                        json!({"plan": {"entries": [{"content": format!("step {turn}")}]}}),
+                    );
+                }
             }
             match self.rng.below(5) {
                 0 => self.subagent(),
@@ -303,7 +315,7 @@ async fn bounded_tail_matches_legacy_for_many_limits() {
         let root = temp_dir("many-limits");
         let session_id = format!("tail-many-{seed}");
         let persistence = open_store(&root, &session_id).await;
-        let mut log = LogBuilder::new(&persistence, &session_id, seed);
+        let mut log = LogBuilder::new(&persistence, &session_id, seed).with_plans();
         for turn in 0..60 {
             log.turn(turn, 6, turn < 59 || seed != 7);
         }
@@ -321,7 +333,7 @@ async fn bounded_tail_matches_legacy_on_a_chunk_heavy_chat() {
     let root = temp_dir("chunk-heavy");
     let session_id = "tail-chunk-heavy";
     let persistence = open_store(&root, session_id).await;
-    let mut log = LogBuilder::new(&persistence, session_id, 11);
+    let mut log = LogBuilder::new(&persistence, session_id, 11).with_plans();
     for turn in 0..40 {
         log.turn(turn, 80, true);
     }
@@ -337,7 +349,7 @@ async fn bounded_tail_matches_legacy_past_the_deepen_ceiling() {
     let root = temp_dir("ceiling");
     let session_id = "tail-ceiling";
     let persistence = open_store(&root, session_id).await;
-    let mut log = LogBuilder::new(&persistence, session_id, 5);
+    let mut log = LogBuilder::new(&persistence, session_id, 5).with_plans();
     // An early switch: at limit 0 the full payload keeps every marker, also
     // ones older than the turn the fold starts at.
     log.push(
