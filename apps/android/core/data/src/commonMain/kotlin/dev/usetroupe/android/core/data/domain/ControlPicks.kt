@@ -99,7 +99,7 @@ internal fun SessionControls.picks(): List<ControlPick> = buildList {
 }
 
 /** `is_approval_option` in `src-tauri/src/acp/approval_reach.rs`. */
-private fun decidesApproval(optionId: String): Boolean =
+internal fun decidesApproval(optionId: String): Boolean =
     optionId.filterNot { it in "-_ " }.lowercase().let { id -> listOf("permission", "approv", "sandbox").any { it in id } }
 
 /** What the reader has to hear about [pick] before anything is sent: mostly that the agent did not take it. */

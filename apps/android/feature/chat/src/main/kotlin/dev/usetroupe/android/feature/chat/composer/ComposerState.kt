@@ -32,7 +32,7 @@ data class ModelChoice(
     val description: String? = null,
 )
 
-/** A radio option of the agent (Effort, Mode, Context window, ...) or a toggle (Fast). */
+/** A choice between values (Effort, Mode, Speed, ...), or a switch: a boolean option, or a choice between On and Off. */
 @Immutable
 sealed interface AgentOption {
     val id: String
@@ -127,17 +127,17 @@ data class ModelPickerState(
     val agentLogo: AgentLogoSpec? = null,
     /** The pill label: the model name, `Loading model…`, `→ {armed}` or an error. */
     val label: String,
-    val effortLabel: String? = null,
     /** Muted words after the label in place of the effort, such as `next message` while a switch is armed. */
     val note: String? = null,
-    /** The current permission mode id. */
-    val modeId: String? = null,
     val pending: Boolean = false,
     val enabled: Boolean = true,
     /** Every agent the host lists, installed or not. */
     val agents: List<AgentChoice> = emptyList(),
     val models: ModelListState = ModelListState.NoChoice,
-    val options: List<AgentOption> = emptyList(),
+    /** What the current model of [models] can be set to. */
+    val settings: ModelSettings = ModelSettings.None,
+    /** The mode the agent is in and the others it has; null while it offers none. */
+    val mode: AgentOption.Choice? = null,
     val query: String = "",
     val sheetOpen: Boolean = false,
     val path: List<ModelSheetRoute> = emptyList(),
@@ -155,6 +155,16 @@ data class ModelPickerState(
 
     val agent: AgentChoice? get() = agents.firstOrNull { it.id == agentId }
     val logo: AgentLogoSpec? get() = agentLogo ?: agent?.logo
+
+    private val offered: ModelSettings.Offered? get() = settings as? ModelSettings.Offered
+
+    /** All there is to set besides the model: the effort, the mode, then the other settings of the model. */
+    val options: List<AgentOption> get() = listOfNotNull(offered?.effort, mode) + offered?.others.orEmpty()
+
+    val effortLabel: String? get() = offered?.effort?.current?.name
+
+    /** The current permission mode id. */
+    val modeId: String? get() = mode?.value
 
     /** The current model's name, or null while no model is known. */
     val modelName: String?

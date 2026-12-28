@@ -44,14 +44,12 @@ object PickerFakes {
         ),
     )
 
-    /** The chat's picker on Claude Code (chat spec v2 B1): models, Effort, Mode, Fast replies. */
+    /** The chat's picker on Claude Code (chat spec v2 B1): models, Effort, Mode, Fast mode. */
     val chat = ModelPickerState(
         agentId = "claude",
         agentName = "Claude Code",
         agentLogo = claudeLogo,
         label = "Sonnet 4.5",
-        effortLabel = "High",
-        modeId = "default",
         agents = agents,
         models = ModelListState.Loaded(
             listOf(
@@ -61,7 +59,8 @@ object PickerFakes {
             ),
             currentModelId = "sonnet",
         ),
-        options = listOf(effort, mode, AgentOption.Toggle("fast", "Fast replies", checked = false)),
+        settings = ModelSettings.Offered(effort, listOf(AgentOption.Toggle("fast", "Fast mode", checked = false))),
+        mode = mode,
         account = AccountUse("Work account", "5-hour limit, 71% used, resets 18:40", 0.71f),
         computer = "Studio",
     )
@@ -70,10 +69,16 @@ object PickerFakes {
     val context = ContextMeter(used = 124_000, size = 200_000, canCompact = true)
 
     /** Before Send, on the model and effort of this agent's last chat. */
-    val beforeStartKnown = chat.copy(modeId = null, options = listOf(effort), emptyChat = true)
+    val beforeStartKnown = chat.copy(settings = ModelSettings.Offered(effort), mode = null, emptyChat = true)
 
     /** Before Send on an agent with no chats yet: only its name is known. */
-    val beforeStart = chat.copy(label = chat.agentName, effortLabel = null, modeId = null, models = ModelListState.UntilStart, options = emptyList(), emptyChat = true)
+    val beforeStart = chat.copy(
+        label = chat.agentName,
+        models = ModelListState.UntilStart,
+        settings = ModelSettings.Unknown(),
+        mode = null,
+        emptyChat = true,
+    )
 
     /** Home's composer with a typed draft, in a project without git. */
     val newChat = LauncherUiState(
@@ -141,7 +146,7 @@ object PickerFakes {
     val agentPickerModes = agentPicker.copy(picker = chat.copy(sheetOpen = true, path = listOf(ModelSheetRoute.Mode)))
 
     /** The pill with Bypass on: the warning shield. */
-    val bypass = chat.copy(modeId = "bypassPermissions", options = chat.options.map { if (it is AgentOption.Choice && it.isMode) it.copy(value = "bypassPermissions") else it })
+    val bypass = chat.copy(mode = mode.copy(value = "bypassPermissions"))
 
     /** A chat composer idle on Claude Code, as v2 shows it under every flow. */
     val idle = ComposerUiState(picker = chat, agentName = "Claude Code")
@@ -153,4 +158,88 @@ object PickerFakes {
     val agentPickerConfirm = agentPicker.copy(
         picker = chat.copy(sheetOpen = true, path = listOf(ModelSheetRoute.Mode, ModelSheetRoute.ConfirmBypass("mode", "bypassPermissions"))),
     )
+
+    private fun choice(id: String, label: String, value: String, vararg names: String) =
+        AgentOption.Choice(id, label, value, names.map { OptionChoice(it.lowercase(), it) })
+
+    private fun models(vararg names: String) = ModelListState.Loaded(names.map { ModelChoice(it.lowercase().replace(' ', '-'), it) }, names.first().lowercase().replace(' ', '-'))
+
+    /** What the agents say of their models, as measured on 2026-12-28. */
+    object Settings {
+        /** Six levels, a switch and one more choice. */
+        val claude = chat.copy(
+            label = "Opus 5.6",
+            models = models("Opus 5.6", "Sonnet 5.6", "Haiku 5.5"),
+            settings = ModelSettings.Offered(
+                effort = choice("effort", "Effort", "default", "Default", "Low", "Medium", "High", "Xhigh", "Max"),
+                others = listOf(AgentOption.Toggle("ultracode", "Ultracode", checked = false), choice("agent", "Agent", "default", "Default", "Reviewer", "Scout")),
+            ),
+        )
+
+        /** Three levels and a speed. */
+        val devin = chat.copy(
+            agentId = "devin",
+            agentName = "Devin",
+            agentLogo = AgentLogoSpec(templateId = "devin"),
+            label = "SWE-2 High",
+            agents = agents.map { if (it.id == "devin") it.copy(group = AgentGroup.Ready, pickable = true) else it },
+            models = models("SWE-2 High", "SWE-2.1 Medium", "Opus 5.6 Medium"),
+            settings = ModelSettings.Offered(
+                effort = choice("thought_level", "Effort", "max", "Medium", "High", "Max"),
+                others = listOf(choice("speed", "Speed", "standard", "Standard", "Ultrafast")),
+            ),
+            mode = choice("mode", "Mode", "accept-edits", "Accept-edits", "Smart", "Ask", "Plan", "Bypass").copy(isMode = true),
+            account = null,
+        )
+
+        /** The next model of [devin]: five levels, and another speed. */
+        val devinNextModel = devin.copy(
+            label = "Opus 5.6 Medium",
+            models = devin.models.let { (it as ModelListState.Loaded).copy(currentModelId = "opus-5.6-medium") },
+            settings = ModelSettings.Offered(
+                effort = choice("thought_level", "Effort", "medium", "Low", "Medium", "High", "XHigh", "Max"),
+                others = listOf(choice("speed", "Speed", "standard", "Standard", "Fast")),
+            ),
+        )
+
+        /** Its default model has nothing to set. The mode is there all the same. */
+        val openCode = chat.copy(
+            agentId = "opencode",
+            agentName = "OpenCode",
+            agentLogo = AgentLogoSpec(templateId = "opencode"),
+            label = "OpenCode / Big Pickle",
+            models = models("OpenCode / Big Pickle", "OpenCode / Muse Ember 1.1 Free", "OpenCode / Hy4.1 flash Free"),
+            settings = ModelSettings.None,
+            mode = choice("mode", "Mode", "build", "Build", "Plan").copy(isMode = true),
+            account = null,
+        )
+
+        /** The next model of [openCode]: seven levels. */
+        val openCodeNextModel = openCode.copy(
+            label = "OpenCode / Muse Ember 1.1 Free",
+            models = openCode.models.let { (it as ModelListState.Loaded).copy(currentModelId = it.models[1].id) },
+            settings = ModelSettings.Offered(choice("effort", "Effort", "default", "Minimal", "Low", "Medium", "High", "Xhigh", "Max", "Default")),
+        )
+
+        /** Just picked, before a chat: the agent is being asked. */
+        val asking = openCodeNextModel.copy(settings = ModelSettings.Asking, emptyChat = true)
+
+        /** The agent gave no answer. */
+        val failed = asking.copy(settings = ModelSettings.Unknown("The computer did not answer.", canRetry = true))
+
+        /** A quick chat has no folder to ask the agent in. */
+        val untilStart = asking.copy(settings = ModelSettings.Unknown())
+
+        /** Models with their effort in the name, and nothing to set. */
+        val cursor = chat.copy(
+            agentId = "cursor",
+            agentName = "Cursor",
+            agentLogo = AgentLogoSpec(templateId = "cursor"),
+            label = "grok-4.7",
+            models = models("grok-4.7", "composer-2.5"),
+            settings = ModelSettings.None,
+            mode = choice("mode", "Mode", "agent", "Agent", "Plan", "Ask").copy(isMode = true),
+            account = null,
+        )
+    }
 }

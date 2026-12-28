@@ -16,14 +16,19 @@ import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.domain.isUsageLimit
+import dev.usetroupe.android.core.data.domain.modeState
+import dev.usetroupe.android.core.data.domain.modelSettings
 import dev.usetroupe.android.core.data.domain.spliced
+import dev.usetroupe.android.core.data.domain.switchValues
 import dev.usetroupe.android.core.design.AgentBrand
 import dev.usetroupe.android.core.design.AgentLogoOverride
 import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.design.parseAgentBrand
 import dev.usetroupe.android.core.model.AgentBrandColor
+import dev.usetroupe.android.core.model.ConfigOptionCategory
 import dev.usetroupe.android.core.model.PermissionOptionKind
 import dev.usetroupe.android.core.model.SessionConfigOption
+import dev.usetroupe.android.core.model.SessionModeState
 import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.drafts.Outbox
 import dev.usetroupe.android.feature.chat.composer.AgentChoice
@@ -41,6 +46,7 @@ import dev.usetroupe.android.feature.chat.composer.LauncherBanner
 import dev.usetroupe.android.feature.chat.composer.ModelChoice
 import dev.usetroupe.android.feature.chat.composer.ModelListState
 import dev.usetroupe.android.feature.chat.composer.ModelPickerState
+import dev.usetroupe.android.feature.chat.composer.ModelSettings
 import dev.usetroupe.android.feature.chat.composer.OptionChoice
 import dev.usetroupe.android.feature.chat.composer.PermissionChoice
 import dev.usetroupe.android.feature.chat.composer.PermissionKind
@@ -68,7 +74,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 
 /**
@@ -420,11 +425,8 @@ object ChatMapping {
 
     /**
      * The chat's picker: the live controls of [controls] on the agent the chat runs, and that
-     * agent's logo for the chip. Options, in the agent's own ids and values: Mode (the host's
-     * `modes`), Effort (the `thought_level` config option) and every `boolean` config option as a
-     * switch, the fast one labelled `Fast replies` (`SessionConfigOption`, `core/model/Acp.kt`;
-     * `config_options_update`, protocol.md §3.5). Navigation fields stay at their defaults; the
-     * ViewModel keeps its own.
+     * agent's logo for the chip. The mode and the settings of the current model are in the agent's
+     * own ids and values. Navigation fields stay at their defaults; the ViewModel keeps its own.
      */
     fun picker(
         agentKey: String,
@@ -444,63 +446,44 @@ object ChatMapping {
             ModelListState.Loaded(choices.map { (id, name) -> ModelChoice(id, name, about[id]?.trim()?.ifEmpty { null }) }, current)
         }
         val label = choices.firstOrNull { it.first == current }?.second ?: agentName
-        val options = buildList {
-            controls.modes?.let { modes ->
-                add(
-                    AgentOption.Choice(
-                        id = MODE_OPTION_ID,
-                        label = "Mode",
-                        value = modes.currentModeId,
-                        choices = modes.availableModes.map { OptionChoice(it.id, it.name, it.description) },
-                        isMode = true,
-                    ),
-                )
-            }
-            controls.thoughtLevelOption?.let { option ->
-                add(
-                    AgentOption.Choice(
-                        id = option.id,
-                        label = EFFORT_LABEL,
-                        value = (option.currentValue as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty(),
-                        choices = option.flatOptions.map { OptionChoice(it.value, it.name, it.description) },
-                    ),
-                )
-            }
-            controls.configOptions.filter { it.type == SessionConfigOption.TYPE_BOOLEAN }.forEach { option ->
-                add(
-                    AgentOption.Toggle(
-                        id = option.id,
-                        label = if (isFastOption(option)) FAST_LABEL else option.name,
-                        checked = (option.currentValue as? JsonPrimitive)?.booleanOrNull == true,
-                    ),
-                )
-            }
-        }
-        val effort = controls.thoughtLevelOption?.let { option ->
-            val value = (option.currentValue as? kotlinx.serialization.json.JsonPrimitive)?.content
-            option.flatOptions.firstOrNull { it.value == value }?.name
-        }
         return ModelPickerState(
             agentId = agentKey,
             agentName = agentName,
             agentLogo = entries.firstOrNull { it.configId == agentKey }?.let(::logo),
             label = label,
-            effortLabel = effort,
-            modeId = controls.currentModeId,
             enabled = enabled,
             agents = agents(entries, agentKey),
             models = models,
-            options = options,
+            settings = settings(controls.modelSettings),
+            mode = controls.modeState?.let(::mode),
             emptyChat = emptyChat,
         )
     }
 
-    private const val EFFORT_LABEL = "Effort"
-    private const val FAST_LABEL = "Fast replies"
+    private fun mode(modes: SessionModeState) = AgentOption.Choice(
+        id = MODE_OPTION_ID,
+        label = "Mode",
+        value = modes.currentModeId,
+        choices = modes.availableModes.map { OptionChoice(it.id, it.name, it.description) },
+        isMode = true,
+    )
 
-    /** `isFastModeOption` (`chat-input-bar-config.ts`): the id, name or category holds "fast". */
-    private fun isFastOption(option: SessionConfigOption): Boolean =
-        "${option.id} ${option.name} ${option.category?.value.orEmpty()}".contains("fast", ignoreCase = true)
+    /** [options] of one model, under the agent's names. Only the effort has one name for every agent. */
+    fun settings(options: List<SessionConfigOption>): ModelSettings {
+        val (efforts, others) = options.partition { it.category == ConfigOptionCategory.ThoughtLevel }
+        return ModelSettings.of(efforts.firstOrNull()?.let { choice(it, EFFORT_LABEL) }, others.map { it.switch() ?: choice(it, it.name) })
+    }
+
+    private fun SessionConfigOption.switch(): AgentOption.Toggle? = switchValues?.let { (on) -> AgentOption.Toggle(id, name, checked = currentValue == on) }
+
+    private fun choice(option: SessionConfigOption, label: String) = AgentOption.Choice(
+        id = option.id,
+        label = label,
+        value = (option.currentValue as? JsonPrimitive)?.contentOrNull.orEmpty(),
+        choices = option.flatOptions.map { OptionChoice(it.value, it.name, it.description) },
+    )
+
+    private const val EFFORT_LABEL = "Effort"
 
     /**
      * The launcher banner for an agent that cannot start yet (`launcher/banners.tsx`). This client

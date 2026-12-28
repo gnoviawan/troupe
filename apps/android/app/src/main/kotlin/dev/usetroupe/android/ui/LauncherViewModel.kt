@@ -30,7 +30,6 @@ import dev.usetroupe.android.drafts.DraftKey
 import dev.usetroupe.android.drafts.DraftStay
 import dev.usetroupe.android.drafts.TargetDrafts
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
-import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.AssistEvent
 import dev.usetroupe.android.feature.chat.composer.AssistLocal
 import dev.usetroupe.android.feature.chat.composer.BannerAction
@@ -45,6 +44,7 @@ import dev.usetroupe.android.feature.chat.composer.LauncherUiState
 import dev.usetroupe.android.feature.chat.composer.LauncherWorkspace
 import dev.usetroupe.android.feature.chat.composer.ModelListState
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
+import dev.usetroupe.android.feature.chat.composer.ModelSettings
 import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
 import dev.usetroupe.android.feature.chat.composer.WorkspaceMode
 import dev.usetroupe.android.feature.chat.composer.reduce
@@ -645,9 +645,8 @@ class LauncherViewModel(
         val project = l.projectId?.let { id -> ws.projects.value.projects.firstOrNull { it.id.value == id } }
         val picker = shown.picker
         val modelId = (picker.models as? ModelListState.Loaded)?.currentModelId
-        val (modes, efforts) = picker.options.filterIsInstance<AgentOption.Choice>().partition { it.isMode }
-        val modeId = modes.firstOrNull()?.value?.takeIf { it.isNotEmpty() }
-        val effort = efforts.firstOrNull()?.let { it.id to JsonPrimitive(it.value) }
+        val modeId = picker.mode?.value?.takeIf { it.isNotEmpty() }
+        val effort = (picker.settings as? ModelSettings.Offered)?.effort?.let { it.id to JsonPrimitive(it.value) }
         val stage = PendingSend.Stage.Starting(TranscriptAgent(entry.name, ChatMapping.logo(entry)))
         val start = ChatStart.of(prompt.pending(PendingSend.newTurn(), restore, stage), project, entry, controlsNow(ws, entry, l), ws.hostId, clock())
             .let { it.copy(chat = it.chat.copy(worktreeBranch = l.place.place.branchIn(shown.workspace))) }
