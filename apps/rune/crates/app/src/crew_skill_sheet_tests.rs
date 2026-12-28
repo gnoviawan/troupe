@@ -258,6 +258,23 @@ fn a_file_changed_on_the_computer_waits_for_the_persons_choice() {
     assert_eq!(sheet.fields().steps[1], "Send them all at once.");
 }
 
+/// The person said yes to words that the file no longer has. Neither answer counts until they saw the
+/// new ones.
+#[test]
+fn a_file_that_changed_again_is_shown_and_asked_about_once_more() {
+    for button in ["crew-skill-file-take", "crew-skill-file-keep"] {
+        let mut rt = drawn(crew::skill_sheet_file_scene, DESKTOP);
+        tap(&mut rt, button);
+        let mut now = detail(&invoices(&json!({"fileChanged": true, "onlyIn": "board-team"})), &words(TOTAL));
+        now["fileText"] = json!("3. Send them to everybody.");
+        refuse(&mut rt, "crew_skill_file", "REVISION_CONFLICT", json!({"reason": "changedSince", "current": now}));
+        assert!(says(&rt, "The file was changed again. Look at what it says now."));
+        assert!(tells(&rt, "Send them to everybody.") && !tells(&rt, "Send them all at once."), "{button}: the new words stand there");
+        assert!(present(&rt, "crew-skill-file-take") && present(&rt, "crew-skill-file-keep"), "{button}: and both answers");
+        assert_eq!(rt.state.crew_ui.skill_work.sheets[0].fields().steps[1], TOTAL, "{button}: the skill is as it was");
+    }
+}
+
 #[test]
 fn a_skill_of_one_group_is_used_everywhere_with_one_press() {
     let mut rt = drawn(crew::skill_sheet_file_scene, DESKTOP);

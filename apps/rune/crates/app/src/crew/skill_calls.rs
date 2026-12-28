@@ -471,7 +471,12 @@ impl State {
             self.toast_error("A skill was not saved", &fault.words);
             return;
         };
-        if let Some(current) = refused(error).and_then(|refused| refused.current) {
+        let refused = refused(error);
+        if matches!(doing, Doing::Take(_)) && refused.as_ref().is_some_and(|refused| refused.reason == CrewSkillRefusal::ChangedSince) {
+            sheet.file_moved(refused.and_then(|refused| refused.current), fault);
+            return;
+        }
+        if let Some(current) = refused.and_then(|refused| refused.current) {
             sheet.newer = Some(current);
             return;
         }

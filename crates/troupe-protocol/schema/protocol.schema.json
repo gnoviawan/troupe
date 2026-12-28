@@ -1356,6 +1356,275 @@
       "required": ["members", "changes"],
       "type": "object"
     },
+    "CrewWork": {
+      "description": "A job a member goes on with until it is done: an entry of `works` in the\n`works` scope of the `crew` watch. Its card stands under the answer\n`turnId` of `chatId`.",
+      "properties": {
+        "answers": {
+          "description": "The presses the host takes now, the main one first.",
+          "items": {
+            "$ref": "#/$defs/CrewWorkAnswer"
+          },
+          "type": "array"
+        },
+        "chatId": {
+          "type": "string"
+        },
+        "createdAt": {
+          "description": "Epoch ms, like `endedAt`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "endedAt": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "goal": {
+          "type": "string"
+        },
+        "groupId": {
+          "description": "Only on work for a group.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "memberId": {
+          "type": "string"
+        },
+        "nextAt": {
+          "description": "When it goes on by itself (epoch ms).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/CrewWorkPart"
+          },
+          "type": "array"
+        },
+        "phase": {
+          "$ref": "#/$defs/CrewWorkPhase",
+          "description": "Only while `working`; absent between two rounds."
+        },
+        "rev": {
+          "description": "Higher for each later change. Of two with one `id` the higher one\ncounts.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "roundTurns": {
+          "description": "The turns of `chatId` that are rounds of this job, the oldest first.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rounds": {
+          "description": "Rounds begun, with the one that runs. 0 before the first.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "roundsMax": {
+          "description": "How many are allowed. The last look may be one more.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "said": {
+          "description": "One sentence of the member about why it stands still or waits.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/CrewWorkState"
+        },
+        "total": {
+          "description": "How many parts have to be done. Without it all of `parts` have to be.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "turnId": {
+          "description": "The turn of `chatId` that ended with the answer the card stands under.\nFor a group it is the `chatTurnId` of the group's turn.",
+          "type": "string"
+        },
+        "why": {
+          "$ref": "#/$defs/CrewWorkWhy",
+          "description": "Always on a job that is `halted` or `ended`."
+        },
+        "words": {
+          "description": "The words of the person that started the job without a press.",
+          "type": "string"
+        },
+        "workedMs": {
+          "description": "Time at work in the rounds, without the stretch from `workingSince` on.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "workingSince": {
+          "description": "Set while the member is at work (epoch ms).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "rev",
+        "memberId",
+        "chatId",
+        "turnId",
+        "goal",
+        "parts",
+        "state",
+        "rounds",
+        "roundsMax",
+        "roundTurns",
+        "workedMs",
+        "answers",
+        "createdAt"
+      ],
+      "type": "object"
+    },
+    "CrewWorkAnswer": {
+      "description": "A press on the card of a job. `go_on`: start, or go on after it stood\nstill. `no`: leave an offer. `stop`: end the job, with the round that runs.\n`look_now`: do not wait for `nextAt`.",
+      "enum": ["go_on", "no", "stop", "look_now", "unknown"],
+      "type": "string"
+    },
+    "CrewWorkAnswerPayload": {
+      "description": "Payload of `crew_work_answer`.",
+      "properties": {
+        "answer": {
+          "$ref": "#/$defs/CrewWorkAnswer"
+        },
+        "rev": {
+          "description": "The `rev` of the card that was pressed. When the job changed since,\nnothing happens and the answer is `CREW_WORK_CHANGED`. `stop` ends the\njob at any `rev`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rounds": {
+          "description": "Only with `go_on`: 5, 10 or 25 rounds from here on. Without it 10, or\nwhat is left of the rounds allowed before.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "workId": {
+          "type": "string"
+        }
+      },
+      "required": ["workId", "rev", "answer"],
+      "type": "object"
+    },
+    "CrewWorkFound": {
+      "description": "What the host found of the proof of a part: `seen`, `unchecked` (it is only\nthe member's word) or `missing` (the file is not there, so the part is not\ndone). A client shows `unknown` like `unchecked`.",
+      "enum": ["seen", "unchecked", "missing", "unknown"],
+      "type": "string"
+    },
+    "CrewWorkPart": {
+      "description": "One part of a job.",
+      "properties": {
+        "done": {
+          "type": "boolean"
+        },
+        "doneAt": {
+          "description": "Epoch ms.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "found": {
+          "$ref": "#/$defs/CrewWorkFound",
+          "description": "Absent as long as the member has not called the part done."
+        },
+        "proof": {
+          "description": "Where a person can check it: a file, a link, or the member's words.",
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": ["text", "done"],
+      "type": "object"
+    },
+    "CrewWorkPhase": {
+      "description": "What a `working` job does now: `round` (the member works on it), `last_look`\n(it checks once more what it calls done), `needs_you` (the round waits for a\nyes or an answer), `free_place` (the round waits until the member is free)\nor `your_message` (a message of the person goes first).",
+      "enum": ["round", "last_look", "needs_you", "free_place", "your_message", "unknown"],
+      "type": "string"
+    },
+    "CrewWorkReply": {
+      "description": "The job as it is now: the reply to `crew_work_answer`, and `err.details` of\n`CREW_WORK_CHANGED`. In those of `CREW_WORK_OTHER_RUNS` it is the other job.",
+      "properties": {
+        "work": {
+          "$ref": "#/$defs/CrewWork"
+        }
+      },
+      "required": ["work"],
+      "type": "object"
+    },
+    "CrewWorkState": {
+      "description": "Where a job stands. `offered`: a person has to say yes before anything\nstarts. `working`: rounds follow each other, see `phase`. `waiting`: it goes\non by itself at `nextAt`. `halted`: it stands still for `why` until a person\nanswers. `ended`: it is over for `why`. A client shows `unknown` as a job\nthat stands still.",
+      "enum": ["offered", "working", "waiting", "halted", "ended", "unknown"],
+      "type": "string"
+    },
+    "CrewWorkWhy": {
+      "description": "Why a job stands still or is over.\n\nHalted: `limit` (the rounds are used up, or with rounds left the time),\n`stuck` (three rounds brought nothing new), `cannot` (the member says it\ncan't be done), `asks` (the member asked in its reply; the next message of\nthe person answers it), `ai_limit`, `failed` (two rounds in a row ended with\nan error), `restarted` (the host stopped in a round that may have sent\nsomething) and `hand_offs` (the members reached their hand-off limit).\n\nEnded: `done`, `stopped` (by a person), `declined` (a person said no, or\nnobody answered for a week), `left` (the member was let go), `replaced` (by\na newer job in the chat) and `chat_gone`.\n\nA `waiting` job has `ai_limit` when it waits for the AI's limit to pass, and\nnone when the member waits for something.",
+      "enum": [
+        "limit",
+        "stuck",
+        "cannot",
+        "asks",
+        "ai_limit",
+        "failed",
+        "restarted",
+        "hand_offs",
+        "done",
+        "stopped",
+        "declined",
+        "left",
+        "replaced",
+        "chat_gone",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "CrewWorksWatchDelta": {
+      "description": "A `works` delta: the jobs that are new or changed, and the ids of those that\nwent with their group.",
+      "properties": {
+        "removed": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "works": {
+          "items": {
+            "$ref": "#/$defs/CrewWork"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["works", "removed"],
+      "type": "object"
+    },
+    "CrewWorksWatchState": {
+      "description": "`works` watch state: every job that is not over and the newest ones that\nare, the oldest first.",
+      "properties": {
+        "works": {
+          "items": {
+            "$ref": "#/$defs/CrewWork"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["works"],
+      "type": "object"
+    },
     "DeleteSessionPayload": {
       "additionalProperties": false,
       "description": "`delete_session` request payload. The reply is `true` when the record was\ndeleted and `false` when it was already absent.",
@@ -4367,6 +4636,7 @@
         "crew_turn_stop",
         "crew_turn_retry",
         "crew_turn_continue",
+        "crew_work_answer",
         "crew_handoffs",
         "crew_set_paused",
         "crew_member_open_chat",

@@ -4230,6 +4230,23 @@
   },
   {
     "file": "ws-request.json",
+    "name": "crew_work_answer",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/works.rs",
+    "frame": {
+      "id": "req-crew_work_answer",
+      "type": "crew_work_answer",
+      "payload": {
+        "workId": "work-1",
+        "rev": 41,
+        "answer": "go_on",
+        "rounds": 10
+      },
+      "command_id": "cmd-crew_work_answer"
+    }
+  },
+  {
+    "file": "ws-request.json",
     "name": "crew_handoffs",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_rooms.rs",
@@ -4537,6 +4554,135 @@
           "createdAt": 1766102820000,
           "startedAt": null,
           "finishedAt": null
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_work_answer",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/works.rs",
+    "frame": {
+      "id": "req-crew_work_answer",
+      "ok": true,
+      "payload": {
+        "work": {
+          "id": "work-1",
+          "rev": 47,
+          "memberId": "bima",
+          "chatId": "chat-bima",
+          "turnId": "turn-1",
+          "goal": "Five suppliers for Gayo beans",
+          "total": 5,
+          "parts": [
+            {
+              "text": "Koperasi Gayo Mandiri",
+              "done": true,
+              "proof": "https://example.com/gayo-mandiri",
+              "found": "seen",
+              "doneAt": 1766966460000
+            },
+            {
+              "text": "Takengon Beans",
+              "done": true,
+              "proof": "Phone number in my first answer",
+              "found": "unchecked",
+              "doneAt": 1766966460000
+            },
+            {
+              "text": "Price list",
+              "done": false,
+              "proof": "prices.xlsx",
+              "found": "missing"
+            }
+          ],
+          "state": "working",
+          "rounds": 3,
+          "roundsMax": 10,
+          "roundTurns": ["crew-round-1", "crew-round-2", "crew-round-3"],
+          "workedMs": 300000,
+          "answers": ["stop"],
+          "createdAt": 1766966400000,
+          "phase": "round",
+          "workingSince": 1766966800000
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_work_answer.changed",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/works.rs",
+    "frame": {
+      "id": "req-crew_work_answer",
+      "ok": false,
+      "err": {
+        "code": "CREW_WORK_CHANGED",
+        "message": "this job changed since the card was read",
+        "details": {
+          "work": {
+            "id": "work-3",
+            "rev": 45,
+            "memberId": "bima",
+            "chatId": "chat-bima-shop",
+            "groupId": "shop",
+            "turnId": "crew-turn-4",
+            "goal": "Photos of every shop",
+            "total": 5,
+            "parts": [],
+            "state": "halted",
+            "why": "stuck",
+            "said": "The other shops have no website.",
+            "rounds": 3,
+            "roundsMax": 10,
+            "roundTurns": ["crew-round-4", "crew-round-5", "crew-round-6"],
+            "workedMs": 240000,
+            "answers": ["go_on", "stop"],
+            "createdAt": 1766966400000
+          }
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_work_answer.other_runs",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/works.rs",
+    "frame": {
+      "id": "req-crew_work_answer",
+      "ok": false,
+      "err": {
+        "code": "CREW_WORK_OTHER_RUNS",
+        "message": "another job goes on in this chat; stop that one first",
+        "details": {
+          "work": {
+            "id": "work-2",
+            "rev": 44,
+            "memberId": "raka",
+            "chatId": "chat-raka-shop",
+            "groupId": "shop",
+            "turnId": "crew-turn-9",
+            "goal": "A reply from every supplier",
+            "parts": [
+              {
+                "text": "Reply from Takengon Beans",
+                "done": false
+              }
+            ],
+            "state": "waiting",
+            "said": "Waiting for the reply from Takengon Beans.",
+            "words": "keep going until everyone answered",
+            "rounds": 1,
+            "roundsMax": 10,
+            "roundTurns": ["crew-round-8"],
+            "workedMs": 90000,
+            "nextAt": 1766970000000,
+            "answers": ["look_now", "stop"],
+            "createdAt": 1766966400000
+          }
         }
       }
     }
@@ -6611,6 +6757,194 @@
             "canUndo": true
           }
         ]
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.works.state",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/works.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "works",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 1
+      },
+      "reset": true,
+      "state": {
+        "works": [
+          {
+            "id": "work-1",
+            "rev": 41,
+            "memberId": "bima",
+            "chatId": "chat-bima",
+            "turnId": "turn-1",
+            "goal": "Five suppliers for Gayo beans",
+            "total": 5,
+            "parts": [
+              {
+                "text": "Koperasi Gayo Mandiri",
+                "done": true,
+                "proof": "https://example.com/gayo-mandiri",
+                "found": "seen",
+                "doneAt": 1766966460000
+              },
+              {
+                "text": "Takengon Beans",
+                "done": true,
+                "proof": "Phone number in my first answer",
+                "found": "unchecked",
+                "doneAt": 1766966460000
+              },
+              {
+                "text": "Third supplier",
+                "done": false
+              }
+            ],
+            "state": "offered",
+            "rounds": 0,
+            "roundsMax": 10,
+            "roundTurns": [],
+            "workedMs": 0,
+            "answers": ["go_on", "no"],
+            "createdAt": 1766966400000
+          },
+          {
+            "id": "work-2",
+            "rev": 44,
+            "memberId": "raka",
+            "chatId": "chat-raka-shop",
+            "groupId": "shop",
+            "turnId": "crew-turn-9",
+            "goal": "A reply from every supplier",
+            "parts": [
+              {
+                "text": "Reply from Takengon Beans",
+                "done": false
+              }
+            ],
+            "state": "waiting",
+            "said": "Waiting for the reply from Takengon Beans.",
+            "words": "keep going until everyone answered",
+            "rounds": 1,
+            "roundsMax": 10,
+            "roundTurns": ["crew-round-8"],
+            "workedMs": 90000,
+            "nextAt": 1766970000000,
+            "answers": ["look_now", "stop"],
+            "createdAt": 1766966400000
+          },
+          {
+            "id": "work-3",
+            "rev": 45,
+            "memberId": "bima",
+            "chatId": "chat-bima-shop",
+            "groupId": "shop",
+            "turnId": "crew-turn-4",
+            "goal": "Photos of every shop",
+            "total": 5,
+            "parts": [],
+            "state": "halted",
+            "why": "stuck",
+            "said": "The other shops have no website.",
+            "rounds": 3,
+            "roundsMax": 10,
+            "roundTurns": ["crew-round-4", "crew-round-5", "crew-round-6"],
+            "workedMs": 240000,
+            "answers": ["go_on", "stop"],
+            "createdAt": 1766966400000
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.works.delta",
+    "_handwritten": true,
+    "source": "crates/troupe-protocol/src/ws/works.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "works",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 2
+      },
+      "delta": {
+        "works": [
+          {
+            "id": "work-1",
+            "rev": 47,
+            "memberId": "bima",
+            "chatId": "chat-bima",
+            "turnId": "turn-1",
+            "goal": "Five suppliers for Gayo beans",
+            "total": 5,
+            "parts": [
+              {
+                "text": "Koperasi Gayo Mandiri",
+                "done": true,
+                "proof": "https://example.com/gayo-mandiri",
+                "found": "seen",
+                "doneAt": 1766966460000
+              },
+              {
+                "text": "Takengon Beans",
+                "done": true,
+                "proof": "Phone number in my first answer",
+                "found": "unchecked",
+                "doneAt": 1766966460000
+              },
+              {
+                "text": "Price list",
+                "done": false,
+                "proof": "prices.xlsx",
+                "found": "missing"
+              }
+            ],
+            "state": "working",
+            "rounds": 3,
+            "roundsMax": 10,
+            "roundTurns": ["crew-round-1", "crew-round-2", "crew-round-3"],
+            "workedMs": 300000,
+            "answers": ["stop"],
+            "createdAt": 1766966400000,
+            "phase": "round",
+            "workingSince": 1766966800000
+          },
+          {
+            "id": "work-2",
+            "rev": 48,
+            "memberId": "raka",
+            "chatId": "chat-raka-shop",
+            "groupId": "shop",
+            "turnId": "crew-turn-9",
+            "goal": "A reply from every supplier",
+            "parts": [
+              {
+                "text": "Reply from Takengon Beans",
+                "done": true,
+                "found": "unchecked",
+                "doneAt": 1766970000000
+              }
+            ],
+            "state": "ended",
+            "words": "keep going until everyone answered",
+            "rounds": 2,
+            "roundsMax": 10,
+            "roundTurns": ["crew-round-8", "crew-round-9"],
+            "workedMs": 120000,
+            "answers": [],
+            "createdAt": 1766966400000,
+            "why": "done",
+            "endedAt": 1766970060000
+          }
+        ],
+        "removed": ["work-3"]
       }
     }
   },

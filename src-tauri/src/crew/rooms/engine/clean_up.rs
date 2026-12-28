@@ -15,6 +15,7 @@ use std::sync::Arc;
 use super::{hired, End, RoomsEngine, Scope};
 use crate::crew::gone::delete_gone_chats;
 use crate::crew::rooms::model::RoomError;
+use crate::crew::rooms::works::send_works;
 use crate::crew::seats::ended_chats;
 use crate::crew::{CrewError, CrewState};
 use crate::logging::redact_session_id;
@@ -34,7 +35,13 @@ impl RoomsEngine {
         let no_chat_left = self.delete_gone_chats();
         let nothing_left_to_stop = self.stop_ended_chats();
         let no_file_left = self.remove_files_beside();
-        self.end_let_go() && all_cleared && no_chat_left && nothing_left_to_stop && no_file_left
+        let no_work_left = self.end_works_left();
+        self.end_let_go()
+            && all_cleared
+            && no_chat_left
+            && nothing_left_to_stop
+            && no_file_left
+            && no_work_left
     }
 
     /// Keeps the chats that ended with this change of the crew.
@@ -122,7 +129,9 @@ impl RoomsEngine {
         self.store.hide_group(group);
         let gone = self
             .end_open(Scope::Group(group), |_| Some(End::Stopped))
-            .and_then(|_| self.store.delete_group(group));
+            .and_then(|_| self.store.forget_works(group))
+            .map(|works| send_works(&self.relay, &self.store, &[], works))
+            .and_then(|()| self.store.delete_group(group));
         match gone {
             Ok(entries) => {
                 log::info!("[crew-rooms] cleared {entries} entries of group {group}");

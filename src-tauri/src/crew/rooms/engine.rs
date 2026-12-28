@@ -222,13 +222,17 @@ impl RoomsEngine {
         }
     }
 
-    fn is_open(&self) -> bool {
+    pub(super) fn is_open(&self) -> bool {
         self.open.load(Ordering::Acquire)
     }
 
     #[must_use]
     pub fn store(&self) -> &RoomStore {
         &self.store
+    }
+
+    pub(super) fn crew(&self) -> &CrewStore {
+        &self.crew
     }
 
     pub(super) fn relay(&self) -> &WsRelaySink {

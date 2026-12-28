@@ -238,6 +238,20 @@ impl SkillSheet {
         self.show(detail);
     }
 
+    /// The answer about the file was for words that it no longer has, so nothing happened. What it says
+    /// now takes their place, and the question stands again.
+    pub fn file_moved(&mut self, now: Option<CrewSkillDetail>, why: Fault) {
+        self.sent = None;
+        let again = now.as_ref().is_none_or(|now| now.skill.file_changed);
+        match now {
+            Some(now) => self.heard(now),
+            None => self.read = Read::Wanted,
+        }
+        if self.newer.is_none() {
+            self.fault = Some(if again { Fault::new("The file was changed again. Look at what it says now.") } else { why });
+        }
+    }
+
     /// Somebody deleted the skill. What is typed stays, as a new one.
     pub fn went(&mut self) {
         let SkillSheet { opened, theirs, .. } = SkillSheet::new(0, "", Of::New);

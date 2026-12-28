@@ -602,10 +602,15 @@ impl State {
         hand_offs.relink();
         let mut remembered = if kept { std::mem::take(&mut self.crew_ui.remembered) } else { Default::default() };
         remembered.relink();
+<<<<<<< HEAD
         let mut skills = if kept { std::mem::take(&mut self.crew_ui.skills) } else { Default::default() };
         skills.relink();
         let mut skill_work = if kept { std::mem::take(&mut self.crew_ui.skill_work) } else { Default::default() };
         skill_work.relink();
+=======
+        let mut works = if kept { std::mem::take(&mut self.crew_ui.works) } else { Default::default() };
+        works.relink();
+>>>>>>> origin/crew/c10-all
         let feeds = if kept { std::mem::take(&mut self.crew_ui.feeds) } else { Default::default() };
         let intro = std::mem::take(&mut self.crew_ui.intro);
         // Half-typed edits, switches and the last ledger stay while the link comes back.
@@ -633,8 +638,12 @@ impl State {
             memory,
             memory_undo,
             remembered,
+<<<<<<< HEAD
             skills,
             skill_work,
+=======
+            works,
+>>>>>>> origin/crew/c10-all
             routines,
             initiative,
             offers,
@@ -1188,6 +1197,12 @@ impl State {
             Output::WatchDelta { watch: WsWatchName::Crew, scope, delta } if scope == model::crew_remembered::SCOPE => {
                 self.crew_remembered_watched(&delta, true);
             }
+            Output::WatchState { watch: WsWatchName::Crew, scope, state } if scope == model::crew_works::SCOPE => {
+                self.crew_works_watched(&state, false);
+            }
+            Output::WatchDelta { watch: WsWatchName::Crew, scope, delta } if scope == model::crew_works::SCOPE => {
+                self.crew_works_watched(&delta, true);
+            }
             Output::WatchState { watch: WsWatchName::Crew, scope, state }
             | Output::WatchDelta { watch: WsWatchName::Crew, scope, delta: state } => match scope.as_str() {
                 model::crew_routines::SCOPE => self.crew_routines_watched(&state),
@@ -1301,6 +1316,7 @@ impl State {
                         crate::crew::approvals::SCOPE => self.crew_requests_refused(&error),
                         // An older host has none of this, and nothing is shown.
                         model::crew_remembered::SCOPE => {}
+                        model::crew_works::SCOPE => self.crew_works_refused(&error),
                         // Only the crew's own watch says that there is no crew.
                         scope if scope == crew_rooms::GROUPS_SCOPE || crew_rooms::scope_group(scope).is_some() => {
                             self.crew_room_refused(scope, &error);

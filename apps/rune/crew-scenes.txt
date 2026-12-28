@@ -32,6 +32,7 @@ code-crew-rail-folded 1440x900
 code-crew-routine
 code-crew-settings
 code-crew-unasked
+code-crew-until
 code-crew-work
 code-crew-working
 crew-about
@@ -212,6 +213,7 @@ crew-group-throw-away
 crew-group-unread
 crew-group-unread-long
 crew-group-unsupported
+crew-group-until
 crew-group-waiting
 crew-group-waiting-answer
 crew-group-waiting-apps
@@ -358,6 +360,17 @@ crew-today-routines-loading
 crew-today-runs-failed
 crew-today-waiting
 crew-unavailable
+crew-until-between
+crew-until-done
+crew-until-done-unchecked
+crew-until-last-look
+crew-until-left
+crew-until-offer
+crew-until-offer-light
+crew-until-offer-rounds
+crew-until-proof
+crew-until-working
+crew-until-working-many
 crew-welcome
 crew-welcome-code
 crew-welcome-off
