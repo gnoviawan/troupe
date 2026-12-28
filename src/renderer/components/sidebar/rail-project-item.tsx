@@ -11,7 +11,13 @@ import { type RailChatListRow, railChatListRows } from '../shell/rail/rail-chat-
 import { railShownChatIds, useRailChatListExpanded } from '../shell/rail/rail-chats'
 import { useRailCollapsed } from '../shell/rail/rail-density'
 import { useRailFilterHit } from '../shell/rail/rail-filter'
-import { setProjectChatsExpanded, useProjectChatsExpanded } from '../shell/rail/rail-folds'
+import {
+  setProjectChatsExpanded,
+  useArchivedShelfOpen,
+  useProjectChatsExpanded
+} from '../shell/rail/rail-folds'
+import { useHeldRows } from '../shell/rail/rail-held-rows'
+import { useRailView } from '../shell/rail/rail-view'
 import {
   RailWorktreeBranch,
   RailWorktreeSwitcher,
@@ -81,16 +87,18 @@ function CollapsedRailProjectItem(props: ProjectIconItemProps): React.JSX.Elemen
  * {@link railShownChatIds} finds there, so a chat past the row limit (folder
  * rows count toward it) or in a folded folder stays in the count. A picked
  * worktree lists only that copy, so a request in another copy stays on the
- * project row.
+ * project row. `shelfChatIds` are the chats an open Archived shelf shows.
  */
 export function attentionOutsideRows(
   projectId: string,
   needsYouChats: ReadonlyMap<string, string>,
   rows: readonly RailChatListRow[],
   openChatId: string | null = null,
-  listExpanded = false
+  listExpanded = false,
+  shelfChatIds: readonly string[] = []
 ): { count: number; sessionId: string | undefined } {
   const covered = railShownChatIds(rows, openChatId, listExpanded)
+  for (const id of shelfChatIds) covered.add(id)
   let count = 0
   let sessionId: string | undefined
   for (const [id, owner] of needsYouChats) {
@@ -144,13 +152,30 @@ function ChatsToggleRailProjectItem(props: ProjectItemProps): React.JSX.Element 
   const filterHit = useRailFilterHit(project.id)
   const forcedOpen = filterHit !== undefined && !filterHit.all
   const hidden = !useProjectChatsExpanded(project.id) && !forcedOpen
-  const { cards, openChatId } = useProjectChats(project)
+  const { cards, archived, openChatId } = useProjectChats(project)
   const layout = useSidebarLayout()
-  const rows = useMemo(
-    () => railChatListRows(cards, layout, project.id),
-    [cards, layout, project.id]
+  const { chatSort } = useRailView()
+  // The rows `RailProjectChats` draws: the filter keeps only its matches, and
+  // lists them all, with no Archived shelf.
+  const sortedRows = useMemo(
+    () =>
+      forcedOpen
+        ? railChatListRows(
+            cards.filter((card) => filterHit.chatIds.includes(card.entry.id)),
+            layout,
+            project.id,
+            false,
+            filterHit.folderIds,
+            null,
+            chatSort
+          )
+        : railChatListRows(cards, layout, project.id, false, null, null, chatSort),
+    [cards, layout, project.id, forcedOpen, filterHit, chatSort]
   )
-  const listExpanded = useRailChatListExpanded(project.id)
+  const rows = useHeldRows(sortedRows, [layout, chatSort])
+  const showMoreOpen = useRailChatListExpanded(project.id)
+  const [shelfOpen] = useArchivedShelfOpen(project.id)
+  const shelfChatIds = shelfOpen && !forcedOpen ? archived.map((card) => card.entry.id) : []
   const needsYouChats = useAgentChatProjectSignals().needsYouChats
   // Archived chats (the shelf) count among `hasChats`; a folder shows a row with no chats.
   if (!hasChats && rows.length === 0) return <ProjectItem {...props} />
@@ -159,7 +184,14 @@ function ChatsToggleRailProjectItem(props: ProjectItemProps): React.JSX.Element 
   }
   const outside = hidden
     ? null
-    : attentionOutsideRows(project.id, needsYouChats, rows, openChatId, listExpanded)
+    : attentionOutsideRows(
+        project.id,
+        needsYouChats,
+        rows,
+        openChatId,
+        showMoreOpen || forcedOpen,
+        shelfChatIds
+      )
   const outsideSessionId = outside?.sessionId
   return (
     <ProjectItem

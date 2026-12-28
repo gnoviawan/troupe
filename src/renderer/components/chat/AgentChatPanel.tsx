@@ -361,6 +361,7 @@ export function AgentChatPanel({
     session,
     hasHistoryEntry,
     hasDiscoveredReopenContext: discoveredReopenContext != null,
+    isAgentGone: agentRetired,
     isOpeningHistory,
     isRestoringChat,
     isLaunchingSession,
@@ -453,17 +454,20 @@ export function AgentChatPanel({
     [clearQueuedPrompts, sessionId]
   )
 
+  // Like a send (below), it first gets a stopped or crashed chat a new agent:
+  // the item then waits at the head of the queue for the open to dispatch it.
   const handleSendQueuedNow = useCallback(
     (queueId: string) => {
+      startAutoResume()
       void sendQueuedPromptNow(sessionId, queueId).catch((err) => {
         if (isAgentDeadError(err)) return
         toast.error('Could not send the queued message. Try again.')
       })
     },
-    [sendQueuedPromptNow, sessionId]
+    [sendQueuedPromptNow, sessionId, startAutoResume]
   )
 
-  // A send into a cleanly stopped chat starts the resume FIRST: the open marks
+  // A send into a cleanly stopped or crashed chat starts the resume FIRST: the open marks
   // `openingHistoryIds` synchronously, so `runPromptTurn` queues the prompt
   // and the open dispatches it once the agent is back.
   // An empty chat's first send applies its context-row pick (another folder

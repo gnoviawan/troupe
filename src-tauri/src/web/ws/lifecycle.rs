@@ -479,6 +479,7 @@ pub(super) async fn handle_register_discovered_session(
                 session_id = %metadata.session_id,
                 "register_discovered_session: metadata promoted"
             );
+            relay.note_session_registered_inherent(&metadata.session_id);
             ok_with_payload(id, &crate::acp::SessionIndexEntry::from(&metadata))
         }
         Err(error) => {

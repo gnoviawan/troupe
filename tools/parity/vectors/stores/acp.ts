@@ -211,6 +211,7 @@ export const acpRecorder: StoreRecorder = {
     'src/renderer/components/chat/terminal-output.ts',
     'src/renderer/components/chat/handoff-summary.ts',
     'src/renderer/stores/acp-store/subagent-lifecycle.ts',
+    'src/renderer/stores/acp-store/older-tool-calls.ts',
     'src/renderer/stores/acp-store/subagent-transcript.ts',
     'src/renderer/stores/acp-store/child-approvals.ts',
     'src/renderer/stores/acp-store/slices/prompt.ts',
@@ -416,7 +417,7 @@ import { reconcileScenarios } from './acp-scenarios-reconcile'
 import { reopenSwitchScenarios } from './acp-scenarios-reopen-switch'
 import { restoreScenarios } from './acp-scenarios-restore'
 import { rosterScenarios } from './acp-scenarios-roster'
-import { sessionScenarios } from './acp-scenarios-session'
+import { queuedFileScenarios, sessionScenarios } from './acp-scenarios-session'
 import { steerScenarios } from './acp-scenarios-steer'
 import { subagentScenarios } from './acp-scenarios-subagents'
 import { armScenarios, pendingPickScenarios, switchScenarios } from './acp-scenarios-switch'
@@ -459,5 +460,6 @@ export const acpScenarios = [
   ...switchRunScenarios,
   ...reopenSwitchScenarios,
   ...steerScenarios,
-  ...opencodeNoticeScenarios
+  ...opencodeNoticeScenarios,
+  ...queuedFileScenarios
 ]

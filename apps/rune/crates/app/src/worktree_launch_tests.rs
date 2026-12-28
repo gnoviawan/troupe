@@ -270,7 +270,7 @@ fn closing_the_chat_drops_its_worktree_card() {
     s.launch_created("agent-1".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-9" }))));
     s.run_agent_command(model::acp::Effect::RemapChatTab { from: "chat-9".into(), to: "chat-10".into() });
     assert_eq!(s.session.worktrees.session_cards.get("chat-10"), Some(&c.progress), "the card follows its tab");
-    s.run_agent_command(model::acp::Effect::DeleteSessionTempFiles { session_id: "chat-10".into() });
+    s.run_agent_command(model::acp::Effect::DeleteSessionTempFiles { session_id: "chat-10".into(), queued: Vec::new() });
     assert!(s.session.worktrees.session_cards.is_empty());
     assert!(!s.session.worktrees.ops.contains_key(&c.progress));
 }

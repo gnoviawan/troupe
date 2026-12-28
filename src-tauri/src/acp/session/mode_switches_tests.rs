@@ -144,4 +144,15 @@ fn a_followed_session_has_what_its_agent_reports_last() {
     assert_eq!(bare.modes, Some(json!({ "currentModeId": "plan" })));
     assert_eq!(bare.options, Some(option("true")));
     assert_eq!(switches.controls_of("chat"), None);
+
+    // It takes the switch and says by its option that it stayed.
+    switches.follow("child", ReportedControls::default());
+    let mode = switches.begin("child");
+    let stays = json!([{ "id": "mode", "currentValue": "auto" }]);
+    switches.note_options("child", &stays);
+    switches.took_mode(mode, "child", "default");
+    let child = switches.controls_of("child").unwrap();
+    assert_eq!(child.modes, Some(json!({ "currentModeId": "auto" })));
+    switches.forget("child");
+    assert_eq!(switches.controls_of("child"), None);
 }

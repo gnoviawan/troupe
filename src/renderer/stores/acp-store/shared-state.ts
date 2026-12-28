@@ -40,7 +40,7 @@ import {
   parseReuseKey
 } from '../acp-reuse-keys'
 import { _resetComposerSessionsForTesting } from './composer-options'
-import { ephemeralSessionIds } from './ephemeral-ids'
+import { ephemeralSessionIds, stoppingAgentIds } from './ephemeral-ids'
 import {
   isReusableStatus,
   keepCreatedAt,
@@ -669,6 +669,11 @@ export function claimPromptTurnEnd(turnId: string): boolean {
   return true
 }
 
+/** Whether the turn's `prompt_complete` already arrived here. */
+export function hasPromptTurnEnded(turnId: string): boolean {
+  return endedPromptTurnIds.has(turnId)
+}
+
 /** Test-only: reset command engine + journal + definite-rejection + turn-end tracking between tests. */
 export function _resetPromptReconcileForTesting(): void {
   __resetCommandEngineForTesting()
@@ -1007,7 +1012,11 @@ export function ensureLiveAgent(
   }
 
   const existing = get().configToLiveAgent[reuseKey]
-  if (existing && isReusableStatus(get().agentStatus[existing])) {
+  if (
+    existing &&
+    isReusableStatus(get().agentStatus[existing]) &&
+    !stoppingAgentIds.has(existing)
+  ) {
     if (options.holder) holdAgent(existing, options.holder)
     return Promise.resolve(existing)
   }

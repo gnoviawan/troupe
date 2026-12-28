@@ -25,6 +25,7 @@ import {
   shouldAllowEphemeralEncryptionKey
 } from './dev-server'
 import { listUserGithubRepos, mintEphemeralRepoCloneToken, RepoAccessDeniedError } from './github'
+import { fakeRelayState, installFakeWebSocketPair } from './hibernation-fake'
 import { isAllowedOAuthRedirect } from './oauth'
 import { HostRelayRoom, RelayRoomHub, type RelaySocketLike } from './relay-room'
 import { type RunningConnectServer, startConnectServer, wrapBunRelaySocket } from './server'
@@ -1712,32 +1713,11 @@ describe('Troupe Connect control plane, security hardening, OAuth polls, GitHub 
     doSqlite.close()
 
     // RelayHostRoom echoes normalized WebSocket close frames
-    const closeCalls: Array<{ code?: number; reason?: string }> = []
-    const listeners = new Map<string, Array<(ev: unknown) => void>>()
-    const fakeServerWs = {
-      accept: () => {},
-      send: () => {},
-      close: (code?: number, reason?: string) => closeCalls.push({ code, reason }),
-      addEventListener: (type: string, cb: (ev: unknown) => void) => {
-        const arr = listeners.get(type) ?? []
-        arr.push(cb)
-        listeners.set(type, arr)
-      }
-    }
-    const prevWsPair = (globalThis as Record<string, unknown>).WebSocketPair
-    ;(globalThis as Record<string, unknown>).WebSocketPair = class {
-      0 = {}
-      1 = fakeServerWs
-    }
+    const restorePair = installFakeWebSocketPair()
     try {
-      const relayDo = new RelayHostRoom({
-        id: { toString: () => 'w-host' },
-        storage: {
-          sql: { exec: () => ({ toArray: () => [] }) },
-          transactionSync: (fn) => fn()
-        }
-      })
-      // Bun's Response rejects status 101 outside real upgrade, so catch Response(101) after listeners attach
+      const state = fakeRelayState('w-host')
+      const relayDo = new RelayHostRoom(state)
+      // Bun's Response rejects status 101 outside a real upgrade, after the socket is accepted.
       await relayDo
         .fetch(
           new Request('https://connect.usetroupe.dev/v1/relay/w-host/host', {
@@ -1745,12 +1725,11 @@ describe('Troupe Connect control plane, security hardening, OAuth polls, GitHub 
           })
         )
         .catch(() => null)
-      for (const cb of listeners.get('close') ?? []) {
-        cb({ code: 1006, reason: 'abnormal' })
-      }
-      expect(closeCalls).toContainEqual({ code: 1000, reason: 'abnormal' })
+      const hostSocket = state.sockets[0]!
+      relayDo.webSocketClose(hostSocket, 1006, 'abnormal')
+      expect(hostSocket.closed).toEqual([{ code: 1000, reason: 'abnormal' }])
     } finally {
-      ;(globalThis as Record<string, unknown>).WebSocketPair = prevWsPair
+      restorePair()
     }
   })
 
@@ -2381,13 +2360,8 @@ describe('Troupe Connect control plane, security hardening, OAuth polls, GitHub 
     const workerHostKeysA = await generateP256KeyPair()
     const workerHostKeysB = await generateP256KeyPair()
     let disconnectCalls = 0
-    const relayDo = new RelayHostRoom({
-      id: { toString: () => 'w-relay' },
-      storage: {
-        sql: { exec: () => ({ toArray: () => [] }) },
-        transactionSync: (fn) => fn()
-      }
-    })
+    const relayState = fakeRelayState('w-relay')
+    const relayDo = new RelayHostRoom(relayState)
     let cpRoom!: ControlPlaneRoom
     const workerEnv: WorkerEnv = {
       TOKEN_ENCRYPTION_SECRET: 'worker_secret_key_material',
@@ -2469,17 +2443,7 @@ describe('Troupe Connect control plane, security hardening, OAuth polls, GitHub 
       expect(wLinkRes.status).toBe(200)
 
       // Attach host socket under workerHostKeysA via workerEntry, then verify second replay fails with 401
-      const prevWsPair = (globalThis as Record<string, unknown>).WebSocketPair
-      const workerHostCloses: Array<{ code?: number; reason?: string }> = []
-      ;(globalThis as Record<string, unknown>).WebSocketPair = class {
-        0 = {}
-        1 = {
-          accept: () => {},
-          send: () => {},
-          close: (code?: number, reason?: string) => workerHostCloses.push({ code, reason }),
-          addEventListener: () => {}
-        }
-      }
+      const restorePair = installFakeWebSocketPair()
       try {
         const wRelaySig = await signP256Transcript(
           workerHostKeysA.privatePkcs8,
@@ -2522,9 +2486,9 @@ describe('Troupe Connect control plane, security hardening, OAuth polls, GitHub 
         )
         expect(wDel.status).toBe(200)
         expect(disconnectCalls).toBe(1)
-        expect(workerHostCloses).toEqual([{ code: 1000, reason: 'host_unlinked' }])
+        expect(relayState.sockets[0]!.closed).toEqual([{ code: 1000, reason: 'host_unlinked' }])
       } finally {
-        ;(globalThis as Record<string, unknown>).WebSocketPair = prevWsPair
+        restorePair()
       }
     } finally {
       doSqlite.close()

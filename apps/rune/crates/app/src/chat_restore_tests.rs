@@ -312,6 +312,78 @@ fn a_send_into_a_stopped_chat_resumes_it_and_queues_the_prompt() {
     assert!(rt.state.draft(&host).is_none_or(|d| d.edit.text.is_empty()), "the draft went");
 }
 
+/// #3570: the prompt used to go to the dead agent, which refused it as unknown.
+/// A chat whose agent crashed, with its tab open.
+fn crashed_chat() -> Runtime<State> {
+    let mut rt = stopped_chat();
+    set(&mut rt, |s| {
+        let acp = &mut s.session.chat.acp;
+        acp.agent_status.insert("agent-1".into(), json!("error"));
+        acp.sessions.get_mut("chat-1").expect("the chat").status = SessionStatus::Error;
+        // The restore a crash itself starts is over; only the send counts.
+        s.session.chat.requested.insert("chat-1".into());
+    });
+    rt
+}
+
+#[test]
+fn a_failed_reopen_of_a_crashed_chat_keeps_the_prompt_queued_for_the_next_send() {
+    let mut rt = crashed_chat();
+    let host = Host::Chat("chat-1".into());
+    let send = |rt: &mut Runtime<State>, text: &str| {
+        set(rt, |s| {
+            s.draft_mut(&host).edit = rune::TextEdit::new(text).rich();
+            s.composer_send(&host);
+        })
+    };
+    send(&mut rt, "hello");
+    let call = read_of(&rt.state, "chat-1").expect("the send reads the history");
+    reply(&mut rt, call, Err(WsError { code: "internal".into(), message: "store down".into(), details: None }));
+    let queued = |rt: &Runtime<State>| rt.state.session.chat.acp.prompt_queues.get("chat-1").map(Vec::len);
+    assert!(!rt.state.session.chat.acp.history_opening("chat-1"), "the open is over");
+    assert_eq!(queued(&rt), Some(1), "the prompt does not go to the dead agent");
+    let toasts: Vec<String> = rt.state.toasts.visible().iter().map(|t| t.title.clone()).collect();
+    assert!(toasts.iter().any(|m| m == crate::chat_restore::CRASH_RESUME_FAILED_QUEUED), "{toasts:?}");
+    send(&mut rt, "again");
+    assert!(rt.state.session.chat.acp.history_opening("chat-1"), "the next send tries again");
+    assert_eq!(queued(&rt), Some(2));
+}
+
+#[test]
+fn steer_on_a_queued_prompt_of_a_crashed_chat_reopens_it_first() {
+    steer_reopens_the_chat_and_leads_the_queue(crashed_chat());
+}
+
+#[test]
+fn steer_on_a_queued_prompt_of_a_stopped_chat_reopens_it_first() {
+    steer_reopens_the_chat_and_leads_the_queue(stopped_chat());
+}
+
+fn steer_reopens_the_chat_and_leads_the_queue(mut rt: Runtime<State>) {
+    let host = Host::Chat("chat-1".into());
+    let queued = |id: &str| json!({ "id": id, "createdAt": 1, "blocks": [{ "type": "text", "text": id }] });
+    set(&mut rt, |s| {
+        s.session.chat.acp.prompt_queues.insert("chat-1".into(), vec![queued("q1"), queued("q2")]);
+        s.composer_queue(&host, ui::composer::view::QueueAct::Steer("q2".into()), &mut rune::Tx::default());
+    });
+    let acp = &rt.state.session.chat.acp;
+    assert!(acp.history_opening("chat-1"), "the chat gets a new agent first");
+    let ids: Vec<&str> = acp.prompt_queues["chat-1"].iter().filter_map(|q| q["id"].as_str()).collect();
+    assert_eq!(ids, ["q2", "q1"], "the steered prompt waits at the head of the queue");
+    assert!(!acp.suppress_queue_flush.contains_key("chat-1"), "the open can send it");
+}
+
+#[test]
+fn a_send_into_a_crashed_chat_resumes_it_and_queues_the_prompt() {
+    let mut rt = crashed_chat();
+    let host = Host::Chat("chat-1".into());
+    type_into(&mut rt, "hello");
+    assert!(!rt.state.session.chat.acp.history_opening("chat-1"), "typing alone starts nothing");
+    set(&mut rt, |s| s.composer_send(&host));
+    assert!(rt.state.session.chat.acp.history_opening("chat-1"), "the send reopens the chat");
+    assert_eq!(rt.state.session.chat.acp.prompt_queues.get("chat-1").map(Vec::len), Some(1), "the prompt waits for the agent");
+}
+
 #[test]
 fn a_failed_automatic_resume_brings_back_resume_chat_and_says_the_message_is_queued() {
     let mut rt = stopped_chat();
@@ -636,6 +708,31 @@ fn a_tab_a_project_switch_parks_keeps_its_restore_failure() {
         s.sync_chats();
     });
     assert_eq!(rt.state.session.chat.restore.error("c1"), Some("Error: store down"), "a parked tab is hidden, not closed");
+}
+
+#[test]
+fn a_stopped_chat_frees_its_messages_when_its_last_tab_closes_and_reopens_from_history() {
+    let mut rt = stopped_chat();
+    let kept = |rt: &Runtime<State>| rt.state.session.chat.acp.messages.contains_key("chat-1");
+    set(&mut rt, |s| {
+        s.session.chat.acp.messages.entry("chat-1".into()).or_default();
+        s.sync_chats();
+        // Its project's tree parks: another project shows, and the tab stays open there.
+        let parked = s.session.workspace.store.tree.clone();
+        s.session.workspace.store.parked_trees.insert("p-z".into(), parked);
+        close_tab(s, "chat-1");
+        s.sync_chats();
+    });
+    assert!(kept(&rt), "a tab off screen still shows it");
+    assert!(rt.state.session.chat.acp.book.chat_tabs_anywhere.contains("chat-1"));
+    set(&mut rt, |s| {
+        s.session.workspace.store.parked_trees.clear();
+        s.sync_chats();
+    });
+    assert!(!kept(&rt), "no tab shows it any more");
+    let before = payload_reads(&rt.state).len();
+    set(&mut rt, |s| s.open_chat("chat-1"));
+    assert_eq!(payload_reads(&rt.state).len(), before + 1, "opening it reads its history");
 }
 
 #[test]

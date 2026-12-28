@@ -29,7 +29,7 @@ pub mod approvals;
 pub mod asking;
 mod cannot_ask;
 mod chat_modes;
-pub(crate) mod child_asking;
+pub(crate) mod session_asking;
 pub mod follow_up;
 pub mod requests;
 pub mod chat;
@@ -160,6 +160,9 @@ mod ask_rules_tests;
 #[cfg(test)]
 #[path = "ask_options_tests.rs"]
 mod ask_options_tests;
+#[cfg(test)]
+#[path = "reopen_order_tests.rs"]
+mod reopen_order_tests;
 #[cfg(test)]
 #[path = "watch_tests.rs"]
 mod watch_tests;

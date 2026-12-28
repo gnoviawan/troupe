@@ -78,6 +78,7 @@ pub mod older_chat;
 #[cfg(test)]
 mod older_chat_tests;
 mod older_band;
+mod older_calls;
 #[cfg(test)]
 mod older_tests;
 #[cfg(test)]
@@ -87,6 +88,7 @@ mod oneshot_reply;
 #[cfg(test)]
 mod oneshot_tests;
 mod picks;
+mod picks_on_the_way;
 mod plan;
 pub mod prompt;
 pub mod queries;
@@ -101,6 +103,8 @@ mod restart;
 mod restart_tests;
 #[cfg(test)]
 mod reopen_prompt_tests;
+mod own_options;
+mod reopen_selection;
 mod restore;
 #[cfg(test)]
 mod restore_tests;
@@ -177,6 +181,8 @@ pub use plan::{entry_keys as plan_entry_keys, is_new_plan_list, is_plan_tool};
 use prompt::{BusyRetry, Dispatch, SendNow, SendOptions};
 use restore::Run;
 pub use launcher_options::launch_picks;
+pub use own_options::merge_picks;
+pub use reopen_selection::shown_picks;
 pub use restore::RunId;
 pub use transcript::{
     CommandsUpdateEvent, CompactionNotice, HistoryPayload, MessageChunkEvent, PayloadMetadata,
@@ -384,10 +390,14 @@ pub struct Book {
     /// first included. The app fills it from the project's chat links.
     #[serde(skip)]
     pub read_only_guards: BTreeMap<String, String>,
-    /// Sessions a chat tab shows, in any project's tree. The app keeps this
+    /// Sessions a chat tab of the project on screen shows. The app keeps this
     /// equal to the workspace; a closed session it lists keeps its transcript.
     #[serde(skip)]
     pub open_chat_tabs: BTreeSet<String>,
+    /// Sessions a chat tab shows in any project's tree, the ones off screen
+    /// included. A closed session it lists keeps its transcript too (#3652).
+    #[serde(skip)]
+    pub chat_tabs_anywhere: BTreeSet<String>,
     /// Chats that run an Account of their own (`readReuseScope`): a reopen keys their agent
     /// to the chat, so the host starts it on that Account. The app sets it from the account
     /// lists.
@@ -417,6 +427,18 @@ pub struct Book {
     /// The launcher picks being applied to a new session.
     #[serde(skip)]
     pub(crate) launchers: BTreeMap<RunId, launcher_options::LauncherRun>,
+    /// What each chat was set to itself (`own_options`).
+    #[serde(skip)]
+    pub(crate) own_options: own_options::OwnOptions,
+    /// The chats that were opened again (`reopen_selection`).
+    #[serde(skip)]
+    pub(crate) reopened: reopen_selection::Reopened,
+    /// The user's picks that wait for their answer (`picks_on_the_way`).
+    #[serde(skip)]
+    pub(crate) picks_on_the_way: picks_on_the_way::PicksOnTheWay,
+    /// Launcher picks waiting for a heal of their chat to end.
+    #[serde(skip)]
+    pub(crate) launcher_waiting: Vec<(String, Option<switch::LauncherPicks>, launcher_options::LauncherCaller)>,
     /// Sessions whose heal was asked for again while one ran.
     #[serde(skip)]
     pub(crate) heal_rerun: BTreeSet<String>,
@@ -430,6 +452,9 @@ pub struct Book {
     /// credential.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub remembered_auth_methods: BTreeMap<String, String>,
+    /// Agents whose stop the host hasn't answered yet (`stoppingAgentIds`).
+    #[serde(skip)]
+    pub(crate) stopping_agents: BTreeSet<String>,
     /// `agent\0method` to the authenticate in flight.
     #[serde(skip)]
     pub(crate) auth_flights: BTreeMap<String, FlightId>,
@@ -448,6 +473,9 @@ pub struct Book {
     /// window keeps on top of its bound.
     #[serde(skip)]
     pub(crate) backfill_counts: BTreeMap<String, usize>,
+    /// Per session, the tool calls that came with those messages, above the live bound.
+    #[serde(skip)]
+    pub(crate) backfill_calls: BTreeMap<String, usize>,
     /// Sessions whose `loadOlderMessages` is in flight.
     #[serde(skip)]
     pub(crate) loading_older: BTreeSet<String>,
@@ -664,6 +692,7 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
         Event::AgentsWatchState(state_) => state.on_agents_watch_state(state_, env, &mut fx),
         Event::AgentsWatchDelta(delta) => state.on_agents_watch_delta(delta, env, &mut fx),
         Event::DropSessionTranscript(session_id) => state.drop_session_transcript(&session_id),
+        Event::ChatTabsClosed(session_id) => state.evict_stopped_transcript(&session_id),
         Event::ApplySessionIndexSnapshot(entries) => state.apply_session_index(entries, &mut fx),
         Event::SessionIndexReloaded(reload, entries) => {
             state.apply_session_index(entries, &mut fx);
@@ -679,7 +708,8 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
         Event::ControlSet(command, reply) => {
             auth_retry::note_retry_succeeded(&command, &mut fx);
             let run = command.run();
-            state.on_control_set(command, reply, env, &mut fx);
+            state.on_control_set(command.clone(), reply, env, &mut fx);
+            state.pick_answered(&command, &mut fx);
             if let Some(run) = run {
                 state.on_run_command(run, None, &mut fx);
             }
@@ -703,6 +733,11 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
                 state.on_composer_options_read(run, saved, &mut fx);
             }
         }
+        Event::ComposerOptionsUnread(read) => {
+            if let Effect::ReadComposerOptions { run, .. } = read {
+                state.on_composer_options_unread(run, &mut fx);
+            }
+        }
         Event::ReadvertiseWaitOver(run) => state.poll_readvertise(Some(run), &mut fx),
         Event::SpawnAgent(config, project_id, session_id) => {
             state.spawn_agent(config, Some(project_id), session_id, None, &mut fx);
@@ -715,6 +750,11 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
             state.claim_prepared_chat(&key, &project_id, request, &mut fx);
         }
         Event::AgentSwitch(event, seq) => state.on_agent_switch(event, seq, env),
+        Event::ChatStartsWith(session_id, record) => {
+            state.book.own_options.starts_with(&session_id, &record);
+            state.heal_again(&session_id);
+        }
+        Event::AbandonLauncherPicks(request) => state.abandon_launcher_picks(request, &mut fx),
         Event::ApplyPendingLauncherOptions(session_id, picks, request) => {
             let by = launcher_options::LauncherCaller::Action(request);
             state.apply_pending_launcher_options(session_id, picks, by, &mut fx);

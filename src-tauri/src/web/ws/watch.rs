@@ -142,13 +142,19 @@ pub(super) fn handle_watch(id: String, payload: &Value, env: &HandlerEnv) -> WsR
             } else {
                 None
             };
-            hub.subscribe(kind, &scope, &env.out_tx, || match &service {
-                Some(service) if scope == crate::crew::initiative::INITIATIVE_SCOPE => {
-                    crate::crew::initiative::watch_value(service, &crew)
-                }
-                Some(service) => crate::crew::routine_watch::watch_value(service, &crew.state()),
-                None if scope == "requests" => crew.requests.view(),
-                None => crate::crew::view_value(&crew.view()),
+            hub.try_subscribe(kind, &scope, &env.out_tx, || {
+                let read = match &service {
+                    Some(service) if scope == crate::crew::initiative::INITIATIVE_SCOPE => {
+                        crate::crew::initiative::watch_value(service, &crew)
+                    }
+                    Some(service) => {
+                        crate::crew::routine_watch::watch_value(service, &crew.state())
+                    }
+                    None if scope == "requests" => Ok(crew.requests.view()),
+                    None => Ok(crate::crew::view_value(&crew.view())),
+                };
+                read.inspect_err(|error| log::warn!("[ws] watch crew could not be read: {error}"))
+                    .ok()
             })
         }
         WatchKind::Fs => {
@@ -226,6 +232,15 @@ fn watch_reply(
         ),
         Err(SubscribeError::Closed) => {
             WsReply::err(id, WsErrorCode::RateLimited, "connection is closing")
+        }
+        // Only the scopes of the automation service are refused for this.
+        Err(SubscribeError::StateUnread) => {
+            let code = if scope == crate::crew::initiative::INITIATIVE_SCOPE {
+                "CREW_INITIATIVE_FAILED"
+            } else {
+                "CREW_ROUTINES_FAILED"
+            };
+            WsReply::err_with_code(id, code, "the state could not be read; retry the watch")
         }
     }
 }

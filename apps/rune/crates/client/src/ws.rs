@@ -28,7 +28,7 @@ use crate::machine::{CallId, Config, Effect, Event, HostLocalCredential, Machine
 
 #[path = "ws_watch.rs"]
 mod watch;
-pub use watch::{WATCH_RETRIES, WATCH_RETRY_S};
+pub use watch::{WATCH_RETRY_MAX_S, WATCH_RETRY_S};
 #[path = "ws_snapshot.rs"]
 mod snapshot;
 use snapshot::{raw_event, read_snapshot};

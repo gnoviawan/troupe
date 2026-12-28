@@ -10,15 +10,22 @@
 use std::time::Duration;
 
 use serde_json::{json, Value};
+use tokio::time::{timeout, timeout_at, Instant};
 
 use super::*;
 use crate::acp::approval_reach::{
     is_approval_option, is_mode_id, is_mode_option, surely_asks_more,
 };
 
-/// One option's switch. The chat is open already, so a wedged agent must not
-/// hold the reopen's answer for longer.
+/// One option's switch.
 const SET_WAIT: Duration = Duration::from_secs(10);
+/// All of them together. The chat is open already, so a wedged agent must not
+/// hold the reopen's answer for longer.
+const RESTORE_WAIT: Duration = Duration::from_secs(30);
+/// An agent that leaves this many in a row unanswered takes none of them.
+const MAX_UNANSWERED: usize = 2;
+/// How long a reopen waits for a slow disk before it goes on without the record.
+const RECORD_WAIT: Duration = Duration::from_secs(5);
 
 impl AcpManager {
     /// The options the chat ran with, from its history. Read before a reopen:
@@ -55,6 +62,8 @@ impl AcpManager {
         self.options_moved(session_id);
         let chat = crate::logging::redact_session_id(&session_id.0);
         let mut restored = 0;
+        let deadline = Instant::now() + RESTORE_WAIT;
+        let mut unanswered = 0;
         // First what makes the agent ask, whatever becomes of the others. Then
         // the model: a switch resets the values that belong to it.
         let mut in_order: Vec<&Value> = saved.iter().collect();
@@ -72,8 +81,16 @@ impl AcpManager {
             let Ok(wire) = ConfigOptionValue::from_json(&value) else {
                 continue;
             };
+            // Even a switch whose time is up would still reach the agent.
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
             let set = self.set_config_option(agent_id, session_id.clone(), id.clone(), wire);
-            match tokio::time::timeout(SET_WAIT, set).await {
+            let until = deadline.min(now + SET_WAIT);
+            let set = timeout_at(until, set).await;
+            unanswered = if set.is_err() { unanswered + 1 } else { 0 };
+            match set {
                 Ok(Ok(Some(options))) => reported = json!(options),
                 Ok(Ok(None)) => set_current(&mut reported, &id, value),
                 Ok(Err(error)) => {
@@ -86,8 +103,13 @@ impl AcpManager {
                     continue;
                 }
                 Err(_) => {
-                    log::warn!("[acp] agent {agent_id} did not take the saved '{id}' of chat {chat} within {SET_WAIT:?}");
-                    break;
+                    log::warn!(
+                        "[acp] agent {agent_id} did not take the saved '{id}' of chat {chat} in time"
+                    );
+                    if is_model(option) || unanswered == MAX_UNANSWERED {
+                        break;
+                    }
+                    continue;
                 }
             }
             restored += 1;
@@ -109,31 +131,43 @@ impl AcpManager {
     }
 }
 
-/// The options `session_id` is recorded with.
+/// The options `session_id` is recorded with. While the disk is too slow to
+/// write out the newest ones, those it has. `None` also when they cannot be
+/// read: then all that the agent reports is news.
 pub(super) async fn recorded_options(
     persistence: Option<&Arc<SessionPersistence>>,
     session_id: &str,
 ) -> Option<Value> {
     let persistence = persistence?;
-    let _ = persistence.flush_session(session_id).await;
-    let controls = persistence.last_controls_async(session_id).await;
-    controls.ok().flatten()?.config_options
+    let _ = timeout(RECORD_WAIT, persistence.flush_session(session_id)).await;
+    let read = persistence.last_controls_async(session_id);
+    match timeout(RECORD_WAIT, read).await {
+        Ok(Ok(controls)) => controls?.config_options,
+        Ok(Err(SessionPersistenceError::SessionNotFound)) => None,
+        _ => {
+            let chat = crate::logging::redact_session_id(session_id);
+            log::warn!("[acp] chat {chat} reopens although its options could not be read");
+            None
+        }
+    }
 }
 
 /// The agent answered a reopen. Where it has other approval options than
 /// `recorded` before, publish them, so that nobody goes by the old ones. The
-/// other options stay as recorded: they come back ([`AcpManager::restore_options`]).
+/// other options stay as recorded, or as set during the reopen (`picks`): they
+/// come back ([`AcpManager::restore_options`]).
 pub(super) fn publish_approval_options(
     sinks: &[Arc<dyn EventSink>],
     agent_id: &AgentId,
     session_id: &SessionId,
     recorded: Option<Value>,
+    picks: &[(String, Value)],
     reported: Option<&[SessionConfigOption]>,
 ) {
     let Some(reported) = reported else {
         return;
     };
-    let Some(options) = with_approval_of(&json!(reported), recorded) else {
+    let Some(options) = with_approval_of(&json!(reported), recorded, picks) else {
         return;
     };
     let options = serde_json::from_value(options);
@@ -150,12 +184,23 @@ pub(super) fn publish_approval_options(
     );
 }
 
-/// `recorded` with the approval options of `reported`; `None` when it has them.
-fn with_approval_of(reported: &Value, recorded: Option<Value>) -> Option<Value> {
+/// `recorded` with the `picks` and the approval options of `reported`; `None`
+/// when it has those.
+fn with_approval_of(
+    reported: &Value,
+    recorded: Option<Value>,
+    picks: &[(String, Value)],
+) -> Option<Value> {
     let approval = reported.as_array()?.iter();
     let approval: Vec<&Value> = approval.filter(|now| decides_approval(now)).collect();
-    let Some(Value::Array(mut options)) = recorded else {
+    let Some(mut recorded) = recorded.filter(Value::is_array) else {
         return (!approval.is_empty()).then(|| reported.clone());
+    };
+    for (id, value) in picks {
+        set_current(&mut recorded, id, value.clone());
+    }
+    let Value::Array(mut options) = recorded else {
+        return None;
     };
     let mut differs = false;
     for now in approval {

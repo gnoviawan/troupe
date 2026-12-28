@@ -536,10 +536,12 @@ impl OrchestratorEngine {
                     if is_busy && recheck {
                         continue;
                     }
-                    // Someone stopped it: the updates go with the next turn,
-                    // not on the timer of an earlier refusal. A busy chat may
-                    // run no turn that ends and flushes: it is also busy while
-                    // a close waits for the agent.
+                    // Someone stopped it: all updates go with the next turn,
+                    // not on the timer of an earlier refusal. Only the user's
+                    // Stop reaches a wake (`cancel_prompt`), and it is for the
+                    // whole chat, so other updates do not go on either. A
+                    // busy chat may run no turn that ends and flushes: it is
+                    // also busy while a close waits for the agent.
                     if matches!(error, PromptTurnError::Stopped) {
                         self.wake.cancel_retry(&root);
                     } else {

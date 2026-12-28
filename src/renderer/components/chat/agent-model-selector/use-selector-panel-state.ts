@@ -605,7 +605,7 @@ function useSavedComposerOptions(
       // A failed read leaves that agent's rows without a snapshot.
       void readComposerOptions(configId)
         .then((record) => {
-          if (!cancelled) setSaved((prev) => ({ ...prev, [configId]: record }))
+          if (!cancelled) setSaved((prev) => ({ ...prev, [configId]: record ?? null }))
         })
         .catch(() => {})
     }

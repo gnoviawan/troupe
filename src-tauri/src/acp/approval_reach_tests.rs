@@ -298,11 +298,11 @@ fn a_move_to_an_agent_that_never_asks_asks_less_with_its_start_mode_named() {
 }
 
 /// What only the agent itself says is enough to pick a mode, not to tell the
-/// user that it asks first.
+/// user that it asks first. So it is with Cline, whose sub-agents never ask.
 #[test]
 fn an_agents_own_word_is_told_apart_from_what_its_source_shows() {
     for (agent, mode, shown) in [
-        (CODEX, "read-only", true), (GOOSE, "approve", true), ("cline", "act", true),
+        (CODEX, "read-only", true), (GOOSE, "approve", true), ("cline", "act", false),
         ("kilo", "ask", true), ("nca", "plan", true),
         (CLAUDE, "default", false), (CLAUDE, "dontAsk", false), (ANTIGRAVITY, "default", false),
         (CURSOR, "ask", false), (DEVIN, "ask", false), ("someone", "default", false),
