@@ -90,15 +90,28 @@ fn path_char(c: char) -> bool {
 
 const WRAPPERS: [(char, char); 5] = [('`', '`'), ('"', '"'), ('\'', '\''), ('(', ')'), ('[', ']')];
 
-/// `trimTrailingPathPunctuation`.
+/// `trimTrailingPathPunctuation`: punctuation, and what closes a wrapper that the text does not
+/// open, in any order.
 fn trim_trailing(mut s: &str) -> &str {
-    s = s.trim_end_matches(['.', ',', ';', '!', '?']);
-    for (open, close) in WRAPPERS {
-        while s.ends_with(close) && !s.contains(open) {
-            s = &s[..s.len() - close.len_utf8()];
+    loop {
+        s = s.trim_end_matches(['.', ',', ';', '!', '?']);
+        match WRAPPERS.into_iter().map(|wrapper| unpaired_at_end(s, wrapper)).find(|&n| n > 0) {
+            Some(n) => s = &s[..s.len() - n],
+            None => return s,
         }
     }
-    s
+}
+
+/// How many of the closing characters at the end of `s` close nothing. A quote is its own
+/// opening one. All wrappers are one byte.
+fn unpaired_at_end(s: &str, (open, close): (char, char)) -> usize {
+    let at_end = s.len() - s.trim_end_matches(close).len();
+    if at_end == 0 {
+        return 0;
+    }
+    let count = |of: char| s.matches(of).count();
+    let extra = if open == close { count(close) % 2 } else { count(close).saturating_sub(count(open)) };
+    extra.min(at_end)
 }
 
 /// `hasPathEvidence`: a path prefix, a line suffix, a lettered extension, a dot directory, or
@@ -182,18 +195,31 @@ pub fn find_paths(text: &str) -> Vec<std::ops::Range<usize>> {
     out
 }
 
-/// `cand`, starting at byte `from` of the text, as a path when it is one: its opening
-/// wrappers and trailing punctuation dropped.
-fn push_candidate(out: &mut Vec<std::ops::Range<usize>>, mut from: usize, mut cand: &str) {
-    while let Some(c) = cand.chars().next().filter(|&c| matches!(c, '(' | '[' | '\'' | '"')) {
-        let (open, close) = WRAPPERS.into_iter().find(|w| w.0 == c).unwrap_or((c, c));
-        if cand[open.len_utf8()..].contains(close) && !cand.ends_with(close) {
+/// Where the wrapper that `s` starts with closes, if it does.
+fn closes_at(s: &str, (open, close): (char, char)) -> Option<usize> {
+    let mut depth = 0usize;
+    s.char_indices().find_map(|(at, c)| {
+        if c == close && depth > 0 {
+            depth -= 1;
+        } else if c == open {
+            depth += 1;
+        }
+        (depth == 0).then_some(at)
+    })
+}
+
+/// `cand`, starting at byte `from` of the text, as a path when it is one: what wraps it as a
+/// whole and trailing punctuation dropped. `(app)/page.tsx` keeps its brackets.
+fn push_candidate(out: &mut Vec<std::ops::Range<usize>>, mut from: usize, cand: &str) {
+    let mut cand = trim_trailing(cand);
+    while let Some(wrapper) = WRAPPERS.into_iter().find(|w| cand.starts_with(w.0)) {
+        if closes_at(cand, wrapper).is_some_and(|end| end + 1 < cand.len()) {
             break;
         }
-        from += c.len_utf8();
-        cand = &cand[c.len_utf8()..];
+        // Without its opening half, the closing one at the end is trimmed.
+        from += 1;
+        cand = trim_trailing(&cand[1..]);
     }
-    let cand = trim_trailing(cand);
     // React's pattern needs a segment on each side of a separator: a lone `/` (the one in
     // "Page / board") or `~/` is prose, not a path.
     let segments = cand.split(['/', '\\']).filter(|s| !s.is_empty()).count();
@@ -202,16 +228,28 @@ fn push_candidate(out: &mut Vec<std::ops::Range<usize>>, mut from: usize, mut ca
     }
 }
 
-/// A run cut at its first `:` unless that colon is a drive letter's or starts a line suffix.
+/// A run cut at its first `:`, or before the drive letter there, unless that colon is of a
+/// drive at its start or starts a line suffix.
 fn cut_at_colon(run: &str) -> &str {
     let mut end = 0;
     let bytes = run.as_bytes();
     while end < bytes.len() {
         if bytes[end] == b':' {
-            let drive = end == 1 && bytes[0].is_ascii_alphabetic() && matches!(bytes.get(2), Some(b'/' | b'\\'));
-            if drive {
-                end += 1;
-                continue;
+            let letter = end > 0 && bytes[end - 1].is_ascii_alphabetic();
+            if letter && matches!(bytes.get(end + 1), Some(b'/' | b'\\')) {
+                if end == 1 {
+                    end += 1;
+                    continue;
+                }
+                // `(C:/a.rs)`, `at=C:/a.rs`: the path starts at the drive's letter.
+                if run[..end - 1].ends_with(|c: char| !c.is_alphanumeric()) {
+                    end -= 1;
+                    break;
+                }
+            }
+            // A line follows a path, not a word: `fixed:2024/a.md`.
+            if !bytes[..end].iter().any(|b| matches!(b, b'/' | b'\\')) {
+                break;
             }
             let digits = bytes[end + 1..].iter().take_while(|b| b.is_ascii_digit()).count();
             if digits == 0 {

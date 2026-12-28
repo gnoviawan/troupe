@@ -129,6 +129,19 @@ describe('file-path-links parsing', () => {
     expect(links[0]?.text).toBe('\\\\server\\share\\workspace\\src\\App.tsx')
   })
 
+  it.each([
+    ["Cannot find module './src/a.ts'", "'./src/a.ts'"],
+    ["run 'cat src/a.ts'", 'src/a.ts'],
+    ['(see src/a.ts.)', 'src/a.ts'],
+    ['(src/a.ts for one)', 'src/a.ts'],
+    ['[app/[slug].tsx]', '[app/[slug].tsx]'],
+    ['(C:/src/a.ts)', 'C:/src/a.ts'],
+    ['(app)/page.tsx', '(app)/page.tsx']
+  ])('finds the path in %s without what stands around it', (line, path) => {
+    // What wraps the path as a whole stays in the match; opening it takes that off.
+    expect(findFilePathMatches(line)).toEqual([{ text: path, start: line.indexOf(path) }])
+  })
+
   it('rejects prose slash-pairs without path evidence', () => {
     expect(findFilePathMatches('pick text/text or and/or')).toEqual([])
     expect(findFilePathMatches('read/write and TCP/IP access')).toEqual([])

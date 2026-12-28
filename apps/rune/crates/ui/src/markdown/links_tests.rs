@@ -78,3 +78,20 @@ fn a_lone_slash_in_prose_is_not_a_path() {
     assert_eq!(found("see /usr/bin/env and ~/x.rs"), ["/usr/bin/env", "~/x.rs"], "a rooted path with segments still links");
     assert_eq!(link_file_paths("| Page / board | pdf |"), "| Page / board | pdf |");
 }
+
+#[test]
+fn a_path_opens_without_what_stands_around_it() {
+    for (text, path) in [
+        ("Cannot find module './src/a.ts'", "./src/a.ts"),
+        ("run 'cat src/a.ts'", "src/a.ts"),
+        ("(see src/a.ts.)", "src/a.ts"),
+        ("(src/a.ts for one)", "src/a.ts"),
+        ("[app/[slug].tsx]", "app/[slug].tsx"),
+        ("(C:/src/a.ts)", "C:/src/a.ts"),
+        ("--out=C:\\src\\a.ts:3", "C:\\src\\a.ts:3"),
+        ("fixed:2024/a.md", "2024/a.md"),
+        ("(app)/page.tsx", "(app)/page.tsx"),
+    ] {
+        assert_eq!(found(text), [path], "{text}");
+    }
+}

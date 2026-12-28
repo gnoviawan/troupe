@@ -113,15 +113,41 @@ export function hasPathEvidence(text: string): boolean {
 }
 
 function trimTrailingPathPunctuation(value: string): string {
-  let result = value.replace(/[.,;!?]+$/, '')
+  let result = value
 
-  for (const [opening, closing] of WRAPPER_PAIRS) {
-    while (result.endsWith(closing) && !result.includes(opening)) {
-      result = result.slice(0, -1)
-    }
+  for (;;) {
+    result = result.replace(/[.,;!?]+$/, '')
+    const unpaired = WRAPPER_PAIRS.map((pair) => countUnpairedAtEnd(result, pair)).find(Boolean)
+    if (!unpaired) return result
+    result = result.slice(0, -unpaired)
   }
+}
 
-  return result
+/** How many closing characters at the end close nothing. A quote is its own opening one. */
+function countUnpairedAtEnd(value: string, [opening, closing]: [string, string]): number {
+  let atEnd = 0
+  while (value[value.length - 1 - atEnd] === closing) atEnd++
+  if (atEnd === 0) return 0
+
+  const count = (part: string): number => value.split(part).length - 1
+  const extra = opening === closing ? count(closing) % 2 : count(closing) - count(opening)
+  return Math.max(0, Math.min(extra, atEnd))
+}
+
+/** How many quotes and brackets at the start are not closed in the text: `(src/a.ts and more)`. */
+function countUnpairedAtStart(value: string): number {
+  let dropped = 0
+  for (;;) {
+    const text = value.slice(dropped)
+    const count = (part: string): number => text.split(part).length - 1
+    const unpaired = WRAPPER_PAIRS.some(
+      ([opening, closing]) =>
+        text.startsWith(opening) &&
+        (opening === closing ? count(opening) % 2 === 1 : count(opening) > count(closing))
+    )
+    if (!unpaired) return dropped
+    dropped++
+  }
 }
 
 function isUrlAdjacentPathMatch(line: string, start: number, text: string): boolean {
@@ -152,13 +178,9 @@ export function findFilePathMatches(line: string): FilePathMatch[] {
   for (const match of line.matchAll(FILE_PATH_LINK_REGEX)) {
     let text = trimTrailingPathPunctuation(match[0])
     let start = match.index ?? -1
-    const wrapper = WRAPPER_PAIRS.find(
-      ([opening, closing]) => text.startsWith(opening) && line[start + text.length] === closing
-    )
-    if (wrapper) {
-      text = text.slice(wrapper[0].length)
-      start += wrapper[0].length
-    }
+    const opened = countUnpairedAtStart(text)
+    text = text.slice(opened)
+    start += opened
 
     if (
       !text ||
