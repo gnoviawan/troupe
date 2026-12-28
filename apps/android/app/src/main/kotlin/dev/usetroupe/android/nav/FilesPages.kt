@@ -110,10 +110,7 @@ internal fun CoroutineScope.collectFiles(app: NavScope) {
                 FilesNav.BranchChanged -> app.vms.shell.tick()
                 FilesNav.OpenProjects -> app.vms.shell.onEvent(ShellEvent.OpenScope(Tab.Files))
                 FilesNav.Back -> app.nav.editTab(Tab.Files, BackStack::pop)
-                is FilesNav.Mention -> {
-                    app.vms.launcher.mention(nav.projectId, nav.file)
-                    app.nav.openLauncher(nav.projectId)
-                }
+                is FilesNav.Mention -> app.startChat(nav.projectId) { mention(it, nav.file) }
                 is FilesNav.Copy -> app.copy(nav.text)
                 is FilesNav.OpenUrl -> app.openUrl(nav.url)
                 is FilesNav.OpenTerminal -> {

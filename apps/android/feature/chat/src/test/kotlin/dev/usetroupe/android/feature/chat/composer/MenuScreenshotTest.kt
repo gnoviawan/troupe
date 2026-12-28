@@ -42,7 +42,7 @@ class MenuScreenshotTest {
         capture(name, dark) { ComposerScreen(state, onEvent = {}, opening = rememberComposerOpening(open = true)) }
 
     private fun launcher(name: String, state: LauncherUiState, dark: Boolean = true) =
-        capture(name, dark) { NewChatLauncherScreen(state, onEvent = {}, autoFocus = false) }
+        capture(name, dark) { HomePage(state) }
 
     @Test fun mentionResults() = composer("mention-results", MenuFakes.mentionResults)
 

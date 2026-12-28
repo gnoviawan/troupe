@@ -1,7 +1,7 @@
 package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.runtime.Immutable
-import dev.usetroupe.android.core.design.AgentLogoSpec
+import java.util.Locale
 
 /** A status banner at the top of the launcher card (`launcher/banners.tsx`). */
 @Immutable
@@ -65,38 +65,21 @@ data class BannerAction(
 enum class BannerIcon { Download }
 
 @Immutable
-data class LauncherProject(val id: String, val name: String)
-
-/** A recent chat's state, as a word plus a dot, or a muted spinner while it works. */
-enum class RecentStatus(val word: String) {
-    NeedsYou("Needs you"),
-    Working("Working"),
-    Failed("Failed"),
-    Done("Done"),
-}
-
-/** One of the project's latest chats, listed above the composer; a tap reopens it. */
-@Immutable
-data class LauncherRecentChat(
+data class LauncherProject(
     val id: String,
-    val title: String,
-    val agentName: String? = null,
-    val agentLogo: AgentLogoSpec? = null,
-    val status: RecentStatus = RecentStatus.Done,
-    /** `now`, `5m`, `6:02 PM`, `Yesterday`; null when the chat has no time. */
-    val time: String? = null,
+    val name: String,
+    /** What its folder has checked out; null off a repository, and until the computer has said. */
+    val branch: String? = null,
 ) {
-    /** TalkBack's one sentence for the row. */
-    val label: String get() = listOfNotNull(title, status.word, time).joinToString(", ")
+    val letter: String get() = name.trim().take(1).uppercase(Locale.ROOT)
 }
 
-/** Sheets the launcher opens. */
+/** Sheets the composer opens. */
 enum class LauncherSheet { Add, Projects, Workspace }
 
 /**
- * New chat (`c-new-chat`): the project's recent chats, the composer card with status banners and
- * the agent pill, and the context row (project, workspace, branch). The agent is only picked
- * here; nothing starts until Send. Home's composer draws the same state.
+ * What Home's composer draws: the card with status banners and the agent pill, and the context row
+ * (project, workspace, branch). The agent is only picked here; nothing starts until Send.
  */
 @Immutable
 data class LauncherUiState(
@@ -115,11 +98,9 @@ data class LauncherUiState(
     val projects: List<LauncherProject> = emptyList(),
     val projectId: String? = null,
     val sheet: LauncherSheet? = null,
-    /** The target's latest chats, newest first. Empty shows the hero instead. */
-    val recent: List<LauncherRecentChat> = emptyList(),
     /** What the `+` sheet and the `@` and `/` menus offer; before Send there is no session, so skills only. */
     val assist: ComposerAssist = ComposerAssist(beforeSession = true, canPickProject = true),
-    /** The computer the chat will run on, for the hero line and the workspace sheet; null while unknown. */
+    /** The computer the chat will run on; null while unknown. */
     val computerName: String? = null,
     /** The project's current branch (`/git/commit-context`); null when not a repository or unknown. */
     val branch: String? = null,
@@ -142,16 +123,6 @@ data class LauncherUiState(
     /** The mode the first turn runs in; null when the agent has none or none is known. */
     val mode: LauncherMode? get() = picker.launcherModes.firstOrNull { it.id == picker.modeId }
 
-    val heroText: String get() = HERO_TEXT
-
-    /** Chat v2 A1: "Runs on {computer} in {project}.", either half dropped when unknown. */
-    val heroDetail: String? get() = when {
-        computerName != null && projectName != null -> "Runs on $computerName in $projectName."
-        computerName != null -> "Runs on $computerName."
-        projectName != null -> "Runs in $projectName."
-        else -> null
-    }
-    val recentTitle: String get() = if (projectName != null) "Recent in $projectName" else "Recent quick chats"
     val placeholder: String get() = when {
         !enabled -> "Composer unavailable"
         projectName != null -> "New task in $projectName"
@@ -169,10 +140,6 @@ data class LauncherUiState(
 
     /** The `@` or `/` menu open above the composer, if any. */
     val menu: InlineMenu? get() = if (enabled) assist.inlineMenu(draft, picker) else null
-
-    companion object {
-        const val HERO_TEXT = "What should we build?"
-    }
 }
 
 /**
@@ -192,9 +159,6 @@ fun canLaunch(state: LauncherUiState): Boolean {
 sealed interface LauncherEvent {
     data class DraftChanged(val draft: ComposerDraft) : LauncherEvent
     data object Launch : LauncherEvent
-
-    /** System back or the close button. */
-    data object Close : LauncherEvent
     data object OpenAddSheet : LauncherEvent
     data object OpenProjects : LauncherEvent
     data object OpenWorkspace : LauncherEvent
@@ -221,9 +185,6 @@ sealed interface LauncherEvent {
     /** The new worktree's branch, as typed; blank goes back to the proposed one. The sheet stays. */
     data class NameNewWorktree(val text: String) : LauncherEvent
     data class BannerActionTapped(val label: String) : LauncherEvent
-
-    /** A recent chat's row: open that chat in place of New chat. */
-    data class OpenRecent(val chatId: String) : LauncherEvent
     data class Picker(val event: ModelPickerEvent) : LauncherEvent
 }
 

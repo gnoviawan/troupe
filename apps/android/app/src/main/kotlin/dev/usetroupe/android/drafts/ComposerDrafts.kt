@@ -11,9 +11,9 @@ internal fun ComposerDraft.sameAs(other: ComposerDraft): Boolean =
     text == other.text && tokens == other.tokens && attachments == other.attachments
 
 /**
- * The drafts of the one composer that Home and New chat share. Words belong to the project the
- * composer was set to when they were typed, or to none, and stay there when Home or New chat opens
- * on another one. They go along only when the user picks another project in the composer, or typed
+ * The drafts of Home's composer. Words belong to the project the
+ * composer was set to when they were typed, or to none, and stay there when Home is
+ * set to another one. They go along only when the user picks another project in the composer, or typed
  * them on Home before it had one, and no draft waits there.
  */
 class TargetDrafts(

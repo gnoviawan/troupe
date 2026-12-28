@@ -133,7 +133,7 @@ Flows after the lanes:
 | `connectors-chat` | V04: a chat started on Home gets the host's connector that is on and that its agent can use, and opens again with the list as it is then | `connectors-chat`, `connectors-chat-reopened` |
 | `connectors-composer` | V15: a connector turned off behind the composer's + does not reach the chat that starts next; turned on again in that chat, Restart chat gives it to it | `connectors-page`, `connectors-off`, `connectors-old-list`, `connectors-restarted` |
 | `install-request` | V17: an agent asks to install a connector: declined, answered in your own words, and read and installed | `install-asked`, `install-typed`, `install-review`, `install-done` |
-| `launch-worktree` | V07: a chat starts in a new worktree from main, names its branch in the header, and the next New chat lists that worktree with the chat that uses it | `launch-work-on`, `launch-new-worktree`, `launch-worktree-chat`, `launch-worktree-listed` |
+| `launch-worktree` | V07: a chat starts in a new worktree from main, under a typed name, names its branch in the header, and the next chat's sheet lists that worktree with the chat that uses it | `launch-work-on`, `launch-name-worktree`, `launch-new-worktree`, `launch-worktree-chat`, `launch-worktree-listed` |
 | `agents-accounts` | V32: Settings opens Agents (the fake agents are ready), Accounts and usage with the first step of adding one, and Subagents, where one more may work at once. The server is asked after each change, and it goes back to what it was | `agents-list`, `agents-accounts`, `agents-add-account`, `subagents`, `subagents-five`, `subagents-off`, `subagents-row` |
 
 ### Terminal flow

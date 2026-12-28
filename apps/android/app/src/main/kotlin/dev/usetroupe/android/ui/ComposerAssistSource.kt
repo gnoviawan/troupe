@@ -98,7 +98,7 @@ private fun WorkspaceResult.Failed.assistFailure(read: String): AssistFailure {
 }
 
 /**
- * The host data behind a composer's menus, shared by the chat and New chat: the installed skills,
+ * The host data behind a composer's menus, shared by the chat and Home: the installed skills,
  * read once per target, the other chats, and the file search for the query of [AssistLook],
  * debounced, with a newer query cancelling the one in flight (`use-composer-mentions.ts`). An empty
  * query searches nothing; the sheet then lists what the project changed.

@@ -38,7 +38,7 @@ data class ChatTranscriptUiState(
     /** The turn waits for its first reply text or step (mockup `c-thinking`); null otherwise. */
     val thinking: Thinking? = null,
     /**
-     * The draft "Start a new chat with this context" opens New chat with: this chat's title and
+     * The draft "Start a new chat with this context" fills Home's composer with: this chat's title and
      * its last prompt. Null when neither is known.
      */
     val newChatDraft: String? = null,
@@ -227,7 +227,7 @@ sealed interface TranscriptEvent {
 
     data object RetryRestore : TranscriptEvent
 
-    /** Open New chat, its composer seeded with [draft] when set (the error screen's secondary). */
+    /** A new chat, Home's composer seeded with [draft] when set (the error screen's secondary). */
     data class NewChat(val draft: String?) : TranscriptEvent
 
     /** Leave the chat for the chat list ("Back to chats"). */

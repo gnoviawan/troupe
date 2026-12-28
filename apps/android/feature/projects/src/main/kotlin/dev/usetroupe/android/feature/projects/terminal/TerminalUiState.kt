@@ -225,7 +225,7 @@ sealed interface TerminalSessionEvent {
 
     data object CopyAll : TerminalSessionEvent
 
-    /** Opens New chat with the output as the draft. */
+    /** Opens Home's composer with the output as the draft. */
     data object SendToChat : TerminalSessionEvent
 
     data object ShowHistory : TerminalSessionEvent

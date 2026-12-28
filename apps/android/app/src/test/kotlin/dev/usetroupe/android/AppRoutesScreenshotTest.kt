@@ -372,22 +372,23 @@ class AppRoutesScreenshotTest {
     }
 
     @Test
-    fun launcherOverChat() {
+    fun aStarterOpensHomesComposerOverAChat() {
         val (hosts, sessions) = connected()
         val app = App(hosts, sessions, LastPlace(hostId = Fixtures.HOST_A, chatId = "c1"))
-        show(app, "09_launcher_quick_chat_dark") {
+        show(app, "09_starter_quick_chat_dark") {
             app.vms.shell.onEvent(ShellEvent.SetFilter(ChatFilter.Quick))
             composeRule.waitForIdle()
-            app.vms.shell.onEvent(ShellEvent.StartFromStarter(""))
+            app.vms.shell.onEvent(ShellEvent.StartFromStarter("Explain this error"))
         }
+        composeRule.onNodeWithText("Explain this error").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Quick chat, no project, change").assertIsDisplayed()
     }
 
     /**
-     * Home, New chat and a chat draw one composer: the same tagged controls at the same places in
-     * the card. A screen that goes back to a toolbar of its own fails here.
+     * Home and a chat draw one composer: the same tagged controls at the same places in the card. A screen that goes back to a toolbar of its own fails here.
      */
     @Test
-    fun oneComposerOnHomeNewChatAndChat() {
+    fun oneComposerOnHomeAndInAChat() {
         phoneWithSpeech()
         val (hosts, sessions) = connected()
         val ws = sessions.workspace.value as FakeWorkspace
@@ -399,17 +400,11 @@ class AppRoutesScreenshotTest {
         fun type(text: String) = app.vms.launcher.onEvent(LauncherEvent.DraftChanged(ComposerDraft(text)))
 
         val home = composerStates("home", ::type)
-        app.vms.shell.onEvent(ShellEvent.StartFromStarter(""))
-        composeRule.waitForIdle()
-        val newChat = composerStates("new-chat", ::type)
-        val newChatTop = inputTop()
         app.vms.shell.onEvent(ShellEvent.SelectChat("c2"))
         composeRule.waitForIdle()
         val chat = composerStates("chat") { app.vms.chat.onComposer(ComposerEvent.DraftChanged(ComposerDraft(it))) }
 
         assertEquals("Home's card is the chat's card", chat, home)
-        assertEquals("New chat's card is the chat's card", chat, newChat)
-        assertEquals("Send turns New chat into its chat without moving the composer", newChatTop, inputTop())
     }
 
     /** Captures idle, typing, the `/` menu and a picked skill, and returns each control's left, top, right and bottom, from the input down. */

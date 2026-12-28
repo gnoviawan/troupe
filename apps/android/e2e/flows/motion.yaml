@@ -22,8 +22,8 @@ appId: ${APP_ID}
 - runFlow: common/motion-tour.yaml
 - stopRecording
 
-# More agents lists more than fits: its rows stop above the three buttons. Home and New chat share
-# the picked agent, so the Send below gets the fake agent's reply.
+# More agents lists more than fits: its rows stop above the three buttons. The Send
+# below uses the picked agent, so it gets the fake agent's reply.
 - runFlow: common/home-agent.yaml
 - tapOn: "Start a task"
 - tapOn: "(?s).+\\. Fake Longrun"
@@ -54,8 +54,8 @@ appId: ${APP_ID}
     visible: "Search chats"
     timeout: 15000
 - waitForAnimationToEnd
-# Send turns New chat into its chat in place.
-- runFlow: common/open-new-chat.yaml
+# Send opens the chat's page over Home, and the page becomes the chat in place.
+- runFlow: common/open-composer.yaml
 - waitForAnimationToEnd
 - inputText: "[REPLY:40] Q5 send"
 - tapOn: "Start chat"

@@ -9,7 +9,6 @@ import org.junit.Test
 class NavMotionTest {
     private val home = Route.TabRoot(Tab.Chats)
     private val chat = ChatsRoute.Chat("c1")
-    private val launcher = ChatsRoute.Launcher("p1")
     private val diff = ChatsRoute.Diff("c1", "a.ts")
 
     private fun assertMove(expected: NavMove, from: List<Route>, to: List<Route>) =
@@ -37,24 +36,11 @@ class NavMotionTest {
     }
 
     @Test
-    fun newChatRisesAndGoesBackDown() {
-        assertMove(NavMove.TaskUp, listOf(home), listOf(home, launcher))
-        assertMove(NavMove.TaskUp, listOf(home, chat), listOf(home, chat, launcher))
-        assertMove(NavMove.TaskDown, listOf(home, chat, launcher), listOf(home, chat))
-        // Handing a pull request to an agent opens New chat on the Chats tab.
-        assertMove(NavMove.TaskUp, listOf(Route.TabRoot(Tab.GitHub), GithubRoute.GithubItem("pr", 1)), listOf(home, launcher))
-        assertMove(NavMove.Pop, listOf(home, launcher, SettingsRoute.Settings), listOf(home, launcher))
-    }
-
-    @Test
-    fun aSentNewChatBecomesItsChatInPlace() {
-        val starting = BackStack.openStart(listOf(home, launcher), "new:t1")
-        assertMove(NavMove.Instant, listOf(home, launcher), starting)
+    fun aSentMessageOpensItsPageLikeAChatAndTheChatTakesThatPageInPlace() {
+        val starting = BackStack.openStart(listOf(home), "new:t1")
+        assertMove(NavMove.Push, listOf(home), starting)
         assertMove(NavMove.Instant, starting, BackStack.settleStarts(starting, mapOf("new:t1" to "c9")))
-        assertMove(NavMove.Instant, starting, BackStack.settleStarts(starting, emptyMap()))
-        assertMove(NavMove.TaskUp, starting, starting + launcher)
-        assertMove(NavMove.Push, listOf(home), BackStack.openStart(listOf(home), "new:t1"))
-        assertMove(NavMove.Instant, listOf(home, chat, launcher), BackStack.openChat(listOf(home, chat, launcher), "c9"))
+        assertMove(NavMove.Pop, starting, BackStack.settleStarts(starting, emptyMap()))
     }
 
     @Test

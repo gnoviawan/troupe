@@ -59,7 +59,7 @@ internal fun CoroutineScope.collectGithub(app: NavScope) {
                     app.nav.selectTab(Tab.Terminal)
                     app.vms.terminal.openHere(cwd = null, run = nav.command)
                 }
-                is GithubNav.HandOff -> app.newChatWith(nav.projectId, nav.draft)
+                is GithubNav.HandOff -> app.startChat(nav.projectId) { handOff(it, nav.draft) }
             }
         }
     }

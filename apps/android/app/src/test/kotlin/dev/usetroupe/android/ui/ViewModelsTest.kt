@@ -279,6 +279,24 @@ class ViewModelsTest {
         assertEquals("All starts in the active project", "billing-api", vm.state.value.composerTarget.projectName)
     }
 
+    /** The page that asks can show Home at once, and its composer is on the right project. */
+    @Test
+    fun theComposerIsSetToAProjectBeforeItOpens() = runTest(main.dispatcher) {
+        val sessions = FakeSessions(FakeWorkspace())
+        val vm = ShellViewModel(sessions, FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio"))), InMemoryLastPlaceStore(), clock = { Fixtures.NOW })
+        backgroundScope.launch { vm.state.collect {} }
+        runCurrent()
+        for (target in listOf("p-api", null, "p-web")) {
+            val done = launch { vm.composeIn(target) }
+            runCurrent()
+            assertTrue("$target", done.isCompleted)
+            assertEquals(target, vm.state.value.composerTarget.projectId)
+        }
+        val gone = launch { vm.composeIn("p-gone") }
+        runCurrent()
+        assertTrue("a project that was removed keeps nobody waiting", gone.isCompleted)
+    }
+
     @Test
     fun anArchivedChatLeavesEveryCount() = runTest(main.dispatcher) {
         val ws = FakeWorkspace(chats = Fixtures.chats.map { if (it.id.value == "c2") it.copy(needsYou = true) else it })
