@@ -666,8 +666,6 @@ class FakeWorkspace(
     /** Holds the answer to a [storedControls] read back. */
     var beforeStoredControls: suspend () -> Unit = {}
 
-    override val movingChats = MutableStateFlow<Map<SessionId, AccountId>>(emptyMap())
-
     /** What the computer has of a chat that is not open, by session; one that is not here cannot be read. */
     val tails = mutableMapOf<String, TranscriptModel>()
 
