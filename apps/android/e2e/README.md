@@ -63,8 +63,8 @@ gh run download <run-id> -n android-e2e-screenshots -D evidence/
 ### The picture tour
 
 The `tour-*` flows take the screens of the design in dark and light, each as `<screen>-dark.png` and `<screen>-light.png`, with data like the
-design's (`tour-world.ts`). They replace the data of the other flows, so a full round leaves them out. Run them alone and by name, in four runs: their emulator jobs took 10 to 25 minutes, a job
-has 30, and a slow runner can lose half of them before the first flow. A job that is cut uploads nothing: `tour-chats` and `tour-tabs` never share a run.
+design's (`tour-world.ts`). They replace the data of the other flows, so a full round leaves them out. Run them alone and by name, in four runs: their emulator jobs took 10 to 25 minutes, and a job
+is cut after 40. `tour-chats` and `tour-tabs` never share a run.
 `tour-connectors` is the last of its run: it leaves the app without a computer. It also needs the internet, for the catalog.
 A server from before #3684 cannot sign a phone in to a connector: `s-conn2` and `s-signin` are missing then, and the flow still passes.
 
@@ -85,7 +85,7 @@ gh workflow run android-e2e.yml --ref <branch> -f flows="tour-tabs"
 
 ## Shards
 
-The flows run on four emulators at once, so each job stays under its 20 minute budget.
+The flows run on nine emulators at once, so each job stays under its 20 minute budget.
 `shards.txt` says which job runs each flow, one line per flow: `<flow> <shard> <seconds>`.
 The `plan` job turns it into the job matrix (`shards.py plan`). Each shard has its own
 emulator, server fixture and fresh app install, so a flow should not depend on another
@@ -94,6 +94,9 @@ runs first on its shard, before any flow sends into the seeded chat (`RUNS_FIRST
 `Maestro flows summary` job merges every shard into one table and fails when any shard
 failed or left no results.
 
+- A job that runs out of its 40 minutes is cut. It still saves the pictures and logs it has, and
+  the round is red: the table ends that shard with "the flows after these". Before the first flow
+  `packages.sh` gives the runner's own package server two minutes, then it asks Ubuntu's.
 - A flow that `shards.txt` does not list still runs, on the shard with the fewest listed
   seconds, and the plan job warns about it. Only the picture tour does not (`BY_NAME` in `shards.py`).
 - To rebalance after adding flows, download the logs artifact of a green run and run

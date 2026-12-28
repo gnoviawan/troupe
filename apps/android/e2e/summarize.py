@@ -70,7 +70,9 @@ def merged(dirs: list[Path]) -> None:
     notes = []
     for out in dirs:
         rows = flow_rows(out, prefix=f"{out.name} / ")
-        good = bool(rows) and all(r[1] == "PASS" for r in results(out))
+        # The suite writes its time last: without it the job was cut, and the flows after the last row did not run.
+        finished = (out / "suite-seconds.txt").exists()
+        good = bool(rows) and finished and all(r[1] == "PASS" for r in results(out))
         service = OUTSIDE.get(out.name.removeprefix("shard-"))
         if service and rows and not good:
             notes.append(
@@ -83,6 +85,8 @@ def merged(dirs: list[Path]) -> None:
         if not rows:
             lines.append(f"| {out.name} | NO RESULTS | 0 | none |")
         lines += rows
+        if rows and not finished:
+            lines.append(f"| {out.name} / the flows after these | DID NOT RUN | 0 | none |")
         found.update(marks(out))
         seconds = out / "suite-seconds.txt"
         walls.append(wall_line(f"{out.name} flow", int(seconds.read_text())) if seconds.exists() else f"- {out.name}: did not finish.")
