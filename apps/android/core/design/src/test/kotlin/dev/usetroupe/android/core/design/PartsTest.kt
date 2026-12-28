@@ -56,6 +56,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -344,6 +345,9 @@ class PartsTest {
 
     private fun place(text: String) = composeRule.onNodeWithText(text, useUnmergedTree = true).getUnclippedBoundsInRoot()
 
+    /** Not hasVisualOverflow: it is also true for a line that is shorter than the room it has. */
+    private fun assertWhole(words: String) = textOf(words).let { assertFalse(words, it.isLineEllipsized(it.lineCount - 1)) }
+
     @Composable
     private fun Renamed() = ListRow("primary-button.tsx", {}, strong = "old and new name go in together", quiet = "src/ui")
 
@@ -351,21 +355,21 @@ class PartsTest {
     @Config(qualifiers = "w320dp-h640dp-mdpi")
     fun onANarrowPhoneTheNoteOfAFileIsReadWholeAndItsFolderStaysUnderIt() {
         show { Renamed() }
-        assertFalse(textOf("old and new name go in together").hasVisualOverflow)
+        assertWhole("old and new name go in together")
         assertTrue(place("src/ui").top >= place("old and new name go in together").bottom)
     }
 
     @Test
     fun atALargeTextSizeTheNoteOfAFileIsReadWholeAndItsFolderStaysUnderIt() {
         show(fontScale = 1.5f) { Renamed() }
-        assertFalse(textOf("old and new name go in together").hasVisualOverflow)
+        assertWhole("old and new name go in together")
         assertTrue(place("src/ui").top >= place("old and new name go in together").bottom)
     }
 
     @Test
     fun theNoteHasItsOwnLineFromTheSameTextSizeOnAsItsFolder() {
         show(fontScale = 1.4f) { Renamed() }
-        assertFalse(textOf("old and new name go in together").hasVisualOverflow)
+        assertWhole("old and new name go in together")
         assertTrue(place("src/ui").top >= place("old and new name go in together").bottom)
     }
 
@@ -375,7 +379,7 @@ class PartsTest {
         show { ListRow("migrate", {}, strong = "old and new name go in", quiet = "ui") }
         val name = textOf("old and new name go in")
         assertTrue("over the 45% of a normal phone, was ${name.getLineRight(0)}", name.getLineRight(0) > 0.45f * narrowLine)
-        assertFalse(name.hasVisualOverflow)
+        assertWhole("old and new name go in")
         assertEquals(1, name.lineCount)
         assertEquals(place("old and new name go in").top, place("ui").top)
     }
@@ -480,6 +484,34 @@ class PartsTest {
         composeRule.onNodeWithContentDescription("Page").performTextInput("s")
         composeRule.onNodeWithContentDescription("Sheet").performTextInput("2")
         assertEquals(listOf("uploads", "main2"), typed)
+    }
+
+    @Test
+    fun aLetterThatComesWithTheFocusGoesBehindTheWords() {
+        val typed = mutableListOf<String>()
+        show { SearchField("upload", { typed += it }, "Search", "Page") }
+        val field = composeRule.onNodeWithContentDescription("Page").fetchSemanticsNode().config
+        // Nothing is drawn between the two, as with a keyboard that is open already.
+        composeRule.runOnIdle {
+            field[SemanticsActions.RequestFocus].action!!()
+            field[SemanticsActions.InsertTextAtCursor].action!!(AnnotatedString("s"))
+        }
+        assertEquals(listOf("uploads"), typed)
+    }
+
+    @Test
+    fun aLongLineShowsItsStartUntilItGetsTheFocus() {
+        show { SearchField("HHHH" + " ".repeat(300) + ".", {}, "Search", "Page") }
+        val field = composeRule.onNodeWithContentDescription("Page")
+        // The first letters, behind the icon.
+        fun letters(): Boolean {
+            val drawn = field.captureToImage().toPixelMap()
+            return (46..70).map { drawn[it, drawn.height / 2].red }.let { it.max() - it.min() > 0.3f }
+        }
+        assertTrue("its start", letters())
+        field.performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.waitForIdle()
+        assertFalse("its end, where the cursor is", letters())
     }
 
     @Test
