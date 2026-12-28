@@ -118,7 +118,9 @@ class TurnFoldTest {
         assertFalse(fold.see(live, waiting = true).headed)
         atLiveEdge = false
         assertFalse(fold.see(live, waiting = false).headed)
-        assertTrue("an ended turn always says how long it took", fold.see(replied, waiting = false).headed)
+        assertFalse("nothing moves what they read when it ends", fold.see(unanswered, waiting = false).headed)
+        atLiveEdge = true
+        assertTrue(fold.see(unanswered, waiting = false).headed)
     }
 
     @Test
