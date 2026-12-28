@@ -6,7 +6,9 @@
 //!
 //! A person changes skills over `/ws` (`crate::web::ws::crew_skills`). What a
 //! member learns by itself comes in through [`CrewStore::learn`], which decides
-//! and saves under one lock. No words of a skill go into a log.
+//! and saves under one lock: [`own`] has the two tools of the member, [`decide`]
+//! what they may do, [`proof`] the words of the user they need, and [`tell`]
+//! what the member reads. No words of a skill go into a log.
 //!
 //! Locks: the writer of the crew, then the one in here. The second is never
 //! held while a watcher is told.
@@ -26,20 +28,28 @@ use troupe_protocol::ws::{
 
 use super::home::CrewHomes;
 use super::model::{CrewError, CrewState, MemberId};
+use super::private::Groups;
 use super::remembered::plain;
 use super::store::{io_error, now_ms, CrewStore};
 use crate::acp::atomic_file::{self, NewerSchema};
 
+mod addresses;
 mod book;
 mod change;
+mod decide;
 mod file;
+mod own;
 mod proof;
+mod tell;
 
 pub use book::{Book, Draft, Skill, MAX_ON, MAX_SKILLS};
 pub use change::{Change, Words};
+pub use decide::{NotDone, Wish};
 use file::OnDisk;
+pub use own::Learned;
 pub(crate) use proof::Answering;
 pub use proof::{own_words, typed, Said};
+pub(super) use tell::NONE_ANY_MORE;
 
 /// The watch scope, next to `""` and `"remembered"`.
 pub const SKILLS_SCOPE: &str = "skills";
@@ -161,6 +171,7 @@ impl Skills {
     pub(super) fn open(
         data_dir: &Path,
         crew: &CrewState,
+        groups: &Groups,
         homes: &CrewHomes,
         whole: bool,
         read_only: bool,
@@ -180,7 +191,7 @@ impl Skills {
             };
             if !read_only && kept.read_only.is_none() {
                 let before = kept.book.clone();
-                kept.book.judge(crew, whole);
+                kept.book.judge(crew, groups, whole);
                 homes.settle_skills(&id, &before, &mut kept.book);
                 if kept.book != before || !skills.path(&id).exists() {
                     if let Err(error) = skills.save(&id, &kept.book) {
@@ -330,6 +341,17 @@ impl Skills {
         self.books.lock().insert(member.to_string(), kept);
     }
 
+    fn with_past(&self, now: u64) -> Vec<String> {
+        let books = self.books.lock();
+        let past = books.iter().filter(|(_, kept)| kept.book.has_past(now));
+        past.map(|(member, _)| member.clone()).collect()
+    }
+
+    /// Whether words are here that go by now.
+    pub(super) fn has_past(&self, now: u64) -> bool {
+        !self.with_past(now).is_empty()
+    }
+
     /// Whose change it is.
     fn member_of(&self, change_id: &str) -> Option<String> {
         let books = self.books.lock();
@@ -383,7 +405,8 @@ impl CrewStore {
         before: &Book,
         book: &mut Book,
     ) -> Result<(), CrewError> {
-        book.judge(&self.state(), self.names_everybody());
+        let groups = self.remembered.groups();
+        book.judge(&self.state(), &groups, self.names_everybody());
         book.prune(now_ms());
         self.homes().place_skills(id, book);
         if *book != *before {
@@ -425,7 +448,7 @@ impl CrewStore {
             }
             let before = self.skills.book(&member, hire);
             let mut book = before.clone();
-            book.judge(crew, self.names_everybody());
+            book.judge(crew, &self.remembered.groups(), self.names_everybody());
             if book == before || self.skills.writable(&member).is_err() {
                 continue;
             }
@@ -450,10 +473,31 @@ impl CrewStore {
         }
     }
 
+    /// Drops the skills that a person took out a day before `now`, with all that
+    /// was told of them. Blocking.
+    pub(super) fn drop_past_skills(&self, now: u64) {
+        for member in self.skills.with_past(now) {
+            let dropped = self.change_skills(&member, |book| {
+                book.drop_past(now);
+                Ok::<(), SkillError>(())
+            });
+            if let Err(error) = dropped {
+                log::warn!(
+                    "[crew] the skills taken out by {member} stay ({})",
+                    error.code()
+                );
+            }
+        }
+    }
+
     /// The way in for what `member` learns by itself. `decide` sees its skills
     /// as they are and says what to do: nothing comes between that and the
     /// save. A draft passes the same checks as what a person writes, and says
     /// itself whose each line is. Answers the id of the skill, or of the offer.
+    ///
+    /// The writer of the crew is locked while `decide` runs, and it cannot be
+    /// locked twice: `decide` may read the store, but any change of it from
+    /// there would hang the whole crew.
     pub fn learn<E: From<SkillError>>(
         &self,
         member: &str,

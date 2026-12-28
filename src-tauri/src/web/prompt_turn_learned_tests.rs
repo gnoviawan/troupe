@@ -2,6 +2,8 @@
 //! what the member learns. See [`crate::crew::skills`].
 
 use super::*;
+use crate::crew::skills::{Learned, Wish};
+use troupe_protocol::ws::CrewSkillFields;
 
 const WISH: &str = "From now on put the total on top";
 
@@ -45,4 +47,38 @@ async fn only_what_the_user_typed_is_proof_and_only_while_the_answer_runs() {
     let words = said().expect("the member answers");
     assert!(!words.proves("put the total on top"));
     complete_prompt_turn(&env.acp, by_host).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_a_member_learned_is_told_with_its_next_turn_and_then_no_more() {
+    let env = member_chat("learned-leo", "chat-learned-leo", "Sells shoes.").await;
+    let crew = crate::crew::installed_for_test();
+    let request = typed_request(&env, WISH, WISH);
+    let typed = running(accept_typed_turn(&env.acp, &env.relay, request).await);
+    let wish = Wish {
+        skill: None,
+        base: None,
+        fields: CrewSkillFields {
+            name: "Monthly invoices".to_string(),
+            when: "the month ends".to_string(),
+            steps: vec!["Put the total on top".to_string()],
+            look_out: Vec::new(),
+        },
+        because: Some("put the total on top".to_string()),
+        other_work: false,
+    };
+    let learned = crew.learn_own_skill(&env.chat.0, &wish);
+    assert_eq!(learned, Ok(Learned::Saved));
+    complete_prompt_turn(&env.acp, typed).await.unwrap();
+
+    env.user_turn("Make the invoices").await.unwrap();
+    env.user_turn("And now?").await.unwrap();
+    let received = env.received(3).await;
+    let is_told: Vec<bool> = received
+        .iter()
+        .map(|prompt| prompt.concat().contains("- Monthly invoices."))
+        .collect();
+    assert_eq!(is_told, [false, true, false]);
+    let told = &received[1][1];
+    assert!(told.starts_with("<troupe-skills>"), "only that: {told}");
 }

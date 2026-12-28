@@ -240,13 +240,13 @@ async fn steer_joins_the_running_turn_and_replays_as_a_steered_bubble() {
     let _answering = crew.answers(chat, turn, None, Some("count to 200"));
 
     assert_eq!(
-        h.steer("PINEAPPLE").await.unwrap(),
+        h.steer("say PINEAPPLE").await.unwrap(),
         SteerResult::Injected {
             turn_id: Some("turn-1".to_string())
         }
     );
     let said = crew.said_in(&h.session_id.0).unwrap();
-    assert!(said.names("PINEAPPLE"), "the user wrote that too");
+    assert!(said.proves("say PINEAPPLE"), "the user wrote that too");
     let stop = complete_prompt_turn(&h.acp, running).await.unwrap();
     assert_eq!(stop, StopReason::EndTurn);
 
@@ -281,7 +281,7 @@ async fn steer_joins_the_running_turn_and_replays_as_a_steered_bubble() {
     assert_eq!(steer["steerId"], json!("steer-a"));
     assert_eq!(
         steer["content"],
-        json!([{ "type": "text", "text": "PINEAPPLE" }])
+        json!([{ "type": "text", "text": "say PINEAPPLE" }])
     );
 
     // Reopen: the steer is a user bubble of its own between the two replies,

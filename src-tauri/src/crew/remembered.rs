@@ -57,6 +57,7 @@ mod row;
 use learned::{group_of, Learned};
 use lines::{changes, digest, swapped, Change, Line};
 use row::Row;
+pub(super) use row::WAY_BACK_MS;
 
 /// The watch scope, next to `""` and `"requests"`.
 pub const REMEMBERED_SCOPE: &str = "remembered";

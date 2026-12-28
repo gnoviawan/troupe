@@ -71,18 +71,14 @@ impl Said {
         self.says(line, 3)
     }
 
-    /// Whether `name`, a word or an address, is in one of the messages.
-    #[must_use]
-    pub fn names(&self, name: &str) -> bool {
-        self.says(name, 0)
+    pub(super) fn messages(&self) -> &[String] {
+        &self.0
     }
 
     fn says(&self, words: &str, fewest: usize) -> bool {
         let words = plain(words);
         let words = words.trim_matches(|c: char| !c.is_alphanumeric());
-        !words.is_empty()
-            && has_words(words, fewest)
-            && self.0.iter().any(|message| stands_in(message, words))
+        has_words(words, fewest) && self.0.iter().any(|message| stands_in(message, words))
     }
 }
 
@@ -129,7 +125,7 @@ fn has_no_spaces(c: char) -> bool {
 /// Whether `text` has at least `fewest` words, and more than a few letters.
 /// Without spaces two letters count as a word.
 fn has_words(text: &str, fewest: usize) -> bool {
-    if fewest == 0 || text.chars().filter(|c| has_no_spaces(*c)).count() >= 2 * fewest {
+    if text.chars().filter(|c| has_no_spaces(*c)).count() >= 2 * fewest {
         return true;
     }
     let words = text.split(' ');
@@ -154,6 +150,10 @@ struct Answer {
     /// The turn that began it. One after an account limit goes on with it.
     turn: Option<String>,
     said: Said,
+    /// The member saved or suggested a skill since the user's last message.
+    has_saved: bool,
+    /// The skills it opened for this answer.
+    opened: Vec<String>,
     /// Else it was cut off, and a turn may go on with it.
     is_running: bool,
 }
@@ -163,6 +163,53 @@ struct Answer {
 pub(super) struct Answers {
     chats: Mutex<HashMap<String, Answer>>,
     begun: AtomicU64,
+}
+
+/// Why a chat may save no skill now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NoSave {
+    NoTurn,
+    OnePerMessage,
+}
+
+impl Answers {
+    /// Takes the one save that a message of the user allows. The answer has the
+    /// number that [`Self::give_back`] wants.
+    pub(super) fn claim(&self, chat: &str) -> Result<u64, NoSave> {
+        let mut chats = self.chats.lock();
+        let answer = chats.get_mut(chat).filter(|answer| answer.is_running);
+        let answer = answer.ok_or(NoSave::NoTurn)?;
+        if std::mem::replace(&mut answer.has_saved, true) {
+            return Err(NoSave::OnePerMessage);
+        }
+        Ok(answer.number)
+    }
+
+    /// Nothing was saved, so the member may try again.
+    pub(super) fn give_back(&self, chat: &str, number: u64) {
+        let mut chats = self.chats.lock();
+        let answer = chats.get_mut(chat);
+        if let Some(answer) = answer.filter(|answer| answer.number == number) {
+            answer.has_saved = false;
+        }
+    }
+
+    pub(super) fn is_running(&self, chat: &str) -> bool {
+        let chats = self.chats.lock();
+        chats.get(chat).is_some_and(|answer| answer.is_running)
+    }
+
+    /// Whether the answer in `chat` opens `skill` for the first time.
+    pub(super) fn opens(&self, chat: &str, skill: &str) -> bool {
+        let mut chats = self.chats.lock();
+        let answer = chats.get_mut(chat).filter(|answer| answer.is_running);
+        let Some(answer) = answer else { return false };
+        let is_first = !answer.opened.iter().any(|opened| opened == skill);
+        if is_first {
+            answer.opened.push(skill.to_string());
+        }
+        is_first
+    }
 }
 
 /// A member's chat gives an answer until this ends. Dropped without that, the
@@ -215,6 +262,8 @@ impl CrewStore {
             number,
             turn: turn.map(str::to_string),
             said: Said::default(),
+            has_saved: false,
+            opened: Vec::new(),
             is_running: true,
         });
         answer.number = number;
@@ -247,6 +296,7 @@ impl CrewStore {
         let answer = chats.get_mut(chat).filter(|answer| answer.is_running);
         if let Some(answer) = answer.filter(|_| !more.trim().is_empty()) {
             answer.said.add(&more);
+            answer.has_saved = false;
         }
     }
 }

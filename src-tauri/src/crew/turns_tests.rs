@@ -100,7 +100,8 @@ async fn every_turn_of_a_member_chat_reads_its_role_and_others_read_none() {
         assert!(role.starts_with("<troupe-role member=\"ana\">\n"), "{role}");
         assert!(role.contains("Answer customer email kindly."), "{role}");
         assert!(role.contains("</troupe-role>"), "{role}");
-        assert!(role.ends_with("</troupe-memory>"), "{role}");
+        assert!(role.contains("</troupe-memory>"), "{role}");
+        assert!(role.ends_with("</troupe-skills>"), "{role}");
     }
     assert_eq!(
         admit_turn(&store, "chat-other", TurnOrigin::Host).await,

@@ -168,7 +168,10 @@ impl CrewStore {
         let committed_view = Mutex::new(build_view(&state, &homes, &read_only, asks));
         let is_read_only = read_only.is_some();
         let is_whole = !is_read_only && !may_miss_some;
-        let skills = Skills::open(data_dir, &state, &homes, is_whole, is_read_only);
+        // First, because they say where a skill counts.
+        let remembered = Remembered::open(data_dir, &state);
+        let groups = remembered.groups();
+        let skills = Skills::open(data_dir, &state, &groups, &homes, is_whole, is_read_only);
         Self {
             asking,
             given: super::given::GivenChats::open(data_dir, &state),
@@ -186,7 +189,7 @@ impl CrewStore {
             turns_at_once: turns_at_once(),
             failed_opens: FailedOpens::default(),
             told: Told::default(),
-            remembered: Remembered::open(data_dir, &state),
+            remembered,
             skills,
             last_hire: Mutex::new(
                 state
