@@ -59,6 +59,21 @@ sealed interface SessionEvent {
     }
 
     /**
+     * `user_steer`: a message the agent took into its running turn [turnId]. The host numbers it
+     * before what the agent wrote after it (`src-tauri/src/web/steer_turn.rs`). Bubble id `steer:<steerId>`.
+     */
+    @Serializable
+    data class UserSteered(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val turnId: TurnId? = null,
+        val steerId: String? = null,
+        val content: List<ContentBlock> = emptyList(),
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.UserSteer
+    }
+
+    /**
      * `message_chunk` (lossy). [role] tells visible text (`agent`) from reasoning (`thought`).
      * Same [messageId] = one bubble. A non-empty [parentToolCallId] is subagent text.
      */
@@ -326,6 +341,24 @@ sealed interface SessionEvent {
     }
 
     /**
+     * `usage_update` (`events.rs` `UsageUpdateEvent`): the tokens in the agent's context window.
+     * [used] and [size] are 0 on a report that only carries a plan limit ([rateLimit], or
+     * [limitReached] when it blocks the chat).
+     */
+    @Serializable
+    data class UsageUpdated(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val used: Long,
+        val size: Long,
+        val cost: UsageCost? = null,
+        val rateLimit: JsonElement? = null,
+        val limitReached: JsonElement? = null,
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.UsageUpdate
+    }
+
+    /**
      * `mcp_install_request` (`acp/host_mcp/parent/mcp_install/mod.rs` `Card`): the agent asks to add
      * a connector. Live only, and listed in `pendingMcpInstalls`. The host sends it again with the
      * same [requestId] to change the card: a fresh [consent] with its [planId] and [launchDigest],
@@ -387,6 +420,10 @@ sealed interface SessionEvent {
         override fun toString(): String = "Malformed($type)"
     }
 }
+
+/** What the session cost so far, when the agent reports it (`events.rs` `UsageCostEvent`). */
+@Serializable
+data class UsageCost(val amount: Double, val currency: String)
 
 /**
  * One answer a `question_request` offers (`events.rs` `QuestionOption`). [value] is what
@@ -515,6 +552,8 @@ object SessionEvents {
             TroupeJson.encodeToJsonElement(AuthChallenge.serializer(), event.challenge)
         is SessionEvent.SessionCreated -> TroupeJson.encodeToJsonElement(SessionEvent.SessionCreated.serializer(), event)
         is SessionEvent.UserPrompt -> TroupeJson.encodeToJsonElement(SessionEvent.UserPrompt.serializer(), event)
+        is SessionEvent.UserSteered -> TroupeJson.encodeToJsonElement(SessionEvent.UserSteered.serializer(), event)
+        is SessionEvent.UsageUpdated -> TroupeJson.encodeToJsonElement(SessionEvent.UsageUpdated.serializer(), event)
         is SessionEvent.MessageChunk -> TroupeJson.encodeToJsonElement(SessionEvent.MessageChunk.serializer(), event)
         is SessionEvent.ToolCallStarted ->
             TroupeJson.encodeToJsonElement(SessionEvent.ToolCallStarted.serializer(), event)
@@ -562,6 +601,8 @@ object SessionEvents {
     private fun serializerFor(type: WsEventType): DeserializationStrategy<SessionEvent>? = when (type) {
         WsEventType.SessionCreated -> SessionEvent.SessionCreated.serializer()
         WsEventType.UserPrompt -> SessionEvent.UserPrompt.serializer()
+        WsEventType.UserSteer -> SessionEvent.UserSteered.serializer()
+        WsEventType.UsageUpdate -> SessionEvent.UsageUpdated.serializer()
         WsEventType.MessageChunk -> SessionEvent.MessageChunk.serializer()
         WsEventType.ToolCall -> SessionEvent.ToolCallStarted.serializer()
         WsEventType.ToolCallUpdate -> SessionEvent.ToolCallUpdated.serializer()

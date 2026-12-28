@@ -35,6 +35,8 @@ import kotlinx.serialization.json.longOrNull
  *
  * The rules, and where they come from:
  * - `user_prompt` starts a turn; its bubble id is `turn:<turnId>` (`src-tauri/src/web/prompt_turn.rs:298`).
+ * - `user_steer` adds a bubble `steer:<steerId>` to the running turn and leaves the turn's state alone
+ *   (`src-tauri/src/acp/session_payload.rs`).
  * - `message_chunk` with one `messageId` appends to one bubble; `role` picks visible text from
  *   `thought`. A non-empty `parentToolCallId` is subagent text, attached to its dispatch card
  *   (`apps/rune/crates/model/src/acp/transcript.rs:450-456`).
@@ -55,13 +57,15 @@ import kotlinx.serialization.json.longOrNull
  *   drops it ([restoreElicitations], `src-tauri/src/web/permissions/elicitations.rs`).
  * - `agent_working` is busy outside a turn; `agent_error` is non-fatal.
  *
+ * - `usage_update` replaces the context usage; a report without tokens leaves it (`_onUsageUpdate`,
+ *   `acp-store/slices/transcript.ts`).
  * - `commands_update` replaces the slash-command list the composer's `/` menu offers.
  * - `agent_switch` adds the marker once, by key or by content ([SwitchChain.upsert]); a handoff
  *   `user_prompt` shows only the user's draft, and a summary-only one is a boundary with no text
  *   (`src-tauri/src/acp/session_payload.rs` `fold_session_records`).
  *
  * Events this model does not draw (`models_update`, `mode_update`, `config_options_update`,
- * `session_created`, `usage_update`, unknown and malformed payloads) are ignored here;
+ * `session_created`, unknown and malformed payloads) are ignored here;
  * [PickerRepository] owns the first three.
  */
 object TranscriptFold {
@@ -104,6 +108,31 @@ object TranscriptFold {
                     stopped = false,
                     installEnded = null,
                 )
+            }
+
+            is SessionEvent.UserSteered -> {
+                val key = steerKey(event.steerId?.ifEmpty { null } ?: "seq-$seq")
+                val shown = wireBlocksToDisplay(event.content)
+                if (shown.blocks.isNotEmpty() && items.none { it.key == key }) {
+                    closeStreams(items)
+                    items.add(
+                        TranscriptItem.UserMessage(
+                            key = key,
+                            seq = seq,
+                            turnId = null,
+                            blocks = shown.blocks,
+                            text = shown.text,
+                            atMs = atMs,
+                            skillPaths = shown.skillPaths,
+                            steered = true,
+                        ),
+                    )
+                }
+                next = next.copy(agentId = next.agentId ?: event.agentId)
+            }
+
+            is SessionEvent.UsageUpdated -> if (event.used > 0 && event.size > 0) {
+                next = next.copy(usage = ContextUsage(event.used, event.size, event.cost?.takeIf { it.amount > 0 && it.currency.isNotEmpty() }))
             }
 
             is SessionEvent.MessageChunk -> next = applyChunk(next, items, seq, event, atMs)
@@ -495,6 +524,7 @@ object TranscriptFold {
                         atMs = message.timestamp,
                         handoffBoundary = message.handoffBoundary,
                         skillPaths = shown.skillPaths,
+                        steered = message.steered,
                     )
                 }
                 ChunkRole.Thought -> TranscriptItem.Thought(
@@ -584,6 +614,9 @@ object TranscriptFold {
         return runCatching { TroupeJson.decodeFromJsonElement(ListSerializer(AvailableCommand.serializer()), raw) }.getOrNull()
     }
 
+    /** The key of a steered message's bubble, before and after the host echoes it (`session_payload.rs`). */
+    fun steerKey(steerId: String): String = "steer:$steerId"
+
     /** The title the host uses for a chat nobody named (`session_payload.rs`). */
     const val UNTITLED: String = "Untitled Chat"
 
@@ -640,7 +673,7 @@ object TranscriptFold {
         val thought = role == ChunkRole.Thought
         val messageId = event.messageId
         val key = when {
-            messageId != null -> "msg:${role.value}:$messageId"
+            messageId != null -> messageKey(items, "msg:${role.value}:$messageId")
             thought -> (items.lastOrNull() as? TranscriptItem.Thought)
                 ?.takeIf { it.streaming }?.key ?: "msg:thought:$seq"
             else -> (items.lastOrNull() as? TranscriptItem.AssistantText)
@@ -685,6 +718,15 @@ object TranscriptFold {
             }
         }
         return model.copy(agentId = model.agentId ?: event.agentId)
+    }
+
+    /** What the agent goes on to write under one message id after a steer is a bubble of its own, as in the host's history. */
+    private fun messageKey(items: List<TranscriptItem>, key: String): String {
+        val steer = items.indexOfLast { it is TranscriptItem.UserMessage && it.steered }
+        if (steer < 0) return key
+        val before = items.indexOfFirst { it.key == key }
+        val again = "$key/${items[steer].key}"
+        return if (before in 0 until steer || items.any { it.key == again }) again else key
     }
 
     private fun closeStreams(items: MutableList<TranscriptItem>) {
