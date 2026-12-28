@@ -370,7 +370,7 @@ impl State {
     }
 
     /// The row goes at once, and the notice brings it back.
-    pub(super) fn delete_skill(&mut self) {
+    pub(crate) fn delete_skill(&mut self) {
         let Some(sheet) = self.shown_skill_sheet().filter(|sheet| !sheet.busy() && !self.skills_locked()) else { return };
         let Of::Skill(skill_id) = sheet.of.clone() else { return };
         let member_id = sheet.member.clone();
