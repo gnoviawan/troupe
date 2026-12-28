@@ -45,6 +45,18 @@ interface HostLink {
     /** Live-only or cursor resume of one chat's log (protocol.md §4.2). One collector per stream. */
     suspend fun subscribe(sessionId: SessionId, cursor: SessionCursor? = null): SessionStream
 
+    /** False once the connection is closed for good, as after the computer was removed. */
+    val isOpen: Boolean get() = true
+
+    /** A live subscription to [sessionId] of its own, or null when the chat is subscribed already or the link is not [isOpen]. */
+    suspend fun subscribeIfFree(sessionId: SessionId): SessionStream? = subscribe(sessionId)
+
+    /**
+     * The requests waiting in a chat that is subscribed already, or null when it is not. Waits until
+     * the host said which.
+     */
+    suspend fun waitingPermissions(sessionId: SessionId): List<SessionEvent.PermissionRequested>? = null
+
     /** Events of the computer itself, outside any chat, as they come: one missed offline is gone. */
     val hostEvents: Flow<WsEvent> get() = emptyFlow()
 }
@@ -83,6 +95,12 @@ class HostConnectionLink(private val connection: HostConnection) : HostLink {
 
     override suspend fun subscribe(sessionId: SessionId, cursor: SessionCursor?): SessionStream =
         SubscriptionStream(connection.subscribe(sessionId, cursor))
+
+    override suspend fun subscribeIfFree(sessionId: SessionId): SessionStream? =
+        connection.subscribeIfFree(sessionId)?.let(::SubscriptionStream)
+
+    override suspend fun waitingPermissions(sessionId: SessionId): List<SessionEvent.PermissionRequested>? =
+        connection.waitingPermissions(sessionId)
 
     override val hostEvents: Flow<WsEvent> get() = connection.hostEvents
 }

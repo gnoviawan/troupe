@@ -32,6 +32,7 @@ import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
 import dev.usetroupe.android.feature.chat.composer.WorkspaceMode
 import dev.usetroupe.android.feature.chat.composer.launcherModes
 import dev.usetroupe.android.session.LinkState
+import java.util.Base64
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -48,7 +49,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.util.Base64
 
 /** What the chips of a new chat say, and what each choice starts. */
 @OptIn(ExperimentalCoroutinesApi::class)

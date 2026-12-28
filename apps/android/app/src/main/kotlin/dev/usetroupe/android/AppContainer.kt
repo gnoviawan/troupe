@@ -1,6 +1,7 @@
 package dev.usetroupe.android
 
 import android.content.Context
+import android.os.Build
 import dev.usetroupe.android.connect.ClientConnectGateway
 import dev.usetroupe.android.connect.SignInCoordinator
 import dev.usetroupe.android.core.data.cache.ChatCache
@@ -11,9 +12,11 @@ import dev.usetroupe.android.core.data.db.TroupeDb
 import dev.usetroupe.android.core.data.db.open
 import dev.usetroupe.android.core.data.domain.CachedOfflineChats
 import dev.usetroupe.android.core.data.domain.ChatCacheTranscriptCache
+import dev.usetroupe.android.core.data.host.AccessLevel
 import dev.usetroupe.android.core.data.host.HostRepository
 import dev.usetroupe.android.core.data.identity.InstallIdStore
 import dev.usetroupe.android.core.data.identity.create
+import dev.usetroupe.android.core.data.push.DataStorePushSettings
 import dev.usetroupe.android.core.data.session.ConnectSessionStore
 import dev.usetroupe.android.core.data.session.ConnectivityNetworkMonitor
 import dev.usetroupe.android.core.data.session.DataStoreAppearanceSettings
@@ -26,6 +29,7 @@ import dev.usetroupe.android.core.data.session.ProcessForegroundSignal
 import dev.usetroupe.android.core.data.session.RepositoryHostCredentialStore
 import dev.usetroupe.android.core.data.session.RoomSessionStore
 import dev.usetroupe.android.core.data.session.asHostDirectory
+import dev.usetroupe.android.core.data.session.SignInAgents
 import dev.usetroupe.android.core.data.session.create
 import dev.usetroupe.android.core.model.DeviceId
 import dev.usetroupe.android.core.net.connect.ConnectClient
@@ -40,6 +44,13 @@ import dev.usetroupe.android.drafts.DraftKey
 import dev.usetroupe.android.drafts.FileDraftStore
 import dev.usetroupe.android.hosts.HostsController
 import dev.usetroupe.android.nav.AppStateStore
+import dev.usetroupe.android.notifications.AndroidNoticeBoard
+import dev.usetroupe.android.notifications.KeepAwake
+import dev.usetroupe.android.notifications.ManagerHostReach
+import dev.usetroupe.android.notifications.ManagerSockets
+import dev.usetroupe.android.notifications.Notifications
+import dev.usetroupe.android.notifications.PushNotifications
+import dev.usetroupe.android.notifications.UnifiedPushTransport
 import dev.usetroupe.android.session.AppSessions
 import dev.usetroupe.android.session.HostSnapshotFiles
 import dev.usetroupe.android.session.LinkState
@@ -147,6 +158,7 @@ class AppContainer(context: Context) : AppGraph {
         manager = manager,
         cacheFor = { hostId -> ChatCacheTranscriptCache(chatCache, hostId) },
         snapshots = snapshots,
+        signIns = runBlocking(Dispatchers.IO) { SignInAgents.create(app) },
         scope = appScope,
     )
 
@@ -162,6 +174,23 @@ class AppContainer(context: Context) : AppGraph {
         hostKeys = hostKeys,
         http = http,
         scope = appScope,
+        beforeRemove = { notifications.forget(it) },
+        beforeSignOut = { notifications.signOut() },
+    )
+
+    override val notifications: Notifications = PushNotifications(
+        settings = runBlocking(Dispatchers.IO) { DataStorePushSettings.create(app) },
+        board = AndroidNoticeBoard(app),
+        transport = UnifiedPushTransport(app),
+        reach = ManagerHostReach(ManagerSockets(manager), paired = credentials::isEnrolled, scope = appScope),
+        hosts = hosts,
+        sessions = sessions,
+        foreground = foreground.foreground,
+        scope = appScope,
+        canAskToUnlock = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+        background = Dispatchers.IO.limitedParallelism(1),
+        viewOnly = { hostRepository.loadCredential(it)?.access == AccessLevel.VIEW_ONLY },
+        keepAwake = { KeepAwake(app) },
     )
 
     init {

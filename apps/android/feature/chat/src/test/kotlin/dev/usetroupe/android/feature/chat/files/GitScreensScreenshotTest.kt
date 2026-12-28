@@ -6,9 +6,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.feature.chat.work.ChangedFileStatus
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -50,6 +52,15 @@ class GitScreensScreenshotTest {
 
     @Test
     fun commitDark() = capture("f_commit_dark") { CommitScreen(GitSamples.commit, onEvent = {}) }
+
+    /** The page's own parts have keys in the same list as the files. */
+    @Test
+    fun commitWithFilesNamedLikeThePartsOfThePage() {
+        val names = listOf("subject", "body", "meta", "files-label", "end")
+        val files = names.map { CommitFileUi(it, null, it, "", ChangedFileStatus.Modified, 1, 0) }
+        composeRule.setContent { TroupeTheme(dark = true, reducedMotion = true) { CommitScreen(GitSamples.commit.copy(files = files, expanded = null, expandedLines = null), onEvent = {}) } }
+        names.forEach { composeRule.onNodeWithText(it).assertExists() }
+    }
 
     @Test
     fun commitLight() = capture("f_commit_light", dark = false) { CommitScreen(GitSamples.commit, onEvent = {}) }

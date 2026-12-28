@@ -19,6 +19,7 @@ import dev.usetroupe.android.ui.GithubViewModel
 import dev.usetroupe.android.ui.HomeViewModel
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
+import dev.usetroupe.android.ui.NotificationsViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellViewModel
 import dev.usetroupe.android.ui.TerminalViewModel
@@ -35,6 +36,7 @@ class AppViewModels(
     val terminal: TerminalViewModel,
     val files: FilesViewModel,
     val github: GithubViewModel,
+    val notifications: NotificationsViewModel,
 )
 
 /** What every feature's pages get: the screen models, the back stacks and the phone around the app. */

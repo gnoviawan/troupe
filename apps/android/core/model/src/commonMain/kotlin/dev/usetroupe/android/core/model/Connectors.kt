@@ -206,7 +206,7 @@ private fun JsonObject.values(key: String): List<ConnectorValue>? {
     }
 }
 
-/** A payload that may carry a connector's secrets. One that does is never written to the disk journal. */
+/** A payload that may carry a connector's or a login's secrets. One that does is never written to the disk journal. */
 interface MayHoldSecrets {
     val holdsSecrets: Boolean
 }

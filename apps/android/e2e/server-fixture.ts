@@ -20,6 +20,8 @@
  *                          does not end within 5 s (a pending permission) keeps running.
  *   POST /chats/rename?sessionId=&title=   rename a chat as another device would
  *   POST /chats/archive?sessionId=&archived=1|0   archive a chat, or bring it back, as the desktop does
+ *   GET  /chats/places     what the computer holds of them: {layout, places: {<sessionId>: {pinKey?, archivedAt?}}},
+ *                          layout false while no desktop made one
  *   POST /chats/switch?sessionId=&draft=   switch that chat from Fake Longrun to Fake Second the way
  *                          the PWA does (spawn, create, record_agent_switch, handoff send_prompt);
  *                          waits up to 30 s for the handoff turn: {sessionId, sourceId, summaryText}
@@ -36,6 +38,8 @@
  *   GET  /state            {serverUp, port, hostId, hostName, projects, seededChat}
  *   POST /skills           {listed}: whether this server lists skills over the socket, which the
  *                          app needs for its Skills row. A server older than #3436 refuses it
+ *   POST /subagents?enabled=1&maxRunning=5   the server's own subagent settings, {enabled, maxRunning,
+ *                          maxDepth}: once they are as asked, or after 5 s as they are then
  *   POST /wait?ms=5000     answer after ms (at most 8000): the flows' clock for long waits
  *   POST /gfx?action=reset  `adb shell dumpsys gfxinfo <APP_ID> reset`: frame stats start now
  *   POST /gfx?action=dump&flow=F&name=N   `dumpsys gfxinfo <APP_ID>` into <F>/gfxinfo-<N>.txt and
@@ -48,6 +52,10 @@
  *                          <F>/<N>.png, then lets go or goes back to the edge
  *   POST /tap-back?x=50&y=28   a tap at that percent of the screen and the back key 0.4 s after it,
  *                          closer together than a flow can send them
+ *   POST /phone?do=kill|lock|lock-hidden|wake|unlock|shade|shade-close   `kill` ends the app's process and leaves
+ *                          the app installed and not stopped, as the system does when it needs memory:
+ *                          press Home first. `lock` turns the screen off, `wake` shows the lock screen.
+ *                          `lock-hidden` locks with a PIN and hides content; `unlock` undoes both
  *   POST /agent/start?delayMs=5000&fail=1   how the fake agents answer their next `initialize`:
  *                          after delayMs, and with an error when fail=1. No parameters: at once.
  *                          steer=1: they take a message into a running turn.
@@ -135,7 +143,7 @@ const run = promisify(execFile)
 
 /** The stored `shared/cas/sidebar/layout` value, as far as `/chats/archive` reads it. */
 interface SidebarRecord {
-  data: { chats: Record<string, { archivedAt?: number }>; [field: string]: unknown }
+  data: { chats: Record<string, { archivedAt?: number; pinKey?: string }>; [field: string]: unknown }
   [field: string]: unknown
 }
 
@@ -299,6 +307,8 @@ type Frame = {
   payload?: Record<string, unknown>
   err?: { code?: string; message?: string }
 }
+
+type SubagentSettings = { enabled: boolean; maxRunning: number; maxDepth: number }
 
 /** One authenticated `/ws` connection with id-correlated requests. */
 class Ws {
@@ -625,6 +635,30 @@ class Fixture {
     }
   }
 
+  /**
+   * What the server keeps, asked on a connection of its own. The phone shows a change before the
+   * server has it, so this waits up to 5 s for `wanted`.
+   */
+  async subagentSettings(wanted: Partial<SubagentSettings>): Promise<SubagentSettings> {
+    const ws = await Ws.open()
+    try {
+      const until = Date.now() + 5_000
+      for (;;) {
+        const { enabled, maxRunning, maxDepth } = await ws.request<SubagentSettings>(
+          'subagent_settings_get',
+          {}
+        )
+        const asWanted =
+          (wanted.enabled ?? enabled) === enabled &&
+          (wanted.maxRunning ?? maxRunning) === maxRunning
+        if (asWanted || Date.now() > until) return { enabled, maxRunning, maxDepth }
+        await sleep(200)
+      }
+    } finally {
+      ws.close()
+    }
+  }
+
   /** A fresh single-use code, as a link on the emulator's LAN base. */
   async pairingLink(
     access: 'full-control' | 'view-only' = 'full-control'
@@ -847,6 +881,19 @@ class Fixture {
     }
   }
 
+  /** The pins and the archive every device of the host shares. */
+  async places(): Promise<Record<string, unknown>> {
+    const ws = await Ws.open()
+    try {
+      const { value } = await ws.request<{ value?: SidebarRecord | null }>('store_read', {
+        key: 'shared/cas/sidebar/layout'
+      })
+      return { layout: value != null, places: value?.data.chats ?? {} }
+    } finally {
+      ws.close()
+    }
+  }
+
   /**
    * Switches [sessionId] from Fake Longrun to Fake Second in place, as the PWA's `switchAgent` does
    * (`src/renderer/stores/acp-store/slices/switch.ts`): spawn the target, create the new session in
@@ -1013,6 +1060,34 @@ async function setDevice(
   await run('adb', ['shell', commands.join('; ')], { timeout: 30_000 })
 }
 
+/** Android hides content on the lock screen only when a PIN guards it. */
+const PIN = '1234'
+
+/** The emulator boots without a lock screen; `lock` turns it on and `unlock` off again. */
+const PHONE: Record<string, string> = {
+  lock: 'locksettings set-disabled false; input keyevent SLEEP',
+  'lock-hidden': `settings put secure lock_screen_allow_private_notifications 0; locksettings set-disabled false; locksettings set-pin ${PIN}; input keyevent SLEEP`,
+  wake: 'input keyevent WAKEUP',
+  unlock: `settings put secure lock_screen_allow_private_notifications 1; locksettings clear --old ${PIN}; input keyevent WAKEUP; wm dismiss-keyguard; locksettings set-disabled true`,
+  shade: 'cmd statusbar expand-notifications',
+  'shade-close': 'cmd statusbar collapse'
+}
+
+/** The process as root, because `am kill` spares an app that was on screen a moment ago. */
+async function killApp(): Promise<void> {
+  const pid = () =>
+    run('adb', ['shell', 'pidof', APP_ID]).then(
+      ({ stdout }) => stdout.trim(),
+      () => ''
+    )
+  const before = await pid()
+  if (before) await run('adb', ['shell', 'su', '0', 'kill', '-9', before])
+  await sleep(1_000)
+  const after = await pid()
+  note(`killed ${APP_ID}: pid ${before || 'none'}, then ${after || 'none'}`)
+  if (after) throw new Error(`${APP_ID} still runs as ${after}`)
+}
+
 async function screenSize(): Promise<[width: number, height: number]> {
   const { stdout } = await run('adb', ['shell', 'wm', 'size'])
   const [, width, height] = /(\d+)x(\d+)/.exec(stdout)!.map(Number)
@@ -1126,6 +1201,8 @@ async function main(): Promise<void> {
           }
           case 'GET /chats':
             return json({ chats: await fixture.chats() })
+          case 'GET /chats/places':
+            return json(await fixture.places())
           case 'POST /chats/rename': {
             const sessionId = url.searchParams.get('sessionId') ?? ''
             const title = url.searchParams.get('title') ?? ''
@@ -1149,6 +1226,15 @@ async function main(): Promise<void> {
             return json(await fixture.seedConnectors(url.searchParams.get('servers')))
           case 'POST /skills':
             return json({ listed: await fixture.listsSkills() })
+          case 'POST /subagents':
+            return json(
+              await fixture.subagentSettings({
+                enabled: url.searchParams.has('enabled')
+                  ? url.searchParams.get('enabled') === '1'
+                  : undefined,
+                maxRunning: Number(url.searchParams.get('maxRunning')) || undefined
+              })
+            )
           case 'POST /server/stop':
             await fixture.stop()
             return json({ serverUp: fixture.up })
@@ -1230,6 +1316,13 @@ async function main(): Promise<void> {
             await mouse(0)
             note(`touch ${x},${y}: ${stdout.trim()}`)
             return json({ x, y })
+          }
+          case 'POST /phone': {
+            const what = url.searchParams.get('do') ?? ''
+            if (what === 'kill') await killApp()
+            else if (PHONE[what]) await run('adb', ['shell', PHONE[what]])
+            else return json({ error: `unknown do=${what}` }, 400)
+            return json({ did: what })
           }
           case 'POST /agent/start': {
             const plan = {

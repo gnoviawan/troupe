@@ -1,8 +1,9 @@
 # On Home: puts the fixture's agent on the composer, since the first ready agent on the host is a
-# registry one with no chats. The pill reads "<model>. <effort>. <agent>", and "Default model" for
-# an agent whose model is not known yet. The agent sheet opens over Home.
+# registry one with no chats. The open composer's model chip reads "<model>. <effort>. <agent>", and
+# "Default model" for an agent whose model is not known yet. Leaves the composer closed.
 appId: ${APP_ID}
 ---
+- tapOn: "Start a task"
 - extendedWaitUntil:
     visible: "Default model\\. .*|(?s).+\\. Fake Longrun"
     timeout: 30000
@@ -23,3 +24,7 @@ appId: ${APP_ID}
           notVisible: "Agent"
           timeout: 5000
 - assertVisible: "(?s).+\\. Fake Longrun"
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "(?s).+\\. Fake Longrun"
+    timeout: 5000

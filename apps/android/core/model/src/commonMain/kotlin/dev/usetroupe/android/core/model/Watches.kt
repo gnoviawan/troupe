@@ -104,7 +104,10 @@ data class ChatActivityDelta(
 
 /** `agents` delta: an agent-level fact; a v1 client refreshes `list_agents` (`watch.rs` `AgentsWatchDelta`). */
 @Serializable
-data class AgentsDelta(val event: AgentsWatchEvent, val payload: JsonElement)
+data class AgentsDelta(val event: AgentsWatchEvent, val payload: JsonElement) {
+    // A sign-in delta holds the link and the code.
+    override fun toString(): String = "AgentsDelta(event=$event)"
+}
 
 /** `store` state and delta (`watch.rs` `StoreWatchState`). */
 @Serializable

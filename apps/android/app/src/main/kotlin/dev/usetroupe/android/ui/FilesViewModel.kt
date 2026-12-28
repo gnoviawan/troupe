@@ -45,11 +45,13 @@ import dev.usetroupe.android.feature.projects.files.FilesEvent
 import dev.usetroupe.android.feature.projects.files.FilesSegment
 import dev.usetroupe.android.feature.projects.files.FilesUiState
 import dev.usetroupe.android.feature.projects.files.GitHelp
+import dev.usetroupe.android.feature.projects.files.GitTrouble
 import dev.usetroupe.android.feature.projects.files.LoadPhase
 import dev.usetroupe.android.feature.projects.files.NewEntry
 import dev.usetroupe.android.feature.projects.files.TreeUiState
 import dev.usetroupe.android.feature.projects.shell.ScopeLink
 import dev.usetroupe.android.session.HostWorkspace
+import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -167,6 +169,8 @@ internal data class CommitDoc(
 internal data class TreeDoc(
     val folder: String? = null,
     val entries: List<FsEntry>? = null,
+    /** The last read got no answer: [entries] are from an earlier one. */
+    val stale: Boolean = false,
     val error: String? = null,
     val actions: FileRowUi? = null,
     val renaming: String? = null,
@@ -222,8 +226,11 @@ class FilesViewModel(
     /** The tab has been on screen: a new checkout reads at once instead of on the next visit. */
     private var opened = false
 
-    /** The tab is on screen now. */
+    /** The tab is on screen now, with the app in front. */
     private var showing = false
+
+    /** Nobody followed the computer since the last read. */
+    private var missed = false
 
     private val _nav = MutableSharedFlow<FilesNav>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val nav: SharedFlow<FilesNav> = _nav.asSharedFlow()
@@ -251,6 +258,9 @@ class FilesViewModel(
     private val online: StateFlow<Boolean> = sessions.shownLink.map { it.inHeader(null, 0).state == ScopeLink.Online }
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
+    /** The link itself. The header does not say a drop of less than a second, and that can swallow an answer too. */
+    private val connected: Flow<Boolean> = sessions.shownLink.map { it.link is LinkState.Connected }.distinctUntilChanged()
+
     private val writable: Flow<Boolean> = combine(sessions.links, sessions.activeHostId) { links, id ->
         ShellMapping.canWrite(id?.let { links[it] })
     }
@@ -275,7 +285,13 @@ class FilesViewModel(
 
     init {
         viewModelScope.launch { checkouts.collect(::start) }
-        viewModelScope.launch { online.drop(1).collect { back -> if (back && showing) reload() } }
+        viewModelScope.launch { connected.drop(1).collect { back -> if (back) cameBack() } }
+    }
+
+    /** The computer is back. A read it did not answer was lost in the drop, so no list says any more that it may be old. */
+    private fun cameBack() {
+        model.update { it.copy(tree = it.tree.copy(stale = false), changes = it.changes.copy(stale = false)) }
+        if (showing) reload()
     }
 
     private fun start(checkout: Checkout?) {
@@ -297,20 +313,23 @@ class FilesViewModel(
     /** The Files tab comes on screen: read its folder and Git, drop an old error, and pick the page again unless the person did. */
     fun open() {
         opened = true
+        missed = false
         model.update { it.copy(pickAgain = !it.picked, notice = null, changes = it.changes.copy(trouble = null)) }
         reload()
     }
 
-    /** Runs while the tab is on screen: an agent that changed files shows up without a tap. */
+    /** Runs while the opened tab is on screen and the app in front: an agent that changed files shows up without a tap. */
     suspend fun follow() {
         showing = true
-        open()
+        if (missed) reload()
+        missed = false
         try {
             combine(sessions.workspace, model.map { it.checkout?.root }.distinctUntilChanged()) { workspace, root -> workspace to root }
                 .flatMapLatest { (workspace, root) -> if (workspace == null || root == null) emptyFlow() else workspace.changesIn(root).drop(1) }
                 .collect { reload() }
         } finally {
             showing = false
+            missed = true
         }
     }
 
@@ -378,7 +397,7 @@ class FilesViewModel(
 
     private fun browse(folder: String) {
         if (folder != model.value.tree.folder && !here()) return
-        model.update { it.copy(picked = true) }
+        model.update { it.copy(segment = FilesSegment.Files, picked = true) }
         list(folder)
     }
 
@@ -393,17 +412,17 @@ class FilesViewModel(
     private fun list(folder: String) {
         val checkout = model.value.checkout ?: return
         val api = api ?: return
-        updateTree { it.copy(folder = folder, entries = if (it.folder == folder) it.entries else null, error = null).let { t -> if (it.folder == folder) t else t.copy(renaming = null, creating = null) } }
+        updateTree { it.copy(folder = folder, entries = if (it.folder == folder) it.entries else null, error = null).let { t -> if (it.folder == folder) t else t.copy(stale = false, renaming = null, creating = null) } }
         viewModelScope.launch {
             val result = api.list(folder)
             model.update { m ->
                 if (m.checkout != checkout || m.tree.folder != folder) return@update m
                 when (result) {
-                    is WorkspaceResult.Ok -> m.copy(tree = m.tree.copy(entries = result.value, error = null))
+                    is WorkspaceResult.Ok -> m.copy(tree = m.tree.copy(entries = result.value, stale = false, error = null))
                     is WorkspaceResult.Failed ->
                         // What was read last stays while the computer does not answer.
-                        if (result.code == WorkspaceCodes.UNREACHABLE && m.tree.entries != null) m
-                        else m.copy(tree = m.tree.copy(entries = null, error = FilesMapping.unread(result, computer)))
+                        if (result.code == WorkspaceCodes.UNREACHABLE && m.tree.entries != null) m.copy(tree = m.tree.copy(stale = true))
+                        else m.copy(tree = m.tree.copy(entries = null, stale = false, error = FilesMapping.unread(result, computer)))
                 }
             }
         }
@@ -938,6 +957,8 @@ class FilesViewModel(
             else -> LoadPhase.Loading
         }
         val rows = FilesMapping.changeRows(checkout, m.git, m.changes.chosen)
+        // Without the computer the page has its own words for this.
+        val old = FilesMapping.stale(computer).takeIf { !away }
         return FilesUiState(
             projectName = checkout.name,
             segment = m.segment ?: FilesSegment.Files.takeIf { m.changes.error != null && !away },
@@ -965,12 +986,12 @@ class FilesViewModel(
                 messageId = m.changes.messageId,
                 action = FilesMapping.action(m.git.context, rows, m.changes.message, m.changes.hasRemote),
                 busy = m.changes.busy,
-                trouble = m.changes.trouble,
+                trouble = m.changes.trouble ?: old?.takeIf { m.changes.stale }?.let { GitTrouble(it) },
                 branchSheet = m.changes.branchSheet,
             ),
             readOnlyReason = readOnly,
             away = away,
-            notice = m.notice,
+            notice = m.notice ?: old?.takeIf { m.tree.stale },
             toast = m.toast,
         )
     }

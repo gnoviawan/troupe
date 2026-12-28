@@ -121,6 +121,15 @@ class FirstPairingTest {
     }
 
     @Test
+    fun leavingAComputerEndsItsNotificationsAndKeepsIt() {
+        val pairing = phone.pairUntilSaved()
+        phone.finish(pairing)
+        runBlocking { phone.controller.leave(HOST) }
+        assertEquals(listOf(HOST), phone.left)
+        assertEquals(listOf(HOST), phone.controller.hosts.value?.map { it.hostId })
+    }
+
+    @Test
     fun aNewCodeIsNotSpentByTheRefusalFromBeforeIt() {
         phone.finish(phone.pairUntilSaved())
         phone.openWithoutACode()
@@ -198,7 +207,10 @@ class FirstPairingTest {
 
         val sessions = AppSessions(manager, cacheFor = { null }, snapshots = NoSnapshots, scope = appScope)
 
-        private val controller = HostsController(
+        /** Computers whose notifications were ended. */
+        val left = mutableListOf<String>()
+
+        val controller = HostsController(
             repository = repository,
             credentials = credentials,
             sessions = ConnectSessionStore(PreferenceDataStoreFactory.create(scope = io) { folder.root.resolve("connect.preferences_pb") }, PlainCipher),
@@ -208,6 +220,7 @@ class FirstPairingTest {
             hostKeys = keys,
             http = http,
             scope = appScope,
+            beforeRemove = { left += it },
         )
 
         init {

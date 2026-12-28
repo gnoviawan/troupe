@@ -99,6 +99,12 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
+    // Push messages while the app is closed, and the receiver over Google Play services.
+    implementation(libs.unifiedpush.connector) {
+        // Only the crypto library's key downloader needs it, and nothing here calls that.
+        exclude(group = "com.google.http-client")
+    }
+    implementation(libs.unifiedpush.embedded.fcm.distributor)
     testImplementation(libs.kotlinx.coroutines.test)
     "baselineProfile"(project(":baselineprofile"))
 }

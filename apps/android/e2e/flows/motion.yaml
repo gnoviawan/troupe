@@ -25,6 +25,7 @@ appId: ${APP_ID}
 # More agents lists more than fits: its rows stop above the three buttons. Home and New chat share
 # the picked agent, so the Send below gets the fake agent's reply.
 - runFlow: common/home-agent.yaml
+- tapOn: "Start a task"
 - tapOn: "(?s).+\\. Fake Longrun"
 - waitForAnimationToEnd
 - tapOn: "More agents.*"
@@ -36,6 +37,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     notVisible: "More agents.*"
     timeout: 5000
+- pressKey: back
 
 # Five times slower. A back during the push of the first chat (19% down the page) turns round.
 - runScript:
@@ -79,7 +81,7 @@ appId: ${APP_ID}
       MATCH: Q5 send
 - tapOn: "(?s).*Seeded chat from the fixture, .*"
 - extendedWaitUntil:
-    visible: "More options"
+    visible: "Chat menu"
     timeout: 30000
 - waitForAnimationToEnd
 - startRecording: Q5-swipe
@@ -88,13 +90,13 @@ appId: ${APP_ID}
     env:
       PATH_AND_QUERY: /swipe?edge=left&to=50&end=cancel&shot=motion/swipe-left-half
 - waitForAnimationToEnd
-- assertVisible: "More options"
+- assertVisible: "Chat menu"
 - runScript:
     file: scripts/control.js
     env:
       PATH_AND_QUERY: /swipe?edge=right&to=50&end=cancel&shot=motion/swipe-right-half
 - waitForAnimationToEnd
-- assertVisible: "More options"
+- assertVisible: "Chat menu"
 # The way out after the release, slowly. The recorder drops its last frames, so a tab follows.
 - runScript:
     file: scripts/control.js
