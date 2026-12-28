@@ -245,6 +245,26 @@ fn a_look_at_code_and_back_leaves_the_hire_over_a_teammates_page() {
 }
 
 #[test]
+fn a_teammate_opened_from_code_stands_over_a_hire_that_was_left_in_crew() {
+    let from_code = |mut s: State| {
+        s.switch_workspace(WorkspaceMode::Code);
+        s.open_in_crew("leo");
+        assert!(s.crew_ui.editor.is_none(), "the press named Leo");
+        assert_eq!(s.crew.crew_page, CrewPage::Member { id: "leo".into() });
+        s
+    };
+    let mut s = from_code(filled());
+    assert!(told(&s, KEPT));
+    s.edit_crew_member(None);
+    assert_eq!(written(&s), Some(("Sari", ROLE, 1)), "Hire someone goes on with it");
+
+    let mut s = from_code(empty());
+    assert!(!told(&s, KEPT), "nothing was in it");
+    s.edit_crew_member(None);
+    assert_eq!(written(&s), Some(("", "", 0)));
+}
+
+#[test]
 fn another_page_over_codes_hire_leaves_it_under_it() {
     let mut s = in_code();
     fill(&mut s);

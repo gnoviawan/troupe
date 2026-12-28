@@ -358,22 +358,23 @@ impl State {
         }
     }
 
-    /// The user opens a Crew page (Today, a chat, Settings): an open hire page closes, and one that
-    /// is filled in waits for "Hire someone". One that is saving stays, so a refusal still lands in
-    /// the form with its retry.
+    /// The user opens a Crew page: Today, a chat, Settings.
     pub fn open_crew_page(&mut self, page: CrewPage) {
-        if self
-            .crew_ui
-            .editor
-            .as_ref()
-            .is_some_and(|e| e.id.is_none() && !e.saving)
-        {
-            log::info!("[crew] left the hire page");
-            if !self.keep_crew_hire() {
-                editor::close_editor(self);
-            }
-        }
+        self.leave_hire_page();
         self.show_crew_page(page);
+    }
+
+    /// Something else was opened in Crew: an open hire page closes, and one that is filled in waits
+    /// for "Hire someone". One that is saving stays, so a refusal still lands in the form with its
+    /// retry.
+    fn leave_hire_page(&mut self) {
+        if !self.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none() && !e.saving) {
+            return;
+        }
+        log::info!("[crew] left the hire page");
+        if !self.keep_crew_hire() {
+            editor::close_editor(self);
+        }
     }
 
     /// Put a Crew page on screen without closing what the user has open.

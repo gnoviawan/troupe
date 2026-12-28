@@ -233,7 +233,13 @@ impl Draw<'_> {
         let held = self.x.held(now).filter(|held| self.x.level != Level::Quiet && held.reason != HoldReason::Paused)?;
         let waiting = self.s.crew_ui.initiative.list.waiting(&self.m.id);
         let words = self.x.held_words(held, waiting, |at| local_time::soon(at, now));
-        Some(detail(self.t, &words, self.phone).key("crew-initiative-holding").role("status"))
+        let why = detail(self.t, &words, self.phone).key("crew-initiative-holding").role("status");
+        if held.reason != HoldReason::AgentNotSupported {
+            return Some(why);
+        }
+        // Time does not end this one, another AI does.
+        let brain = self.button("crew-initiative-brain".to_owned(), "Pick another AI", |s| s.select_about_tab(AboutTab::Brain));
+        Some(row().w_full().gap(12.0).items_center().child(why.shrink().min_w(0.0)).child(brain))
     }
 
     fn looks(&self, layer: &mut Vec<El>) -> El {

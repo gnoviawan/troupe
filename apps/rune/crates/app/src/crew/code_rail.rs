@@ -64,8 +64,10 @@ impl State {
         // Today is under Settings: its Back goes there.
         self.crew.last_crew_page = if page == CrewPage::Settings { CrewPage::Today } else { page.clone() };
         self.switch_workspace(WorkspaceMode::Crew);
-        // The switch opens a member itself, with their chat.
-        if !matches!(page, CrewPage::Member { .. }) {
+        if matches!(page, CrewPage::Member { .. }) {
+            // The switch opened them itself, with their chat, under a hire that was left open there.
+            self.leave_hire_page();
+        } else {
             self.open_crew_page(page.clone());
         }
         self.crew_ui.from_code = Some(FromCode { page });

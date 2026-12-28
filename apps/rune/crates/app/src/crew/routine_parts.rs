@@ -102,17 +102,6 @@ pub(super) fn read_failed(t: &'static Tokens, key: &str, words: &str, phone: boo
         )
 }
 
-/// Asks for the routines again, under a page that has none to show.
-pub(super) fn try_again(t: &'static Tokens) -> El {
-    Button::new("Try again")
-        .variant(ButtonVariant::Secondary)
-        .size(ButtonSize::Xs)
-        .build(t)
-        .key("crew-routines-retry")
-        .min_h(32.0)
-        .on_press(|s: &mut State| s.retry_routines())
-}
-
 /// What stops when a member leaves: how many routines, and the next thing that won't happen.
 pub(super) fn stops_words(s: &State, member: &str) -> Option<String> {
     let list = &s.crew_ui.routines.list;
