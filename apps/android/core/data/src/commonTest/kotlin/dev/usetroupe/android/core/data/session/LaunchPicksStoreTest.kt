@@ -34,4 +34,38 @@ class LaunchPicksStoreTest {
         assertNull(again.last("host-2", "p-web"))
         assertNull(again.last("host-1", "p-api"))
     }
+
+    @Test
+    fun theLastPickOnAComputerIsTheNewestInAnyOfItsProjects() = runTest {
+        val disk = MemoryStore()
+        val web = LaunchPicks("claude")
+        val api = LaunchPicks("codex")
+        DataStoreLaunchPicksStore.load(disk).apply {
+            save("host-1", "p-web", web)
+            save("host-1", "p-api", api)
+            save("host-10", null, LaunchPicks("gemini"))
+            assertEquals(api, lastOn("host-1"))
+            save("host-1", "p-web", web)
+        }
+
+        val again = DataStoreLaunchPicksStore.load(disk)
+        assertEquals(web, again.lastOn("host-1"), "the same pick again is a newer one")
+        assertNull(again.lastOn("host-2"))
+    }
+
+    @Test
+    fun aRemovedComputerTakesItsPicksAlong() = runTest {
+        val disk = MemoryStore()
+        val picks = LaunchPicks("claude")
+        DataStoreLaunchPicksStore.load(disk).apply {
+            save("host-1", "p-web", picks)
+            save("host-10", "p-web", picks)
+            keepOnly(listOf("host-10"))
+            assertNull(lastOn("host-1"))
+        }
+
+        val again = DataStoreLaunchPicksStore.load(disk)
+        assertNull(again.last("host-1", "p-web"))
+        assertEquals(picks, again.last("host-10", "p-web"))
+    }
 }

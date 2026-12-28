@@ -340,7 +340,7 @@ class LauncherChoicesTest {
     private val elsewhere = "/src/troupe-web/.termul/worktrees/rate-limit"
 
     /** An agent with one chat in troupe-web that ran in the first of [modes]; the phone has no list of its own. */
-    private fun agent(name: String, vararg modes: String): Pair<ComposerAgentEntry, FakeWorkspace> {
+    private fun agent(name: String, vararg modes: String = arrayOf("default")): Pair<ComposerAgentEntry, FakeWorkspace> {
         val entry = Fixtures.gemini.copy(id = name, configId = "acp-registry:$name", name = name)
         val chat = Fixtures.chat("a1", "Earlier").copy(stableAgentNamespace = "config:acp-registry:$name")
         val ws = FakeWorkspace(chats = listOf(chat), entries = listOf(entry))
@@ -413,6 +413,15 @@ class LauncherChoicesTest {
         on(vm, pick(ModelPickerEvent.SetOption("mode", "bypass")), type, LauncherEvent.Launch)
         assertEquals(null to "bypass", devin.newChatPlaces.single())
         assertEquals(LaunchPicks(entry.configId), picks.last(devin.hostId, "p-web"))
+    }
+
+    @Test
+    fun aModeOfAnAgentSetUpByHandIsJudgedByTheAgentItWasMadeFrom() = runTest(main.dispatcher) {
+        val (made, _) = agent("my-goose")
+        val goose = made.copy(config = made.config!!.copy(templateId = "goose"))
+        val picked = LaunchPicks(made.configId, modeId = "auto")
+        assertEquals("auto never asks in Goose", LaunchPicks(made.configId), picked.withoutRisk(listOf(goose)))
+        assertEquals("the name alone does not say so", picked, picked.withoutRisk(listOf(made)))
     }
 
     @Test

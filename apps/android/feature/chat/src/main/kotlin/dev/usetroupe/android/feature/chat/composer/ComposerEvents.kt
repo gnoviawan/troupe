@@ -19,7 +19,7 @@ sealed interface ModelPickerEvent {
     data object OpenMode : ModelPickerEvent
     data class QueryChanged(val query: String) : ModelPickerEvent
 
-    /** Another agent's row. New chat starts on it; a running chat hands over on the next message. */
+    /** Another agent's row. A new chat starts on it; a running chat hands over on the next message. */
     data class PickAgent(val agentId: String) : ModelPickerEvent
     data class SelectModel(val modelId: String) : ModelPickerEvent
     data class SetOption(val optionId: String, val value: String) : ModelPickerEvent
