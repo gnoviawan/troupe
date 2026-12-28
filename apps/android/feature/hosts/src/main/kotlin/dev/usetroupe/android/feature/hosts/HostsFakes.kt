@@ -1,6 +1,7 @@
 package dev.usetroupe.android.feature.hosts
 
 
+
 /**
  * Realistic fake states for previews, screenshots and tests. They mirror the PWA captures in
  * `/root/mobile-research/evidence/ui` and the flows in `connect-relay.md` sections 5 and 6.
@@ -112,9 +113,7 @@ object HostsFakes {
         get() = PairedUiState.Waiting(pendingWaiting)
 
     val offlineChats: OfflineHostChatsUi = OfflineHostChatsUi(
-        hostName = "webapp-16bf",
         loading = false,
-        archived = false,
         chats = listOf(
             CachedChatUi(
                 id = "chat-1",
@@ -142,13 +141,13 @@ object HostsFakes {
         hostName = "Laptop",
         why = OfflineWhy.Offline(lastSeenLabel = "2m"),
         switchTo = HostRowUi(id = "host-studio", name = STUDIO, status = HostStatusWord.Online),
-        chats = offlineChats.copy(hostName = "Laptop", archived = null),
+        chats = offlineChats,
     )
 
     val offlineCantReach: OfflineHostUiState = OfflineHostUiState(
         hostName = STUDIO,
         why = OfflineWhy.CantReach(reason = null),
-        chats = offlineChats.copy(hostName = STUDIO, archived = null),
+        chats = offlineChats,
         logCopied = true,
     )
 
@@ -166,54 +165,4 @@ object HostsFakes {
             ),
         ),
     )
-
-    val welcome: FirstRunUiState = FirstRunUiState()
-
-    val agents: FirstRunUiState = FirstRunUiState(
-        step = FirstRunStep.Agents,
-        agentsLoading = false,
-        agentsFoundLabel = HostsCopy.fill(HostsCopy.AGENTS_FOUND, mapOf("n" to "2")),
-        chosenAgentId = "claude",
-        agents = listOf(
-            FirstRunAgentUi(
-                id = "claude",
-                name = "Claude Code",
-                detail = "Runs with claude",
-                status = AgentStatus.Ready,
-                actionLabel = HostsCopy.AGENT_SIGN_IN,
-            ),
-            FirstRunAgentUi(
-                id = "codex",
-                name = "Codex",
-                detail = "v0.48.0 · Found on this computer",
-                status = AgentStatus.Ready,
-                actionLabel = HostsCopy.AGENT_SIGN_IN,
-            ),
-            FirstRunAgentUi(
-                id = "gemini",
-                name = "Gemini CLI",
-                detail = "Installed · Not signed in",
-                status = AgentStatus.NeedsSignIn,
-                actionLabel = HostsCopy.AGENT_SIGN_IN,
-            ),
-            FirstRunAgentUi(
-                id = "amp",
-                name = "Amp",
-                detail = "Troupe installs it with npm",
-                status = AgentStatus.NotInstalled,
-                actionLabel = HostsCopy.AGENT_INSTALL,
-            ),
-        ),
-    )
-
-    val agentsLoading: FirstRunUiState = FirstRunUiState(step = FirstRunStep.Agents, agentsLoading = true)
-
-    val project: FirstRunUiState = FirstRunUiState(
-        step = FirstRunStep.Project,
-        project = FirstRunProjectUi(name = "webapp-16bf", path = "~/code/webapp-16bf", branch = "main"),
-    )
-
-    val projectEmpty: FirstRunUiState = FirstRunUiState(step = FirstRunStep.Project)
-
-    val projectOpening: FirstRunUiState = FirstRunUiState(step = FirstRunStep.Project, projectOpening = true)
 }

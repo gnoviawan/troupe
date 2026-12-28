@@ -41,6 +41,7 @@ import dev.usetroupe.android.feature.hosts.CachedRole
 import dev.usetroupe.android.feature.hosts.ConnectSignInEvent
 import dev.usetroupe.android.feature.hosts.OfflineHostChatsEvent
 import dev.usetroupe.android.feature.hosts.OfflineHostEvent
+import dev.usetroupe.android.feature.hosts.OfflineWhy
 import dev.usetroupe.android.feature.hosts.HostPickerEvent
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
@@ -232,8 +233,9 @@ class ViewModelsTest {
 
         advanceTimeBy(1_001)
         runCurrent()
-        val offline = (vm.cover.value as HostCover.Offline).state.chats
-        assertTrue(offline.reconnecting)
+        val away = (vm.cover.value as HostCover.Offline).state
+        assertEquals(OfflineWhy.CantReach(reason = null), away.why)
+        val offline = away.chats
         assertFalse(offline.loading)
         assertEquals(listOf(CachedChatUi("chat-1", "Fix the login", "All green.", "5m")), offline.chats)
 
@@ -561,7 +563,7 @@ class ViewModelsTest {
         vm.setChatOnScreen("c2")
         send(vm, ShellEvent.OpenChatMenu("c2"))
         send(vm, ShellEvent.RequestDeleteChat("c2"))
-        assertEquals("Delete this chat?", vm.state.value.confirm?.title)
+        assertEquals("Delete “Add dark mode to settings”?", vm.state.value.confirm?.title)
         send(vm, ShellEvent.ConfirmDeleteChat)
         runCurrent()
         assertEquals(listOf("c2"), ws.deletes)

@@ -28,6 +28,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.AgentLogoSpec
+import dev.usetroupe.android.core.design.PageHeader
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.model.ToolCallContent
 import dev.usetroupe.android.core.model.ToolCallStatus
@@ -80,7 +81,7 @@ class WorkScreenshotTest {
         before: () -> Unit = {},
     ) = capture(name, dark, before) {
         Column(Modifier.fillMaxSize()) {
-            BackTopBar(title = title, subtitle = subtitle, onBack = {})
+            PageHeader(title = title, line = subtitle, onBack = {})
             ChatWorkScreen(fake.state, onEvent = {}, modifier = Modifier.weight(1f), initialSheet = sheet) { dock ->
                 ComposerScreen(composer, onEvent = {}, transcript = { FakeTranscript(fake, from) }, dock = dock)
             }

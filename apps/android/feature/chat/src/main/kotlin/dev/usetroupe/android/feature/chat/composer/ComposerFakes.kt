@@ -207,12 +207,7 @@ object ComposerFakes {
     val launcherInstall = launcher.copy(
         agentReady = false,
         picker = claude.copy(label = "Gemini CLI", agentName = "Gemini CLI", effortLabel = null, modeId = null),
-        banner = LauncherBanner.installRequired("Gemini CLI", npmPackage = "@google/gemini-cli"),
-    )
-
-    val launcherAuth = launcher.copy(
-        agentReady = false,
-        banner = LauncherBanner.authRequired("Claude Agent", "Sign in to start chats with Claude Agent.", listOf("Use API key", "Sign in with Claude")),
+        banner = LauncherBanner.installRequired("Gemini CLI"),
     )
 
     val launcherSavedIn = launcherTyping.copy(banner = LauncherBanner.savedIn("docs-site"))

@@ -50,7 +50,7 @@ appId: ${APP_ID}
     visible: "(?s).*1 step failed.*"
     timeout: 10000
 - assertVisible: "(?s).*DONE after .*"
-# "Failed, <step>" is the failed step's card. Its Retry is no proof: the reply has a Retry too.
+# "Failed, <step>" is the failed step's card. Its Try again is no proof: the reply has one too.
 - assertNotVisible: "Failed, .*"
 - takeScreenshot: turn-folded
 - tapOn: "(?s).*1 step failed.*"

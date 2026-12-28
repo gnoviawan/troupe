@@ -3,16 +3,15 @@ package dev.usetroupe.android.feature.hosts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
 import org.junit.Assert.assertFalse
@@ -25,7 +24,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * Every screen and state of the hosts unit at 412x915 dp, dark (the PWA's default) plus a few light
- * captures. `01_` mirrors the PWA screenshot it is checked against; `a_` names follow the screens of
+ * captures. `a_` names follow the screens of
  * mockup flow A (`ux-mobile-android/mockup/parts/a-onboarding.html`); the rest are named after the
  * screen and state.
  */
@@ -44,10 +43,6 @@ class HostsScreensScreenshotTest {
         }
         composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
     }
-
-    // --- 01 boot loading -------------------------------------------------------
-    @Test
-    fun bootLoading() = capture("01_boot_loading_dark") { BootLoadingScreen() }
 
     // --- Getting connected (mockup flow A) -------------------------------------
     @Test
@@ -100,6 +95,9 @@ class HostsScreensScreenshotTest {
     }
 
     @Test
+    fun aDeviceWaitLight() = capture("a_device_wait_light", dark = false) { DevicePendingScreen(HostsFakes.pendingWaiting) {} }
+
+    @Test
     fun aDeviceWait() = capture("a_device_wait_dark") { DevicePendingScreen(HostsFakes.pendingWaiting) {} }
 
     @Test
@@ -112,6 +110,9 @@ class HostsScreensScreenshotTest {
     fun aPaired() = capture("a_paired_dark") { PairedScreen(HostsFakes.pairedConnected) {} }
 
     @Test
+    fun aPairedLongName() = capture("a_paired_long_name_dark") { PairedScreen(PairedUiState.Connected("workstation-in-the-back-room", viewOnly = true)) {} }
+
+    @Test
     fun aPairedLight() = capture("a_paired_light", dark = false) { PairedScreen(HostsFakes.pairedConnected) {} }
 
     @Test
@@ -121,10 +122,22 @@ class HostsScreensScreenshotTest {
     fun aOffline() = capture("a_offline_dark") { OfflineHostScreen(HostsFakes.offlineScreen) {} }
 
     @Test
-    fun aOfflineCantReach() = capture("a_offline_cant_reach_dark") { OfflineHostScreen(HostsFakes.offlineCantReach) {} }
+    fun aOfflineCantReach() {
+        capture("a_offline_cant_reach_dark") { OfflineHostScreen(HostsFakes.offlineCantReach) {} }
+        saysOverTheSavedChats("Can't reach Studio", "Try again")
+    }
 
     @Test
-    fun aOfflineNeedsPairing() = capture("a_offline_needs_pairing_light", dark = false) { OfflineHostScreen(HostsFakes.offlineNeedsPairing) {} }
+    fun aOfflineNeedsPairing() {
+        capture("a_offline_needs_pairing_light", dark = false) { OfflineHostScreen(HostsFakes.offlineNeedsPairing) {} }
+        saysOverTheSavedChats("Studio needs pairing again", "Pair again")
+    }
+
+    private fun saysOverTheSavedChats(why: String, button: String) {
+        composeRule.onNodeWithText(why).assertIsDisplayed()
+        composeRule.onNodeWithText(button).assertIsDisplayed()
+        composeRule.onNodeWithText("Fix the pairing banner").assertIsDisplayed()
+    }
 
     @Test
     fun aOfflineSavedChat() = capture("a_offline_saved_chat_dark") { OfflineHostScreen(HostsFakes.offlineReading) {} }
@@ -155,23 +168,4 @@ class HostsScreensScreenshotTest {
 
     @Test
     fun aPolicyOff() = capture("a_policy_off_dark") { RemotePolicyOffScreen(HostsFakes.policyOff) {} }
-
-    // --- First run -------------------------------------------------------------
-    @Test
-    fun welcome() = capture("first_run_welcome_dark") { FirstRunScreen(HostsFakes.welcome) {} }
-
-    @Test
-    fun welcomeLight() = capture("first_run_welcome_light", dark = false) { FirstRunScreen(HostsFakes.welcome) {} }
-
-    @Test
-    fun agents() = capture("first_run_agents_dark") { FirstRunScreen(HostsFakes.agents) {} }
-
-    @Test
-    fun agentsLoading() = capture("first_run_agents_loading_dark") { FirstRunScreen(HostsFakes.agentsLoading) {} }
-
-    @Test
-    fun projectPicked() = capture("first_run_project_dark") { FirstRunScreen(HostsFakes.project) {} }
-
-    @Test
-    fun projectEmpty() = capture("first_run_project_empty_dark") { FirstRunScreen(HostsFakes.projectEmpty) {} }
 }

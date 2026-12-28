@@ -55,6 +55,9 @@ class FakeWorkspaceApi(
 
     /** Holds the answer to a [status] read back. */
     var beforeStatus: suspend () -> Unit = {}
+
+    /** Holds the answer to a [write] back. */
+    var beforeWrite: suspend () -> Unit = {}
     var remoteBranches = listOf("origin", "origin/main")
     var behind = 0
     val writes = mutableListOf<Pair<String, WritePrecondition>>()
@@ -99,6 +102,7 @@ class FakeWorkspaceApi(
     }
 
     override suspend fun write(path: String, content: String, precondition: WritePrecondition): WorkspaceResult<Unit> {
+        beforeWrite()
         refuseWrite()?.let { return it }
         writes += path to precondition
         val current = disk[rel(path)]

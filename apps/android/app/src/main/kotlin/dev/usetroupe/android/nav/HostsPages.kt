@@ -2,6 +2,7 @@ package dev.usetroupe.android.nav
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -9,8 +10,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.usetroupe.android.core.design.PageLoading
+import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.hosts.AddHostScreen
-import dev.usetroupe.android.feature.hosts.BootLoadingScreen
 import dev.usetroupe.android.feature.hosts.NoComputersScreen
 import dev.usetroupe.android.feature.hosts.PairedScreen
 import dev.usetroupe.android.feature.hosts.PairingCodeScreen
@@ -74,7 +76,7 @@ internal val hostsScreens = listOf(
 internal fun HostsPage(app: NavScope, route: HostsRoute) {
     val hosts = app.vms.hosts
     when (route) {
-        HostsRoute.Loading -> BootLoadingScreen()
+        HostsRoute.Loading -> PageLoading("Loading", Modifier.background(TroupeTheme.colors.background))
         HostsRoute.SignIn -> {
             val state by hosts.signInState.collectAsStateWithLifecycle()
             WelcomeScreen(state, hosts::onSignIn)

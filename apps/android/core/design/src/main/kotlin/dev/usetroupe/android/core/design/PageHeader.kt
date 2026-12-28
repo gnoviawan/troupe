@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -17,6 +19,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -27,6 +32,7 @@ import androidx.compose.ui.unit.dp
  * [line] under the title. No line under the header. The caller pads the status bar.
  *
  * @param onBack leave it out on the root of a tab; the title then is larger and starts at the text edge
+ * @param lineBusy a spinner in the place of the lamp: the state in [line] is on its way to another
  * @param lineDot the 7dp lamp in front of [line]: `connection` when the computer is there. A screen reader
  *   does not see it, so [line] says the state in words ("Studio, offline")
  */
@@ -37,12 +43,14 @@ fun PageHeader(
     onBack: (() -> Unit)? = null,
     line: CharSequence? = null,
     lineDot: Color = Color.Unspecified,
+    lineBusy: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
     Row(
         modifier
+            .testTag(PAGE_HEADER)
             .fillMaxWidth()
             .heightIn(min = if (line == null) TroupeLayout.PageHeader else TroupeLayout.PageHeaderTwoLines)
             .padding(start = if (onBack == null) TroupeLayout.TextEdge else 6.dp, end = 8.dp),
@@ -54,7 +62,10 @@ fun PageHeader(
             NameLine(title, if (onBack == null) type.pageTitle else type.headerTitle, colors.foreground, Modifier.semantics { heading() })
             if (line != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (lineDot.isSpecified) Box(Modifier.size(7.dp).background(lineDot, TroupeRadii.Full))
+                    when {
+                        lineBusy -> TroupeSpinner(size = 11.dp, tint = colors.mutedForeground)
+                        lineDot.isSpecified -> Box(Modifier.size(7.dp).background(lineDot, TroupeRadii.Full))
+                    }
                     Text(line.annotated(), style = type.meta, color = colors.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -62,6 +73,9 @@ fun PageHeader(
         actions()
     }
 }
+
+/** On the header of every page, whichever of the three it uses: a test finds it by this. */
+const val PAGE_HEADER = "page-header"
 
 /** An icon button in a header: 44dp with a 22dp icon. [label] is for a screen reader. */
 @Composable
@@ -75,4 +89,20 @@ fun HeaderAction(icon: ImageVector, label: String, onClick: () -> Unit, modifier
         iconSize = 22.dp,
         tint = TroupeTheme.colors.secondaryForeground,
     )
+}
+
+/** A header button that turns something on and off ("Wrap lines"): on the keycap while it is on. */
+@Composable
+fun HeaderToggle(icon: ImageVector, label: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    val colors = TroupeTheme.colors
+    Box(
+        Modifier
+            .size(TroupeTouch.Floor)
+            .toggleable(value = on, interactionSource = null, indication = null, role = Role.Switch, onValueChange = onChange)
+            .semantics { contentDescription = label }
+            .then(if (on) Modifier.keycap(TroupeRadii.ButtonShape) else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = if (on) colors.foreground else colors.mutedForeground, modifier = Modifier.size(22.dp))
+    }
 }

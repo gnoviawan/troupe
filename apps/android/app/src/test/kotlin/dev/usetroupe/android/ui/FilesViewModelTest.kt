@@ -206,6 +206,64 @@ class FilesViewModelTest {
         assertTrue(h.host.writes.isEmpty())
     }
 
+    /** An editor with "changed" in it, and a save that is on its way until the answer is completed. */
+    private fun savingEditor(h: Harness): CompletableDeferred<Unit> {
+        val answer = CompletableDeferred<Unit>()
+        h.host.beforeWrite = { answer.await() }
+        h.vm.onFile(readme, FileViewEvent.Edit)
+        h.vm.onFile(readme, FileViewEvent.Draft("changed"))
+        h.vm.onFile(readme, FileViewEvent.Save)
+        return answer
+    }
+
+    @Test
+    fun backWhileASaveRunsLeavesWhenItHasLanded() = runTest(main.dispatcher) {
+        val h = harness()
+        val file = watch(h.vm.file(readme))
+        val answer = savingEditor(h)
+        h.vm.onFile(readme, FileViewEvent.CloseEditor)
+        assertEquals("changed", file().editor?.draft)
+
+        answer.complete(Unit)
+        assertNull(file().editor)
+        assertEquals("changed", h.host.disk.getValue("README.md"))
+    }
+
+    @Test
+    fun backWhileASaveRunsThatFailsKeepsTheTextAndSaysSo() = runTest(main.dispatcher) {
+        val h = harness()
+        val file = watch(h.vm.file(readme))
+        val answer = savingEditor(h)
+        h.vm.onFile(readme, FileViewEvent.CloseEditor)
+        h.host.readOnly = true
+        answer.complete(Unit)
+        assertEquals("changed", file().editor?.draft)
+        assertEquals("Couldn't save: read only", file().editor?.error)
+        assertFalse(file().editor!!.confirmLeave)
+    }
+
+    @Test
+    fun wordsTypedAfterBackStayOpenWhenTheSaveLands() = runTest(main.dispatcher) {
+        val h = harness()
+        val file = watch(h.vm.file(readme))
+        val answer = savingEditor(h)
+        h.vm.onFile(readme, FileViewEvent.CloseEditor)
+        h.vm.onFile(readme, FileViewEvent.Draft("changed again"))
+        answer.complete(Unit)
+        assertEquals("changed again", file().editor?.draft)
+        assertEquals(SaveState.Dirty, file().editor?.save)
+    }
+
+    @Test
+    fun aSecondBackWhileASaveRunsAsks() = runTest(main.dispatcher) {
+        val h = harness()
+        val file = watch(h.vm.file(readme))
+        savingEditor(h)
+        h.vm.onFile(readme, FileViewEvent.CloseEditor)
+        h.vm.onFile(readme, FileViewEvent.CloseEditor)
+        assertTrue(file().editor!!.confirmLeave)
+    }
+
     private val Harness.ui get() = vm.state.value
 
     private fun Harness.tick(name: String) = vm.onEvent(FilesEvent.TickFile(ui.changes.rows.single { it.name == name }))

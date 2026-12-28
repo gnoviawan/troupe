@@ -63,18 +63,19 @@ import dev.usetroupe.android.core.design.troupeShadow
 import kotlinx.coroutines.delay
 
 /**
- * A get-connected screen: the header with [title] (or a [topBar] without one), a scrolling body at
- * least as tall as the space left (so `Modifier.weight` spacers in [content] centre or push its
+ * A get-connected screen: the header with [title] (the computer's name while one is being connected,
+ * and its state in [line]), a scrolling body at least as tall as the space left (so `Modifier.weight` spacers in [content] centre or push its
  * parts), and a footer pinned under it. The safe-drawing insets include the keyboard, so the footer
  * rides above the IME.
  */
 @Composable
 internal fun ConnectScaffold(
+    title: String,
     modifier: Modifier = Modifier,
-    title: String? = null,
     onBack: (() -> Unit)? = null,
+    line: String? = null,
+    lineDot: Color = Color.Unspecified,
     actions: @Composable RowScope.() -> Unit = {},
-    topBar: (@Composable RowScope.() -> Unit)? = null,
     footer: (@Composable ColumnScope.() -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(horizontal = TroupeLayout.TextEdge),
     content: @Composable ColumnScope.() -> Unit,
@@ -85,14 +86,7 @@ internal fun ConnectScaffold(
             .background(TroupeTheme.colors.background)
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
-        if (title != null) PageHeader(title, onBack = onBack, actions = actions)
-        if (topBar != null) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                content = topBar,
-            )
-        }
+        PageHeader(title, onBack = onBack, line = line, lineDot = lineDot, actions = actions)
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             val minHeight = maxHeight
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {

@@ -13,6 +13,8 @@ import dev.usetroupe.android.feature.projects.files.GitHelp
 import dev.usetroupe.android.feature.projects.files.GitTrouble
 import dev.usetroupe.android.feature.projects.files.GitWord
 import dev.usetroupe.android.feature.projects.files.Tick
+import java.time.ZoneOffset
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -222,10 +224,10 @@ class FilesMappingTest {
     }
 
     @Test
-    fun shortAgoReadsTheCommitDate() {
+    fun aCommitsTimeReadsLikeAChats() {
         val now = java.time.OffsetDateTime.parse("2026-12-20T12:00:00+00:00").toInstant().toEpochMilli()
-        assertEquals("2h", FilesMapping.shortAgo("2026-12-20T10:00:00+00:00", now))
-        assertEquals("3d", FilesMapping.shortAgo("2026-12-17T12:00:00+00:00", now))
-        assertEquals("", FilesMapping.shortAgo("not a date", now))
+        assertEquals("2h", FilesMapping.gitTime("2026-12-20T10:00:00+00:00", now, ZoneOffset.UTC, Locale.UK))
+        assertEquals("Thu", FilesMapping.gitTime("2026-12-17T12:00:00+00:00", now, ZoneOffset.UTC, Locale.UK))
+        assertEquals("", FilesMapping.gitTime("not a date", now))
     }
 }

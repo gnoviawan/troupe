@@ -1,12 +1,7 @@
 package dev.usetroupe.android.feature.hosts
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,7 +9,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -24,137 +18,20 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
-import dev.usetroupe.android.core.design.TroupeHairline
-import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
-import dev.usetroupe.android.core.design.fadeEnd
-import dev.usetroupe.android.core.design.hairlineTop
-import dev.usetroupe.android.core.design.troupeShadow
-
-/**
- * Local primitives for the hosts unit. The ones the rest of the app will also need are listed as
- * follow-ups to move into `:core:design` (see the unit report): `Lamp`, `Tag`, `SettingsGroup`,
- * `SettingsCard` and `HostsTextField`.
- */
-
-/** `parts.tsx:9-26`: a 6dp status dot, a 9dp spinner, or nothing. */
-@Composable
-fun Lamp(lamp: HostLamp, modifier: Modifier = Modifier, size: Dp = 6.dp) {
-    val colors = TroupeTheme.colors
-    when (lamp) {
-        HostLamp.Connection -> Dot(colors.connection, modifier, size)
-        HostLamp.Warning -> Dot(colors.warning, modifier, size)
-        HostLamp.Success -> Dot(colors.success, modifier, size)
-        HostLamp.Muted -> Dot(colors.mutedForeground.copy(alpha = 0.5f), modifier, size)
-        HostLamp.Spinner -> TroupeSpinner(modifier = modifier, size = size + 3.dp)
-        HostLamp.None -> Spacer(modifier.size(size))
-    }
-}
-
-@Composable
-private fun Dot(color: Color, modifier: Modifier, size: Dp) {
-    Box(modifier.size(size).background(color, CircleShape))
-}
-
-/** `parts.tsx:29-35`: the quiet neutral tag ("This computer", "This window"). */
-@Composable
-fun Tag(text: String, modifier: Modifier = Modifier) {
-    val colors = TroupeTheme.colors
-    Box(
-        modifier
-            .clip(TroupeRadii.MdShape)
-            .background(colors.foreground.copy(alpha = 0.08f))
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-    ) {
-        Text(
-            text = text,
-            style = TroupeTheme.typography.caption.copy(fontWeight = FontWeight.Medium),
-            color = colors.foreground,
-            maxLines = 1,
-        )
-    }
-}
-
-/** `StatusWord.tsx`: a lamp and one word; only a problem takes a colour. */
-@Composable
-fun StatusWord(text: String, lamp: HostLamp, modifier: Modifier = Modifier, warning: Boolean = false) {
-    val colors = TroupeTheme.colors
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Lamp(lamp)
-        Text(
-            text = text,
-            style = TroupeTheme.typography.caption,
-            color = if (warning) colors.warning else colors.mutedForeground,
-            maxLines = 1,
-        )
-    }
-}
-
-/** `SettingsGroup.tsx:56-76`: a label row (28dp), an optional description, then the body. */
-@Composable
-fun SettingsGroup(
-    title: String,
-    modifier: Modifier = Modifier,
-    meta: String? = null,
-    description: String? = null,
-    footnote: String? = null,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val colors = TroupeTheme.colors
-    val type = TroupeTheme.typography
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 28.dp), verticalAlignment = Alignment.Bottom) {
-            Text(
-                text = title,
-                style = type.row.copy(fontWeight = FontWeight.Medium),
-                color = colors.foreground,
-                modifier = Modifier.weight(1f).semantics { heading() },
-            )
-            if (meta != null) {
-                Text(meta, style = type.numeric, color = colors.mutedForeground, maxLines = 1)
-            }
-        }
-        if (description != null) {
-            Text(description, style = type.caption, color = colors.mutedForeground)
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
-        if (footnote != null) {
-            Text(footnote, style = type.caption, color = colors.mutedForeground)
-        }
-    }
-}
-
-/** `SettingsGroup.tsx:123-137`: `rounded-lg bg-card shadow-control`, rows split by 0.5dp lines. */
-@Composable
-fun SettingsCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val colors = TroupeTheme.colors
-    Column(
-        modifier
-            .fillMaxWidth()
-            .troupeShadow(TroupeTheme.shadows.control, TroupeRadii.LgShape, fill = colors.card)
-            .clip(TroupeRadii.LgShape),
-        content = content,
-    )
-}
 
 /** A destructive inline form error, 15/24 (`text-sm text-destructive`). */
 @Composable
@@ -228,22 +105,6 @@ fun HostsTextField(
     )
 }
 
-/** A card on the connect screens: 12dp radius, hairline border, card fill, 16dp padding. */
-@Composable
-fun GateCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val colors = TroupeTheme.colors
-    Column(
-        modifier
-            .fillMaxWidth()
-            .clip(TroupeRadii.XlShape)
-            .background(colors.card)
-            .border(TroupeHairline.Regular, colors.border, TroupeRadii.XlShape)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        content = content,
-    )
-}
-
 /** A full-width touch-floor button above the PWA's 40dp (`pointer-coarse:h-11`). */
 @Composable
 fun GateButton(
@@ -278,28 +139,3 @@ fun GateButton(
         Text(text, style = TroupeTheme.typography.button, color = androidx.compose.material3.LocalContentColor.current, maxLines = 1)
     }
 }
-
-/** `OfflineHostChats.tsx:183-199`: title and preview fade at the end instead of ellipsizing. */
-@Composable
-fun FadingLine(
-    text: String,
-    color: Color,
-    modifier: Modifier = Modifier,
-    style: androidx.compose.ui.text.TextStyle = TroupeTheme.typography.caption,
-    weight: FontWeight? = null,
-) {
-    Text(
-        text = text,
-        style = if (weight != null) style.copy(fontWeight = weight) else style,
-        color = color,
-        maxLines = 1,
-        softWrap = false,
-        overflow = TextOverflow.Clip,
-        modifier = modifier.fillMaxWidth().fadeEnd(),
-    )
-}
-
-/** A hairline above a row inside a [SettingsCard]. */
-fun Modifier.cardDivider(color: Color): Modifier = hairlineTop(color, TroupeHairline.Thin)
-
-internal val ScreenContentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)

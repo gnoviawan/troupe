@@ -94,8 +94,6 @@ class ComposerScreenshotTest {
 
     @Test fun launcherInstall() = launcher("launcher_banner_install", ComposerFakes.launcherInstall)
 
-    @Test fun launcherAuth() = launcher("launcher_banner_auth", ComposerFakes.launcherAuth)
-
     @Test fun launcherSavedIn() = launcher("launcher_banner_saved_in", ComposerFakes.launcherSavedIn)
 
     @Test fun launcherSavedInLight() = launcher("launcher_banner_saved_in_light", ComposerFakes.launcherSavedIn, dark = false)

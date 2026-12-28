@@ -19,9 +19,9 @@ import dev.usetroupe.android.feature.projects.files.GitMark
 import dev.usetroupe.android.feature.projects.files.GitTrouble
 import dev.usetroupe.android.feature.projects.files.GitWord
 import dev.usetroupe.android.feature.projects.files.Tick
-import java.time.Duration
-import java.time.Instant
+import dev.usetroupe.android.feature.projects.shell.rowTime
 import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.util.Locale
 
 /**
@@ -128,7 +128,7 @@ object FilesMapping {
                 name = entry.name,
                 dir = parent(rel),
                 isDirectory = entry.isDirectory,
-                meta = if (entry.isDirectory) "" else "${size(entry.size)} · ${ago(entry.modifiedAt, nowMs)}",
+                meta = if (entry.isDirectory) "" else listOf(size(entry.size), rowTime(entry.modifiedAt, nowMs)).filter { it.isNotEmpty() }.joinToString(" · "),
                 git = if (entry.isDirectory) null else gitPath(repo, entry.path)?.let { mark(git, it) },
                 ignored = entry.ignored,
             )
@@ -330,32 +330,9 @@ object FilesMapping {
         else -> String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0)).replace(".0 ", " ")
     }
 
-    fun ago(epochMs: Long, nowMs: Long): String {
-        val minutes = (nowMs - epochMs).coerceAtLeast(0) / 60_000
-        return when {
-            minutes < 1 -> "just now"
-            minutes < 60 -> "${minutes}m ago"
-            minutes < 24 * 60 -> "${minutes / 60}h ago"
-            minutes < 2 * 24 * 60 -> "yesterday"
-            minutes < 7 * 24 * 60 -> "${minutes / (24 * 60)} days ago"
-            minutes < 14 * 24 * 60 -> "last week"
-            else -> "${minutes / (7 * 24 * 60)} weeks ago"
-        }
-    }
-
-    /** History's short time ("1h", "3d") for git's strict ISO 8601 date (`commands.rs:733-786`). */
-    fun shortAgo(isoDate: String, nowMs: Long): String {
-        val then = runCatching { OffsetDateTime.parse(isoDate).toInstant() }.getOrNull() ?: return ""
-        val d = Duration.between(then, Instant.ofEpochMilli(nowMs)).coerceAtLeast(Duration.ZERO)
-        return when {
-            d.toMinutes() < 1 -> "now"
-            d.toHours() < 1 -> "${d.toMinutes()}m"
-            d.toDays() < 1 -> "${d.toHours()}h"
-            d.toDays() < 30 -> "${d.toDays()}d"
-            d.toDays() < 365 -> "${d.toDays() / 30}mo"
-            else -> "${d.toDays() / 365}y"
-        }
-    }
+    /** Git's strict ISO 8601 date as the rows of Home say a time; empty when it cannot be read. */
+    fun gitTime(isoDate: String, nowMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
+        runCatching { OffsetDateTime.parse(isoDate).toInstant().toEpochMilli() }.getOrNull()?.let { rowTime(it, nowMs, zone, locale) }.orEmpty()
 
     /**
      * `%D` with `--decorate=full` (`commands.rs:733-786`) as short labels, and whether HEAD is

@@ -211,7 +211,7 @@ internal fun SkillsNote(assist: ComposerAssist, onAssist: (AssistEvent) -> Unit)
 private fun FailureNote(failure: AssistFailure, failed: String, tooOld: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
     when (failure) {
         AssistFailure.HostTooOld -> MenuNote(tooOld, modifier.padding(horizontal = 16.dp, vertical = 14.dp))
-        AssistFailure.Failed -> MenuNoteWithAction(failed, "Retry", onRetry, modifier)
+        AssistFailure.Failed -> MenuNoteWithAction(failed, "Try again", onRetry, modifier)
     }
 }
 

@@ -103,6 +103,7 @@ class AppRoutesScreenshotTest {
         hosts: FakeHostsPort,
         sessions: FakeSessions,
         place: LastPlace = LastPlace(),
+        terminals: TerminalPort = TerminalPort.None,
     ) {
         val places = InMemoryLastPlaceStore(place)
         private val hostsVm = HostsViewModel(hosts, sessions, FakeSignIn(), places, clock = { Fixtures.NOW })
@@ -127,7 +128,7 @@ class AppRoutesScreenshotTest {
             ) { "" },
             files = FilesViewModel(sessions, clock = { Fixtures.NOW }),
             github = GithubViewModel(sessions, clock = { Fixtures.NOW }),
-            terminal = TerminalViewModel(sessions, TerminalPort.None, InMemoryTerminalNotes(), shell.state, clock = { Fixtures.NOW }),
+            terminal = TerminalViewModel(sessions, terminals, InMemoryTerminalNotes(), shell.state, clock = { Fixtures.NOW }),
             notifications = NotificationsViewModel(Notifications.None, hosts, canAskToUnlock = true),
         )
     }

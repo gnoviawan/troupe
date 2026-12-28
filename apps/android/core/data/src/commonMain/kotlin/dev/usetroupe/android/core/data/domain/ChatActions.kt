@@ -509,7 +509,7 @@ class ChatActions(
         modePicked: Boolean = true,
     ): NewChatResult {
         if (project != null && project.path == null) {
-            return NewChatResult.Failed("project_has_no_path", "${project.name} has no folder on the host.")
+            return NewChatResult.Failed("project_has_no_path", "${project.name} has no folder on the computer.")
         }
         val spawned = agentOf(entry, project?.id)
         val agent = spawned.valueOrNull() ?: return NewChatResult.Failed(spawned.failureCode(), spawned.failureMessage())

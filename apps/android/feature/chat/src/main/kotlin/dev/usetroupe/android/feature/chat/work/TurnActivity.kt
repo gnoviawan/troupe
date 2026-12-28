@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -525,7 +524,7 @@ private fun ThoughtStepRow(line: ThoughtLine, isLiveTail: Boolean) {
 
 /**
  * A failed step (mockup `d-failed-turn`): "Failed" and the step, the last lines of its output,
- * "Show full output", then Retry and the one primary button, "Ask <agent> to fix". Only the latest
+ * "Show full output", then Try again and the one primary button, "Ask <agent> to fix". Only the latest
  * turn offers the two actions: an earlier turn's prompt is not the one to retry.
  */
 @Composable
@@ -588,7 +587,7 @@ private fun FailedStepCard(line: FailedLine, parentTurn: ParentTurn) {
         if (parentTurn != ParentTurn.Superseded && env.canReply) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TroupeButton(
-                    text = "Retry",
+                    text = "Try again",
                     onClick = { env.onEvent(WorkEvent.RetryTurn) },
                     variant = TroupeButtonVariant.Secondary,
                     leadingIcon = TroupeIcons.RotateCcw,
