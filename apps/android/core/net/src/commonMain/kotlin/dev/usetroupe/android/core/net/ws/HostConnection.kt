@@ -55,6 +55,8 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
@@ -130,6 +132,9 @@ class HostConnection(
     private var attempt = 0
     private var runJob: Job? = null
     private var stopped = false
+
+    /** [halt] waits for the socket to close; the start or stop asked for next waits for [halt]. */
+    private val turn = Mutex()
     private var current: Link? = null
 
     /** The socket that authenticated approved; set before the priority resubscribe. */
@@ -144,21 +149,23 @@ class HostConnection(
     /** Starts connecting. Idempotent. */
     fun start() {
         scope.launch {
-            stopped = false
-            if (runJob?.isActive == true) return@launch
-            runJob = scope.launch { runLoop() }
+            turn.withLock {
+                stopped = false
+                if (runJob?.isActive != true) runJob = scope.launch { runLoop() }
+            }
         }
     }
 
-    /** Closes the socket and stays [ConnectionState.Offline]; open commands fail `NotConnected`. */
-    fun stop() {
-        scope.launch { halt() }
-    }
+    /**
+     * Closes the socket and stays [ConnectionState.Offline]; open commands fail `NotConnected`.
+     * Until the returned job is done, [state] can still be that of the closing socket.
+     */
+    fun stop(): Job = scope.launch { turn.withLock { halt() } }
 
     /** [stop], then releases the connection for good. */
     fun close() {
         scope.launch {
-            halt()
+            turn.withLock { halt() }
             scope.cancel()
         }
     }
