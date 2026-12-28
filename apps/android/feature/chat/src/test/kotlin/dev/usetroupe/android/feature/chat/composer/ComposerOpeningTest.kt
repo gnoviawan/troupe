@@ -307,7 +307,7 @@ class ComposerOpeningTest {
         state = state.copy(assist = state.assist.copy(local = AssistLocal(untouched = true)))
         chat()
         assertTrue(!isOpen())
-        composeRule.runOnIdle { state = state.reduce(ComposerEvent.Assist(AssistEvent.PickFile(FileMention("guide.md", "docs/guide.md", "/work/docs/guide.md")))) }
+        composeRule.runOnIdle { state = state.reduce(ComposerEvent.Assist(AssistEvent.PickFile(FileMention("docs/guide.md", "/work/docs/guide.md")))) }
         assertTrue(isOpen())
     }
 
