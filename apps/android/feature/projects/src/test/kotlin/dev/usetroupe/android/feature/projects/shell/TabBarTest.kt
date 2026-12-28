@@ -33,18 +33,25 @@ class TabBarTest {
         return found.single()
     }
 
+    private fun showAtTwiceTheTextSize() = composeRule.setContent {
+        CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+            TroupeTheme(dark = true, reducedMotion = true) { TroupeTabBar(current = Tab.Terminal, attentionCount = 3, onSelect = {}) }
+        }
+    }
+
     @Test
     fun atTwiceTheTextSizeTheLabelsAreWholeAndHaveOneSize() {
-        composeRule.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
-                TroupeTheme(dark = true, reducedMotion = true) { TroupeTabBar(current = Tab.Terminal, attentionCount = 3, onSelect = {}) }
-            }
-        }
+        showAtTwiceTheTextSize()
         composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/small/200-tabs.png")
         val drawn = listOf("Chats", "Terminal", "Files", "GitHub").map(::textOf)
         drawn.forEach { assertEquals(it.layoutInput.text.text, it.layoutInput.text.length, it.getLineEnd(0)) }
         assertEquals(1, drawn.map { it.layoutInput.style.fontSize }.distinct().size)
-        val tops = listOf("Chats", "Terminal").map { composeRule.onNodeWithText(it, useUnmergedTree = true).getUnclippedBoundsInRoot().top }
-        assertEquals("the count on Chats does not push its label down", tops[1], tops[0])
+    }
+
+    @Test
+    fun atTwiceTheTextSizeTheCountDoesNotPushItsLabelDown() {
+        showAtTwiceTheTextSize()
+        fun top(label: String) = composeRule.onNodeWithText(label, useUnmergedTree = true).getUnclippedBoundsInRoot().top
+        assertEquals(top("Files"), top("Chats"))
     }
 }
