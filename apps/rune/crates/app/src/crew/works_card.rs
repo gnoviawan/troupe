@@ -130,7 +130,8 @@ impl<'a> Card<'a> {
         row()
             .key("head")
             .w_full()
-            .min_h(if self.look.phone { 64.0 } else { 56.0 })
+            // On a phone the words of an offer are two lines: the rows stay where they are when it goes on.
+            .min_h(if self.look.phone { 86.0 } else { 58.0 })
             .px(SIDE)
             .py(if self.look.phone { 12.0 } else { 10.0 })
             .gap(GAP)

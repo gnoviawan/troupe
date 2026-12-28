@@ -276,6 +276,8 @@ mod crew_routines_tests;
 #[cfg(test)]
 mod crew_schedule_tests;
 #[cfg(test)]
+mod crew_works_tests;
+#[cfg(test)]
 mod crew_activity_tests;
 #[cfg(test)]
 mod crew_page_switch_tests;
@@ -1974,6 +1976,19 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-chat-routine", crew::code_chat_routine_scene),
             ("crew-group-routine", crew::group_routine_scene),
             ("crew-today-routine-offer", crew::today_routine_offer_scene),
+            ("crew-until-offer", crew::until_offer_scene),
+            ("crew-until-offer-light", crew::until_offer_light_scene),
+            ("crew-until-offer-rounds", crew::until_offer_rounds_scene),
+            ("crew-until-working", crew::until_working_scene),
+            ("crew-until-between", crew::until_between_scene),
+            ("crew-until-working-many", crew::until_working_many_scene),
+            ("crew-until-proof", crew::until_proof_scene),
+            ("crew-until-last-look", crew::until_last_look_scene),
+            ("crew-until-done", crew::until_done_scene),
+            ("crew-until-done-unchecked", crew::until_done_unchecked_scene),
+            ("crew-until-left", crew::until_left_scene),
+            ("code-crew-until", crew::code_until_scene),
+            ("crew-group-until", crew::group_until_scene),
             ("crew-about-memory-from", crew::memory_from_scene),
             ("crew-about-memory-alike", crew::memory_alike_scene),
             ("crew-group-kept", crew::group_kept_scene),
