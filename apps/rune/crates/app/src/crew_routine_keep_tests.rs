@@ -32,10 +32,6 @@ fn beside(rt: &mut Runtime<State>) {
     rt.pointer_up(8.0, 450.0);
 }
 
-fn cancel(rt: &mut Runtime<State>) {
-    tap_settled(rt, "crew-routine-cancel");
-}
-
 fn cross(rt: &mut Runtime<State>) {
     tap_settled(rt, "close");
 }
@@ -46,11 +42,10 @@ fn back(rt: &mut Runtime<State>) {
 
 type Way = fn(&mut Runtime<State>);
 
-/// Every way out of the dialog, on the window that has it.
-const WAYS: [(&str, Way, (f32, f32)); 6] = [
+/// Every way out that a person can press by mistake, on the window that has it.
+const WAYS: [(&str, Way, (f32, f32)); 5] = [
     ("Escape", escape, DESKTOP),
     ("a press beside it", beside, DESKTOP),
-    ("Cancel", cancel, DESKTOP),
     ("Escape on a phone", escape, PHONE),
     ("the ✕", cross, PHONE),
     ("Back", back, PHONE),
@@ -73,7 +68,7 @@ fn filled() -> State {
 }
 
 #[test]
-fn a_filled_routine_asks_before_any_way_out_throws_it_away() {
+fn a_filled_routine_asks_before_a_wrong_press_throws_it_away() {
     for (way, leave, size) in WAYS {
         let mut rt = runtime_with(filled(), size);
         settle(&mut rt);
@@ -93,6 +88,24 @@ fn a_filled_routine_asks_before_any_way_out_throws_it_away() {
         rt.state.new_routine("mia");
         assert!(dialog(&rt.state).message.text.is_empty(), "{way}: a yes means gone");
     }
+}
+
+#[test]
+fn cancel_means_it_and_close_after_a_try_asks() {
+    let mut rt = runtime_with(filled(), DESKTOP);
+    settle(&mut rt);
+    tap_settled(&mut rt, "crew-routine-cancel");
+    assert!(rt.state.crew_ui.routines.dialog.is_none() && !present(&rt, QUESTION));
+
+    let mut s = filled();
+    s.submit_routine(Then::Try);
+    answer(&mut s, "crew_routine_save", Ok(json!({ "routine": routine("new") })));
+    answer(&mut s, "crew_routine_run_now", Ok(json!({})));
+    set_message(&mut s, "Words typed after the try.");
+    let mut rt = runtime_with(s, DESKTOP);
+    settle(&mut rt);
+    tap_settled(&mut rt, "crew-routine-cancel");
+    assert!(present(&rt, QUESTION), "it says Close, and the new words are not saved");
 }
 
 #[test]

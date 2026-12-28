@@ -155,7 +155,7 @@ In the routine's panel a run is one line, "Done · 19:25" with what came of it, 
 
 A text field in these forms rests on `field-border` and has a 2 px ring in `focus-ring` outside it while it is typed in, as every other control there (`form_rows::ringed`). Elsewhere the hairline of [forms.md](forms.md) stays. A switch of two views in Crew is always `Segmented::page`.
 
-Escape, a press beside the dialog, its ✕, Cancel and Back ask "Throw this away?" when something was filled in (`crew/keep_draft.rs`, shared with the other forms), and close it at once when nothing was. A dialog whose page goes, in Code or with a switch to Crew, waits as after a sign-in, and so does one closed while its save is on the wire, until the host takes it.
+Escape, a press beside the dialog, its ✕ and Back ask "Throw this away?" when something was filled in (`crew/keep_draft.rs`, shared with the other forms), and close it at once when nothing was. **Cancel** always closes it. A dialog whose page goes, in Code or with a switch to Crew, waits as after a sign-in, and so does one closed while its save is on the wire, until the host takes it.
 
 Signing in or adding an app leaves the dialog for the app's page. The dialog waits: the same routine, or the next new one for that member, opens it where it was, and says that earlier changes are back when there are any. When another device changes the trigger meanwhile, the parts changed here stay and the rest is taken. The dialog names a part both changed, since a save replaces it.
 

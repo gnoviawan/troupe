@@ -44,8 +44,8 @@ pub(super) static FORM: Form = Form {
     close,
 };
 
-/// The way out a person takes: Escape, a press beside it, the ✕, Cancel and a phone's Back. While a
-/// save is on the wire there is nothing to ask, and a refusal still finds the words.
+/// A way out that can be pressed by mistake: Escape, a press beside it, the ✕ and a phone's Back.
+/// While a save is on the wire there is nothing to ask, and a refusal still finds the words.
 pub(super) fn leave(s: &mut State) {
     if s.crew_ui.routines.dialog.as_ref().is_some_and(|draft| draft.saving.is_some()) {
         put_aside(s);
@@ -711,7 +711,8 @@ fn buttons(s: &State, t: &'static Tokens, draft: &Draft, touch: bool) -> [El; 3]
         _ => "Try it now",
     };
     // What is on its way to the host, or stored there already, is not taken back.
-    let way_out = if draft.saving.is_some() || draft.stored { "Close" } else { "Cancel" };
+    let (way_out, go): (&str, fn(&mut State)) =
+        if draft.saving.is_some() || draft.stored { ("Close", leave) } else { ("Cancel", close) };
     let button = |label: &str, variant: ButtonVariant| {
         Button::new(label).variant(variant).size(if touch { ButtonSize::Touch } else { ButtonSize::Sm })
     };
@@ -721,7 +722,7 @@ fn buttons(s: &State, t: &'static Tokens, draft: &Draft, touch: bool) -> [El; 3]
             .build(t)
             .key("crew-routine-try")
             .on_press(|s: &mut State| s.submit_routine(Then::Try)),
-        button(way_out, ButtonVariant::Secondary).build(t).key("crew-routine-cancel").on_press(leave),
+        button(way_out, ButtonVariant::Secondary).build(t).key("crew-routine-cancel").on_press(go),
         button(save, ButtonVariant::Default)
             .disabled(locked)
             .build(t)
