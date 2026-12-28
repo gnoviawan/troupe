@@ -167,7 +167,7 @@ class HomeListTest {
         val input = HomeSamples.input(HomeSamples.chats + second, HomeSamples.details + ("second" to ChatDetail(ask = HomeSamples.command("second", "bun install"))))
         home = HomeSamples.home(input.copy(view = HomeView.Focus))
         show()
-        composeRule.onNodeWithText("rm -rf dist .turbo && bun run build").assertIsDisplayed().performTouchInput { swipeLeft(startX = right, endX = left) }
+        composeRule.onNodeWithText("Clean up the build cache").assertIsDisplayed().performTouchInput { swipeLeft(startX = right, endX = left) }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("bun install").assertIsDisplayed()
         composeRule.mainClock.advanceTimeBy(500)

@@ -18,9 +18,9 @@ private val Nowhere = DraggableState {}
 /**
  * What a chat's row does besides opening: hold it for its menu, swipe it to the start to archive it.
  * A screen reader gets both as actions of the row. They are set in one place because a node keeps only
- * the outermost list of actions, and [swipeAway] sets one of its own.
+ * the outermost list of actions, and [swipeAway] sets one of its own. In a [carousel] the drag belongs to what is around the row.
  */
-internal fun Modifier.chatRowActions(onMore: (() -> Unit)?, onArchive: (() -> Unit)?): Modifier {
+internal fun Modifier.chatRowActions(onMore: (() -> Unit)?, onArchive: (() -> Unit)?, carousel: Boolean = false): Modifier {
     if (onMore == null && onArchive == null) return this
     val said = semantics {
         customActions = listOfNotNull(
@@ -28,6 +28,10 @@ internal fun Modifier.chatRowActions(onMore: (() -> Unit)?, onArchive: (() -> Un
             onArchive?.let { CustomAccessibilityAction(ChatMenuItem.Archive.label) { it(); true } },
         )
     }
-    // A row that stays still takes the sideways drag, or a slow try to swipe counts as a hold and opens the menu.
-    return if (onArchive == null) said.draggable(Nowhere, Orientation.Horizontal) else said.swipeAway(ChatMenuItem.Archive.label, TroupeIcons.Archive, onGone = onArchive)
+    return when {
+        onArchive != null -> said.swipeAway(ChatMenuItem.Archive.label, TroupeIcons.Archive, onGone = onArchive)
+        carousel -> said
+        // A row that stays still takes the sideways drag, or a slow try to swipe counts as a hold and opens the menu.
+        else -> said.draggable(Nowhere, Orientation.Horizontal)
+    }
 }

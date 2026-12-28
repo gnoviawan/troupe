@@ -230,7 +230,11 @@ class ShellViewModel(
                 canPlace = ShellMapping.canWrite(link) && data?.hasLayout == true,
                 filter = filter,
                 composerTarget = ShellMapping.composerTarget(filter, projects),
-            )
+            ).let { shown ->
+                // A menu goes with its chat, when another device deletes it.
+                val menu = shown.sheet as? ShellSheet.ChatMenu
+                if (menu != null && shown.chat(menu.chatId) == null) shown.copy(sheet = null) else shown
+            }
         }
 
     val state: StateFlow<ShellUiState> = combine(base, ticks) { ui, _ ->
@@ -526,6 +530,8 @@ class ShellViewModel(
      * computer that does not answer is a failure.
      */
     private fun close(chatId: String, before: ShellUiState) {
+        // Nothing the computer knows of could be stopped, and a chat that is starting would go on.
+        if (before.chat(chatId) == null) return
         val workspace = sessions.workspace.value ?: return
         val link = currentLink() as? LinkState.Connected
         if (link?.write == false || held(chatId, before)) return

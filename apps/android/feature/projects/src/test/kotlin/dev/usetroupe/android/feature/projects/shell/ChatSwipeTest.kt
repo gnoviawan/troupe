@@ -178,6 +178,13 @@ class ChatSwipeTest {
     @Test
     fun theChatsOfFocusAndTheCardDoNotSwipe() {
         show(HomeView.Focus)
+        // The cards scroll under a slow finger, they do not take it for a hold.
+        touch("Clean up the build cache") {
+            down(center)
+            slowly(x = -150f)
+            up()
+        }
+        assertEquals(emptyList<ShellEvent>(), events)
         touch {
             down(center)
             slowly(x = -150f)

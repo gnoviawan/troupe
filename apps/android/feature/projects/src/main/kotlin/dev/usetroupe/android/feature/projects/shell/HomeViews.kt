@@ -194,7 +194,7 @@ private fun FocusCard(
     Column(modifier.heightIn(min = height).raised().padding(top = 6.dp, bottom = 12.dp), verticalArrangement = Arrangement.SpaceBetween) {
         Column {
             CompositionLocalProvider(LocalTextEdge provides TroupeLayout.RaisedInset, LocalRowEnd provides TroupeLayout.RaisedEnd) {
-                ChatRow(row, onClick = onOpen, onLongClick = onLongClick, look = ChatRowLook.InWords, raised = true)
+                ChatRow(row, onClick = onOpen, onLongClick = onLongClick, look = ChatRowLook.InWords, raised = true, carousel = true)
             }
             val words = Modifier.padding(start = TroupeLayout.RaisedInset, end = TroupeLayout.RaisedEnd, top = 1.dp)
             if (card != null) AskWords(card, words, commandLines = 3, textLines = 2) else Doing(row, words)
