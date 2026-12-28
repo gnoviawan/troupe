@@ -173,6 +173,7 @@ private fun TerminalRow(row: TerminalRowUi, away: Boolean, onClick: () -> Unit) 
         onClick = onClick,
         mark = when (val status = row.status) {
             TerminalStatusUi.Connecting -> if (away) null else RowMark.Spinner("Connecting")
+            TerminalStatusUi.Closing -> RowMark.Spinner("Closing")
             TerminalStatusUi.Live -> if (away) null else RowMark.Dot(colors.success, "Running")
             is TerminalStatusUi.Exited -> if (exitFailed(status.code)) RowMark.Glyph(TroupeIcons.AlertCircle, colors.destructive) else null
             is TerminalStatusUi.Ended, is TerminalStatusUi.NotOpen -> null
@@ -188,6 +189,7 @@ private fun TerminalRow(row: TerminalRowUi, away: Boolean, onClick: () -> Unit) 
 internal fun TerminalRowUi.words(colors: TroupeColors): AnnotatedString? {
     val word = when (val status = status) {
         TerminalStatusUi.Connecting, TerminalStatusUi.Live -> if (lastLine == null) "No output yet" else null
+        TerminalStatusUi.Closing -> "Closing"
         is TerminalStatusUi.Exited -> exitedWord(status.code)
         is TerminalStatusUi.Ended -> "Ended"
         is TerminalStatusUi.NotOpen -> when {

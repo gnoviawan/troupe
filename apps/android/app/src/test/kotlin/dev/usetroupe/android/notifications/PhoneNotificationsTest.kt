@@ -9,6 +9,7 @@ import dev.usetroupe.android.core.data.db.TroupeDb
 import dev.usetroupe.android.core.data.db.inMemory
 import dev.usetroupe.android.core.data.host.AccessLevel
 import dev.usetroupe.android.core.data.host.HostRepository
+import dev.usetroupe.android.core.data.push.InMemoryPushSettings
 import dev.usetroupe.android.core.data.push.NotificationChoices
 import dev.usetroupe.android.core.net.crypto.DeviceSigner
 import dev.usetroupe.android.fakes.FakeHostsPort

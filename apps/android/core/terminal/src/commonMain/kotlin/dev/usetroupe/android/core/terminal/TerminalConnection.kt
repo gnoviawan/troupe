@@ -22,6 +22,7 @@ import dev.usetroupe.android.core.net.ws.SocketListener
 import dev.usetroupe.android.core.net.ws.WsResult
 import dev.usetroupe.android.core.net.ws.WsTiming
 import kotlin.random.Random
+import kotlin.time.Clock
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -109,6 +110,7 @@ class TerminalConnection(
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val random: Random = Random.Default,
     private val newCommandId: () -> String = ::randomId,
+    private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
     private val logId = "terminal#${SEQUENCE.incrementAndGet()}"
     internal val confined = dispatcher.limitedParallelism(1)
@@ -255,11 +257,41 @@ class TerminalConnection(
         sendResize(socket, terminalId, cols, rows)
     }
 
-    /** Waits for the next socket when this one is gone; false when the host refused, or can no longer be reached. */
-    internal suspend fun kill(terminalId: String): Boolean {
-        val command = Command(TerminalRequestType.Kill, TerminalCodec.payload(TerminalIdPayload.serializer(), TerminalIdPayload(terminalId)), newCommandId())
+    /**
+     * Waits [KILL_WAIT_MS] at most for the next socket when this one is gone. False when the host refused, was
+     * not there in that time, or the caller gave up: the request is then taken back and never reaches the wire.
+     */
+    internal suspend fun kill(terminalId: String, until: Long = now() + KILL_WAIT_MS): Boolean {
+        val payload = TerminalCodec.payload(TerminalIdPayload.serializer(), TerminalIdPayload(terminalId))
+        val command = Command(TerminalRequestType.Kill, payload, newCommandId(), until)
         submit(command)
-        return command.result.await() is TerminalFrame.Ok
+        return try {
+            withTimeoutOrNull(until - now()) { command.result.await() } is TerminalFrame.Ok
+        } finally {
+            journal.remove(command)
+        }
+    }
+
+    /**
+     * Ends a terminal whose claim the host no longer takes. The shell may still run, so it is joined again for a
+     * new claim and ended with that. It counts as gone only when the host does not list it any more.
+     */
+    internal suspend fun killLost(projectId: String, terminalId: String): Boolean {
+        val until = now() + KILL_WAIT_MS
+        val listed = (listPreserved(projectId, terminalId) as? WsResult.Ok)?.value ?: return false
+        val terminal = listed.terminals.firstOrNull { it.id == terminalId } ?: return true
+        val session = open(terminalId, terminal.claim ?: return false, terminal.cols, terminal.rows)
+        return try {
+            // The host ends a terminal only for a connection that is attached to it.
+            val joined = withTimeoutOrNull(until - now()) { session.screen.first { it.status != TerminalStatus.Connecting } }
+            when (joined?.status) {
+                is TerminalStatus.Exited -> true
+                TerminalStatus.Live -> kill(terminalId, until)
+                else -> false
+            }
+        } finally {
+            session.close()
+        }
     }
 
     internal fun detach(terminalId: String, sink: AttachSink) {
@@ -309,6 +341,10 @@ class TerminalConnection(
             command.result.complete(null)
             return
         }
+        if (command.isLate()) {
+            command.result.complete(null)
+            return
+        }
         journal += command
         live.value?.let { dispatch(it, command) }
     }
@@ -328,11 +364,14 @@ class TerminalConnection(
         }
     }
 
-    private fun failJournal() {
-        val open = journal.toList()
-        journal.clear()
-        open.forEach { it.result.complete(null) }
+    private fun failJournal(which: (Command) -> Boolean = { true }) {
+        val failed = journal.filter(which)
+        journal.removeAll(failed)
+        failed.forEach { it.result.complete(null) }
     }
+
+    /** By the wall clock: a sleeping phone stops its timers, and a late kill must not come out when it wakes. */
+    private fun Command.isLate(): Boolean = until != null && now() >= until
 
     private suspend fun awaitLive(budgetMs: Long): Socket? {
         live.value?.let { return it }
@@ -477,6 +516,7 @@ class TerminalConnection(
         live.value = socket
         if (!visible) sendVisibility(socket)
         attachments.values.toList().forEach { attach(socket, it) }
+        failJournal { it.isLate() }
         journal.toList().forEach { dispatch(socket, it) }
         awaitCancellation()
     }
@@ -577,8 +617,11 @@ class TerminalConnection(
         var pendingSize: Pair<Int, Int>? = null
     }
 
-    /** A ledgered request; [result] completes with the host's answer, or null when it can never come. */
-    private class Command(val type: TerminalRequestType, val payload: JsonElement, val commandId: String) {
+    /**
+     * A ledgered request; [result] completes with the host's answer, or null when it can never come.
+     * [until]: the moment after which it is not sent any more, null for none.
+     */
+    private class Command(val type: TerminalRequestType, val payload: JsonElement, val commandId: String, val until: Long? = null) {
         val result = CompletableDeferred<TerminalFrame?>()
     }
 
@@ -660,6 +703,8 @@ class TerminalConnection(
         /** What a new session keeps above the screen (React `terminal-config.ts`, Rune `SCROLLBACK`). */
         const val DEFAULT_SCROLLBACK: Int = 10_000
 
+        /** As long as a dropped computer may take before the app calls it away. */
+        private const val KILL_WAIT_MS = 30_000L
         private const val UNAUTHORIZED = "UNAUTHORIZED"
         private const val CLOSE_REVOKED = 4001
         private const val CLOSE_ACCESS_CHANGED = 1012

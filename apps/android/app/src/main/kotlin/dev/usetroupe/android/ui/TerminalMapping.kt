@@ -44,12 +44,13 @@ object TerminalMapping {
         lastOutputAtMs = screen.lastOutputAtMs,
     )
 
+    /** A refused claim says nothing about the shell. While the host lists the terminal it may still run. */
     fun status(status: TerminalStatus?, entry: TerminalSetEntry?): TerminalStatusUi = when (status) {
         null -> TerminalStatusUi.NotOpen(elsewhere = entry?.attached == true)
         TerminalStatus.Connecting -> TerminalStatusUi.Connecting
         TerminalStatus.Live -> TerminalStatusUi.Live
         is TerminalStatus.Exited -> TerminalStatusUi.Exited(status.exitCode, status.signal)
-        is TerminalStatus.Lost -> TerminalStatusUi.Ended(status.message)
+        is TerminalStatus.Lost -> if (entry == null) TerminalStatusUi.Ended(status.message) else TerminalStatusUi.NotOpen(entry.attached)
     }
 
     /** "Terminal <n>" by position for a terminal this phone never named. */
@@ -64,6 +65,7 @@ object TerminalMapping {
         now: Long,
         zone: ZoneId,
         locale: Locale,
+        closing: Set<String> = emptySet(),
     ): List<TerminalRowUi> = facts.mapIndexed { index, f ->
         val cwd = f.glance?.cwd ?: f.entry?.cwd
         val lastLine = f.glance?.lastLine
@@ -71,7 +73,7 @@ object TerminalMapping {
             id = f.id,
             name = name(f.id, index, names),
             folder = cwd?.takeIf { lastLine == null || it.trimEnd('/') != projectPath?.trimEnd('/') }?.let(::baseName),
-            status = status(f.glance?.status, f.entry),
+            status = if (f.id in closing) TerminalStatusUi.Closing else status(f.glance?.status, f.entry),
             lastLine = lastLine,
             time = f.glance?.lastOutputAtMs?.let { rowTime(it, now, zone, locale) },
         )

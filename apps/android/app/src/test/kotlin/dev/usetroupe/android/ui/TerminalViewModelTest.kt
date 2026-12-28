@@ -268,6 +268,8 @@ class TerminalViewModelTest {
         runCurrent()
         assertEquals(listOf("dev server"), vm.list.value.rows.map { it.name })
         assertEquals("Closes once Studio is connected.", vm.session.value?.toast?.text)
+        assertEquals(TerminalStatusUi.Closing, vm.list.value.rows.single().status)
+        assertEquals(TerminalStatusUi.Closing, vm.session.value?.status)
         assertEquals(opened, nav)
 
         handle.killAnswer.complete(true)
@@ -294,6 +296,63 @@ class TerminalViewModelTest {
         runCurrent()
         assertEquals("Studio did not close this terminal. Try again.", vm.session.value?.toast?.text)
         assertEquals(listOf("dev server"), vm.list.value.rows.map { it.name })
+    }
+
+    @Test
+    fun aCloseThatWaitsEndsWhenTheComputerCountsAsAway() = runTest(main.dispatcher) {
+        val vm = vm()
+        val handle = openedAndShown(vm)
+        handle.killAnswer = CompletableDeferred()
+        hub.link.value = TerminalLinkState.Connecting
+        vm.onSession(TerminalSessionEvent.ConfirmClose)
+        runCurrent()
+
+        shell.value = shell.value.copy(link = HostLink(ScopeLink.Offline))
+        runCurrent()
+        assertEquals("Studio is not connected. This terminal was not closed.", vm.session.value?.toast?.text)
+        assertEquals(TerminalStatusUi.Live, vm.list.value.rows.single().status)
+
+        shell.value = shell.value.copy(link = HostLink(ScopeLink.Online))
+        hub.link.value = TerminalLinkState.Live(write = true)
+        handle.killAnswer.complete(true)
+        runCurrent()
+        assertFalse(handle.killed)
+        assertEquals(listOf("dev server"), vm.list.value.rows.map { it.name })
+    }
+
+    @Test
+    fun aTerminalThatLostItsClaimMayStillRun() = runTest(main.dispatcher) {
+        val vm = vm()
+        val nav = navs(vm)
+        val lost = openedAndShown(vm)
+        lost.screen.value = screen("terminal-1", status = TerminalStatus.Lost("UNAUTHORIZED", "Unauthorized"))
+        runCurrent()
+        assertEquals(TerminalStatusUi.NotOpen(elsewhere = false), vm.list.value.rows.single().status)
+
+        vm.onSession(TerminalSessionEvent.CloseTerminal)
+        runCurrent()
+        assertEquals("its shell may still run", SessionSheet.ConfirmClose, vm.session.value?.sheet)
+
+        vm.show(null)
+        vm.onList(TerminalListEvent.Open("terminal-1"))
+        runCurrent()
+        assertEquals(TerminalStatusUi.Live, vm.list.value.rows.single().status)
+        assertTrue(lost.closed)
+        assertEquals(TerminalNav.OpenSession("terminal-1"), nav.last())
+    }
+
+    @Test
+    fun aRestartSaysWhenTheOldTerminalWasNotClosed() = runTest(main.dispatcher) {
+        val vm = vm()
+        val handle = openedAndShown(vm)
+        handle.screen.value = screen("terminal-1", status = TerminalStatus.Exited(1, null))
+        handle.killAnswer = CompletableDeferred(false)
+        runCurrent()
+
+        vm.onSession(TerminalSessionEvent.Restart)
+        runCurrent()
+        assertEquals("The old “dev server” was not closed.", vm.session.value?.toast?.text)
+        assertEquals(listOf("dev server", "dev server"), vm.list.value.rows.map { it.name })
     }
 
     @Test
@@ -379,7 +438,7 @@ class TerminalViewModelTest {
         hub.refuseAfter = 2
         vm.onSnapshots(SnapshotsEvent.Restore(id))
         runCurrent()
-        assertEquals("Nothing was restored. Too many terminals.", vm.snapshots.value.toast?.text)
+        assertEquals("Nothing was restored, and 2 open terminals were closed. Too many terminals.", vm.snapshots.value.toast?.text)
         assertNull(vm.list.value.toast)
         assertEquals(before, nav)
 
@@ -388,6 +447,30 @@ class TerminalViewModelTest {
         runCurrent()
         assertEquals("Restored 1 of 2 terminals of “Two”", vm.list.value.toast?.text)
         assertEquals(before + TerminalNav.Back, nav)
+    }
+
+    @Test
+    fun aRestoreSaysWhichOpenTerminalsItDidNotClose() = runTest(main.dispatcher) {
+        val vm = vm()
+        val id = savedTwo(vm)
+        hub.handle("terminal-1").killAnswer = CompletableDeferred(false)
+        vm.onSnapshots(SnapshotsEvent.Restore(id))
+        runCurrent()
+        assertEquals("Restored “Two”. 1 open terminal was not closed.", vm.list.value.toast?.text)
+        assertEquals(listOf("dev server", "dev server", "tests"), vm.list.value.rows.map { it.name })
+    }
+
+    @Test
+    fun aRestoreWithoutItsComputerStartsNothing() = runTest(main.dispatcher) {
+        val vm = vm()
+        val id = savedTwo(vm)
+        hub.handle("terminal-1").killAnswer = CompletableDeferred()
+        vm.onSnapshots(SnapshotsEvent.Restore(id))
+        runCurrent()
+        shell.value = shell.value.copy(link = HostLink(ScopeLink.Offline))
+        runCurrent()
+        assertEquals("Nothing was restored, and 1 open terminal was closed. Studio is not connected.", vm.snapshots.value.toast?.text)
+        assertEquals(2, hub.spawned.size)
     }
 
     @Test

@@ -169,10 +169,8 @@ private fun TerminalIdentity(state: TerminalSessionUiState) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (label != null) {
-                StatusWord(label)
-                SubtitleDot()
-            }
+            StatusWord(label)
+            SubtitleDot()
             Text(
                 text = state.detail,
                 style = ShellText.meta,

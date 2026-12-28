@@ -17,6 +17,7 @@ import dev.usetroupe.android.core.net.ws.WsResult
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -180,7 +181,7 @@ class TerminalConnectionTest {
         val session = spawned(connection)
         host.conns.last().drop(1001)
         runCurrent()
-        val killed = async { session.kill() }
+        val killed = async { session.kill("e2e-alpha") }
         runCurrent()
         assertTrue(killed.isActive)
         assertTrue(host.requests("kill").isEmpty())
@@ -199,9 +200,118 @@ class TerminalConnectionTest {
         val session = spawned(connection)
         routes.value = null
         advanceUntilIdle()
-        val killed = async { session.kill() }
+        val killed = async { session.kill("e2e-alpha") }
         advanceUntilIdle()
         assertEquals(false, killed.await())
+        connection.close()
+    }
+
+    /** The phone was away while another device listed the terminal, so its claim is refused when it is back. */
+    private fun TestScope.lost(session: TerminalSession): TerminalSession {
+        host.rotateClaims()
+        host.conns.last().drop(1001)
+        advanceUntilIdle()
+        return session.also { assertIs<TerminalStatus.Lost>(it.screen.value.status) }
+    }
+
+    @Test
+    fun aLostTerminalTheComputerStillRunsIsEndedWithANewClaim() = runTest {
+        val connection = connect()
+        advanceUntilIdle()
+        val session = lost(spawned(connection))
+        val before = host.requests.size
+        val killed = async { session.kill("e2e-alpha") }
+        advanceUntilIdle()
+        assertTrue(killed.await())
+        assertEquals(listOf("list_preserved", "attach", "kill", "detach"), host.requests.drop(before).map { it.type })
+        assertEquals("d".repeat(64), host.requests("attach").last().payload["claim"]?.jsonPrimitive?.content)
+        connection.close()
+    }
+
+    @Test
+    fun aLostTerminalTheComputerNoLongerHasCountsAsEnded() = runTest {
+        val connection = connect()
+        advanceUntilIdle()
+        val session = lost(spawned(connection))
+        host.keeps = false
+        val killed = async { session.kill("e2e-alpha") }
+        advanceUntilIdle()
+        assertTrue(killed.await())
+        assertTrue(host.requests("kill").isEmpty())
+        connection.close()
+    }
+
+    @Test
+    fun aKillWhoseClaimIsRefusedOnTheNextSocketStillEndsTheTerminal() = runTest {
+        val connection = connect()
+        advanceUntilIdle()
+        val session = spawned(connection)
+        host.rotateClaims()
+        host.conns.last().drop(1001)
+        runCurrent()
+        val killed = async { session.kill("e2e-alpha") }
+        advanceUntilIdle()
+        assertTrue(killed.await())
+        assertEquals(listOf("attach", "kill", "list_preserved", "attach", "kill", "detach"), host.requests.filter { it.conn == 1 && it.type != "authenticate" }.map { it.type })
+        connection.close()
+    }
+
+    @Test
+    fun aKillIsTakenBackWhenTheComputerStaysAway() = runTest {
+        val connection = connect()
+        advanceUntilIdle()
+        val session = spawned(connection)
+        host.reachable = false
+        host.conns.last().drop(1001)
+        runCurrent()
+        val killed = async { session.kill("e2e-alpha") }
+        advanceTimeBy(31_000)
+        assertFalse(killed.await())
+
+        host.reachable = true
+        advanceUntilIdle()
+        assertEquals(TerminalStatus.Live, session.screen.value.status)
+        assertTrue(host.requests("kill").isEmpty())
+        connection.close()
+    }
+
+    @Test
+    fun aKillThePhoneSleptOnIsNotSentWhenItWakes() = runTest {
+        var now = 0L
+        val connection = TerminalConnection(
+            host.device("a"),
+            MutableStateFlow<HostRoute?>(route),
+            dispatcher = StandardTestDispatcher(testScheduler),
+            random = Random(7),
+            now = { now },
+        )
+        advanceUntilIdle()
+        val session = spawned(connection)
+        host.conns.last().drop(1001)
+        runCurrent()
+        val killed = async { session.kill("e2e-alpha") }
+        runCurrent()
+        now += 60_000
+        advanceUntilIdle()
+        assertFalse(killed.await())
+        assertEquals(TerminalStatus.Live, session.screen.value.status)
+        assertTrue(host.requests("kill").isEmpty())
+        connection.close()
+    }
+
+    @Test
+    fun aKillThePersonGaveUpOnIsTakenBack() = runTest {
+        val connection = connect()
+        advanceUntilIdle()
+        val session = spawned(connection)
+        host.conns.last().drop(1001)
+        runCurrent()
+        val killed = async { session.kill("e2e-alpha") }
+        runCurrent()
+        killed.cancel()
+        advanceUntilIdle()
+        assertEquals(TerminalStatus.Live, session.screen.value.status)
+        assertTrue(host.requests("kill").isEmpty())
         connection.close()
     }
 

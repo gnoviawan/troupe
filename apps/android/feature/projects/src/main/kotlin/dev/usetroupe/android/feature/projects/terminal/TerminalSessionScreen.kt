@@ -270,7 +270,7 @@ private fun SessionTopBar(state: TerminalSessionUiState, onEvent: (TerminalSessi
     TerminalTopBar(
         title = state.name,
         onBack = { onEvent(TerminalSessionEvent.Back) },
-        statusWord = label?.word,
+        statusWord = label.word,
         modifier = Modifier.hairlineBottom(colors.border),
         trailing = {
             TroupeIconButton(
@@ -281,7 +281,7 @@ private fun SessionTopBar(state: TerminalSessionUiState, onEvent: (TerminalSessi
             )
         },
     ) {
-        if (label != null && (label.spinner || label.tone != StatusTone.Muted)) StatusMark(label, spinnerSize = 11.dp)
+        if (label.spinner || label.tone != StatusTone.Muted) StatusMark(label, spinnerSize = 11.dp)
         Text(
             text = state.detail,
             style = ShellText.meta,

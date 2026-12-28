@@ -69,11 +69,12 @@ internal fun exitedWord(code: Int?): String = if (exitFailed(code)) "Exited · c
 
 internal fun exitFailed(code: Int?): Boolean = code != null && code != 0
 
-/** The words of `e-terminals`; null when there is nothing honest to say (not open here). */
-internal fun TerminalStatusUi.label(): StatusLabel? = when (this) {
+/** The words of `e-terminals`. */
+internal fun TerminalStatusUi.label(): StatusLabel = when (this) {
     TerminalStatusUi.Connecting -> StatusLabel("Connecting", StatusTone.Muted, spinner = true)
+    TerminalStatusUi.Closing -> StatusLabel("Closing", StatusTone.Muted, spinner = true)
     TerminalStatusUi.Live -> StatusLabel("Live", StatusTone.Live)
-    is TerminalStatusUi.NotOpen -> if (elsewhere) StatusLabel("Open on another device", StatusTone.Muted) else null
+    is TerminalStatusUi.NotOpen -> StatusLabel(if (elsewhere) "Open on another device" else "Not open on this phone", StatusTone.Muted)
     is TerminalStatusUi.Exited ->
         StatusLabel(exitedWord(code), if (exitFailed(code)) StatusTone.Destructive else StatusTone.Muted)
     is TerminalStatusUi.Ended -> StatusLabel("Ended", StatusTone.Destructive)
