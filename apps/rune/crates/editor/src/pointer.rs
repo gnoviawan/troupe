@@ -14,7 +14,7 @@ pub struct Spot {
 }
 
 /// A press that a drag can go on from.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Pressed {
     spot: Spot,
     clicks: u32,
@@ -25,18 +25,22 @@ pub(crate) struct Pressed {
 impl Editor {
     pub(crate) fn press(&mut self, spot: Spot, clicks: u32, shift: bool) {
         let spot = self.on_a_character(spot);
-        self.pressed = Pressed { spot, clicks, extends: shift.then_some(self.sel) };
-        self.select_to(spot);
+        self.go_on(Pressed { spot, clicks, extends: shift.then_some(self.sel) }, spot);
     }
 
     pub(crate) fn drag(&mut self, spot: Spot) {
-        self.pressed.spot = self.on_a_character(self.pressed.spot);
-        self.select_to(self.on_a_character(spot));
+        // The text can have changed since the press, or been loaded again without one.
+        let anchor = Spot { at: self.sel.anchor, after: false };
+        let pressed = self.pressed.unwrap_or(Pressed { spot: anchor, clicks: 1, extends: None });
+        let start = self.on_a_character(pressed.spot);
+        let extends = pressed.extends.map(|sel| self.clamp(sel));
+        self.go_on(Pressed { spot: start, extends, ..pressed }, self.on_a_character(spot));
     }
 
-    fn select_to(&mut self, spot: Spot) {
-        self.sel = self.pointed(spot);
-        let whole = self.pressed.extends.is_none() && spot.at == self.pressed.spot.at;
+    fn go_on(&mut self, pressed: Pressed, spot: Spot) {
+        self.pressed = Some(pressed);
+        self.sel = self.pointed(pressed, spot);
+        let whole = pressed.extends.is_none() && spot.at == pressed.spot.at;
         self.undirected = whole.then_some(self.sel);
     }
 
@@ -44,8 +48,8 @@ impl Editor {
         Spot { at: self.whole_character(spot.at), ..spot }
     }
 
-    fn pointed(&self, spot: Spot) -> Selection {
-        let Pressed { spot: start, clicks, extends } = self.pressed;
+    fn pointed(&self, pressed: Pressed, spot: Spot) -> Selection {
+        let Pressed { spot: start, clicks, extends } = pressed;
         let Range { start: from, end: to } = self.clicked(spot, clicks);
         if let Some(Selection { anchor, .. }) = extends {
             if from <= anchor && to >= anchor {
@@ -77,7 +81,7 @@ impl Editor {
                 let stops: Vec<usize> = clusters::starts(&self.text, start, end).chain([end]).collect();
                 let i = stops.partition_point(|stop| *stop < spot.at);
                 let first = if i > 0 && (!spot.after || i + 1 == stops.len()) { i - 1 } else { i };
-                let kind = |i: usize| group(&self.text, stops[i], stops[i + 1]);
+                let kind = |i: usize| group(self.words, &self.text, stops[i], stops[i + 1]);
                 let same = |i: &usize| kind(*i) == kind(first);
                 let from = (0..first).rev().take_while(same).last().unwrap_or(first);
                 let to = (first..stops.len() - 1).take_while(same).last().unwrap_or(first);
