@@ -93,12 +93,12 @@ internal class AppNav(
 
     /** Shows [tab] with [route] on top. */
     fun openOn(tab: Tab, route: Route) {
-        tabs = tabs.copy(current = tab).edit(tab) { BackStack.push(it, route) }
+        tabs = tabs.show(tab).edit { BackStack.push(it, route) }
     }
 
     /** Shows [tab] where it was left. */
     fun showTab(tab: Tab) {
-        tabs = tabs.copy(current = tab)
+        tabs = tabs.show(tab)
     }
 
     /** A tab tap: the tab on screen goes back to its root. */
@@ -108,7 +108,7 @@ internal class AppNav(
 
     /** Shows [tab]'s first page. */
     fun showRoot(tab: Tab) {
-        tabs = tabs.copy(current = tab).edit(tab, BackStack::toRoot)
+        tabs = tabs.show(tab).edit(change = BackStack::toRoot)
     }
 
     /** The app is in [next]'s project ([dev.usetroupe.android.ui.ShellViewModel.place]); null while that is not known. */
@@ -122,10 +122,21 @@ internal class AppNav(
         tabs = tabs.openChat(chatId)
     }
 
-    /** New chat on [projectId], over the Chats tab. */
-    fun openLauncher(projectId: String?) = openOn(Tab.Chats, ChatsRoute.Launcher(projectId))
+    /** Home is to open its composer, once: [composerOpened]. */
+    var composerAsked: Boolean by mutableStateOf(false)
+        private set
 
-    /** The new chats that are on their way become their chat, or give way to their composer. */
+    /** Home with its composer open. From another tab, back returns to that tab. */
+    fun openComposer() {
+        tabs = tabs.compose()
+        composerAsked = true
+    }
+
+    fun composerOpened() {
+        composerAsked = false
+    }
+
+    /** The new chats that are on their way become their chat, or give way to Home. */
     fun settleStarts(starts: Map<String, String?>) = editTab(Tab.Chats) { BackStack.settleStarts(it, starts) }
 
     /** A new computer: every tab starts over on it. */

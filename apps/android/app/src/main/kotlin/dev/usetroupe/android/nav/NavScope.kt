@@ -56,10 +56,18 @@ internal class NavScope(
         vms.shell.onEvent(event)
     }
 
-    /** A new chat in [projectId] with [draft] in its composer: terminal output, a pull request, an issue. */
-    fun newChatWith(projectId: String?, draft: String) {
-        vms.launcher.open(projectId, draft)
-        nav.openLauncher(projectId)
+    /**
+     * The one way to a new chat: Home with its composer open in [projectId], null for a quick chat, on
+     * what waits there or on what [fill] puts in it. A project that takes no chats leaves the composer
+     * where it is.
+     */
+    suspend fun startChat(projectId: String?, fill: LauncherViewModel.(projectId: String?) -> Unit = { open(it) }) {
+        val shell = vms.shell.state.value
+        val target = if (projectId == null || shell.projects.any { it.id == projectId && it.startsChats }) projectId else shell.composerTarget.projectId
+        // First the words, then Home: it finds its composer in this project already and leaves it alone.
+        vms.launcher.fill(target)
+        vms.shell.composeIn(target)
+        nav.openComposer()
     }
 
     fun copy(text: String, secret: Boolean = false) = context.copyText(text, secret)
