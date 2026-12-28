@@ -492,11 +492,8 @@ class FakeWorkspace(
     override val chatsLoaded = MutableStateFlow(true)
     override val agentEntries = MutableStateFlow(entries)
     override val cards = MutableStateFlow(false)
-<<<<<<< HEAD
     override var composerConnectors: FakeConnectors? = null
-=======
     override val cardsKnown = MutableStateFlow(true)
->>>>>>> 97d8d602d^
 
     /** Set to have the computer refuse the cards setting. */
     var refusesCards = false
