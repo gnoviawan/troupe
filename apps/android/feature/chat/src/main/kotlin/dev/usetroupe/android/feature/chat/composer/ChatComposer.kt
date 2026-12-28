@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -16,6 +17,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.feature.chat.transcript.EditMessageLabel
+import dev.usetroupe.android.feature.chat.work.WorkDock
 
 /**
  * A chat screen with the composer docked at the bottom: [transcript] fills the space above, the
@@ -31,7 +33,7 @@ fun ComposerScreen(
     voice: VoiceInput = rememberVoiceInput(state::dictationVocabulary),
     opening: ComposerOpening = rememberComposerOpening(),
     transcript: @Composable ColumnScope.() -> Unit = { Spacer(Modifier.weight(1f)) },
-    dock: @Composable () -> Unit = {},
+    dock: WorkDock? = null,
 ) {
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -43,11 +45,10 @@ fun ComposerScreen(
 }
 
 /**
- * The composer of a chat, 8dp from the sides and from the keyboard or navigation bar. Top to bottom:
- * notices, the labelled queue, what the agent waits on, then the shared [Composer]
- * (mockups `approval`, `c-question`, `c-queue`). The composer stays usable under every card: on a
- * short screen the queue leaves before the decision does, and a decision keeps its buttons. On a
- * view-only link one card replaces all of it (`c-view-only`).
+ * The composer of a chat, 8dp from the sides and from the keyboard or navigation bar: one tray ([composerTray]) on
+ * the surface of the shared [Composer]. The composer stays usable under every tray, and a tray keeps its buttons on a
+ * short screen. On a view-only link one card replaces all of it (`c-view-only`). [dock] is what the Work sheet around the chat says
+ * about the work.
  */
 @Composable
 fun ChatComposer(
@@ -57,7 +58,7 @@ fun ChatComposer(
     editor: ComposerEditor = PlainTextComposerEditor,
     voice: VoiceInput = rememberVoiceInput(state::dictationVocabulary),
     opening: ComposerOpening = rememberComposerOpening(),
-    dock: @Composable () -> Unit = {},
+    dock: WorkDock? = null,
 ) {
     Box(modifier.fillMaxWidth().composerRoot(top = 6.dp)) {
         val viewOnly = state.viewOnly
@@ -80,12 +81,7 @@ fun ChatComposer(
             voice = voice,
             focusRequester = inputFocus,
             opening = opening,
-            above = {
-                state.notice?.let { NoticeCard(it, state.agentName, onEvent) }
-                if (state.queue.isNotEmpty()) PromptQueuePanel(state.queue, onEvent)
-            },
-            tray = waiting(state, clock, onEvent, onOwnWords = { inputFocus.requestFocus() }),
-            dock = dock,
+            tray = composerTray(state, waiting(state, clock, onEvent, onOwnWords = { inputFocus.requestFocus() }), dock, onEvent),
             band = {
                 state.notice?.let { NoticeDock(it, onEvent) }
                 if (state.editing) EditMessageLabel(onCancel = { onEvent(ComposerEvent.CancelEdit) }, modifier = Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp))
@@ -168,7 +164,16 @@ fun ComposerOverlays(state: ComposerUiState, onEvent: (ComposerEvent) -> Unit) {
         onPicker = { onEvent(ComposerEvent.Picker(it)) },
     )
     // A sheet about a request leaves with it, also when another device answered.
-    SheetHost(state.permission?.takeIf { state.sheet == ComposerSheet.Command(it.requestId) }) { key(it.requestId) { CommandSheet(it, onEvent, state.folder) } }
-    SheetHost((state.sheet as? ComposerSheet.ConfirmAlways)?.takeIf { it.requestId == state.permission?.requestId }) { AlwaysAllowSheet(it, state.agentName, onEvent) }
+    SheetHost(state.permission?.takeIf { state.sheet == ComposerSheet.Command(it.requestId) }) {
+        key(it.requestId) { if (it.plan != null) PlanSheet(it, it.plan, onEvent) else CommandSheet(it, onEvent, state.folder) }
+    }
+    val confirm = (state.sheet as? ComposerSheet.ConfirmAlways)?.takeIf { it.requestId == state.permission?.requestId }
+    SheetHost(confirm.takeIf { state.permission?.plan == null }) { AlwaysAllowSheet(it, state.agentName, onEvent) }
+    SheetHost(confirm.takeIf { state.permission?.plan != null }) { StartPlanSheet(it, state.agentName, onEvent) }
+    val queueOpen = state.sheet == ComposerSheet.Queue
+    SheetHost(state.queue.takeIf { queueOpen && it.isNotEmpty() }) { QueueSheet(it, steer = state.canSteer, onEvent) }
+    // The last message went out: a later one does not bring the sheet back.
+    LaunchedEffect(queueOpen, state.queue.isEmpty()) { if (queueOpen && state.queue.isEmpty()) onEvent(ComposerEvent.CloseSheet) }
+    SheetHost((state.notice as? ComposerNotice.TurnError)?.takeIf { it.detailsOpen }) { FailureSheet(it, onEvent) }
     SheetHost(state.install?.takeIf { state.sheet == ComposerSheet.Install(it.requestId) }) { key(it.requestId) { InstallSheet(it, onEvent) } }
 }

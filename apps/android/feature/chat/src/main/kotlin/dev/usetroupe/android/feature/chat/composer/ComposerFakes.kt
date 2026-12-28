@@ -350,6 +350,41 @@ object ComposerFakes {
         ),
     )
 
+    /** `d-plan`: the agent wants to start with its plan (`switch_mode` with the plan as its input). */
+    val planAsked = mockupChat.copy(
+        busy = true,
+        permission = PermissionRequest(
+            requestId = "perm-plan",
+            toolTitle = "Ready to code?",
+            agentName = "Claude Code",
+            options = listOf(
+                PermissionChoice("acceptEdits", "Yes, and auto-accept edits", PermissionKind.AllowAlways),
+                PermissionChoice("default", "Yes, and manually approve edits", PermissionKind.AllowOnce),
+                PermissionChoice("plan", "No, keep planning", PermissionKind.RejectOnce),
+            ),
+            plan = """
+                # Rate limit the upload route
+
+                The limit lives in the config, so it changes without a deploy.
+
+                1. **Add a token bucket per user**
+                2. Return 429 with a retry time
+                3. Read the limit from the config
+                4. Cover the burst case in tests
+                5. Count requests without a user by address
+                6. Write one line in the changelog
+
+                Nothing else in the route changes.
+            """.trimIndent(),
+        ),
+    )
+
+    /** [count] messages that wait, with the turn's agent taking one into it when [steer] is set. */
+    fun waiting(count: Int, steer: Boolean = false): ComposerUiState {
+        val words = listOf("Use 429, not 503", "Add a test for a burst of 50", "Then write one line in the changelog", "Check the docs of the upload route too")
+        return working.copy(queue = List(count) { QueuedPrompt("w$it", words[it % words.size]) }, canSteer = steer)
+    }
+
     /** v2 `I1`: the turn failed with the provider's reason. */
     val turnFailed = mockupChat.copy(
         notice = ComposerNotice.TurnError(

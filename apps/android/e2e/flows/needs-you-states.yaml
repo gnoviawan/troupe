@@ -7,12 +7,14 @@
 #   with no free text allowed the card has no "Answer in my own words" row.
 # - `[ASK:elicitation]` sends a form, "Name the branch to test" (D3); Save accepts it and the
 #   agent writes `[ANSWERED elicitation accept]`.
+# - `[ASK:plan]` asks to leave plan mode with the plan as its input (V13): the card shows its steps, the
+#   sheet all of it, and Start asks once more before the agent edits without asking.
 # - Chat menu opens the chat menu (J1); Delete chat asks "Delete this chat?" in a sheet (J2),
 #   and Cancel keeps the chat.
 # - The server stops: after the reconnect escalation the open chat says its computer is
 #   offline (I6). The server starts again and Try again brings the chat back.
-# - `[FAIL]` fails the turn with a provider error (I1): the card names it and offers Retry.
-# Pass screenshots: permission, question, elicitation, failed-turn, chat-menu, delete-confirm,
+# - `[FAIL]` fails the turn with a provider error (I1): the card names it and offers Try again.
+# Pass screenshots: permission, question, elicitation, plan, plan-whole, plan-start, failed-turn-card, failed-turn, chat-menu, delete-confirm,
 # offline, back-online.
 appId: ${APP_ID}
 onFlowComplete:
@@ -91,7 +93,47 @@ onFlowComplete:
     notVisible: "Cancel turn"
     timeout: 30000
 
-# I1: a failed turn is a destructive card with the reason, Retry and Details.
+# V13: the plan. Start lets the agent edit without asking, so it says so first, in the agent's words.
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[ASK:plan][DURATION:240] C5 plan"
+- extendedWaitUntil:
+    visible: "Start with this plan?"
+    timeout: 30000
+- assertVisible: "Ask first"
+- assertVisible: "Not yet"
+- assertVisible: "Or say what to change"
+- takeScreenshot: plan
+- tapOn: "Read the whole plan"
+- extendedWaitUntil:
+    visible: "(?s).*Nothing else in the route changes.*"
+    timeout: 10000
+- takeScreenshot: plan-whole
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "(?s).*Nothing else in the route changes.*"
+    timeout: 10000
+- tapOn: "Start"
+- extendedWaitUntil:
+    visible: "Start without asking first?"
+    timeout: 10000
+- assertVisible: "Yes, and auto-accept edits"
+- takeScreenshot: plan-start
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "Start without asking first?"
+    timeout: 10000
+- tapOn: "Ask first"
+- extendedWaitUntil:
+    visible: "(?s).*ANSWERED plan default.*"
+    timeout: 30000
+- tapOn: "Cancel turn"
+- extendedWaitUntil:
+    notVisible: "Cancel turn"
+    timeout: 30000
+
+# I1: a failed turn is a red dot with the reason, Try again and Details, which open in a sheet.
 - runFlow:
     file: common/send.yaml
     env:
@@ -99,13 +141,21 @@ onFlowComplete:
 - extendedWaitUntil:
     visible: "Dismiss error"
     timeout: 30000
-- assertVisible: "Retry"
+- assertVisible: "Try again"
 - runFlow:
     when:
       visible: "Details"
     commands:
+      - takeScreenshot: failed-turn-card
       - tapOn: "Details"
-- takeScreenshot: failed-turn
+      - extendedWaitUntil:
+          visible: "What happened"
+          timeout: 10000
+      - takeScreenshot: failed-turn
+      - pressKey: back
+      - extendedWaitUntil:
+          notVisible: "What happened"
+          timeout: 10000
 - tapOn: "Dismiss error"
 - extendedWaitUntil:
     notVisible: "Dismiss error"

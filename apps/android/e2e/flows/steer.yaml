@@ -1,4 +1,4 @@
-# V08: "Send now" puts a queued message into the running turn when the agent takes one, and the turn
+# V08, V13: "Steer" puts a queued message into the running turn when the agent takes one, and the turn
 # goes on. The fake agent answers it with `[STEERED] <text>` (`_session/steering`).
 # Pass screenshots: steer-queued, steer-sent, steer-reopened.
 appId: ${APP_ID}
@@ -31,12 +31,13 @@ onFlowComplete:
     timeout: 30000
 - tapOn: "Message"
 - inputText: "V08 look at the tests too"
+- assertVisible: "Steer"
 - tapOn: "Queue message"
 - extendedWaitUntil:
-    visible: "Send next now: V08 look at the tests too"
+    visible: "Steer: V08 look at the tests too"
     timeout: 20000
 - takeScreenshot: steer-queued
-- tapOn: "Send next now: V08 look at the tests too"
+- tapOn: "Steer: V08 look at the tests too"
 - extendedWaitUntil:
     visible: "(?s).*\\[STEERED\\] V08 look at the tests too.*"
     timeout: 30000
@@ -44,7 +45,7 @@ onFlowComplete:
 - assertNotVisible:
     text: "V08 look at the tests too"
     index: 1
-- assertNotVisible: "Send next now: .*"
+- assertNotVisible: "Steer: .*"
 - assertNotVisible: "(?s).*CANCELLED after.*"
 - assertVisible: "Cancel turn"
 - takeScreenshot: steer-sent

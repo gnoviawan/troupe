@@ -198,7 +198,8 @@ private data class ComposerLocal(
     val pickerPath: List<ModelSheetRoute> = emptyList(),
     val pickerQuery: String = "",
     val dismissedError: String? = null,
-    val errorDetailsOpen: Boolean = false,
+    /** The failure whose details are open. Another one starts closed. */
+    val openError: String? = null,
     val localError: String? = null,
     val localErrorTitle: String = ChatViewModel.SEND_FAILED,
     /** The open question's picks, paging and submit state; the wire card only says what was asked. */
@@ -527,7 +528,7 @@ class ChatViewModel(
         },
     )
 
-    /** The live strip and the Work sheet around the open chat (F3b `ChatWorkScreen`). */
+    /** The work line and the Work sheet around the open chat (F3b `ChatWorkScreen`). */
     val work: StateFlow<ChatWorkUiState> = combine(projected, link, workLocal, ticks, git.changes) { p, link, w, now, gitChanges ->
         val i = p.inputs
         val id = i.chat?.id ?: chatId.value?.let(::SessionId)
@@ -593,7 +594,6 @@ class ChatViewModel(
             seen = id?.let { w.seen[it.value] }.orEmpty(),
             stopping = w.stopping,
             agentName = agentName,
-            parent = parentTitle,
             projection = projection,
             entries = i.entries,
             agentLogo = chatLogo,
@@ -899,9 +899,9 @@ class ChatViewModel(
             }
             WorkEvent.OpenGit -> _nav.tryEmit(ChatNav.OpenGit)
             WorkEvent.DiscardAll -> if (subagentId == null) discardAll()
-            // The subagent screen pops itself; this client has no editor (`canOpenFiles` is false);
+            // This client has no editor (`canOpenFiles` is false);
             // the screen opens its own Work sheet.
-            WorkEvent.OpenParent, is WorkEvent.OpenFile, is WorkEvent.OpenWork -> Unit
+            is WorkEvent.OpenFile, is WorkEvent.OpenWork -> Unit
         }
     }
 
@@ -983,10 +983,10 @@ class ChatViewModel(
                 pickerPath = next.picker.path,
                 pickerQuery = next.picker.query,
                 dismissedError = if (event == ComposerEvent.DismissError) (current.notice as? ComposerNotice.TurnError)?.message else l.dismissedError,
-                errorDetailsOpen = when (event) {
-                    ComposerEvent.ToggleErrorDetails -> !l.errorDetailsOpen
-                    ComposerEvent.DismissError -> false
-                    else -> l.errorDetailsOpen
+                openError = when (event) {
+                    ComposerEvent.ToggleErrorDetails -> (next.notice as? ComposerNotice.TurnError)?.takeIf { it.detailsOpen }?.message
+                    ComposerEvent.DismissError, ComposerEvent.RetryTurn -> null
+                    else -> l.openError
                 },
                 localError = if (event == ComposerEvent.DismissError) null else l.localError,
                 question = next.question ?: l.question,
@@ -1548,7 +1548,7 @@ class ChatViewModel(
                 ComposerNotice.TurnError(message = it, title = l.localErrorTitle, canRetry = l.localErrorTitle !in NOTHING_TO_SEND_AGAIN)
             }
                 ?: ChatMapping.notice(i.model, i.prompt)?.takeIf { i.pending == null && (it as? ComposerNotice.TurnError)?.message != l.dismissedError }
-            ).let { if (it is ComposerNotice.TurnError) it.copy(detailsOpen = l.errorDetailsOpen) else it }
+            ).let { if (it is ComposerNotice.TurnError) it.copy(detailsOpen = it.message == l.openError) else it }
         val emptyChat = i.pending == null && i.model?.items?.none { it is TranscriptItem.UserMessage } != false
         val armed = i.switch.armedTarget
         // Until the host has the new chat there is no session to change.
