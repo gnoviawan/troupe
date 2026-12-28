@@ -51,7 +51,7 @@ fn asked(seq: i64, id: &str, from: (&str, &str), name: &str, title: &str, fields
 /// Shop team's page with these entries.
 pub(super) fn show(s: &mut State, entries: &[Value], running: u32) {
     super::group_scenes::crew(s, super::group_scenes::groups());
-    s.crew.open_page(CrewPage::Group { id: "shop-team".into() });
+    s.crew.enter(CrewPage::Group { id: "shop-team".into() });
     s.crew_rooms_activity(&json!({"groups": [{"groupId": "shop-team", "running": running, "lastAt": at(8)}], "handoffsRev": 1}));
     s.crew_room_watched("group:shop-team", &json!({"groupId": "shop-team", "entries": entries, "hasMore": false, "canTakeBack": true}), false);
 }
@@ -197,7 +197,7 @@ fn hand_offs(s: &mut State, rows: Vec<Value>) {
 /// Bima, who still works on it.
 pub fn chat_hand_offs_scene(s: &mut State) {
     super::group_scenes::crew(s, super::group_scenes::groups());
-    s.crew.open_page(CrewPage::Member { id: "nina".into() });
+    s.crew.enter(CrewPage::Member { id: "nina".into() });
     s.crew.member_chat = MemberChat::Open { member_id: "nina".into(), chat_id: "crew-nina".into() };
     s.session.chat.loaded.insert("crew-nina".into());
     let group = format!("Group · Shop team\n\n{PROMO}");
@@ -285,5 +285,5 @@ pub fn activity_hand_offs_scene(s: &mut State) {
     ];
     rows.reverse();
     hand_offs(s, rows);
-    s.crew.open_page(CrewPage::Activity);
+    s.crew.enter(CrewPage::Activity);
 }

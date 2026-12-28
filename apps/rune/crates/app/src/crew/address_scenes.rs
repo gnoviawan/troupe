@@ -63,11 +63,11 @@ pub fn routine_chat_scene(s: &mut State) {
     let said = chat.acp.messages.get("crew-mia").cloned().unwrap_or_default();
     chat.acp.messages.insert(RUN_CHAT.into(), said);
     chat.loaded.insert(RUN_CHAT.into());
-    s.crew.open_page(CrewPage::Chat { session_id: RUN_CHAT.into() });
+    s.crew.enter(CrewPage::Chat { session_id: RUN_CHAT.into() });
 }
 
 fn opening(s: &mut State, id: &str) {
-    s.crew.open_page(CrewPage::Member { id: id.into() });
+    s.crew.enter(CrewPage::Member { id: id.into() });
     s.crew.member_chat = MemberChat::Opening { member_id: id.into(), attempt: s.crew.open_attempt };
 }
 
@@ -87,6 +87,6 @@ pub fn new_hire_opening_scene(s: &mut State) {
 /// `--scene crew-chat-failed`: the computer did not open the chat.
 pub fn chat_failed_scene(s: &mut State) {
     members_scene(s);
-    s.crew.open_page(CrewPage::Member { id: "leo".into() });
+    s.crew.enter(CrewPage::Member { id: "leo".into() });
     s.crew.member_chat = MemberChat::Error { member_id: "leo".into(), message: "offline".into() };
 }

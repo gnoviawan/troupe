@@ -311,11 +311,17 @@ impl State {
         self.mode = mode;
     }
 
-    /// Open a Crew page and remember it as this workspace's place.
+    /// Open a Crew page and remember it as this workspace's place. The workspace on screen stays:
+    /// Code goes to Crew only from a control that says so.
     pub fn open_page(&mut self, page: CrewPage) {
         self.crew_page = page.clone();
         self.last_crew_page = page;
+    }
+
+    /// The Crew workspace with `page` in it, for a scene or a test that starts there.
+    pub fn enter(&mut self, page: CrewPage) {
         self.mode = WorkspaceMode::Crew;
+        self.open_page(page);
     }
 
     /// Whose chat `chat` is, or None for a chat of the computer that no teammate owns.

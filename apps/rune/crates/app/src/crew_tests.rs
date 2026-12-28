@@ -144,6 +144,7 @@ fn crew_state_and_delta_replace_the_authoritative_view() {
 #[test]
 fn member_open_chat_reply_resolves_only_the_selected_members_home() {
     let mut s = connected();
+    s.crew.enter(model::crew::CrewPage::Today);
     s.open_crew_member("mia");
     let call = s.session.sync.last_call();
     assert!(matches!(

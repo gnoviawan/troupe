@@ -74,7 +74,7 @@ pub fn installed_scene(s: &mut State) {
             {"id":"bima","name":"Bima","avatar":"face2:3.1.0.2.0","title":"Bookkeeping","brain":{"agentId":"assistant"},"mcpServers":["sheets"]}
         ]
     })).expect("scene crew");
-    s.crew.open_page(CrewPage::Settings);
+    s.crew.enter(CrewPage::Settings);
     s.crew_apps.page = SettingsPage::Apps;
     let acp = &mut s.session.chat.acp;
     acp.mcp_servers = vec![

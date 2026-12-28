@@ -520,7 +520,7 @@ pub fn shell_scene(s: &mut State) {
     s.crew.groups.clear();
     s.crew_ui.approvals.heard = model::crew_requests::Heard::Answer;
     s.rail.live.heard = model::crew_requests::Heard::Answer;
-    s.crew.open_page(CrewPage::Today);
+    s.crew.enter(CrewPage::Today);
 }
 
 /// `--scene crew-shell-phone`: the same Today, for a narrow window.

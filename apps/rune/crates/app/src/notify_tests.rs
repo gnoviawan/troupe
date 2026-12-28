@@ -223,7 +223,7 @@ fn clicking_a_terminal_ping_selects_its_tab() {
 fn clicking_a_terminal_ping_comes_out_from_behind_crew() {
     let mut s = with_terminal();
     s.session.workspace.step(WorkspaceEvent::AddTerminalTab("pty-1".into(), None));
-    s.open_crew_page(model::crew::CrewPage::Today);
+    s.crew.enter(model::crew::CrewPage::Today);
     assert!(s.in_crew());
     s.notification_clicked(&Target::Terminal("pty-1".into()).encode());
     assert!(!s.in_crew());

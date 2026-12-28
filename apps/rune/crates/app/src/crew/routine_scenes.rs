@@ -355,7 +355,7 @@ pub fn today_columns_scene(s: &mut State) {
     members_scene(s);
     // A paused member has nothing coming up.
     s.crew.members.iter_mut().for_each(|m| m.paused = false);
-    s.crew.open_page(CrewPage::Today);
+    s.crew.enter(CrewPage::Today);
     let mut all = rows();
     all.push(routine("promo", "leo", "Weekend promo post", "0 10 * * *", today(DAY + 10 * HOUR)));
     all.push(routine("sales", "mia", "December sales so far", "0 12 * * *", today(DAY + 12 * HOUR)));

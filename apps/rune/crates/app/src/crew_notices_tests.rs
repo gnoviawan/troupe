@@ -140,7 +140,7 @@ fn a_loaded_chat_does_not_tell_what_the_list_on_screen_shows() {
         s.notify_tick(2.0, true);
         s.apply(requests_frame(more));
         s.notify_tick(3.0, true);
-        s.open_crew_page(CrewPage::Schedule);
+        s.crew.enter(CrewPage::Schedule);
         s.notify_tick(4.0, true);
         s.notify.sent.len()
     };

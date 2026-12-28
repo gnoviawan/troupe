@@ -16,7 +16,7 @@ fn activity(sessions: serde_json::Value) -> ChatActivity {
 #[test]
 fn switching_to_crew_and_back_restores_each_place() {
     let mut state = State::default();
-    state.open_page(CrewPage::Chat {
+    state.enter(CrewPage::Chat {
         session_id: "leo".into(),
     });
     assert_eq!(state.mode, WorkspaceMode::Crew);
@@ -48,11 +48,22 @@ fn switching_to_crew_and_back_restores_each_place() {
 }
 
 #[test]
+fn opening_a_page_of_crew_leaves_the_workspace_on_screen() {
+    let mut state = State::default();
+    state.open_page(CrewPage::Settings);
+    assert_eq!(state.mode, WorkspaceMode::Code);
+    state.switch(WorkspaceMode::Crew, None);
+    assert_eq!(state.crew_page, CrewPage::Settings, "Crew opens on it");
+    state.open_page(CrewPage::Today);
+    assert_eq!(state.mode, WorkspaceMode::Crew);
+}
+
+#[test]
 fn a_switch_to_the_mode_already_shown_does_nothing() {
     let mut state = State::default();
     state.switch(WorkspaceMode::Code, Some("tab".into()));
     assert_eq!(state.last_code_tab, None);
-    state.open_page(CrewPage::Settings);
+    state.enter(CrewPage::Settings);
     state.switch(WorkspaceMode::Crew, Some("tab".into()));
     assert_eq!(state.crew_page, CrewPage::Settings);
 }
@@ -196,7 +207,7 @@ fn home_chat_state_machine_ignores_stale_replies_and_can_retry() {
     assert!(matches!(s.member_chat, MemberChat::Error { .. }));
     s.begin_member_chat("mia");
     s.settle_member_chat("mia", s.open_attempt, Ok("home".into()));
-    s.open_page(CrewPage::Member { id: "mia".into() });
+    s.enter(CrewPage::Member { id: "mia".into() });
     assert_eq!(s.open_chat(), Some("home"));
 }
 
@@ -259,7 +270,7 @@ fn a_reconnect_to_the_same_host_keeps_the_place_and_rereads_the_view() {
         !state.relink("local"),
         "the first link has no place to keep"
     );
-    state.open_page(CrewPage::Member { id: "mia".into() });
+    state.enter(CrewPage::Member { id: "mia".into() });
     state.detailed = true;
     state
         .apply_watch(json!({"members":[{"id":"mia","name":"Mia"}],"readOnly":true}))

@@ -40,7 +40,7 @@ pub fn simple_scene(s: &mut State) {
         })
         .collect(),
     );
-    s.crew.open_page(CrewPage::Member { id: "mia".into() });
+    s.crew.enter(CrewPage::Member { id: "mia".into() });
     s.crew.member_chat = MemberChat::Open {
         member_id: "mia".into(),
         chat_id: "crew-mia".into(),
@@ -314,7 +314,7 @@ pub fn approval_settings_scene(s: &mut State) {
     // The scene is its own answer: nothing is read from a host.
     ui.asked = true;
     ui.devices_asked = true;
-    s.crew.open_page(CrewPage::Settings);
+    s.crew.enter(CrewPage::Settings);
 }
 
 /// Nobody acts without asking, and the page is open in one of the devices of the list.

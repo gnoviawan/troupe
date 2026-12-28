@@ -13,7 +13,7 @@ const MINUTE: i64 = 60_000;
 /// Mia's chat with these messages: id, role, words and time.
 fn chat(s: &mut State, messages: &[(&str, &str, &str, i64)], tools: &Value) {
     super::scenes::members_scene(s);
-    s.crew.open_page(CrewPage::Member { id: "mia".into() });
+    s.crew.enter(CrewPage::Member { id: "mia".into() });
     s.crew.member_chat = MemberChat::Open { member_id: "mia".into(), chat_id: "crew-mia".into() };
     s.session.chat.loaded.insert("crew-mia".into());
     let messages = messages.iter().map(|(id, role, words, at)| {
