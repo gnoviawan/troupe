@@ -180,9 +180,20 @@ fn sections_and_keys_fold() {
 }
 
 #[test]
+fn what_looks_like_a_tag_or_ends_a_block() {
+    assert_eq!(folds("a.py", "def f():\n    pass\n\"\"\"outside\nmore\n\"\"\"\nx = 1\n"), [(0, 2), (2, 5)], "a string beside the block");
+    assert_eq!(folds("a.tsx", "const f = <T ,>(x: T) => [\n  x,\n]\n"), [(0, 3)]);
+    assert_eq!(folds("a.tsx", "const f = <T extends U>(x: T) => [\n  x,\n]\n"), [(0, 3)]);
+    assert_eq!(folds("a.tsx", "const f = <Row extended>\n  [\n  ]\n</Row>\n"), [(0, 4)], "an attribute");
+    let area = "<section>\n<textarea>\n</section>\n</textarea>\nx\n</section>\n";
+    assert_eq!(folds("a.html", area), [(0, 6), (1, 4)]);
+    assert_eq!(folds("a.html", "<script>\n'</scripts>'\n[\n]\n</script>\n"), [(0, 5), (2, 4)]);
+}
+
+#[test]
 fn a_long_file_is_read_quickly() {
-    for (path, part) in [("a.tsx", "<A b={'c'}>d / e</A>;\n"), ("a.py", "if a:\n    b\n"), ("a.md", "# A\n\n- b\n"), ("a.html", "<p>\n<br>"), ("a.yml", "a:\n- b: 1\n"), ("a.rs", "'a {\n")] {
-        let text = Rope::from_str(&part.repeat(300_000 / part.len()));
+    for (path, part) in [("a.tsx", "<A b={'c'}>d / e</A>;\n"), ("a.py", "if a:\n    b\n"), ("a.md", "# A\n\n- b\n"), ("a.html", "<p>\n<br>"), ("a.yml", "a:\n- b: 1\n"), ("a.rs", "'a {\n"), ("a.ts", "("), ("b.html", "<a>")] {
+        let text = Rope::from_str(&(part.repeat(300_000 / part.len()) + &if part == "(" { "}" } else { "</b>" }.repeat(75_000)));
         let started = std::time::Instant::now();
         assert!(fold::spans_with(&text, fold::Lex::for_path(path)).len() < 200_000);
         let took = started.elapsed().as_secs_f64();

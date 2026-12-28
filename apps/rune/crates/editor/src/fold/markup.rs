@@ -1,11 +1,18 @@
 //! Folds of HTML: from the end of an opening tag to its closing tag, and the code in scripts and
 //! styles.
 
+use std::collections::HashMap;
+
 use super::{Lex, Span, code};
+
+/// Elements that hold text only, up to their own closing tag.
+const TEXT: &[&str] = &["script", "style", "textarea", "title"];
 
 pub(super) fn html(text: &[char]) -> Vec<Span> {
     let mut out = Vec::new();
     let mut open: Vec<(String, usize)> = Vec::new();
+    // How many of each are open, as a closing tag often has no mate.
+    let mut names: HashMap<String, usize> = HashMap::new();
     let (mut at, mut line) = (0, 0);
     // Where `end` is from `from` on, or the end of the text.
     let find = |from: usize, end: &str| {
@@ -25,21 +32,32 @@ pub(super) fn html(text: &[char]) -> Vec<Span> {
             let begins = line + text[at..end].iter().filter(|c| **c == '\n').count();
             if closes {
                 // What it holds and has no closing tag ends with it, as `<br>` and `<li>`.
-                if let Some(i) = open.iter().rposition(|(other, _)| *other == name) {
+                let is_open = names.get(&name).is_some_and(|count| *count > 0);
+                let mate = if is_open { open.iter().rposition(|(other, _)| *other == name) } else { None };
+                if let Some(i) = mate {
                     if line > open[i].1 {
                         out.push(Span { start: open[i].1, end: line + 1 });
                     }
-                    open.truncate(i);
+                    for (ended, _) in open.drain(i..) {
+                        names.entry(ended).and_modify(|count| *count -= 1);
+                    }
                 }
                 end
             } else if text[..end].ends_with(&['/', '>']) {
                 end
             } else {
                 open.push((name.clone(), begins));
-                if name == "script" || name == "style" {
-                    let close = find(end, &format!("</{name}"));
-                    let lex = if name == "style" { Lex::Css } else { Lex::Script { jsx: false } };
-                    out.extend(code::scan(&text[end..close], lex, begins));
+                *names.entry(name.clone()).or_default() += 1;
+                if TEXT.contains(&name.as_str()) {
+                    let mut close = find(end, &format!("</{name}"));
+                    while text.get(close + 2 + name.len()).is_some_and(|c| c.is_alphanumeric() || *c == '-') {
+                        close = find(close + 1, &format!("</{name}"));
+                    }
+                    match name.as_str() {
+                        "style" => out.extend(code::scan(&text[end..close], Lex::Css, begins)),
+                        "script" => out.extend(code::scan(&text[end..close], Lex::Script { jsx: false }, begins)),
+                        _ => {}
+                    }
                     close
                 } else {
                     end

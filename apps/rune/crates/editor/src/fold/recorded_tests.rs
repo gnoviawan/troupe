@@ -24,8 +24,11 @@ fn codemirrors_folds_are_offered() {
             let want = folds.iter().find(|fold| fold[0] == line).map(|fold| (fold[1] + 1).min(last));
             let got = opening(&spans, line).map(|span| span.end);
             let shown = text.line(line).to_string();
-            // Rune also folds what is in any brackets, and comments in every language.
-            let more = want.is_none() && code && (shown.contains(['(', '[', '{']) || shown.contains("/*"));
+            // Rune also folds any brackets, and comments in every language: from the line that
+            // opens them to the one that closes them.
+            let closing = got.map(|end| text.line(end - 1).to_string()).unwrap_or_default();
+            let pairs = [('(', ")"), ('[', "]"), ('{', "}"), ('*', "*/")];
+            let more = want.is_none() && code && pairs.iter().any(|(open, close)| shown.contains(*open) && closing.contains(close));
             assert!(got == want || more, "{name}, line {}: {shown}folds to {got:?}, CodeMirror to {want:?}\n{text}", line + 1);
         }
     }

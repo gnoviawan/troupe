@@ -21,16 +21,18 @@ import { EditorState } from '@codemirror/state'
 
 /** As `use-codemirror.ts` picks them. */
 const LANGUAGES: Record<string, () => LanguageSupport> = {
-  ts: () => javascript({ typescript: true }),
+  ts: () => javascript({ typescript: true, jsx: true }),
   tsx: () => javascript({ typescript: true, jsx: true }),
-  js: () => javascript(),
+  js: () => javascript({ jsx: true }),
+  jsx: () => javascript({ jsx: true }),
   json,
   css,
   html: () => html(),
   md: () => markdown(),
   py: python,
   rs: rust,
-  yml: yaml
+  yml: yaml,
+  yaml
 }
 
 const [target, ...files] = process.argv.slice(2)
@@ -42,7 +44,9 @@ if (!target || !files.length) {
 const rows = files.map((file) => {
   const doc = readFileSync(file, 'utf8')
   const extension = file.slice(file.lastIndexOf('.') + 1)
-  const parsed = EditorState.create({ doc, extensions: LANGUAGES[extension]() })
+  const language = LANGUAGES[extension]
+  if (!language) throw new Error(`${file}: no language for .${extension}`)
+  const parsed = EditorState.create({ doc, extensions: language() })
   ensureSyntaxTree(parsed, doc.length, 60_000)
   // A tree that is parsed on demand counts from the next state on.
   const state = parsed.update({ selection: { anchor: 0 } }).state

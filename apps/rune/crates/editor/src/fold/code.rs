@@ -252,6 +252,8 @@ impl Scan<'_> {
             Lex::Python => {
                 let triple = quote.to_string().repeat(3);
                 if self.is_next(&triple) {
+                    // The line it begins on is code, whatever lines it takes.
+                    self.mark(quote);
                     return self.whole(|s| {
                         s.skip(3);
                         s.skip_past(&triple, true);
@@ -310,7 +312,11 @@ impl Scan<'_> {
             Some((Open::Bracket(b), _)) if b == open => {}
             Some((Open::Interpolation, _)) if c == '}' => self.mode = Mode::Template,
             Some((Open::Expression(mode), _)) if c == '}' => self.mode = mode,
-            _ => return self.skip(1),
+            _ => {
+                // They have no mate before this `}` either, so they aren't looked at again.
+                self.stack.truncate(self.stack.len() - depth);
+                return self.skip(1);
+            }
         }
         self.stack.truncate(self.stack.len() - depth - 1);
         self.fold(found.map_or(self.line, |(_, line)| line));
@@ -341,9 +347,10 @@ impl Scan<'_> {
         let name = |c: &char| c.is_alphanumeric() || "_$.-:".contains(*c);
         let rest = &self.text[self.at + 1..];
         let length = rest.iter().take_while(|c| name(c)).count();
-        let after: String = rest[length..].iter().take(9).collect();
+        let space = rest[length..].iter().take_while(|c| c.is_whitespace()).count();
+        let after: String = rest[length + space..].iter().take(8).collect();
         let first = rest.first().copied().unwrap_or(' ');
-        first == '>' || ((first.is_alphabetic() || first == '_') && !after.starts_with(',') && !after.starts_with(" extends "))
+        first == '>' || ((first.is_alphabetic() || first == '_') && !after.starts_with(',') && !(space > 0 && after == "extends "))
     }
 
     fn open_tag(&mut self) {
