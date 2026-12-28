@@ -273,6 +273,7 @@ fn phone_drawer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
         .w_full()
         .h_full()
         .fill(t.colors.background)
+        .children(shell::caption_band())
         .child(rail::body(s, t, false, 0.0, None, layer, true))
         .modal_surface(true, |s: &mut State| s.close(crate::DRAWER))
 }

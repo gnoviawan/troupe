@@ -44,7 +44,7 @@ Members are not on the host yet. The shell draws `CrewMemberView` with an empty 
 
 On Windows, and on a Linux desktop that leaves the frame to the app, minimize, maximize and close are drawn over the view's top right corner: 138 points on Windows, over the 44 point top row. Code has a tool strip there. Crew has none, so its own bar ends before them.
 
-`crew/page.rs` makes that room, once. A page returns a `Page` (its bar, its body and, for a page with a second column, that column's bar) and only `Page::desktop` lays it out: the bar that reaches the corner gets the room, and a page without a bar gets an empty one. A page cannot be drawn without it, so a new page has nothing to remember. The kit's right and top sheets do the same with `ui::shell::caption_width`.
+`crew/page.rs` makes that room, once. A page returns a `Page` (its bar, its body and, for a page with a second column, that column's bar) and only `Page::desktop` lays it out: the bar that reaches the corner gets the room, and a page without a bar gets an empty one. A page cannot be drawn without it, so a new page has nothing to remember. What the kit draws over the page (sheets, a tall dialog in a small window, a table, diagram or image over the whole window) does the same with `ui::shell::caption_width` and `caption_band`.
 
 - A group's page in Code asks for no room: the row of tabs is between it and the buttons. Its rows do not move the window either, because they are not the window's top.
 - The free part of the bar, the room under the buttons included, moves the window, and a double press maximizes it.

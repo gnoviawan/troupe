@@ -538,6 +538,7 @@ pub(crate) fn drawer(s: &State, t: &'static Tokens) -> El {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .offset(s.phone.swipe.offset(), 0.0)
         .fill(c.background)
+        .children(ui::shell::caption_band())
         .child(swipe_region(head))
         .child(swipe_region(host_row))
         .child(swipe_region(tabs))
