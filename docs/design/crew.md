@@ -49,7 +49,7 @@ On Windows, and on a Linux desktop that leaves the frame to the app, minimize, m
 - A group's page in Code asks for no room: the row of tabs is between it and the buttons. Its rows do not move the window either, because they are not the window's top.
 - The free part of the bar, the room under the buttons included, moves the window, and a double press maximizes it.
 - A name shortens before a control gives way. "About <name>" shows its words where the bar has room for them, and is an icon with a tooltip where it has not.
-- A page's paused or read-only banner is under its bar, as on a phone. On a conversation "Your crew is paused" is one line, 36 px tall and 44 on a phone, and not the card of the other pages (`Page::strip`).
+- A page's paused or read-only banner is the first row under its bar, in the page's own column and as wide as that (`page::column` knows each page's). On a conversation "Your crew is paused" is one line, 36 px tall and 44 on a phone, and not the card of the other pages (`Page::strip`).
 
 `window_buttons_tests.rs` draws every scene the app knows, Crew's and Code's, in a wide and a narrow window with the buttons over it, and fails with the name of the scene and of the element under them. A screen with no scene of its own goes in its `PLACES`. `crew-member-window-buttons` and `crew-group-window-buttons` show the buttons in the pictures CI makes. They are a drawn stand-in, because a headless Linux window has none.
 
@@ -85,7 +85,7 @@ Code's rail has a Crew section: the title opens the Crew page, the chevron folds
 
 The `workspace` record says nothing of group tabs, because React shares it and Crew's data stays out of it. This device's Crew place (`crew/workspace`, `groupTabs`) keeps them by project and pane, and they go back into the panes once both records are read.
 
-Code goes to the Crew workspace only from a control that says so: the workspace menu and its shortcut, "Open Crew workspace", a phone drawer's "Open Crew", "Open in Crew" on a member's card, "Settings in Crew" on the Members table, and the ones that set up an app ("Add an app in Crew", "Sign in in Crew", "Fix in Crew"). It opens only that page, not the one that was last open in Crew, so nobody's agent starts for it. On a phone, Back there says "Back to Code" and returns, to the Crew page when that was open.
+Code goes to the Crew workspace only from a control that says so: the workspace menu and its shortcut, "Open Crew workspace", a phone drawer's "Open the Crew workspace", "Open in Crew" on a member's card, "Settings in Crew" on the Members table, and the ones that set up an app ("Add an app in Crew", "Sign in in Crew", "Fix in Crew"). It opens only that page, not the one that was last open in Crew, so nobody's agent starts for it. "Back to Code", first in the bar on a computer and the arrow on a phone, returns, to the Crew page when that was open. Escape does not.
 
 The hire form has one body, `editor::form`, which is as tall as its fields and scrolls nothing. The page around it scrolls once and keeps Cancel and Hire under the scroller, so they are always on screen. On a phone a hire is two steps: the jobs, then the form under the picked job's name, with an arrow back that keeps what was typed. A card shows the face the form will get. "Someone else" is the card with nothing written: its words are the user's, and an empty one is sent as "Your job is ...". Hire is off until there is a name. "Edit name and face" and "What Mia thinks with" are two sheets that each write only what they show.
 
@@ -161,7 +161,7 @@ The list (`crew_handoffs`, the last 100 of the whole crew) is read while Today, 
 
 The host lists at most 100 runs, 100 hand-offs and 50 resolved requests, Code chats' included. When that may leave out part of what a page shows, Activity and Schedule say "Shows the last …", counts read "3+" or "At least 3", hand-offs have a line of their own, and an empty segment speaks only of what was listed. A full list that reaches back past the page's days is not cut, and nothing is said. A host without the ledger shows runs only, and one without routines shows requests only.
 
-On a phone both pages sit under the shell's header and above its tab bar. A schedule row has two lines, the routine and "Leo, every day at 08:00", and a time at the right only today. Activity's filter scrolls sideways on a line of its own, and a button stands under the time. Schedule has a tab; Activity is a row in the list the Crew tab opens. Both pages read when they open, never at boot. Snapshot scenes: `crew-schedule`, `crew-schedule-all`, `crew-schedule-empty`, `crew-schedule-failed`, `crew-activity`, `crew-activity-needs-you`, `crew-activity-failed`, `crew-activity-search`, `crew-activity-no-match`, `crew-activity-times`, `crew-activity-handoffs`, and for event routines `crew-routines`, `crew-routines-failing` and `crew-routine-sign-in`.
+On a phone both pages sit under the shell's header. A schedule row has two lines, the routine and "Leo, every day at 08:00", and a time at the right only today. Activity's filter scrolls sideways on a line of its own, and a button stands under the time. Schedule has a tab; Activity is in the menu of the Crew tab's page. Both pages read when they open, never at boot. Snapshot scenes: `crew-schedule`, `crew-schedule-all`, `crew-schedule-empty`, `crew-schedule-failed`, `crew-activity`, `crew-activity-needs-you`, `crew-activity-failed`, `crew-activity-search`, `crew-activity-no-match`, `crew-activity-times`, `crew-activity-handoffs`, and for event routines `crew-routines`, `crew-routines-failing` and `crew-routine-sign-in`.
 
 ## Ideas and looking around
 
@@ -265,4 +265,16 @@ Ctrl+Shift+1 opens Code. Ctrl+Shift+2 opens Crew. Cmd replaces Ctrl on macOS.
 
 Ctrl/Cmd+1–9 without Shift already pick projects, so the workspace switch uses Shift. Those chords are unused on the desktop, web, and macOS default shortcut maps.
 
-The same switch is on the menu that opens from the Troupe mark at the top-left of the rail. A collapsed Code rail with no traffic lights still shows the expand control in the mark's place; the shortcut still switches. On a phone, Code's drawer has an Open Crew row, and Crew's rail is the drawer, which the Crew tab opens. Today's phone header has the same mark and menu. The menu names both workspaces with a glyph and a line about each. The one you are in has the 10% fill and no tick, and a phone shows no shortcut. A chat and the hire form take the whole phone screen: one header with a way back, and no tab bar.
+The same switch is on the menu that opens from the Troupe mark at the top-left of the rail. A collapsed Code rail with no traffic lights still shows the expand control in the mark's place; the shortcut still switches. On a phone, Code's drawer has the row "Open the Crew workspace", and Today's header has the same mark and menu. The menu names both workspaces with a glyph and a line about each. The one you are in has the 10% fill and no tick, and a phone shows no shortcut.
+
+## The frame of a phone, and addresses
+
+A phone's tab bar is on Today, Crew and Schedule and on no other page. **Crew** is the rail as a page (`crew/phone_lists.rs`): the people, then the groups, "+" to hire, and a menu with Activity, Settings and Open Code. **Settings** there is a list of its pages. Every other page has a 44 px arrow at the left whose label says where it goes: "Back to Crew", "Back to Settings", "Back to the chat". It goes to the page the user came from, else to the one the page belongs to. A teammate's header is the arrow, the teammate, who opens About, and a menu with "Show every step".
+
+Every page of Crew has an address (`model::crew_route`): `#/crew`, `#/crew/people`, `schedule`, `activity`, `done`, `hire`, `m/<id>`, `m/<id>/about`, `g/<id>`, `g/<id>/about`, `chat/<id>`, `settings`, and `settings/approvals`, `apps` or `initiative`. The browser's Back and a phone's own Back take the same way as the arrow, and the arrow adds no entry. Back closes a sheet that is open over the page first. An address of someone who is gone opens Today. While a page of Crew is on screen only that page decides the URL (`crew/places.rs`).
+
+A teammate's own chat is always their page. A chat that a routine works in is a page of its own, with the teammate and "From the routine “Morning inbox sweep”" in its header.
+
+A chat on its way shows nothing for 300 ms and then the shape of two lines. A teammate who was just hired is drawn with "Ana is getting ready…". One that did not open says "Ana's chat didn't open. Check that your computer is on, then try again." with Try again (`crew/chat_wait.rs`).
+
+Snapshot scenes: `crew-rail-phone`, `crew-people-menu`, `crew-people-empty`, `crew-settings-list`, `crew-member-menu`, `crew-from-code`, `crew-chat-paused`, `crew-chat-routine`, `crew-chat-opening`, `crew-chat-hired`, `crew-chat-failed`.

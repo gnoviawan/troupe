@@ -129,7 +129,7 @@ const PLACES: [(&str, Scene); 16] = [
     }),
     ("a chat that is no member's", |s| {
         crew::simple_scene(s);
-        s.open_crew_chat("crew-mia");
+        s.open_crew_chat("run-sweep");
     }),
     ("a member who left", |s| {
         crew::simple_scene(s);
@@ -179,9 +179,9 @@ const SLIM_PLACES: [(&str, Scene); 7] = [
     ("Today", crew::members_scene),
     ("a member's chat", crew::simple_scene),
     ("a group", crew::group_chat_scene),
-    ("Crew's navigation", |s| {
+    ("the Crew page", |s| {
         crew::simple_scene(s);
-        s.overlays.open(crate::DRAWER);
+        s.open_phone_people();
     }),
     ("Code's navigation", |s| {
         *s = crate::tests::loaded();

@@ -381,6 +381,7 @@ impl State {
             self.crew_address_sync();
             return;
         }
+        self.crew_address.settle = false;
         if self.session.chat_route.queued.is_some() && !self.address_held() {
             let write = self.session.chat_route.queued.take();
             self.chat_route_write(write);
