@@ -840,6 +840,8 @@ pub(super) async fn drive_connection(
                 // Looked at after the member: one let go in between counts.
                 let member_left = member_id.is_none() && crew.as_ref().is_some_and(|store| store.member_left(&chats));
                 let place_asks = crew.as_ref().is_some_and(|store| chats.iter().any(|chat| store.asks_for_its_place(chat)));
+                let is_own_idea = crew.as_ref().is_some_and(|store| chats.iter().any(|chat| store.is_for_own_ideas(chat)));
+                let for_a_teammate = crew.as_ref().is_some_and(|store| chats.iter().any(|chat| store.asks_without_a_turn(chat)));
                 // The turn that began the work: a sub-agent's own, or that of
                 // what the chat does or did last, for the host goes on with a
                 // turn under other ids and work outlives its turn.
@@ -852,10 +854,10 @@ pub(super) async fn drive_connection(
                 let child_asks = child_work.iter().chain(&beside).any(|turn| crate::crew::rooms::asks_first(turn));
                 let turn_id = child_work.or_else(|| crate::crew::rooms::work_turn(&session_string, active));
                 let asks_first = member_id.is_some()
-                    && (place_asks || child_asks || turn_id.as_deref().is_some_and(crate::crew::rooms::asks_first));
+                    && (place_asks || child_asks || turn_id.as_deref().map_or(for_a_teammate, crate::crew::rooms::asks_first));
                 let (kind, tool_name, title, mut guard_context) = perm_state.lock().crew_tool_details(session_id.0.as_ref(), &tool_call);
                 guard_context.began_alone = member_id.is_some()
-                    && (beside.iter().any(|turn| crate::crew::rooms::began_alone(turn))
+                    && (is_own_idea || beside.iter().any(|turn| crate::crew::rooms::began_alone(turn))
                         || turn_id.as_deref().map_or_else(crate::crew::rooms::cannot_tell_work, crate::crew::rooms::began_alone));
                 guard_context.own_tool = crate::crew::host_tools::never_asks(tool_call.meta.as_ref());
                 let kind = kind.and_then(|k| serde_json::to_value(k).ok()).and_then(|v| v.as_str().map(str::to_string));

@@ -271,8 +271,8 @@ impl MemberChats for HostMemberChats {
         let Some(crew) = super::installed().map(|crew| crew.state()) else {
             return futures::future::ready(StartOutcome::Unknown).boxed();
         };
-        let chat = super::initiative::home_chat(&crew, hire);
-        super::initiative::find_turn(self.acp.persistence(), chat, turn_id).boxed()
+        let chats = super::initiative::idea_chats(&crew, hire);
+        super::initiative::find_turn(self.acp.persistence(), chats, turn_id).boxed()
     }
 
     fn rules(&self, hire: &Hire) -> Vec<LookRule> {

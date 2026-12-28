@@ -27,6 +27,7 @@ pub use hand_offs::Ask;
 use hand_offs::UNREPORTED;
 mod late;
 pub use late::Late;
+mod outside;
 mod take_back;
 pub use take_back::TakeBack;
 

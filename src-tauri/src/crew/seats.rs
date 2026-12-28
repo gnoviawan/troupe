@@ -222,16 +222,36 @@ impl CrewStore {
     }
 
     /// Whether `chat` is for a group that has its members ask before they
-    /// act. One that is being deleted, or whose group is not there, asks too.
+    /// act, or for what the member begins by itself. One that is being
+    /// deleted, or whose group is not there, asks too.
     #[must_use]
     pub fn asks_for_its_place(&self, chat: &str) -> bool {
         self.place_asks_for(chat).is_some()
+    }
+
+    /// Whether `chat` is for what the member begins by itself: nobody asked for
+    /// anything that is done there.
+    #[must_use]
+    pub fn is_for_own_ideas(&self, chat: &str) -> bool {
+        self.place_of(chat) == Some(Place::Initiative)
+    }
+
+    /// Whether `chat` is for what teammates hand over. Who has the member ask
+    /// there goes by the turn (`rooms::turn_asks_for`). Before the first one,
+    /// and whenever the host does not know which it is, the work may be that of
+    /// a teammate who asks first.
+    #[must_use]
+    pub fn asks_without_a_turn(&self, chat: &str) -> bool {
+        self.place_of(chat) == Some(Place::Teammates)
     }
 
     /// Who has the member ask in `chat` because of what the chat is for,
     /// whatever turn runs there.
     pub(super) fn place_asks_for(&self, chat: &str) -> Option<AsksFor> {
         let seat = self.seat(chat)?;
+        if seat.place == Place::Initiative {
+            return Some(AsksFor::Alone);
+        }
         let group = seat.place.group()?;
         let state = self.state.lock();
         let Some(group) = state.group(group).filter(|_| seat.stand != Stand::Gone) else {
@@ -241,8 +261,8 @@ impl CrewStore {
         asks.then(|| AsksFor::Group(group.name.clone()))
     }
 
-    /// Who works in `chat` and where, as in "Raka in Shop team"; `None` for a
-    /// chat that is personal or no member's.
+    /// Who works in `chat` and where, as in "Raka in Shop team" or "Raka for
+    /// teammates"; `None` for a chat that is personal or no member's.
     #[must_use]
     pub fn place_title(&self, chat: &str) -> Option<String> {
         let seat = self.seat(chat).filter(|seat| !seat.place.is_personal())?;
@@ -261,7 +281,11 @@ impl CrewStore {
         let group = seat.place.group().filter(|_| seat.stand != Stand::Gone);
         Some(match group.and_then(|id| state.group(id)) {
             Some(group) => format!("{name} in {}", group.name),
-            None => name,
+            None => match seat.place {
+                Place::Teammates => format!("{name} for teammates"),
+                Place::Initiative => format!("{name} on ideas"),
+                Place::Group { .. } | Place::Personal => name,
+            },
         })
     }
 }

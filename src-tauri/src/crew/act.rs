@@ -5,8 +5,9 @@
 //! the approvals that nobody asked for the work. Logs carry ids and reasons,
 //! never what an idea says.
 
-use super::initiative::{hire, home_chat, send_idea, IdeaHost};
+use super::initiative::{hire, send_idea, IdeaHost};
 use super::model::CrewState;
+use super::place::Place;
 use super::post::{is_paused, StartError};
 use super::rooms;
 use crate::automation::engine::LookRule;
@@ -52,7 +53,9 @@ pub(super) async fn start_one(host: IdeaHost, whose: Hire, ideas: Vec<KeptIdea>)
         return;
     };
     let id = &idea.id;
-    let moves = home_chat(&crew, &whose).is_some_and(|chat| host.acp.is_host_moving(&chat));
+    let member = crew.member(whose.member.as_str());
+    let chat = member.and_then(|member| crew.chat_in(member, &Place::Initiative));
+    let moves = chat.is_some_and(|chat| host.acp.is_host_moving(chat));
     if moves || is_paused(&crew, whose.member.as_str()) {
         log::info!("[crew-act] idea {id} stays a suggestion: the member is held");
         return;
@@ -100,7 +103,7 @@ async fn begin(host: IdeaHost, idea: Idea) {
 /// stopped it or refused what it asked. The host may cut the turn off and go
 /// on with it on another account; that is no end.
 async fn follow(host: IdeaHost, whose: Hire, chat: String, turn: String, running: RunningPrompt) {
-    let stopped = rooms::was_stopped(&chat, &turn);
+    let stopped = rooms::own_work_in(&chat, &turn);
     if complete_prompt_turn(&host.acp, running).await.is_err() {
         log::warn!("[crew-act] a turn of {} failed", whose.member);
     }

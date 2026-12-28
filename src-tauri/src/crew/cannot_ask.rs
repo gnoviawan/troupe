@@ -87,6 +87,10 @@ impl CannotAsk {
                 "A sub-agent of {member} still works, and Troupe cannot tell whether it has to \
                  ask first, so this was not sent"
             ),
+            Some(AsksFor::Teammate(name)) => format!(
+                "This came from {name}, who asks first, so {member} has to ask too, and this was \
+                 not sent"
+            ),
             Some(AsksFor::Alone) => {
                 format!("{member} asks first in work it starts by itself, so this was not sent")
             }
@@ -153,6 +157,10 @@ impl CannotAsk {
                 format!("set both the group {group} and {member} to \"Just do it\"")
             }
             Some(AsksFor::Group(group)) => format!("set the group {group} to \"Just do it\""),
+            Some(AsksFor::Teammate(name)) if self.member_asks => {
+                format!("set both {name} and {member} to \"Just do it\"")
+            }
+            Some(AsksFor::Teammate(name)) => format!("set {name} to \"Just do it\""),
             Some(AsksFor::Helper(_)) => "wait until that sub-agent is done".to_string(),
             Some(AsksFor::Alone | AsksFor::Unknown) => format!("send {member} a new message"),
         }
