@@ -20,6 +20,8 @@
  *                          does not end within 5 s (a pending permission) keeps running.
  *   POST /chats/rename?sessionId=&title=   rename a chat as another device would
  *   POST /chats/archive?sessionId=&archived=1|0   archive a chat, or bring it back, as the desktop does
+ *   GET  /chats/places     what the computer holds of them: {layout, places: {<sessionId>: {pinKey?, archivedAt?}}},
+ *                          layout false while no desktop made one
  *   POST /chats/switch?sessionId=&draft=   switch that chat from Fake Longrun to Fake Second the way
  *                          the PWA does (spawn, create, record_agent_switch, handoff send_prompt);
  *                          waits up to 30 s for the handoff turn: {sessionId, sourceId, summaryText}
@@ -129,7 +131,7 @@ const run = promisify(execFile)
 
 /** The stored `shared/cas/sidebar/layout` value, as far as `/chats/archive` reads it. */
 interface SidebarRecord {
-  data: { chats: Record<string, { archivedAt?: number }>; [field: string]: unknown }
+  data: { chats: Record<string, { archivedAt?: number; pinKey?: string }>; [field: string]: unknown }
   [field: string]: unknown
 }
 
@@ -828,6 +830,19 @@ class Fixture {
     }
   }
 
+  /** The pins and the archive every device of the host shares. */
+  async places(): Promise<Record<string, unknown>> {
+    const ws = await Ws.open()
+    try {
+      const { value } = await ws.request<{ value?: SidebarRecord | null }>('store_read', {
+        key: 'shared/cas/sidebar/layout'
+      })
+      return { layout: value != null, places: value?.data.chats ?? {} }
+    } finally {
+      ws.close()
+    }
+  }
+
   /**
    * Switches [sessionId] from Fake Longrun to Fake Second in place, as the PWA's `switchAgent` does
    * (`src/renderer/stores/acp-store/slices/switch.ts`): spawn the target, create the new session in
@@ -1107,6 +1122,8 @@ async function main(): Promise<void> {
           }
           case 'GET /chats':
             return json({ chats: await fixture.chats() })
+          case 'GET /chats/places':
+            return json(await fixture.places())
           case 'POST /chats/rename': {
             const sessionId = url.searchParams.get('sessionId') ?? ''
             const title = url.searchParams.get('title') ?? ''

@@ -54,6 +54,41 @@ class HomeModelTest {
         assertEquals(listOf(3, null, null, null, null), home.groups().map { it.count })
     }
 
+    private fun changed(vararg ids: String, change: (HomeChat) -> HomeChat) = HomeSamples.chats.map { if (it.id in ids) change(it) else it }
+
+    @Test
+    fun aPinnedChatLeadsItsGroup() {
+        val chats = changed("footer", "rate", "notes", "faq") { it.copy(pinned = true) }
+        val home = build(HomeSamples.input(chats))
+        assertEquals(
+            mapOf(
+                HomeGroupKind.NeedsYou to listOf("footer", "cache", "hooks"),
+                HomeGroupKind.Working to listOf("rate", "flaky"),
+                HomeGroupKind.Today to listOf("notes", "dark", "regex"),
+                HomeGroupKind.Yesterday to listOf("deps", "search"),
+                HomeGroupKind.Earlier to listOf("faq", "types"),
+            ),
+            home.ids(),
+        )
+        assertTrue(home.chat("notes").row.pinned)
+        val now = HomeOrder(lead = "cache", working = listOf("flaky", "rate"))
+        assertEquals("a pin moves a working chat up, the card stays", listOf("cache", "footer", "hooks") to listOf("rate", "flaky"), build(HomeSamples.input(chats), now).ids().let { it[HomeGroupKind.NeedsYou] to it[HomeGroupKind.Working] })
+        val projects = build(HomeSamples.byProject.copy(chats = changed("dark") { it.copy(pinned = true) })).body as HomeBody.Projects
+        assertEquals("dark", projects.groups.first { it.name == "troupe-web" }.chats.first().id)
+    }
+
+    @Test
+    fun aChatBroughtBackFromTheArchiveIsWhereItWas() {
+        val order = HomeOrder(working = listOf("rate", "flaky"))
+        val before = build(HomeSamples.input(), order)
+        val gone = build(HomeSamples.input(changed("flaky", "regex") { it.copy(archived = true) }), before.order)
+        assertEquals(listOf("rate"), gone.ids()[HomeGroupKind.Working])
+        assertEquals(listOf("dark", "notes"), gone.ids()[HomeGroupKind.Today])
+        val back = build(HomeSamples.input(HomeSamples.chats + chat("new", 0, RowStatus.Working)), gone.order)
+        assertEquals("another chat began to work meanwhile", listOf("new", "rate", "flaky"), back.ids()[HomeGroupKind.Working])
+        assertEquals(listOf("dark", "regex", "notes"), back.ids()[HomeGroupKind.Today])
+    }
+
     @Test
     fun aRowSaysWhereItRunsAndWhatHappens() {
         val home = build(HomeSamples.input())

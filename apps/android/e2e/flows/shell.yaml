@@ -139,7 +139,7 @@ appId: ${APP_ID}
       VIEW: Inbox
 - tapOn: "(?s).*U02 needs you, Needs you, .*"
 - extendedWaitUntil:
-    visible: "More options"
+    visible: "Chat menu"
     timeout: 30000
 - assertNotVisible: "Search chats"
 - extendedWaitUntil:
@@ -220,7 +220,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "(?s).*Replied to:.*U02 composer send.*"
     timeout: 60000
-- assertVisible: "More options"
+- assertVisible: "Chat menu"
 - takeScreenshot: composer-reply
 - stopRecording
 
@@ -229,13 +229,13 @@ appId: ${APP_ID}
 - back
 - runFlow:
     when:
-      visible: "More options"
+      visible: "Chat menu"
     commands:
       - back
 - extendedWaitUntil:
     visible: "Search chats"
     timeout: 10000
-- assertNotVisible: "More options"
+- assertNotVisible: "Chat menu"
 - takeScreenshot: back-chat
 - tapOn: "Files"
 - extendedWaitUntil:

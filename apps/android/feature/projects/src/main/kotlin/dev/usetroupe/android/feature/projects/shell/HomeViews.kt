@@ -57,7 +57,7 @@ import dev.usetroupe.android.core.design.travelItem
 
 /** Every project with its chats, one line each, and what changed in it. */
 @Composable
-internal fun ByProject(body: HomeBody.Projects, onEvent: (ShellEvent) -> Unit) {
+internal fun ByProject(body: HomeBody.Projects, canArchive: Boolean, onEvent: (ShellEvent) -> Unit) {
     var opened by rememberSaveable { mutableStateOf(emptyList<String>()) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 40.dp)) {
         item(key = "top") { Spacer(Modifier.height(1.dp)) }
@@ -66,7 +66,7 @@ internal fun ByProject(body: HomeBody.Projects, onEvent: (ShellEvent) -> Unit) {
             val more = if (id in opened) 0 else group.chats.size - PROJECT_CHATS
             item(key = "head $id", contentType = "head") { ProjectHead(group, onEvent, travelItem()) }
             items(if (more > 0) group.chats.take(PROJECT_CHATS) else group.chats, key = { it.id }, contentType = { "chat" }) { chat ->
-                OneLineChat(chat, onEvent, travelItem())
+                OneLineChat(chat, onEvent, travelItem(), canArchive)
             }
             if (more > 0) item(key = "more $id", contentType = "more") { MoreRow(more, { opened = opened + id }, travelItem()) }
         }
@@ -76,12 +76,13 @@ internal fun ByProject(body: HomeBody.Projects, onEvent: (ShellEvent) -> Unit) {
 private const val PROJECT_CHATS = 4
 
 @Composable
-private fun OneLineChat(row: ChatRowUi, onEvent: (ShellEvent) -> Unit, modifier: Modifier) = ChatRow(
+private fun OneLineChat(row: ChatRowUi, onEvent: (ShellEvent) -> Unit, modifier: Modifier, canArchive: Boolean = false) = ChatRow(
     row,
     onClick = { onEvent(ShellEvent.SelectChat(row.id)) },
-    onLongClick = { onEvent(ShellEvent.OpenChatActions(row.id)) },
+    onLongClick = { onEvent(ShellEvent.OpenChatMenu(row.id)) },
     modifier = modifier,
     look = ChatRowLook.OneLine,
+    onArchive = if (canArchive) ({ onEvent(ShellEvent.SetArchived(row.id, true)) }) else null,
 )
 
 /** The name shows only this project, "+" starts a task in it. */
@@ -174,7 +175,7 @@ private fun FocusCards(cards: List<HomeChatUi>, onEvent: (ShellEvent) -> Unit, o
                     // The last card can go too: then the one before it slides in, at its own number.
                     place = at to cards.size,
                     onOpen = { onEvent(ShellEvent.SelectChat(chat.row.id)) },
-                    onLongClick = { onEvent(ShellEvent.OpenChatActions(chat.row.id)) },
+                    onLongClick = { onEvent(ShellEvent.OpenChatMenu(chat.row.id)) },
                     onAnswer = { requestId, allow -> onAnswer(chat.row.id, requestId, allow) },
                     modifier = travelItem().padding(end = 8.dp).width(width),
                 )
@@ -206,7 +207,7 @@ private fun FocusCard(
     Column(modifier.heightIn(min = height).raised().padding(top = 6.dp, bottom = 12.dp), verticalArrangement = Arrangement.SpaceBetween) {
         Column {
             CompositionLocalProvider(LocalTextEdge provides TroupeLayout.RaisedInset, LocalRowEnd provides TroupeLayout.RaisedEnd) {
-                ChatRow(row, onClick = onOpen, onLongClick = onLongClick, look = ChatRowLook.InWords, raised = true)
+                ChatRow(row, onClick = onOpen, onLongClick = onLongClick, look = ChatRowLook.InWords, raised = true, carousel = true)
             }
             val words = Modifier.padding(start = TroupeLayout.RaisedInset, end = TroupeLayout.RaisedEnd, top = 1.dp)
             if (card != null) AskWords(card, words, commandLines = 3, textLines = 2) else Doing(row, words)

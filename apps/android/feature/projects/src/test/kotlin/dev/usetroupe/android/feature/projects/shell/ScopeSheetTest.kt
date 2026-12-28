@@ -302,6 +302,6 @@ class ScopeSheetTest {
         showSearch(search("webhook"))
         composeRule.onNodeWithText("Billing webhook retries").performClick()
         composeRule.onNodeWithText("Billing webhook retries").performTouchInput { longClick() }
-        assertEquals(listOf(ShellEvent.SelectChat("Billing webhook retries"), ShellEvent.OpenChatActions("Billing webhook retries")), events)
+        assertEquals(listOf(ShellEvent.SelectChat("Billing webhook retries"), ShellEvent.OpenChatMenu("Billing webhook retries")), events)
     }
 }

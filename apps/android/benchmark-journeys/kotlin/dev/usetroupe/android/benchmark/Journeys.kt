@@ -45,7 +45,7 @@ private val HOME = Pattern.compile("Search chats")
 private val MENU = Pattern.compile("Open menu.*")
 
 /** A chat on screen: a cold start puts the last chat back, and Home is one Back below it. */
-private const val CHAT_MORE = "More options"
+private const val CHAT_MORE = "Chat menu"
 private const val CHAT_BACK = "Back"
 private val DRAWN = Pattern.compile("Search chats|Open menu.*|$CHAT_MORE")
 

@@ -409,9 +409,13 @@ class ChatActions(
      * `delete_session`: removes the chat from the host's history (`sessions.rs`
      * `handle_delete_session`). An already-absent chat answers `deleted: false`, which is the same
      * end state. The row leaves [chats] once the host confirms, never before, so a refused delete
-     * cannot hide a chat that still exists (`deleteHistorySession`).
+     * cannot hide a chat that still exists (`deleteHistorySession`). It takes the chat's right, as
+     * [close] does.
      */
-    suspend fun delete(chatId: SessionId): DeleteResult {
+    suspend fun delete(chatId: SessionId): DeleteResult =
+        holdingRight(chatId) { deleteHeld(chatId) }.awaitOrNull() ?: DeleteResult.Failed(null, NO_ANSWER)
+
+    private suspend fun deleteHeld(chatId: SessionId): DeleteResult {
         val reply = link.command(WsMethods.DeleteSession, DeleteSessionPayload(chatId), CommandId(idFactory()))
         if (reply.okOrNull() == null) {
             DataLog.warn("delete_session failed: ${reply.failureLabel()}")
@@ -429,9 +433,16 @@ class ChatActions(
      * `session/close` answers `unsupported`; either way the chat closes here, as `closeSession`
      * does, and its queued prompts go. Then `list_agents` is read again, so a later tap reopens
      * the chat instead of reusing a session the agent has ended.
+     *
+     * It takes the chat's right ([decideAgent]). An agent that is starting for the chat, or a move to
+     * another account, ends first and is what closes; without that it would go on for a closed chat.
      */
     suspend fun close(chatId: SessionId): CloseResult {
         queue.clear(chatId)
+        return holdingRight(chatId) { closeHeld(chatId) }.awaitOrNull() ?: CloseResult.Failed(null, NO_ANSWER)
+    }
+
+    private suspend fun closeHeld(chatId: SessionId): CloseResult {
         val agentId = agents.agentFor(chatId)?.id ?: return CloseResult.NotLive
         val reply = link.command(WsMethods.CloseSession, AgentSessionPayload(agentId, chatId), CommandId(idFactory()))
         if (reply.okOrNull() == null) {
@@ -554,7 +565,7 @@ class ChatActions(
         } catch (e: CancellationException) {
             // The spawn ended with its computer; a caller that still waits gets its message back.
             currentCoroutineContext().ensureActive()
-            Attempt.Failed(null, "The computer did not answer.")
+            Attempt.Failed(null, NO_ANSWER)
         }
     }
 
@@ -576,7 +587,7 @@ class ChatActions(
             }
         } ?: noAnswer
 
-    private val noAnswer = ReopenResult.Failed(null, "The computer did not answer.")
+    private val noAnswer = ReopenResult.Failed(null, NO_ANSWER)
 
     /**
      * Runs [decide] with the right to say which agent [chat] runs on. One caller per chat has the right,
@@ -718,6 +729,8 @@ class ChatActions(
     companion object {
         /** `create_session.kind` for a chat with no project. */
         const val KIND_QUICK: String = "quick"
+
+        private const val NO_ANSWER = "The computer did not answer."
 
         /** Refusals that mean the host no longer holds the request (`RespondError` and `QuestionRespondError` `wire_code`). */
         private val UNANSWERABLE: Set<String> = setOf("already_resolved", "stale", "duplicate")
