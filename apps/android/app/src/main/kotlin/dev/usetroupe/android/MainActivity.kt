@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
@@ -53,7 +54,7 @@ import kotlinx.coroutines.flow.combine
 class MainActivity : ComponentActivity() {
     private val container: AppGraph get() = (application as TroupeApplication).container
     private var hosts: HostsViewModel? = null
-    private val noticeTaps = NoticeTaps()
+    private val noticeTaps: NoticeTaps by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()

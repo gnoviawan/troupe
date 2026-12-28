@@ -462,9 +462,10 @@ class HostSessionManagerTest {
         world.settle(100)
         backgroundScope.launch { manager.release(hostId) }
         world.settle(5_000)
-        assertEquals(null, manager.states.value[hostId])
+        val left = manager.states.value[hostId]
         manager.close()
         world.settle()
+        assertEquals(null, left)
     }
 
     private fun prompt(turn: String) =

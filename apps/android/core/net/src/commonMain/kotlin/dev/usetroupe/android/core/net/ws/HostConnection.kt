@@ -313,11 +313,12 @@ class HostConnection(
         }
 
     /**
-     * The waiting permissions of the subscription [sessionId] already has, or null without one. A
-     * second [subscribe] would end the first, so a caller that only needs these asks here first.
+     * The waiting permissions of the subscription [sessionId] already has, once the host said which;
+     * null without a subscription. A second [subscribe] would end the first, so a caller that only
+     * needs these asks here first.
      */
     suspend fun waitingPermissions(sessionId: SessionId): List<SessionEvent.PermissionRequested>? =
-        withContext(confined) { sessions.pendingPermissions(sessionId) }?.value
+        withContext(confined) { sessions.waitingPermissions(sessionId) }
 
     // ---- run loop -------------------------------------------------------------------------
 

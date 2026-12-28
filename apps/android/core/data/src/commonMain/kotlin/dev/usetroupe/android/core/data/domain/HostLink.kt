@@ -44,8 +44,8 @@ interface HostLink {
     suspend fun subscribe(sessionId: SessionId, cursor: SessionCursor? = null): SessionStream
 
     /**
-     * The requests waiting in a chat that is subscribed already, or null when it is not. A second
-     * [subscribe] would end that stream.
+     * The requests waiting in a chat that is subscribed already, or null when it is not. Waits until
+     * the host said which. A second [subscribe] would end that stream.
      */
     suspend fun waitingPermissions(sessionId: SessionId): List<SessionEvent.PermissionRequested>? = null
 }

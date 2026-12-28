@@ -19,7 +19,6 @@ import dev.usetroupe.android.core.model.WsWatchName
 import dev.usetroupe.android.core.net.ws.SessionUpdate
 import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.flow.filterIsInstance
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -109,7 +108,7 @@ suspend fun HostLink.needsYou(chatId: SessionId, waitMs: Long = 5_000): Boolean?
 
 /** The words of a waiting request, as its card shows them; null when it does not wait or the computer did not say. */
 suspend fun HostLink.requestTitle(chatId: SessionId, requestId: String, waitMs: Long = 5_000): String? =
-    (waitingPermissions(chatId) ?: readWaiting(chatId, waitMs))?.firstOrNull { it.requestId == requestId }?.toolCall?.title
+    waiting(chatId, waitMs)?.firstOrNull { it.requestId == requestId }?.toolCall?.title
 
 sealed interface RejectOutcome {
     /** The request does not wait any more, by this answer or an earlier one. [others] in the chat still do. */
@@ -127,24 +126,33 @@ sealed interface RejectOutcome {
  * come from the chat's waiting requests, so the phone never guesses an option id.
  */
 suspend fun HostLink.rejectRequest(chatId: SessionId, requestId: String, commandId: CommandId, waitMs: Long = 5_000): RejectOutcome {
-    val waiting = waitingPermissions(chatId) ?: readWaiting(chatId, waitMs) ?: return RejectOutcome.NotSent
-    val settled = RejectOutcome.Settled(waiting.filterNot { it.requestId == requestId })
-    val request = waiting.firstOrNull { it.requestId == requestId } ?: return settled
+    val waiting = waiting(chatId, waitMs) ?: return RejectOutcome.NotSent
+    // Read again after the answer: another one may have been given meanwhile, also on this phone.
+    suspend fun settled() = RejectOutcome.Settled(
+        if (waiting.all { it.requestId == requestId }) emptyList() else waiting(chatId, waitMs).orEmpty().filterNot { it.requestId == requestId },
+    )
+    val request = waiting.firstOrNull { it.requestId == requestId } ?: return RejectOutcome.Settled(waiting)
     val option = request.options.firstOrNull { it.kind == PermissionOptionKind.RejectOnce } ?: return RejectOutcome.NotSent
     val payload = RespondPermissionPayload(agentId = request.agentId, requestId = requestId, optionId = option.optionId)
     return when (val reply = command(WsMethods.RespondPermission, payload, commandId)) {
-        is WsResult.Ok -> settled
-        is WsResult.Err -> if (reply.error.code.value == "already_resolved") settled else RejectOutcome.NotSent
+        is WsResult.Ok -> settled()
+        is WsResult.Err -> if (reply.error.code.value == "already_resolved") settled() else RejectOutcome.NotSent
         is WsResult.Failed -> RejectOutcome.NotSure
     }
 }
 
-/** What waits in a chat nobody is subscribed to; null when the host did not say in time. */
-private suspend fun HostLink.readWaiting(chatId: SessionId, waitMs: Long): List<SessionEvent.PermissionRequested>? {
+/** What waits in a chat, open on this phone or not; null when the host did not say in time. */
+private suspend fun HostLink.waiting(chatId: SessionId, waitMs: Long): List<SessionEvent.PermissionRequested>? =
+    withTimeoutOrNull(waitMs) { waitingPermissions(chatId) ?: readWaiting(chatId) }
+
+/** Null when the chat was opened meanwhile, which ends this read. */
+private suspend fun HostLink.readWaiting(chatId: SessionId): List<SessionEvent.PermissionRequested>? {
     val stream = subscribe(chatId)
     return try {
-        when (val end = withTimeoutOrNull(waitMs) { stream.updates.first { it is SessionUpdate.CaughtUp || it is SessionUpdate.Gone } }) {
-            is SessionUpdate.CaughtUp -> end.permissions ?: stream.pendingPermissions.value
+        val answer = stream.updates.firstOrNull { it is SessionUpdate.CaughtUp || it is SessionUpdate.Reset || it is SessionUpdate.Gone }
+        when (answer) {
+            is SessionUpdate.CaughtUp -> answer.permissions ?: stream.pendingPermissions.value
+            is SessionUpdate.Reset -> stream.pendingPermissions.value
             is SessionUpdate.Gone -> emptyList()
             else -> null
         }

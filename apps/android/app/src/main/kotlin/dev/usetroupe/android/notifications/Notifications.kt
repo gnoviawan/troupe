@@ -150,7 +150,7 @@ class PushNotifications(
     private val phoneAsks = Channel<Unit>(Channel.CONFLATED)
     private val onScreen = MutableStateFlow<ChatPlace?>(null)
 
-    /** The newest end of each chat: reading how a turn ended must not hide the end after it. */
+    /** The end that is news in each chat. A newer end, a new request and opening the chat make it old. */
     private val newestEnd = mutableMapOf<ChatPlace, String>()
     private val syncing = mutableSetOf<String>()
 
@@ -159,6 +159,9 @@ class PushNotifications(
 
     /** Computers that were called once without an open connection, so a closed laptop is not called again and again. */
     private val called = mutableSetOf<String>()
+
+    /** Computers whose current connection was looked at: one that comes back may have a newer Troupe. */
+    private var looked = emptySet<String>()
 
     /** The kinds [called] was called for. */
     private var calledFor: List<PushKind>? = null
@@ -183,9 +186,12 @@ class PushNotifications(
                 .filterNotNull().collect(::follow)
         }
         scope.launch {
-            combine(onScreen, foreground) { place, visible -> place.takeIf { visible } }.filterNotNull().collect { place -> clear { it.place == place } }
+            combine(onScreen, foreground) { place, visible -> place.takeIf { visible } }.filterNotNull().collect { place ->
+                newestEnd -= place
+                clear { it.place == place }
+            }
         }
-        scope.launch { noLongerWaiting(sessions).collect(board::clear) }
+        scope.launch { calmAgain(sessions).collect(::clearAnswered) }
     }
 
     /** Subscriptions should stand. Null while the phone was not asked yet: that is no reason to end one. */
@@ -201,6 +207,7 @@ class PushNotifications(
 
     override fun retry() {
         called.clear()
+        looked = emptySet()
         wanted()?.let(::follow)
     }
 
@@ -299,17 +306,21 @@ class PushNotifications(
         val first = NoticeMapper.map(message, context) ?: return
         val chatId = place.chatId
         // The chat works again, so how its last turn ended is old news.
+        newestEnd -= place
         if (chatId != null) board.clear(NoticeKey(place))
         if (chatId == null || !NoticeMapper.lacksCommand(message, context.choices)) {
             show(first)
-            return
+        } else {
+            showThenComplete(
+                first,
+                place.hostId,
+                read = { it.requestTitle(SessionId(chatId), message.eventId) },
+                // The choices may have changed while the computer was asked.
+                complete = { command -> contextOf(place.hostId)?.let { NoticeMapper.map(message, it, request = command) } },
+            )
         }
-        showThenComplete(
-            first,
-            place.hostId,
-            read = { it.requestTitle(SessionId(chatId), message.eventId) },
-            complete = { command -> NoticeMapper.map(message, context, request = command) },
-        )
+        // An answer given elsewhere can be faster than the message.
+        if (place.hostId in reach.connected.value) clearAnswered(place)
     }
 
     private suspend fun ended(message: PushPayload, place: ChatPlace, context: NoticeContext) = coroutineScope<Unit> {
@@ -335,8 +346,8 @@ class PushNotifications(
     }
 
     /**
-     * What waited in a chat is settled when its turn ends. But this end may be late and the request of
-     * the turn after it, so the computer is asked, and without its word a request stays.
+     * Takes what waited in a chat away when nothing waits there now. What the phone knows of that may
+     * be older than the request, so the computer is asked, and without its word a request stays.
      */
     private suspend fun clearAnswered(place: ChatPlace) {
         val chatId = place.chatId ?: return
@@ -354,12 +365,12 @@ class PushNotifications(
         first: Notice?,
         hostId: String,
         read: suspend (HostLink) -> T?,
-        complete: (T?) -> Notice?,
+        complete: suspend (T?) -> Notice?,
         stillNews: () -> Boolean = { true },
     ) = coroutineScope<Unit> {
         val reading = async { withTimeoutOrNull(READ_MS) { reach.with(hostId) { read(it) } } }
         val slow = withTimeoutOrNull(SOON_MS) { reading.join() } == null
-        val early = first?.takeIf { slow && show(it) }
+        val early = first?.takeIf { slow && stillNews() && show(it) }
         val notice = complete(reading.await())
         when {
             !stillNews() -> Unit
@@ -386,19 +397,28 @@ class PushNotifications(
         if (!on) {
             called.clear()
             // A computer that is only being asked now is not registered yet.
-            (registered.keys + syncing).forEach { scope.launch { registry.drop(it) } }
+            (registered.keys + syncing).forEach { id ->
+                scope.launch {
+                    registry.drop(id)
+                    // Turned on again meanwhile, when it still looked registered.
+                    if (wanted() == true) follow(true)
+                }
+            }
             return
         }
         val kinds = settings.choices.value.kinds
         if (kinds != calledFor) called.clear()
         calledFor = kinds
+        val back = reach.connected.value - looked
+        looked = reach.connected.value
         for (host in hosts.hosts.value.orEmpty()) {
             val id = host.hostId
             val push = registry.computers.value[id]
             val told = registered[id]?.tells(kinds) == true
             when {
                 host.archived -> if (id in registered) scope.launch { registry.drop(id) }
-                push == ComputerPush.TooOld || (push == ComputerPush.On && told) -> Unit
+                push == ComputerPush.TooOld && id !in back -> Unit
+                push == ComputerPush.On && told -> Unit
                 id in reach.connected.value -> sync(id)
                 !told && called.add(id) -> sync(id)
             }
@@ -423,16 +443,14 @@ class PushNotifications(
         }
     }
 
-    /** Requests with a notification in chats that the computer on screen no longer lists as waiting. */
+    /** Chats with a request on the board that the computer on screen lists as not waiting. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private fun noLongerWaiting(sessions: SessionPort): Flow<NoticeKey> = sessions.workspace.filterNotNull().flatMapLatest { workspace ->
-        combine(workspace.chats, workspace.activityKnown) { chats, known ->
-            if (known) chats.filterNot { it.needsYou }.flatMapTo(mutableSetOf()) { it.chainIds + it.id } else emptySet()
-        }.distinctUntilChanged().transform { calm ->
-            board.standing().forEach { key ->
-                if (key.waiting != null && key.place.hostId == workspace.hostId && calm.any { it.value == key.place.chatId }) emit(key)
+    private fun calmAgain(sessions: SessionPort): Flow<ChatPlace> = sessions.workspace.filterNotNull().flatMapLatest { workspace ->
+        workspace.chats.map { chats -> chats.filterNot { it.needsYou }.flatMapTo(mutableSetOf()) { it.chainIds + it.id } }
+            .distinctUntilChanged().transform { calm ->
+                val waiting = board.standing().filter { it.waiting != null && it.place.hostId == workspace.hostId }
+                waiting.map { it.place }.distinct().filter { place -> calm.any { it.value == place.chatId } }.forEach { emit(it) }
             }
-        }
     }
 
     private companion object {

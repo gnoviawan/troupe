@@ -196,10 +196,11 @@ class HostSessionManager(
 
     /**
      * Ends a connection that was started for one short errand, as if [start] was never called.
-     * Does nothing to the host on screen, which the user may have opened in the meantime.
+     * Does nothing to the host on screen, which the user may have opened in the meantime. Returns
+     * when it is closed, also one that was only starting.
      */
-    fun release(hostId: String) {
-        scope.launch { if (_activeHostId.value != hostId) dropHost(hostId) }
+    suspend fun release(hostId: String) {
+        scope.launch { starting.withLock { if (_activeHostId.value != hostId) dropHost(hostId) } }.join()
     }
 
     private fun dropHost(hostId: String): Boolean {

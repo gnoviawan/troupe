@@ -6,11 +6,15 @@ import dev.usetroupe.android.core.data.session.HostSessionState
 import dev.usetroupe.android.core.data.session.HostStatus
 import dev.usetroupe.android.session.ManagerHostLink
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** A computer's connection for a short errand, also when it is not the one on screen. */
@@ -36,7 +40,7 @@ interface HostSockets {
     /** Safe to repeat: a connection that waits between two tries goes on at once. */
     fun start(hostId: String)
 
-    /** Never closes the computer on screen. */
+    /** Returns when it is closed. Never closes the computer on screen. */
     suspend fun release(hostId: String)
 
     fun link(hostId: String): HostLink
@@ -61,25 +65,32 @@ class ManagerHostReach(
     /** Errands running on a connection this class opened, by computer. */
     private val opened = mutableMapOf<String, Int>()
 
+    /** Opening and closing take turns, so no errand starts on a connection that is on its way out. */
+    private val doors = mutableMapOf<String, Mutex>()
+
     override val connected: StateFlow<Set<String>> = sockets.states
         .map { states -> states.filterValues { it.status is HostStatus.Connected }.keys }
         .stateIn(scope, SharingStarted.Eagerly, emptySet())
 
     override suspend fun <T> with(hostId: String, waitMs: Long, errand: suspend (HostLink) -> T): T? {
         if (!paired(hostId)) return null
-        val mine = hostId in opened || isStopped(hostId)
-        if (mine) opened[hostId] = (opened[hostId] ?: 0) + 1
+        val door = doors.getOrPut(hostId) { Mutex() }
+        val mine = door.withLock {
+            (hostId in opened || isStopped(hostId)).also { if (it) opened[hostId] = (opened[hostId] ?: 0) + 1 }
+        }
         try {
             sockets.start(hostId)
             withTimeoutOrNull(waitMs) { sockets.states.first { it[hostId]?.status is HostStatus.Connected } } ?: return null
             return errand(sockets.link(hostId))
         } finally {
-            if (mine) {
-                val left = opened.getValue(hostId) - 1
-                if (left > 0) opened[hostId] = left else opened.remove(hostId)
-                if (left == 0) sockets.release(hostId)
-            }
+            if (mine) withContext(NonCancellable) { door.withLock { leave(hostId) } }
         }
+    }
+
+    private suspend fun leave(hostId: String) {
+        val left = opened.getValue(hostId) - 1
+        if (left > 0) opened[hostId] = left else opened.remove(hostId)
+        if (left == 0) sockets.release(hostId)
     }
 
     private fun isStopped(hostId: String): Boolean =
