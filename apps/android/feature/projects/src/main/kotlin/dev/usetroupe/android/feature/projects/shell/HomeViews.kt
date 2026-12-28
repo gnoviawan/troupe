@@ -23,8 +23,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -148,6 +150,13 @@ internal fun Focus(body: HomeBody.Focus, onEvent: (ShellEvent) -> Unit, onAnswer
 @Composable
 private fun FocusCards(cards: List<HomeChatUi>, onEvent: (ShellEvent) -> Unit, onAnswer: (String, String, Boolean) -> Unit, modifier: Modifier) {
     val list = rememberLazyListState()
+    // After a swipe back the row holds on to its first card, not to its start: one that comes in front would not show.
+    val lead = cardKey(cards.first())
+    var before by remember { mutableStateOf(lead) }
+    SideEffect {
+        if (before != lead && list.firstVisibleItemIndex == 1 && !list.isScrollInProgress && cards.any { cardKey(it) == before }) list.requestScrollToItem(0)
+        before = lead
+    }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         // The next card looks in from the side.
         val width = maxWidth - 56.dp
@@ -158,9 +167,7 @@ private fun FocusCards(cards: List<HomeChatUi>, onEvent: (ShellEvent) -> Unit, o
         ) {
             // The row holds on to its first item: with this one a chat that starts to wait shows.
             item(key = "start") { Spacer(Modifier.width(0.5.dp)) }
-            // A chat that goes on working has another place, many cards away. It fades out here and in
-            // there: a card that keeps its key would cross the screen, and take the row along.
-            itemsIndexed(cards, key = { _, chat -> "${chat.row.status == RowStatus.Working} ${chat.row.id}" }, contentType = { _, _ -> "card" }) { at, chat ->
+            itemsIndexed(cards, key = { _, chat -> cardKey(chat) }, contentType = { _, _ -> "card" }) { at, chat ->
                 FocusCard(
                     chat,
                     first = at == 0,
@@ -175,6 +182,12 @@ private fun FocusCards(cards: List<HomeChatUi>, onEvent: (ShellEvent) -> Unit, o
         }
     }
 }
+
+/**
+ * A chat that goes on working has another place, many cards away. It fades out here and in there: a
+ * card that keeps its key would cross the screen, and take the row along.
+ */
+private fun cardKey(chat: HomeChatUi) = "${chat.row.status == RowStatus.Working} ${chat.row.id}"
 
 @Composable
 private fun FocusCard(
