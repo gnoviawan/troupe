@@ -10,6 +10,7 @@ import dev.usetroupe.android.core.data.domain.AccountsState
 import dev.usetroupe.android.core.data.domain.ChatLimit
 import dev.usetroupe.android.core.data.domain.MoveResult
 import dev.usetroupe.android.core.data.domain.Recorded
+import dev.usetroupe.android.core.data.domain.SteerStage
 import dev.usetroupe.android.core.data.domain.SwitchAttempt
 import dev.usetroupe.android.core.data.domain.SwitchStep
 import dev.usetroupe.android.core.data.workspace.WorktreeApi
@@ -875,7 +876,10 @@ class FakeWorkspace(
 
     override fun cancelQueued(chatId: SessionId, queuedId: String) {
         val flow = prompts[chatId.value] ?: return
-        flow.value = flow.value.copy(queued = flow.value.queued.filterNot { it.id == queuedId })
+        flow.value = flow.value.copy(
+            queued = flow.value.queued.filterNot { it.id == queuedId },
+            steering = flow.value.steering.filterNot { it.prompt.id == queuedId && it.stage == SteerStage.Doubt },
+        )
     }
 
     override fun moveQueued(chatId: SessionId, queuedId: String, toIndex: Int) {

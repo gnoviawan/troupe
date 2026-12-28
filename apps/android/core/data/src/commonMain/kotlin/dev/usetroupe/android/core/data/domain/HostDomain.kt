@@ -116,12 +116,7 @@ class HostDomain(
         hostBusy = { chatId -> chatId.value in chats.busyChats.value.orEmpty() },
         steerLanded = { chatId, steerId ->
             val key = TranscriptFold.steerKey(steerId)
-            if (transcript.shows(chatId, key)) {
-                true
-            } else {
-                val there = link.recorded(chatId, setOf(key), sinceMs = clock() - LOOK_BACK_MS)
-                (key in there?.keys.orEmpty()).takeIf { it || there?.known == true }
-            }
+            if (transcript.shows(chatId, key)) Recorded(setOf(key)) else link.recorded(chatId, setOf(key), sinceMs = clock() - LOOK_BACK_MS)
         },
         chats = chats,
         onPermissionSettled = transcript::settlePermission,

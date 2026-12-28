@@ -8,6 +8,7 @@ import dev.usetroupe.android.core.data.domain.PermissionCard
 import dev.usetroupe.android.core.data.domain.PromptError
 import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QuestionCard
+import dev.usetroupe.android.core.data.domain.SteerStage
 import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.SwitchOutcome
 import dev.usetroupe.android.core.data.domain.SwitchState
@@ -647,6 +648,23 @@ class NothingLostTest {
         app.passes()
         assertEquals("run the tests", app.field.text)
         assertEquals("The agent is gone.", app.notice?.message)
+    }
+
+    @Test
+    fun aSteerTheComputerCannotSayAnythingAboutWaitsForItsPerson() = runTest(main.dispatcher) {
+        val app = App(this, computer().apply { works("c2", "t-now"); steerable.value = true; unreadable += "c2" })
+        app.open("c2")
+        app.on(ComposerEvent.DraftChanged(ComposerDraft("use the old API")))
+        app.on(ComposerEvent.Steer)
+        app.then {
+            val flow = app.ws.promptFlow("c2")
+            flow.value = PromptState(steering = flow.value.steering.map { it.copy(stage = SteerStage.Doubt) })
+        }
+        app.passes()
+        val row = app.chat.composer.value.queue.single()
+        assertEquals("use the old API", row.summary)
+        assertTrue(row.doubt)
+        assertEquals("", app.field.text)
     }
 
     @Test

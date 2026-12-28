@@ -80,6 +80,9 @@ enum class SteerStage {
     /** Not in the turn. It goes out as a prompt when the turn ends, before the queue. */
     Returned,
 
+    /** The host cannot say whether it was in the turn that ended. It goes out only when its person says so. */
+    Doubt,
+
     /** The agent took it. Its bubble arrives as `user_steer`. */
     Taken,
 }
@@ -165,8 +168,8 @@ internal class PromptQueue(
     private val idFactory: () -> String,
     turnEnds: Flow<TurnEnded>?,
     private val hostBusy: (SessionId) -> Boolean,
-    /** Whether the host recorded this steer as part of the chat; null when it could not be asked. */
-    private val steerLanded: suspend (chatId: SessionId, steerId: String) -> Boolean?,
+    /** What the host has of the chat, looked up for the message of this steer; null when it could not be asked. */
+    private val steerLanded: suspend (chatId: SessionId, steerId: String) -> Recorded?,
     /** Whether the chat shows a pick its agent does not have yet. */
     private val picksPending: (SessionId) -> Boolean,
     /** Waits until the agent has them. Why the next prompt may not go out, when the agent did not take one. */
@@ -274,10 +277,13 @@ internal class PromptQueue(
         entry(chatId).state.update { if (it.route == PromptRoute.Held) it.copy(route = PromptRoute.Paused) else it }
     }
 
-    /** Removes a queued prompt the user took back. */
+    /** Removes a queued prompt the user took back, or a steer in [SteerStage.Doubt] that somebody else keeps now. */
     fun cancel(chatId: SessionId, queuedId: String) {
         val flow = chats[chatId.value]?.state ?: return
-        flow.value = flow.value.copy(queued = flow.value.queued.filterNot { it.id == queuedId })
+        flow.value = flow.value.copy(
+            queued = flow.value.queued.filterNot { it.id == queuedId },
+            steering = flow.value.steering.filterNot { it.prompt.id == queuedId && it.stage == SteerStage.Doubt },
+        )
     }
 
     /**
@@ -441,7 +447,7 @@ internal class PromptQueue(
             }
             flushWaits = false
             val waiting = current.steering.filter { it.stage == SteerStage.Returned }.map { it.prompt } + current.queued
-            val rested = current.copy(queued = waiting, steering = emptyList())
+            val rested = current.copy(queued = waiting, steering = current.steering.filter { it.stage == SteerStage.Doubt })
             val next = waiting.firstOrNull()
             // Who has the chat now, not who had it when the prompt was queued.
             val agentId = (current.route as? PromptRoute.Open)?.let { agents.agentFor(id)?.id ?: it.agentId }
@@ -494,7 +500,7 @@ internal class PromptQueue(
                     if (state.value.route == PromptRoute.Held || stop(id) == StopResult.Idle || !busy) flush()
                 }
                 error == null || error.code.value in UNCERTAIN -> settle(item.id, SteerStage.Unconfirmed)
-                steerLanded(id, item.id) == true -> settle(item.id, null)
+                TranscriptFold.steerKey(item.id) in steerLanded(id, item.id)?.keys.orEmpty() -> settle(item.id, null)
                 else -> refuse(item, PromptError(error.code.value, error.message))
             }
         }
@@ -526,28 +532,30 @@ internal class PromptQueue(
 
         /** The turn is over, so a steer without an answer is in the chat now or never went in. */
         private suspend fun settleLost(lost: List<SteeringPrompt>) {
-            val landed = lost.map { it.prompt.id }.filter { landed(it) }
-            val unsettled = lost.map { it.prompt.id }
+            val stages = lost.associate { it.prompt.id to lookedUp(it.prompt.id) }
             val current = state.value
             state.value = current.copy(
                 steering = current.steering.mapNotNull {
-                    when (it.prompt.id) {
-                        in landed -> null
-                        in unsettled -> it.copy(stage = SteerStage.Returned)
-                        else -> it
-                    }
+                    if (it.prompt.id in stages) stages[it.prompt.id]?.let { stage -> it.copy(stage = stage) } else it
                 },
             )
             flushIfItWaits()
         }
 
-        /** Asks until the host answers: a steer that is taken for lost by mistake would reach the agent twice. */
-        private suspend fun landed(steerId: String): Boolean {
+        /**
+         * Asks until the host answers: a steer that is taken for lost by mistake would reach the agent twice.
+         * Null when the chat has it.
+         */
+        private suspend fun lookedUp(steerId: String): SteerStage? {
             while (steers(steerId)) {
-                steerLanded(id, steerId)?.let { return it }
-                delay(ASK_AGAIN_MS)
+                val there = steerLanded(id, steerId)
+                when {
+                    there == null -> delay(ASK_AGAIN_MS)
+                    TranscriptFold.steerKey(steerId) in there.keys -> return null
+                    else -> return if (there.known) SteerStage.Returned else SteerStage.Doubt
+                }
             }
-            return false
+            return SteerStage.Returned
         }
 
         /** The host refused the steer: the message waits first in the queue, and nothing goes out by itself. */

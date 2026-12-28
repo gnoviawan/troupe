@@ -326,7 +326,7 @@ class Outbox internal constructor(
         line.now = now
         line.coming.removeAll { now.has(it) }
         if (now != PromptState()) {
-            line.ids.toList().forEach { settle(it, was, now) }
+            line.ids.toList().forEach { settle(line, it, was, now) }
         } else {
             // The chat was closed, which says nothing about its messages: the queue waits for its person, the others are looked up.
             val left = line.ids.filter { was.has(it) }
@@ -340,11 +340,15 @@ class Outbox internal constructor(
     }
 
     /** What the way from [was] to [now] says about the message [id]. */
-    private fun settle(id: String, was: PromptState, now: PromptState) {
+    private fun settle(line: Line, id: String, was: PromptState, now: PromptState) {
         val steered = was.steering.any { it.prompt.id == id }
         val error = now.lastError
         when {
             now.steering.any { it.prompt.id == id && it.stage == SteerStage.Taken } -> done(id)
+            now.steering.any { it.prompt.id == id && it.stage == SteerStage.Doubt } -> {
+                lookAgain(id)
+                line.workspace.cancelQueued(SessionId(line.key.chatId), id)
+            }
             now.has(id) -> Unit
             // A steer that leaves without coming back to the queue is in the turn.
             steered -> done(id)
