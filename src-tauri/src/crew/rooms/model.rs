@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use troupe_protocol::ws::{PromptOrigin, PromptOriginKind};
 
+use super::files::RoomFile;
 use crate::crew::place::Place;
 use crate::crew::CrewError;
 use crate::web::prompt_turn::TurnOrigin;
@@ -227,6 +228,12 @@ pub struct Message {
     pub at: i64,
     pub text: String,
     pub mentions: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<RoomFile>,
+    /// The person wrote nothing: `text` only stands for the files, for a client
+    /// that does not know them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub only_files: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -417,11 +424,15 @@ pub enum RoomError {
     Invalid(String),
     TurnNotFound,
     MessageNotFound,
+    /// A file of the message is not here, or belongs to another one.
+    FileNotFound,
     NeedsMention,
     Archived,
     /// The turn's state does not allow it.
     TurnState(&'static str),
     Store(rusqlite::Error),
+    /// The bytes of a file could not be saved.
+    Disk(std::io::Error),
 }
 
 impl RoomError {
@@ -433,10 +444,11 @@ impl RoomError {
             Self::Crew(error) => error.code(),
             Self::Invalid(_) => "VALIDATION_ERROR",
             Self::TurnNotFound | Self::MessageNotFound => "not_found",
+            Self::FileNotFound => "CREW_FILE_NOT_FOUND",
             Self::NeedsMention => "CREW_GROUP_NEEDS_MENTION",
             Self::Archived => "CREW_GROUP_ARCHIVED",
             Self::TurnState(_) => "CREW_TURN_STATE",
-            Self::Store(_) => "CREW_WRITE_FAILED",
+            Self::Store(_) | Self::Disk(_) => "CREW_WRITE_FAILED",
         }
     }
 }
@@ -451,10 +463,12 @@ impl std::fmt::Display for RoomError {
             Self::Invalid(message) => f.write_str(message),
             Self::TurnNotFound => f.write_str("turn not found"),
             Self::MessageNotFound => f.write_str("message not found"),
+            Self::FileNotFound => f.write_str("a file of this message is not here; send it again"),
             Self::NeedsMention => f.write_str("nobody leads this group; mention who should answer"),
             Self::Archived => f.write_str("the group is archived"),
             Self::TurnState(message) => f.write_str(message),
             Self::Store(_) => f.write_str("the group's conversation could not be read or saved"),
+            Self::Disk(_) => f.write_str("the file could not be saved on this host"),
         }
     }
 }

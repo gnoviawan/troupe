@@ -67,7 +67,7 @@ pub fn groups_value(crew: &CrewStore, store: &RoomStore) -> Value {
 }
 
 /// The newest entries of a `group:<id>` scope, and that this host takes a
-/// message back. The scope's state has the words of the running turns too
+/// message back and takes files. The scope's state has the words of the running turns too
 /// ([`RoomsEngine::group_state`](super::RoomsEngine::group_state)).
 #[must_use]
 pub fn group_value(store: &RoomStore, group: &str) -> Value {
@@ -85,6 +85,7 @@ pub fn group_value(store: &RoomStore, group: &str) -> Value {
         "entries": page.entries,
         "hasMore": page.has_more,
         "canTakeBack": true,
+        "takesFiles": true,
     })
 }
 

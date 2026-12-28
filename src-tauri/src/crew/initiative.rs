@@ -306,6 +306,7 @@ async fn reach_chat(
     let text = idea_text(&idea.body.title, &idea.body.text);
     let turn = Turn {
         content: text.clone(),
+        pictures: Vec::new(),
         record: text,
         turn_id: idea.turn_id(),
         origin,

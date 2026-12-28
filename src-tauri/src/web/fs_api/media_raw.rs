@@ -27,7 +27,7 @@ const CHUNK_BYTES: usize = 256 * 1024;
 /// connections cannot block `/fs/raw` indefinitely.
 const SLOT_DEADLINE: Duration = Duration::from_secs(120);
 
-fn raw_permits() -> Arc<Semaphore> {
+pub(super) fn raw_permits() -> Arc<Semaphore> {
     static PERMITS: OnceLock<Arc<Semaphore>> = OnceLock::new();
     PERMITS
         .get_or_init(|| Arc::new(Semaphore::new(MAX_CONCURRENT_RAW)))
@@ -56,14 +56,24 @@ struct ByteWindow {
 
 impl RawQuery {
     fn window(&self) -> Result<Option<ByteWindow>, MediaReadError> {
-        match (self.offset, self.length) {
-            (None, None) => Ok(None),
-            (Some(offset), Some(length)) if length > 0 => Ok(Some(ByteWindow { offset, length })),
-            _ => Err(MediaReadError::new(
-                MediaErrorCode::InvalidPath,
-                "`offset` and `length` go together, and `length` must be positive",
-            )),
-        }
+        let window = window_of(self.offset, self.length)?;
+        Ok(window.map(|(offset, length)| ByteWindow { offset, length }))
+    }
+}
+
+/// The byte window a query asks for as its offset and length, `None` for the
+/// whole file.
+pub(super) fn window_of(
+    offset: Option<u64>,
+    length: Option<u64>,
+) -> Result<Option<(u64, u64)>, MediaReadError> {
+    match (offset, length) {
+        (None, None) => Ok(None),
+        (Some(offset), Some(length)) if length > 0 => Ok(Some((offset, length))),
+        _ => Err(MediaReadError::new(
+            MediaErrorCode::InvalidPath,
+            "`offset` and `length` go together, and `length` must be positive",
+        )),
     }
 }
 
@@ -120,7 +130,7 @@ pub async fn raw(query: Result<Query<RawQuery>, QueryRejection>) -> Response {
 
 /// The whole file answers 200, a window inside it 206 with its `Content-Range`,
 /// and a window past the end 416 with `Content-Range: bytes */<size>`.
-fn served(media: MediaWindow, permit: OwnedSemaphorePermit) -> Response {
+pub(super) fn served(media: MediaWindow, permit: OwnedSemaphorePermit) -> Response {
     let len = media.bytes.len() as u64;
     let content_range = if media.offset == 0 && len == media.size {
         None
@@ -164,7 +174,7 @@ fn served(media: MediaWindow, permit: OwnedSemaphorePermit) -> Response {
     resp
 }
 
-fn refuse(name: &str, err: MediaReadError) -> Response {
+pub(super) fn refuse(name: &str, err: MediaReadError) -> Response {
     tracing::warn!(
         target: "termul::web::fs_api",
         file = %name,

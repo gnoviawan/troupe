@@ -12,6 +12,8 @@ use crate::crew::{CrewStore, MemberId};
 use crate::web::ws::tests::{test_env, test_outbound};
 use crate::web::ws::OutboundReceiver;
 
+#[path = "crew_rooms_files_tests.rs"]
+mod files_tests;
 #[path = "crew_rooms_take_back_tests.rs"]
 mod take_back_tests;
 #[path = "crew_rooms_turn_tests.rs"]

@@ -27,6 +27,8 @@ use crate::web::ws::{outbound_channel, Outbound};
 mod clean_up_tests;
 #[path = "engine/elsewhere_tests.rs"]
 mod elsewhere_tests;
+#[path = "engine/files_tests.rs"]
+mod files_tests;
 #[path = "engine/hand_offs_tests.rs"]
 mod hand_offs_tests;
 #[path = "engine/look_back_tests.rs"]

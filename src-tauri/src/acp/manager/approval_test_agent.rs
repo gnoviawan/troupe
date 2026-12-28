@@ -28,6 +28,12 @@ impl AcpManager {
         capture
     }
 
+    /// `agent` says from here on that it takes pictures.
+    pub(crate) fn let_agent_take_pictures(&self, agent: &AgentId) {
+        let mut agents = self.agents.lock();
+        agents.get_mut(agent).unwrap().capabilities.prompt_capabilities.image = true;
+    }
+
     /// An agent that holds `sessions` and takes no prompts. It can close one
     /// when `closes`. Answers the sessions it was told to cancel.
     pub(crate) fn install_agent_with_chats(

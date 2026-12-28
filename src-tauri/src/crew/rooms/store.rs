@@ -22,6 +22,8 @@ mod context;
 pub use context::{Asked, Missed, Read};
 mod elsewhere;
 pub use elsewhere::{AskedBy, Did, Elsewhere, MAX_QUOTED};
+mod files;
+pub use files::{FileCopy, GroupFile};
 mod hand_offs;
 pub use hand_offs::Ask;
 use hand_offs::UNREPORTED;
@@ -33,6 +35,7 @@ mod outside;
 mod take_back;
 pub use take_back::TakeBack;
 
+use super::files::{RoomFile, RoomFiles};
 use super::model::{
     chat_turn_id, Cause, End, Entry, Message, NewTurn, Target, Turn, TurnState, Wait,
     MAX_REPLY_BYTES,
@@ -148,6 +151,31 @@ ALTER TABLE entry ADD COLUMN waits_for TEXT;
     r#"
 ALTER TABLE entry ADD COLUMN looked_json TEXT;
 "#,
+    // Files. A row of `file` has no `message_id` until its message is sent.
+    // `files_json` is what clients are told of them, and `only_files` says that
+    // the text of the message only stands for its files. `file_copy` is what the
+    // host put in a member's home.
+    r#"
+ALTER TABLE entry ADD COLUMN files_json TEXT;
+ALTER TABLE entry ADD COLUMN only_files INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE file (
+    id TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL,
+    message_id TEXT,
+    name TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_file_message ON file(message_id);
+CREATE TABLE file_copy (
+    file_id TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    PRIMARY KEY (file_id, member_id)
+);
+CREATE INDEX idx_file_copy_member ON file_copy(member_id);
+"#,
 ];
 
 /// The `reason` of a turn that did not fail but began a new chat, see
@@ -199,8 +227,21 @@ pub struct PostedBy {
     pub name: String,
 }
 
+/// A person's message to store.
+#[derive(Debug, Clone, Copy)]
+pub struct Sent<'a> {
+    pub group: &'a str,
+    pub text: &'a str,
+    pub mentions: &'a [String],
+    pub files: &'a [RoomFile],
+    /// The text only stands for the files.
+    pub only_files: bool,
+    pub command: Option<&'a str>,
+}
+
 pub struct RoomStore {
     db: Mutex<Connection>,
+    files: RoomFiles,
 }
 
 impl RoomStore {
@@ -211,11 +252,14 @@ impl RoomStore {
         migrate(&db)?;
         fill_posted_rev(&db)?;
         log::info!("[crew-rooms] store opened");
-        Ok(Self { db: Mutex::new(db) })
+        Ok(Self {
+            db: Mutex::new(db),
+            files: RoomFiles::beside(path),
+        })
     }
 
-    /// Stores a person's message and one queued turn per target, in order, or
-    /// answers what `command` already stored in the group.
+    /// [`Self::post_message`] without files.
+    #[cfg(test)]
     pub fn post(
         &self,
         group: &str,
@@ -225,6 +269,32 @@ impl RoomStore {
         command: Option<&str>,
         now: i64,
     ) -> Result<Vec<Entry>> {
+        let sent = Sent {
+            group,
+            text,
+            mentions,
+            files: &[],
+            only_files: false,
+            command,
+        };
+        self.post_message(sent, targets, now)
+    }
+
+    /// Stores a person's message and one queued turn per target, in order, or
+    /// answers what its command already stored in the group.
+    pub fn post_message(
+        &self,
+        sent: Sent<'_>,
+        targets: Vec<Target>,
+        now: i64,
+    ) -> Result<Vec<Entry>> {
+        let Sent {
+            group,
+            text,
+            mentions,
+            command,
+            ..
+        } = sent;
         let db = self.db.lock();
         let tx = db.unchecked_transaction()?;
         if let Some(command) = command {
@@ -248,6 +318,7 @@ impl RoomStore {
                 command
             ],
         )?;
+        files::attach(&tx, group, &id, sent.files, sent.only_files)?;
         let mut ids = vec![id.clone()];
         for target in targets {
             ids.push(insert_turn(
@@ -505,6 +576,7 @@ impl RoomStore {
 
     pub fn delete_group(&self, group: &str) -> Result<usize> {
         let db = self.db.lock();
+        files::forget_waiting(&db, group)?;
         db.execute("DELETE FROM request WHERE group_id = ?1", params![group])?;
         db.execute("DELETE FROM entry WHERE group_id = ?1", params![group])
     }
@@ -754,6 +826,8 @@ fn read_entry(row: &Row<'_>) -> Result<Entry> {
             at: row.get("created_at")?,
             text: row.get("text")?,
             mentions: parse(row, "mentions_json")?.unwrap_or_default(),
+            files: files::files_in(row)?,
+            only_files: row.get("only_files")?,
         }));
     }
     Ok(Entry::Turn(Box::new(read_turn_row(row)?)))

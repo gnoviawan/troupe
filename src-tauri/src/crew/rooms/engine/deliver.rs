@@ -8,7 +8,7 @@
 //! | 1 | Take: the member is on no other turn and its chat for this place is free | `running`, `start_rev`: up to there it hears what was posted | Queues the turn again: no agent got anything of it |
 //! | 2 | Hold a place for the agent of that chat ([`crate::crew::open_agents`]) | `started_at` | Fails the turn (`host_stopped`). It is never sent twice; the user tries again |
 //! | 3 | Open the chat for the place, a new one when there is none or its session is gone | The crew record gets the chat before anybody writes in it | As 2. The next turn finds the chat, still empty, and opens another |
-//! | 4 | Write the texts. They go by what this very chat holds | - | As 2 |
+//! | 4 | Write the texts and put the files in the member's home. They go by what this very chat holds | - | As 2 |
 //! | 5 | Prompt. The agent takes it | `chat_id`, `chat_turn_id`: from here on the chat has heard what was posted up to `start_rev` | As 2, and Try again says in the same chat that it is a second try |
 //! | 6 | The member works. It hands off, asks, and waits for answers | Hand-offs, `question`; requests in their own ledger | As 2. What it asked is over |
 //! | 7 | The turn ends, also after the host moved the chat to another account | `done` and the last words, or `failed` or `stopped` | The answer is in the chat only; as 2 |
@@ -154,9 +154,20 @@ impl RoomsEngine {
                 ),
             }
         }
-        let (content, record) = self.texts(turn, &opened.chat.0).map_err(failed)?;
+        let (mut content, mut record) = self.texts(turn, &opened.chat.0).map_err(failed)?;
+        let files = self.bring_files(turn, &opened.chat.0).map_err(|error| {
+            log::warn!("[crew-rooms] files of turn {} not read: {error}", turn.id);
+            failed("turn_failed")
+        })?;
+        if !files.names.is_empty() {
+            record.push_str(&format!("\n\n{}", files.names));
+        }
+        if !files.block.is_empty() {
+            content.push_str(&format!("\n{}", files.block));
+        }
         let request = post::Turn {
             content,
+            pictures: files.pictures,
             record,
             turn_id: chat_turn_id(&turn.id),
             origin: turn.cause.origin(),

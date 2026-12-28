@@ -15,12 +15,13 @@
 //! written ([`live`]).
 //!
 //! Clients read and change it over `/ws` (`crew_group_messages`,
-//! `crew_group_send`, `crew_message_take_back`, `crew_turn_stop`,
+//! `crew_group_file`, `crew_group_send`, `crew_message_take_back`, `crew_turn_stop`,
 //! `crew_turn_retry`, `crew_turn_continue`, `crew_handoffs`; see
 //! `web::ws::crew_rooms`) and follow it on the `groups` and `group:<id>`
 //! scopes of the `crew` watch ([`watch`]).
 
 pub mod engine;
+pub mod files;
 mod live;
 pub mod model;
 pub mod sink;
@@ -32,7 +33,7 @@ pub mod watch;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-pub use engine::{HandOffError, LookBack, LookBackError, RoomsEngine};
+pub use engine::{HandOffError, LookBack, LookBackError, RoomsEngine, Upload};
 pub(crate) use sink::goes_on;
 pub use sink::RoomsSink;
 

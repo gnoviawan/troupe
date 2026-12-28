@@ -222,11 +222,37 @@ pub fn read_media_window(
     length: u64,
 ) -> Result<MediaWindow, MediaReadError> {
     let OpenedMedia {
-        mut file,
-        mime,
-        size,
-        ..
+        file, mime, size, ..
     } = open_media(path)?;
+    window_in(file, mime, size, offset, length)
+}
+
+/// [`read_media_window`] of a file the host keeps itself and knows the type of.
+/// Its name says nothing.
+pub fn read_stored_window(
+    path: &Path,
+    mime: &'static str,
+    offset: u64,
+    length: u64,
+) -> Result<MediaWindow, MediaReadError> {
+    let metadata = fs::symlink_metadata(path).map_err(|e| MediaReadError::io(&e))?;
+    if !metadata.is_file() {
+        return Err(MediaReadError::new(
+            MediaErrorCode::NotAFile,
+            "path is not a regular file",
+        ));
+    }
+    let file = fs::File::open(path).map_err(|e| MediaReadError::io(&e))?;
+    window_in(file, mime, metadata.len(), offset, length)
+}
+
+fn window_in(
+    mut file: fs::File,
+    mime: &'static str,
+    size: u64,
+    offset: u64,
+    length: u64,
+) -> Result<MediaWindow, MediaReadError> {
     let mut bytes = Vec::new();
     if offset < size {
         let want = length.min(size - offset);
