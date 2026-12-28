@@ -149,7 +149,7 @@ fn answers(s: &State, t: &'static Tokens, offered: &OfferRow, phone: bool) -> Op
     let yes = s.may_not_approve().is_none().then(|| button(Answer::Accept, "Yes, without asking", "yes", ButtonVariant::Secondary));
     let keep = button(Answer::KeepAsking, "Keep asking", "keep", ButtonVariant::Ghost);
     if phone {
-        return Some(row().w_full().gap(8.0).items_center().children(yes.map(|yes| yes.grow(1.0))).child(keep));
+        return Some(row().w_full().gap(8.0).items_center().flex_wrap().children(yes.map(|yes| yes.grow(1.0))).child(keep));
     }
     Some(row().gap(8.0).items_center().shrink_by(0.0).children(yes).child(keep))
 }
