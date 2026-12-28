@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 
 use crate::Line;
-use crate::text::{Point, line_text, logical_bounds};
+use crate::text::{Point, line_text, logical_bounds, text_end};
 
 /// What a drag extends by.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -99,40 +99,55 @@ pub fn range_text(lines: &VecDeque<Line>, start: Point, end: Point) -> String {
     rows.join("\n").replace('\u{a0}', " ")
 }
 
-/// The word around `at` and the cell after it, as a double click selects it. A press on a
-/// separator selects that cell alone.
+/// The word around `at` and the cell after it, as a double click selects it (`_getWordAt`): the
+/// cell and what is next to it up to a separator, also on the rows that the line wraps to. A
+/// press on a blank takes the blanks around it on its row.
 pub fn word_at(lines: &VecDeque<Line>, at: Point) -> (Point, Point) {
     let Some(line) = lines.get(at.line) else { return (at, at) };
-    let cols = line.cells.len();
-    let is_word = |col: usize| {
-        line.cells.get(col).is_some_and(|c| {
-            if c.width == 0 {
-                return true;
-            }
-            let t = c.text();
-            !t.is_empty() && !t.chars().all(|ch| WORD_SEPARATORS.contains(ch))
-        })
-    };
-    let mut col = at.col.min(cols.saturating_sub(1));
+    let (first, last) = logical_bounds(lines, at.line);
+    let mut col = at.col.min(line.cells.len().saturating_sub(1));
     // A press on a wide character's right half selects the character.
     while col > 0 && line.cells[col].width == 0 {
         col -= 1;
     }
-    if !is_word(col) {
-        let w = line.cells.get(col).map_or(1, |c| usize::from(c.width.max(1)));
-        return (Point::new(at.line, col), Point::new(at.line, col + w));
+    let cell = |at: Point| &lines[at.line].cells[at.col];
+    // The right half of a wide character is neither.
+    let blank = |at: Point| cell(at).width != 0 && matches!(cell(at).ch, '\0' | ' ');
+    let separator = |at: Point| blank(at) || (cell(at).width != 0 && cell(at).marks.is_none() && WORD_SEPARATORS.contains(cell(at).ch));
+    let on_blank = blank(Point::new(at.line, col));
+    let joins = |to: Point| if on_blank { to.line == at.line && blank(to) } else { !separator(to) };
+
+    let mut start = Point::new(at.line, col);
+    while let Some(before) = match start {
+        Point { line, col: 0 } if line > first => Some(Point::new(line - 1, text_end(lines, line - 1).saturating_sub(1))),
+        Point { col: 0, .. } => None,
+        Point { line, col } => Some(Point::new(line, col - 1)),
+    } && joins(before)
+    {
+        start = before;
     }
-    let mut start = col;
-    while start > 0 && is_word(start - 1) {
-        start -= 1;
+    let mut end = Point::new(at.line, col);
+    loop {
+        end.col += 1;
+        let next = if end.col < text_end(lines, end.line) {
+            end
+        } else if end.line < last {
+            Point::new(end.line + 1, 0)
+        } else {
+            break;
+        };
+        // The right half of a wide character goes with it.
+        if cell(next).width != 0 && !joins(next) {
+            break;
+        }
+        end = next;
     }
-    let mut end = col;
-    while end < cols && is_word(end) {
-        end += 1;
-    }
-    (Point::new(at.line, start), Point::new(at.line, end))
+    (start, end)
 }
 
 #[cfg(test)]
 #[path = "selection_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "wrapped_text_props_tests.rs"]
+mod wrapped_text_props_tests;
