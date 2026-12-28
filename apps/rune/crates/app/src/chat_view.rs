@@ -269,7 +269,8 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
             .map(|_| Rc::new(crate::crew::hired_words) as Rc<dyn Fn(f64) -> String>),
         speaker: crate::crew::member_speaker(s, session),
         noted: crate::crew::member_noted(s, session),
-        worker: session.and_then(|id| s.crew_home_member(id)).map(|m| m.name.clone()),
+        // Of somebody an older host kept no name of there is nobody to name.
+        worker: session.and_then(|id| s.crew_chat_member(id)).map(|m| m.name.clone()).filter(|name| name != model::crew_activity::PAST),
         folds: None,
         scope,
         href_as_written: false,
@@ -400,7 +401,7 @@ impl State {
 
     /// Whether this message of the chat must not go again as the person's own words.
     pub(crate) fn not_typed(&self, session_id: &str, message: &str) -> bool {
-        model::crew_posts::not_typed(message, self.crew_home_member(session_id).is_some())
+        model::crew_posts::not_typed(message, self.crew_chat_member(session_id).is_some())
     }
 
     /// The last user message's display blocks, when one has something to send again

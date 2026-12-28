@@ -377,7 +377,10 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Ve
         return out.children(crate::chat_view::tab_body(s, t, &tab, place));
     }
     let failed = matches!(&s.crew.member_chat, MemberChat::Error { member_id, .. } if member_id == id);
-    out.child(if failed { super::chat_wait::not_open(t, m, phone) } else { super::chat_wait::opening(s, t, m, phone) })
+    if failed {
+        return out.child(super::chat_wait::not_open(t, m, phone));
+    }
+    out.child(super::chat_wait::opening(s, t, m, phone)).children(super::chat_wait::waiting_box(s, t, m, phone))
 }
 
 /// The member's face acting out its home chat. A paused member is dimmed and sleeps.

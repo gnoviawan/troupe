@@ -2,12 +2,18 @@
 //! shape of a conversation, or why the chat did not open.
 
 use model::crew::{CrewMemberView, CrewPage, MemberChat};
+use model::crew_box_words::{self as words, Chat};
 use rune::{El, col, row, text};
 use theme::Tokens;
+use theme::icons as i;
+use ui::base::bubble::BUBBLE_TEXT;
 use ui::base::skeleton::skeleton;
-use ui::type_::sans;
+use ui::composer::talk::{MessageBox, Strip, message_box};
+use ui::pointer::TOUCH_TARGET;
+use ui::type_::{TEXT_BASE, sans};
 use ui::{Button, ButtonSize, ButtonVariant};
 
+use super::talk::COLUMN;
 use crate::State;
 
 /// A chat that opens within this time shows nothing before it, so the page does not flicker.
@@ -23,7 +29,7 @@ pub(crate) struct Wait {
 }
 
 impl State {
-    /// The teammate, or the chat of a routine, whose conversation the page has no words of yet.
+    /// The teammate, or the chat, whose conversation the page has no words of yet.
     fn crew_waits_for(&self) -> Option<&str> {
         if !self.in_crew() {
             return None;
@@ -36,6 +42,7 @@ impl State {
                 (!failed && !there).then_some(id.as_str())
             }
             CrewPage::Chat { session_id } => (!read(session_id)).then_some(session_id.as_str()),
+            CrewPage::Group { .. } => self.work_on_screen().filter(|chat| !read(chat)),
             _ => None,
         }
     }
@@ -83,14 +90,57 @@ fn line(t: &Tokens, words: String, phone: bool) -> El {
     text(words).font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0)).color(t.colors.muted_foreground).wrap()
 }
 
-/// Two lines of a conversation still to come, once the wait is long.
+/// Somebody and two lines of what they said, still to come, once the wait is long. They stand where
+/// a conversation has them.
 fn shape(s: &State, t: &'static Tokens, key: &'static str, label: String, phone: bool) -> El {
-    let out = place(key, label).px(if phone { 16.0 } else { 24.0 }).py(24.0).gap(12.0);
+    let out = place(key, label).items_center().px(if phone { 16.0 } else { 24.0 }).py(24.0);
     if !s.crew_ui.wait.long {
         return out;
     }
-    out.child(row().key("crew-chat-shape").w_full().child(skeleton(t).w(280.0).h(16.0)))
-        .child(row().w_full().child(skeleton(t).w(200.0).h(16.0)))
+    let bar = |across: f32, high: f32| skeleton(t).w(across).max_w_full().h(high);
+    let words = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(8.0)
+        .child(row().h(28.0).items_center().child(bar(120.0, 12.0)))
+        .child(bar(280.0, 16.0))
+        .child(bar(200.0, 16.0));
+    let face = skeleton(t).size(28.0, 28.0).radius(14.0).shrink_by(0.0);
+    out.child(row().key("crew-chat-shape").w_full().max_w(COLUMN).gap(12.0).items_start().child(face).child(words))
+}
+
+/// The message box of a teammate whose chat is on its way, switched off. It comes with the shape,
+/// and the real one stands in its place as soon as the chat is known.
+pub(super) fn waiting_box(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> Option<El> {
+    if !s.crew_ui.wait.long || model::crew_intro::is_new(m, &s.rail.live.activity, crate::ids::now_ms() as u64) {
+        return None;
+    }
+    let (side, reach) = if phone { (36.0, TOUCH_TARGET) } else { (32.0, 32.0) };
+    let off = |glyph: &'static rune::Icon, label: &'static str, variant: ButtonVariant| {
+        let button = Button::icon_only(glyph, label, ButtonSize::IconSm).variant(variant).disabled(true).side(side).reach(reach);
+        button.glyph(if phone { 20.0 } else { 18.0 }).build(t)
+    };
+    let field = text(format!("Message {}", m.name)).font(if phone { TEXT_BASE } else { BUBBLE_TEXT }).color(t.colors.muted_foreground);
+    let parts = MessageBox {
+        key: "crew-chat-waiting-box".to_owned(),
+        field_key: "crew-chat-waiting-field".to_owned(),
+        phone,
+        one_row: phone,
+        busy: false,
+        files: None,
+        above: None,
+        field: field.single_line().truncate().min_h(24.0),
+        start: Some(off(&i::PLUS, "Add files or photos", ButtonVariant::Ghost)),
+        end: off(&i::ARROW_UP, "Send message", ButtonVariant::Composer),
+        strip: Strip {
+            key: "crew-chat-waiting-for".to_owned(),
+            faces: vec![super::member_view::avatar(s, m, 16.0, ui::crew_face::Motion::Still)],
+            words: words::chat(&m.name, Chat::Ready),
+            failed: false,
+        },
+    };
+    let boxed = message_box(t, parts).max_w(COLUMN).self_center();
+    Some(crate::chat_strips::gutter("crew-chat-waiting-dock".to_owned(), phone, false, 12.0, if phone { 12.0 } else { 18.0 }, boxed))
 }
 
 /// Why a chat is not here, and the way to try again.
@@ -123,7 +173,8 @@ pub(crate) fn instead_of_chat(s: &State, t: &'static Tokens, session: &str, phon
         return None;
     }
     let error = s.session.chat.restore.error(session).is_some();
-    if let Some(m) = s.crew_member_for_chat(session) {
+    let drawn = s.crew_member_for_chat(session);
+    if let Some(m) = drawn.filter(|_| matches!(s.crew.crew_page, CrewPage::Member { .. })) {
         if !error {
             return Some(opening(s, t, m, phone));
         }
@@ -133,13 +184,14 @@ pub(crate) fn instead_of_chat(s: &State, t: &'static Tokens, session: &str, phon
             s.open_crew_member(&id);
         }));
     }
-    if s.crew.open_chat() != Some(session) {
+    if s.crew.open_chat() != Some(session) && drawn.is_none() {
         return None;
     }
     if !error {
         return Some(shape(s, t, "crew-chat-opening", "Opening the chat".to_owned(), phone));
     }
-    if s.in_history(session) == Some(false) {
+    // A teammate's work is in no list at all.
+    if s.in_history(session) == Some(false) && !s.crew.only_to_read(session) {
         return Some(said(t, "This chat is not on your computer any more.".to_owned(), phone));
     }
     let chat = session.to_owned();

@@ -37,8 +37,8 @@ fn shop(s: &mut State, raka: &Value, running: u32) {
 fn said(s: &mut State) {
     let acp = &mut s.session.chat.acp;
     let tools = [
-        ("sheet", "Sheets · read Stok!A1:F40", 1.5),
-        ("photo", "Files · find the Gayo Wine photo", 2.5),
+        ("sheet", "Sheets · read Stok!A1:F40", 0.5),
+        ("photo", "Files · find the Gayo Wine photo", 1.5),
     ];
     let tools = tools.into_iter().map(|(id, title, at)| {
         let tool =

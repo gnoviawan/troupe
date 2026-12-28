@@ -23,13 +23,17 @@ impl State {
         } else if self.chat_reopening(session) {
             // Most reopen faster than a line can be read.
             Chat::Ready
-        } else if closed {
+        } else if closed && !crate::chat_notices::has_failed(self, session) {
             Chat::Closed
+        } else if closed {
+            // The failure over the words says what to do, and the line only who gets them.
+            Chat::Ready
         } else if self.chat_busy(session) {
             Chat::Busy
         } else {
             Chat::Ready
         };
+        let own = self.crew_home_member(session).is_some();
         Talk {
             name: member.name.clone(),
             strip: Strip {
@@ -40,7 +44,7 @@ impl State {
                     16.0,
                     ui::crew_face::Motion::Still,
                 )],
-                words: words::chat(&member.name, state),
+                words: if own { words::chat(&member.name, state) } else { words::other_chat(&member.name, state) },
                 failed: false,
             },
         }

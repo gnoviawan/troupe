@@ -56,6 +56,17 @@ pub fn chat(name: &str, chat: Chat) -> String {
     }
 }
 
+/// The same under a chat that is not the one they have with the person, such as a routine's.
+#[must_use]
+pub fn other_chat(name: &str, state: Chat) -> String {
+    match state {
+        Chat::Ready => format!("Goes to {name}, in this chat"),
+        Chat::Closed => "This chat was closed. Write to go on.".to_owned(),
+        Chat::Opening => "Opening this chat. What you send waits.".to_owned(),
+        Chat::Busy | Chat::NeedsYou => chat(name, state),
+    }
+}
+
 /// Under a group's box. `named` are the people the draft names, else `lead` picks. `busy` are
 /// those of them who work now.
 #[must_use]

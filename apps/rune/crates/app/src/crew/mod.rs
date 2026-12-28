@@ -356,6 +356,10 @@ impl State {
         self.crew.mode == WorkspaceMode::Crew && self.route == crate::Route::Workspace
     }
 
+    /// Whose chat `session` is, while Crew's reading view draws it: their own, their work for a
+    /// group or for teammates, their ideas, or a routine's. None in Code, which has a transcript of
+    /// its own. Whether it is the chat they have with the person is `crew_home_member`, and whether
+    /// the person can write in it `only_to_read`.
     pub(crate) fn crew_member_for_chat(
         &self,
         session: &str,
@@ -363,13 +367,15 @@ impl State {
         if !self.in_crew() {
             return None;
         }
-        let CrewPage::Member { id } = &self.crew.crew_page else {
-            return None;
-        };
-        if member_view::shown_chat(self, id) != Some(session) {
-            return None;
+        match &self.crew.crew_page {
+            CrewPage::Member { id } => {
+                member_view::shown_chat(self, id).filter(|chat| *chat == session)?;
+                self.crew.members.iter().find(|m| &m.id == id)
+            }
+            CrewPage::Chat { session_id } if session_id == session => self.crew_chat_member(session),
+            CrewPage::Group { .. } if self.work_on_screen() == Some(session) => self.crew_chat_member(session),
+            _ => None,
         }
-        self.crew.members.iter().find(|m| &m.id == id)
     }
 
     /// Switch to Code or Crew and restore that workspace's last place.

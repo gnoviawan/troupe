@@ -16,10 +16,10 @@ use crate::composer::Host;
 
 impl State {
     /// The config and mode sections the slash menu lists for `host`; none while the composer
-    /// is locked (`controlsDisabled` / `!optionsInteractive`), and none for a crew member, whose
-    /// settings are in About them.
+    /// is locked (`controlsDisabled` / `!optionsInteractive`), and none in a crew member's message
+    /// box, whose settings are in About them.
     pub(crate) fn slash_option_sections(&self, host: &Host, query: &str) -> Vec<Section> {
-        let teammate = matches!(host, Host::Chat(id) if self.crew_home_member(id).is_some());
+        let teammate = matches!(host, Host::Chat(id) if self.crew_home_member(id).or_else(|| self.crew_member_for_chat(id)).is_some());
         if teammate || self.composer_locked(host) {
             return Vec::new();
         }

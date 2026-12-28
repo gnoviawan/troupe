@@ -22,10 +22,10 @@ pub(crate) enum Ask<'a> {
 }
 
 impl State {
-    /// Whether what this chat asks is the crew's to answer: a teammate's own chat, or one the user
-    /// only reads.
+    /// Whether what this chat asks is the crew's to answer: any chat of a teammate, their own, a
+    /// routine's or one the user only reads.
     pub(crate) fn crew_asks_in(&self, session: &str) -> bool {
-        self.crew_home_member(session).is_some() || self.crew.only_to_read(session)
+        self.crew_chat_member(session).is_some() || self.crew.only_to_read(session)
     }
 
     /// Whether the crew's card has an answer for `r`, or says why this device has none.
@@ -66,17 +66,16 @@ impl State {
         rest.next().map(Ask::Card)
     }
 
-    /// The request a member chat draws in its transcript.
+    /// The request that a teammate's chat draws among its messages, in Crew's reading view.
     pub(crate) fn crew_chat_request(&self, session: &str) -> Option<&ApprovalRequest> {
         self.crew_member_for_chat(session)
             .filter(|_| self.session.chat.loaded.contains(session))?;
         self.crew_asked_card(session)
     }
 
-    /// The request of a teammate's chat where Crew's reading view does not draw it: in Code, where
-    /// Crew shows the chat by its own address, and in the chat of their work for a group. Its card
-    /// stands over the message box there, or over the question that stands in its place. Also in the
-    /// reading view while the messages are not here and the chat brought the request.
+    /// The request of a teammate's chat where Crew's reading view does not draw it, which is in Code.
+    /// Its card stands over the message box there, or over the question that stands in its place.
+    /// Also in the reading view while the messages are not here and the chat brought the request.
     pub(crate) fn crew_dock_request(&self, session: &str) -> Option<&ApprovalRequest> {
         let r = self.crew_asked_card(session)?;
         let reads = self.crew_member_for_chat(session).is_some();

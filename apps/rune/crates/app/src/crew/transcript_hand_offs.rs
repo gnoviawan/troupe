@@ -1,4 +1,4 @@
-//! Hand-offs in a member's own chat: the rows that say who asked and what came back, and under a
+//! Hand-offs in a member's chat: the rows that say who asked and what came back, and under a
 //! reply the card with what its turn handed to others.
 
 use std::collections::BTreeMap;
@@ -71,6 +71,12 @@ pub(super) struct HandedOff<'a> {
     /// Stands for the member's chat where a group's page has its group.
     held: CrewGroupView,
     phone: bool,
+    /// The chat they have with the person, and not one that is only to read.
+    own: bool,
+    /// The group the chat is for. Its page is the one this chat lies over.
+    here: Option<&'a str>,
+    /// Every hand-off is a row where it was made, and what was asked stands under its marker.
+    all: bool,
     /// Not drawn yet, by the chat's turn id.
     left: BTreeMap<&'a str, Vec<&'a Turn>>,
     /// The chat turn whose reply is being read.
@@ -78,11 +84,13 @@ pub(super) struct HandedOff<'a> {
 }
 
 impl<'a> HandedOff<'a> {
-    pub fn of(s: &'a State, t: &'static Tokens, member: &'a CrewMemberView, phone: bool) -> Self {
+    pub fn of(s: &'a State, t: &'static Tokens, member: &'a CrewMemberView, session: &'a str, phone: bool) -> Self {
         let posts = Posts::of(s, member);
         let left = posts.room.map(|room| by_chat_turn(room.room.turns(), &member.id)).unwrap_or_default();
         let held = CrewGroupView::new(own_room(&member.id), member.name.clone(), Vec::new());
-        Self { s, t, member, posts, held, phone, left, turn: None }
+        let own = !s.crew.only_to_read(session);
+        let here = s.crew.seat(session).and_then(|seat| seat.place.group());
+        Self { s, t, member, posts, held, phone, own, here, all: s.crew.detailed || !own, left, turn: None }
     }
 
     /// The reply before a message is over: what its turn handed off, then the message's own turn.
@@ -100,10 +108,10 @@ impl<'a> HandedOff<'a> {
         }
     }
 
-    /// In Detailed, what the turn handed off before the message at `at`: like its tool calls, these
-    /// stand under the name and above the words that came after them (mockup 13).
+    /// Where all is shown, what the turn handed off before the message at `at`: like its tool calls,
+    /// these stand under the name and above the words that came after them (mockup 13).
     pub fn before(&mut self, at: f64) -> Option<El> {
-        if !self.s.crew.detailed {
+        if !self.all {
             return None;
         }
         let turn = self.turn.as_deref()?;
@@ -114,9 +122,9 @@ impl<'a> HandedOff<'a> {
     }
 
     /// What goes on and belongs to no message that is here. What is done is in Activity, and in
-    /// Simple what goes on in a group is in the group.
+    /// Simple what goes on in a group is in the group. Work apart from the talk has nothing of it.
     pub fn rest(&mut self) -> Option<El> {
-        let room = self.posts.room?;
+        let room = self.posts.room.filter(|_| self.own)?;
         let in_group = |turn: &Turn| turn.group_id.as_deref().and_then(|id| self.s.group_named(id)).is_some();
         // What they asked for in a chat apart is not of this talk. Activity has it.
         let here = |turn: &Turn| (self.s.crew.detailed || !in_group(turn)) && self.s.asked_apart(turn).is_none();
@@ -126,14 +134,14 @@ impl<'a> HandedOff<'a> {
     }
 
     /// These hand-offs, and the way on when the chat's `turn` is the one that hit the limit: outside
-    /// a group no other page has that.
+    /// a group no other page has that. A chat apart has it under the talk (`apart::dock`).
     fn draw(&self, id: &str, turn: Option<&str>, rows: &[&Turn]) -> Option<El> {
         let page = Page::own(self.s, self.t, &self.held, self.posts.room?, self.phone);
         let key = format!("crew-hand-offs-{id}");
         let limit = |t: &&Turn| t.cause == Cause::Cap && t.group_id.is_none() && t.can_continue;
-        let limit = turn.and_then(|turn| page.room.room.turns().filter(limit).find(|t| t.chat_turn_id.as_deref() == Some(turn)));
+        let limit = turn.filter(|_| self.own).and_then(|turn| page.room.room.turns().filter(limit).find(|t| t.chat_turn_id.as_deref() == Some(turn)));
         let mut limit = limit.map(|turn| super::group_turn::limit(&page, turn));
-        let body = if self.s.crew.detailed {
+        let body = if self.all {
             let rows = super::group_plan::asked_rows(&page, rows.iter().copied());
             (!rows.is_empty()).then(|| col().key(key.clone()).w_full().children(rows))
         } else {
@@ -161,40 +169,48 @@ impl<'a> HandedOff<'a> {
             _ => return None,
         };
         let group = place.and_then(|name| self.posts.group(turn.as_deref(), name));
+        let group = group.filter(|group| self.here != Some(group.id.as_str()));
         let slug = if post.kind == Kind::Group { "group" } else { "hand-off" };
-        let line = self.line(id, ui::chat::crew_post::glyph(post), format!("{words} · {time}"), group);
+        let line = self.line(id, ui::chat::crew_post::glyph(post), words, time, group);
         let mut out = col().key(format!("crew-{slug}-marker-{id}")).w_full().gap(4.0).child(line);
         // A person's words are a message of their own, and the host's word that they may go on is
         // all in the row.
         let told = says.is_some_and(|says| !matches!(says, HandOff::More { .. }));
-        if told && self.s.crew.detailed && !post.body.is_empty() {
+        if told && self.all && !post.body.is_empty() {
             let key = format!("crew-{slug}-marker-body-{id}");
             out = out.child(super::transcript::post_body(self.t, key, post.body, self.phone));
         }
         Some(out)
     }
 
-    /// [`open_line`] in this chat.
-    fn line(&self, id: &str, glyph: &'static rune::Icon, words: String, group: Option<&CrewGroupView>) -> El {
-        open_line(Look { t: self.t, phone: self.phone }, id, glyph, words, group.map(|group| (group.id.as_str(), group.name.as_str())))
+    /// [`open_line`] in this chat, with its time.
+    fn line(&self, id: &str, glyph: &'static rune::Icon, words: String, time: &str, group: Option<&CrewGroupView>) -> El {
+        let look = Look { t: self.t, phone: self.phone };
+        drawn_line(look, id, glyph, words, Some(time), group.map(|group| (group.id.as_str(), group.name.as_str())))
     }
 }
 
 /// One line that opens the group it names, by id and name.
 pub(super) fn open_line(look: Look, id: &str, glyph: &'static rune::Icon, words: String, group: Option<(&str, &str)>) -> El {
+    drawn_line(look, id, glyph, words, None, group)
+}
+
+fn drawn_line(look: Look, id: &str, glyph: &'static rune::Icon, words: String, time: Option<&str>, group: Option<(&str, &str)>) -> El {
     let c = &look.t.colors;
+    let whole = time.map_or_else(|| words.clone(), |time| format!("{words} · {time}"));
     let line = row()
         .min_h(20.0)
         .gap(6.0)
         .items_center()
         .child(icon(glyph, 14.0).color(c.muted_foreground).a11y_hidden())
-        .child(text(words.clone()).font(look.small(400.0)).color(c.muted_foreground).single_line().truncate().shrink().min_w(0.0));
+        .child(text(words).font(look.small(400.0)).color(c.muted_foreground).single_line().truncate().shrink().min_w(0.0))
+        .children(time.map(|time| super::transcript::marker_time(look, time)));
     let Some((to, name)) = group else { return line.w_full() };
     let to = to.to_owned();
     let line = line
         .key(format!("crew-marker-open-{id}"))
         .role("button")
-        .label(format!("{words}. Open {name}"))
+        .label(format!("{whole}. Open {name}"))
         .focusable(true)
         .focus_ring(2.0, 2.0, c.focus_ring)
         .radius(6.0)
