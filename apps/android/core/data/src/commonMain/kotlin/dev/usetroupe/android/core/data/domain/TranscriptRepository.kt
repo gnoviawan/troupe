@@ -257,7 +257,7 @@ class TranscriptRepository(
         onHistoryPage(chatId, agentId ?: entry.state.value.agentId ?: page.metadata.agentId, page)
         val fetched = withContext(compute) { TranscriptFold.fromHistory(chatId, page, agentId ?: entry.state.value.agentId) }
         // The host answers a tail that holds fewer messages than asked with the whole log.
-        val history = if (fetched.continuedFrom != null && page.messages.size < pageSize) fetched.copy(hasOlder = false) else fetched
+        val history = if (page.messages.size < pageSize) fetched.copy(hasOlder = false) else fetched
         // Read after the round trip: live events that landed meanwhile are part of the model.
         val current = entry.state.value
         val sameLog = current.logEpoch == null || history.logEpoch == null || current.logEpoch == history.logEpoch
