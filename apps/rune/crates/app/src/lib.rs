@@ -759,6 +759,8 @@ impl Route {
             path if path.starts_with("/c/") && model::chat_route::session_of(&cleaned).is_some() => {
                 Route::Workspace
             }
+            // So does a page of Crew; `chat_route` opens it.
+            _ if model::crew_route::Place::of(&cleaned).is_some() => Route::Workspace,
             path if path.starts_with("token=") => Route::Workspace,
             path => Route::NotFound(path.to_owned()),
         }
@@ -823,6 +825,8 @@ pub struct State {
     pub(crate) crew_ui: crew::members::Ui,
     /// Crew Settings → Apps. Not in `crew_ui`, which a new link rebuilds.
     pub(crate) crew_apps: crew::apps::Ui,
+    /// Where the browser is on its way through Crew's pages.
+    pub(crate) crew_address: crew::address::Address,
     pub new_project: new_project::NewProjectUi,
     pub picker: theme_picker::Picker,
     pub palette: palette::PaletteUi,
@@ -1007,6 +1011,7 @@ impl Default for State {
             crew: model::crew::State::default(),
             crew_ui: crew::members::Ui::default(),
             crew_apps: crew::apps::Ui::default(),
+            crew_address: crew::address::Address::default(),
             new_project: new_project::NewProjectUi::default(),
             picker: theme_picker::Picker::default(),
             palette: palette::PaletteUi::default(),
@@ -1471,6 +1476,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_read = state.rail_read_tick(now);
     changed |= live_changed;
     changed |= state.crew_pause_tick(now, tx);
+    changed |= state.crew_wait_tick(now, tx);
     changed |= state.crew_code_tick();
     changed |= state.crew_routines_tick();
     changed |= state.crew_source_tick();
@@ -1629,6 +1635,16 @@ fn window_spec() -> AppSpec<State> {
             ("crew-rail", crew::rail_scene),
             ("crew-rail-folded", crew::rail_folded_scene),
             ("crew-rail-phone", crew::rail_phone_scene),
+            ("crew-people-menu", crew::people_menu_scene),
+            ("crew-people-empty", crew::people_empty_scene),
+            ("crew-settings-list", crew::settings_list_scene),
+            ("crew-member-menu", crew::steps_menu_scene),
+            ("crew-from-code", crew::from_code_scene),
+            ("crew-chat-paused", crew::chat_paused_scene),
+            ("crew-chat-routine", crew::routine_chat_scene),
+            ("crew-chat-opening", crew::chat_opening_scene),
+            ("crew-chat-hired", crew::new_hire_opening_scene),
+            ("crew-chat-failed", crew::chat_failed_scene),
             ("code-crew-rail", crew::code_rail_scene),
             ("code-crew-rail-folded", crew::code_rail_folded_scene),
             ("crew-shell", crew::shell_scene),

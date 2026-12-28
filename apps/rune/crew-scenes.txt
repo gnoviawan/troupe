@@ -54,9 +54,14 @@ crew-apps-sheet-refused
 crew-apps-sign-in
 crew-apps-who
 crew-apps-who-nobody
+crew-chat-failed
 crew-chat-group-gone
 crew-chat-handoff
 crew-chat-handoff-detailed
+crew-chat-hired
+crew-chat-opening
+crew-chat-paused
+crew-chat-routine
 crew-done-alone
 crew-done-alone-menu
 crew-done-alone-page
@@ -76,6 +81,7 @@ crew-first-hiring
 crew-first-meet
 crew-first-refused
 crew-first-suggested
+crew-from-code 1440x900
 crew-group
 crew-group-about
 crew-group-about-asks
@@ -132,6 +138,7 @@ crew-member-arrived
 crew-member-days
 crew-member-detailed
 crew-member-doing
+crew-member-menu 390x844 320x640
 crew-member-queued
 crew-member-simple
 crew-member-window-buttons 1440x900 390x844 1024x768
@@ -142,6 +149,8 @@ crew-offers-answered
 crew-offers-view-only
 crew-pause-all
 crew-paused
+crew-people-empty 390x844 320x640
+crew-people-menu 390x844 320x640
 crew-question
 crew-rail 1440x900
 crew-rail-folded 1440x900
@@ -180,6 +189,7 @@ crew-settings-approvals
 crew-settings-approvals-empty
 crew-settings-approvals-rule
 crew-settings-initiative
+crew-settings-list 390x844 320x640
 crew-shell
 crew-stopped
 crew-stopped-failed
