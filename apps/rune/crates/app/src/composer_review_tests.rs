@@ -73,6 +73,7 @@ fn a_launch_with_an_image_for_an_agent_without_images_keeps_the_draft() {
             wire: vec![json!({ "type": "image", "mimeType": "image/png", "data": "AA==" })],
             display: None,
         },
+        saved: None,
     });
     let sent = s.session.sync.sent.len();
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-9", "capabilities": { "promptCapabilities": { "image": false } }, "authMethods": [], "hostAuthReady": false }))));
@@ -136,6 +137,7 @@ fn the_launcher_draft_takes_no_edits_while_its_chat_starts() {
         cwd: "/w/alpha".into(),
         config_id: "cfg".into(),
         send: ui::composer::Send::Text { text: "go".into() },
+        saved: None,
     });
     let mut tx = rune::Tx::default();
     s.composer_add(&host, "@", &mut tx);

@@ -334,6 +334,8 @@ impl WsRelaySink {
     /// Forget all in-memory relay state for a successfully disposed ephemeral session.
     pub async fn forget_session(&self, sid: &str) {
         self.sessions.lock().remove(sid);
+        // A chat that gets this id later must not get this one's events.
+        self.pre_registration_events.lock().remove(sid);
         let affected_clients = self.session_subs.lock().remove(sid).unwrap_or_default();
         if !affected_clients.is_empty() {
             let mut clients = self.clients.lock();

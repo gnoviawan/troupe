@@ -136,6 +136,21 @@ it('a literal leading tilde is escaped, a tilde prefix being completed is not', 
   expect(spell("cat '", '~')).toBe("'~'")
 })
 
+// Bash expands a `~` after `=` or `:` in a word that reads as an assignment (#3645).
+it('a tilde after = or : is escaped, unless the user typed it', () => {
+  const spell = (draft: string, text: string) =>
+    parseCompletionOutput(draft, draft.length, hexLine(text))[0]?.insert ?? text
+  expect(spell('cat ', 'a=~')).toBe('a=\\~')
+  expect(spell('cat ', 'a=b:~/c')).toBe('a=b:\\~/c')
+  expect(spell('cat a=', 'a=~')).toBe('a=\\~')
+  expect(spell('cat a\\=', 'a=~')).toBe('a\\=\\~')
+  expect(spell('cat A', 'a=~')).toBe('a=\\~')
+  expect(spell("cat A'=~'", 'a=~')).toBe('a=\\~')
+  expect(spell('dd if=~/Do', 'if=~/Docs/')).toBe('if=~/Docs/')
+  expect(spell('dd IF=~/do', 'if=~/Docs/')).toBe('if=~/Docs/')
+  expect(spell('cat ', 'notes~')).toBe('notes~')
+})
+
 // Bash expands a tilde prefix only while it is unquoted.
 it('a typed tilde prefix stays outside the quotes', () => {
   const spell = (draft: string, text: string) =>

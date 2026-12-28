@@ -105,6 +105,9 @@ pub enum Event {
     /// The persist a [`Effect::DropSessionTranscript`] waited for ran.
     #[serde(rename = "dropSessionTranscript")]
     DropSessionTranscript(String),
+    /// The last chat tab of the session closed, in every project's tree.
+    #[serde(rename = "chatTabsClosed")]
+    ChatTabsClosed(String),
     #[serde(rename = "applySessionIndexSnapshot")]
     ApplySessionIndexSnapshot(Vec<Object>),
     #[serde(rename = "setMode")]
@@ -130,6 +133,9 @@ pub enum Event {
     /// none are saved.
     #[serde(skip_deserializing)]
     ComposerOptionsRead(Effect, Value),
+    /// The saved picks an [`Effect::ReadComposerOptions`] asked for could not be read.
+    #[serde(skip_deserializing)]
+    ComposerOptionsUnread(Effect),
     /// The wait an [`Effect::WaitForReadvertisedOptions`] started ran out.
     #[serde(skip_deserializing)]
     ReadvertiseWaitOver(RunId),
@@ -173,6 +179,14 @@ pub enum Event {
     ),
     #[serde(rename = "cancelAgentSwitch")]
     CancelAgentSwitch(String),
+    /// A chat was sent with these saved picks (the agent's record under the launcher's own). It
+    /// keeps them, and doesn't read the record later, when it can hold another chat's.
+    #[serde(skip_deserializing)]
+    ChatStartsWith(String, Value),
+    /// Whoever asked for `applyPendingLauncherOptions` with this request went on without it:
+    /// what it did not set yet is not set any more.
+    #[serde(skip_deserializing)]
+    AbandonLauncherPicks(super::import::RequestId),
     /// Answered by `actionResolved` once every pick was tried.
     #[serde(rename = "applyPendingLauncherOptions")]
     ApplyPendingLauncherOptions(

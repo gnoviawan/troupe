@@ -1800,6 +1800,10 @@ impl State {
         project_id: &str,
         hydrated: Option<persistence::Hydrated>,
     ) {
+        if self.session.workspace.project() != Some(project_id) && !self.session.editor_host.closing.is_empty() {
+            log::info!("[editor] project left during a save: the tabs that were to close stay open");
+            self.session.editor_host.closing.clear();
+        }
         if self.session.workspace.project() != Some(project_id) && self.session.editor_host.bulk.take().is_some() {
             log::warn!(
                 "[editor] abandoned bulk close saves: the project switched while they were in flight"

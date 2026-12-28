@@ -38,11 +38,13 @@ export const composerOptionQueues = new Map<string, Promise<void>>()
  */
 const unflushedRecords = new Map<string, PersistedComposerOptions>()
 
-async function readRecord(key: string): Promise<PersistedComposerOptions | null> {
+/** `null`: nothing is saved; `undefined`: the record could not be read. */
+async function readRecord(key: string): Promise<PersistedComposerOptions | null | undefined> {
   const unflushed = unflushedRecords.get(key)
   if (unflushed) return unflushed
   const result = await persistenceApi.read<PersistedComposerOptions>(key)
-  return result.success ? (result.data ?? null) : null
+  if (result.success) return result.data ?? null
+  return result.code === 'KEY_NOT_FOUND' ? null : undefined
 }
 
 function warnPersistFailure(configId: string, err: unknown): void {
@@ -51,6 +53,69 @@ function warnPersistFailure(configId: string, err: unknown): void {
     source: 'acp-store.persistComposerOptions',
     message: `persist failed for ${configId}: ${err instanceof Error ? err.message : String(err)}`
   })
+}
+
+/** `patch` over `existing`: the picks it doesn't name stay. */
+function mergeComposerOptions(
+  existing: PersistedComposerOptions,
+  patch: PersistedComposerOptions
+): PersistedComposerOptions {
+  // An undefined patch field is "not part of this pick", never a reset: an
+  // armed-switch effort change must not wipe the saved model.
+  const merged: PersistedComposerOptions = { ...existing }
+  for (const k of Object.keys(patch) as (keyof PersistedComposerOptions)[]) {
+    if (patch[k] !== undefined) Object.assign(merged, { [k]: patch[k] })
+  }
+  // Deep-merge configValues so a single config change doesn't wipe
+  // sibling config values persisted from a prior selection.
+  if (existing.configValues && patch.configValues) {
+    merged.configValues = { ...existing.configValues, ...patch.configValues }
+  }
+  // Per model too: an effort change on one model keeps the others' values.
+  if (existing.modelValues && patch.modelValues) {
+    const modelValues = { ...existing.modelValues }
+    for (const [modelId, values] of Object.entries(patch.modelValues)) {
+      modelValues[modelId] = { ...modelValues[modelId], ...values }
+    }
+    merged.modelValues = modelValues
+  }
+  return merged
+}
+
+/**
+ * What each chat was set to itself: the agent's saved picks when the chat
+ * started (`record`, once read), and what was picked in the chat since. The
+ * agent's record holds the pick made last in any of its chats, so a chat put
+ * back to that would take over another chat's model (#3629). Rune does the
+ * same (`own_options.rs`).
+ */
+const ownOptions = new Map<
+  SessionId,
+  { record?: PersistedComposerOptions; picked: PersistedComposerOptions }
+>()
+
+/** Something was picked in the chat. */
+export function noteOwnPick(sessionId: SessionId, patch: PersistedComposerOptions): void {
+  const own = ownOptions.get(sessionId) ?? { picked: {} }
+  if (own.record) own.record = mergeComposerOptions(own.record, patch)
+  else own.picked = mergeComposerOptions(own.picked, patch)
+  ownOptions.set(sessionId, own)
+}
+
+/** The chat's own picks, once the agent's record it starts from was read. */
+export function ownComposerOptions(sessionId: SessionId): PersistedComposerOptions | undefined {
+  return ownOptions.get(sessionId)?.record
+}
+
+/** The chat starts from the agent's record `saved`; the first one counts. */
+export function startOwnOptions(
+  sessionId: SessionId,
+  saved: PersistedComposerOptions | null
+): PersistedComposerOptions {
+  const own = ownOptions.get(sessionId) ?? { picked: {} }
+  const record = own.record ?? mergeComposerOptions(saved ?? {}, own.picked)
+  ownOptions.set(sessionId, { ...own, record })
+  return record
 }
 
 export function persistComposerOptions(
@@ -63,25 +128,7 @@ export function persistComposerOptions(
   const prev = composerOptionQueues.get(key) ?? Promise.resolve()
   const next = prev.then(async () => {
     const existing = (await readRecord(key)) ?? {}
-    // An undefined patch field is "not part of this pick", never a reset: an
-    // armed-switch effort change must not wipe the saved model.
-    const merged: PersistedComposerOptions = { ...existing }
-    for (const k of Object.keys(patch) as (keyof PersistedComposerOptions)[]) {
-      if (patch[k] !== undefined) Object.assign(merged, { [k]: patch[k] })
-    }
-    // Deep-merge configValues so a single config change doesn't wipe
-    // sibling config values persisted from a prior selection.
-    if (existing.configValues && patch.configValues) {
-      merged.configValues = { ...existing.configValues, ...patch.configValues }
-    }
-    // Per model too: an effort change on one model keeps the others' values.
-    if (existing.modelValues && patch.modelValues) {
-      const modelValues = { ...existing.modelValues }
-      for (const [modelId, values] of Object.entries(patch.modelValues)) {
-        modelValues[modelId] = { ...modelValues[modelId], ...values }
-      }
-      merged.modelValues = modelValues
-    }
+    const merged = mergeComposerOptions(existing, patch)
     unflushedRecords.set(key, merged)
     void Promise.resolve()
       .then(() => persistenceApi.writeDebounced(key, merged))
@@ -98,10 +145,13 @@ export function persistComposerOptions(
   })
 }
 
-/** The saved record for an agent config, including queued and unflushed picks. */
+/**
+ * The saved record for an agent config, including queued and unflushed picks;
+ * `undefined` when it could not be read.
+ */
 export async function readComposerOptions(
   configId: string
-): Promise<PersistedComposerOptions | null> {
+): Promise<PersistedComposerOptions | null | undefined> {
   const key = PersistenceKeys.lastComposerOptions(configId)
   const queued = composerOptionQueues.get(key)
   if (queued) await queued.catch(() => {})
@@ -240,12 +290,118 @@ export const reopenRestores = new Map<SessionId, 'restoring' | 'restored'>()
  */
 const restoreUserPicks = new Map<SessionId, Set<string>>()
 
-/** Note a user pick; it matters only while the chat's reopen restore runs. */
+/**
+ * By chat, the user's picks its agent hasn't answered, in the order sent; a
+ * model pick with its model. No reapply runs beside one: it would start from
+ * the values before the pick and undo it (#3637). Rune: `picks_on_the_way.rs`.
+ */
+const picksOnTheWay = new Map<SessionId, SentPick[]>()
+
+/** What a pick sets: a model, an option, or the option of the model. */
+export interface SentPick {
+  modelId?: string
+  optionId?: string
+  /**
+   * The app sent it by itself, as a restore or a reapply does with a model. It
+   * holds up nothing, but the chat will be on its model.
+   */
+  own?: true
+}
+
+/** A user pick is sent; call the result once it has its answer. */
+export function notePickSent(sessionId: SessionId, pick: SentPick): () => void {
+  picksOnTheWay.set(sessionId, [...(picksOnTheWay.get(sessionId) ?? []), pick])
+  return () => {
+    const rest = (picksOnTheWay.get(sessionId) ?? []).filter((other) => other !== pick)
+    if (rest.length > 0) picksOnTheWay.set(sessionId, rest)
+    else picksOnTheWay.delete(sessionId)
+  }
+}
+
+export function pickOnTheWay(sessionId: SessionId): boolean {
+  return (picksOnTheWay.get(sessionId) ?? []).some((pick) => !pick.own)
+}
+
+/** The chat doesn't show yet what the user set the option to. */
+export function optionOnTheWay(sessionId: SessionId, optionId: string): boolean {
+  return (picksOnTheWay.get(sessionId) ?? []).some(
+    (pick) => !pick.own && pick.optionId === optionId
+  )
+}
+
+/** The models of the picks on the way, in the order the agent gets them. */
+export function modelsOnTheWay(sessionId: SessionId): string[] {
+  return (picksOnTheWay.get(sessionId) ?? []).flatMap((pick) => pick.modelId ?? [])
+}
+
+/**
+ * The options the user set while a model pick runs: it doesn't bring their
+ * saved values back. `early` ones were set before `modelDone`. `newer`
+ * values the agent took from the user on the picked model meanwhile; they go
+ * before the saved ones. Rune: `Kind::Pick` in `restore.rs`.
+ */
+export interface KeptFromPick {
+  modelId: string
+  /** The user chose the pick's values too. */
+  favorite: boolean
+  /** Its model is sent, or the chat was on it already. */
+  modelDone: boolean
+  options: Set<string>
+  early: Set<string>
+  newer: Record<string, string>
+}
+
+const keptFromModelPicks = new Map<SessionId, Set<KeptFromPick>>()
+
+export async function keepingUserPicks(
+  sessionId: SessionId,
+  pick: Pick<KeptFromPick, 'modelId' | 'favorite'>,
+  run: (kept: KeptFromPick) => Promise<void>
+): Promise<void> {
+  const kept: KeptFromPick = {
+    ...pick,
+    modelDone: false,
+    options: new Set(),
+    early: new Set(),
+    newer: {}
+  }
+  const running = keptFromModelPicks.get(sessionId) ?? new Set()
+  keptFromModelPicks.set(sessionId, running.add(kept))
+  try {
+    await run(kept)
+  } finally {
+    running.delete(kept)
+    if (running.size === 0 && keptFromModelPicks.get(sessionId) === running) {
+      keptFromModelPicks.delete(sessionId)
+    }
+  }
+}
+
+/** Note a user pick for the model picks and the reopen restore that run on the chat. */
 export function noteUserPick(sessionId: SessionId, optionId: string): void {
+  for (const kept of keptFromModelPicks.get(sessionId) ?? []) {
+    ;(kept.modelDone ? kept.options : kept.early).add(optionId)
+  }
   if (reopenRestores.get(sessionId) !== 'restoring') return
   const picks = restoreUserPicks.get(sessionId) ?? new Set<string>()
   picks.add(optionId)
   restoreUserPicks.set(sessionId, picks)
+}
+
+/**
+ * The agent took a value of the user that is saved for a model. A pick of that
+ * model brings it, not the older one it read; a favorite's own is newer, unless
+ * the user set the option after it.
+ */
+export function noteNewerValues(
+  sessionId: SessionId,
+  modelValues: PersistedComposerOptions['modelValues']
+): void {
+  for (const kept of keptFromModelPicks.get(sessionId) ?? []) {
+    for (const [optionId, stored] of Object.entries(modelValues?.[kept.modelId] ?? {})) {
+      if (!kept.favorite || kept.early.has(optionId)) kept.newer[optionId] = stored
+    }
+  }
 }
 
 export function userPickedDuringRestore(sessionId: SessionId, optionId: string): boolean {
@@ -283,7 +439,10 @@ export function warnOnce(sessionId: SessionId, key: string, source: string, mess
 /** Drop a removed session's restore mark, pick marks and warn keys. */
 export function forgetComposerSession(sessionId: SessionId): void {
   reopenRestores.delete(sessionId)
+  ownOptions.delete(sessionId)
   restoreUserPicks.delete(sessionId)
+  picksOnTheWay.delete(sessionId)
+  keptFromModelPicks.delete(sessionId)
   latestModelPick.delete(sessionId)
   latestArmedPick.delete(sessionId)
   const prefix = `${sessionId}\0`
@@ -292,7 +451,10 @@ export function forgetComposerSession(sessionId: SessionId): void {
 
 export function _resetComposerSessionsForTesting(): void {
   reopenRestores.clear()
+  ownOptions.clear()
   restoreUserPicks.clear()
+  picksOnTheWay.clear()
+  keptFromModelPicks.clear()
   latestModelPick.clear()
   latestArmedPick.clear()
   unflushedRecords.clear()

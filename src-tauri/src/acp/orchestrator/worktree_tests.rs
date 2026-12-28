@@ -9,7 +9,7 @@ use std::process::Command;
 
 use tempfile::TempDir;
 
-fn git(repo: &Path, args: &[&str]) -> String {
+pub(super) fn git(repo: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .arg("-c")
         .arg("user.name=Test")

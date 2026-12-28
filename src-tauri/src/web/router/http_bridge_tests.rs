@@ -86,6 +86,7 @@ fn rig() -> Rig {
         .route("/fs/size", get(|| async { vec![b'x'; HTTP_INVOKE_MAX_RESPONSE_BYTES] }))
         .route("/fs/oversize", get(|| async { vec![b'x'; HTTP_INVOKE_MAX_RESPONSE_BYTES + 1] }))
         .route("/fs/echo-len", post(|body: axum::body::Bytes| async move { body.len().to_string() }))
+        .route("/mcp-servers/call", post(|| async { "called" }))
         .route("/skills", get(|| async { "skill list" }))
         .route("/server/config", get(|| async { "host control" }));
     let router = maybe_gate_api(
@@ -218,6 +219,29 @@ fn the_skills_prefix_reaches_read_routes_only() {
         .map(|route| (route.method.as_str(), route.path))
         .collect();
     assert_eq!(reached, [("get", "/skills"), ("get", "/skills/{name}")]);
+}
+
+/// The other `/mcp-servers` routes start servers and hold sign-ins.
+#[test]
+fn a_card_tool_call_is_the_only_mcp_route_reached() {
+    let reached: Vec<(&str, &str)> = crate::web::openapi::ROUTES
+        .iter()
+        .filter(|route| route.path.starts_with("/mcp-servers"))
+        .filter(|route| http_invoke_path_allowed(route.path))
+        .map(|route| (route.method.as_str(), route.path))
+        .collect();
+    assert_eq!(reached, [("post", "/mcp-servers/call")]);
+}
+
+#[tokio::test]
+async fn a_view_only_device_cannot_call_a_card_tool() {
+    let rig = rig();
+    let call = || bridge_request("POST", "/mcp-servers/call", Some(b"{}"));
+    let reply = invoke(rig.router.clone(), device(&rig, "viewer"), peer(), call()).await.unwrap();
+    assert_eq!(reply.status, 403);
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&body_of(&reply)).unwrap()["code"], "READ_ONLY");
+    let reply = invoke(rig.router.clone(), device(&rig, "full"), peer(), call()).await.unwrap();
+    assert_eq!((reply.status, body_of(&reply)), (200, b"called".to_vec()));
 }
 
 #[tokio::test]

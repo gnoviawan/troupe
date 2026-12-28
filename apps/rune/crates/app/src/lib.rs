@@ -404,6 +404,10 @@ mod launch_claim_tests;
 #[cfg(test)]
 mod launch_saved_picks_tests;
 #[cfg(test)]
+mod launch_model_props_tests;
+#[cfg(test)]
+mod rail_rows_props_tests;
+#[cfg(test)]
 mod launch_tests;
 mod launcher_saved_picks;
 mod limits;

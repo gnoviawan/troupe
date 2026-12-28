@@ -620,9 +620,16 @@ impl State {
         self.session.composer.attach.session_temps.entry(session.to_owned()).or_default().extend(paths);
     }
 
-    /// `deleteSessionTempFiles`: the session closed, so the files its prompts linked go.
-    pub(crate) fn delete_session_temps(&mut self, session: &str) {
-        let Some(paths) = self.session.composer.attach.session_temps.remove(session) else { return };
+    /// `deleteSessionTempFiles`: the session closed, so the files its prompts linked go. One a
+    /// waiting prompt links (`queued`) stays, for the next close that finds nothing waiting.
+    pub(crate) fn delete_session_temps(&mut self, session: &str, queued: &[String]) {
+        let temps = &mut self.session.composer.attach.session_temps;
+        let Some(paths) = temps.remove(session) else { return };
+        let (kept, paths): (BTreeSet<String>, BTreeSet<String>) =
+            paths.into_iter().partition(|path| queued.contains(&ui::composer::file_url(path)));
+        if !kept.is_empty() {
+            temps.insert(session.to_owned(), kept);
+        }
         log::info!("[composer] deleting {} sent temp file(s) of a closed session", paths.len());
         for path in &paths {
             delete_temp(path);

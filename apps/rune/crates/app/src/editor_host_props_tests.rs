@@ -215,7 +215,8 @@ impl World {
             return;
         }
         if save {
-            self.s.session.workspace.confirm_close = None;
+            self.s.session.workspace.save_and_close();
+            self.s.session.workspace.requests.pop();
             self.mark(file, &[Fate::Typed], Fate::Asked);
             self.refused.remove(&file);
             self.leaving.insert(file);
