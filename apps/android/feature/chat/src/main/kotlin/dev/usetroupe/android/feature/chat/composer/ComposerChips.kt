@@ -37,11 +37,11 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.ConnectorLogo
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
-import dev.usetroupe.android.feature.chat.connectors.ConnectorLogo
 
 /** A quiet chip of the open composer: words and a glyph on the card itself, a fill only while pressed. */
 @Composable

@@ -1,4 +1,4 @@
-package dev.usetroupe.android.feature.chat.connectors
+package dev.usetroupe.android.core.design
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Spacer
@@ -12,11 +12,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
-import dev.usetroupe.android.core.design.TroupeIcons
-import dev.usetroupe.android.core.design.TroupeTheme
-import dev.usetroupe.android.core.design.drawSvg
-import dev.usetroupe.android.feature.chat.transcript.media.DataUrlMediaLoader
-import dev.usetroupe.android.feature.chat.transcript.media.parseDataUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -39,6 +34,8 @@ fun ConnectorLogo(logo: String?, size: Dp, modifier: Modifier = Modifier, tint: 
 
 private suspend fun draw(logo: String, px: Int, ink: Color): ImageBitmap? {
     val data = parseDataUrl(logo) ?: return null
-    if (data.mime != "image/svg+xml") return DataUrlMediaLoader.image(logo, px)
-    return withContext(Dispatchers.Default) { data.bytes()?.let { drawSvg(it.decodeToString(), px, ink) } }
+    if (!data.mime.startsWith("image/")) return null
+    return withContext(Dispatchers.Default) {
+        data.bytes()?.let { if (data.mime == "image/svg+xml") drawSvg(it.decodeToString(), px, ink) else decodeSampledImage(it, px) }
+    }
 }

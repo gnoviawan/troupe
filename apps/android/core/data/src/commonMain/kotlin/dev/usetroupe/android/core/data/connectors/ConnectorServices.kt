@@ -35,8 +35,12 @@ sealed interface ConnectorCheck {
     data class NotConnected(val message: String?) : ConnectorCheck
 }
 
-/** A sign-in that began. It ends at an address of the computer, which [ConnectorServices.finishSignIn] takes. */
-data class ConnectorSignIn(val authUrl: String, val redirectUri: String) {
+/**
+ * A sign-in that began. It ends at [redirectUri], and [ConnectorServices.finishSignIn] takes the whole
+ * address. [generation] counts the sign-ins the computer has had for this server, so that a new one
+ * can be told from the one before.
+ */
+data class ConnectorSignIn(val authUrl: String, val redirectUri: String, val generation: Long = 0) {
     // The address holds the state that ties the answer to this sign-in.
     override fun toString(): String = "ConnectorSignIn"
 }
@@ -60,10 +64,10 @@ class ConnectorServices(private val http: WorkspaceHttp) {
     private data class Icons(val icons: Map<String, ConnectorIcon?> = emptyMap())
 
     @Serializable
-    private data class Started(val authUrl: String, val redirectUri: String)
+    private data class Started(val authUrl: String, val redirectUri: String, val tokenGeneration: Long = 0)
 
     @Serializable
-    private data class SignedIn(val hasToken: Boolean = false)
+    private data class SignedIn(val hasToken: Boolean = false, val tokenGeneration: Long = 0)
 
     /** Starts or calls [connector] once to see whether it works. It takes up to 10 seconds. */
     suspend fun check(connector: Connector): ConnectorAnswer<ConnectorCheck> =
@@ -94,7 +98,7 @@ class ConnectorServices(private val http: WorkspaceHttp) {
 
     /** Begins a sign-in to the server at [url]: open [ConnectorSignIn.authUrl] in the browser. */
     suspend fun startSignIn(url: String): ConnectorAnswer<ConnectorSignIn> =
-        ipc.post("$ROUTE/oauth/start", server(url), Started.serializer()) { ConnectorSignIn(it.authUrl, it.redirectUri) }.answer()
+        ipc.post("$ROUTE/oauth/start", server(url), Started.serializer()) { ConnectorSignIn(it.authUrl, it.redirectUri, it.tokenGeneration) }.answer()
 
     /** Ends a sign-in with the whole address the browser was sent to. It works once. */
     suspend fun finishSignIn(callbackUrl: String): ConnectorAnswer<Unit> {
@@ -105,9 +109,9 @@ class ConnectorServices(private val http: WorkspaceHttp) {
         return ipc.unit("$ROUTE/oauth/complete", body).answer()
     }
 
-    /** Whether the computer holds a sign-in for the server at [url]. */
-    suspend fun signedIn(url: String): ConnectorAnswer<Boolean> =
-        ipc.post("$ROUTE/oauth/status", server(url), SignedIn.serializer()) { it.hasToken }.answer()
+    /** Whether [started] ended in a sign-in to the server at [url]. One from before, also an expired one, does not count. */
+    suspend fun signedIn(url: String, started: ConnectorSignIn): ConnectorAnswer<Boolean> =
+        ipc.post("$ROUTE/oauth/status", server(url), SignedIn.serializer()) { it.hasToken && it.tokenGeneration != started.generation }.answer()
 
     suspend fun signOut(url: String): ConnectorAnswer<Unit> = ipc.unit("$ROUTE/oauth/disconnect", server(url)).answer()
 

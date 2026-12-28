@@ -36,8 +36,8 @@ import dev.usetroupe.android.core.design.fadeEnd
 import dev.usetroupe.android.core.design.sheet.ReviewFact
 import dev.usetroupe.android.core.design.sheet.ReviewWarning
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
+import dev.usetroupe.android.core.design.visible
 import dev.usetroupe.android.core.model.InstallField
-import dev.usetroupe.android.feature.chat.transcript.cards.visible
 
 /** The computer refuses an answer sooner than this after it sent the card, as with a browser ticket. */
 private const val INSTALL_GUARD_MS = BROWSER_TICKET_GUARD_MS

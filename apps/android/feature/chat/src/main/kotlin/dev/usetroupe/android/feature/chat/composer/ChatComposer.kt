@@ -83,8 +83,7 @@ fun ChatComposer(
             opening = opening,
             tray = composerTray(state, waiting(state, clock, onEvent, onOwnWords = { inputFocus.requestFocus() }), dock, onEvent),
             band = {
-                // What an agent asks comes before the limit it stands at.
-                state.notice?.takeIf { it !is ComposerNotice.Limit || !state.asks }?.let { NoticeDock(it, onEvent) }
+                (state.notice as? ComposerNotice.Stopped)?.let { StoppedDock(it, onEvent) }
                 if (state.editing) EditMessageLabel(onCancel = { onEvent(ComposerEvent.CancelEdit) }, modifier = Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp))
             },
         )
@@ -172,7 +171,7 @@ fun ComposerOverlays(state: ComposerUiState, onEvent: (ComposerEvent) -> Unit) {
     }
     val confirm = (state.sheet as? ComposerSheet.ConfirmAlways)?.takeIf { it.requestId == state.permission?.requestId }
     SheetHost(confirm.takeIf { state.permission?.plan == null }) { AlwaysAllowSheet(it, state.agentName, onEvent) }
-    SheetHost(state.permission?.takeIf { it.plan != null }?.let { asked -> confirm?.let { asked to it } }) { (asked, answer) -> StartPlanSheet(asked, answer, onEvent) }
+    SheetHost(state.permission?.takeIf { it.plan != null }?.let { asked -> confirm?.let { asked to it } }) { (asked, answer) -> StartPlanSheet(asked, answer, state.picker.computer, onEvent) }
     val queueOpen = state.sheet == ComposerSheet.Queue
     SheetHost(state.queue.takeIf { queueOpen && it.isNotEmpty() }) { QueueSheet(it, steer = state.canSteer, onEvent) }
     // The last message went out: a later one does not bring the sheet back.

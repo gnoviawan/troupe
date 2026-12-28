@@ -48,8 +48,8 @@ sealed interface ConnectorStatusUi {
 
     data class Works(val tools: Int) : ConnectorStatusUi
 
-    /** [opening] from the tap until the browser takes over; [canSignIn] is false when only the computer can. */
-    data class NeedsSignIn(val opening: Boolean = false, val canSignIn: Boolean = true) : ConnectorStatusUi
+    /** [opening] from the tap until the browser takes over, [finishing] once it is done; [canSignIn] is false when only the computer can. */
+    data class NeedsSignIn(val opening: Boolean = false, val canSignIn: Boolean = true, val finishing: Boolean = false) : ConnectorStatusUi
 
     data object Unreachable : ConnectorStatusUi
 
@@ -89,6 +89,12 @@ sealed interface ConnectorEvent {
 
     /** Give the open chat the connectors of now. With [mayStopWork] the user said yes to ending what it does in the background. */
     data class RestartChat(val mayStopWork: Boolean = false) : ConnectorEvent
+
+    /** The connectors' own page in Settings. */
+    data object Manage : ConnectorEvent
+
+    /** The page that adds one. */
+    data object Add : ConnectorEvent
 
     /** "Ask for access" on a phone that can only watch. */
     data object AskForAccess : ConnectorEvent

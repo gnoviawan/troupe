@@ -44,11 +44,11 @@ private fun Modes(picker: ModelPickerState, onEvent: (ModelPickerEvent) -> Unit)
         SheetRow(
             title = mode.title,
             subtitle = mode.detail,
-            icon = modeIcon(picker.agentId, mode.id),
+            icon = modeIcon(picker.modeAgent, mode.id),
             warning = mode.risky || mode.unknown,
             selected = mode.id == option.value,
             enabled = picker.enabled && !choice.unavailable,
-            onClick = { onEvent(optionPick(option, mode.id, picker.agentId) ?: ModelPickerEvent.Close) },
+            onClick = { onEvent(optionPick(option, mode.id, picker.modeAgent) ?: ModelPickerEvent.Close) },
             modifier = Modifier.testTag("picker-choice-${mode.id}"),
         )
     }
@@ -58,7 +58,7 @@ private fun Modes(picker: ModelPickerState, onEvent: (ModelPickerEvent) -> Unit)
 private fun Confirm(picker: ModelPickerState, modeId: String, onEvent: (ModelPickerEvent) -> Unit) {
     val option = picker.modeOption ?: return
     val mode = picker.launcherModes.firstOrNull { it.id == modeId } ?: return
-    RowNote("${picker.agentName} will edit files and run any command on ${picker.computer ?: "the computer"} without asking. Use it only in a folder you can lose.")
+    RowNote(neverAsksWords(picker.agentName, picker.computer))
     ButtonRow(Modifier.padding(start = 20.dp, top = 10.dp, end = 20.dp)) {
         TroupeButton(
             mode.chip,

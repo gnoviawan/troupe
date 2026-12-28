@@ -4,9 +4,13 @@ import dev.usetroupe.android.core.data.domain.AgentsRepository
 import dev.usetroupe.android.core.data.domain.ChatActions
 import dev.usetroupe.android.core.data.domain.HostLink
 import dev.usetroupe.android.core.data.domain.PickerRepository
+import dev.usetroupe.android.core.model.AgentCapabilities
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /** Everything about the connectors of one computer, for the composer's sheet and for Settings. */
 class HostConnectors(
@@ -30,6 +34,10 @@ class HostConnectors(
 
     /** Whether the connectors work, and their logos: one answer for every screen that shows them. */
     val health: ConnectorHealth = ConnectorHealth(services, catalog, scope)
+
+    /** What the agents that run now can do, by their config. The others did not say it to this phone. */
+    val capabilities: Flow<Map<String, AgentCapabilities>> =
+        agents.agents.map { running -> running.mapNotNull { agent -> agent.configId?.let { it to agent.capabilities } }.toMap() }.distinctUntilChanged()
 
     /** Answers to the install requests of agents. */
     val requests: AgentInstalls = AgentInstalls(link, onInstallGone)

@@ -27,6 +27,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.ButtonRow
+import dev.usetroupe.android.core.design.ConnectorLogo
 import dev.usetroupe.android.core.design.LocalRowEnd
 import dev.usetroupe.android.core.design.LocalTextEdge
 import dev.usetroupe.android.core.design.RowNote
@@ -84,14 +85,23 @@ internal fun ConnectorsPage(state: ConnectorsUiState, computer: String, enabled:
         ConnectorListUi.Unreadable -> return RowNote("This app cannot read the connector list of $computer. Update the app, or change it on $computer.")
         is ConnectorListUi.Ready -> Unit
     }
-    if (state.rows.isEmpty()) RowNote("No connectors yet. Add one on $computer and every agent there can use it.")
+    if (state.rows.isEmpty()) RowNote("No connectors yet. Add one and every agent on $computer can use it.")
     state.rows.forEach { row -> key(row.id) { ConnectorRow(row, movable, state.viewOnly == null, onEvent) } }
+    if (state.viewOnly == null) {
+        SheetRow("Add a connector", icon = TroupeIcons.Plus, enabled = movable, onClick = { onEvent(ConnectorEvent.Add) }, modifier = Modifier.testTag("connectors-add"))
+    }
     when {
         state.viewOnly != null -> WatchingNote(state.viewOnly, computer, onEvent)
         state.chat is ChatConnectorsUi.Previous || state.rows.isEmpty() -> Unit
         state.chat == ChatConnectorsUi.Current -> RowNote("This chat uses the ones that are on. A change counts for every chat you start next on $computer.")
         else -> RowNote("For every chat you start next on $computer.")
     }
+}
+
+private fun signInLabel(status: ConnectorStatusUi.NeedsSignIn) = when {
+    status.opening -> "Opening…"
+    status.finishing -> "Finishing…"
+    else -> "Sign in"
 }
 
 @Composable
@@ -109,7 +119,7 @@ private fun ConnectorRow(row: ConnectorRowUi, movable: Boolean, canRepair: Boole
         action = when {
             !canRepair -> null
             status is ConnectorStatusUi.NeedsSignIn && status.canSignIn -> {
-                { Repair(if (status.opening) "Opening…" else "Sign in", "Sign in to ${row.name}", !status.opening) { onEvent(ConnectorEvent.SignIn(row.id)) } }
+                { Repair(signInLabel(status), "Sign in to ${row.name}", !status.opening && !status.finishing) { onEvent(ConnectorEvent.SignIn(row.id)) } }
             }
             status == ConnectorStatusUi.Unreachable -> {
                 { Repair("Try again", "Try ${row.name} again") { onEvent(ConnectorEvent.TryAgain(row.id)) } }
