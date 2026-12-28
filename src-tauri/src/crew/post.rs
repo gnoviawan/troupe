@@ -58,6 +58,7 @@ pub enum StartError {
 const NOT_WANTED: StartError = StartError::Unavailable("not_wanted_any_more");
 
 /// A member's chat, and whether anything was ever said in it.
+#[derive(Debug)]
 pub(super) struct Opened {
     pub(super) chat: SessionId,
     /// This opened it, so its agent knows nothing yet.

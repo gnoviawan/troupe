@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
 
-use super::roomiest_account;
+use super::{roomiest_account, ReopenFailure};
 use crate::acp::claude_limit::decide::Candidate;
 
 fn candidate(id: &str, ready: bool, percent: f64) -> Candidate {
@@ -33,5 +33,36 @@ fn the_roomiest_account_skips_one_whose_limit_has_not_reset() {
     assert_eq!(
         roomiest_account(&candidates[3..], &HashMap::new(), now),
         None
+    );
+}
+
+#[test]
+fn a_session_is_gone_only_when_the_agent_says_that_it_does_not_have_it() {
+    let missing = "ACP_RESOURCE_NOT_FOUND: Resource not found";
+    let no_load = "agent does not support session/load (loadSession capability)";
+    let no_resume = "agent does not support session/resume";
+    let failed = |resume: &str, load: &str| ReopenFailure {
+        resume: resume.to_string(),
+        load: load.to_string(),
+    };
+    for (resume, load) in [(missing, missing), (missing, no_load), (no_resume, missing)] {
+        assert!(failed(resume, load).session_is_gone(), "{resume}; {load}");
+    }
+    let others = [
+        "ACP_AUTH_REQUIRED: Authentication required",
+        "session/load timed out after 60s",
+        "agent process exited",
+        "Internal error: Resource not found",
+    ];
+    for other in others {
+        for (resume, load) in [(missing, other), (other, missing), (other, other)] {
+            assert!(!failed(resume, load).session_is_gone(), "{resume}; {load}");
+        }
+    }
+    assert!(!failed(no_resume, no_load).session_is_gone());
+    assert_eq!(
+        failed("a", "b").to_string(),
+        "resume: a; load: b",
+        "the log reads as before"
     );
 }

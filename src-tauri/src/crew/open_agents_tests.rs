@@ -159,10 +159,8 @@ async fn a_personal_chat_needs_no_place_and_does_not_make_one() {
         .store
         .set_member_chat(&id("ana"), hire, Some("ana-chat"));
     personal.unwrap();
-    let (own, _) = agent_with(&shop.acp, "ana-chat", 3600);
-    // Somebody opened the shop's chat on an agent with a chat that is no
-    // member's.
-    let (other, _) = agent_with(&shop.acp, "no-members-chat", 3600);
+    let (own, _) = agent_with(&shop.acp, "ana-chat", 60);
+    let (other, _) = agent_with(&shop.acp, "no-members-chat", 60);
     let (ben, _) = shop.open("ben", 5);
 
     let own_place = Place::Personal;
@@ -217,7 +215,9 @@ async fn an_agent_for_a_group_is_reaped_after_five_minutes_and_a_personal_one_is
     let (shop, _) = agent_with(&acp, "open-agents-group", 0);
     let half_an_hour = Duration::from_secs(30 * 60);
     let after = |minutes| Instant::now() + Duration::from_secs(minutes * 60);
-    assert!(reap_idle_agents(&acp, after(4), half_an_hour).await.is_empty());
+    assert!(reap_idle_agents(&acp, after(4), half_an_hour)
+        .await
+        .is_empty());
     assert_eq!(reap_idle_agents(&acp, after(6), half_an_hour).await, [shop]);
     assert_eq!(reap_idle_agents(&acp, after(31), half_an_hour).await, [own]);
 
