@@ -1,5 +1,6 @@
 # V08, V13: "Steer" puts a queued message into the running turn when the agent takes one, and the turn
-# goes on. The fake agent answers it with `[STEERED] <text>` (`_session/steering`).
+# goes on. The fake agent answers it with `[STEERED] <text>` (`_session/steering`). It is quiet otherwise:
+# its usual text pushes the message off the screen within two seconds.
 # Pass screenshots: steer-queued, steer-sent, steer-reopened.
 appId: ${APP_ID}
 # The next flow gets agents that take no message into a turn.
@@ -25,7 +26,7 @@ onFlowComplete:
 - runFlow:
     file: common/send.yaml
     env:
-      PROMPT: "[DURATION:120] V08 long turn"
+      PROMPT: "[DURATION:120] [QUIET] V08 long turn"
 - extendedWaitUntil:
     visible: "Cancel turn"
     timeout: 30000
