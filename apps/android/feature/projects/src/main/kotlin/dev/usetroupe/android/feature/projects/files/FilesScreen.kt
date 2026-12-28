@@ -128,7 +128,7 @@ fun FilesScreen(
                     onEvent = onEvent,
                 )
             } else {
-                val note = state.notice ?: state.readOnlyReason ?: "You can open and change files when $computer is back.".takeIf { state.away }
+                val note = state.notice ?: state.readOnlyReason ?: "You can open and change files when $computer is back.".takeIf { state.away && tree.phase == LoadPhase.Ready }
                 note?.let { FilesNote(it) }
             }
             HiddenWhileTyping(tabBar)

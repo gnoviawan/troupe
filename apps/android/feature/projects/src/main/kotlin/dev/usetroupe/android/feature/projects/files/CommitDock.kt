@@ -86,7 +86,7 @@ private fun ColumnScope.Trouble(trouble: GitTrouble, alone: Boolean, onEvent: (F
             onClick = { onEvent(FilesEvent.Help(help)) },
             variant = TroupeButtonVariant.Secondary,
             size = TroupeButtonSize.PhoneSmall,
-            modifier = Modifier.padding(start = 14.dp, top = 10.dp, bottom = if (alone) 14.dp else 2.dp),
+            modifier = Modifier.padding(start = TroupeLayout.RaisedInset, top = 10.dp, bottom = if (alone) 14.dp else 2.dp),
         )
     }
 }

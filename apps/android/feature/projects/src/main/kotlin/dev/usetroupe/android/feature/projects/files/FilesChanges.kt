@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -72,7 +73,8 @@ private fun ChangeRow(row: ChangeRowUi, canTick: Boolean, onEvent: (FilesEvent) 
         modifier = modifier.semantics { contentDescription = words },
         meta = diffCounts(row.added, row.removed, colors),
         strong = row.note,
-        quiet = row.dir.takeIf { it.isNotEmpty() },
+        // Large text has no room for both, and the note decides what is committed.
+        quiet = row.dir.takeIf { it.isNotEmpty() && (row.note == null || LocalDensity.current.fontScale <= 1.3f) },
         leading = {
             TickBox(
                 checked = row.tick != Tick.Out,

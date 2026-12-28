@@ -824,7 +824,9 @@ class FilesViewModel(
                 if (m.checkout != checkout) return@update m
                 when (result) {
                     is WorkspaceResult.Ok -> m.copy(history = m.history.copy(loading = false, commits = result.value))
-                    is WorkspaceResult.Failed -> m.copy(history = m.history.copy(loading = false, commits = emptyList(), error = FilesMapping.unread(result, computer)))
+                    is WorkspaceResult.Failed ->
+                        if (result.code == WorkspaceCodes.UNREACHABLE && !m.history.commits.isNullOrEmpty()) m.copy(history = m.history.copy(loading = false))
+                        else m.copy(history = m.history.copy(loading = false, commits = emptyList(), error = FilesMapping.unread(result, computer)))
                 }
             }
         }

@@ -351,6 +351,7 @@ class FilesViewModelTest {
         h.host.disk["README.md"] = "edited"
         h.look()
         h.vm.onEvent(FilesEvent.Message("Edit"))
+        h.vm.loadHistory()
         backgroundScope.launch { h.vm.follow() }
 
         h.sessions.setLink(LinkState.Offline)
@@ -364,6 +365,8 @@ class FilesViewModelTest {
         assertEquals("Edit", h.ui.changes.message)
         assertEquals(LoadPhase.Ready, h.ui.tree.phase)
         assertEquals(setOf("README.md", "docs"), h.ui.tree.rows.map { it.name }.toSet())
+        h.vm.loadHistory()
+        assertEquals(listOf("Initial commit"), h.vm.history.value.rows.map { it.subject })
 
         val before = h.navs.size
         h.vm.onEvent(FilesEvent.Open(h.ui.tree.rows.single { it.name == "docs" }))
