@@ -27,9 +27,13 @@ pub(crate) struct ChildRoute {
     pub dispatch_id: String,
     /// The dispatch of the child that spawned this one (nested subagents).
     pub parent_dispatch_id: Option<String>,
-    /// The child reported an end state.
+    /// The child reported an end state, or can no longer be observed.
     pub ended: bool,
-    /// The chat turn the child works for.
+    /// It was done when it was last observed. So when it runs again, it got
+    /// more to do. Otherwise the host cannot tell whether it did.
+    pub done: bool,
+    /// The chat turn the child works for. A child of another child shares it
+    /// with that one.
     pub work: WorkTurn,
     /// It runs inside the chat's own agent and uses the chat's MCP servers.
     pub in_chat: bool,
@@ -77,6 +81,7 @@ impl SubagentRoutes {
             dispatch_id: origin.dispatch_id.clone(),
             parent_dispatch_id: origin.parent_dispatch_id.clone(),
             ended: false,
+            done: false,
             work: origin.work.clone(),
             in_chat: false,
         };
@@ -119,6 +124,7 @@ impl SubagentRoutes {
             dispatch_id: dispatch_id_for(child),
             parent_dispatch_id,
             ended: false,
+            done: false,
             work,
             in_chat,
         };
@@ -133,6 +139,13 @@ impl SubagentRoutes {
     /// reaches the right chat. Returns the route when the child was known and
     /// running; a repeated end report changes nothing.
     pub(super) fn mark_ended(&mut self, child: &str) -> Option<ChildRoute> {
+        self.children.get_mut(child)?.done = true;
+        self.mark_lost(child)
+    }
+
+    /// The same for a `child` that can no longer be observed: whether it is
+    /// done is not known.
+    pub(super) fn mark_lost(&mut self, child: &str) -> Option<ChildRoute> {
         let route = self.children.get_mut(child).filter(|route| !route.ended)?;
         route.ended = true;
         self.at_work.remove(child);
@@ -150,11 +163,44 @@ impl SubagentRoutes {
     /// Mark an ended `child` running again (the RFD form reuses an idle
     /// child). Returns the route when the child was known and had ended.
     pub(super) fn mark_running(&mut self, child: &str) -> Option<ChildRoute> {
-        let route = self.children.get_mut(child).filter(|route| route.ended)?;
+        let route = self.children.get(child).filter(|route| route.ended)?;
+        let work = self.work_again(route);
+        let route = self.children.get_mut(child)?;
         route.ended = false;
+        route.done = false;
+        route.work = work;
         let route = route.clone();
         self.note_at_work(child, &route);
         Some(route)
+    }
+
+    /// What the child of `route` works for once it runs again.
+    ///
+    /// Inside the chat's own agent the chat can give work to every sub-agent,
+    /// also to one that another sub-agent started, and the host does not see
+    /// who did. Then the stricter work counts: a question too many is better
+    /// than one too few. A sub-agent of a `subagent_start` run is out of the
+    /// chat's reach.
+    fn work_again(&self, route: &ChildRoute) -> WorkTurn {
+        let own = &route.work;
+        let is_nested = route.parent_session_id != route.root_session_id;
+        let parent = self.children.get(&route.parent_session_id);
+        let parent = parent.map(|parent| &parent.work);
+        if !route.in_chat {
+            let given = parent.filter(|_| route.done);
+            return given.map_or_else(|| own.clone(), |given| own.then(given));
+        }
+        let chat = WorkTurn::of_chat(&route.root_session_id);
+        if !route.done {
+            // It may still do what it did, or have got more unseen.
+            let seen = parent.map_or(own, |parent| own.stricter(parent));
+            return seen.stricter(&chat).clone();
+        }
+        if is_nested {
+            own.then(parent.unwrap_or(own).or_of(&chat))
+        } else {
+            own.then(&chat)
+        }
     }
 
     /// Children that have not reported an end.
@@ -280,6 +326,12 @@ impl super::DriverState {
         self.subagents.mark_ended(child)
     }
 
+    /// Mark a running native subagent session as one that can no longer be
+    /// observed.
+    pub(crate) fn lose_subagent(&mut self, child: &str) -> Option<ChildRoute> {
+        self.subagents.mark_lost(child)
+    }
+
     /// Track a tool event a subagent session sent (see
     /// [`SubagentRoutes::note_tool_event`]).
     pub(crate) fn note_subagent_tool_event(
@@ -304,12 +356,7 @@ impl super::DriverState {
 
     /// Mark an ended native subagent session running again.
     pub(crate) fn resume_subagent(&mut self, child: &str) -> Option<ChildRoute> {
-        let route = self.subagents.mark_running(child)?;
-        // The chat gave it more to do.
-        if let Some(turn) = WorkTurn::of_chat(&route.root_session_id).asking() {
-            route.work.ask_as(turn);
-        }
-        Some(route)
+        self.subagents.mark_running(child)
     }
 
     /// The subagent records of every chat on this connection.

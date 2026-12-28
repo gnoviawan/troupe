@@ -206,7 +206,9 @@ async fn a_helper_works_for_the_turn_that_started_it() {
     same.register_subagent("native", "nested").unwrap();
     host.chat_ends(&in_group);
     sink.note_prompt_accepted(&chat, Some("own-1"), TurnOrigin::User);
-    same.register_subagent(&chat, "of-own").unwrap();
+    for helper in ["of-own", "also-own"] {
+        same.register_subagent(&chat, helper).unwrap();
+    }
 
     let group = Some(in_group.clone());
     assert_eq!(apart.subagent_work("helper"), group);
@@ -216,12 +218,41 @@ async fn a_helper_works_for_the_turn_that_started_it() {
     assert_eq!(same.subagent_work("of-own"), own);
     assert_eq!(same.subagent_work(&chat), None);
 
-    // The group's turn gives the user's own helper more to do.
+    // The group's turn gives the user's own helpers more to do, whether the
+    // group asks or not.
     host.chat_ends("own-1");
-    same.end_subagent("of-own").unwrap();
     sink.note_prompt_accepted(&chat, Some(&in_group), TurnOrigin::Host);
-    same.resume_subagent("of-own").unwrap();
-    assert_eq!(same.subagent_work("of-own"), group);
+    for (helper, approvals, for_group) in [
+        ("of-own", SubagentApprovals::Ask, 3),
+        ("also-own", SubagentApprovals::AllowAll, 4),
+    ] {
+        host.set_group_approvals(approvals);
+        same.end_subagent(helper).unwrap();
+        same.resume_subagent(helper).unwrap();
+        assert_eq!(same.subagent_work(helper), group, "{helper}");
+        // With `native` and `nested`, which still run.
+        let mut at_work = sink.helpers_of(&chat);
+        at_work.retain(|turn| *turn == in_group);
+        assert_eq!(at_work.len(), for_group, "{helper}");
+    }
+
+    // Then the group does not ask, but the member's own idea does. Once the
+    // helper asks for that, the group's turn does not end it, nor does the
+    // user's.
+    let alone = Some("idea-1-self".to_string());
+    let mut ended = in_group.as_str();
+    for (turn, origin) in [
+        ("idea-1-self", TurnOrigin::Host),
+        (in_group.as_str(), TurnOrigin::Host),
+        ("own-2", TurnOrigin::User),
+    ] {
+        host.chat_ends(ended);
+        sink.note_prompt_accepted(&chat, Some(turn), origin);
+        same.end_subagent("of-own").unwrap();
+        same.resume_subagent("of-own").unwrap();
+        assert_eq!(same.subagent_work("of-own"), alone, "{turn}");
+        ended = turn;
+    }
 }
 
 #[tokio::test]
