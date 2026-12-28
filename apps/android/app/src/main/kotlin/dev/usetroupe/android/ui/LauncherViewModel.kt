@@ -21,6 +21,7 @@ import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.data.workspace.Worktree
 import dev.usetroupe.android.core.data.workspace.WorktreeApi
+import dev.usetroupe.android.core.design.ToastMessage
 import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.drafts.DraftKeeper
@@ -207,6 +208,19 @@ class LauncherViewModel(
 
     private val _nav = MutableSharedFlow<LauncherNav>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val nav: SharedFlow<LauncherNav> = _nav.asSharedFlow()
+
+    /** The projects whose chats did not start, since somebody last saw it. */
+    private var unstarted = emptyList<String>()
+    private var toasts = 0L
+    private val _toast = MutableStateFlow<ToastMessage?>(null)
+
+    /** A chat that did not start, for every page but Home, where the composer says it. */
+    val toast: StateFlow<ToastMessage?> = _toast.asStateFlow()
+
+    fun toastGone() {
+        unstarted = emptyList()
+        _toast.value = null
+    }
 
     private val _starts = MutableStateFlow<Map<String, ChatStart>>(emptyMap())
 
@@ -697,6 +711,8 @@ class LauncherViewModel(
         // Its words are a draft on the disk now.
         drafts?.keep(start.sentKey, ComposerDraft())
         _starts.update { it - start.id }
+        unstarted += savedIn
+        _toast.value = ToastMessage(++toasts, LauncherBanner.savedIn(unstarted).title, error = true)
     }
 
     /** What a new chat on [entry] runs with. Until the newest chat's own controls arrive, [last] can be an older chat's. */

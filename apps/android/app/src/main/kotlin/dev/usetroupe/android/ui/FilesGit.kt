@@ -5,6 +5,9 @@ import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.data.workspace.isReadOnly
 import dev.usetroupe.android.core.design.ToastMessage
+import dev.usetroupe.android.drafts.DraftKeeper
+import dev.usetroupe.android.drafts.DraftKey
+import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.projects.files.BranchSheetUi
 import dev.usetroupe.android.feature.projects.files.ChangeRowUi
 import dev.usetroupe.android.feature.projects.files.FilesSegment
@@ -45,6 +48,7 @@ internal class FilesGit(
     private val api: () -> WorkspaceApi?,
     private val computer: () -> String,
     private val events: Events,
+    private val keeper: DraftKeeper?,
 ) {
     interface Events {
         /** The project is on another branch than the last read said. */
@@ -62,8 +66,22 @@ internal class FilesGit(
     private val drafts = mutableMapOf<Checkout, String>()
     private var lastId = 0
 
+    private fun keyOf(checkout: Checkout) = DraftKey.Commit(checkout.hostId, checkout.root)
+
     /** The commit box of a project that comes on screen. */
     fun start(checkout: Checkout?): ChangesDoc = ChangesDoc(message = checkout?.let(drafts::get).orEmpty(), messageId = ++lastId)
+
+    /** What an earlier run of the app kept of the commit message of [checkout], which is on screen. */
+    fun recall(checkout: Checkout) {
+        if (keeper == null || checkout in drafts) return
+        scope.launch {
+            val kept = keeper.load(keyOf(checkout))?.text ?: return@launch
+            // Typed while the disk was read: that counts.
+            if (checkout in drafts) return@launch
+            drafts[checkout] = kept
+            model.update { if (it.checkout == checkout) it.copy(changes = it.changes.copy(message = kept, messageId = ++lastId)) else it }
+        }
+    }
 
     /** Reads Git again. Not while a commit or a switch runs: they read it themselves when they are done. */
     fun refresh() {
@@ -121,7 +139,10 @@ internal class FilesGit(
     }
 
     fun write(message: String) {
-        model.value.checkout?.let { drafts[it] = message }
+        model.value.checkout?.let {
+            drafts[it] = message
+            keeper?.changed(keyOf(it), ComposerDraft(message))
+        }
         update { it.copy(message = message) }
     }
 
@@ -167,7 +188,10 @@ internal class FilesGit(
             }
             val trouble = FilesMapping.commitTrouble(result, computer())
             val read = read(checkout, api)
-            if (trouble == null && drafts[checkout] == written) drafts -= checkout
+            if (trouble == null && drafts[checkout] == written) {
+                drafts -= checkout
+                keeper?.changed(keyOf(checkout), ComposerDraft())
+            }
             show(checkout, read) { now ->
                 if (trouble != null) {
                     val refused = (result as? CommitResult.Failed)?.failure
