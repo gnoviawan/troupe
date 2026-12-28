@@ -488,7 +488,7 @@ class LauncherViewModel(
             when (result) {
                 is NewChatResult.Started -> {
                     _starts.update { all -> all.filterValues { it.startedAs == null } + (start.id to placed.copy(startedAs = result.chatId)) }
-                    connectors?.started(entry.name, result.connectors)
+                    connectors?.started(ws, entry.name, result.connectors)
                     lastPicks.save(ws.hostId, l.projectId, picks.withoutRisk())
                 }
                 is NewChatResult.Failed -> {

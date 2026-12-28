@@ -1434,7 +1434,7 @@ class ChatViewModel(
 
     /** Says in the chat what its agent started without. */
     private fun startedWith(ws: HostWorkspace, configId: String?, launch: LaunchConnectors) {
-        connectors?.started(transcriptAgent(ws, configId)?.name ?: "This agent", launch)
+        connectors?.started(ws, transcriptAgent(ws, configId)?.name ?: "This agent", launch)
     }
 
     /** Where the top bar's branch comes from. */

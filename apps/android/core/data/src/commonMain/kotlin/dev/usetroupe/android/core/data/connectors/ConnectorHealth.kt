@@ -66,10 +66,13 @@ class ConnectorHealth(
     /** Tries [connector] again now. */
     fun again(connector: Connector) = tryOnce(connector, again = true)
 
-    /** Reads the logos of [connectors]. False when the computer does not serve the connector routes to this phone. */
+    /**
+     * Reads the logos of [connectors]. False when the computer does not serve the connector routes to
+     * this phone. That is asked again every time: the phone can be allowed, or the computer updated.
+     */
     suspend fun loadLogos(connectors: List<Connector>, dark: Boolean): Boolean {
         val wanted = connectors.mapTo(mutableSetOf()) { it.id } to dark
-        if (wanted == logosFor || connectors.isEmpty()) return served
+        if (connectors.isEmpty() || (served && wanted == logosFor)) return served
         when (val answer = services.icons(connectors, dark)) {
             is ConnectorAnswer.Ok -> {
                 served = true
@@ -78,7 +81,7 @@ class ConnectorHealth(
             }
             is ConnectorAnswer.Failed -> {
                 served = answer.code !in REFUSED
-                if (!served) fromCatalog(connectors, wanted)
+                if (served) logosFor = null else fromCatalog(connectors, wanted)
             }
             ConnectorAnswer.NotOffered -> {
                 served = false
@@ -92,6 +95,7 @@ class ConnectorHealth(
 
     /** The catalog's icons come over a request that older computers serve too. */
     private suspend fun fromCatalog(connectors: List<Connector>, wanted: Pair<Set<String>, Boolean>) {
+        if (wanted == logosFor) return
         val found = connectors.mapNotNull { connector ->
             val icon = connector.origin?.let { catalog.icon(it.name) } ?: return@mapNotNull null
             connector.id to ConnectorIcon("data:${icon.contentType};base64,${icon.base64}", "catalog")

@@ -221,7 +221,7 @@ class ChatActions(
     private val idFactory: () -> String = ::randomUuid,
     turnEnds: Flow<TurnEnded>? = null,
     /** The host's busy flag for a chat (`chat_activity.busy`); a busy chat queues instead of sending. */
-    hostBusy: (SessionId) -> Boolean = { false },
+    private val hostBusy: (SessionId) -> Boolean = { false },
     /** Whether the host recorded a steer as part of the chat ([PromptQueue]). */
     steerLanded: suspend (chatId: SessionId, steerId: String) -> Boolean? = { _, _ -> false },
     /** The chat list a rename or delete shows at once; null leaves the list to the host's watch. */
@@ -254,6 +254,9 @@ class ChatActions(
 
     /** One chat's prompt state; the flow is stable per chat. */
     fun prompt(chatId: SessionId): StateFlow<PromptState> = queue.state(chatId)
+
+    /** Whether a turn runs in [chatId], of this phone or of anyone else. */
+    internal fun busy(chatId: SessionId): Boolean = prompt(chatId).value.busy(hostBusy(chatId))
 
     /** [PromptQueue.submit]. */
     fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null, turnId: TurnId? = null): SubmitResult =

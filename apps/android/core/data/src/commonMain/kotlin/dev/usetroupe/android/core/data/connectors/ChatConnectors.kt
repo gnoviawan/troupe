@@ -168,6 +168,8 @@ class ChatConnectors(
         val agent = agents.agentFor(chatId) ?: return RestartResult.Blocked(RestartBlock.NotOpen)
         // It came while this waited, and started with the connectors of now.
         if (agent.id != asked) return RestartResult.Restarted(agent.id, connectors.forLaunch(agent.capabilities))
+        // The answer can take as long as a lost connection, and anyone can start a turn meanwhile.
+        if (actions.busy(chatId) || chatId in agent.workingSessions) return RestartResult.Blocked(RestartBlock.Busy)
         return restartNow(agent, chatId, start)
     }
 
