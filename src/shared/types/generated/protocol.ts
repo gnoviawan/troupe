@@ -734,13 +734,19 @@ export type CrewSkillVersion = {
   until: number
 }
 
-/** Why the host asks before it saves what a member wants to keep. */
+/**
+ * Why the host asks before it saves what a member wants to keep. `tooManyOn`:
+ * it is a new one and as many are on as can be. `secondToday`: the member
+ * learned a new one in this chat today already.
+ */
 export type CrewSkillWhy =
   | 'ownIdea'
   | 'yourLine'
   | 'newAddress'
   | 'afterUndo'
   | 'privateGroup'
+  | 'tooManyOn'
+  | 'secondToday'
   | 'unknown'
 
 export const CrewSkillWhyValues = [
@@ -749,6 +755,8 @@ export const CrewSkillWhyValues = [
   'newAddress',
   'afterUndo',
   'privateGroup',
+  'tooManyOn',
+  'secondToday',
   'unknown'
 ] as const
 

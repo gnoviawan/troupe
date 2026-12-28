@@ -145,6 +145,7 @@ fn title_frame_round_trips_with_kind_and_title() {
         crew_hand_off: None,
         crew_until_done: None,
         crew_look_back: None,
+        crew_skill: None,
         comu_tool: None,
         comu_input: None,
     };
@@ -483,6 +484,7 @@ fn title_frame_carries_the_optional_branch_slug() {
         crew_hand_off: None,
         crew_until_done: None,
         crew_look_back: None,
+        crew_skill: None,
         comu_tool: None,
         comu_input: None,
     };

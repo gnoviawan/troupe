@@ -1321,8 +1321,17 @@
       "type": "object"
     },
     "CrewSkillWhy": {
-      "description": "Why the host asks before it saves what a member wants to keep.",
-      "enum": ["ownIdea", "yourLine", "newAddress", "afterUndo", "privateGroup", "unknown"],
+      "description": "Why the host asks before it saves what a member wants to keep. `tooManyOn`:\nit is a new one and as many are on as can be. `secondToday`: the member\nlearned a new one in this chat today already.",
+      "enum": [
+        "ownIdea",
+        "yourLine",
+        "newAddress",
+        "afterUndo",
+        "privateGroup",
+        "tooManyOn",
+        "secondToday",
+        "unknown"
+      ],
       "type": "string"
     },
     "CrewSkillWritePayload": {

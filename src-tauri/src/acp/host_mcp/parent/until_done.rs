@@ -67,8 +67,9 @@ async fn until_done(chat: &str, input: UntilDoneInput) -> Result<Answered, Until
     let (chat, call) = (chat.to_string(), call(input));
     // SQLite and the disk may take a while, and this thread serves every chat.
     let told = tokio::task::spawn_blocking(move || rooms.until_done(&chat, call));
-    told.await.map_err(|error| {
-        log::error!("[host-mcp] crew_until_done stopped: {error}");
+    told.await.map_err(|_| {
+        // Not the error: a panic's message can hold a text of the job.
+        log::error!("[host-mcp] crew_until_done stopped");
         RoomError::Unavailable
     })?
 }

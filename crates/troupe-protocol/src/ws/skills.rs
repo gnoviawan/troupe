@@ -117,7 +117,9 @@ pub struct CrewSkillDetail {
     pub file_hash: Option<String>,
 }
 
-/// Why the host asks before it saves what a member wants to keep.
+/// Why the host asks before it saves what a member wants to keep. `tooManyOn`:
+/// it is a new one and as many are on as can be. `secondToday`: the member
+/// learned a new one in this chat today already.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum CrewSkillWhy {
@@ -126,6 +128,8 @@ pub enum CrewSkillWhy {
     NewAddress,
     AfterUndo,
     PrivateGroup,
+    TooManyOn,
+    SecondToday,
     #[serde(other)]
     Unknown,
 }

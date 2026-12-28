@@ -38,6 +38,7 @@ mod crew;
 mod mcp_install;
 mod read_chat;
 mod routes;
+mod skills;
 mod subagents;
 mod until_done;
 mod worker_chats;
@@ -864,6 +865,10 @@ impl HostPlanServer {
             }
             FrameKind::CrewLookBack => {
                 self.look_back(&auth.agent_id, &real_session_id, req.crew_look_back)
+                    .await
+            }
+            FrameKind::CrewSkill => {
+                self.crew_skill(&auth.agent_id, &real_session_id, req.crew_skill)
                     .await
             }
             FrameKind::ReadChat => {

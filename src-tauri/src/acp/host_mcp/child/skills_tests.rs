@@ -1,0 +1,144 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! `crew_skill_read` and `crew_skill_save` as an agent calls them: an MCP
+//! client on the child's stdio transport, through the real parent.
+
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+
+use super::super::tests::{
+    handshake_config, list_tools, read_json_id, send_line, with_mcp_session,
+};
+use super::super::ChildConfig;
+use crate::acp::host_mcp::gateway_harness::Harness;
+use crate::crew::CrewStore;
+
+const NAME: &str = "Monthly invoices";
+
+/// What one call answers: its text, or the code of a refusal.
+async fn call(config: ChildConfig, tool: &str, arguments: Value) -> Result<String, String> {
+    let request = json!({
+        "jsonrpc": "2.0", "id": 100, "method": "tools/call",
+        "params": { "name": tool, "arguments": arguments },
+    });
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let config = ChildConfig {
+        skills: true,
+        ..config
+    };
+    with_mcp_session(config, |mut writer, mut reader| async move {
+        send_line(&mut writer, &request.to_string()).await;
+        let _ = tx.send(read_json_id(&mut reader, 100).await);
+    })
+    .await;
+    let reply = rx.await.unwrap();
+    let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+    if reply["result"]["isError"] != true {
+        return Ok(text.to_string());
+    }
+    let refused: Value = serde_json::from_str(text).unwrap();
+    assert!(!refused["message"].as_str().unwrap().is_empty());
+    Err(refused["code"].as_str().unwrap().to_string())
+}
+
+fn a_member(id: &str, chat: &str) -> Arc<CrewStore> {
+    let crew = crate::crew::installed_for_test();
+    let member = crate::crew::test_member(id);
+    let view = crew.upsert_member(member, None).unwrap();
+    let hire = view.state.member(id).unwrap().created_at;
+    let member = crate::crew::MemberId::parse(id).unwrap();
+    crew.set_member_chat(&member, hire, Some(chat)).unwrap();
+    crew
+}
+
+fn invoices() -> Value {
+    json!({
+        "name": NAME, "when": "the month ends", "steps": ["Take the list", "Total on top"],
+        "because": "put the total on top",
+    })
+}
+
+#[tokio::test]
+async fn only_a_chat_that_has_skills_is_offered_the_tools_for_them() {
+    let offered = |tools: Vec<Value>| {
+        let names = tools.iter().filter_map(|tool| tool["name"].as_str());
+        let of_skills = names.filter(|name| name.starts_with("crew_skill_"));
+        let mut of_skills: Vec<String> = of_skills.map(str::to_string).collect();
+        of_skills.sort();
+        of_skills
+    };
+    assert!(offered(list_tools(handshake_config()).await).is_empty());
+    let config = ChildConfig {
+        skills: true,
+        ..handshake_config()
+    };
+    let with_skills = offered(list_tools(config).await);
+    assert_eq!(with_skills, ["crew_skill_read", "crew_skill_save"]);
+}
+
+#[test]
+fn a_member_saves_what_the_user_said_and_reads_it_again() {
+    let crew = a_member("mcp-skills", "mcp-skills-chat");
+    let (harness, configs) = Harness::new(&[("mcp-skills-chat", None)]);
+    let ask = |tool: &str, arguments: Value| {
+        let call = call(configs[0].clone(), tool, arguments);
+        harness.runtime.block_on(call)
+    };
+
+    let said = Some("From now on put the total on top");
+    let _first = crew.answers("mcp-skills-chat", Some("turn-1"), None, said);
+    assert_eq!(ask("crew_skill_save", invoices()).unwrap(), "saved");
+    assert_eq!(
+        ask("crew_skill_read", json!({})).unwrap(),
+        "- Monthly invoices. Use when: the month ends"
+    );
+    let opened = ask("crew_skill_read", json!({ "skill": NAME })).unwrap();
+    assert!(opened.contains("2. Total on top"), "{opened}");
+    let another = json!({ "name": "Shop reviews", "when": "a review comes in",
+        "steps": ["Thank the writer by name"], "lookOut": ["Never promise money"],
+        "otherWork": true });
+    let refused = ask("crew_skill_save", another.clone());
+    assert_eq!(refused.unwrap_err(), "one_per_message");
+
+    // The next message says nothing of it: the member's own idea.
+    let _next = crew.answers("mcp-skills-chat", Some("turn-2"), None, Some("Thanks"));
+    assert_eq!(
+        ask("crew_skill_save", another).unwrap(),
+        "waits for the user's yes; go on without it"
+    );
+    let unknown = ask("crew_skill_read", json!({ "skill": "Shop reviews" }));
+    assert_eq!(unknown.unwrap_err(), "no_such_skill");
+}
+
+#[test]
+fn skills_are_for_the_member_that_answers_and_for_nobody_else() {
+    let crew = a_member("mcp-skills-of", "mcp-skills-of-chat");
+    let (harness, configs) = Harness::new(&[
+        ("mcp-skills-of-chat", None),
+        ("mcp-skills-of-nobody", Some("proj-1")),
+    ]);
+    let refused = |at: usize| {
+        for (tool, arguments) in [
+            ("crew_skill_save", invoices()),
+            ("crew_skill_read", json!({})),
+        ] {
+            let call = call(configs[at].clone(), tool, arguments);
+            let code = harness.runtime.block_on(call).unwrap_err();
+            let expected = if at == 1 {
+                "not_a_member_chat"
+            } else {
+                "no_turn"
+            };
+            assert_eq!(code, expected, "{tool}");
+        }
+    };
+    refused(1);
+    // It is at work, but no answer to anybody is being given.
+    refused(0);
+    let said = Some("put the total on top");
+    let _answer = crew.answers("mcp-skills-of-chat", Some("turn-1"), None, said);
+    // A second chat of the same agent at work: nobody knows which one asks.
+    let agent = &configs[0].agent_id;
+    harness.server().begin_turn(agent, "mcp-skills-of-group");
+    refused(0);
+}

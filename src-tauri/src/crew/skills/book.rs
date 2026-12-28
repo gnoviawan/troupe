@@ -10,6 +10,7 @@ use troupe_protocol::ws::{
 
 use super::change::{lines, new_lines, Change};
 use super::{file, SkillError};
+use crate::crew::private::Groups;
 use crate::crew::secrets::contains_secret;
 use crate::crew::CrewState;
 
@@ -146,21 +147,22 @@ impl Skill {
         }
     }
 
-    /// Where it counts, now that the crew is `crew`. A member is told a skill it
-    /// learned in a group that keeps to itself only there, while the group does.
-    /// Once that group is gone nobody can say so any more: the skill goes off
-    /// and keeps its mark. A crew that may miss some names no group as gone.
-    fn judge(&mut self, crew: &CrewState, names_everybody: bool) {
-        let Some(id) = self.from.place.as_ref().and_then(CrewPlace::group) else {
-            return;
-        };
-        match crew.group(id) {
-            Some(group) => {
-                let is_private = group.keeps_to_itself && !self.everywhere;
-                self.only_in = is_private.then(|| group.id.clone());
-            }
-            None if names_everybody && self.only_in.is_some() => self.on = false,
-            None => {}
+    /// The groups it was learned in, as [`Groups`] wants them.
+    pub(super) fn learned_in(&self) -> Vec<String> {
+        let group = self.from.place.as_ref().and_then(CrewPlace::group);
+        let group = group.filter(|_| !self.everywhere);
+        group.map(str::to_string).into_iter().collect()
+    }
+
+    /// Where it counts, by the one rule for whatever a member learns. When the
+    /// group it is kept to is deleted, nobody can say any more that it counts
+    /// elsewhere, so it goes off. A crew that may miss some names no group as
+    /// gone.
+    fn judge(&mut self, crew: &CrewState, groups: &Groups, names_everybody: bool) {
+        self.only_in = groups.keeping(&self.learned_in()).pop();
+        let group = self.only_in.as_deref();
+        if names_everybody && group.is_some_and(|id| crew.group(id).is_none()) {
+            self.on = false;
         }
     }
 }
@@ -240,6 +242,7 @@ impl Book {
             (id, None)
         };
         self.close_offers(&skill_id, now);
+        self.close_new_offers(&text.name, now);
         let change = Change::of_words(&skill_id, before, text, by);
         self.add_change(Change {
             because: draft.because,
@@ -267,8 +270,9 @@ impl Book {
         } else {
             (lines(&text), Vec::new())
         };
-        if let Some(skill_id) = &draft.skill_id {
-            self.close_offers(skill_id, draft.from.at);
+        match &draft.skill_id {
+            Some(skill_id) => self.close_offers(skill_id, draft.from.at),
+            None => self.close_new_offers(&text.name, draft.from.at),
         }
         let id = uuid::Uuid::new_v4().to_string();
         self.offers.push(CrewSkillOffer {
@@ -343,6 +347,17 @@ impl Book {
         }
     }
 
+    /// Another skill, or offer of one, is called `name` now.
+    fn close_new_offers(&mut self, name: &str, now: u64) {
+        let name = name.to_lowercase();
+        for offer in &mut self.offers {
+            let is_open = offer.state == CrewSkillOfferState::Open && offer.skill_id.is_none();
+            if is_open && offer.text.name.to_lowercase() == name {
+                close(offer, CrewSkillOfferState::Gone, now);
+            }
+        }
+    }
+
     pub(super) fn said_no(&mut self, now: u64) {
         self.noes += 1;
         if self.noes >= 2 {
@@ -357,11 +372,11 @@ impl Book {
 
     /// Says of each skill where it counts, also of those that an undo can bring
     /// back.
-    pub(super) fn judge(&mut self, crew: &CrewState, names_everybody: bool) {
+    pub(super) fn judge(&mut self, crew: &CrewState, groups: &Groups, names_everybody: bool) {
         let words = self.changes.iter_mut().flat_map(|change| &mut change.words);
         let aside = words.flat_map(|words| &mut words.aside);
         for skill in self.skills.iter_mut().chain(aside) {
-            skill.judge(crew, names_everybody);
+            skill.judge(crew, groups, names_everybody);
         }
     }
 

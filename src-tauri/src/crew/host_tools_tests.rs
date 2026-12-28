@@ -28,6 +28,8 @@ fn only_the_crew_tools_never_ask() {
         given()
     )));
     assert!(allowed(claude("mcp__troupe__crew_look_back", given())));
+    assert!(allowed(claude("mcp__troupe__crew_skill_read", given())));
+    assert!(allowed(claude("mcp__troupe__crew_skill_save", given())));
     for other in [
         "mcp__troupe__browser",
         "mcp__troupe__read_chat",
