@@ -45,8 +45,6 @@ internal class NavScope(
     val nav: AppNav,
     val context: Context,
     val openUrl: (String) -> Unit,
-    /** Leaves the app, as back on Home does. */
-    val exit: () -> Unit,
     /** Stands in for the camera in tests. */
     val scanPreview: (@Composable (Modifier, Boolean, (String) -> Unit) -> Unit)?,
 ) {
@@ -56,10 +54,17 @@ internal class NavScope(
         vms.shell.onEvent(event)
     }
 
-    /** A new chat in [projectId] with [draft] in its composer: terminal output, a pull request, an issue. */
-    fun newChatWith(projectId: String?, draft: String) {
-        vms.launcher.open(projectId, draft)
-        nav.openLauncher(projectId)
+    /**
+     * The one way to a new chat: Home with its composer open in [projectId], null for a quick chat, on
+     * what waits there or on what [fill] puts in it. For a project that takes no chats it is a quick
+     * chat: the words stay out of another project's draft, and the reader can pick where they go.
+     */
+    suspend fun startChat(projectId: String?, fill: LauncherViewModel.(projectId: String?) -> Unit = { open(it) }) {
+        val target = projectId?.takeIf { id -> vms.shell.state.value.projects.any { it.id == id && it.startsChats } }
+        // First the words, then Home: it finds its composer in this project already and leaves it alone.
+        vms.launcher.fill(target)
+        vms.shell.composeIn(target)
+        nav.openComposer()
     }
 
     fun copy(text: String, secret: Boolean = false) = context.copyText(text, secret)

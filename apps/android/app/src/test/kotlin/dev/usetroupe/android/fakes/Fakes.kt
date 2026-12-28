@@ -523,6 +523,7 @@ class FakeWorkspace(
     override val chats = MutableStateFlow(chats)
     override val chatsLoaded = MutableStateFlow(true)
     override val agentEntries = MutableStateFlow(entries)
+    override val agentsLoaded = MutableStateFlow(true)
     override val cards = MutableStateFlow(false)
     override var composerConnectors: FakeConnectors? = null
     override var devices: DevicesApi? = null

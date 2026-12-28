@@ -93,7 +93,7 @@ internal fun ModelAndMode(picker: ModelPickerState, context: ContextMeter?, onPi
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
         ModelChip(picker, context, onClick = { onPicker(ModelPickerEvent.Open) })
         val mode = picker.launcherModes.firstOrNull { it.id == picker.modeId }
-        if (mode != null) ModeChip(mode, picker.agentId, picker.enabled, onClick = { onPicker(ModelPickerEvent.OpenMode) })
+        if (mode != null) ModeChip(mode, picker.modeAgent, picker.enabled, onClick = { onPicker(ModelPickerEvent.OpenMode) })
     }
 }
 

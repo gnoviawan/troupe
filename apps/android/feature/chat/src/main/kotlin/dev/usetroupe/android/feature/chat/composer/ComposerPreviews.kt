@@ -29,6 +29,6 @@ private fun ComposerModelSheetPreview() = PreviewFrame {
 
 @Preview(widthDp = 412, heightDp = 915)
 @Composable
-private fun LauncherPreview() = PreviewFrame {
-    NewChatLauncherScreen(ComposerFakes.launcher, onEvent = {}, autoFocus = false)
+private fun HomeComposerPreview() = PreviewFrame {
+    HomeComposer(ComposerFakes.launcher, onEvent = {}, opening = rememberComposerOpening(open = true))
 }

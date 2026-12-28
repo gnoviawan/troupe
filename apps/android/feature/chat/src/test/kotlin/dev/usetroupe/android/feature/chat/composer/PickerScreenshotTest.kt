@@ -23,7 +23,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** New chat, the agent and model sheet and the model chip, named after their mockup screens. */
+/** Home's composer, the agent and model sheet and the model chip, named after their mockup screens. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
@@ -41,7 +41,7 @@ class PickerScreenshotTest {
     }
 
     private fun launcher(name: String, state: LauncherUiState, dark: Boolean = true) =
-        capture(name, dark) { NewChatLauncherScreen(state, onEvent = {}, autoFocus = false) }
+        capture(name, dark) { HomePage(state) }
 
     private fun composer(name: String, state: ComposerUiState, dark: Boolean = true, voice: VoicePhase = VoicePhase.Idle, text: Float = 1f, open: Boolean = true) =
         capture(name, dark) {
@@ -56,11 +56,9 @@ class PickerScreenshotTest {
         DictationLanguageSheetContent(voice, visible = true, onDismiss = {}, initiallyAll = all)
     }
 
-    @Test fun newChat() = launcher("c-new-chat", PickerFakes.newChat)
+    @Test fun home() = launcher("home-composer", PickerFakes.newChat)
 
-    @Test fun newChatLight() = launcher("c-new-chat-light", PickerFakes.newChat, dark = false)
-
-    @Test fun newChatNoRecents() = launcher("c-new-chat-empty", PickerFakes.newChat.copy(recent = emptyList(), draft = ComposerDraft()))
+    @Test fun homeLight() = launcher("home-composer-light", PickerFakes.newChat, dark = false)
 
     @Test fun agentPicker() = composer("c-model", PickerFakes.agentPicker)
 
@@ -111,10 +109,6 @@ class PickerScreenshotTest {
     @Test fun h1Listening() = composer("h1-listening", PickerFakes.idle, voice = listening)
 
     @Test fun h1Partial() = composer("h1-partial", PickerFakes.idle, voice = listening.copy(text = "Perbaiki footer di halaman login,", partial = "lalu jalankan"))
-
-    @Test fun h1PartialNewChat() = capture("h1-partial-new-chat", dark = true) {
-        NewChatLauncherScreen(PickerFakes.newChat, onEvent = {}, autoFocus = false, voice = partial)
-    }
 
     @Test fun h1PartialHome() = capture("h1-partial-home", dark = true) {
         HomeComposer(PickerFakes.newChat, onEvent = {}, voice = partial, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))

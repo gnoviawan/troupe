@@ -98,6 +98,9 @@ interface HostWorkspace {
     val chatsLoaded: StateFlow<Boolean>
     val agentEntries: StateFlow<List<ComposerAgentEntry>>
 
+    /** The computer listed its agents; until then one that is missing from [agentEntries] may still come. */
+    val agentsLoaded: StateFlow<Boolean> get() = Known
+
     /** The host's files, search and git routes, over `http.invoke` on this host's `/ws`. */
     val files: WorkspaceApi
 
@@ -365,6 +368,7 @@ class DomainWorkspace(
     override val chats: StateFlow<List<ChatSummary>> get() = domain.chats.chats
     override val chatsLoaded: StateFlow<Boolean> get() = domain.chats.loaded
     override val agentEntries: StateFlow<List<ComposerAgentEntry>> get() = domain.picker.entries
+    override val agentsLoaded: StateFlow<Boolean> get() = domain.picker.loaded
     private val http = WorkspaceHttp { link.request(WsMethods.HttpInvoke, it) }
     override val files: WorkspaceApi = HttpWorkspaceApi(http)
     override val bugReports: BugReportApi = BugReportApi(http)
