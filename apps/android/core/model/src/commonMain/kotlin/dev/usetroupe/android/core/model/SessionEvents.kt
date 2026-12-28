@@ -376,7 +376,7 @@ sealed interface SessionEvent {
         override val type: WsEventType get() = WsEventType.McpRegistryChanged
     }
 
-    /** An event type this model does not cover; the payload is kept verbatim. */
+    /** An event type this model does not cover; the payload is kept verbatim. It can name an account, so [toString] leaves it out. */
     data class Unknown(override val type: WsEventType, val payload: JsonElement) : SessionEvent {
         override fun toString(): String = "Unknown($type)"
     }
