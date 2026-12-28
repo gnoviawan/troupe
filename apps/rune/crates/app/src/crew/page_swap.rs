@@ -58,5 +58,5 @@ fn group(s: &State, id: &str) -> String {
         return format!("about group {id} {loaded}");
     }
     let read = ui.rooms.group(id).is_some_and(|room| room.room.loaded);
-    format!("group {id} {loaded} {} {read}", s.crew.detailed)
+    format!("group {id} {loaded} {} {read} {}", s.crew.detailed, s.crew.group_panel_closed)
 }

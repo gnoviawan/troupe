@@ -816,23 +816,23 @@ async function run() {
     await clickKey('crew-group-create')
     await pollGone('the new group form', { key: 'crew-group-form-dialog' }, 15_000)
     await poll('Shop team in the rail', { key: 'crew-rail-group-shop-team' }, 10_000)
-    await poll("the group's page", { text: '2 members · Ana leads' }, 10_000)
+    await poll("the group's page", { text: '2 teammates · Ana leads' }, 10_000)
     return `${form}, ${await snapSettled('group-page')}`
   })
 
-  await step('set its hand-offs to 1 on About this group', async () => {
+  await step('have it ask after 1 time on About this group', async () => {
+    const once = { key: 'crew-group-hops-pick', contains: '1 time' }
     await clickKey('crew-group-about')
     await poll('About this group', { key: 'crew-group-about-page' }, 10_000)
     const about = await snapSettled('group-about')
-    await clickKey('crew-group-hops-dec')
-    await poll('2 hand-offs', { key: 'crew-group-hops-value', text: '2' }, 10_000)
-    await clickKey('crew-group-hops-dec')
-    await poll('1 hand-off', { key: 'crew-group-hops-value', text: '1' }, 10_000)
+    await openMenu('crew-group-hops-pick', 'crew-group-hops-menu')
+    await clickKey('crew-group-hops-item0')
+    await poll('1 time', once, 10_000)
     // The number outlives the page. It can still be on its way to the host.
     await clickKey('crew-nav-Today')
     await clickKey('crew-rail-group-shop-team')
     await clickKey('crew-group-about')
-    await poll('the same hand-off', { key: 'crew-group-hops-value', text: '1' }, 10_000)
+    await poll('the same number', once, 10_000)
     return about
   })
 
@@ -877,8 +877,8 @@ async function run() {
     await clickKey('crew-rail-group-shop-team')
     await poll('the conversation again', { keyPrefix: 'crew-group-turn-' }, 15_000)
     await clickKey('crew-mode/1')
-    // Detailed takes the whole page: the panel beside the conversation leaves.
-    await pollGone('About this group beside the conversation', { key: 'crew-group-side' }, 10_000)
+    // Reading more takes nothing away: the panel stays beside the conversation.
+    await poll('About this group beside the conversation', { key: 'crew-group-side' }, 10_000)
     // The whole page fades here, and the software renderer needs longer than one settle.
     await sleep(1500)
     const shot = await snapSettled('group-detailed')

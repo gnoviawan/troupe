@@ -196,7 +196,9 @@ fn a_group_keeps_its_controls_beside_the_buttons() {
     let rt = with_buttons(crew::group_chat_scene, WIDE);
     let title = words(&rt, "About this group").expect("the panel's title");
     assert!(!title.text_cut, "the title is whole beside the buttons");
-    assert_in_a_row(&[title, shown(&rt, "crew-group-about")], WIDE.0);
+    assert_in_a_row(&[title, shown(&rt, "crew-group-panel")], WIDE.0);
+    let rt = with_buttons(crew::group_panel_closed_scene, WIDE);
+    assert_in_a_row(&[shown(&rt, "crew-mode/0"), shown(&rt, "crew-mode/1"), shown(&rt, "crew-group-panel")], WIDE.0);
     let rt = with_buttons(crew::group_chat_scene, NARROW);
     assert!(!present(&rt, "crew-group-side"), "no room for the panel");
     assert_in_a_row(&[shown(&rt, "crew-group-about"), shown(&rt, "crew-mode/0"), shown(&rt, "crew-mode/1")], NARROW.0);

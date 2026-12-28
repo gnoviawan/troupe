@@ -226,6 +226,8 @@ mod crew_first_run_tests;
 #[cfg(test)]
 mod crew_groups_tests;
 #[cfg(test)]
+mod crew_group_page_tests;
+#[cfg(test)]
 mod crew_group_tab_tests;
 #[cfg(test)]
 mod crew_handoffs_tests;
@@ -1701,6 +1703,11 @@ fn window_spec() -> AppSpec<State> {
             ("crew-apps-sign-in", crew::apps_sign_in_scene),
             ("crew-group-new", crew::group_new_scene),
             ("crew-group-new-phone", crew::group_new_phone_scene),
+            ("crew-group-new-early", crew::group_new_early_scene),
+            ("crew-group-new-many", crew::group_new_many_scene),
+            ("crew-group-panel-closed", crew::group_panel_closed_scene),
+            ("crew-group-paused", crew::group_paused_scene),
+            ("crew-group-menu", crew::group_menu_scene),
             ("crew-group-about", crew::group_about_scene),
             ("crew-group-about-phone", crew::group_about_phone_scene),
             ("crew-group-about-asks", crew::group_about_asks_scene),

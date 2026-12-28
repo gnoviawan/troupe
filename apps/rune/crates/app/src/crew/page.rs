@@ -13,6 +13,7 @@ pub struct Page {
     bar: Option<El>,
     body: Vec<El>,
     side: Option<Side>,
+    strip: bool,
 }
 
 struct Side {
@@ -30,6 +31,7 @@ impl Page {
             bar: None,
             body: Vec::new(),
             side: None,
+            strip: false,
         }
     }
 
@@ -46,6 +48,12 @@ impl Page {
 
     pub(super) fn children(mut self, body: impl IntoIterator<Item = El>) -> Self {
         self.body.extend(body);
+        self
+    }
+
+    /// A conversation: while the crew is paused, one line under the bar says so and not the card.
+    pub(super) fn strip(mut self) -> Self {
+        self.strip = true;
         self
     }
 
@@ -76,13 +84,14 @@ impl Page {
             ),
             None => (clear_of(bar, caption), None),
         };
+        let banner = banner(self.strip, s, t, false);
         let main = col()
             .key("main")
             .grow(1.0)
             .h_full()
             .min_w(0.0)
             .child(bar)
-            .child(super::member_view::banner(s, t, false))
+            .child(banner)
             .children(self.body);
         row()
             .key(self.key)
@@ -99,7 +108,7 @@ impl Page {
         let banner = self
             .bar
             .is_some()
-            .then(|| super::member_view::banner(s, t, true));
+            .then(|| banner(self.strip, s, t, true));
         col()
             .key(self.key)
             .grow(1.0)
@@ -109,6 +118,10 @@ impl Page {
             .children(banner)
             .children(self.body)
     }
+}
+
+fn banner(strip: bool, s: &State, t: &'static Tokens, phone: bool) -> El {
+    if strip { super::paused_strip::view(s, t, phone) } else { super::member_view::banner(s, t, phone) }
 }
 
 /// `bar` ending `caption` points from its right edge, in room that moves the window.

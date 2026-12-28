@@ -58,7 +58,12 @@ crew-group-empty-rail
 crew-group-failed
 crew-group-limit
 crew-group-mention
+crew-group-menu 390x844
 crew-group-new
+crew-group-new-early
+crew-group-new-many
+crew-group-panel-closed
+crew-group-paused
 crew-group-unsupported
 crew-group-waiting
 crew-group-window-buttons 1440x900 390x844 1024x768

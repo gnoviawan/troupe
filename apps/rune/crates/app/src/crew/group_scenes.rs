@@ -58,6 +58,35 @@ pub fn group_new_phone_scene(s: &mut State) {
     group_new_scene(s);
 }
 
+/// `--scene crew-group-new-early`: Create group pressed with nothing filled in.
+pub fn group_new_early_scene(s: &mut State) {
+    crew(s, groups());
+    s.new_group();
+    s.crew_create_group();
+}
+
+/// `--scene crew-group-new-many`: a crew of 30, which has a search over it.
+pub fn group_new_many_scene(s: &mut State) {
+    crew(s, groups());
+    let first = s.crew.members.clone();
+    s.crew.members = (0..30)
+        .map(|n| {
+            let mut member = first[n % first.len()].clone();
+            if n >= first.len() {
+                member.id = format!("{}-{n}", member.id);
+                member.name = format!("{} {}", member.name, n / first.len() + 1);
+            }
+            member
+        })
+        .collect();
+    s.new_group();
+    let draft = s.crew_ui.groups.draft.as_mut().expect("the form opened");
+    draft.name = TextEdit::new("Everyone on the road");
+    for id in ["nina", "mia", "bima"] {
+        draft.toggle(id);
+    }
+}
+
 /// `--scene crew-group-about`: About Shop team.
 pub fn group_about_scene(s: &mut State) {
     crew(s, groups());
@@ -65,9 +94,11 @@ pub fn group_about_scene(s: &mut State) {
     s.open_group_about("shop-team");
 }
 
-/// `--scene crew-group-about-asks`: the same page, where not everyone can ask first.
+/// `--scene crew-group-about-asks`: the same page, where not everyone can ask first, with "Why?"
+/// open.
 pub fn group_about_asks_scene(s: &mut State) {
     group_about_scene(s);
+    s.crew_ui.groups.why = true;
     let asks = json!({"groups": {"shop-team": {
         "nina": {"level": "first"}, "raka": {"level": "never"}, "mia": {"level": "first", "readOnly": true},
         "bima": {"level": "some"},
@@ -78,6 +109,24 @@ pub fn group_about_asks_scene(s: &mut State) {
 /// `--scene crew-group-about-phone`: the same page, for a narrow window.
 pub fn group_about_phone_scene(s: &mut State) {
     group_about_scene(s);
+}
+
+/// `--scene crew-group-panel-closed`: Shop team without "About this group" beside it.
+pub fn group_panel_closed_scene(s: &mut State) {
+    super::group_chat_scene(s);
+    s.crew.group_panel_closed = true;
+}
+
+/// `--scene crew-group-paused`: Shop team while the crew is paused until tomorrow.
+pub fn group_paused_scene(s: &mut State) {
+    super::group_chat_scene(s);
+    s.crew.paused_until = Some(crate::ids::now_ms() as u64 + 86_400_000);
+}
+
+/// `--scene crew-group-menu`: the menu in a phone's header, over Shop team.
+pub fn group_menu_scene(s: &mut State) {
+    super::group_chat_scene(s);
+    s.overlays.open(super::groups::MENU);
 }
 
 /// `--scene crew-group-empty-rail`: a crew with no groups yet.

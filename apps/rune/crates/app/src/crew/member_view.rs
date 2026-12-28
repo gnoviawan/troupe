@@ -27,14 +27,22 @@ pub fn banner(s: &State, t: &Tokens, phone: bool) -> El {
     if !s.crew.paused_at(now) {
         return col();
     }
-    let title = s
+    paused_card(s, t, paused_words(s, now), phone)
+}
+
+/// "Your crew is paused until 08:00".
+pub(super) fn paused_words(s: &State, now: u64) -> String {
+    s
         .crew
         .paused_until
         .and_then(|until| until_label(until, now))
         .map_or_else(
             || "Your crew is paused".to_owned(),
             |until| format!("Your crew is paused until {until}"),
-        );
+        )
+}
+
+fn paused_card(s: &State, t: &Tokens, title: String, phone: bool) -> El {
     row()
         .w_full()
         .px(if phone { 12.0 } else { 24.0 })
