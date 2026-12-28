@@ -186,7 +186,10 @@ private fun Placeholder(words: String, short: String?, style: TextStyle) {
             line(short, Modifier.clearAndSetSemantics { testTag = "short-placeholder" })
         },
     ) { (all, part), constraints ->
-        val shown = (if (all.maxIntrinsicWidth(Constraints.Infinity) <= constraints.maxWidth) all else part).measure(constraints)
+        val fits = all.maxIntrinsicWidth(Constraints.Infinity) <= constraints.maxWidth
+        // Both are measured: a part that is asked for its size and then not measured can keep the composer in a loop.
+        val lines = all.measure(constraints) to part.measure(constraints)
+        val shown = if (fits) lines.first else lines.second
         layout(shown.width, shown.height) { shown.placeRelative(0, 0) }
     }
 }
