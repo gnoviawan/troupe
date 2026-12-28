@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.model.ChatDetail
 import org.junit.Assert.assertEquals
@@ -167,7 +168,9 @@ class HomeListTest {
         val input = HomeSamples.input(HomeSamples.chats + second, HomeSamples.details + ("second" to ChatDetail(ask = HomeSamples.command("second", "bun install"))))
         home = HomeSamples.home(input.copy(view = HomeView.Focus))
         show()
-        composeRule.onNodeWithText("Clean up the build cache").assertIsDisplayed().performTouchInput { swipeLeft(startX = right, endX = left) }
+        // A quick swipe over the whole width goes on past the second card, wherever on the card it starts.
+        composeRule.onNodeWithText("Clean up the build cache").assertIsDisplayed()
+            .performTouchInput { swipeLeft(startX = right - 40.dp.toPx(), endX = right - 290.dp.toPx(), durationMillis = 300) }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("bun install").assertIsDisplayed()
         composeRule.mainClock.advanceTimeBy(500)
