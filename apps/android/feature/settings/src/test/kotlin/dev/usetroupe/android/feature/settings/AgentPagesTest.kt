@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -358,7 +359,7 @@ class AgentPagesTest {
         accountsPage(AccountsUiState(studio, accounts, AccountSheet.Add(AccountProvider.entries, AccountProvider.Claude, "Team")))
         shot("account-add_dark")
         composeRule.onNodeWithText("Give it a short name. Troupe shows this name, never the email.").assertExists()
-        tap("Codex")
+        composeRule.onNode(hasText("Codex") and isSelectable()).performClick()
         tap("Continue")
         assertEquals(listOf(AccountsEvent.PickProvider(AccountProvider.Codex), AccountsEvent.SaveName), accountEvents)
     }

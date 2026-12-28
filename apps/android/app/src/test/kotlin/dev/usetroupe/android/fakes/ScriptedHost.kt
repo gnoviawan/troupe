@@ -8,7 +8,6 @@ import dev.usetroupe.android.core.model.AgentsWatchEvent
 import dev.usetroupe.android.core.model.CommandId
 import dev.usetroupe.android.core.model.SendPromptPayload
 import dev.usetroupe.android.core.model.SendPromptReply
-import dev.usetroupe.android.core.model.SessionCursor
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsError
@@ -17,6 +16,7 @@ import dev.usetroupe.android.core.model.WsMethod
 import dev.usetroupe.android.core.model.WsReply
 import dev.usetroupe.android.core.model.WsWatchName
 import dev.usetroupe.android.core.net.ws.RequestFailure
+import dev.usetroupe.android.core.net.ws.SessionCursor
 import dev.usetroupe.android.core.net.ws.WsResult
 import dev.usetroupe.android.session.DomainWorkspace
 import kotlinx.coroutines.CompletableDeferred
