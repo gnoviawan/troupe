@@ -33,7 +33,7 @@ use super::place::Place;
 use super::store::CrewStore;
 use crate::acp::antigravity_agent::AntigravityLaunchAuth;
 use crate::acp::approval_reach::{
-    is_approval_option, is_mode_id, is_mode_option, registry_id, surely_asks_more, value_text,
+    is_approval_option, is_mode_option, registry_id, surely_asks_more, value_text,
 };
 use crate::acp::claude_agent::ClaudeLaunchAuth;
 use crate::acp::codex_agent::CodexLaunchAuth;
