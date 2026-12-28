@@ -318,6 +318,7 @@ fn restoring_a_member_place_preserves_code_mode_in_either_watch_order() {
             detailed: false,
             code_rail_collapsed: false,
             last_member: None,
+            group_tabs: Default::default(),
         };
         let place = Output::WatchState {
             watch: WsWatchName::Store,

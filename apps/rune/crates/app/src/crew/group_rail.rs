@@ -12,7 +12,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::group_faces::faces;
-use super::rail::{CODE_FACE, CODE_ROW, section, zero_row};
+use super::rail::{CODE_FACE, CODE_ROW, count_pill, section, zero_row};
 use crate::State;
 
 const ARCHIVED: &str = "Archived groups";
@@ -36,7 +36,7 @@ pub(super) fn rows(s: &State, t: &'static Tokens, collapsed: bool, side: f32, ph
     out.extend(listed.into_iter().map(|group| {
         let open = !super::shell::hiring(s) && matches!(&s.crew.crew_page, CrewPage::Group { id } if *id == group.id);
         let id = group.id.clone();
-        group_row(s, t, group, open, collapsed, phone, false)
+        group_row(s, t, group, open, 0, collapsed, phone, false)
             .on_press(move |s: &mut State| s.open_crew_page(CrewPage::Group { id: id.clone() }))
     }));
     if !archived.is_empty() && !collapsed {
@@ -78,12 +78,15 @@ fn words(label: &str, weight: f32, ink: rune::Color, phone: bool) -> El {
         .min_w(0.0)
 }
 
-/// One group with its faces. `code` is a row of Code's desktop rail, in step with its members.
+/// One group with its faces, and how many things in it wait for the user. `code` is a row of Code's
+/// desktop rail, in step with its members.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn group_row(
     s: &State,
     t: &'static Tokens,
     group: &CrewGroupView,
     open: bool,
+    waiting: usize,
     collapsed: bool,
     phone: bool,
     code: bool,
@@ -98,7 +101,9 @@ pub(super) fn group_row(
     if !collapsed {
         out = out.child(words(&group.name, 500.0, t.colors.foreground, phone));
     }
-    if !collapsed && s.crew_ui.rooms.running(&group.id) > 0 {
+    if !collapsed && waiting > 0 {
+        out = out.child(count_pill(t, waiting, &format!("crew-rail-group-{}-count", group.id), phone));
+    } else if !collapsed && s.crew_ui.rooms.running(&group.id) > 0 {
         out = out.child(
             ui::Spinner::new()
                 .size(12.0)
