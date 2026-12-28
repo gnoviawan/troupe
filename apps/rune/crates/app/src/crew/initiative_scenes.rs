@@ -84,6 +84,12 @@ pub fn hours_scene(s: &mut State) {
     s.toggle_hours("leo");
 }
 
+/// `--scene crew-initiative-limits`: where looking around stops, unfolded.
+pub fn limits_scene(s: &mut State) {
+    suggest_scene(s);
+    s.crew_ui.initiative.settings.limits = true;
+}
+
 /// `--scene crew-initiative-limit`: the plan is above the limit.
 pub fn limit_scene(s: &mut State) {
     leo(s, &json!({"looks": two_looks(), "holding": {"reason": "plan_limit"}}));
@@ -92,6 +98,7 @@ pub fn limit_scene(s: &mut State) {
 /// `--scene crew-initiative-plan-unknown`: the host can't read the plan.
 pub fn unknown_scene(s: &mut State) {
     leo(s, &json!({"looks": two_looks(), "planUnknown": true}));
+    s.crew_ui.initiative.settings.limits = true;
 }
 
 /// `--scene crew-initiative-failing`: an app that doesn't answer, and three failed looks.

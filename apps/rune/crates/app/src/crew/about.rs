@@ -3,7 +3,7 @@
 
 #[path = "about_rows.rs"]
 mod rows;
-pub(super) use rows::part;
+pub(super) use rows::{button, part};
 
 #[path = "about_job.rs"]
 mod job;
@@ -170,8 +170,9 @@ pub(super) fn page(
         match s.crew_ui.about_tab {
             AboutTab::Job => {
                 let mut out = job::sections(s, t, m, phone, layer);
-                if phone {
-                    out.extend(routines::phone_list(s, t, m));
+                if let Some(list) = phone.then(|| routines::phone_list(s, t, m)).flatten() {
+                    // Letting go stays the last thing on the page.
+                    out.insert(out.len() - 1, list);
                 }
                 out
             }

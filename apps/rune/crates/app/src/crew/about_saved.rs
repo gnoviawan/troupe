@@ -52,10 +52,8 @@ impl State {
 
     /// Wakes the page when "Saved" is over.
     pub(super) fn about_saved_wake(&self, tx: &mut rune::Tx) {
-        if let Some(saved) = &self.crew_ui.saved {
-            if saved.until.is_finite() {
-                tx.wake_at(saved.until);
-            }
+        if let Some(saved) = self.crew_ui.saved.as_ref().filter(|saved| saved.until.is_finite()) {
+            tx.wake_at(saved.until);
         }
     }
 }

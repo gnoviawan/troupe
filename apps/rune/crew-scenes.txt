@@ -13,7 +13,16 @@ code-crew-home-empty
 code-crew-menu
 code-crew-new-group
 crew-about
-crew-about-routines
+crew-about-abilities
+crew-about-abilities-empty
+crew-about-brain
+crew-about-brain-none
+crew-about-job-full
+crew-about-memory
+crew-about-memory-detailed
+crew-about-memory-empty
+crew-about-older
+crew-about-routines 390x844
 crew-activity
 crew-activity-failed
 crew-activity-handoffs
@@ -77,6 +86,7 @@ crew-initiative
 crew-initiative-failing
 crew-initiative-hours
 crew-initiative-limit
+crew-initiative-limits
 crew-initiative-look
 crew-initiative-muted
 crew-initiative-own
@@ -116,6 +126,7 @@ crew-routines-empty
 crew-routines-failing
 crew-routines-paused
 crew-routines-proposal
+crew-routines-runs
 crew-routines-unsupported
 crew-schedule
 crew-schedule-all

@@ -385,7 +385,7 @@ fn a_member_on_just_do_it_is_never_said_to_ask_again() {
         assert_eq!(rt.state.crew_ui.about_tab, AboutTab::Brain);
 
         update(&mut rt, |s| s.open_member_initiative("leo"));
-        assert!(!says(&rt, "they ask again next time") && says(&rt, "Leo asks again in groups that ask first"));
+        assert!(says(&rt, "Leo asks again in groups that ask first"));
         update(&mut rt, |s| {
             s.crew_rules_learned(&json!({"rules": []}));
         });

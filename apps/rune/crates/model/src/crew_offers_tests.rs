@@ -44,6 +44,16 @@ fn an_offer_for_commands_says_every_command() {
 }
 
 #[test]
+fn a_rule_for_every_command_is_not_named_after_the_one_it_came_from() {
+    let title = |matcher: Value| {
+        let rule = json!({"id": "r", "memberId": "leo", "label": "npm test -- auth", "enabled": true, "match": matcher});
+        rules(&json!({ "rules": [rule] })).expect("rules").remove(0).title()
+    };
+    assert_eq!(title(json!({"toolName": "Bash", "kind": "execute"})), "Running commands");
+    assert_eq!(title(json!({"toolName": "run", "mcpServer": "shop", "kind": "execute"})), "npm test -- auth", "an app's own tool");
+}
+
+#[test]
 fn a_rule_says_what_it_covers_and_not_what_its_label_came_from() {
     let of = |extra: Value| {
         let mut rule = json!({"id": "r", "memberId": "leo", "label": "npm test -- auth", "enabled": true});

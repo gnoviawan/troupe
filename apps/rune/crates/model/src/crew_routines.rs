@@ -16,8 +16,6 @@ pub const MAX_MESSAGE_BYTES: usize = 8 * 1024;
 pub const MAX_ASK_BYTES: usize = 2 * 1024;
 /// A run that starts this long after its slot was late: the computer was asleep.
 pub const LATE_MS: i64 = 15 * 60_000;
-/// Shown in place of routines on a host without them.
-pub const UNSUPPORTED: &str = "Routines need a newer Troupe server";
 /// The first line of the message a routine posts in the member's chat.
 const MARKER: &str = "Routine · ";
 

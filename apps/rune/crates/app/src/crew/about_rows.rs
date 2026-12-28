@@ -98,7 +98,7 @@ pub(super) fn leads(t: &'static Tokens, out: El, label: &str, locked: bool, pres
 }
 
 /// The button at the end of a row: 28 px, and on a phone 44 with room for a finger.
-pub(super) fn button(
+pub(in crate::crew) fn button(
     t: &'static Tokens,
     key: impl Into<String>,
     label: &str,

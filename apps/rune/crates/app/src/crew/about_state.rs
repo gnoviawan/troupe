@@ -177,6 +177,7 @@ impl State {
         self.crew_ui.about_tab = tab;
         if tab != was {
             self.crew_ui.folder.stale();
+            self.crew_ui.initiative.settings.limits = false;
         }
         if tab == AboutTab::Memory
             && was != AboutTab::Memory
