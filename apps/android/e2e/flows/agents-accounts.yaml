@@ -8,10 +8,13 @@ appId: ${APP_ID}
 - runFlow: common/workspace.yaml
 - runFlow: common/open-settings.yaml
 
-- tapOn: "Agents.*"
+- tapOn: "Agents"
 - extendedWaitUntil:
-    visible: "(?s)Fake Longrun.*Ready.*"
+    visible: "Fake Longrun"
     timeout: 15000
+- assertVisible:
+    text: "Ready"
+    below: "Fake Longrun"
 - assertVisible: "(?s).*Programs that do the work\\..*"
 - waitForAnimationToEnd
 - takeScreenshot: agents-list
@@ -20,7 +23,7 @@ appId: ${APP_ID}
     visible: "This phone"
     timeout: 10000
 
-- tapOn: "(?s)Accounts and usage.*"
+- tapOn: "Accounts and usage"
 - extendedWaitUntil:
     visible: "Add an account"
     timeout: 15000
@@ -47,7 +50,10 @@ appId: ${APP_ID}
       PATH_AND_QUERY: /subagents
       OUTPUT: before
 - assertTrue: ${output.before.enabled && output.before.maxRunning == 4}
-- tapOn: "(?s)Subagents.*Up to 4.*"
+- extendedWaitUntil:
+    visible: "Up to 4"
+    timeout: 10000
+- tapOn: "Subagents"
 - extendedWaitUntil:
     visible: "Working at once: 4"
     timeout: 15000
@@ -65,7 +71,7 @@ appId: ${APP_ID}
 - assertTrue: ${output.more.maxRunning == 5 && output.more.maxDepth == output.before.maxDepth}
 - takeScreenshot: subagents-five
 
-- tapOn: "(?s)Agents can start subagents.*"
+- tapOn: "Agents can start subagents"
 - waitForAnimationToEnd
 - runScript:
     file: scripts/control.js
@@ -74,7 +80,7 @@ appId: ${APP_ID}
       OUTPUT: off
 - assertTrue: ${!output.off.enabled && output.off.maxRunning == 5}
 - takeScreenshot: subagents-off
-- tapOn: "(?s)Agents can start subagents.*"
+- tapOn: "Agents can start subagents"
 - waitForAnimationToEnd
 - tapOn: "Fewer: Working at once"
 - extendedWaitUntil:
@@ -88,6 +94,6 @@ appId: ${APP_ID}
 - assertTrue: ${output.after.enabled && output.after.maxRunning == 4}
 - tapOn: "Back"
 - extendedWaitUntil:
-    visible: "(?s)Subagents.*Up to 4.*"
+    visible: "Up to 4"
     timeout: 10000
 - takeScreenshot: subagents-row
