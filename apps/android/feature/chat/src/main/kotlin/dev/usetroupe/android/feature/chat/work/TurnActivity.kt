@@ -100,9 +100,10 @@ fun WorkRow(
     narration: NarrationContent = PlainNarration,
     stopped: Boolean = false,
     waiting: Boolean = false,
+    iconsFollow: Boolean = false,
 ) {
     when (item) {
-        is TurnActivityItem -> TurnActivity(item, parentTurn, modifier, statusLine, narration, stopped, waiting)
+        is TurnActivityItem -> TurnActivity(item, parentTurn, modifier, statusLine, narration, stopped, waiting, iconsFollow)
         is TimelineItem.Tool -> ToolCallCard(item.tool, modifier)
         is TimelineItem.ThoughtGroup -> ThoughtGroup(item.messages, isLiveTail = false, modifier = modifier)
         else -> Unit
@@ -115,7 +116,8 @@ fun WorkRow(
  * "Worked for 4m 10s" over its summary, also when a step failed ([TurnFold]). A failed step of an ended
  * turn is a card in its run that says what failed and offers Retry and "Ask <agent> to fix". While its
  * steps scroll by, the turn's header stays at the list's top. An open turn that is [waiting] for an answer has no
- * header: nothing works, and the chat's own header says that it waits.
+ * header: nothing works, and the chat's own header says that it waits. When [iconsFollow], nothing is
+ * between the last line and the icons: both are as high as a finger needs.
  */
 @Composable
 fun TurnActivity(
@@ -126,6 +128,7 @@ fun TurnActivity(
     narration: NarrationContent = PlainNarration,
     stopped: Boolean = false,
     waiting: Boolean = false,
+    iconsFollow: Boolean = false,
 ) {
     val place = LocalTranscriptPlace.current
     val fold = rememberSaveable(item.key, saver = TurnFold.Saver) { TurnFold() }
@@ -145,7 +148,7 @@ fun TurnActivity(
     val headed = !open || fold.headed
     if (open && headed && place != null) DisposableEffect(place, item.key) { onDispose { place.headerGone(item.key) } }
 
-    Column(modifier.fillMaxWidth().padding(vertical = TurnPadding)) {
+    Column(modifier.fillMaxWidth().padding(top = TurnPadding, bottom = if (iconsFollow) 0.dp else TurnPadding)) {
         if (!open && !item.active && failures == 0) {
             WorkedLine(worked, onToggle = fold::toggle)
         } else if (headed) {
@@ -173,7 +176,7 @@ fun TurnActivity(
             }
         }
         ChatCollapse(collapse) {
-            Column(Modifier.skipTop { header.skipped }.fillMaxWidth().padding(start = 2.dp, bottom = 4.dp)) {
+            Column(Modifier.skipTop { header.skipped }.fillMaxWidth().padding(start = 2.dp, bottom = if (iconsFollow && !stopped) 0.dp else 4.dp)) {
                 StepRows(if (headed) shown else lines, window, live = item.active, parentTurn, narration)
             }
         }

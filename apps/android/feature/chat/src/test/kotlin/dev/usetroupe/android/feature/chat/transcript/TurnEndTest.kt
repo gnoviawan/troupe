@@ -19,6 +19,8 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -237,6 +239,15 @@ class TurnEndTest {
 
     @Test
     fun aTurnThatEndsInAStepHasTheIconsOfAnAnswerLight() = endsInAStep(dark = false)
+
+    /** Both rows are 48 dp high for the finger: closer, and they would lie over each other. */
+    @Test
+    fun theIconsTouchTheLastStep() {
+        fun middle(node: SemanticsNodeInteraction) = node.getUnclippedBoundsInRoot().let { (it.top.value + it.bottom.value) / 2 }
+        show(chat(turn(1, 2)))
+        val step = composeRule.onAllNodesWithContentDescription("Ran", substring = true).onLast()
+        assertEquals(48f, middle(icon("More actions")) - middle(step), 0.5f)
+    }
 
     @Test
     fun theIconsStandUnderTheNoteOfAStoppedTurn() {

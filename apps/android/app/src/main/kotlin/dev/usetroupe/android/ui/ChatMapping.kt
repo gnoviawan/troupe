@@ -60,6 +60,7 @@ import dev.usetroupe.android.feature.chat.transcript.ThinkingStep
 import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
 import dev.usetroupe.android.feature.chat.transcript.withRetry
+import dev.usetroupe.android.feature.chat.transcript.withoutIcons
 import dev.usetroupe.android.feature.hosts.ChangesRequestStatus
 import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
 import dev.usetroupe.android.feature.hosts.HostsLogic
@@ -91,7 +92,8 @@ object ChatMapping {
      * The transcript screen's state. [agent] names the thinking row and marks a reply's quote;
      * [canWrite] (`ShellMapping.canWrite`) is false on a view-only link, which hides Retry and Edit
      * as a running turn does; [chatTitle] seeds the error screen's new-chat draft; [agentNames]
-     * names the agents of a switch divider by stored config id.
+     * names the agents of a switch divider by stored config id. While a card over the field speaks of the
+     * last turn ([cardOnTurn]), what to do next is on that card, so no icons stand under the turn.
      */
     fun transcript(
         model: TranscriptModel?,
@@ -104,6 +106,7 @@ object ChatMapping {
         canWrite: Boolean = false,
         chatTitle: String? = null,
         agentNames: Map<String, String> = emptyMap(),
+        cardOnTurn: Boolean = false,
     ): ChatTranscriptUiState {
         val hero = EmptyHero(projectName = projectName, quick = quick)
         val phase = when {
@@ -127,12 +130,13 @@ object ChatMapping {
         val shown = if (thinking != null && turnStart >= 0) all.take(turnStart + 1) else all
         // Retry sends the last prompt again, so only a reply to that prompt offers it.
         val rows = shown.mapIndexed { index, row ->
-            when {
+            val offered = when {
                 (row is TranscriptRow.Assistant && row.lastReply) || row is TranscriptRow.AgentWork -> row.withRetry(retryable && index > lastPromptRow)
                 // The last prompt's own menu offers "Retry from here" (v2 G1): the same resend.
                 row is TranscriptRow.User && index == lastPromptRow -> row.copy(retryOffered = retryable)
                 else -> row
             }
+            if (cardOnTurn && index > lastPromptRow) offered.withoutIcons() else offered
         }
         return ChatTranscriptUiState(
             phase = phase,

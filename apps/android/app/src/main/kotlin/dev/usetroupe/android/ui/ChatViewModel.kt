@@ -132,6 +132,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
@@ -531,10 +532,11 @@ class ChatViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    private val editing = local.map { it.editing }.distinctUntilChanged()
+    /** [local] each time that something in it changes the transcript, not at every letter of the draft. */
+    private val beside = local.distinctUntilChangedBy { Triple(it.editing, it.localError, it.dismissedError) }
 
     /** The transcript as the host has it, by chat id. */
-    private val hosted: Flow<Pair<String?, ChatTranscriptUiState>> = combine(projected, opening, older, link, editing) { p, open, olderPhase, linkState, isEditing ->
+    private val hosted: Flow<Pair<String?, ChatTranscriptUiState>> = combine(projected, opening, older, link, beside) { p, open, olderPhase, linkState, l ->
         val i = p.inputs
         val projectName = i.chat?.projectId?.let { pid -> i.projects.projects.firstOrNull { it.id == pid }?.name }
         i.id to ChatMapping.transcript(
@@ -548,7 +550,8 @@ class ChatViewModel(
             canWrite = ShellMapping.canWrite(linkState),
             chatTitle = i.chat?.displayTitle,
             agentNames = agentNames(i.entries),
-        ).copy(editing = isEditing, chatId = i.id)
+            cardOnTurn = cardOnTurn(i, l),
+        ).copy(editing = l.editing, chatId = i.id)
     }.flowOn(compute)
 
     /**
@@ -1859,6 +1862,17 @@ class ChatViewModel(
         )
     }
 
+    private fun turnNotice(i: ChatInputs, l: ComposerLocal, words: UsageWords, agentName: String): ComposerNotice? =
+        limitOf(i, l, words, agentName)
+            ?: ChatMapping.notice(i.model, i.prompt)?.takeIf { i.pending == null && (it as? ComposerNotice.TurnError)?.message != l.dismissedError }
+
+    /** The card over the field speaks of the last turn: it stopped at a limit, or it failed. Not one of a message that was refused. */
+    private fun cardOnTurn(i: ChatInputs, l: ComposerLocal): Boolean {
+        if (l.localError != null) return false
+        val notice = turnNotice(i, l, UsageWords(clock()), agentName = "") ?: return false
+        return notice is ComposerNotice.Limit || (i.model?.runState == RunState.Failed && i.model?.lastError != null)
+    }
+
     private fun composerOf(i: ChatInputs, l: ComposerLocal, view: LinkView, menus: AssistMenus): ComposerUiState {
         val link = view.link
         val chat = i.chat
@@ -1874,8 +1888,7 @@ class ChatViewModel(
         val notice = (
             notStopped?.let { ComposerNotice.TurnError(message = it.why, title = TURN_NOT_STOPPED, canRetry = false) }
                 ?: l.localError?.let { ComposerNotice.TurnError(message = it, title = l.localErrorTitle, canRetry = l.localErrorTitle !in NOTHING_TO_SEND_AGAIN) }
-                ?: limitOf(i, l, words, agentName)
-                ?: ChatMapping.notice(i.model, i.prompt)?.takeIf { i.pending == null && (it as? ComposerNotice.TurnError)?.message != l.dismissedError }
+                ?: turnNotice(i, l, words, agentName)
             ).let { if (it is ComposerNotice.TurnError) it.copy(detailsOpen = it.message == l.openError) else it }
         val emptyChat = i.pending == null && i.model?.items?.none { it is TranscriptItem.UserMessage } != false
         val armed = i.switch.armedTarget

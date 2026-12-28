@@ -55,5 +55,5 @@ fun TranscriptWorkRow(
     narration: NarrationContent = PlainNarration,
 ) {
     val work = row.work as? WorkTranscriptItem ?: return
-    WorkRow(work.item, work.parentTurn, modifier, work.statusLine, narration, work.stopped, work.waiting)
+    WorkRow(work.item, work.parentTurn, modifier, work.statusLine, narration, work.stopped, work.waiting, iconsFollow = row.reply?.lastReply == true)
 }
