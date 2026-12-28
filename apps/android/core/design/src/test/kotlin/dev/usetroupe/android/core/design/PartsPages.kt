@@ -342,7 +342,7 @@ private fun ShowAllPage() = Box(Modifier.fillMaxSize().background(TroupeTheme.co
         title = "The whole command",
         path = listOf("review"),
         bodyPadding = PaddingValues(horizontal = 20.dp),
-        tall = true,
+        tall = { true },
         footer = {
             ButtonRow {
                 TroupeButton("Allow once", {}, size = TroupeButtonSize.Phone)

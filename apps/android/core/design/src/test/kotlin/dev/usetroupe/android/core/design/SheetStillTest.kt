@@ -1,0 +1,100 @@
+package dev.usetroupe.android.core.design
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** What stands still in a sheet while the rest of it scrolls, arrives or is searched. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w400dp-h800dp-mdpi")
+class SheetStillTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val none = emptyList<String>()
+
+    @Composable
+    private fun Sheet(rows: Int, tall: Boolean, onDismiss: () -> Unit = {}) = Box(Modifier.fillMaxSize().testTag("screen")) {
+        TroupeMobileSheet(
+            visible = true,
+            onDismissRequest = onDismiss,
+            title = "Show",
+            bodyPadding = PaddingValues(0.dp),
+            bodySpacing = 0.dp,
+            tall = { tall },
+            pinned = { Text("Studio") },
+        ) {
+            Box(Modifier.fillMaxWidth().height((rows * 50).dp).background(Color.White).testTag("rows"))
+        }
+    }
+
+    @Test
+    fun aListOfAnyLengthLeavesATallSheetWhereItIs() = assertEquals(none, composeRule.shiftsBetween(2, 40, except = { it == "rows" }) { Sheet(it, tall = true) })
+
+    @Test
+    fun aSheetThatIsNotTallGrowsWithItsList() = assertEquals(
+        listOf("Close: 200 up", "Show: 200 up", "Studio: 200 up"),
+        composeRule.shiftsBetween(2, 6, except = { it == "rows" }) { Sheet(it, tall = false) },
+    )
+
+    @Test
+    fun theListScrollsAndFadesUnderWhatStandsStill() {
+        composeRule.setContent { TroupeTheme(dark = true, reducedMotion = true) { Sheet(40, tall = true) } }
+        val top = composeRule.onNodeWithTag("rows").getUnclippedBoundsInRoot().top.value.toInt()
+        assertEquals("the first row is clear before", 1f, light(top + 3), 0.01f)
+
+        val moved = composeRule.shiftsWhen {
+            composeRule.onNode(hasScrollAction() and hasAnyDescendant(hasTestTag("rows"))).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 400f) }
+        }
+
+        assertEquals(listOf("rows: 400 up"), moved)
+        composeRule.onNodeWithText("Studio").assertIsDisplayed()
+        assertTrue("under it the list is ${light(top + 1)}", light(top + 1) < 0.3f)
+        assertEquals("and clear further down", 1f, light(top + 60), 0.01f)
+    }
+
+    @Test
+    fun aPullOnWhatStandsStillClosesTheSheet() {
+        var closed = 0
+        composeRule.setContent { TroupeTheme(reducedMotion = true) { Sheet(40, tall = true, onDismiss = { closed++ }) } }
+        composeRule.onNodeWithText("Studio").performTouchInput { swipeDown(startY = centerY, endY = centerY + 300f) }
+        composeRule.waitForIdle()
+        assertEquals(1, closed)
+    }
+
+    /** How light the sheet is [y] px from the top of the screen; its rows are white. */
+    private fun light(y: Int): Float = composeRule.onNodeWithTag("screen").captureToImage().toPixelMap().let { it[it.width / 2, y].red }
+}

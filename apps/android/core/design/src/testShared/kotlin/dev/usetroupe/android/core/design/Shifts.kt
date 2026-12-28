@@ -19,12 +19,13 @@ import kotlin.math.roundToInt
 /** Less than this nobody sees. */
 private const val SEEN_DP = 2f
 
-private data class Place(val left: Float, val top: Float, val width: Float, val height: Float)
+private data class Place(val left: Float, val top: Float, val width: Float?, val height: Float)
 
 /**
  * What moved or changed its size while [change] ran, one line each: `Quick chats: 53 down`, in dp. Every
  * text, label and test tag on the screen counts. A text that became another one is another thing, so words
- * that grew are no fault, and whatever they pushed is. What came or went is in neither picture.
+ * that grew are no fault, and whatever they pushed is. The width of a text is the room it got, which nobody
+ * sees. What came or went is in neither picture.
  *
  * @param except things that are meant to move: a list that is scrolled, the button under a finger
  */
@@ -65,7 +66,8 @@ private fun ComposeTestRule.places(): Map<String, Place> {
         node.name()?.let { name ->
             val n = seen.merge(name, 1, Int::plus)!!
             val at = node.positionInRoot
-            places[if (n == 1) name else "$name ($n)"] = with(density) { Place(at.x.toDp().value, at.y.toDp().value, node.size.width.toDp().value, node.size.height.toDp().value) }
+            val width = node.size.width.takeIf { SemanticsProperties.Text !in node.config }
+            places[if (n == 1) name else "$name ($n)"] = with(density) { Place(at.x.toDp().value, at.y.toDp().value, width?.toDp()?.value, node.size.height.toDp().value) }
         }
         node.children.forEach(::visit)
     }
@@ -86,7 +88,7 @@ private fun shift(before: Place, after: Place): String? {
     return listOfNotNull(
         part(before.top, after.top, "down", "up"),
         part(before.left, after.left, "right", "left"),
-        part(before.width, after.width, "wider", "narrower"),
+        before.width?.let { from -> after.width?.let { part(from, it, "wider", "narrower") } },
         part(before.height, after.height, "taller", "shorter"),
     ).takeIf { it.isNotEmpty() }?.joinToString(", ")
 }
