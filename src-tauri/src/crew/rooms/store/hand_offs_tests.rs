@@ -217,7 +217,7 @@ fn a_limit_message_is_told_to_the_others_once() {
     let said = "We reached the limit.";
     finish(&store, &cap, End::Done(Some(said.to_string())));
     let reads = |turn: &Turn| {
-        let missed = store.recent(turn, 20).unwrap();
+        let missed = store.recent(turn, "a-chat", 20).unwrap();
         missed.posted.iter().any(|posted| posted.text == said)
     };
 
@@ -231,6 +231,45 @@ fn a_limit_message_is_told_to_the_others_once() {
     assert_eq!(newest.text, "Done.", "what dan said after it");
     let dan = asker(&store, "dan");
     assert!(!reads(&dan), "dan read it in the turn before");
+}
+
+/// The answers come in a turn of their own, which may be the first of a chat.
+#[test]
+fn a_new_chat_is_told_which_work_the_answers_are_for() {
+    let (store, _dir) = store();
+    let ana = asker(&store, "ana");
+    let to_ben = asked(&store, &ana, "ben");
+    let ben = run(&store, &to_ben.id);
+    let to_cleo = asked(&store, &ben, "cleo");
+    let cleo = run(&store, &to_cleo.id);
+    for turn in [&cleo, &ben] {
+        done(&store, turn);
+    }
+    let answers = |asker: &Turn| {
+        let turn = store.queue_replies(asker, target(&asker.member_id), 10);
+        run(&store, &turn.unwrap().unwrap().id)
+    };
+    let goes_on_with = |turn: &Turn, chat| {
+        let first = store.goes_on_with(turn, chat).unwrap();
+        first.map(|first| first.id)
+    };
+    let to_tell = answers(&ben);
+    assert_eq!(goes_on_with(&to_tell, "a-chat"), None);
+    assert_eq!(goes_on_with(&to_tell, "new-chat"), Some(ben.id.clone()));
+    assert_eq!(goes_on_with(&ben, "new-chat"), None, "it begins the work");
+
+    done(&store, &to_tell);
+    done(&store, &ana);
+    let to_tell = answers(&ana);
+    assert_eq!(goes_on_with(&to_tell, "new-chat"), Some(ana.id.clone()));
+    let has_message = |chat| {
+        let missed = store.recent(&to_tell, chat, 20).unwrap();
+        missed
+            .posted
+            .iter()
+            .any(|posted| posted.id == ana.request_id)
+    };
+    assert!(!has_message("new-chat"), "it is told apart from the others");
 }
 
 /// Its asker waits until the last answer is told, also while the member only
@@ -605,7 +644,7 @@ fn what_an_older_host_wrote_after_the_upgrade_is_told() {
 
     let store = open(&dir);
     let ana = asker(&store, "ana");
-    let missed = store.recent(&ana, 20).unwrap();
+    let missed = store.recent(&ana, "a-chat", 20).unwrap();
     let told: Vec<_> = missed.posted.iter().map(|p| p.text.as_str()).collect();
     assert_eq!(told, ["While away", "While away, says ben"]);
     assert_eq!(missed.total, 2);
@@ -623,7 +662,7 @@ fn a_store_from_before_hand_offs_is_upgraded() {
     let store = open(&dir);
     assert_eq!(store.message_text("old").unwrap().as_deref(), Some("Hi"));
     let ana = asker(&store, "ana");
-    let missed = store.recent(&ana, 20).unwrap();
+    let missed = store.recent(&ana, "a-chat", 20).unwrap();
     let told: Vec<_> = missed.posted.iter().map(|p| p.text.as_str()).collect();
     assert_eq!(told, ["Hi", "Hi, says ben"], "nothing from before is lost");
     asked(&store, &ana, "ben");

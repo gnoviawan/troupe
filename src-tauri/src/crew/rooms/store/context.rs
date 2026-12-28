@@ -1,12 +1,14 @@
 //! What a turn is told besides its own request: what its member has not read in
 //! the group yet, who else was asked, and where the same work was tried before.
+//! It goes by the chat that gets the turn. A new chat knows nothing, whatever
+//! the member did in the one before.
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-use super::{read_posted, Posted, Result, RoomStore};
+use super::{read_posted, read_turn_row, Posted, Result, RoomStore};
 use crate::crew::rooms::model::{Cause, Turn};
 
-/// What was posted in a group since a member last had a turn there.
+/// What was posted in a group since a chat last had a turn there.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Missed {
     /// The newest of it, oldest first.
@@ -28,35 +30,60 @@ pub struct Asked {
 /// Whether a member knows something that was posted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Read {
-    /// An earlier turn of its chat could tell it.
+    /// An earlier turn of the same chat could tell it.
     Before,
     /// It is part of what the member [`Missed`].
     NotYet,
 }
 
-/// The `start_rev` of the last turn before `turn` that its member's chat took
-/// in the group: what was posted until then is in that chat.
-fn seen(db: &Connection, turn: &Turn) -> Result<i64> {
+/// The `start_rev` of the last turn before `turn` that `chat` took in the
+/// group: what was posted until then is in that chat.
+fn seen(db: &Connection, turn: &Turn, chat: &str) -> Result<i64> {
     db.query_row(
         "SELECT COALESCE(MAX(start_rev), 0) FROM entry
          WHERE group_id = ?1 AND member_id = ?2 AND hire = ?3 AND id <> ?4
-         AND chat_turn_id IS NOT NULL",
-        params![turn.group_id, turn.member_id, turn.hire, turn.id],
+         AND chat_turn_id IS NOT NULL AND chat_id = ?5",
+        params![turn.group_id, turn.member_id, turn.hire, turn.id, chat],
         |row| row.get(0),
     )
 }
 
+/// See [`RoomStore::goes_on_with`].
+fn goes_on_with(db: &Connection, turn: &Turn, chat: &str) -> Result<Option<Turn>> {
+    if !matches!(turn.cause, Cause::Replies | Cause::Continue) {
+        return Ok(None);
+    }
+    let mut query = db.prepare_cached(
+        "WITH RECURSIVE up(id) AS (
+             SELECT ?1
+             UNION SELECT entry.from_turn_id FROM entry JOIN up ON entry.id = up.id
+                 WHERE entry.cause IN ('replies', 'continue'))
+         SELECT * FROM entry WHERE id IN (SELECT id FROM up) ORDER BY seq",
+    )?;
+    let work = query
+        .query_map(params![turn.from_turn_id], read_turn_row)?
+        .collect::<Result<Vec<_>>>()?;
+    let is_here =
+        |turn: &Turn| turn.chat_turn_id.is_some() && turn.chat_id.as_deref() == Some(chat);
+    if work.iter().any(is_here) {
+        return Ok(None);
+    }
+    Ok(work.into_iter().next())
+}
+
 impl RoomStore {
-    /// What was posted in the group of `turn`, which was claimed, since its
-    /// member last had a turn there, with the newest `limit` of it. The message
-    /// it answers, those it still has to answer, its own replies and those the
-    /// turn reports anyway are left out.
-    pub fn recent(&self, turn: &Turn, limit: usize) -> Result<Missed> {
+    /// What was posted in the group of `turn`, which was claimed and goes to
+    /// `chat`, since that chat last had a turn there, with the newest `limit` of
+    /// it. Left out are the message it answers or goes on with, those its member
+    /// still has to answer, the member's own replies in this chat, and the
+    /// replies the turn reports anyway.
+    pub fn recent(&self, turn: &Turn, chat: &str, limit: usize) -> Result<Missed> {
         const MISSED: &str = "FROM entry
              WHERE group_id = ?1 AND posted_rev > ?2 AND posted_rev < ?3 AND id <> ?4
              AND ((kind = 'message' AND id NOT IN (
                        SELECT request_id FROM entry WHERE member_id = ?5 AND state = 'queued'))
-                  OR (state = 'done' AND text IS NOT NULL AND member_id <> ?5
+                  OR (state = 'done' AND text IS NOT NULL
+                      AND (member_id <> ?5 OR (hire = ?8 AND chat_id IS NOT ?9))
                       AND id NOT IN (
                           WITH RECURSIVE told(id) AS (
                               SELECT id FROM entry WHERE request_id = ?7 AND reported_to = ?6
@@ -66,11 +93,17 @@ impl RoomStore {
                           )
                           SELECT id FROM told)))";
         let db = self.db.lock();
-        let seen = seen(&db, turn)?;
-        // Only a turn on a message has it in its own text.
-        let answers = match turn.cause {
-            Cause::Message => turn.request_id.as_str(),
-            _ => "",
+        let seen = seen(&db, turn, chat)?;
+        // Only a turn on a message has it in its own text, and one that goes on
+        // with that in a chat without it.
+        let has_message = match turn.cause {
+            Cause::Message => true,
+            _ => goes_on_with(&db, turn, chat)?.is_some_and(|work| work.cause != Cause::Handoff),
+        };
+        let answers = if has_message {
+            turn.request_id.as_str()
+        } else {
+            ""
         };
         let total = db.query_row(
             &format!("SELECT COUNT(*) {MISSED}"),
@@ -81,12 +114,14 @@ impl RoomStore {
                 answers,
                 turn.member_id,
                 turn.id,
-                turn.request_id
+                turn.request_id,
+                turn.hire,
+                chat
             ],
             |row| row.get(0),
         )?;
         let mut query = db.prepare_cached(&format!(
-            "SELECT * {MISSED} ORDER BY posted_rev DESC LIMIT ?8"
+            "SELECT * {MISSED} ORDER BY posted_rev DESC LIMIT ?10"
         ))?;
         let mut posted = query
             .query_map(
@@ -98,24 +133,32 @@ impl RoomStore {
                     turn.member_id,
                     turn.id,
                     turn.request_id,
+                    turn.hire,
+                    chat,
                     i64::try_from(limit).unwrap_or(i64::MAX)
                 ],
                 read_posted,
             )?
             .collect::<Result<Vec<_>>>()?;
         posted.reverse();
+        for posted in &mut posted {
+            posted.is_own = posted
+                .member
+                .as_ref()
+                .is_some_and(|by| by.id == turn.member_id);
+        }
         Ok(Missed { posted, total })
     }
 
-    /// The other members that the message of `turn`, which was claimed, went
-    /// to, in the order they were asked. One whose turn failed, was stopped or
-    /// said nothing is left out.
-    pub fn also_asked(&self, turn: &Turn) -> Result<Vec<Asked>> {
+    /// The other members that the message of `turn`, which was claimed and goes
+    /// to `chat`, went to, in the order they were asked. One whose turn failed,
+    /// was stopped or said nothing is left out.
+    pub fn also_asked(&self, turn: &Turn, chat: &str) -> Result<Vec<Asked>> {
         if turn.cause != Cause::Message {
             return Ok(Vec::new());
         }
         let db = self.db.lock();
-        let seen = seen(&db, turn)?;
+        let seen = seen(&db, turn, chat)?;
         let mut query = db.prepare_cached(
             "SELECT id, member_name, posted_rev FROM entry
              WHERE request_id = ?1 AND cause = 'message' AND member_id <> ?2
@@ -139,6 +182,12 @@ impl RoomStore {
             })?
             .collect::<Result<Vec<_>>>()?;
         Ok(asked)
+    }
+
+    /// The first turn of the work that `turn` goes on with, for a `chat` that
+    /// has none of it. `None` when it has, or when `turn` begins the work.
+    pub fn goes_on_with(&self, turn: &Turn, chat: &str) -> Result<Option<Turn>> {
+        goes_on_with(&self.db.lock(), turn, chat)
     }
 
     /// The chat that took the newest try before `turn`. `None` when no chat

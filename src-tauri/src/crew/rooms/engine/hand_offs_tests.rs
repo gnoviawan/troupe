@@ -144,6 +144,15 @@ async fn an_asker_gets_all_answers_in_one_new_turn() {
     assert_eq!(replies.member_id, "ana");
     assert_eq!(replies.from_turn_id.as_ref(), Some(&asker.id));
     assert_eq!(host.turn(&replies.id).hop, 1);
+    let request =
+        "This chat has nothing yet of the work you go on with. What you were asked first \
+                   follows this block.\nThe user does not see this block.\n</troupe-hand-offs>\n\
+                   Group · Launch\n\nIs all in stock?\n";
+    let (in_a_new_chat, _) = host.engine.texts(&replies, "new-chat").unwrap();
+    assert!(in_a_new_chat.contains(request), "{in_a_new_chat}");
+    assert_eq!(in_a_new_chat.matches("Is all in stock?").count(), 1);
+    let (here, _) = host.engine.texts(&replies, &chat_of("ana")).unwrap();
+    assert!(!here.contains("Is all in stock?"));
     let asked = "From Member ana · Launch\n\nCheck the stock\n\nPlease, ben";
     assert_eq!(times(&ben, asked), 1);
     let told = "Replies · Launch\n\n- Member ben: Check the stock\n\
@@ -428,14 +437,14 @@ async fn a_second_try_is_whole_for_the_agent_and_short_in_the_chat() {
         ]
     );
 
-    // A new chat has nothing of the first try.
-    let hire = host.crew.state().member("ana").unwrap().created_at;
-    host.crew
-        .set_member_chat(&MemberId::parse("ana").unwrap(), hire, Some("new-chat"))
-        .unwrap();
-    let (content, record) = host.engine.texts(&again).unwrap();
+    // A new chat has nothing of the first try. Opening it may have put it in
+    // the place of the old one just now, so only the chat itself counts.
+    let (content, record) = host.engine.texts(&again, "new-chat").unwrap();
     assert_eq!(record, "Group · Launch\n\nIs all in stock?");
+    assert!(content.ends_with(&record));
     assert!(!content.contains("You are trying this again."));
+    let (_, record) = host.engine.texts(&again, &chat_of("ana")).unwrap();
+    assert_eq!(record, "Group · Launch\n\nTried again");
 }
 
 /// Every member hands off to everyone else in every turn it gets.

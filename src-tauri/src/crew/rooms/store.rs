@@ -166,6 +166,8 @@ pub struct Posted {
     /// `None` for a person's message.
     pub member: Option<PostedBy>,
     pub text: String,
+    /// The member who reads it said it, in another of its chats.
+    pub is_own: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -754,6 +756,7 @@ fn read_posted(row: &Row<'_>) -> Result<Posted> {
             })
             .transpose()?,
         text: row.get("text")?,
+        is_own: false,
     })
 }
 

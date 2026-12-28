@@ -294,6 +294,20 @@ impl CrewStore {
         self.finish(next)
     }
 
+    /// The agent has nothing of `chat` any more: it takes no new turn, and stays
+    /// to be read. Does nothing for a chat that takes none already.
+    pub(super) fn end_place_chat(&self, chat: &str) -> Result<CrewView, CrewError> {
+        let _writer = self.writer.lock();
+        let mut next = self.prepare()?;
+        let now = now_ms();
+        for row in &mut next.place_chats {
+            if row.chat_id == chat {
+                row.end(now);
+            }
+        }
+        self.finish(next)
+    }
+
     /// The chats that are to be deleted.
     pub(super) fn gone_chats(&self) -> Vec<String> {
         let state = self.state.lock();

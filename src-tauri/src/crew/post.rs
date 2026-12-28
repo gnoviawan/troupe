@@ -1,6 +1,7 @@
-//! Starting one turn in a member's home chat for a routine, a routine request,
+//! Starting one turn in a chat of a member for a routine, a routine request,
 //! an idea or a group: the chat is opened or reopened when it has no agent, and
-//! a busy one is retried. What the turn says is never logged.
+//! a busy one is retried. A caller whose text depends on what the chat holds
+//! calls [`open`] and then [`send`]. What the turn says is never logged.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,12 +11,15 @@ use tokio_util::sync::CancellationToken;
 use troupe_protocol::ws::PromptOrigin;
 
 use super::asking::CannotAsk;
-use super::chat::{open_member_chat, AgentResolver, OpenMemberChatError};
+use super::chat::{open_place_chat, AgentResolver, OpenMemberChatError};
 use super::model::{CrewError, CrewState, MemberId};
+use super::open_agents::{NoRoom, Room};
+use super::place::Place;
 use super::store::{now_ms, CrewStore};
-use crate::acp::chat_turn::{is_busy, owner_for_send};
+use crate::acp::chat_turn::{is_busy, owner_for_send, RecoverError};
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::AcpManager;
+use crate::logging::redact_session_id;
 use crate::web::prompt_turn::{
     accept_turn_while, PromptAdmission, PromptTurnError, PromptTurnRequest, RunningPrompt,
     StillWanted, TurnOrigin,
@@ -38,7 +42,8 @@ pub fn host_agent(agent: &str) -> Option<AgentConfig> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartError {
     Paused,
-    /// The chat was still busy when the wait ran out.
+    /// The chat was still busy when the wait ran out, or there was no free
+    /// place for its agent.
     Busy,
     MemberGone,
     /// The member must ask first and its agent cannot. Says what helps.
@@ -52,7 +57,17 @@ pub enum StartError {
 /// Why a turn did not start that nobody wants any more.
 const NOT_WANTED: StartError = StartError::Unavailable("not_wanted_any_more");
 
-/// A turn to start in a member's home chat.
+/// A member's chat, and whether anything was ever said in it.
+#[derive(Debug)]
+pub(super) struct Opened {
+    pub(super) chat: SessionId,
+    /// This opened it, so its agent knows nothing yet.
+    pub(super) is_new: bool,
+    /// Keeps its agent from being closed before the turn begins.
+    _room: Option<Room>,
+}
+
+/// A turn to start in a member's chat.
 pub(super) struct Turn {
     /// What the agent reads.
     pub(super) content: String,
@@ -94,7 +109,7 @@ pub(super) fn is_paused(state: &CrewState, member: &str) -> bool {
         || state.member(member).is_some_and(|m| m.paused)
 }
 
-/// Opens or reopens `member`'s home chat and starts `turn` in it.
+/// Opens or reopens `member`'s personal chat and starts `turn` in it.
 pub(super) async fn start(
     acp: &Arc<AcpManager>,
     relay: &Arc<WsRelaySink>,
@@ -104,16 +119,84 @@ pub(super) async fn start(
     turn: Turn,
     cancel: &CancellationToken,
 ) -> Result<Started, StartError> {
-    if store.state().member(member.as_str()).is_none() {
-        return Err(StartError::MemberGone);
-    }
-    if turn.origin == TurnOrigin::Host && paused(store, member) {
+    let opened = open(acp, store, member, &Place::Personal, resolve, turn.origin).await?;
+    send(acp, relay, store, member, opened, turn, cancel).await
+}
+
+/// Opens the chat `member` has for `place`, for a turn of `origin`, or a new one
+/// when it has none that can go on. A chat that is not personal is live after
+/// this. When its agent answers that it does not have the session, the chat
+/// ends and a new one takes its place; after any other error it stays.
+pub(super) async fn open(
+    acp: &Arc<AcpManager>,
+    store: &Arc<CrewStore>,
+    member: &MemberId,
+    place: &Place,
+    resolve: AgentResolver<'_>,
+    origin: TurnOrigin,
+) -> Result<Opened, StartError> {
+    let state = store.state();
+    let known = state
+        .member(member.as_str())
+        .ok_or(StartError::MemberGone)?;
+    if origin == TurnOrigin::Host && is_paused(&state, member.as_str()) {
         return Err(StartError::Paused);
     }
-    let chat = open_member_chat(acp, store, member.as_str(), resolve)
+    let room = store
+        .room(acp, member, place)
         .await
-        .map_err(|error| open_refusal(member, &error))?;
-    let chat = SessionId(chat);
+        .map_err(|NoRoom| StartError::Busy)?;
+    let open_chat = || async {
+        open_place_chat(acp, store, member.as_str(), place, resolve)
+            .await
+            .map(SessionId)
+            .map_err(|error| open_refusal(member, &error))
+    };
+    let mut chat = open_chat().await?;
+    if !place.is_personal() {
+        match owner_for_send(acp, &chat).await {
+            Ok(_) => {}
+            Err(RecoverError::SessionGone) => {
+                log::warn!(
+                    "[crew] the agent of {member} no longer has chat {}; opening a new one",
+                    redact_session_id(&chat.0)
+                );
+                store
+                    .end_place_chat(&chat.0)
+                    .map_err(|error| open_refusal(member, &error.into()))?;
+                chat = open_chat().await?;
+            }
+            Err(error) => return Err(no_agent(&error)),
+        }
+    }
+    Ok(Opened {
+        is_new: state.chat_in(known, place) != Some(chat.0.as_str()),
+        chat,
+        _room: room,
+    })
+}
+
+/// Why no agent takes the turn. The chat is kept.
+fn no_agent(error: &RecoverError) -> StartError {
+    match error {
+        RecoverError::NoRoom => StartError::Busy,
+        RecoverError::SessionGone | RecoverError::Failed(_) => {
+            StartError::Unavailable("chat_unavailable")
+        }
+    }
+}
+
+/// Starts `turn` in the chat `opened` of `member`.
+pub(super) async fn send(
+    acp: &Arc<AcpManager>,
+    relay: &Arc<WsRelaySink>,
+    store: &Arc<CrewStore>,
+    member: &MemberId,
+    opened: Opened,
+    turn: Turn,
+    cancel: &CancellationToken,
+) -> Result<Started, StartError> {
+    let chat = opened.chat.clone();
     let deadline = tokio::time::Instant::now() + turn.max_wait;
     loop {
         // Let go while this waited: the chat is no longer the member's.
@@ -123,7 +206,7 @@ pub(super) async fn start(
         // Each try asks again: the chat's agent may have stopped meanwhile.
         let agent = owner_for_send(acp, &chat)
             .await
-            .map_err(|_| StartError::Unavailable("chat_unavailable"))?;
+            .map_err(|error| no_agent(&error))?;
         if cancel.is_cancelled() {
             return Err(StartError::Cancelled);
         }
@@ -223,3 +306,7 @@ fn open_refusal(member: &MemberId, error: &OpenMemberChatError) -> StartError {
         OpenMemberChatError::ChatDidNotOpen(_) => StartError::Unavailable("chat_did_not_open"),
     }
 }
+
+#[cfg(test)]
+#[path = "post_tests.rs"]
+mod post_tests;

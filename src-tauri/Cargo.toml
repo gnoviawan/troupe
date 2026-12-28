@@ -371,6 +371,8 @@ windows-sys = { version = "0.59", features = [
     # FSCTL_SET_REPARSE_POINT replaces `cmd /C mklink /J`.
     "Win32_System_IO",
     "Win32_System_Ioctl",
+    # GlobalMemoryStatusEx: the memory of the machine (machine_memory).
+    "Win32_System_SystemInformation",
     "Win32_System_SystemServices",
 ] }
 winapi = { version = "0.3", features = [

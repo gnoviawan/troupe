@@ -384,6 +384,11 @@ impl OrchestratorEngine {
         });
     }
 
+    /// Whether `root` is about to get a wake, so its agent is needed.
+    pub(crate) fn wakes_soon(&self, root: &str) -> bool {
+        self.wake.wakes_soon(root)
+    }
+
     /// `root` is a crew member's chat that takes no new turn, so nobody would
     /// ever read what its sub-agents did.
     fn drop_wakes_of_ended(&self, root: &str) {

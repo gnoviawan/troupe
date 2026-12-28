@@ -42,6 +42,7 @@ fn posted(by: Option<&str>, text: &str) -> Posted {
             name: name.to_string(),
         }),
         text: text.to_string(),
+        is_own: false,
     }
 }
 
@@ -96,6 +97,21 @@ fn a_member_reads_who_is_there_and_what_was_said() {
         message_text("Launch", "Draft it\nplease"),
         "Group · Launch\n\nDraft it\nplease"
     );
+}
+
+#[test]
+fn a_member_reads_its_own_reply_from_an_earlier_chat_as_its_own() {
+    let own = Posted {
+        is_own: true,
+        ..posted(Some("Nina"), "Sent")
+    };
+    let recent = missed(vec![posted(Some("Raka"), "Hello"), own], 2);
+    let block = group_block(&quiet_group(), &crew(), &recent, &[]);
+    let at = clock(0);
+    assert!(block.contains(&format!(
+        "[{at}] Raka: Hello\n[{at}] You: Sent\nWhat \"You\" wrote is your own reply from an \
+         earlier chat.\n"
+    )));
 }
 
 /// What the member cannot read is not called answered.

@@ -44,6 +44,7 @@ use super::watch;
 use crate::acp::host_mcp::chat_reader::turn_reply;
 use crate::acp::AcpManager;
 use crate::crew::asking::CannotAsk;
+use crate::crew::place::Place;
 use crate::crew::post::{self, is_paused, OwnedResolver, StartError, Started};
 use crate::crew::store::now_ms;
 use crate::crew::{CrewError, CrewMember, CrewState, CrewStore, CrewView, MemberId};
@@ -664,7 +665,23 @@ impl RoomsEngine {
     async fn post(&self, turn: &Turn, cancel: &CancellationToken) -> Result<Started, Outcome> {
         let failed = |reason| Outcome::Ended(End::Failed(reason));
         let member = MemberId::parse(&turn.member_id).map_err(|_| failed("member_gone"))?;
-        let (content, record) = self.texts(turn).map_err(failed)?;
+        let refused = |error| self.not_started(error);
+        // First, because the text depends on what the chat holds.
+        let opened = post::open(
+            &self.acp,
+            &self.crew,
+            &member,
+            // Until each group has its own chats.
+            &Place::Personal,
+            self.resolve.as_ref(),
+            turn.cause.origin(),
+        )
+        .await
+        .map_err(refused)?;
+        if opened.is_new {
+            log::info!("[crew-rooms] turn {} begins a new chat", turn.id);
+        }
+        let (content, record) = self.texts(turn, &opened.chat.0).map_err(failed)?;
         let request = post::Turn {
             content,
             record,
@@ -674,17 +691,23 @@ impl RoomsEngine {
             max_wait: Duration::ZERO,
             still_wanted: None,
         };
-        post::start(
+        post::send(
             &self.acp,
             &self.relay,
             &self.crew,
             &member,
-            self.resolve.as_ref(),
+            opened,
             request,
             cancel,
         )
         .await
-        .map_err(|error| match error {
+        .map_err(refused)
+    }
+
+    /// What becomes of a turn that did not start.
+    fn not_started(&self, error: StartError) -> Outcome {
+        let failed = |reason| Outcome::Ended(End::Failed(reason));
+        match error {
             StartError::Busy => Outcome::Wait(Waiting::Busy),
             StartError::Paused => Outcome::Wait(Waiting::Paused),
             StartError::Cancelled => Outcome::Ended(End::Stopped),
@@ -695,7 +718,7 @@ impl RoomsEngine {
             }
             StartError::CannotAsk(_) => failed(CannotAsk::REASON),
             StartError::Unavailable(reason) => failed(reason),
-        })
+        }
     }
 
     /// Cancels the turn in its chat, when that is what the chat runs. The

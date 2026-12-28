@@ -589,7 +589,7 @@ impl WorkerChats {
         };
         let agent_id = owner_for_send(&acp, child)
             .await
-            .map_err(|reason| WorkerChatError::ReopenFailed(child.0.clone(), reason))?;
+            .map_err(|reason| WorkerChatError::ReopenFailed(child.0.clone(), reason.to_string()))?;
         if let Some(reservation) = reopening {
             reservation.started(child.clone());
         }

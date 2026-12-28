@@ -466,9 +466,9 @@ impl ThreadControl {
             } else {
                 None
             };
-            let agent = owner_for_send(&acp, &chat)
-                .await
-                .map_err(|reason| ThreadControlError::ReopenFailed(thread_id.clone(), reason))?;
+            let agent = owner_for_send(&acp, &chat).await.map_err(|reason| {
+                ThreadControlError::ReopenFailed(thread_id.clone(), reason.to_string())
+            })?;
             if counted {
                 // It counts while it runs; a stopped chat left the count.
                 this.started.lock().insert(chat.clone());

@@ -52,7 +52,9 @@ def chunk(text, sid="mock-1"):
 # answers resume number <n> a second after the next one, or refuses it when that
 # file exists by then, and with MOCK_LOAD_LATE=1 so each load. With
 # MOCK_REQUEST_LOG each request that opens or closes a session, or sets its mode
-# or an option, is added to that file, one per line.
+# or an option, is added to that file, one per line. While the file
+# MOCK_REOPEN_ERROR exists, no session is resumed or loaded: the agent answers
+# the error code that is in it.
 mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
 start_mode, auto_approve = mode, os.environ.get("MOCK_AUTO_APPROVE")
 closes = []
@@ -428,6 +430,11 @@ for line in sys.stdin:
         if os.environ.get("MOCK_CLOSE_HOLD") == "1":
             send({"jsonrpc": "2.0", "id": closes[0], "result": {}})
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
+    elif (method in ("session/resume", "session/load")
+          and os.path.exists(os.environ.get("MOCK_REOPEN_ERROR", ""))):
+        with open(os.environ["MOCK_REOPEN_ERROR"]) as code:
+            send({"jsonrpc": "2.0", "id": rid,
+                  "error": {"code": int(code.read()), "message": "mock reopen refused"}})
     elif (method == "session/resume" and os.environ.get("MOCK_RESUME_OK") == "1"
           and not os.path.exists(os.environ.get("MOCK_RESUME_FAIL", ""))):
         until_late -= 1

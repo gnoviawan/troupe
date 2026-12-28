@@ -11,7 +11,9 @@ use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
 
 use crate::acp::claude_limit::decide::{first_with_room, rank_alternatives, Candidate};
 use crate::acp::config::{AgentId, SessionId};
-use crate::acp::manager::{HostMove, LaunchRecipe};
+use crate::acp::manager::{
+    is_reopen_unsupported, HostMove, LaunchRecipe, ACP_RESOURCE_NOT_FOUND_PREFIX,
+};
 use crate::acp::{AcpManager, LaunchChat, SpawnScope};
 use crate::logging::redact_session_id;
 use crate::web::prompt_turn::{
@@ -171,7 +173,9 @@ pub(crate) async fn relaunch(
         let _ = acp.kill(&spawned.agent_id).await;
         return Err(reason);
     }
-    reopen(acp, moving, &spawned.agent_id, session_id, &recipe, label).await?;
+    reopen(acp, moving, &spawned.agent_id, session_id, &recipe, label)
+        .await
+        .map_err(|failure| failure.to_string())?;
     Ok(Relaunch::Done(spawned.agent_id))
 }
 
@@ -224,6 +228,34 @@ async fn release(
         .map_err(|error| format!("the chat did not close on its old agent ({error})"))
 }
 
+/// Why a chat did not open on an agent: what each of the two calls answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReopenFailure {
+    pub(crate) resume: String,
+    pub(crate) load: String,
+}
+
+impl ReopenFailure {
+    /// Whether the agent said that it does not have the session. Any other
+    /// answer, a sign-in or a timeout for example, says nothing about the
+    /// session, so it may well be there at the next try.
+    pub(crate) fn session_is_gone(&self) -> bool {
+        let is_missing = |error: &str| error.starts_with(ACP_RESOURCE_NOT_FOUND_PREFIX);
+        let answers = [self.resume.as_str(), self.load.as_str()];
+        answers.iter().any(|error| is_missing(error))
+            && answers
+                .iter()
+                .all(|error| is_missing(error) || is_reopen_unsupported(error))
+    }
+}
+
+impl std::fmt::Display for ReopenFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "resume: {}; load: {}", self.resume, self.load)
+    }
+}
+
+/// Resume `session_id` on `agent_id`, and load it when that fails.
 pub(crate) async fn reopen(
     acp: &AcpManager,
     moving: &HostMove,
@@ -231,7 +263,7 @@ pub(crate) async fn reopen(
     session_id: &SessionId,
     recipe: &LaunchRecipe,
     label: &str,
-) -> Result<(), String> {
+) -> Result<(), ReopenFailure> {
     // The chat's saved MCP selection wins over the list its last launch
     // used: the user may have changed it since (`set_chat_mcp_servers`). A
     // chat with no saved selection keeps the recipe's list.
@@ -249,13 +281,13 @@ pub(crate) async fn reopen(
             mcp_servers.clone(),
         )
         .await;
-    let Err(resume_error) = resumed else {
+    let Err(resume) = resumed else {
         return Ok(());
     };
     log::info!(
         "[{label}] resuming chat {} failed ({}); loading it instead",
         redact_session_id(&session_id.0),
-        scrub(&resume_error, session_id)
+        scrub(&resume, session_id)
     );
     acp.load_session_in_move(
         moving,
@@ -267,7 +299,7 @@ pub(crate) async fn reopen(
     )
     .await
     .map(|_| ())
-    .map_err(|load_error| format!("resume: {resume_error}; load: {load_error}"))
+    .map_err(|load| ReopenFailure { resume, load })
 }
 
 /// The labels of [`send_notice`], which begin the ids of its turns.
