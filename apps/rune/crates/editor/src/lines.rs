@@ -68,6 +68,7 @@ impl Editor {
     pub(crate) fn commit(&mut self, changes: &[Change], sel: Selection, joins: bool, now: f64) {
         if changes.iter().all(|(range, text)| range.is_empty() && text.is_empty()) {
             self.history.end_step();
+            self.sel = self.clamp(sel);
             return;
         }
         let snapshot = (self.text.clone(), self.sel);

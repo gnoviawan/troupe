@@ -120,3 +120,23 @@ fn an_edit_joins_where_the_step_changed_something() {
     // Moved lines changed at their ends only, so an edit in their middle is on its own.
     assert_eq!(undone("one two\nx", 3, &[Command::MoveLines { down: true }, Command::Insert("y".into())]), "x\none two");
 }
+
+#[test]
+fn replacing_nothing_still_moves_the_caret() {
+    let mut ed = editor("abc", 3);
+    ed.replace(0..0, "", 0.0);
+    assert_eq!((ed.selection(), ed.can_undo()), (Selection::caret(0), false));
+}
+
+#[test]
+fn many_lines_go_back_at_once() {
+    let text = "        ab\n".repeat(50_000);
+    let mut ed = Editor::new(&text);
+    ed.apply(Command::SelectAll, 0.0);
+    for i in 0..4 {
+        ed.apply(Command::Outdent, 0.1 * f64::from(i));
+    }
+    assert_eq!(ed.text(), "ab\n".repeat(50_000));
+    ed.apply(Command::Undo, 9.0);
+    assert_eq!(ed.text(), text);
+}
