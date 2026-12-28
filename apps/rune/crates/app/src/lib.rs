@@ -278,6 +278,8 @@ mod crew_schedule_tests;
 #[cfg(test)]
 mod crew_works_tests;
 #[cfg(test)]
+mod crew_works_today_tests;
+#[cfg(test)]
 mod crew_activity_tests;
 #[cfg(test)]
 mod crew_page_switch_tests;
@@ -1977,6 +1979,9 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-chat-routine", crew::code_chat_routine_scene),
             ("crew-group-routine", crew::group_routine_scene),
             ("crew-today-routine-offer", crew::today_routine_offer_scene),
+            ("crew-today-until", crew::today_until_scene),
+            ("crew-today-until-light", crew::today_until_light_scene),
+            ("crew-today-until-needs", crew::today_until_needs_scene),
             ("crew-until-offer", crew::until_offer_scene),
             ("crew-until-offer-light", crew::until_offer_light_scene),
             ("crew-until-offer-rounds", crew::until_offer_rounds_scene),
