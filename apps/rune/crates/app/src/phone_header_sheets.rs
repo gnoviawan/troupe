@@ -2,17 +2,38 @@
 
 use rune::{El, el, icon, row, text};
 use theme::Tokens;
+use theme::icons as i;
 use ui::mobile::{self, TOUCH};
 use ui::type_::{TEXT_BASE, TEXT_SM};
 
-use crate::phone_header::{header_chat, header_subtitle};
+use crate::phone_header::{header_chat, header_member, header_subtitle};
 use crate::phone::{MORE, PROJECTS, glyph, sheet, stack};
 use crate::{DRAWER, State, rail};
 
 pub(crate) fn more_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<El>) {
     // A quick chat has no project: no Git, Files, terminal or project settings.
     let project = s.new_chat.quick.is_none();
-    let mut rows = vec![mobile::sheet_subtitle(t, &header_subtitle(s).0)];
+    let member = header_member(s);
+    let under = member.map_or_else(|| header_subtitle(s).0, |m| m.name.clone());
+    let mut rows = vec![mobile::sheet_subtitle(t, &under)];
+    // A desktop has these on the card over a teammate's chat.
+    if let Some(m) = member {
+        let (about, id) = (m.id.clone(), m.id.clone());
+        rows.push(mobile::sheet_row(t, &i::INFO, &format!("About {}", m.name), false).key("more-about-member").on_press(
+            move |s: &mut State| {
+                s.close(MORE);
+                s.open_about_here(&about);
+            },
+        ));
+        if header_chat(s).is_some_and(|chat| s.crew_home_member(&chat).is_some()) {
+            rows.push(mobile::sheet_row(t, &i::ARROW_RIGHT, "Open in Crew", false).key("more-open-in-crew").on_press(
+                move |s: &mut State| {
+                    s.close(MORE);
+                    s.open_in_crew(&id);
+                },
+            ));
+        }
+    }
     if project {
         rows.push(
             mobile::sheet_row(t, glyph("GitBranch"), "Git changes", false)
