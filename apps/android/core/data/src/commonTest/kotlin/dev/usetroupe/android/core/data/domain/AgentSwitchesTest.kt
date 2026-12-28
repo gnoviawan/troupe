@@ -52,9 +52,14 @@ class AgentSwitchesTest : PlatformTest() {
     private val spawned = AgentId("agent-second")
     private val idle = SwitchGateInputs()
 
+    /** The chat the newest handoff was built from. */
+    private var handedOff: TranscriptModel? = null
+
     private val builder = object : HandoffBuilder {
-        override fun build(transcript: TranscriptModel, fromAgentName: String?, draft: OutgoingPrompt): HandoffPrompt =
-            prefix("# Conversation handoff\n\nfrom $fromAgentName", draft)
+        override fun build(transcript: TranscriptModel, fromAgentName: String?, draft: OutgoingPrompt): HandoffPrompt {
+            handedOff = transcript
+            return prefix("# Conversation handoff\n\nfrom $fromAgentName", draft)
+        }
 
         override fun prefix(summaryText: String, draft: OutgoingPrompt): HandoffPrompt =
             HandoffPrompt(summaryText, listOf(ContentBlock.Text("$summaryText\n\n---\n\n${draft.text}")), listOf(ContentBlock.Text(draft.text)))
@@ -169,6 +174,19 @@ class AgentSwitchesTest : PlatformTest() {
 
         assertEquals(listOf<SwitchOutcome>(SwitchOutcome.Switched(chat, next, markerSaved = true, handoffError = null)), h.outcomes)
         assertEquals(SwitchState.Idle, h.switches.state(chat).value)
+    }
+
+    @Test
+    fun `a switch that runs after the user left the chat still hands off what was said`() = runTest(UnconfinedTestDispatcher()) {
+        val h = host()
+        val seen = h.transcripts.open(chat).value
+        assertEquals(1, seen.lastSeq)
+        h.switches.arm(chat, second, idle)
+        h.transcripts.close(chat)
+        h.switches.send(chat, OutgoingPrompt("go on"), idle)
+        runCurrent()
+
+        assertEquals(1, handedOff?.lastSeq)
     }
 
     @Test

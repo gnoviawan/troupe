@@ -143,14 +143,15 @@ private fun Page(app: NavScope, route: Route) {
     }
 }
 
-/** A tab's first screen with the tab bar. */
+/** A tab's first screen with the tab bar. Times and the branch are read again each time one shows. */
 @Composable
 private fun TabPage(app: NavScope, tab: Tab) {
+    LaunchedEffect(tab) { app.vms.shell.tick() }
     val shell by app.vms.shell.state.collectAsStateWithLifecycle()
     val tabBar = @Composable { TroupeTabBar(current = tab, attentionCount = shell.attentionCount, onSelect = app.nav::selectTab) }
     when (tab) {
         Tab.Chats -> HomeTab(app, shell, tabBar)
-        Tab.Terminal -> TerminalTab(app, tabBar)
+        Tab.Terminal -> TerminalTab(app, shell, tabBar)
         Tab.Files -> FilesTab(app, shell, tabBar)
         Tab.GitHub -> GithubTab(app.vms.github, shell, tabBar)
     }

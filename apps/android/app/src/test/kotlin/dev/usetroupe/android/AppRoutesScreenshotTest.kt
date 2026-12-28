@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -18,9 +19,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.data.domain.NewChatResult
+import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.session.InMemoryAppearanceSettings
 import dev.usetroupe.android.core.data.session.InMemoryConnectionSettings
@@ -41,10 +44,13 @@ import dev.usetroupe.android.feature.hosts.ComputersCopy
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.settings.SettingsCopy
+import dev.usetroupe.android.feature.settings.notifications.NotificationsCopy
 import dev.usetroupe.android.nav.AppViewModels
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.nav.LastPlace
 import dev.usetroupe.android.nav.TroupeApp
+import dev.usetroupe.android.nav.computerRows
+import dev.usetroupe.android.nav.phoneRows
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.ui.AboutThisPhone
 import dev.usetroupe.android.ui.ChatViewModel
@@ -105,10 +111,12 @@ class AppRoutesScreenshotTest {
             settings = SettingsViewModel(
                 InMemoryConnectionSettings(),
                 hosts,
+                sessions,
                 InMemoryAppearanceSettings(),
                 AboutThisPhone("Pixel 9", "0.1.0-staging", build = "1042"),
                 computers = hostsVm.picker.map { picker -> picker.hosts.map(ShellMapping::settingsComputer) },
-                workspace = sessions.workspace,
+                rows = computerRows,
+                phoneRows = phoneRows(Notifications.None.state),
             ) { "" },
             files = FilesViewModel(sessions, clock = { Fixtures.NOW }),
             github = GithubViewModel(sessions, clock = { Fixtures.NOW }),
@@ -150,15 +158,52 @@ class AppRoutesScreenshotTest {
         composeRule.waitForIdle()
         app.vms.shell.onEvent(ShellEvent.OpenSettings)
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription(SettingsCopy.RENAME_PROJECT).performClick()
+        composeRule.onNodeWithText("Projects").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("/src/troupe-web").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Name").performClick()
         composeRule.waitForIdle()
 
         restoration.emulateSavedInstanceStateRestore()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText(SettingsCopy.ACCOUNT).assertExists()
+        composeRule.onNodeWithText("Rename project").assertExists()
         composeRule.onNodeWithText(SettingsCopy.SAVE).assertExists()
         composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/app_08_settings_restored_dark.png")
+    }
+
+    /** Android brings the app back on a project's page before the computer has sent its projects. */
+    @Test
+    fun aProjectsPageHasItsFrameBeforeTheProjectsAreThere() {
+        val ws = FakeWorkspace()
+        val app = App(FakeHostsPort(saved = savedHosts(), signedIn = true), FakeSessions(ws))
+        show(app, "08b_project_not_there_yet_dark") {
+            app.vms.shell.onEvent(ShellEvent.OpenSettings)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Projects").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("/src/troupe-web").performClick()
+            composeRule.waitForIdle()
+            ws.projects.value = ProjectsState()
+        }
+        composeRule.onNodeWithText("Folder").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Projects").assertExists()
+    }
+
+    @Test
+    fun settingsSaysWhatThisPhoneNotifiesAboutAndOpensThePage() {
+        val (hosts, sessions) = connected()
+        val app = App(hosts, sessions)
+        show(app, "08c_settings_dark") { app.vms.shell.onEvent(ShellEvent.OpenSettings) }
+        composeRule.onNode(hasText("Notifications") and hasText(NotificationsCopy.OFF)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(NotificationsCopy.LEAD).assertExists()
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Appearance").assertExists()
     }
 
     @Test
@@ -198,7 +243,7 @@ class AppRoutesScreenshotTest {
     fun projectsSheet() {
         val (hosts, sessions) = connected()
         val app = App(hosts, sessions)
-        show(app, "05_projects_sheet_dark") { app.vms.shell.onEvent(ShellEvent.OpenProjects) }
+        show(app, "05_projects_sheet_dark") { app.vms.shell.onEvent(ShellEvent.OpenScope()) }
     }
 
     @Test

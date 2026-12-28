@@ -86,10 +86,16 @@ class HostsController(
 
     init {
         // The answer to a one-time secret spends it; a host that names itself replaces a placeholder name.
+        // Only a new status is an answer: the others come along with every change of any computer, and one
+        // that is paired again still has its old refusal until it stops.
         scope.launch {
+            var before = emptyMap<String, HostStatus>()
             manager.states.collect { states ->
-                for ((hostId, state) in states) {
-                    when (val status = state.status) {
+                val now = states.mapValues { it.value.status }
+                val changed = now.filter { (hostId, status) -> before[hostId] != status }
+                before = now
+                for ((hostId, status) in changed) {
+                    when (status) {
                         is HostStatus.Connected -> {
                             enrollments.clear(hostId)
                             adoptHostName(hostId, status.session.host.displayName)

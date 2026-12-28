@@ -10,9 +10,7 @@ import dev.usetroupe.android.feature.hosts.OfflineHostChatsUi
 import dev.usetroupe.android.feature.hosts.OfflineHostUiState
 import dev.usetroupe.android.feature.hosts.OfflineWhy
 import dev.usetroupe.android.feature.hosts.PairedUiState
-import dev.usetroupe.android.feature.hosts.ReconnectEscalation
 import dev.usetroupe.android.feature.hosts.ReconnectEscalation.Stage
-import dev.usetroupe.android.feature.hosts.ReconnectStripUi
 import dev.usetroupe.android.feature.hosts.RemotePolicyOffUiState
 import dev.usetroupe.android.session.LinkState
 
@@ -20,7 +18,7 @@ import dev.usetroupe.android.session.LinkState
  * How the shown host's connection maps onto the connect screens (mockup flow A). Pure, so each
  * screen's state is testable without a socket. The sources:
  * - [LinkState] of the shown host (`session/LinkState.kt`, projected from `HostSessionState`);
- * - the reconnect clock ([ReconnectClock]) the hosts ViewModel runs while the link is reconnecting;
+ * - how long the link has been reconnecting (`shownLink`);
  * - the saved hosts and their picker rows (`ShellMapping.hostRow`, which folds in the Connect fleet).
  */
 object ConnectMapping {
@@ -28,7 +26,8 @@ object ConnectMapping {
     data class Shown(
         val host: SavedHost?,
         val link: LinkState?,
-        val stage: Stage = Stage.Quiet,
+        /** How far a dropped link has come (`shownLink`), null while there is none. */
+        val stage: Stage? = null,
         val rows: List<HostRowUi> = emptyList(),
         val deviceName: String = "",
         val pendingSinceMs: Long? = null,
@@ -52,7 +51,7 @@ object ConnectMapping {
                 if (link.rejected) HostCover.Pending(pending(shown, DevicePendingStatus.Rejected, null)) else offline(shown, OfflineWhy.NeedsPairing)
             LinkState.PolicyOff -> HostCover.PolicyOff(RemotePolicyOffUiState(hostName = host.name, checking = local.checking))
             is LinkState.Refused -> offline(shown, OfflineWhy.Refused(link.message))
-            // The link retries on its own: quiet, then the strip, then the saved chats from 30 s.
+            // The link retries on its own: the header says so, then the saved chats from 30 s.
             is LinkState.Reconnecting -> when {
                 local.error != null -> offline(shown, OfflineWhy.NeedsPairing)
                 shown.stage == Stage.Offline -> offline(shown, unreachable(shown, link))
@@ -118,17 +117,6 @@ object ConnectMapping {
             else -> PairedUiState.Connecting(name)
         }
     }
-
-    /** The strip from 10 to 30 s of reconnecting. [timeLabel] formats the drop time ("9:40"). */
-    fun strip(host: SavedHost?, clock: ReconnectClock?, timeLabel: (Long) -> String): ReconnectStripUi? {
-        if (host == null || clock == null || clock.hostId != host.hostId || clock.stage != Stage.Strip) return null
-        return ReconnectStripUi(hostName = host.name, seconds = (clock.elapsedMs / 1000).toInt(), staleSince = timeLabel(clock.sinceMs))
-    }
-}
-
-/** The shown host has been reconnecting since [sinceMs] (wall clock) for [elapsedMs]. */
-data class ReconnectClock(val hostId: String, val sinceMs: Long, val elapsedMs: Long) {
-    val stage: Stage get() = ReconnectEscalation.stage(elapsedMs)
 }
 
 /** Text the hosts ViewModel hands to the clipboard or the share sheet. */

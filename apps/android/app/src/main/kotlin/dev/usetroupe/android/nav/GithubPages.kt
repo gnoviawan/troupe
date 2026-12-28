@@ -13,6 +13,7 @@ import dev.usetroupe.android.feature.projects.github.GithubHomeScreen
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.projects.shell.ShellUiState
 import dev.usetroupe.android.feature.projects.shell.Tab
+import dev.usetroupe.android.feature.projects.shell.scope
 import dev.usetroupe.android.ui.GithubNav
 import dev.usetroupe.android.ui.GithubViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -51,7 +52,7 @@ internal fun CoroutineScope.collectGithub(app: NavScope) {
             when (nav) {
                 is GithubNav.OpenItem -> app.nav.openOn(Tab.GitHub, GithubRoute.GithubItem(nav.kind.wire, nav.number))
                 is GithubNav.OpenChecks -> app.nav.openOn(Tab.GitHub, GithubRoute.GithubChecks(nav.number))
-                GithubNav.OpenProjects -> app.vms.shell.onEvent(ShellEvent.OpenProjects)
+                GithubNav.OpenProjects -> app.vms.shell.onEvent(ShellEvent.OpenScope(Tab.GitHub))
                 GithubNav.Back -> app.nav.editTab(Tab.GitHub, BackStack::pop)
                 is GithubNav.Copy -> app.copy(nav.text)
                 is GithubNav.OpenUrl -> app.openUrl(nav.url)
@@ -76,7 +77,7 @@ internal fun GithubTab(github: GithubViewModel, shell: ShellUiState, tabBar: @Co
             github.poll()
         }
     }
-    GithubHomeScreen(state = state, project = shell.project, onEvent = github::onEvent, tabBar = tabBar)
+    GithubHomeScreen(state = state, scope = shell.scope(Tab.GitHub), onEvent = github::onEvent, tabBar = tabBar)
 }
 
 private const val GITHUB_SETUP_POLL_MS = 15_000L

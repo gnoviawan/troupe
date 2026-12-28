@@ -22,15 +22,16 @@ onFlowComplete:
 - back
 - runFlow: common/open-settings.yaml
 - scrollUntilVisible:
-    element: "Copy connection log"
+    element: "About.*"
     direction: DOWN
-- scrollUntilVisible:
-    element: "Light"
-    direction: UP
-- tapOn: "Light"
-- waitForAnimationToEnd
-- tapOn: "Dark"
-- waitForAnimationToEnd
+- runFlow:
+    file: common/pick-theme.yaml
+    env:
+      THEME: "Light"
+- runFlow:
+    file: common/pick-theme.yaml
+    env:
+      THEME: "Dark"
 - back
 - waitForAnimationToEnd
 - runScript:

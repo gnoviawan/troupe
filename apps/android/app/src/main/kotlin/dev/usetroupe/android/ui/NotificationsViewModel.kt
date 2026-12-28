@@ -16,7 +16,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.core.data.host.SavedHost
 import dev.usetroupe.android.core.data.push.NotificationChoices
-import dev.usetroupe.android.feature.settings.SettingsCopy
 import dev.usetroupe.android.feature.settings.notifications.NoteAction
 import dev.usetroupe.android.feature.settings.notifications.NotificationSwitch
 import dev.usetroupe.android.feature.settings.notifications.NotificationsCopy
@@ -99,7 +98,7 @@ object NotificationsMapping {
             "failed".takeIf { choices.problems },
             "finished".takeIf { choices.finished },
         )
-        if (words.isEmpty() || !state.allowed || !state.available) return SettingsCopy.NOTIFICATIONS_NONE
+        if (words.isEmpty() || !state.allowed || !state.available) return NotificationsCopy.OFF
         return words.joinToString().replaceFirstChar(Char::uppercaseChar)
     }
 }

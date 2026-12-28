@@ -87,6 +87,9 @@ sealed interface FilesNav {
 
     data object OpenProjects : FilesNav
 
+    /** The project is on another branch than the last read said. It comes after the switch, whatever page shows by then. */
+    data object BranchChanged : FilesNav
+
     /** Leave the screen on top (the viewer after Discard, a search hit already open). */
     data object Back : FilesNav
 
@@ -347,6 +350,10 @@ class FilesViewModel(
                 stat = (stat.await() as? WorkspaceResult.Ok)?.value,
                 context = (context.await() as? WorkspaceResult.Ok)?.value,
             )
+            val before = model.value
+            if (before.checkout == checkout && before.changes.loaded && snapshot.context?.branch != before.git.context?.branch) {
+                _nav.tryEmit(FilesNav.BranchChanged)
+            }
             model.update { m ->
                 if (m.checkout != checkout) return@update m
                 val error = (s as? WorkspaceResult.Failed)?.let { gitError(it) }

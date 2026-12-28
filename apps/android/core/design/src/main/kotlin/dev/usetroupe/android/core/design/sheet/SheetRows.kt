@@ -419,7 +419,7 @@ fun SheetSearchField(
         modifier
             .fillMaxWidth()
             .height(44.dp)
-            .background(colors.background, TroupeRadii.XlShape)
+            .background(colors.muted, TroupeRadii.XlShape)
             .padding(horizontal = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,

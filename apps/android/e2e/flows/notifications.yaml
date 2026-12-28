@@ -26,9 +26,9 @@ onFlowComplete:
       notifications: unset
 - runFlow: common/open-settings.yaml
 - scrollUntilVisible:
-    element: "(?s)On this phone.*"
+    element: "Notifications.*"
     direction: DOWN
-- tapOn: "(?s)On this phone.*"
+- tapOn: "Notifications.*"
 - extendedWaitUntil:
     visible: "Lock screen"
     timeout: 10000
@@ -121,9 +121,9 @@ onFlowComplete:
 
 - runFlow: common/open-settings.yaml
 - scrollUntilVisible:
-    element: "(?s)On this phone.*"
+    element: "Notifications.*"
     direction: DOWN
-- tapOn: "(?s)On this phone.*"
+- tapOn: "Notifications.*"
 - extendedWaitUntil:
     visible: "Lock screen"
     timeout: 10000
@@ -243,9 +243,9 @@ onFlowComplete:
 # Later flows on this emulator want no banner over their buttons.
 - runFlow: common/open-settings.yaml
 - scrollUntilVisible:
-    element: "(?s)On this phone.*"
+    element: "Notifications.*"
     direction: DOWN
-- tapOn: "(?s)On this phone.*"
+- tapOn: "Notifications.*"
 - extendedWaitUntil:
     visible: "Lock screen"
     timeout: 10000

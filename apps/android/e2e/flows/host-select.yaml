@@ -1,21 +1,25 @@
-# Lane 2 (the X1 regression): tap a host row in the Computers sheet (Home's computer chip).
-# Pass: the sheet closes and the computer chip names the host (host-select.png).
+# Lane 2 (the X1 regression): tap a host row in the Computers sheet (from Home's header).
+# Pass: the sheet closes and the header names the host (host-select.png).
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
 - runScript:
     file: scripts/state.js
-- tapOn: "Computer ${output.state.hostName}, .*switch computer"
+- tapOn: "(?s).*\\. ${output.state.hostName}.*\\. Change"
+- extendedWaitUntil:
+    visible: "Switch computer"
+    timeout: 10000
+- tapOn: "Switch computer"
 - extendedWaitUntil:
     visible: "Computers"
     timeout: 10000
 - takeScreenshot: host-select-sheet
-# The row ("<name>, Online…"), not the computer chip above the sheet that also names it.
+# The row ("<name>, Online…"), not the header above the sheet that also names it.
 - tapOn:
     text: "${output.state.hostName}, Online.*"
     below: "Computers"
 - extendedWaitUntil:
     notVisible: "Computers"
     timeout: 10000
-- assertVisible: "Computer ${output.state.hostName}, .*switch computer"
+- assertVisible: "(?s).*\\. ${output.state.hostName}.*\\. Change"
 - takeScreenshot: host-select

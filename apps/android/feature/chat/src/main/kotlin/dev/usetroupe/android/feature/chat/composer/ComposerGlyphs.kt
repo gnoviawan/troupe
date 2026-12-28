@@ -7,10 +7,11 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.PhoneIcons
 
 /**
  * Hugeicons free (MIT, Stroke Rounded) glyphs the composer needs that `TroupeIcons` does not
- * generate yet: `Mic01Icon`, `MicOff01Icon` and `Shield01Icon`, drawn like the generated set (24
+ * generate yet: `MicOff01Icon` and `Shield01Icon`, drawn like the generated set (24
  * viewport, stroke 1.5, round caps). Follow-up: add them to `tools/design-tokens/gen-icons.ts`.
  */
 internal object ComposerGlyphs {
@@ -27,13 +28,7 @@ internal object ComposerGlyphs {
             }
         }.build()
 
-    val Mic: ImageVector by lazy {
-        icon(
-            "Mic",
-            "M7 6.5C7 4.01472 9.01472 2 11.5 2C13.9853 2 16 4.01472 16 6.5V11.5C16 13.9853 13.9853 16 11.5 16C9.01472 16 7 13.9853 7 11.5V6.5Z",
-            "M11.5 19H11.0828C7.57267 19 4.57706 16.4623 4 13M11.5 19H11.9172C15.4273 19 18.4229 16.4623 19 13M11.5 19V22",
-        )
-    }
+    val Mic: ImageVector get() = PhoneIcons.Mic
 
     val MicOff: ImageVector by lazy {
         icon(
