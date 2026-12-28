@@ -117,7 +117,7 @@ impl State {
 
 /// Send, and show the end of the conversation, where the message lands.
 fn send(s: &mut State, id: &str, tx: &mut rune::Tx) {
-    if s.send_group_message(id) {
+    if !s.group_send_was_stop(id) && s.send_group_message(id) {
         tx.scroll_to_bottom(ui::chat::scroll_key(&crew_rooms::scope(id)));
     }
 }
@@ -284,9 +284,21 @@ fn field(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom,
 }
 
 /// What can be done with the last message while it waits or is worked on, and Send. With nothing
-/// written, the first is alone.
+/// written, the first is alone. While files go out there is only Stop, for those.
 fn buttons(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, blocked: Option<&str>, nothing: bool, phone: bool) -> El {
     let (side, reach) = if phone { (36.0, TOUCH_TARGET) } else { (32.0, 32.0) };
+    if room.can_stop_sending() {
+        let id = group.id.clone();
+        let stop = Button::icon_only(&ui::composer::view::STOP, model::crew_group_files::STOP, ButtonSize::IconSm)
+            .variant(ButtonVariant::Composer)
+            .side(side)
+            .reach(reach)
+            .glyph(12.0)
+            .build(t)
+            .key("crew-group-stop-files")
+            .on_press(move |s: &mut State| s.stop_group_files(&id));
+        return row().key("crew-group-buttons").gap(8.0).items_center().child(stop);
+    }
     let stop = room.last_message().map(|does| take_back::button(s, t, &group.id, does, nothing, phone));
     let send_it = (stop.is_none() || !nothing).then(|| {
         let id = group.id.clone();

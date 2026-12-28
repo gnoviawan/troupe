@@ -97,7 +97,6 @@ fn a_picture_alone_goes_ahead_of_its_message_and_leaves_the_box() {
     let file = calls(&s, FILE)[0].1.clone();
     assert_eq!((&file["groupId"], &file["name"], &file["mimeType"]), (&json!(GROUP), &json!("a.png"), &json!("image/png")));
     assert!(calls(&s, SEND).is_empty(), "not before the computer has the file");
-    assert_eq!(room(&s).sending_files().as_deref(), Some("Sending your file"));
 
     took(&mut s);
     let message = calls(&s, SEND)[0].1.clone();
@@ -105,7 +104,7 @@ fn a_picture_alone_goes_ahead_of_its_message_and_leaves_the_box() {
     assert_eq!(staged(&s), ["a.png"], "it stays until the group has it");
     let entries = posted(&given(&s));
     answer(&mut s, SEND, Ok(json!({"entries": entries})));
-    assert!(staged(&s).is_empty() && room(&s).sending_files().is_none());
+    assert!(staged(&s).is_empty() && !room(&s).is_sending());
 }
 
 #[test]
@@ -120,7 +119,6 @@ fn the_files_go_one_after_the_other_and_what_is_added_meanwhile_stays() {
     assert_eq!(staged(&s), ["a.png", "orders.csv", "late.png"], "what is on its way is not taken out");
     took(&mut s);
     assert_eq!(calls(&s, FILE)[1].1["data"], json!("YSxi"));
-    assert_eq!(room(&s).sending_files().as_deref(), Some("Sending file 2 of 2"));
     took(&mut s);
     let message = calls(&s, SEND)[0].1.clone();
     assert_eq!((&message["text"], &message["files"]), (&json!("For today"), &json!(given(&s))));

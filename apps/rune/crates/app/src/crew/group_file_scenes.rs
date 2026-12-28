@@ -107,8 +107,12 @@ pub fn group_files_box_scene(s: &mut State) {
     s.crew_ui.rooms.group_mut(GROUP).draft = TextEdit::new("These go to the printer today.").rich();
 }
 
-/// `--scene crew-group-files-sending`: Send was pressed, and the first file is on its way.
+/// `--scene crew-group-files-sending`: Send was pressed a moment ago. The first file is there and
+/// the second is on its way.
 pub fn group_files_sending_scene(s: &mut State) {
     group_files_box_scene(s);
     s.send_group_message(GROUP);
+    s.group_part_sent(GROUP, "scene-1", 1, Ok(Some(json!({"file": {}}))));
+    let later = s.now + 1.0;
+    let _ = s.crew_outbox_tick(later);
 }

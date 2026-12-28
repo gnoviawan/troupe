@@ -15,7 +15,7 @@ use model::crew_group_files as files;
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsError;
 use ui::composer::Attachment;
-use ui::composer::attach::base64_bytes;
+use ui::composer::attach::{base64_bytes, humanize_name};
 use ui::overlay::ToastKind;
 
 use super::members::Call;
@@ -32,6 +32,11 @@ const NOT_SENT: &str = "Your message was not sent. Try again.";
 const PART: usize = 524_286;
 /// How many answers may bring a file no further. The next one ends the send.
 const TRIES: u8 = 5;
+/// How many seconds a send takes before the box says how far it is and Send becomes Stop. Most
+/// files are there by then, so nothing flashes, and it is longer than a double press on Send.
+const QUIET: f64 = 0.6;
+/// For how many seconds after Stop a press on Send counts as the second half of a double press.
+const DOUBLE: f64 = 0.4;
 
 /// The files of one group's box on their way out.
 #[derive(Default)]
@@ -41,6 +46,8 @@ pub(super) struct Outbox {
     pub(super) going: Option<Going>,
     /// The number of the last part that went out. An answer to an earlier one is too late.
     asked: u64,
+    /// When Stop was last pressed.
+    stopped_at: Option<f64>,
     /// The files of the last message from here, by its id, while it can still come back.
     pub(super) last: Option<(String, Vec<Attachment>)>,
 }
@@ -58,9 +65,18 @@ struct HostFile {
 pub(super) struct Going {
     text: String,
     mentions: Vec<String>,
-    /// Its staged files, by their id here.
-    pub(super) files: Vec<String>,
+    files: Vec<GoingFile>,
     at: At,
+    since: f64,
+    /// It takes long enough to say so ([`QUIET`]).
+    shows: bool,
+}
+
+struct GoingFile {
+    /// Its id here.
+    staged: String,
+    name: String,
+    size: usize,
 }
 
 /// What a message waits for.
@@ -87,7 +103,7 @@ impl Outbox {
 
     /// Nothing goes out any more. Answers the files that did.
     pub(super) fn end(&mut self) -> Vec<String> {
-        self.going.take().map(|going| going.files).unwrap_or_default()
+        self.going.take().into_iter().flat_map(|going| going.files).map(|file| file.staged).collect()
     }
 
     /// The host does not have what was sent. Every file goes again, as a new one.
@@ -103,6 +119,23 @@ impl Outbox {
         }
         self.start_over();
         self.going.is_some()
+    }
+
+    /// The first file the host does not have whole.
+    fn next_file(&self) -> Option<(usize, &GoingFile)> {
+        let going = self.going.as_ref()?;
+        going.files.iter().enumerate().find(|(_, file)| !self.is_there(&file.staged))
+    }
+
+    /// How much of what goes out the host has, in percent.
+    fn percent(&self, files: &[GoingFile]) -> usize {
+        let all: usize = files.iter().map(|file| file.size).sum();
+        let has = |file: &GoingFile| match self.ids.get(&file.staged) {
+            Some(there) if there.is_there => file.size,
+            Some(coming) => coming.received.min(file.size),
+            None => 0,
+        };
+        (files.iter().map(has).sum::<usize>() * 100).checked_div(all).unwrap_or(0)
     }
 
     /// The link dropped under a message with files, which goes on by itself. One without files is
@@ -161,9 +194,19 @@ impl GroupRoom {
 
     /// What the line under the box says while files go out.
     pub(super) fn sending_files(&self) -> Option<String> {
-        let going = self.outbox.going.as_ref().filter(|going| !going.files.is_empty())?;
-        let done = going.files.iter().filter(|staged| self.outbox.is_there(staged)).count();
-        Some(files::sending(done, going.files.len()))
+        let going = self.outbox.going.as_ref().filter(|going| going.shows)?;
+        if going.at == At::Lost {
+            return Some(files::WAITS.to_owned());
+        }
+        let last = going.files.len().checked_sub(1)?;
+        let (at, file) = self.outbox.next_file().unwrap_or((last, &going.files[last]));
+        Some(files::sending(&humanize_name(&file.name), at + 1, last + 1, self.outbox.percent(&going.files)))
+    }
+
+    /// Send is Stop. Once the message itself is on its way it cannot be stopped any more, only
+    /// taken back.
+    pub(super) fn can_stop_sending(&self) -> bool {
+        self.outbox.going.as_ref().is_some_and(|going| going.shows) && self.outbox.next_file().is_some()
     }
 }
 
@@ -203,22 +246,25 @@ impl State {
         let Host::Group(id) = host else { return false };
         let going = self.crew_ui.rooms.group(id).and_then(|room| room.outbox.going.as_ref());
         let staged = self.group_attachments(id).get(n);
-        going.zip(staged).is_some_and(|(going, staged)| going.files.iter().any(|id| id == staged.id()))
+        going.zip(staged).is_some_and(|(going, staged)| going.files.iter().any(|file| file.staged == staged.id()))
     }
 
     /// Send a message with what waits in the box.
     pub(super) fn send_with_files(&mut self, id: &str, text: String, mentions: Vec<String>) {
-        let files = self.group_attachments(id).iter().map(|staged| staged.id().to_owned()).collect();
-        let going = Going { text, mentions, files, at: At::Message };
+        let file = |staged: &Attachment| GoingFile {
+            staged: staged.id().to_owned(),
+            name: staged.name().to_owned(),
+            size: staged.size().unwrap_or(0),
+        };
+        let files = self.group_attachments(id).iter().map(file).collect();
+        let going = Going { text, mentions, files, at: At::Message, since: self.now, shows: false };
         self.crew_ui.rooms.group_mut(id).outbox.going = Some(going);
         self.send_next(id);
     }
 
     /// The next part, or the message once the host has every file.
     fn send_next(&mut self, id: &str) {
-        let outbox = &self.crew_ui.rooms.group_mut(id).outbox;
-        let Some(going) = &outbox.going else { return };
-        let next = going.files.iter().find(|staged| !outbox.is_there(staged)).cloned();
+        let next = self.crew_ui.rooms.group_mut(id).outbox.next_file().map(|(_, file)| file.staged.clone());
         match next {
             Some(staged) => self.send_part(id, staged),
             None => self.send_words(id),
@@ -255,7 +301,7 @@ impl State {
         let Some(going) = &mut outbox.going else { return };
         let was_lost = std::mem::replace(&mut going.at, At::Message) == At::Lost;
         let there: Vec<String> =
-            going.files.iter().filter_map(|staged| outbox.ids.get(staged)).map(|file| file.id.clone()).collect();
+            going.files.iter().filter_map(|file| outbox.ids.get(&file.staged)).map(|file| file.id.clone()).collect();
         let payload = send_payload(id, &going.text, &going.mentions, &there);
         let rooms = &mut self.crew_ui.rooms;
         let resent = rooms.sent_as(fingerprint("crew_group_send", &payload), now_ms()).is_some();
@@ -266,6 +312,26 @@ impl State {
         }
         rooms.group_mut(id).resent = resent;
         self.room_command("crew_group_send", payload, RoomCall::Send(id.to_owned()));
+    }
+
+    /// Stop was pressed while files go out. No more of them goes, and the box stays as it is. What
+    /// the host has of them waits there for the next Send.
+    pub(super) fn stop_group_files(&mut self, id: &str) {
+        let now = self.now;
+        let room = self.crew_ui.rooms.group_mut(id);
+        if !room.can_stop_sending() {
+            return;
+        }
+        log::info!("[crew.rooms] a message for group {id} was stopped on its way");
+        room.sending = None;
+        room.outbox.going = None;
+        room.outbox.stopped_at = Some(now);
+    }
+
+    /// A press on Send that came with one on Stop, in the same place.
+    pub(super) fn group_send_was_stop(&self, id: &str) -> bool {
+        let stopped = self.crew_ui.rooms.group(id).and_then(|room| room.outbox.stopped_at);
+        stopped.is_some_and(|at| self.now - at < DOUBLE)
     }
 
     /// The host has a part, or does not.
@@ -338,14 +404,29 @@ impl State {
         self.session.composer.drafts.iter().any(|(host, draft)| !draft.attachments.is_empty() && here(host))
     }
 
-    /// Go on with what the last link dropped, each send once.
-    pub(crate) fn crew_outbox_tick(&mut self) -> bool {
+    /// Go on with what the last link dropped, each send once, and say of a send that takes a while
+    /// how far it is. The time is when the next one is due for that.
+    pub(crate) fn crew_outbox_tick(&mut self, now: f64) -> (bool, Option<f64>) {
         if !self.crew_ui.rooms.not_sent.is_empty() {
             let shown = self.groups_on_screen();
             self.forget_group_not_sent(|group| shown.iter().any(|id| id == group));
         }
+        let mut changed = false;
+        let mut due: Option<f64> = None;
+        for going in self.crew_ui.rooms.groups.values_mut().filter_map(|room| room.outbox.going.as_mut()) {
+            if going.shows || going.files.is_empty() {
+                continue;
+            }
+            let at = going.since + QUIET;
+            if now >= at {
+                going.shows = true;
+                changed = true;
+            } else {
+                due = Some(due.map_or(at, |due| due.min(at)));
+            }
+        }
         if self.session.status != client::link::Status::Live || !self.crew.loaded {
-            return false;
+            return (changed, due);
         }
         let is_lost = |room: &GroupRoom| matches!(room.outbox.going, Some(Going { at: At::Lost, .. }));
         let lost: Vec<String> =
@@ -354,7 +435,7 @@ impl State {
             log::info!("[crew.rooms] a message for group {id} goes on");
             self.send_next(id);
         }
-        !lost.is_empty()
+        (changed | !lost.is_empty(), due)
     }
 }
 

@@ -18,6 +18,10 @@ pub const ADD_AGAIN: &str = "Its files are not here any more. Add them again to 
 pub const NOT_SHOWN: &str = "This file can't be shown here.";
 pub const NOT_READ: &str = "This file can't be read right now.";
 pub const SAVE: &str = "Save a copy";
+/// Under the box while the link is down under files that go out.
+pub const WAITS: &str = "No connection right now. Your files go on when it is back.";
+/// Send, while files go out.
+pub const STOP: &str = "Stop sending";
 
 /// A file as the host lists it with its message.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -62,12 +66,15 @@ pub fn of_key(key: &str) -> Option<(&str, &str)> {
     (!group.is_empty() && !file.is_empty()).then_some((group, file))
 }
 
-/// Under the box while the files go out: `done` of `all` are there.
+/// Under the box while the files go out: the one called `name`, which is number `at` of `all`, and
+/// how much of them all is there. Only the message with the files makes it whole, so it never says
+/// 100%.
 #[must_use]
-pub fn sending(done: usize, all: usize) -> String {
-    match all {
-        1 => "Sending your file".to_owned(),
-        _ => format!("Sending file {} of {all}", (done + 1).min(all)),
+pub fn sending(name: &str, at: usize, all: usize, percent: usize) -> String {
+    let what = if all == 1 { name.to_owned() } else { format!("{at} of {all}") };
+    match percent {
+        0 => format!("Sending {what}"),
+        _ => format!("Sending {what}, {}%", percent.min(99)),
     }
 }
 

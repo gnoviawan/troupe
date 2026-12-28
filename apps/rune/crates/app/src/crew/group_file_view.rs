@@ -39,8 +39,9 @@ pub(super) fn staged(s: &State, t: &'static Tokens, room: &GroupRoom, host: &Hos
         disabled: room.is_sending(),
     };
     let chips = attachments(t, &chips, &act, &mut layer);
-    // On their way they stay, and cannot be taken out.
-    (chips.map(|chips| if room.is_sending() { chips.opacity(0.6) } else { chips }), layer)
+    // On their way they stay, and cannot be taken out. They dim with the line that says so.
+    let dims = room.sending_files().is_some();
+    (chips.map(|chips| if dims { chips.opacity(0.6) } else { chips }), layer)
 }
 
 /// The box as a place to drop files on.
