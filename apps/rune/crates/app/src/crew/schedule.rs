@@ -571,17 +571,15 @@ fn brief(routine: &CrewRoutine) -> String {
 fn proposal_row(s: &State, t: &'static Tokens, routine: &CrewRoutine, phone: bool) -> Option<El> {
     let m = s.crew.members.iter().find(|m| m.id == routine.member_id)?;
     let (open, look) = (routine.id.clone(), routine.id.clone());
-    let out = line(s, t, m, &routine.name, brief(routine), who(m, routine, false, phone), false, phone)
+    let look = small(t, "Look", ButtonVariant::Secondary, phone)
+        .label(format!("Look: {}", routine.name))
+        .key(format!("crew-schedule-look-{}", routine.id))
+        .on_press(move |s: &mut State| s.open_routine(&look));
+    let out = line(s, t, m, &routine.name, brief(routine), who(m, routine, false, phone), false, phone);
+    let out = ended(out, None, Some(look), phone)
         .key(format!("crew-schedule-proposal-{}", routine.id))
         .label(format!("Check {}, {}", routine.name, m.name));
-    Some(
-        pressable(out, t).on_press(move |s: &mut State| s.open_routine(&open)).child(
-            small(t, "Look", ButtonVariant::Secondary, phone)
-                .label(format!("Look: {}", routine.name))
-                .key(format!("crew-schedule-look-{}", routine.id))
-                .on_press(move |s: &mut State| s.open_routine(&look)),
-        ),
-    )
+    Some(pressable(out, t).on_press(move |s: &mut State| s.open_routine(&open)))
 }
 
 fn paused_row(s: &State, t: &'static Tokens, routine: &CrewRoutine, phone: bool) -> Option<El> {

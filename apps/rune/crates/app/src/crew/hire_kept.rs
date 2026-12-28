@@ -3,7 +3,11 @@
 
 use model::crew::WorkspaceMode;
 use model::workspace::{CrewTab, find_pane_containing_tab};
+use rune::{El, col, row, text};
+use theme::Tokens;
 use ui::overlay::ToastKind;
+use ui::type_::sans;
+use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::hire_form::Editor;
 use super::keep_draft::{Form, NEW, closed, leave};
@@ -33,6 +37,28 @@ fn lost(s: &State) -> String {
     }
     let who = if name.is_empty() { "They aren't".to_owned() } else { format!("{name} isn't") };
     format!("{who} hired yet, and what you filled in is lost.")
+}
+
+/// Why the form shows somebody else than the job that was pressed, and the way to that job.
+pub(super) fn note(t: &'static Tokens, e: &Editor, phone: bool) -> Option<El> {
+    let job = e.instead?;
+    let name = e.name.text.trim();
+    let who = if name.is_empty() { "somebody" } else { name };
+    let words = text(format!("You were hiring {who}. Finish or throw this away first."))
+        .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 18.0 }))
+        .color(t.colors.foreground)
+        .wrap()
+        .role("status");
+    let away = Button::new("Throw away")
+        .variant(ButtonVariant::Secondary)
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+        .disabled(e.saving)
+        .build(t)
+        .label(format!("Throw away, and hire for {job}"))
+        .key("crew-hire-instead-throw")
+        .on_press(move |s: &mut State| s.hire_instead(job));
+    let note = col().key("crew-hire-instead").w_full().padding(12.0).gap(8.0).radius(12.0).fill(t.colors.muted);
+    Some(note.child(words).child(row().w_full().child(away)))
 }
 
 impl Editor {
@@ -206,16 +232,40 @@ impl State {
         if shut || self.crew.mode != WorkspaceMode::Crew {
             return false;
         }
-        if self.crew_ui.editor.as_ref().is_some_and(|e| !e.in_code && e.filled()) {
+        if let Some(open) = self.crew_ui.editor.as_mut().filter(|e| !e.in_code && e.filled()) {
+            open.instead = None;
             return true;
         }
-        let Some(left) = self.crew_ui.code_tabs.left.take() else { return false };
+        let Some(mut left) = self.crew_ui.code_tabs.left.take() else { return false };
+        left.instead = None;
         self.read_agents();
         editor::close_editor(self);
         self.crew_ui.editor = Some(left);
         self.retry_about_abilities();
         log::info!("[crew] back to the hire that was left");
         true
+    }
+
+    /// A job pressed on the empty Today. A hire that was kept opens instead, on its form, and says so.
+    pub(super) fn hire_for(&mut self, job: &'static str) {
+        self.edit_crew_member(None);
+        if !self.hire_filled() {
+            self.crew_job(job);
+        } else if let Some(e) = &mut self.crew_ui.editor {
+            e.instead = Some(job);
+            e.on_form = true;
+        }
+    }
+
+    /// The kept hire is thrown away for the job that was pressed.
+    fn hire_instead(&mut self, job: &'static str) {
+        if self.crew_ui.editor.as_ref().is_none_or(|e| e.saving) {
+            return;
+        }
+        log::info!("[crew] the kept hire makes room for another");
+        editor::close_editor(self);
+        self.edit_crew_member(None);
+        self.crew_job(job);
     }
 
     /// The link closed on a hire, the form was left, and the crew has them now: nothing is left to
