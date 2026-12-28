@@ -884,6 +884,18 @@ fn a_sign_in_that_waits_for_its_save_does_not_open_after_continue() {
 }
 
 #[test]
+fn a_sign_in_that_waits_for_its_save_does_not_open_after_set_up_later() {
+    let mut s = claude_ready_and("ready");
+    let codex = s.onboarding_account("codex-acp").expect("its account");
+    s.first_run.agents_step.sign_in_after_save = Some(codex);
+    let mut rt = runtime_with(s, DESKTOP);
+    tap(&mut rt, "onboarding-later");
+    assert!(rt.state.in_crew() && !rt.state.onboarding_shown());
+    edit(&mut rt, |s| s.onboarding_saved(&Ok(())));
+    assert!(rt.state.accounts_ui.sign_in.is_none() && rt.state.accounts_ui.add.is_none(), "Today stays as it is");
+}
+
+#[test]
 fn an_install_that_ends_after_the_step_changes_no_pick_and_opens_no_sign_in() {
     let mut rt = runtime_with(claude_ready_and("install-required"), DESKTOP);
     tap(&mut rt, "onboarding-agent-action-codex-acp");

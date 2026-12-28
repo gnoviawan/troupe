@@ -73,6 +73,7 @@ pub(super) async fn handle_crew_approvals(id: String, request: &str, payload: &V
         (Some(option), false)
     };
     let device = approval_device(env);
+    let rules_before = store.state().rules;
     // The rule must be saved before the tool is allowed: a rule that cannot
     // be saved (read-only crew.json, rule cap, write failure) answers nothing.
     let rule = if edited { None } else {
@@ -83,9 +84,22 @@ pub(super) async fn handle_crew_approvals(id: String, request: &str, payload: &V
     };
     let response = json!({"requestId": request_id, "agentId": entry.agent_id, "optionId": option});
     let reply = handle_respond_permission(id.clone(), &response, &env.relay, env.connection_id).await;
-    if !reply.ok { return reply; }
-    if store.requests.is_expired(request_id) {
-        return invalid(id, "request expired before its response could be handed off");
+    let missed = if !reply.ok {
+        Some(reply)
+    } else if store.requests.is_expired(request_id) {
+        Some(invalid(id.clone(), "request expired before its response could be handed off"))
+    } else { None };
+    if let Some(missed) = missed {
+        let Some(rule) = rule else { return missed; };
+        // Nobody is told of a rule that this answer made, so none may stay.
+        let before = rules_before.iter().find(|r| r.id == rule.id);
+        return match store.take_rule_back(&rule, before) {
+            Ok(()) => missed,
+            Err(error) => {
+                log::error!("[crew-approvals] the rule of an answer that did not count is still there: {error}");
+                WsReply::err_with_code(id, error.code(), "the request was not answered, but its rule was saved: turn it off in Approvals")
+            }
+        };
     }
     if store.requests.answer(request_id, option, device, parsed.text.as_deref().filter(|_| edited)).is_err() {
         log::warn!("[crew-approvals] permission answered but attribution could not be saved");

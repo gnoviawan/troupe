@@ -104,6 +104,9 @@ fn job_tile(s: &State, t: &'static Tokens, job: &'static str, who: model::crew_f
         .child(note(t, line, phone).w_full())
         .on_press(move |s: &mut State| {
             s.edit_crew_member(None);
-            s.crew_job(job);
+            // A hire that was filled in and left goes on as it was, with its own job.
+            if !s.hire_filled() {
+                s.crew_job(job);
+            }
         })
 }

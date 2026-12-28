@@ -599,6 +599,8 @@ impl State {
         self.mark_onboarded();
         self.first_run.latched = Some(Decision::Skip);
         self.first_run.crew = CrewRun::default();
+        // An AI they set up on the way may still be on its way to the computer. They moved on.
+        self.first_run.agents_step.sign_in_after_save = None;
         self.switch_workspace(WorkspaceMode::Crew);
         self.open_crew_page(CrewPage::Today);
     }

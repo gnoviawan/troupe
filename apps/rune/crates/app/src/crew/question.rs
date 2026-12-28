@@ -18,6 +18,7 @@ use ui::overlay::FieldMenu;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
+use super::approval_guard::aimed_at_question;
 use crate::State;
 
 /// One answer to pick.
@@ -126,13 +127,13 @@ impl Card {
         chip.focusable(true)
             .focus_ring(2.0, 2.0, c.focus_ring)
             .hover(c.row_hover)
-            .on_press(move |s: &mut State| {
+            .on_press(aimed_at_question(self.id.clone(), move |s| {
                 if multi {
                     s.session.chat.reader.picks.toggle(&id, &value, true);
                 } else {
                     send(s, vec![value.clone()]);
                 }
-            })
+            }))
     }
 
     fn field(&self, s: &State, t: &'static Tokens) -> El {
@@ -194,14 +195,14 @@ impl Card {
                 .disabled(self.locked || !ready)
                 .build(t)
                 .key(format!("{}-answer-send-{}", self.keys, self.id))
-                .on_press(self.sends())
+                .on_press(aimed_at_question(self.id.clone(), self.sends()))
         });
         let skip = self.skip.clone().map(|skip| {
             self.button("Skip", ButtonVariant::Ghost)
                 .disabled(self.locked)
                 .build(t)
                 .key(format!("{}-answer-skip-{}", self.keys, self.id))
-                .on_press(move |s: &mut State| skip(s))
+                .on_press(aimed_at_question(self.id.clone(), move |s| skip(s)))
         });
         let field = self.free_text.then(|| self.field(s, t));
         Some(
@@ -274,7 +275,7 @@ pub(crate) enum Asked<'a> {
 }
 
 impl Asked<'_> {
-    fn id(&self) -> &str {
+    pub(super) fn id(&self) -> &str {
         match self {
             Self::Question(q) => &q.question_id,
             Self::Form(form, _) => &form.request_id,

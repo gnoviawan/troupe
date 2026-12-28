@@ -77,6 +77,17 @@ fn code(size: (f32, f32)) -> Runtime<State> {
 /// The page read again on `hash`. This device's store has what it had, with `place` changed; the
 /// browser has the address and what this app keeps with the entry.
 fn opened_on(rt: &Runtime<State>, hash: &str, load: &str, place: impl FnOnce(&mut Value)) -> Runtime<State> {
+    opened_while(rt, hash, load, place, |_| {})
+}
+
+/// The same, with what the person does before the crew is read.
+fn opened_while(
+    rt: &Runtime<State>,
+    hash: &str,
+    load: &str,
+    place: impl FnOnce(&mut Value),
+    meanwhile: impl FnOnce(&mut State),
+) -> Runtime<State> {
     let old = &rt.state;
     let mut kept_place = serde_json::to_value(old.crew.record()).expect("a place");
     place(&mut kept_place);
@@ -99,6 +110,7 @@ fn opened_on(rt: &Runtime<State>, hash: &str, load: &str, place: impl FnOnce(&mu
             state: json!({"exists": true, "value": model::persistence::stored(kept_place)}),
         });
     });
+    set(&mut rt, meanwhile);
     let crew = json!({"members": old.crew.members, "groups": old.crew.groups});
     set(&mut rt, |s| s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: String::new(), state: crew }));
     set(&mut rt, |_| {});
@@ -212,6 +224,15 @@ fn a_link_to_a_group_opens_it_in_code_wherever_the_app_was_left() {
     // One that is gone leaves what is there.
     let gone = opened_on(&rt, "#/g/nobody", "navigate", |_| {});
     assert_eq!((chat(&gone).as_deref(), last(&gone)), (Some("chat-1"), Some(&Write::Replace(CHAT.into()))));
+}
+
+#[test]
+fn a_link_that_waits_for_the_crew_gives_way_to_a_chat_that_was_opened_meanwhile() {
+    let rt = code(DESKTOP);
+    let opens = |s: &mut State| drop(s.session.workspace.step(Event::AddAgentChatTab("chat-1".into(), None)));
+    let linked = opened_while(&rt, GROUP, "navigate", |_| {}, opens);
+    assert!(!linked.state.code_shows_group("shop-team"), "it does not jump in front of the chat");
+    assert_eq!((chat(&linked).as_deref(), hash(&linked).as_str()), (Some("chat-1"), CHAT));
 }
 
 #[test]

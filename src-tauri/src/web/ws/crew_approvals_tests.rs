@@ -155,6 +155,54 @@ async fn suppressed_dead_agent_response_expires_instead_of_recording_an_answer()
     assert_eq!(request["answer"], Value::Null);
 }
 
+/// The request ends between the check and the answer: its agent is gone, or the
+/// permission is not there any more.
+#[tokio::test]
+async fn a_rule_goes_with_the_answer_that_did_not_count() {
+    use crate::crew::requests::{ApprovalRequest, RequestState};
+    use crate::web::permissions::PermissionRendezvous;
+    let store = crate::crew::installed_for_test();
+    store.upsert_member(crate::crew::test_member("late-rule-member"), None).unwrap();
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![]));
+    let rendezvous = Arc::new(PermissionRendezvous::new(acp.clone()));
+    relay.set_rendezvous(rendezvous.clone());
+    let registry = Arc::new(ProjectRegistry::new());
+    let (tx, _rx) = test_outbound();
+    let subs = Arc::new(Subscriptions::default());
+    let env = test_env(&acp, &relay, &registry, &tx, &subs);
+    let rules = || {
+        let mut rules = store.state().rules;
+        rules.retain(|rule| rule.member_id == "late-rule-member");
+        rules
+    };
+    let entry = |id: &str| ApprovalRequest {
+        request_id: id.into(), agent_id:"late-gone-agent".into(), session_id:"late-rule-chat".into(), turn_id: None,
+        member_id:Some("late-rule-member".into()), created_at:1, tool_call_id:"draft".into(), kind:Some("edit".into()), title:"Reply".into(),
+        tool_name:Some("mcp__mail__reply".into()), mcp_server:Some("mail".into()),
+        options:vec![json!({"optionId":"once", "kind":"allow_once"})],
+        preview:String::new(), draft:None, always_asks:None, rule_id: None, beyond_offer: false, state:RequestState::Pending, answer:None, resolved_at:None,
+    };
+    let mut off = None;
+    for (id, waits) in [("late-expired", true), ("late-unknown", false), ("late-again", true)] {
+        let entry = entry(id);
+        store.requests.insert(entry.clone()).unwrap();
+        if waits {
+            rendezvous.register_event(&json!({"requestId":entry.request_id,"agentId":entry.agent_id,"sessionId":entry.session_id,"toolCall":{"toolCallId":"draft"},"options":entry.options}));
+        }
+        if id == "late-again" {
+            // A rule that somebody turned off is off again, and not gone.
+            let rule = store.rule_from_request(&entry, None, None).unwrap();
+            store.change_rule(&rule.id, Some(false)).unwrap();
+            off = Some(rule.id);
+        }
+        let reply = handle_crew_approvals(id.into(), "crew_rule_from_request", &json!({"requestId":id, "label":"Reply"}), &env).await;
+        assert!(!reply.ok, "{id}: {reply:?}");
+        let left: Vec<_> = rules().into_iter().map(|rule| (rule.id, rule.enabled)).collect();
+        assert_eq!(left, off.clone().map(|id| (id, false)).into_iter().collect::<Vec<_>>(), "{id}");
+    }
+}
+
 #[tokio::test]
 async fn an_edit_whose_chat_has_no_running_agent_waits_for_one() {
     use crate::crew::requests::{ApprovalRequest, RequestState};

@@ -185,6 +185,7 @@ pub(crate) mod look_dialog;
 mod member_view;
 pub(crate) use member_view::avatar;
 pub(crate) mod members;
+mod memory_undo;
 mod message_box;
 mod notices;
 mod offer_scenes;

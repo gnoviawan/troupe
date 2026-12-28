@@ -173,6 +173,10 @@ fn a_hire_in_code_and_one_in_crew_keep_their_own_words() {
     s.switch_workspace(WorkspaceMode::Code);
     s.crew_code_tick();
     assert_eq!(name(&s), Some(("Sari".to_owned(), true)));
+    // A teammate is edited over Code's while Crew's waits: three forms, and none is lost.
+    s.edit_crew_member(Some("leo"));
+    assert!(s.close_crew_sheet());
+    assert_eq!(name(&s), Some(("Sari".to_owned(), true)));
     s.switch_workspace(WorkspaceMode::Crew);
     assert_eq!(name(&s), Some(("Tono".to_owned(), false)));
 }

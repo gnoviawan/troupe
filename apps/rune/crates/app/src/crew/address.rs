@@ -378,7 +378,7 @@ impl State {
                 super::editor::close_editor(self);
             }
         } else if crew && self.crew_apps.sheet.is_some() {
-            self.crew_apps.sheet = None;
+            self.close_app_sheet();
         } else if crew && self.crew_ui.approval_settings.sheet.is_some() {
             self.crew_ui.approval_settings.sheet = None;
         } else {

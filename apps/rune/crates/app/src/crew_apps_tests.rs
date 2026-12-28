@@ -790,3 +790,14 @@ fn back_closes_the_question_before_the_sheet() {
     assert!(s.close_crew_sheet() && s.crew_apps.asking.is_none() && s.crew_apps.sheet.is_some());
     assert!(s.close_crew_sheet() && s.crew_apps.sheet.is_none());
 }
+
+/// Gmail goes on another device while "Remove Gmail?" is open.
+#[test]
+fn a_question_about_an_app_that_went_does_not_open_over_another() {
+    let mut rt = runtime_with(scene(crew::apps_remove_scene), DESKTOP);
+    assert!(shows(&rt, "Remove Gmail?"));
+    edit(&mut rt, |s| s.session.chat.acp.mcp_servers.retain(|o| crate::settings_mcp::id_of(o) != "gmail"));
+    rt.settle_all();
+    tap_settled(&mut rt, "crew-app-whatsapp");
+    assert!(present(&rt, "crew-app-sheet-dialog") && !shows(&rt, "Remove WhatsApp Business?"));
+}

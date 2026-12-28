@@ -254,7 +254,7 @@ fn words_that_are_offered_are_there_after_a_restart() {
     assert_eq!(room.back.as_ref(), Some(&offered));
 }
 
-/// Take back the last message of the group while its saved draft is on the way, and hear that it is
+/// Take back the last message of the group while the store does not answer, and hear that it is
 /// gone.
 #[test]
 fn words_that_come_back_before_the_draft_is_read_leave_the_draft_alone() {
@@ -262,6 +262,7 @@ fn words_that_come_back_before_the_draft_is_read_leave_the_draft_alone() {
     for with_offer in [false, true] {
         let mut s = asking();
         s.group_drafts_tick();
+        reply(&mut s, WsRequestType::StoreRead, Err(failed()));
         s.press_last_message(GROUP, &LastMessage::TakeBack);
         let gone = json!({"takenBack": true, "readBy": []});
         answer(&mut s, "crew_message_take_back", Ok(gone));
@@ -273,6 +274,8 @@ fn words_that_come_back_before_the_draft_is_read_leave_the_draft_alone() {
             value = model::persistence::stored(json!(was.to_string()));
             offered = format!("Count the bags\n{ORDER}");
         }
+        s.now += READ_RETRY;
+        s.group_drafts_tick();
         reply(
             &mut s,
             WsRequestType::StoreRead,
@@ -289,14 +292,8 @@ fn words_that_come_back_before_the_draft_is_read_leave_the_draft_alone() {
     }
 }
 
-/// What the store has of `asking` with "Ask Raka" in the field, once "Take it back" was pressed.
-fn asked_back() -> Value {
-    let mut s = asking();
-    s.group_drafts_tick();
-    reply(&mut s, WsRequestType::StoreRead, Ok(None));
-    write(&mut s, "Ask Raka");
-    s.session.sync.sent.clear();
-    s.press_last_message(GROUP, &LastMessage::TakeBack);
+/// Where the draft was saved and where the message was asked back, among what went out.
+fn saved_and_asked(s: &State) -> (Option<usize>, Option<usize>) {
     let is_command = |c: &Command| matches!(c, Command::RawCall { kind, .. } if kind == "crew_message_take_back");
     let is_save = |c: &Command| {
         matches!(
@@ -308,9 +305,59 @@ fn asked_back() -> Value {
         )
     };
     let all = &s.session.sync.sent;
-    let saved = all.iter().position(is_save).expect("a save");
-    let asked = all.iter().position(is_command).expect("the command");
-    assert!(saved < asked, "the host forgets the words with the message");
+    (
+        all.iter().position(is_save),
+        all.iter().position(is_command),
+    )
+}
+
+#[test]
+fn a_message_is_asked_back_once_its_words_can_be_saved() {
+    let mut s = asking();
+    s.group_drafts_tick();
+    s.press_last_message(GROUP, &LastMessage::TakeBack);
+    s.press_last_message(GROUP, &LastMessage::TakeBack);
+    assert_eq!(saved_and_asked(&s), (None, None), "the draft is not read");
+    reply(
+        &mut s,
+        WsRequestType::StoreRead,
+        Ok(Some(json!({"revision": 3, "value": kept()}))),
+    );
+    let (saved, asked) = saved_and_asked(&s);
+    assert!(saved.expect("a save") < asked.expect("the command"));
+    let value = sent(&s, WsRequestType::StoreWrite)[0].1["value"].to_string();
+    assert!(value.contains("green beans") && value.contains("grinder"));
+}
+
+#[test]
+fn a_press_that_waited_for_the_draft_does_not_outlive_its_link() {
+    let mut s = asking();
+    s.group_drafts_tick();
+    s.press_last_message(GROUP, &LastMessage::TakeBack);
+    let mut closed = failed();
+    closed.code = crate::sync::CLOSED.into();
+    reply(&mut s, WsRequestType::StoreRead, Err(closed));
+    page(&mut s, true);
+    s.now += READ_RETRY;
+    s.group_drafts_tick();
+    reply(&mut s, WsRequestType::StoreRead, Ok(None));
+    assert_eq!(saved_and_asked(&s).1, None);
+    assert_eq!(s.toasts.visible().len(), 1, "it says that it did not happen");
+}
+
+/// What the store has of `asking` with "Ask Raka" in the field, once "Take it back" was pressed.
+fn asked_back() -> Value {
+    let mut s = asking();
+    s.group_drafts_tick();
+    reply(&mut s, WsRequestType::StoreRead, Ok(None));
+    write(&mut s, "Ask Raka");
+    s.session.sync.sent.clear();
+    s.press_last_message(GROUP, &LastMessage::TakeBack);
+    let (saved, asked) = saved_and_asked(&s);
+    assert!(
+        saved.expect("a save") < asked.expect("the command"),
+        "the host forgets the words with the message"
+    );
     assert!(s.crew_ui.rooms.unsaved(), "nobody said that they are saved");
     let value = sent(&s, WsRequestType::StoreWrite)[0].1["value"].clone();
     reply(&mut s, WsRequestType::StoreWrite, Ok(None));

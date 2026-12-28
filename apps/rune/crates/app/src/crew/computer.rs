@@ -47,6 +47,7 @@ impl State {
             );
         }
         self.forget_group_undos();
+        self.forget_memory_undos();
         self.crew.host = None;
         self.crew_ui = Ui { intro: IntroUi::keep_words(&mut self.crew_ui.intro), ..Ui::default() };
         let run = &mut self.first_run.crew;
