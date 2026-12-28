@@ -55,10 +55,10 @@ fun largeText(): Boolean = LocalDensity.current.fontScale >= LARGE_TEXT
 
 /** A name on one line that fades at the end; two lines at a large text size. */
 @Composable
-internal fun NameLine(text: String, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
+internal fun NameLine(text: CharSequence, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
     val large = largeText()
     Text(
-        text = text,
+        text = text.annotated(),
         style = style,
         color = color,
         maxLines = if (large) 2 else 1,
