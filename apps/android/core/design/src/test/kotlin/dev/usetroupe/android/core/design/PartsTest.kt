@@ -205,7 +205,10 @@ class PartsTest {
         first = "Allow the whole session"
         composeRule.waitForIdle()
         assertTrue(width("first") > 156f)
-        assertFalse(textOf(first).hasVisualOverflow)
+        // Not hasVisualOverflow: it is also true for a line that is shorter than the room it has.
+        val label = textOf(first)
+        assertEquals(1, label.lineCount)
+        assertFalse(label.isLineEllipsized(0))
         assertEquals(320f, width("first") + 8f + width("second"), 1f)
     }
 
