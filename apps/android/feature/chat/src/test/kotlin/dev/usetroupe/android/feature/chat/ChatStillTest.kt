@@ -1,0 +1,164 @@
+package dev.usetroupe.android.feature.chat
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.test.junit4.createComposeRule
+import dev.usetroupe.android.core.design.shiftsBetween
+import dev.usetroupe.android.feature.chat.composer.AddPage
+import dev.usetroupe.android.feature.chat.composer.AddToChatSheet
+import dev.usetroupe.android.feature.chat.composer.ComposerAssist
+import dev.usetroupe.android.feature.chat.composer.ComposerFakes
+import dev.usetroupe.android.feature.chat.composer.ComposerScreen
+import dev.usetroupe.android.feature.chat.composer.ComposerUiState
+import dev.usetroupe.android.feature.chat.composer.FileSearch
+import dev.usetroupe.android.feature.chat.composer.HomePage
+import dev.usetroupe.android.feature.chat.composer.LauncherConnector
+import dev.usetroupe.android.feature.chat.composer.LauncherProject
+import dev.usetroupe.android.feature.chat.composer.LauncherSheet
+import dev.usetroupe.android.feature.chat.composer.LauncherUiState
+import dev.usetroupe.android.feature.chat.composer.LauncherWorkspace
+import dev.usetroupe.android.feature.chat.composer.LauncherWorktree
+import dev.usetroupe.android.feature.chat.composer.MenuFakes
+import dev.usetroupe.android.feature.chat.composer.PickerFakes
+import dev.usetroupe.android.feature.chat.composer.RecentPhoto
+import dev.usetroupe.android.feature.chat.composer.RecentPhotoSource
+import dev.usetroupe.android.feature.chat.composer.RecentPhotos
+import dev.usetroupe.android.feature.chat.connectors.ChatConnectorsUi
+import dev.usetroupe.android.feature.chat.connectors.ConnectorFakes
+import dev.usetroupe.android.feature.chat.connectors.ConnectorListUi
+import dev.usetroupe.android.feature.chat.connectors.ConnectorsUiState
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** What the computer or the phone says late into the composer and its sheets moves nothing in them. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
+class ChatStillTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val none = emptyList<String>()
+    private val photos = RecentPhotos.Shown((1..5).map { RecentPhoto("photo-$it", ImageBitmap(76, 76)) })
+
+    private data class Add(val assist: ComposerAssist, val photos: RecentPhotos, val attached: Set<String> = emptySet())
+
+    private fun add(from: Add, to: Add) = composeRule.shiftsBetween(from, to) {
+        Box(Modifier.fillMaxSize()) {
+            AddToChatSheet(
+                visible = true,
+                enabled = true,
+                assist = it.assist,
+                attached = it.attached,
+                onDismiss = {},
+                onPick = {},
+                onAssist = {},
+                recent = RecentPhotoSource(it.photos, allow = {}, toggle = { _, _ -> }),
+            )
+        }
+    }
+
+    private fun page(from: ComposerAssist, to: ComposerAssist) = add(Add(from, photos), Add(to, photos))
+
+    private val whole = Add(ConnectorFakes.add, photos)
+
+    @Test
+    fun theConnectorsArriveInTheAddSheet() = assertEquals(none, add(whole.copy(assist = MenuFakes.add), whole))
+
+    @Test
+    fun thePhotosArriveInTheAddSheet() = assertEquals(none, add(whole.copy(photos = RecentPhotos.NeedsAccess()), whole))
+
+    @Test
+    fun aPickedPhotoMovesNoOther() = assertEquals(none, add(whole, whole.copy(attached = setOf("photo-1"))))
+
+    @Test
+    fun theSkillsArriveInTheAddSheet() = assertEquals(none, add(whole.copy(assist = whole.assist.copy(skills = emptyList(), commands = emptyList())), whole))
+
+    @Test
+    fun aSearchForAFileKeepsItsField() = assertEquals(none, page(MenuFakes.page(AddPage.Mention), MenuFakes.page(AddPage.Mention, "login").copy(files = FileSearch.Loading("login"))))
+
+    @Test
+    fun theFilesFoundArriveUnderTheField() = assertEquals(none, page(MenuFakes.page(AddPage.Mention, "login").copy(files = FileSearch.Loading("login")), MenuFakes.addMentionFound))
+
+    @Test
+    fun aSearchThatFindsNothingKeepsItsField() = assertEquals(
+        none,
+        page(MenuFakes.page(AddPage.Mention), MenuFakes.page(AddPage.Mention, "zzq").copy(files = FileSearch.Done("zzq", emptyList()))),
+    )
+
+    @Test
+    fun theListOfConnectorsArrivesOnItsPage() = assertEquals(none, page(ConnectorFakes.page(ConnectorsUiState(ConnectorListUi.Loading)), ConnectorFakes.page(ConnectorFakes.state())))
+
+    @Test
+    fun whatAConnectorDoesArrivesInItsRow() = assertEquals(
+        none,
+        page(
+            ConnectorFakes.page(ConnectorFakes.state(ConnectorFakes.known.map { it.copy(status = null) })),
+            ConnectorFakes.page(ConnectorFakes.state(ConnectorFakes.known)),
+        ),
+    )
+
+    @Test
+    fun aSwitchedConnectorMovesNoOther() = assertEquals(
+        none,
+        page(ConnectorFakes.page(ConnectorFakes.state(chat = ChatConnectorsUi.Current)), ConnectorFakes.page(ConnectorFakes.state(chat = ChatConnectorsUi.Previous()))),
+    )
+
+    private val start = PickerFakes.newChat.copy(
+        computerName = "Studio",
+        projects = listOf(LauncherProject("p1", "troupe-web", branch = "main"), LauncherProject("p2", "billing-api", branch = "feat/invoices"), LauncherProject("p3", "notes")),
+        workspace = LauncherWorkspace(
+            branch = "main",
+            bases = listOf("main", "dev", "feat/login"),
+            proposedBranch = "chat/1a2b3c4d",
+            worktrees = listOf(LauncherWorktree("/w/login", "login-fix", "fix/login"), LauncherWorktree("/w/docs", "docs", "docs/setup")),
+        ),
+    )
+
+    private fun home(from: LauncherUiState, to: LauncherUiState, textScale: Float = 1f) = composeRule.shiftsBetween(from, to, textScale) { HomePage(it) }
+
+    @Test
+    fun theBranchesOfTheProjectsArriveInTheirRows() = start.copy(sheet = LauncherSheet.Projects).let { open ->
+        assertEquals(none, home(open.copy(projects = open.projects.map { it.copy(branch = null) }), open))
+    }
+
+    @Test
+    fun theBranchesOfTheProjectsArriveInTheirRowsInLargeText() = start.copy(sheet = LauncherSheet.Projects).let { open ->
+        assertEquals(none, home(open.copy(projects = open.projects.map { it.copy(branch = null) }), open, textScale = 2f))
+    }
+
+    @Test
+    fun theWorktreesArriveUnderTheTwoPlaces() = start.copy(sheet = LauncherSheet.Workspace).let { open ->
+        assertEquals(none, home(open.copy(workspace = open.workspace!!.copy(worktrees = emptyList())), open))
+    }
+
+    @Test
+    fun theBranchOfANewChatArrivesBesideTheProject() = assertEquals(none, home(start.copy(workspace = null), start))
+
+    @Test
+    fun theConnectorsOfANewChatArriveBesideTheProject() = assertEquals(none, home(start, start.copy(connectors = listOf(LauncherConnector("a", "Linear"), LauncherConnector("b", "GitHub")))))
+
+    private fun chat(from: ComposerUiState, to: ComposerUiState) = composeRule.shiftsBetween(from, to) { ComposerScreen(it, onEvent = {}) }
+
+    @Test
+    fun theContextArrivesOnTheModel() = assertEquals(none, chat(PickerFakes.idle, PickerFakes.idle.copy(context = PickerFakes.context)))
+
+    @Test
+    fun aTurnThatStartsMovesNothingInTheComposer() = assertEquals(none, chat(PickerFakes.idle, PickerFakes.working))
+
+    @Test
+    fun aQueuedMessageMovesNothingInTheComposer() = assertEquals(none, chat(PickerFakes.working, PickerFakes.working.copy(queue = ComposerFakes.composerQueue.queue)))
+
+    @Test
+    fun theModelSheetStaysWhenItsAccountAndContextArrive() = assertEquals(
+        none,
+        chat(PickerFakes.agentPicker.copy(context = null, picker = PickerFakes.agentPicker.picker.copy(account = null)), PickerFakes.agentPicker),
+    )
+}
