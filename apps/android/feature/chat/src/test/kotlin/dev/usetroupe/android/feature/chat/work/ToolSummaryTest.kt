@@ -7,6 +7,8 @@ import dev.usetroupe.android.core.model.ToolKind
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import dev.usetroupe.android.feature.chat.transcript.WorkedSummary
+import dev.usetroupe.android.feature.chat.transcript.workedSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -63,6 +65,25 @@ class ToolSummaryTest {
         val restored = call(ToolKind.Edit, title = "Edit").copy(diffStat = LineStat(4, 0))
         assertEquals("+4", describeToolCall(restored).detail)
         assertNull(describeToolCall(call(ToolKind.Edit, title = "Edit")).detail)
+    }
+
+    @Test
+    fun theLinesOfADeletedOrMovedFileCountInItsTurn() {
+        fun changed(kind: ToolKind, before: String?, after: String) =
+            call(kind, input = mapOf("path" to "src/old.css"), content = listOf(ToolCallContent.Diff(path = "src/old.css", oldText = before, newText = after)))
+        val deleted = changed(ToolKind.Delete, "a\nb\n", "")
+        val moved = changed(ToolKind.Move, "a\nb\n", "a\nc\n")
+        val edited = changed(ToolKind.Edit, "a\n", "b\n")
+        assertEquals(LineStat(0, 2), describeToolCall(deleted).diffStat)
+        assertEquals(LineStat(1, 1), describeToolCall(moved).diffStat)
+        assertEquals("a chat that was loaded again", LineStat(0, 38), describeToolCall(call(ToolKind.Delete).copy(diffStat = LineStat(0, 38))).diffStat)
+        val summary = summarizeToolActivity(listOf(edited, deleted, moved))!!
+        assertEquals(2 to 4, summary.added to summary.removed)
+        assertEquals(WorkedSummary("1m 5s", files = 1, added = 2, removed = 4), workedSummary(65_000, listOf(edited, deleted, moved)))
+
+        assertEquals("its own line as before", "Deleted | old.css", describeToolCall(deleted).line())
+        assertNull(callLine("d", deleted).diff)
+        assertEquals(LineStat(1, 1), callLine("e", edited).diff)
     }
 
     @Test

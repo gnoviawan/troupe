@@ -95,6 +95,12 @@ private fun diffInfo(content: List<ToolCallContent>): DiffInfo {
     return DiffInfo(path, added, removed, hasDiff)
 }
 
+/** The lines a call changed. A restored one carries no diff; the host's durable summary has its counts. */
+private fun changedLines(call: WorkToolCall): LineStat? {
+    val diff = diffInfo(call.content)
+    return if (diff.hasDiff) LineStat(diff.added, diff.removed) else call.diffStat
+}
+
 /**
  * Best-effort file path of a call: `locations`, then `rawInput` by [PATH_KEYS], then the first
  * diff's path (`toolCallPath`, `:166-174`).
@@ -190,14 +196,13 @@ fun describeToolCall(call: WorkToolCall): ToolCallSummary {
         "read", "delete", "move" -> {
             val path = toolCallPath(call)
             val primary = if (path != null) baseName(path) else title ?: "file"
-            ToolCallSummary(verb, primary, if (kind == "read") lineRange(input) else null)
+            // The lines of a deleted or moved file count in the sum of its turn; its own line does not say them.
+            ToolCallSummary(verb, primary, if (kind == "read") lineRange(input) else null, if (kind == "read") null else changedLines(call))
         }
         "edit" -> {
-            val diff = diffInfo(call.content)
             val path = toolCallPath(call)
             val primary = if (path != null) baseName(path) else title ?: "file"
-            // Restored calls carry no diff content; the host's durable summary has the counts.
-            val stat = if (diff.hasDiff) LineStat(diff.added, diff.removed) else call.diffStat
+            val stat = changedLines(call)
             val detail = stat?.let { if (it.removed > 0) "+${it.added} −${it.removed}" else "+${it.added}" }
             ToolCallSummary(verb, primary, detail, stat)
         }
