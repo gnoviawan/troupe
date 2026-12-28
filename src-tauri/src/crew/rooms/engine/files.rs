@@ -321,7 +321,7 @@ impl RoomsEngine {
 
     /// Whether `member` is no longer on the crew. A crew that lost some of its
     /// record says nothing about who is not in it.
-    fn was_let_go(&self, member: &str) -> bool {
+    pub(in crate::crew::rooms) fn was_let_go(&self, member: &str) -> bool {
         self.crew.names_everybody() && self.crew.state().member(member).is_none()
     }
 

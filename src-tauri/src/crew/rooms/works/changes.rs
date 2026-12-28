@@ -288,8 +288,11 @@ impl RoomsEngine {
     fn is_gone(&self, work: &Work) -> Option<CrewWorkWhy> {
         let crew = self.crew().state();
         let hire = u64::try_from(work.hire).unwrap_or(0);
-        let member = crew.member(&work.member_id);
-        if member.is_none_or(|member| member.created_at != hire) {
+        let is_gone = match crew.member(&work.member_id) {
+            Some(member) => member.created_at != hire,
+            None => self.was_let_go(&work.member_id),
+        };
+        if is_gone {
             return Some(CrewWorkWhy::Left);
         }
         self.crew()
