@@ -4,6 +4,7 @@ import dev.usetroupe.android.core.data.connectors.ConnectorsRepository
 import dev.usetroupe.android.core.data.connectors.HostConnectors
 import dev.usetroupe.android.core.data.epochMillis
 import dev.usetroupe.android.core.data.randomUuid
+import dev.usetroupe.android.core.data.session.SignInAgents
 import dev.usetroupe.android.core.data.workspace.HttpWorkspaceApi
 import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
@@ -41,6 +42,7 @@ import kotlinx.coroutines.launch
  * - [switches] moves a running chat to another agent; [handoff] builds what the new agent reads.
  * - [accounts] has the logins of each provider and how much of them is left, [limits] says when a
  *   chat ran out, and [moves] goes on with another account.
+ * - [setup] installs agents and signs them in, [subagents] says what agents may start themselves.
  *
  * The wiring that is not obvious: the picker's per-chat controls are fed by the transcript's live
  * events and history pages (they are not in `SessionControls`' own stream), the prompt queue is
@@ -59,6 +61,7 @@ class HostDomain(
     idFactory: () -> String = ::randomUuid,
     handoff: HandoffBuilder = HandoffBuilder.DraftOnly,
     snapshots: HostSnapshots? = null,
+    signIns: SignInAgents = SignInAgents(),
     /** This phone's id on the host, once signed in. */
     deviceId: () -> String? = { null },
 ) {
@@ -135,6 +138,10 @@ class HostDomain(
     val accounts: AccountsRepository = AccountsRepository(link, agents, picker, clock, idFactory)
 
     val limits: ChatLimits = ChatLimits(transcript, chats, agents, accounts, scope, clock)
+
+    val setup: AgentSetup = AgentSetup(link, hostId, picker, accounts, agents, signIns, scope, clock, idFactory)
+
+    val subagents: SubagentSettingsRepository = SubagentSettingsRepository(link)
 
     val moves: AccountMoves = AccountMoves(link, accounts, agents, chats, transcript, actions, limits, scope, idFactory)
 

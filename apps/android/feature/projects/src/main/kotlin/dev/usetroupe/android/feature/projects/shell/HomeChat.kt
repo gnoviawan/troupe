@@ -66,7 +66,7 @@ internal fun HomeChatItem(
     onLongClick: () -> Unit,
     onAnswer: (requestId: String, allow: Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    rowModifier: Modifier = Modifier,
+    onArchive: (() -> Unit)? = null,
 ) {
     val card = chat.card
     val raised = card != null
@@ -96,8 +96,10 @@ internal fun HomeChatItem(
                     chat.row,
                     onClick = onOpen,
                     onLongClick = onLongClick,
-                    modifier = rowModifier.offset { IntOffset(0, (inset - if (raised) CardInset else 0.dp).roundToPx()) },
+                    modifier = Modifier.offset { IntOffset(0, (inset - if (raised) CardInset else 0.dp).roundToPx()) },
                     raised = raised,
+                    // The card holds a decision; its menu has Archive.
+                    onArchive = onArchive.takeIf { !raised && !chat.answered },
                 )
             }
             if (shown != null) {
@@ -109,7 +111,7 @@ internal fun HomeChatItem(
 
 /** How much lower the first line stands in the card. */
 private val CardInset = 6.dp
-private val ButtonsOut = 6.dp
+internal val ButtonsOut = 6.dp
 
 /** The buttons come after the card they stand on. */
 private const val BUTTONS_AFTER_MS = 80
@@ -122,8 +124,6 @@ private val NoHeight = Modifier.layout { measurable, constraints ->
 
 @Composable
 private fun CardBody(card: AskCardUi, raised: Boolean, onOpen: () -> Unit, onAnswer: (String, Boolean) -> Unit, modifier: Modifier) {
-    val colors = TroupeTheme.colors
-    val type = TroupeTheme.typography
     val motion = TroupeTheme.motion
     val buttons = animateFloatAsState(
         if (raised) 1f else 0f,
@@ -133,29 +133,51 @@ private fun CardBody(card: AskCardUi, raised: Boolean, onOpen: () -> Unit, onAns
     // The words stay on the page's text edge when the card's margin is gone. The buttons start 6dp before them.
     val edge = if (raised) TroupeLayout.RaisedInset else TroupeLayout.TextEdge
     Column(modifier.padding(start = edge - ButtonsOut, end = TroupeLayout.RaisedEnd, bottom = 12.dp)) {
-        val words = Modifier.padding(start = ButtonsOut)
+        AskWords(card, Modifier.padding(start = ButtonsOut), commandLines = 2, textLines = 3)
+        CardEnd(card, onOpen, onAnswer, Modifier.padding(top = 12.dp).graphicsLayer { alpha = buttons.value })
+    }
+}
+
+/** What [card] asks. A command it offers to allow is there in full. */
+@Composable
+internal fun AskWords(card: AskCardUi, modifier: Modifier, commandLines: Int, textLines: Int) {
+    val colors = TroupeTheme.colors
+    val type = TroupeTheme.typography
+    Column(modifier) {
         card.command?.let { command ->
             val whole = card.button is CardButton.Allow
-            Text(command, words, style = type.command, color = colors.foreground, maxLines = if (whole) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+            Text(command, style = type.command, color = colors.foreground, maxLines = if (whole) Int.MAX_VALUE else commandLines, overflow = TextOverflow.Ellipsis)
         }
-        card.text?.let { Text(it, words, style = type.body, color = colors.foreground, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+        card.text?.let { Text(it, style = type.body, color = colors.foreground, maxLines = textLines, overflow = TextOverflow.Ellipsis) }
         card.problem?.let {
             Text(
                 it,
                 style = type.listSecond,
                 color = colors.destructive,
-                modifier = words.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                modifier = Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
-        AnimatedContent(
-            targetState = card.said,
-            transitionSpec = { motion.partIn togetherWith motion.partOut },
-            contentKey = { it != null },
-            modifier = Modifier.padding(top = 12.dp).graphicsLayer { alpha = buttons.value },
-            label = "card-end",
-        ) { said ->
-            if (said != null) SaidLine(said, words) else CardButtons(card, onOpen, onAnswer)
-        }
+    }
+}
+
+/**
+ * The buttons of [card], or what was just chosen in their place. They reach [ButtonsOut] past the words.
+ *
+ * @param primary the first one is the page's blue button
+ * @param equal see [ButtonRow]
+ * @param place where the card stands. When it changes, a tap may still be for the card that stood here before
+ */
+@Composable
+internal fun CardEnd(card: AskCardUi, onOpen: () -> Unit, onAnswer: (String, Boolean) -> Unit, modifier: Modifier, primary: Boolean = true, equal: Boolean = false, place: Any? = null) {
+    val motion = TroupeTheme.motion
+    AnimatedContent(
+        targetState = card.said,
+        transitionSpec = { motion.partIn togetherWith motion.partOut },
+        contentKey = { it != null },
+        modifier = modifier,
+        label = "card-end",
+    ) { said ->
+        if (said != null) SaidLine(said, Modifier.padding(start = ButtonsOut)) else CardButtons(card, onOpen, onAnswer, primary, equal, place)
     }
 }
 
@@ -177,11 +199,11 @@ private fun SaidLine(said: Said, modifier: Modifier) {
 }
 
 @Composable
-private fun CardButtons(card: AskCardUi, onOpen: () -> Unit, onAnswer: (String, Boolean) -> Unit) {
+private fun CardButtons(card: AskCardUi, onOpen: () -> Unit, onAnswer: (String, Boolean) -> Unit, primary: Boolean, equal: Boolean, place: Any?) {
     val haptics = LocalHapticFeedback.current
     // The list moves under the thumb when the next chat becomes the card, so its buttons wait a moment.
-    var ready by remember(card.requestId) { mutableStateOf(false) }
-    LaunchedEffect(card.requestId) {
+    var ready by remember(card.requestId, place) { mutableStateOf(false) }
+    LaunchedEffect(card.requestId, place) {
         delay(TAP_GUARD_MS)
         ready = true
     }
@@ -190,11 +212,12 @@ private fun CardButtons(card: AskCardUi, onOpen: () -> Unit, onAnswer: (String, 
         haptics.answer()
         onAnswer(card.requestId, allow)
     }
-    ButtonRow {
+    ButtonRow(equal = equal) {
         val button = card.button
         TroupeButton(
             text = button.label,
             onClick = { if (button is CardButton.Allow) answer(allow = true) else if (ready) onOpen() },
+            variant = if (primary) TroupeButtonVariant.Primary else TroupeButtonVariant.Secondary,
             size = TroupeButtonSize.Phone,
         )
         if (card.canReject) {

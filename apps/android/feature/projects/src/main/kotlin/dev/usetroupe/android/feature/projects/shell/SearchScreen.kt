@@ -86,7 +86,7 @@ fun SearchScreen(search: SearchUi, onEvent: (ShellEvent) -> Unit, onBack: () -> 
                     ChatRow(
                         row = row,
                         onClick = { onEvent(ShellEvent.SelectChat(row.id)) },
-                        onLongClick = { onEvent(ShellEvent.OpenChatActions(row.id)) },
+                        onLongClick = { onEvent(ShellEvent.OpenChatMenu(row.id)) },
                         showAgent = true,
                     )
                 }

@@ -1,8 +1,8 @@
 package dev.usetroupe.android.core.data.connectors
 
 import dev.usetroupe.android.core.data.workspace.IpcClient
-import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
+import dev.usetroupe.android.core.data.workspace.isTooOld
 import dev.usetroupe.android.core.model.Connector
 import dev.usetroupe.android.core.model.ConnectorLaunch
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
@@ -125,7 +125,7 @@ class ConnectorServices(private val http: WorkspaceHttp) {
 
     private fun <T> WorkspaceResult<T>.answer(): ConnectorAnswer<T> = when (this) {
         is WorkspaceResult.Ok -> ConnectorAnswer.Ok(value)
-        is WorkspaceResult.Failed -> if (code in NOT_SERVED) ConnectorAnswer.NotOffered else ConnectorAnswer.Failed(code, message)
+        is WorkspaceResult.Failed -> if (isTooOld() || code in NOT_SERVED) ConnectorAnswer.NotOffered else ConnectorAnswer.Failed(code, message)
     }
 
     private companion object {
@@ -137,6 +137,6 @@ class ConnectorServices(private val http: WorkspaceHttp) {
         /** `mcp_probe_api.rs` reads at most this many at once. */
         const val MAX_ICONS = 64
 
-        val NOT_SERVED = setOf(WorkspaceCodes.ROUTE_REFUSED, "HTTP_404", "HTTP_405")
+        val NOT_SERVED = setOf("HTTP_404", "HTTP_405")
     }
 }

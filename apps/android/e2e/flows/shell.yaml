@@ -12,6 +12,7 @@
 #   it leaves the section);
 # - show-beta (the sheet behind the header picks beta-service, which hides the alpha-app chats),
 #   show-alpha (and the other way round), show-all;
+# - view-focus and view-projects (the same chats in the other two views of the sheet);
 # - composer-agent (the composer's agent), composer-typed, composer-reply (Start chat opens
 #   the chat and the fake agent replies);
 # - back-chat (back from a chat returns to Home), back-tab (back on a stub tab returns to
@@ -123,9 +124,22 @@ appId: ${APP_ID}
     timeout: 10000
 - assertVisible: "Chats, \\d+ needs? you"
 - takeScreenshot: needs-you
+# Focus puts it on a card with a button that opens it.
+- runFlow:
+    file: common/view.yaml
+    env:
+      VIEW: Focus
+- extendedWaitUntil:
+    visible: "Open"
+    timeout: 10000
+- takeScreenshot: view-focus
+- runFlow:
+    file: common/view.yaml
+    env:
+      VIEW: Inbox
 - tapOn: "(?s).*U02 needs you, Needs you, .*"
 - extendedWaitUntil:
-    visible: "More options"
+    visible: "Chat menu"
     timeout: 30000
 - assertNotVisible: "Search chats"
 - extendedWaitUntil:
@@ -178,6 +192,26 @@ appId: ${APP_ID}
 - assertVisible: "(?s).*Seeded chat from the fixture, .*"
 - takeScreenshot: show-all
 
+# By project: each project has a head that takes a new task.
+- runFlow:
+    file: common/view.yaml
+    env:
+      VIEW: By project
+- extendedWaitUntil:
+    visible: "New task in beta-service"
+    timeout: 10000
+- assertVisible:
+    text: "New task in alpha-app"
+    rightOf: "alpha-app"
+- takeScreenshot: view-projects
+- runFlow:
+    file: common/view.yaml
+    env:
+      VIEW: Inbox
+- extendedWaitUntil:
+    notVisible: "New task in beta-service"
+    timeout: 10000
+
 # The composer: Start chat opens the new chat full screen and the agent replies.
 - tapOn: "Start a task"
 - inputText: "[REPLY:40] U02 composer send"
@@ -186,7 +220,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "(?s).*Replied to:.*U02 composer send.*"
     timeout: 60000
-- assertVisible: "More options"
+- assertVisible: "Chat menu"
 - takeScreenshot: composer-reply
 - stopRecording
 
@@ -195,13 +229,13 @@ appId: ${APP_ID}
 - back
 - runFlow:
     when:
-      visible: "More options"
+      visible: "Chat menu"
     commands:
       - back
 - extendedWaitUntil:
     visible: "Search chats"
     timeout: 10000
-- assertNotVisible: "More options"
+- assertNotVisible: "Chat menu"
 - takeScreenshot: back-chat
 - tapOn: "Files"
 - extendedWaitUntil:

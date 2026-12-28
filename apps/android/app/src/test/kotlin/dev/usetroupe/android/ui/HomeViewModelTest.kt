@@ -2,6 +2,7 @@ package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ListAnswer
+import dev.usetroupe.android.core.data.workspace.GitDiffStat
 import dev.usetroupe.android.core.model.ChatAsk
 import dev.usetroupe.android.core.model.ChatAskKind
 import dev.usetroupe.android.core.model.ChatDetail
@@ -16,8 +17,10 @@ import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
 import dev.usetroupe.android.feature.projects.shell.CardButton
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
+import dev.usetroupe.android.feature.projects.shell.DiffStat
 import dev.usetroupe.android.feature.projects.shell.HomeBody
 import dev.usetroupe.android.feature.projects.shell.HomeChatUi
+import dev.usetroupe.android.feature.projects.shell.HomeView
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.session.LinkState
@@ -51,7 +54,7 @@ class HomeViewModelTest {
         val sessions = FakeSessions(ws, link)
         val hosts = FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio")))
         val shell = ShellViewModel(sessions, hosts, InMemoryLastPlaceStore(), clock = { Fixtures.NOW })
-        val vm = HomeViewModel(sessions, shell.state, shell.failures, clock = { Fixtures.NOW }, compute = main.dispatcher)
+        val vm = HomeViewModel(sessions, shell.state, shell.projectChanges, shell.failures, clock = { Fixtures.NOW }, compute = main.dispatcher)
         backgroundScope.launch { vm.state.collect {} }
         runCurrent()
         return Home(ws, sessions, shell, vm)
@@ -220,11 +223,40 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun whatChangedInAProjectIsReadOnlyForTheViewThatShowsIt() = runTest(main.dispatcher) {
+        val home = home(FakeWorkspace())
+        assertEquals(emptyMap<String, Any>(), home.ws.changes)
+
+        home.shell.onEvent(ShellEvent.SetHomeView(HomeView.ByProject))
+        runCurrent()
+        home.ws.changes.getValue("/src/billing-api").value = GitDiffStat(added = 12, removed = 3, files = emptyMap(), root = "/src/billing-api")
+        runCurrent()
+        assertEquals(
+            listOf("troupe-web" to null, "billing-api" to DiffStat(12, 3), "Quick chats" to null),
+            (home.body as HomeBody.Projects).groups.map { it.name to it.changes },
+        )
+    }
+
+    @Test
+    fun whatChangedIsReadOnlyInProjectsThatHaveAHead() = runTest(main.dispatcher) {
+        val chats = listOf(Fixtures.chat("a", "Fix the flaky login test"), Fixtures.chat("b", "Billing webhook retries", project = "p-api").copy(archivedAt = Fixtures.NOW))
+        val home = home(FakeWorkspace(chats = chats))
+        home.shell.onEvent(ShellEvent.SetHomeView(HomeView.ByProject))
+        runCurrent()
+        assertEquals(listOf("troupe-web"), (home.body as HomeBody.Projects).groups.map { it.name })
+        assertEquals(setOf("/src/troupe-web"), home.ws.changes.keys)
+
+        home.ws.chats.value += Fixtures.chat("c", "Tax rounding on invoices", project = "p-api")
+        runCurrent()
+        assertEquals(setOf("/src/troupe-web", "/src/billing-api"), home.ws.changes.keys)
+    }
+
+    @Test
     fun aChatThatFailsWhileAnotherTabShowsIsCountedThere() = runTest(main.dispatcher) {
         val ws = FakeWorkspace(chats = listOf(Fixtures.chat("a", "Billing webhook retries", unread = true)))
         val sessions = FakeSessions(ws, LinkState.Connected(write = true))
         val shell = ShellViewModel(sessions, FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio"))), InMemoryLastPlaceStore(), clock = { Fixtures.NOW })
-        val vm = HomeViewModel(sessions, shell.state, shell.failures, clock = { Fixtures.NOW }, compute = main.dispatcher)
+        val vm = HomeViewModel(sessions, shell.state, shell.projectChanges, shell.failures, clock = { Fixtures.NOW }, compute = main.dispatcher)
         backgroundScope.launch { shell.state.collect {} }
         backgroundScope.launch { vm.followFailures() }
         runCurrent()

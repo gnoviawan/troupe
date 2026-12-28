@@ -71,6 +71,7 @@ import dev.usetroupe.android.core.design.troupeShadow
  * hero when there are none); then, above the keyboard, the context row (project and workspace,
  * branch) on the shared [Composer]. System back closes it, innermost sheet first.
  *
+ * @param composerModifier for the composer at the bottom of the page
  * @param autoFocus focus the prompt on open so the keyboard comes up (`AgentLauncher.tsx:2012-2013`)
  */
 @Composable
@@ -81,6 +82,7 @@ fun NewChatLauncherScreen(
     editor: ComposerEditor = PlainTextComposerEditor,
     autoFocus: Boolean = true,
     voice: VoiceInput = rememberVoiceInput(state::dictationVocabulary),
+    composerModifier: Modifier = Modifier,
 ) {
     val colors = TroupeTheme.colors
     BackHandler { onEvent(LauncherEvent.Close) }
@@ -100,7 +102,7 @@ fun NewChatLauncherScreen(
             Composer(
                 state = state.card(inputLabel = "Agent prompt"),
                 onEvent = launcherEvents(onEvent),
-                modifier = Modifier.widthIn(max = 680.dp).padding(composerRootPadding(ChatGutter, top = 6.dp)),
+                modifier = composerModifier.widthIn(max = 680.dp).padding(composerRootPadding(ChatGutter, top = 6.dp)),
                 editor = editor,
                 voice = voice,
                 focusRequester = focus,

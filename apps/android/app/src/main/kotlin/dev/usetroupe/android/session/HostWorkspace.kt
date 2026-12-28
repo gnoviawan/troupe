@@ -6,6 +6,7 @@ import dev.usetroupe.android.core.data.connectors.InstallAnswer
 import dev.usetroupe.android.core.data.connectors.InstallAnswerResult
 import dev.usetroupe.android.core.data.domain.AccountMoves
 import dev.usetroupe.android.core.data.domain.AccountsRepository
+import dev.usetroupe.android.core.data.domain.AgentSetup
 import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.ChatLimit
 import dev.usetroupe.android.core.data.domain.ChatSummary
@@ -37,6 +38,7 @@ import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.SetDefaultResult
 import dev.usetroupe.android.core.data.domain.StopResult
+import dev.usetroupe.android.core.data.domain.SubagentSettingsRepository
 import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.SwitchBlock
 import dev.usetroupe.android.core.data.domain.SwitchGateInputs
@@ -55,6 +57,7 @@ import dev.usetroupe.android.core.data.workspace.HttpWorkspaceApi
 import dev.usetroupe.android.core.data.workspace.LinkPreviewApi
 import dev.usetroupe.android.core.data.workspace.WorkspaceApi
 import dev.usetroupe.android.core.data.workspace.WorktreeApi
+import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ChatAsk
 import dev.usetroupe.android.core.model.ChatDetail
@@ -106,6 +109,9 @@ interface HostWorkspace {
 
     /** The computer's connectors: list, catalog, installs, sign-in and restarts; null where there is no computer to ask. */
     val connectors: HostConnectors? get() = null
+
+    /** The same, as the composer uses them. */
+    val composerConnectors: ComposerConnectors? get() = null
 
     /** The project's branches and worktrees (`/worktree/`); null where no host answers them. */
     val worktrees: WorktreeApi? get() = null
@@ -300,6 +306,21 @@ interface HostWorkspace {
 
     /** Goes on with another account after a limit. */
     val accountMoves: AccountMoves? get() = null
+
+    /** The chats on their way to another account, and which one. */
+    val movingChats: Flow<Map<SessionId, AccountId>> get() = accountMoves?.moving ?: flowOf(emptyMap())
+
+    /** The chats that restart for new connectors. One of these cannot move, and one that moves cannot restart. */
+    val restartingChats: Flow<Set<SessionId>> get() = connectors?.chats?.restarting ?: flowOf(emptySet())
+
+    /** Installs agents and signs them in; null in a fake that has none. */
+    val agentSetup: AgentSetup? get() = null
+
+    /** What agents may start themselves; null in a fake that has none. */
+    val subagentSettings: SubagentSettingsRepository? get() = null
+
+    /** Reads the agents of the computer again, after one was added there. */
+    suspend fun refreshAgents() = Unit
 }
 
 private val NO_CATALOGS: StateFlow<Map<String, SessionControls>> = MutableStateFlow(emptyMap())
@@ -332,8 +353,13 @@ class DomainWorkspace(
     override val linkPreviews: LinkPreviewApi = LinkPreviewApi(http)
     override val cardTools: CardToolsApi = CardToolsApi(http)
     override val connectors: HostConnectors get() = domain.connectors
+    override val composerConnectors: ComposerConnectors by lazy { HostComposerConnectors(domain.connectors, domain.agents) }
     override val accounts: AccountsRepository get() = domain.accounts
     override val accountMoves: AccountMoves get() = domain.moves
+    override val agentSetup: AgentSetup get() = domain.setup
+    override val subagentSettings: SubagentSettingsRepository get() = domain.subagents
+
+    override suspend fun refreshAgents() = domain.picker.refresh()
 
     override fun limit(chatId: SessionId): Flow<ChatLimit?> = domain.limits.of(chatId)
 
@@ -374,6 +400,7 @@ class DomainWorkspace(
         domain.agents.refresh()
         domain.picker.refresh()
         domain.devices.refresh()
+        domain.setup.endLeftovers()
     }
 
     override suspend fun openTranscript(chatId: SessionId, hostAway: Boolean): StateFlow<TranscriptModel> =

@@ -23,6 +23,10 @@ suspend fun DataStoreConnectionSettings.Companion.create(context: Context): Data
 suspend fun DataStoreDictationSettings.Companion.create(context: Context): DataStoreDictationSettings =
     load(TroupeDataStores.preferences(context, TroupeDataStores.SETTINGS))
 
+/** [SignInAgents] in `files/datastore/settings.preferences_pb`. */
+suspend fun SignInAgents.Companion.create(context: Context): SignInAgents =
+    load(TroupeDataStores.preferences(context, TroupeDataStores.SETTINGS))
+
 /** `PushSettings` in `files/datastore/push.preferences_pb`. */
 suspend fun DataStorePushSettings.Companion.create(context: Context): DataStorePushSettings =
     load(TroupeDataStores.preferences(context, TroupeDataStores.PUSH))

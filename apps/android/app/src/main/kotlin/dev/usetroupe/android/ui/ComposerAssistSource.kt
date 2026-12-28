@@ -7,6 +7,7 @@ import dev.usetroupe.android.core.data.composer.fileMentions
 import dev.usetroupe.android.core.data.composer.findMentionTrigger
 import dev.usetroupe.android.core.data.composer.mentionDebounceMs
 import dev.usetroupe.android.core.data.domain.ChatSummary
+import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.workspace.AgentSkill
 import dev.usetroupe.android.core.data.workspace.GitFileStatus
@@ -19,6 +20,7 @@ import dev.usetroupe.android.feature.chat.composer.AssistLocal
 import dev.usetroupe.android.feature.chat.composer.ComposerAssist
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.FileSearch
+import dev.usetroupe.android.feature.chat.connectors.ConnectorsUiState
 import dev.usetroupe.android.session.HostWorkspace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -50,6 +52,8 @@ internal data class AssistTarget(
     val skillsRoot: String?,
     /** The chat the composer is in, which cannot name itself; null before it starts. */
     val chatId: String? = null,
+    /** The agent the chat is on, or the one that is picked for it. */
+    val agent: ComposerAgentEntry? = null,
 )
 
 /** What the composer's menus look for: the draft holds the `@` word, [local] the page open in the sheet. */
@@ -70,6 +74,7 @@ internal data class AssistMenus(
     val changed: List<FileMention> = emptyList(),
     val chats: List<ChatMention> = emptyList(),
     val computer: String? = null,
+    val connectors: ConnectorsUiState? = null,
 )
 
 /** This assist with what the host has. */
@@ -80,6 +85,7 @@ internal fun ComposerAssist.with(menus: AssistMenus): ComposerAssist = copy(
     changed = menus.changed,
     chats = menus.chats,
     computerName = menus.computer,
+    connectors = menus.connectors,
 )
 
 /** The `/skills` answer for a target: the skills, or the kind of failure the `/` menu shows. */
@@ -103,6 +109,7 @@ internal class ComposerAssistSource(
     target: Flow<AssistTarget>,
     look: Flow<AssistLook>,
     computerName: Flow<String?> = flowOf(null),
+    connectors: ConnectorsViewModel? = null,
 ) {
     /** Bumped by Retry, so the same read runs again. */
     private val skillsRetries = MutableStateFlow(0)
@@ -172,7 +179,15 @@ internal class ComposerAssistSource(
         if (ws == null) flowOf(emptyList()) else combine(ws.chats, ws.projects) { chats, projects -> chatMentions(chats, projects.projects, chatId) }
     }.distinctUntilChanged()
 
-    val menus: StateFlow<AssistMenus> = combine(skills, files, changed, chats, computerName, ::AssistMenus)
+    private val connectorsHere: Flow<ConnectorsUiState?> = connectors?.at(
+        combine(target, look.map { it.local.page == AddPage.Connectors }.distinctUntilChanged()) { t, open ->
+            ConnectorPlace(t.workspace, t.chatId, t.agent?.configId, t.agent?.name ?: "This agent", open)
+        },
+    ) ?: flowOf(null)
+
+    val menus: StateFlow<AssistMenus> = combine(skills, files, changed, chats, computerName) { skills, files, changed, chats, computer ->
+        AssistMenus(skills, files, changed, chats, computer)
+    }.combine(connectorsHere) { menus, here -> menus.copy(connectors = here) }
         .stateIn(scope, SharingStarted.WhileSubscribed(5_000), AssistMenus())
 }
 

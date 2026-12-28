@@ -208,7 +208,9 @@ data class ClaudeLoginLink(val url: String) {
 }
 
 @Serializable
-data class ClaudeLoginCode(val accountId: AccountId, val code: String) {
+data class ClaudeLoginCode(val accountId: AccountId, val code: String) : MayHoldSecrets {
+    override val holdsSecrets: Boolean get() = true
+
     override fun toString(): String = "ClaudeLoginCode(accountId=$accountId)"
 }
 
