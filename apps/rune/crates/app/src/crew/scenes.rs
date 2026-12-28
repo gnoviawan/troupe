@@ -108,6 +108,12 @@ pub fn hire_refused_scene(s: &mut State) {
     }
 }
 
+/// `--scene crew-hire-throw-away`: Escape on a form with Sari in it.
+pub fn hire_throw_away_scene(s: &mut State) {
+    hire_scene(s);
+    s.leave_hire();
+}
+
 /// The one AI is Claude, and nobody is signed in to it.
 pub(super) fn claude_signed_out(s: &mut State) {
     s.session.composer.agents = vec![crate::composer::AgentConfig {

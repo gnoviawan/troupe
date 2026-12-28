@@ -262,6 +262,8 @@ mod crew_idea_places_tests;
 #[cfg(test)]
 mod crew_routine_keep_tests;
 #[cfg(test)]
+mod crew_hire_keep_tests;
+#[cfg(test)]
 mod crew_routines_tests;
 #[cfg(test)]
 mod crew_schedule_tests;
@@ -1688,6 +1690,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-hire-reconnected", crew::hire_reconnected_scene),
             ("crew-hire-refused", crew::hire_refused_scene),
             ("crew-hire-signed-out", crew::hire_signed_out_scene),
+            ("crew-hire-throw-away", crew::hire_throw_away_scene),
             ("crew-edit-brain", crew::edit_brain_scene),
             ("crew-edit-name", crew::edit_name_scene),
             ("crew-hire-apps", crew::hire_apps_scene),

@@ -375,9 +375,9 @@ impl State {
         }
     }
 
-    /// Close the hire. One on its way to the host keeps its form until the answer: Crew stays on
-    /// it, and Code goes back to what was under it.
-    fn leave_hire(&mut self) {
+    /// Close the hire, whatever is in it. One on its way to the host keeps its form until the
+    /// answer: Crew stays on it, and Code goes back to what was under it.
+    pub(super) fn close_hire(&mut self) {
         let Some(e) = &self.crew_ui.editor else { return };
         if e.in_code {
             self.leave_code_tab(model::workspace::CrewTab::Hire.tab_id());

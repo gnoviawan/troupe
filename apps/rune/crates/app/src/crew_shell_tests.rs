@@ -161,7 +161,9 @@ fn the_phone_hire_page_closes_from_its_header() {
     let mut rt = phone(crew::hire_scene);
     assert!(!present(&rt, "crew-phone-tabs"));
     tap(&mut rt, "crew-phone-hire-back");
-    tap(&mut rt, "crew-phone-hire-close");
+    // Sari's name was typed.
+    tap_settled(&mut rt, "crew-phone-hire-close");
+    tap_settled(&mut rt, "confirm");
     assert!(rt.state.crew_ui.editor.is_none());
     assert!(present(&rt, "crew-phone-tabs"));
 }

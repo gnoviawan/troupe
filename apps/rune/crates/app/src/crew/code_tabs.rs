@@ -38,18 +38,38 @@ pub(crate) struct CodeTabs {
     /// The half-filled hire of the workspace that is not on screen, or the one under an edit of
     /// a teammate.
     aside: Option<Editor>,
+    /// Crew's own filled hire, left for another page. "Hire someone" goes on with it.
+    pub(super) left: Option<Editor>,
 }
 
 impl CodeTabs {
     /// A half-filled hire is not on screen.
     pub(super) fn hire_waits(&self) -> bool {
-        self.aside.is_some()
+        self.aside.is_some() || self.left.is_some()
+    }
+
+    /// Another page was opened over the hire, and its way back leads there. This is so only without
+    /// a project: among the panes the hire has its tab.
+    fn hire_under(&self) -> bool {
+        self.from.values().any(Under::is_hire)
+    }
+
+    /// The hire is over, so nothing leads back to it.
+    fn forget_hire(&mut self) {
+        self.from.remove(CrewTab::Hire.tab_id());
+        self.from.retain(|_, under| !under.is_hire());
     }
 }
 
 enum Under {
     Tab(String),
     View(QuickView),
+}
+
+impl Under {
+    fn is_hire(&self) -> bool {
+        matches!(self, Under::View(QuickView::Crew(CrewTab::Hire)))
+    }
 }
 
 /// One of Crew's things in front of the user in Code.
@@ -271,6 +291,9 @@ impl State {
     pub(crate) fn leave_code_tab(&mut self, id: &str) {
         self.crew_address.up = true;
         let from = self.crew_ui.code_tabs.from.remove(id);
+        if id == CrewTab::Hire.tab_id() {
+            self.crew_ui.code_tabs.forget_hire();
+        }
         if self.new_chat.quick.as_ref().and_then(view_id).as_deref() == Some(id) {
             self.leave_quick_view("close-crew");
         } else {
@@ -389,8 +412,8 @@ impl State {
             .any(|e| e.id.is_none() && e.in_code)
     }
 
-    /// Whether the hire page is open somewhere: in panes, in the view over them, or in a project
-    /// whose panes are not read yet.
+    /// Whether the hire page is open somewhere: in panes, in the view over them or under it, or in
+    /// a project whose panes are not read yet.
     pub(super) fn hire_tab_open(&self) -> bool {
         let hire = |tab: &Tab| page_of(tab) == Some(&CrewTab::Hire);
         let store = &self.session.workspace.store;
@@ -398,6 +421,7 @@ impl State {
             self.session.workspace.ready && self.session.sync.group_tabs_back.contains(*project)
         });
         self.new_chat.quick == Some(QuickView::Crew(CrewTab::Hire))
+            || self.crew_ui.code_tabs.hire_under()
             || self
                 .crew_ui
                 .code_tabs
@@ -444,7 +468,7 @@ impl State {
         for places in self.crew.group_tabs.values_mut() {
             places.retain(|place| page_of(&place.tab) != Some(&CrewTab::Hire));
         }
-        self.crew_ui.code_tabs.from.remove(CrewTab::Hire.tab_id());
+        self.crew_ui.code_tabs.forget_hire();
         self.drop_code_tabs(|_, shown| shown == Shown::Page(&CrewTab::Hire)) > 0
     }
 
@@ -655,7 +679,7 @@ pub(crate) fn view_name(s: &State, t: &'static Tokens) -> Option<El> {
                     .variant(ButtonVariant::Ghost)
                     .build(t)
                     .key("code-crew-close")
-                    .on_press(move |s: &mut State| s.leave_code_tab(id)),
+                    .on_press(move |s: &mut State| s.close_code_view(id)),
             ),
         &t.shadows.keycap_shadow,
     ))

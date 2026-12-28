@@ -153,6 +153,7 @@ crew-hire-no-apps
 crew-hire-reconnected
 crew-hire-refused
 crew-hire-signed-out
+crew-hire-throw-away
 crew-idea-marker
 crew-ideas
 crew-ideas-edit

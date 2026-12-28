@@ -11,6 +11,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Input, Textarea};
 
 use super::hire_form::{Editor, MAX_NAME, NO_NAME};
+use super::{hire_kept, keep_draft};
 
 /// Overlay key of the menu that picks the AI.
 pub const RUNS_MENU: &str = "crew-runs-on-menu";
@@ -22,6 +23,9 @@ pub(crate) fn close_editor(s: &mut State) {
     let closed = s.crew_ui.editor.take();
     if closed.is_some_and(|e| e.id.is_none() && e.in_code) {
         s.drop_hire_tab();
+    }
+    if s.crew_ui.throw_away.is_some_and(|form| form.key == hire_kept::FORM.key) {
+        keep_draft::closed(s);
     }
     s.take_hire_back();
     s.close(RUNS_MENU);
@@ -72,7 +76,7 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     crate::settings_accounts_dialogs::dialogs(s, t, layer);
 }
 
-/// What the open form hangs over itself: its menus and the face picker.
+/// What the open form hangs over itself: its menus, the face picker and a hire's "Throw this away?".
 pub(super) fn form_menus(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     let Some(e) = &s.crew_ui.editor else { return };
     if s.overlays.is_open(RUNS_MENU) {
@@ -86,6 +90,9 @@ pub(super) fn form_menus(s: &State, t: &'static Tokens, phone: bool, layer: &mut
     }
     if s.overlays.is_open(super::face_picker::FACE_POPOVER) {
         super::face_picker::overlay(s, t, phone, layer);
+    }
+    if e.id.is_none() {
+        keep_draft::question(s, t, &hire_kept::FORM, phone, layer);
     }
 }
 
@@ -362,7 +369,9 @@ pub(super) fn cancel_button(s: &State, t: &'static Tokens, variant: ButtonVarian
         .disabled(open_editor(s).saving)
         .build(t)
         .key("crew-hire-cancel")
-        .on_press(close_editor)
+        .on_press(|s: &mut State| {
+            if s.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none()) { s.leave_hire() } else { close_editor(s) }
+        })
 }
 
 pub(super) fn save_button(s: &State, t: &'static Tokens, size: ButtonSize) -> El {

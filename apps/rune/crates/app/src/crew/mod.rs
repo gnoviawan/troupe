@@ -140,6 +140,7 @@ pub(crate) mod handoffs;
 mod hire;
 mod hire_ai;
 mod hire_form;
+mod hire_kept;
 pub(crate) mod idea_places;
 mod idea_scenes;
 pub use idea_scenes::{
@@ -238,7 +239,8 @@ pub use scenes::{
     approval_settings_sometimes_scene, approval_settings_waiting_scene, code_collapsed_scene,
     code_expanded_scene, detailed_scene, faces_done_scene,
     edit_brain_scene, edit_name_scene, faces_idle_scene, faces_working_scene, first_scene, hire_form_scene, hire_jobs_scene,
-    hire_reconnected_scene, hire_refused_scene, hire_scene, hire_signed_out_scene, let_go_scene, member_window_buttons_scene, members_scene,
+    hire_reconnected_scene, hire_refused_scene, hire_scene, hire_signed_out_scene, hire_throw_away_scene,
+    let_go_scene, member_window_buttons_scene, members_scene,
     pause_scene, paused_scene, phone_scene, simple_scene, switch_scene,
     working_scene,
 };
@@ -341,14 +343,20 @@ impl State {
         }
         if mode == WorkspaceMode::Crew && self.crew.loaded {
             if let CrewPage::Member { id } = self.crew.crew_page.clone() {
+                // The hire that was over their page is over it again.
+                let hire = self.crew_ui.editor.take_if(|e| e.id.is_none());
                 self.show_crew_member(&id);
+                if hire.is_some() {
+                    self.crew_ui.editor = hire;
+                }
             }
             self.leave_gone_group();
         }
     }
 
-    /// The user opens a Crew page (Today, a chat, Settings): an open hire page closes,
-    /// unless it is saving, so a refusal still lands in the form with its retry.
+    /// The user opens a Crew page (Today, a chat, Settings): an open hire page closes, and one that
+    /// is filled in waits for "Hire someone". One that is saving stays, so a refusal still lands in
+    /// the form with its retry.
     pub fn open_crew_page(&mut self, page: CrewPage) {
         if self
             .crew_ui
@@ -357,7 +365,9 @@ impl State {
             .is_some_and(|e| e.id.is_none() && !e.saving)
         {
             log::info!("[crew] left the hire page");
-            editor::close_editor(self);
+            if !self.keep_crew_hire() {
+                editor::close_editor(self);
+            }
         }
         self.show_crew_page(page);
     }

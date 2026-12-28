@@ -7,9 +7,12 @@ use model::chat_route::{self, Write};
 use model::crew::{CrewPage, WorkspaceMode};
 use model::code_route::CrewAt;
 use model::crew_route::{self, Place};
+use model::workspace::CrewTab;
 
 use super::apps::SettingsPage;
 use super::code_tabs::Shown;
+use super::hire_form::Editor;
+use crate::new_chat::QuickView;
 use crate::{Route, State};
 
 /// A page only a phone has, because on a computer it is the rail. In memory only: `CrewPage` is
@@ -187,7 +190,8 @@ impl State {
                 self.show_done_page(true);
             }
             Place::Hire => {
-                self.open_crew_page(page);
+                // Not a page over the form, so a filled one is not put away first.
+                self.show_crew_page(page);
                 self.edit_crew_member(None);
             }
             Place::Chat(id) => {
@@ -329,6 +333,8 @@ impl State {
         let crew = self.in_crew();
         let page = crew || self.code_crew_on_screen().iter().any(|shown| matches!(shown, Shown::Page(_)));
         let hiring = crew || self.code_hire_on();
+        // Among the panes the hire is a tab, which Back leaves open with what is in it.
+        let over = crew || self.new_chat.quick == Some(QuickView::Crew(CrewTab::Hire));
         let today = self.on_today();
         let ui = &mut self.crew_ui;
         let ideas = &mut ui.initiative;
@@ -364,6 +370,8 @@ impl State {
             super::keep_draft::leave(self, &super::group_new::FORM);
         } else if ui.groups.archived_open {
             ui.groups.archived_open = false;
+        } else if over && ui.editor.as_ref().is_some_and(Editor::filled) {
+            self.leave_hire();
         } else if let Some(edit) = ui.editor.as_ref().filter(|e| page && e.id.is_some()) {
             // A save on its way keeps the form, which shows a refusal.
             if !edit.saving {

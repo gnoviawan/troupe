@@ -6,7 +6,7 @@ use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
-use crate::tests::{present, runtime_with, showing_alpha, tap};
+use crate::tests::{present, runtime_with, showing_alpha, tap, tap_settled};
 use crate::{State, crew};
 
 fn text_of(rt: &Runtime<State>, key: &str) -> Option<String> {
@@ -126,7 +126,8 @@ fn settings_waits_under_a_hire_that_is_saving() {
     assert_eq!((editor.name.text.as_str(), editor.title.text.as_str()), ("Sari", "Writer"));
     assert_eq!(editor.role.text, typed);
 
-    tap(&mut rt, "crew-hire-cancel");
+    tap_settled(&mut rt, "crew-hire-cancel");
+    tap_settled(&mut rt, "confirm");
     assert!(present(&rt, "crew-settings-back"), "Settings was opened under it");
 }
 
