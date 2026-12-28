@@ -204,6 +204,8 @@ object ComposerFakes {
         banner = LauncherBanner.authRequired("Claude Agent", "Sign in to start chats with Claude Agent.", listOf("Use API key", "Sign in with Claude")),
     )
 
+    val launcherSavedIn = launcherTyping.copy(banner = LauncherBanner.savedIn("docs-site"))
+
     val launcherProjects = launcher.copy(sheet = LauncherSheet.Projects)
     val launcherWorkspace = launcher.copy(sheet = LauncherSheet.Workspace)
     val launcherQuick = launcher.copy(projectName = null, workspace = null)

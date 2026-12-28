@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -36,6 +37,10 @@ enum class PartsPage(val content: @Composable () -> Unit) {
     Command({ CommandPage() }),
     Controls({ ControlsPage() }),
     Model({ ModelPage() }),
+    Scope({ ScopePage() }),
+    ChatMenu({ ChatMenuPage() }),
+    ShowAll({ ShowAllPage() }),
+    Toast({ ToastPage() }),
 }
 
 @Composable
@@ -274,4 +279,82 @@ private fun ModelPage() = Box(Modifier.fillMaxSize().background(TroupeTheme.colo
         SheetRow("Work account", subtitle = "5-hour limit, 71% used, resets 18:40")
         UsageBar(0.71f, "5-hour limit", Modifier.padding(horizontal = 24.dp))
     }
+}
+
+@Composable
+private fun ScopePage() = Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) {
+    val colors = TroupeTheme.colors
+    TroupeMobileSheet(
+        visible = true,
+        onDismissRequest = {},
+        title = "Show",
+        bodyPadding = PaddingValues(0.dp),
+        bodySpacing = 0.dp,
+        actions = { HeaderAction(TroupeIcons.Settings, "Settings", {}) },
+    ) {
+        val states = buildAnnotatedString {
+            withStyle(SpanStyle(color = colors.warning)) { append("3 need you") }
+            append(", 2 working")
+        }
+        SheetRow("All chats", subtitle = states, leading = { RowTile { Icon(TroupeIcons.Layers, null, Modifier.size(17.dp), colors.secondaryForeground) } }, selected = true, onClick = {})
+        listOf("troupe-web" to "2 need you", "api-server" to "2 working", "billing-api" to "1 needs you", "docs-site" to "2 chats").forEach { (name, state) ->
+            SheetRow(
+                name,
+                subtitle = state,
+                leading = { RowTile { Text(name.take(1).uppercase(), style = TroupeTheme.typography.control, color = colors.secondaryForeground) } },
+                selected = false,
+                onClick = {},
+            )
+        }
+        SectionLabel("View", top = 14.dp)
+        Segment(
+            listOf("Inbox", "By project", "Focus").map { SegmentOption(it, it) },
+            "Inbox",
+            {},
+            "View",
+            Modifier.padding(start = TroupeLayout.SheetInset, top = 4.dp, end = TroupeLayout.SheetInset),
+        )
+    }
+}
+
+@Composable
+private fun ChatMenuPage() = Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) {
+    TroupeMobileSheet(visible = true, onDismissRequest = {}, title = "Add dark mode to settings", bodyPadding = PaddingValues(0.dp), bodySpacing = 0.dp) {
+        SheetRow("Pin", icon = TroupeIcons.Pin, onClick = {})
+        SheetRow("Rename", icon = TroupeIcons.Edit, onClick = {})
+        SheetRow("Open files", icon = TroupeIcons.Folder, value = "troupe-web", onClick = {})
+        SheetRow("Open terminal here", icon = TroupeIcons.TerminalSquare, onClick = {})
+        SheetRow("Archive", icon = TroupeIcons.Archive, onClick = {})
+        SheetRow("More", icon = TroupeIcons.MoreHorizontal, onClick = {})
+        RowDivider()
+        SheetRow("Delete chat", icon = TroupeIcons.Trash2, danger = true, onClick = {})
+    }
+}
+
+@Composable
+private fun ShowAllPage() = Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) {
+    TroupeMobileSheet(
+        visible = true,
+        onDismissRequest = {},
+        title = "The whole command",
+        path = listOf("review"),
+        bodyPadding = PaddingValues(horizontal = 20.dp),
+        tall = true,
+        footer = {
+            ButtonRow {
+                TroupeButton("Allow once", {}, size = TroupeButtonSize.Phone)
+                TroupeButton("Reject", {}, size = TroupeButtonSize.Phone, variant = TroupeButtonVariant.Secondary)
+            }
+        },
+    ) { CommandBox(List(6) { LongCommand }.joinToString("\n"), maxLines = 1_000, lineNumbers = true) }
+}
+
+@Composable
+private fun ToastPage() = Box(Modifier.fillMaxSize()) {
+    Page {
+        ListRow("Add dark mode to settings", {}, Modifier.testTag("swiped").swipeAway("Archive", TroupeIcons.Archive, {}), meta = "1h", strong = "troupe-web", quiet = "Done, 6 files changed")
+        ListRow("Write the release notes", {}, weight = RowWeight.Old, meta = "5h", strong = "docs-site", quiet = "Draft is in CHANGELOG.md")
+    }
+    TroupeToast(ToastMessage(1, "Archived", action = "Undo"), {}, Modifier.align(Alignment.BottomCenter).padding(bottom = 44.dp))
+    TroupeToast(ToastMessage(2, "Could not archive. Studio is offline.", error = true), {}, Modifier.align(Alignment.BottomCenter).padding(bottom = 200.dp))
 }

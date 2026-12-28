@@ -66,6 +66,14 @@ class FileDraftStoreTest {
     }
 
     @Test
+    fun aDraftOfAChatThatStartsKnowsItsProjectAfterARestart() = runTest {
+        val starts = setOf<DraftKey>(DraftKey.Start("host-a", "new:1", "p-web"), DraftKey.Start("host-a", "new:2", null))
+        starts.forEach { store().write(it, full) }
+        assertEquals(starts, store().hosts().keys)
+        assertEquals(setOf("host-a"), store().hosts().values.toSet())
+    }
+
+    @Test
     fun anOldDraftIsDropped() = runTest {
         store().write(chat, full)
         store().write(DraftKey.Project("p-web"), full, host = "host-b")

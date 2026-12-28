@@ -25,7 +25,7 @@ class TargetDrafts(
     private val set: (ComposerDraft) -> Unit,
 ) {
     data class Field(val projectId: String?, val draft: ComposerDraft) {
-        val key: DraftKey get() = keyOf(projectId)
+        val key: DraftKey get() = DraftKey.of(projectId)
     }
 
     /** What the words in the composer do as it turns to [to]. */
@@ -51,15 +51,16 @@ class TargetDrafts(
 
     /** The composer is about to turn to [projectId] with a starter, in place of the draft that waits there. */
     fun replaced(projectId: String?) {
-        turn = Turn.Instead(keyOf(projectId))
+        turn = Turn.Instead(DraftKey.of(projectId))
     }
 
     /** The user picked [projectId] for the words in the composer, which is about to turn to it. */
     fun picked(projectId: String?) {
         val from = field().key
-        if (from == keyOf(projectId)) return
+        val to = DraftKey.of(projectId)
+        if (from == to) return
         leave()
-        turn = Turn.Along(keyOf(projectId), from)
+        turn = Turn.Along(to, from)
     }
 
     /** The composer is about to turn to another project: what it holds stays here. */
@@ -106,9 +107,5 @@ class TargetDrafts(
         last = now
         restored = now
         set(now)
-    }
-
-    private companion object {
-        fun keyOf(projectId: String?): DraftKey = projectId?.let { DraftKey.Project(it) } ?: DraftKey.Home
     }
 }

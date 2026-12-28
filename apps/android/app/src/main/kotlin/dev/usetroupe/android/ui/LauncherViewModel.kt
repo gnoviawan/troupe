@@ -22,6 +22,7 @@ import dev.usetroupe.android.core.data.workspace.Worktree
 import dev.usetroupe.android.core.data.workspace.WorktreeApi
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.drafts.DraftKeeper
+import dev.usetroupe.android.drafts.DraftKey
 import dev.usetroupe.android.drafts.TargetDrafts
 import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.AssistLocal
@@ -43,6 +44,7 @@ import dev.usetroupe.android.feature.chat.composer.WorkspaceMode
 import dev.usetroupe.android.feature.chat.composer.reduce
 import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
 import dev.usetroupe.android.feature.projects.shell.RowStatus
+import dev.usetroupe.android.feature.projects.shell.ShellTitles
 import dev.usetroupe.android.feature.projects.shell.rowTime
 import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
@@ -98,6 +100,8 @@ private data class LauncherLocal(
     val pickerPath: List<ModelSheetRoute> = emptyList(),
     val pickerQuery: String = "",
     val error: String? = null,
+    /** Where a new chat that did not start left its message, when that is not the composer on screen. */
+    val savedIn: String? = null,
     val assist: AssistLocal = AssistLocal(),
 ) {
     /** The picks made on [agentId]. A computer without that agent shows another one, which takes none of them. */
@@ -154,7 +158,7 @@ class LauncherViewModel(
     computerName: Flow<String?> = flowOf(null),
     private val lastPicks: LaunchPicksStore = InMemoryLaunchPicksStore(),
     /** Keeps the unsent message of each project, and of none, while the app is closed. */
-    drafts: DraftKeeper? = null,
+    private val drafts: DraftKeeper? = null,
 ) : ViewModel() {
     private val local = MutableStateFlow(LauncherLocal())
     private val targets = drafts?.let {
@@ -317,11 +321,6 @@ class LauncherViewModel(
         return copy(agentKey = last.agentId, picks = last.withoutRisk())
     }
 
-    /** [draft] was typed in the composer of a chat that did not start: it joins the launcher's. */
-    fun keep(draft: ComposerDraft) {
-        if (!draft.isBlank) local.update { it.showing(it.draft.backBefore(draft)) }
-    }
-
     fun onEvent(event: LauncherEvent) {
         // The first tap took the draft; the state behind a second one can still show it.
         if (event == LauncherEvent.Launch && local.value.draft.isBlank) return
@@ -343,7 +342,7 @@ class LauncherViewModel(
             is LauncherEvent.PickProject -> {
                 targets?.picked(event.projectId)
                 local.update {
-                    if (it.projectId == event.projectId) it else it.copy(projectId = event.projectId, place = PlacePick(), error = null).recalling(event.projectId)
+                    if (it.projectId == event.projectId) it else it.copy(projectId = event.projectId, place = PlacePick(), error = null, savedIn = null).recalling(event.projectId)
                 }
             }
             LauncherEvent.OpenProjects, LauncherEvent.OpenWorkspace -> placesRead.update { it + 1 }
@@ -424,7 +423,7 @@ class LauncherViewModel(
 
     /**
      * Starts the chat on exactly what the pill shows ([shown]). The chat shows at once, with
-     * [prompt] in it; [restore] comes back here when it does not start.
+     * [prompt] in it; [restore] comes back to its project when it does not start.
      */
     private fun launch(prompt: OutgoingPrompt, shown: LauncherUiState, restore: ComposerDraft) {
         val ws = sessions.workspace.value ?: return
@@ -437,11 +436,11 @@ class LauncherViewModel(
         val modeId = modes.firstOrNull()?.value?.takeIf { it.isNotEmpty() }
         val effort = efforts.firstOrNull()?.let { it.id to JsonPrimitive(it.value) }
         val stage = PendingSend.Stage.Starting(TranscriptAgent(entry.name, ChatMapping.logo(entry)))
-        val start = ChatStart.of(prompt.pending(PendingSend.newTurn(), restore, stage), project, entry, controlsNow(ws, entry, l), clock())
+        val start = ChatStart.of(prompt.pending(PendingSend.newTurn(), restore, stage), project, entry, controlsNow(ws, entry, l), ws.hostId, clock())
             .let { it.copy(chat = it.chat.copy(worktreeBranch = l.place.place.branchIn(shown.workspace))) }
         val picks = l.picksOn(entry.configId)
         // The choices leave with the chat: the next one needs its own yes to Bypass and its own worktree.
-        local.update { it.copy(draft = ComposerDraft(), picks = it.picks?.withoutRisk(), place = PlacePick(), error = null) }
+        local.update { it.copy(draft = ComposerDraft(), picks = it.picks?.withoutRisk(), place = PlacePick(), error = null, savedIn = null) }
         _starts.update { it + (start.id to start) }
         _nav.tryEmit(LauncherNav.Starting(start.id))
         viewModelScope.launch {
@@ -454,7 +453,7 @@ class LauncherViewModel(
                     } else {
                         l.place.copy(createId = WorktreeApi.newCommandId())
                     }
-                    return@launch failed(start, restore, made.worktreeError(), ws, l.copy(place = place))
+                    return@launch failed(start, project?.name, made.worktreeError(), ws, l.copy(place = place))
                 }
             }
             // A name that was taken got another one.
@@ -480,7 +479,7 @@ class LauncherViewModel(
                 is NewChatResult.Failed -> {
                     // The worktree is there now, so Retry runs in it and does not make a second one.
                     val place = if (worktree == null) l.place else l.place.copy(place = LaunchPlace.Existing(worktree))
-                    failed(start, restore, result.message ?: "The agent did not start.", ws, l.copy(place = place))
+                    failed(start, project?.name, result.message ?: "The agent did not start.", ws, l.copy(place = place))
                 }
             }
         }
@@ -503,20 +502,28 @@ class LauncherViewModel(
     }
 
     /**
-     * The chat did not start: its message is back in the field, under the reason, and with it what
-     * was [chosen] for it on [ws], unless the user has picked something since; another Send is no
-     * pick. The folder comes back also next to other text, since the message was meant for it. The
-     * mode comes only with its folder, and never over a message that is being written.
+     * The chat did not start: its message, and what was typed in it since, go back to the composer of
+     * the project it was sent in. Only when that one is on screen is there something to try again, and
+     * then what was [chosen] for it on [ws] comes back too, unless the user has picked something
+     * since; another Send is no pick. The folder comes back also next to other text, since the message
+     * was meant for it. The mode comes only with its folder, and never over a message that is being written.
      */
-    private fun failed(start: ChatStart, restore: ComposerDraft, reason: String, ws: HostWorkspace, chosen: LauncherLocal) {
-        val here = sessions.workspace.value?.hostId == ws.hostId
-        local.update {
-            val folder = here && it.projectId == chosen.projectId && !it.place.picked
-            it.showing(restore.backBefore(it.draft)).copy(
-                error = reason,
-                place = if (folder) chosen.place else it.place,
-                picks = if (folder && it.draft.isBlank && it.picks == chosen.picks?.withoutRisk()) chosen.picks else it.picks,
-            )
+    private suspend fun failed(start: ChatStart, projectName: String?, reason: String, ws: HostWorkspace, chosen: LauncherLocal) {
+        val back = start.send.restore.backBefore(drafts?.take(start.draftKey) ?: ComposerDraft())
+        if (drafts == null || local.value.projectId == chosen.projectId) {
+            val here = sessions.workspace.value?.hostId == ws.hostId
+            local.update {
+                val folder = here && it.projectId == chosen.projectId && !it.place.picked
+                it.showing(back.backBefore(it.draft)).copy(
+                    error = reason,
+                    savedIn = null,
+                    place = if (folder) chosen.place else it.place,
+                    picks = if (folder && it.draft.isBlank && it.picks == chosen.picks?.withoutRisk()) chosen.picks else it.picks,
+                )
+            }
+        } else {
+            drafts.giveBack(DraftKey.of(chosen.projectId), back, start.hostId)
+            local.update { if (it.projectId == chosen.projectId) it else it.copy(error = null, savedIn = projectName ?: ShellTitles.QUICK_CHAT) }
         }
         _starts.update { it - start.id }
     }
@@ -557,6 +564,7 @@ class LauncherViewModel(
             )
         }
         val banner = l.error?.let { LauncherBanner.setupFailed(entry?.name ?: "Agent", "Could not start", it) }
+            ?: l.savedIn?.let { LauncherBanner.savedIn(it) }
             ?: ChatMapping.banner(entry)
         return LauncherUiState(
             projectName = project?.name,
