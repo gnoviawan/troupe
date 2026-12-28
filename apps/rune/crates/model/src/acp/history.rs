@@ -528,7 +528,7 @@ impl State {
                     session.agent_id = live;
                     session.replaying = Some(None);
                 }
-                // It runs on its own model, which no heal may change.
+                // Crew's chat runs on the model the host gave it, which no heal may change.
                 self.book.reopened.keep(&session_id);
                 self.end_reopen(id, open.keep_error, fx);
                 return self.finish_open(id, None, fx);
