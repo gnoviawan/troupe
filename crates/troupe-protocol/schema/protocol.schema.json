@@ -1492,13 +1492,7 @@
     },
     "CrewWorkAnswer": {
       "description": "A press on the card of a job. `go_on`: start, or go on after it stood\nstill. `no`: leave an offer. `stop`: end the job, with the round that runs.\n`look_now`: do not wait for `nextAt`.",
-      "enum": [
-        "go_on",
-        "no",
-        "stop",
-        "look_now",
-        "unknown"
-      ],
+      "enum": ["go_on", "no", "stop", "look_now", "unknown"],
       "type": "string"
     },
     "CrewWorkAnswerPayload": {
@@ -1523,21 +1517,12 @@
           "type": "string"
         }
       },
-      "required": [
-        "workId",
-        "rev",
-        "answer"
-      ],
+      "required": ["workId", "rev", "answer"],
       "type": "object"
     },
     "CrewWorkFound": {
       "description": "What the host found of the proof of a part: `seen`, `unchecked` (it is only\nthe member's word) or `missing` (the file is not there, so the part is not\ndone). A client shows `unknown` like `unchecked`.",
-      "enum": [
-        "seen",
-        "unchecked",
-        "missing",
-        "unknown"
-      ],
+      "enum": ["seen", "unchecked", "missing", "unknown"],
       "type": "string"
     },
     "CrewWorkPart": {
@@ -1564,22 +1549,12 @@
           "type": "string"
         }
       },
-      "required": [
-        "text",
-        "done"
-      ],
+      "required": ["text", "done"],
       "type": "object"
     },
     "CrewWorkPhase": {
       "description": "What a `working` job does now: `round` (the member works on it), `last_look`\n(it checks once more what it calls done), `needs_you` (the round waits for a\nyes or an answer), `free_place` (the round waits until the member is free)\nor `your_message` (a message of the person goes first).",
-      "enum": [
-        "round",
-        "last_look",
-        "needs_you",
-        "free_place",
-        "your_message",
-        "unknown"
-      ],
+      "enum": ["round", "last_look", "needs_you", "free_place", "your_message", "unknown"],
       "type": "string"
     },
     "CrewWorkReply": {
@@ -1589,21 +1564,12 @@
           "$ref": "#/$defs/CrewWork"
         }
       },
-      "required": [
-        "work"
-      ],
+      "required": ["work"],
       "type": "object"
     },
     "CrewWorkState": {
       "description": "Where a job stands. `offered`: a person has to say yes before anything\nstarts. `working`: rounds follow each other, see `phase`. `waiting`: it goes\non by itself at `nextAt`. `halted`: it stands still for `why` until a person\nanswers. `ended`: it is over for `why`. A client shows `unknown` as a job\nthat stands still.",
-      "enum": [
-        "offered",
-        "working",
-        "waiting",
-        "halted",
-        "ended",
-        "unknown"
-      ],
+      "enum": ["offered", "working", "waiting", "halted", "ended", "unknown"],
       "type": "string"
     },
     "CrewWorkWhy": {
@@ -1643,10 +1609,7 @@
           "type": "array"
         }
       },
-      "required": [
-        "works",
-        "removed"
-      ],
+      "required": ["works", "removed"],
       "type": "object"
     },
     "CrewWorksWatchState": {
@@ -1659,9 +1622,7 @@
           "type": "array"
         }
       },
-      "required": [
-        "works"
-      ],
+      "required": ["works"],
       "type": "object"
     },
     "DeleteSessionPayload": {

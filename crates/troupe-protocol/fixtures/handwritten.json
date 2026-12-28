@@ -4600,15 +4600,9 @@
           "state": "working",
           "rounds": 3,
           "roundsMax": 10,
-          "roundTurns": [
-            "crew-round-1",
-            "crew-round-2",
-            "crew-round-3"
-          ],
+          "roundTurns": ["crew-round-1", "crew-round-2", "crew-round-3"],
           "workedMs": 300000,
-          "answers": [
-            "stop"
-          ],
+          "answers": ["stop"],
           "createdAt": 1766966400000,
           "phase": "round",
           "workingSince": 1766966800000
@@ -4643,16 +4637,9 @@
             "said": "The other shops have no website.",
             "rounds": 3,
             "roundsMax": 10,
-            "roundTurns": [
-              "crew-round-4",
-              "crew-round-5",
-              "crew-round-6"
-            ],
+            "roundTurns": ["crew-round-4", "crew-round-5", "crew-round-6"],
             "workedMs": 240000,
-            "answers": [
-              "go_on",
-              "stop"
-            ],
+            "answers": ["go_on", "stop"],
             "createdAt": 1766966400000
           }
         }
@@ -4690,15 +4677,10 @@
             "words": "keep going until everyone answered",
             "rounds": 1,
             "roundsMax": 10,
-            "roundTurns": [
-              "crew-round-8"
-            ],
+            "roundTurns": ["crew-round-8"],
             "workedMs": 90000,
             "nextAt": 1766970000000,
-            "answers": [
-              "look_now",
-              "stop"
-            ],
+            "answers": ["look_now", "stop"],
             "createdAt": 1766966400000
           }
         }
@@ -6827,10 +6809,7 @@
             "roundsMax": 10,
             "roundTurns": [],
             "workedMs": 0,
-            "answers": [
-              "go_on",
-              "no"
-            ],
+            "answers": ["go_on", "no"],
             "createdAt": 1766966400000
           },
           {
@@ -6852,15 +6831,10 @@
             "words": "keep going until everyone answered",
             "rounds": 1,
             "roundsMax": 10,
-            "roundTurns": [
-              "crew-round-8"
-            ],
+            "roundTurns": ["crew-round-8"],
             "workedMs": 90000,
             "nextAt": 1766970000000,
-            "answers": [
-              "look_now",
-              "stop"
-            ],
+            "answers": ["look_now", "stop"],
             "createdAt": 1766966400000
           },
           {
@@ -6878,16 +6852,9 @@
             "said": "The other shops have no website.",
             "rounds": 3,
             "roundsMax": 10,
-            "roundTurns": [
-              "crew-round-4",
-              "crew-round-5",
-              "crew-round-6"
-            ],
+            "roundTurns": ["crew-round-4", "crew-round-5", "crew-round-6"],
             "workedMs": 240000,
-            "answers": [
-              "go_on",
-              "stop"
-            ],
+            "answers": ["go_on", "stop"],
             "createdAt": 1766966400000
           }
         ]
@@ -6942,15 +6909,9 @@
             "state": "working",
             "rounds": 3,
             "roundsMax": 10,
-            "roundTurns": [
-              "crew-round-1",
-              "crew-round-2",
-              "crew-round-3"
-            ],
+            "roundTurns": ["crew-round-1", "crew-round-2", "crew-round-3"],
             "workedMs": 300000,
-            "answers": [
-              "stop"
-            ],
+            "answers": ["stop"],
             "createdAt": 1766966400000,
             "phase": "round",
             "workingSince": 1766966800000
@@ -6975,10 +6936,7 @@
             "words": "keep going until everyone answered",
             "rounds": 2,
             "roundsMax": 10,
-            "roundTurns": [
-              "crew-round-8",
-              "crew-round-9"
-            ],
+            "roundTurns": ["crew-round-8", "crew-round-9"],
             "workedMs": 120000,
             "answers": [],
             "createdAt": 1766966400000,
@@ -6986,9 +6944,7 @@
             "endedAt": 1766970060000
           }
         ],
-        "removed": [
-          "work-3"
-        ]
+        "removed": ["work-3"]
       }
     }
   },
