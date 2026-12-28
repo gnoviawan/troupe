@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.feature.chat.connectors.ConnectorFakes
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -61,9 +62,16 @@ class AddSheetScreenshotTest {
             }
         }
 
-    private fun capture(name: String) = composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/add/$name.png")
+    private fun capture(name: String) {
+        // The logos of the connectors are drawn off the main thread.
+        repeat(3) {
+            Thread.sleep(100)
+            composeRule.waitForIdle()
+        }
+        composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/add/$name.png")
+    }
 
-    private fun picture(name: String, assist: ComposerAssist = MenuFakes.add, recent: RecentPhotos = RecentPhotos.Shown(photos), attached: Set<String> = emptySet(), dark: Boolean = true) {
+    private fun picture(name: String, assist: ComposerAssist = ConnectorFakes.add, recent: RecentPhotos = RecentPhotos.Shown(photos), attached: Set<String> = emptySet(), dark: Boolean = true) {
         sheet(assist, recent, attached, dark)
         capture(name)
     }

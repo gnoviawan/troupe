@@ -51,7 +51,7 @@ val LocalRowEnd = compositionLocalOf { TroupeLayout.RowEnd }
 private const val LARGE_TEXT = 1.5f
 
 @Composable
-internal fun largeText(): Boolean = LocalDensity.current.fontScale >= LARGE_TEXT
+fun largeText(): Boolean = LocalDensity.current.fontScale >= LARGE_TEXT
 
 /** A name on one line that fades at the end; two lines at a large text size. */
 @Composable

@@ -1,0 +1,79 @@
+# V15: the connectors behind the composer's +. One that is on is turned off there, and the chat that
+# starts next does not get it: the fake agent says what the host gave it. In that chat it goes on
+# again, the page says that the chat keeps the old list, and Restart chat gives it the one of now.
+# Pass screenshots: connectors-page, connectors-off, connectors-old-list, connectors-restarted.
+appId: ${APP_ID}
+onFlowComplete:
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /connectors/seed
+---
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /connectors/seed?servers=1
+- runFlow: common/workspace.yaml
+- runFlow: common/home-agent.yaml
+- tapOn: "Start a task"
+- inputText: "[CONNECTORS] V15 without notes"
+- tapOn: "Add to chat"
+- extendedWaitUntil:
+    visible: "1 on"
+    timeout: 15000
+- tapOn: "Connectors"
+- extendedWaitUntil:
+    visible: "(?s)For every chat you start next on .*"
+    timeout: 10000
+- assertVisible: "Docs"
+- assertVisible: "Switched off"
+- takeScreenshot: connectors-page
+- tapOn: "Notes"
+- waitForAnimationToEnd
+- takeScreenshot: connectors-off
+- back
+- extendedWaitUntil:
+    visible: "0 on"
+    timeout: 10000
+- back
+- extendedWaitUntil:
+    notVisible: "Files on this phone"
+    timeout: 5000
+- tapOn: "Start chat"
+- extendedWaitUntil:
+    visible: "(?s).*Connectors here: none\\..*"
+    timeout: 60000
+
+- tapOn: "Add to chat"
+- tapOn: "Connectors"
+- extendedWaitUntil:
+    visible: "(?s)This chat uses the ones that are on\\..*"
+    timeout: 20000
+- tapOn: "Notes"
+- extendedWaitUntil:
+    visible: "This chat keeps the old list until it restarts."
+    timeout: 20000
+- takeScreenshot: connectors-old-list
+- tapOn: "Restart chat"
+- extendedWaitUntil:
+    visible: "(?s)This chat uses the ones that are on\\..*"
+    timeout: 60000
+- takeScreenshot: connectors-restarted
+- back
+- back
+- extendedWaitUntil:
+    notVisible: "Files on this phone"
+    timeout: 5000
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[CONNECTORS] and now"
+- extendedWaitUntil:
+    visible: "(?s).*Connectors here: Notes stdio NOTES_KEY\\..*"
+    timeout: 60000
+- back
+- runFlow: common/home.yaml
+- runFlow:
+    file: common/delete-chat.yaml
+    env:
+      MATCH: V15 without notes

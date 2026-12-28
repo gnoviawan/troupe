@@ -28,6 +28,9 @@ class HostConnectors(
     /** Status, tools, icons and sign-in. */
     val services: ConnectorServices = ConnectorServices(WorkspaceHttp { link.request(WsMethods.HttpInvoke, it) })
 
+    /** Whether the connectors work, and their logos: one answer for every screen that shows them. */
+    val health: ConnectorHealth = ConnectorHealth(services, catalog, scope)
+
     /** Answers to the install requests of agents. */
     val requests: AgentInstalls = AgentInstalls(link, onInstallGone)
 

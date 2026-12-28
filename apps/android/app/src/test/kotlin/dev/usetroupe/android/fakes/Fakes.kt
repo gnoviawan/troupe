@@ -68,17 +68,18 @@ import dev.usetroupe.android.core.model.PersistedSessionStatus
 import dev.usetroupe.android.core.model.PlanEntry
 import dev.usetroupe.android.core.model.PlanEntryPriority
 import dev.usetroupe.android.core.model.PlanEntryStatus
+import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.ProjectId
+import dev.usetroupe.android.core.model.ToolCallContent
+import dev.usetroupe.android.core.model.ToolCallLocation
+import dev.usetroupe.android.core.model.ToolCallStatus
+import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.core.model.SessionConfigOption
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.SessionMode
 import dev.usetroupe.android.core.model.SessionModeState
 import dev.usetroupe.android.core.model.SessionModel
 import dev.usetroupe.android.core.model.SessionModelState
-import dev.usetroupe.android.core.model.ToolCallContent
-import dev.usetroupe.android.core.model.ToolCallLocation
-import dev.usetroupe.android.core.model.ToolCallStatus
-import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.net.connect.ConnectRouteKind
 import dev.usetroupe.android.core.net.ws.RequestFailure
@@ -508,6 +509,7 @@ class FakeWorkspace(
     override val chatsLoaded = MutableStateFlow(true)
     override val agentEntries = MutableStateFlow(entries)
     override val cards = MutableStateFlow(false)
+    override var composerConnectors: FakeConnectors? = null
     override var devices: DevicesApi? = null
     override val cardsKnown = MutableStateFlow(true)
 
@@ -648,6 +650,8 @@ class FakeWorkspace(
 
     /** Holds the answer to a [storedControls] read back. */
     var beforeStoredControls: suspend () -> Unit = {}
+
+    override val movingChats = MutableStateFlow<Map<SessionId, AccountId>>(emptyMap())
 
     /** What the computer has of a chat that is not open, by session; one that is not here cannot be read. */
     val tails = mutableMapOf<String, TranscriptModel>()

@@ -10,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -18,6 +19,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation3.ui.NavDisplay
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.TroupeToast
 import dev.usetroupe.android.feature.hosts.DevicePendingScreen
 import dev.usetroupe.android.feature.hosts.OfflineHostScreen
 import dev.usetroupe.android.feature.hosts.RemotePolicyOffScreen
@@ -26,6 +28,7 @@ import dev.usetroupe.android.feature.projects.shell.ShellOverlays
 import dev.usetroupe.android.feature.projects.shell.Tab
 import dev.usetroupe.android.feature.projects.shell.ToastFloor
 import dev.usetroupe.android.feature.projects.shell.TroupeTabBar
+import dev.usetroupe.android.feature.projects.shell.overToastFloor
 import dev.usetroupe.android.feature.projects.shell.toastFloor
 import dev.usetroupe.android.ui.Gate
 import dev.usetroupe.android.ui.HostCover
@@ -110,6 +113,8 @@ fun TroupeApp(
                 ShellCover(app, covering = top?.inWorkspace == true)
                 val shell by vms.shell.state.collectAsStateWithLifecycle()
                 ShellOverlays(shell, app.onShell, changes = { vms.shell.projectChanges.collectAsStateWithLifecycle().value })
+                val notice by vms.connectors.toast.collectAsStateWithLifecycle()
+                TroupeToast(notice, vms.connectors::toastGone, Modifier.align(Alignment.BottomCenter).overToastFloor())
             }
         }
     }
