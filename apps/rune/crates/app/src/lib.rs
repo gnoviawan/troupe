@@ -1509,7 +1509,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_source_tick();
     changed |= state.crew_initiative_poll(tx);
     state.about_tab_poll(tx);
-    state.crew_apart_tick(tx);
+    changed |= state.crew_apart_tick(tx);
     changed |= state.crew_rooms_tick();
     let (files_changed, next_file_line) = state.crew_outbox_tick(now);
     changed |= files_changed;
@@ -1521,6 +1521,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= read_changed;
     state.crew_rooms_keep(tx);
     changed |= state.crew_activity_poll(tx);
+    changed |= state.crew_work_way_tick(tx);
     changed |= state.crew_intro_tick();
     changed |= state.crew_approvals_tick(now, tx);
     state.crew_approval_settings_tick();

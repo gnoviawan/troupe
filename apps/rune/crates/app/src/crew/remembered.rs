@@ -22,6 +22,7 @@ use super::group_transcript::Page;
 use super::local_time;
 use super::members::Call;
 use super::talk::Look;
+use super::works_group::Spot;
 use crate::State;
 use crate::sync::Pending;
 
@@ -135,10 +136,11 @@ impl State {
 /// What the turn with the chat's own id `turn` left behind, for under its answer: the job it goes on
 /// with, a routine it suggested, then what it left in the notes. None when it left nothing. One
 /// question at a time: a routine waits until the job is over.
-fn under(s: &State, look: Look, chat: &str, turn: &str, placed: impl Fn(&str) -> bool) -> Option<El> {
+fn under(s: &State, look: Look, chat: &str, turn: &str, spot: Spot<'_>, placed: impl Fn(&str) -> bool) -> Option<El> {
     let noted = in_notes(s, look, chat, turn, &placed);
-    let works = super::works_card::under(s, look, chat, turn);
-    let suggested = if s.crew_ui.works.stands_open(chat, turn) { None } else { super::suggested::under(s, look, chat, turn, placed) };
+    let works = super::works_card::under(s, look, chat, turn, spot);
+    let asks = s.works_here(chat, turn, spot.group()).any(|work| !model::crew_works::is_over(work));
+    let suggested = if asks { None } else { super::suggested::under(s, look, chat, turn, placed) };
     let mut left: Vec<El> = [works, suggested, noted].into_iter().flatten().collect();
     if left.len() < 2 {
         return left.pop();
@@ -255,7 +257,7 @@ fn change(s: &State, look: Look, change: &CrewRemembered, whole: bool, marked: b
     col().key(format!("crew-remembered-one-{}", change.id)).w_full().child(line).children(under.collect::<Vec<_>>())
 }
 
-fn has_turn(messages: &[ChatMessage], turn: &str) -> bool {
+pub(super) fn has_turn(messages: &[ChatMessage], turn: &str) -> bool {
     messages.iter().any(|message| turn_id(&message.id).as_deref() == Some(turn))
 }
 
@@ -295,7 +297,7 @@ impl<'a> Told<'a> {
     }
 
     fn line(&self, turn: &str) -> Option<El> {
-        let line = under(self.s, self.look, self.chat, turn, |id| has_turn(self.messages, id))?;
+        let line = under(self.s, self.look, self.chat, turn, Spot::chat(self.s, self.chat), |id| has_turn(self.messages, id))?;
         Some(line.pl(if self.look.phone { 0.0 } else { super::transcript::FACE + 12.0 }))
     }
 }
@@ -308,7 +310,7 @@ fn entry(turn: &str) -> Option<&str> {
 /// The line under a teammate's answer in a group.
 pub(super) fn in_group(p: &Page, turn: &Turn) -> Option<El> {
     let (chat, own) = turn.chat_id.as_deref().zip(turn.chat_turn_id.as_deref())?;
-    under(p.s, p.look(), chat, own, |id| entry(id).is_some_and(|id| p.room.room.turn(id).is_some()))
+    under(p.s, p.look(), chat, own, Spot::Group(p), |id| entry(id).is_some_and(|id| p.room.room.turn(id).is_some()))
 }
 
 impl State {
@@ -326,7 +328,7 @@ pub(crate) fn member_noted(s: &State, session: Option<&str>) -> Option<Noted<Sta
     s.crew_chat_member(&session)?;
     Some(std::rc::Rc::new(move |s: &State, t: &'static theme::Tokens, asked: &str, phone: bool| {
         let messages = s.session.chat.acp.messages.get(&session).map_or(&[][..], Vec::as_slice);
-        under(s, Look { t, phone }, &session, &turn_id(asked)?, |id| has_turn(messages, id))
+        under(s, Look { t, phone }, &session, &turn_id(asked)?, Spot::chat(s, &session), |id| has_turn(messages, id))
     }))
 }
 

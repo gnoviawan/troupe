@@ -15,8 +15,8 @@ use crate::crew_room_words::duration;
 pub const SCOPE: &str = "works";
 /// How many rounds an offer can allow.
 pub const ROUNDS: [u32; 3] = [5, 10, 25];
-/// With more parts than this, those that are done are one row.
-const MANY: usize = 8;
+/// With more rows than this, those that are done are one row.
+pub const MANY: usize = 8;
 
 /// The jobs the host told of, the oldest first.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -80,6 +80,21 @@ impl Works {
         self.works.iter().filter(move |work| work.chat_id == chat && work.turn_id == turn)
     }
 
+    /// The job that the turn `turn` of `chat` worked for: as one of its rounds, else as the answer it
+    /// began with. Each turn has one at most, so what it handed on stands in one card.
+    #[must_use]
+    pub fn of_turn(&self, chat: &str, turn: &str) -> Option<&CrewWork> {
+        let find = |is: &dyn Fn(&CrewWork) -> bool| self.works.iter().rev().find(|work| work.chat_id == chat && !is_line(work) && is(work));
+        find(&|work| work.round_turns.iter().any(|round| round == turn)).or_else(|| find(&|work| work.turn_id == turn))
+    }
+
+    /// The turns whose hand-offs stand in the card of `work`, in the order they ran.
+    pub fn turns_of<'a>(&'a self, work: &'a CrewWork) -> impl Iterator<Item = &'a str> {
+        let rounds = work.round_turns.iter().filter(move |round| **round != work.turn_id);
+        let turns = std::iter::once(&work.turn_id).chain(rounds).map(String::as_str);
+        turns.filter(move |turn| self.of_turn(&work.chat_id, turn).is_some_and(|of| of.id == work.id))
+    }
+
     /// The job that goes on in `chat`, or goes on by itself later. A chat has one at most.
     #[must_use]
     pub fn running_in(&self, chat: &str) -> Option<&CrewWork> {
@@ -91,6 +106,18 @@ impl Works {
 #[must_use]
 pub fn goes_on(work: &CrewWork) -> bool {
     matches!(work.state, Is::Working | Is::Waiting)
+}
+
+/// Whether a job began and is not over. An offer is only a question, which may never be answered.
+#[must_use]
+pub fn is_begun(work: &CrewWork) -> bool {
+    !matches!(work.state, Is::Offered | Is::Ended)
+}
+
+/// Whether a job stands still until the person does something.
+#[must_use]
+pub fn needs_you(work: &CrewWork) -> bool {
+    work.state == Is::Halted || (work.state == Is::Working && work.phase == Some(Phase::NeedsYou))
 }
 
 #[must_use]

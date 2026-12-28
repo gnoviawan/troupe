@@ -335,6 +335,8 @@ pub use work_scenes::{code_work_scene, group_stray_scene, work_asked_scene, work
 mod work_view;
 mod works;
 mod works_card;
+mod works_group;
+pub(crate) use works_group::watched as watched_talk;
 mod works_scenes;
 pub use works_scenes::{
     code_until_scene, group_until_scene, until_between_scene, until_done_scene, until_done_unchecked_scene, until_last_look_scene,

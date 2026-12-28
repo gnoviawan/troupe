@@ -13,6 +13,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::form_rows::{error, picker, pressed};
 use super::talk::{self, Look};
+use super::works_group::{self, Spot};
 use super::{local_time, routine_parts, works as state};
 use crate::ids::now_ms;
 use crate::{Route, State};
@@ -26,17 +27,19 @@ const GAP: f32 = 10.0;
 const INDENT: f32 = 20.0;
 
 /// The jobs whose card stands under the answer of `turn`. None when there is none.
-pub(super) fn under(s: &State, look: Look, chat: &str, turn: &str) -> Option<El> {
-    let cards: Vec<El> = s.crew_ui.works.list.under(chat, turn).map(|work| Card::of(s, look, work).view()).collect();
+pub(super) fn under(s: &State, look: Look, chat: &str, turn: &str, spot: Spot<'_>) -> Option<El> {
+    let works = s.works_here(chat, turn, spot.group());
+    let cards: Vec<El> = works.map(|work| works_group::watched(Card::of(s, look, work, spot).view(), works_group::card_key(&work.id))).collect();
     (!cards.is_empty()).then(|| col().key(format!("crew-works-{chat}-{turn}")).w_full().gap(6.0).children(cards))
 }
 
-struct Card<'a> {
-    s: &'a State,
-    look: Look,
-    work: &'a CrewWork,
+pub(super) struct Card<'a> {
+    pub(super) s: &'a State,
+    pub(super) look: Look,
+    pub(super) work: &'a CrewWork,
+    pub(super) spot: Spot<'a>,
     member: Option<&'a CrewMemberView>,
-    name: &'a str,
+    pub(super) name: &'a str,
     /// Whether the teammate or the crew is paused.
     paused: bool,
     /// Without a link the card says what was last known, and takes no press.
@@ -48,7 +51,7 @@ struct Card<'a> {
 }
 
 impl<'a> Card<'a> {
-    fn of(s: &'a State, look: Look, work: &'a CrewWork) -> Self {
+    fn of(s: &'a State, look: Look, work: &'a CrewWork, spot: Spot<'a>) -> Self {
         let ui = &s.crew_ui.works;
         let member = s.crew.members.iter().find(|m| m.id == work.member_id).or_else(|| s.crew.past_member(&work.chat_id));
         let name = member.map_or("Your teammate", |m| m.name.as_str());
@@ -56,7 +59,7 @@ impl<'a> Card<'a> {
         let (trouble, blocks) = ui.trouble(work, name).map_or((None, false), |(words, blocks)| (Some(words), blocks));
         presses.retain(|press| !blocks || press.answer != Answer::GoOn);
         let paused = routine_parts::held(s, &work.member_id, now_ms() as i64);
-        Self { s, look, work, member, name, paused, live: super::today::link_live(s), presses, trouble }
+        Self { s, look, work, spot, member, name, paused, live: super::today::link_live(s), presses, trouble }
     }
 
     fn view(&self) -> El {
@@ -66,16 +69,17 @@ impl<'a> Card<'a> {
         } else {
             let mut parts = vec![self.head()];
             parts.extend(self.rows());
+            parts.extend(self.handed_on());
             parts.extend(self.foot());
             let lined = parts.into_iter().enumerate();
             let lined = lined.map(|(n, part)| if n == 0 { part } else { part.border_sides([1.0, 0.0, 0.0, 0.0], c.border) });
             col().w_full().radius(10.0).fill(c.card).border(1.0, c.border).children(lined.collect::<Vec<_>>())
         };
-        let out = out.key(format!("crew-work-{}", self.work.id)).role("group").label(self.work.goal.clone());
+        let out = out.key(works_group::card_key(&self.work.id)).role("group").label(self.work.goal.clone());
         if self.live { out } else { out.opacity(0.6) }
     }
 
-    fn key(&self, what: &str) -> String {
+    pub(super) fn key(&self, what: &str) -> String {
         format!("crew-work-{what}-{}", self.work.id)
     }
 
@@ -153,7 +157,7 @@ impl<'a> Card<'a> {
         if !rows.done.is_empty() {
             let key = self.key("done");
             let open = self.s.session.chat.reader.is_tool_open(&key);
-            out.push(self.done(key, rows.done.len(), open));
+            out.push(self.done(key, format!("{} done", rows.done.len()), open));
             out.extend(rows.done.iter().filter(|_| open).map(|n| self.part(*n)));
         }
         if out.is_empty() {
@@ -191,13 +195,13 @@ impl<'a> Card<'a> {
             .on_press(move |s: &mut State| s.session.chat.reader.toggle_tool(&key))
     }
 
-    /// The parts that are done, behind one row when there are many.
-    fn done(&self, key: String, count: usize, open: bool) -> El {
+    /// What is done, behind one row when there is much of it.
+    pub(super) fn done(&self, key: String, said: String, open: bool) -> El {
         let c = &self.look.t.colors;
-        let words = text(format!("{count} done")).font(self.look.body(400.0)).color(c.muted_foreground);
+        let words = text(said.clone()).font(self.look.body(400.0)).color(c.muted_foreground);
         let arrow = icon(if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT }, 14.0).color(c.muted_foreground).a11y_hidden();
         let line = self.row(icon(&i::CHECK, MARK).color(c.success), words, arrow);
-        col().key("done").role("listitem").w_full().child(self.opens(line, key, open).label(format!("{count} done")))
+        col().key("done").role("listitem").w_full().child(self.opens(line, key, open).label(said))
     }
 
     fn part(&self, n: usize) -> El {

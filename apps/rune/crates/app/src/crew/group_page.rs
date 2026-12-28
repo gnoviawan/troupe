@@ -33,7 +33,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: 
     }
     let panel = super::group_side::panel(s, phone);
     let bar = if phone { phone_header(s, t, &group, layer) } else { header(s, t, &group, panel) };
-    let out = out.strip().bar(bar).child(conversation(s, t, &group, phone)).children(foot(s, t, &group, phone));
+    let out = out.strip().bar(bar).children(super::apart_row::over_group(s, t, &group, phone)).child(conversation(s, t, &group, phone)).children(foot(s, t, &group, phone));
     if panel == Panel::Open { super::group_side::beside(out, s, t, &group, layer) } else { out }
 }
 
