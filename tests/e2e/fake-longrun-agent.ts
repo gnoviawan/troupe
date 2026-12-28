@@ -100,7 +100,8 @@
  *   options), `[ASK:question]` or `[ASK:elicitation]` sends the matching
  *   agent-to-client request. When the client answers, the agent streams one
  *   chunk `[ANSWERED <kind> <outcome>]` (outcome: the chosen optionId, the
- *   chosen values, the elicitation action, or `cancelled`).
+ *   chosen values, the elicitation action, or `cancelled`). `[ASK:plan]` is a
+ *   permission request to leave plan mode, with a six-step plan as its input.
  *
  * Mobile approval edge states suite (additive): every `[ASK:<kind>]` accepts
  * an optional delay, `[ASK:<kind>:<seconds>]`, so the request can reach a chat
@@ -623,10 +624,16 @@ function reportUsage(sessionId: string): void {
   update(70_000, { cost: { amount: 0.0421, currency: 'USD' } })
 }
 
-type AskKind = 'permission' | 'permission-none' | 'question' | 'elicitation' | 'elicitation-boolean'
+type AskKind =
+  | 'permission'
+  | 'permission-none'
+  | 'plan'
+  | 'question'
+  | 'elicitation'
+  | 'elicitation-boolean'
 
 const ASK_MARKER =
-  /\[ASK:(permission-none|permission|question|elicitation-boolean|elicitation)(?::(\d+(?:\.\d+)?))?\]/
+  /\[ASK:(permission-none|permission|plan|question|elicitation-boolean|elicitation)(?::(\d+(?:\.\d+)?))?\]/
 
 /** The agent-to-client request an `[ASK:<kind>]` marker asks for, else null. */
 function askKind(prompt: JsonValue | undefined): AskKind | null {
@@ -643,6 +650,19 @@ function askDelaySeconds(prompt: JsonValue | undefined): number {
 /** Outstanding agent-to-client requests, keyed by the id this agent minted. */
 const pendingAsks = new Map<string, { sessionId: string; kind: AskKind }>()
 let nextAskId = 1
+
+const PLAN_TEXT = [
+  '# Rate limit the upload route',
+  '',
+  '1. Add a token bucket per user',
+  '2. Return 429 with a retry time',
+  '3. Read the limit from the config',
+  '4. Cover the burst case in tests',
+  '5. Count requests without a user by address',
+  '6. Write one line in the changelog',
+  '',
+  'Nothing else in the route changes.'
+].join('\n')
 
 function ask(sessionId: string, kind: AskKind): void {
   const id = `fake-ask-${nextAskId++}`
@@ -669,6 +689,24 @@ function ask(sessionId: string, kind: AskKind): void {
                 { optionId: 'allow-always', name: 'Always allow', kind: 'allow_always' },
                 { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' }
               ]
+      })
+      break
+    case 'plan':
+      // Claude's request to leave plan mode: the plan is the tool's input.
+      send('session/request_permission', {
+        sessionId,
+        toolCall: {
+          toolCallId: `fake-perm-${id}`,
+          title: 'Ready to code?',
+          kind: 'switch_mode',
+          status: 'pending',
+          rawInput: { plan: PLAN_TEXT }
+        },
+        options: [
+          { optionId: 'acceptEdits', name: 'Yes, and auto-accept edits', kind: 'allow_always' },
+          { optionId: 'default', name: 'Yes, and manually approve edits', kind: 'allow_once' },
+          { optionId: 'plan', name: 'No, keep planning', kind: 'reject_once' }
+        ]
       })
       break
     case 'question':
