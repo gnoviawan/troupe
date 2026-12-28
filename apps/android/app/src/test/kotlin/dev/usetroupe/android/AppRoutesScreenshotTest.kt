@@ -377,7 +377,7 @@ class AppRoutesScreenshotTest {
             app.vms.shell.onEvent(ShellEvent.StartFromStarter("Explain this error"))
         }
         composeRule.onNodeWithText("Explain this error").assertIsDisplayed()
-        composeRule.onNodeWithText("Start in").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Quick chat, no project, change").assertIsDisplayed()
     }
 
     /**
