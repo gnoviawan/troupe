@@ -269,6 +269,9 @@ pub fn first_scene(s: &mut State) {
 
 /// Code with the shared member rows above Projects.
 pub fn code_expanded_scene(s: &mut State) {
+    if s.session.projects.store.projects.is_empty() {
+        super::code_scenes::with_project(s);
+    }
     members_scene(s);
     s.crew.mode = model::crew::WorkspaceMode::Code;
     s.crew.code_rail_collapsed = false;

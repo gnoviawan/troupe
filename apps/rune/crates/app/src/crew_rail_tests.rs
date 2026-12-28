@@ -195,6 +195,66 @@ fn a_chat_nobody_wrote_in_has_no_time() {
 }
 
 #[test]
+fn a_teammate_is_new_only_until_somebody_wrote() {
+    // The host forgets that a turn ended once it was read, so only the chat's own times are left.
+    for (wrote, shown) in [(false, "new"), (true, "time")] {
+        let mut s = State::default();
+        crew::rail_scene(&mut s);
+        let hired = crate::ids::now_ms() - 60_000.0;
+        let chat = json!({"sessionId": "crew-sari", "title": "sari", "kind": "crew", "createdAt": hired,
+            "lastActivityAt": if wrote { hired + 30_000.0 } else { hired }});
+        s.session.chats.list_mut().push(serde_json::from_value(chat).expect("a chat"));
+        s.crew.open_page(CrewPage::Member { id: "sari".into() });
+        s.crew.member_chat = MemberChat::Open { member_id: "sari".into(), chat_id: "crew-sari".into() };
+        s.session.chat.loaded.insert("crew-sari".into());
+        let rt = runtime_with(s, DESKTOP);
+        assert_eq!(mark(&rt, "crew-member-sari"), [shown]);
+        let job = if wrote { "Product photos" } else { "Product photos · new" };
+        assert_eq!(words(&rt, "crew-member-job"), job);
+    }
+}
+
+#[test]
+fn the_folded_rail_has_a_line_and_a_whole_plus_for_each_part() {
+    let mut rt = drawn(crew::rail_folded_scene, DESKTOP);
+    for (key, name) in [("crew-group-new", "New group"), ("crew-hire-add", "Hire someone")] {
+        let plus = of(&rt, key);
+        assert_eq!((middle(plus.rect)[0], plus.rect[2]), (28.0, 28.0), "{key} in line with the icons");
+        assert_eq!((plus.label.as_deref(), plus.help.as_deref()), (Some(name), Some(name)));
+    }
+    let lines = rt.elements().into_iter().filter(|e| e.key.as_deref() == Some("rail-section-divider-line") && e.rect[0] < 56.0);
+    assert_eq!(lines.count(), 2);
+    let titles = rt.elements().into_iter().filter(|e| e.rect[0] < 56.0 && matches!(e.text.as_deref(), Some("Groups" | "Crew")));
+    assert_eq!(titles.count(), 0, "no room for the words");
+    tap(&mut rt, "crew-group-new");
+    assert!(rt.state.crew_ui.groups.draft.is_some());
+}
+
+#[test]
+fn codes_folded_rail_shows_that_there_is_more_and_that_a_hidden_row_waits() {
+    let folded = |change: fn(&mut State)| {
+        let mut s = State::default();
+        crew::code_rail_folded_scene(&mut s);
+        change(&mut s);
+        runtime_with(s, DESKTOP)
+    };
+    let rt = folded(|_| {});
+    let band = of(&rt, "code-crew-rows").rect;
+    let sixth = of(&rt, "crew-member-sari").rect;
+    assert_eq!(band[1] + band[3], middle(sixth)[1], "the sixth face is cut in half");
+    assert_eq!(label(&rt, "code-crew-home"), "Crew, 2 things need you", "Shop team waits under the cut");
+
+    let rt = folded(|s| s.crew.groups.clear());
+    assert!(present(&rt, "crew-member-raka-dot"));
+    assert_eq!(label(&rt, "code-crew-home"), "Crew", "Raka is on screen and says it");
+
+    // Groups are lower than people, and one of them is cut as well.
+    let rt = folded(|s| s.crew.members.retain(|m| ["nina", "raka", "mia", "bima"].contains(&m.id.as_str())));
+    let band = of(&rt, "code-crew-rows").rect;
+    assert_eq!(band[1] + band[3], middle(of(&rt, "crew-rail-group-month-end").rect)[1]);
+}
+
+#[test]
 fn the_folded_rail_still_says_who_needs_you() {
     for scene in [
         crew::rail_folded_scene as fn(&mut State),

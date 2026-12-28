@@ -58,6 +58,10 @@ pub fn code_home_scene(s: &mut State) {
     let mia = json!({"id": "mia", "name": "Mia", "avatar": "mia", "title": "Newsletter", "chatId": "crew-mia",
                      "brain": {"agentId": "acp-registry:claude-acp"}});
     s.crew.members.push(serde_json::from_value(mia).expect("scene member"));
+    for (id, agent) in [("leo", "claude-acp"), ("raka", "codex-acp"), ("bima", "gemini")] {
+        let member = s.crew.members.iter_mut().find(|m| m.id == id).expect("a scene member");
+        member.rest.insert("brain".into(), json!({"agentId": format!("acp-registry:{agent}")}));
+    }
     let hour = 3_600_000;
     let next = |id: &str, member: &str, name: &str, at: i64| {
         routine_scenes::routine(id, member, name, "0 8 * * *", routine_scenes::today(at * hour))

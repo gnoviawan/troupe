@@ -136,10 +136,9 @@ fn until_label(until: u64, now: u64) -> Option<String> {
 
 /// "Customer chat · new": a teammate's job, and what is not usual about them now.
 fn job_words(s: &State, m: &model::crew::CrewMemberView) -> String {
-    let now = crate::ids::now_ms() as u64;
     let state = if m.paused {
         "Paused"
-    } else if !s.crew.paused_at(now) && model::crew_intro::is_new(m, &s.rail.live.activity, now) {
+    } else if super::rail_marks::just_hired(s, m) {
         "new"
     } else {
         ""

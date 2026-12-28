@@ -47,6 +47,7 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
         .disabled(s.routines_locked());
     Sheet::new("crew-routine-panel", "Routine")
         .pane(phone.map_or(WIDTH, |window| window.0))
+        .touch(touch)
         // The design dims the page's content, not the rail or the title bar.
         .page(if touch { 0.0 } else { rail }, ui::shell::TOP_ROW)
         .child(about(s, t, routine, member, touch))
@@ -55,6 +56,8 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
         .footer(
             small_button(t, remove, touch)
                 .key("crew-routine-panel-delete")
+                // Its words start where the page's do.
+                .ml(if touch { -16.0 } else { -8.0 })
                 .on_press(move |s: &mut State| s.crew_ui.routines.delete = Some(delete.clone())),
         )
         .open(true)

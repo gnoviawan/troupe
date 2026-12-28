@@ -280,7 +280,17 @@ pub fn toned_notice(t: &Tokens, key: &str, tone: Tone, body: &str) -> El {
 
 /// [`toned_notice`] with its `action`, a button that resolves it, centred at the right.
 pub fn toned_notice_with(t: &Tokens, key: &str, tone: Tone, body: &str, action: Option<El>) -> El {
-    let c = &t.colors;
+    let words = text(body).font(TEXT_XS_RELAXED).color(t.colors.secondary_foreground).wrap_anywhere();
+    notice_frame(t, key, tone, words).children(action.map(|a| row().key("action").self_center().child(a)))
+}
+
+/// [`toned_notice_with`] for a phone: 15 px words, and the `action` under them.
+pub fn touch_notice(t: &Tokens, key: &str, tone: Tone, body: &str, action: Option<El>) -> El {
+    let words = text(body).font(sans(15.0, 400.0, 20.0)).color(t.colors.secondary_foreground).wrap_anywhere().w_full();
+    notice_frame(t, key, tone, col().key("words").gap(10.0).items_start().child(words).children(action))
+}
+
+fn notice_frame(t: &Tokens, key: &str, tone: Tone, words: El) -> El {
     let (g, ink, edge, wash) = tone_look(t, tone);
     row()
         .key(key.to_owned())
@@ -294,20 +304,30 @@ pub fn toned_notice_with(t: &Tokens, key: &str, tone: Tone, body: &str, action: 
         .fill(wash)
         .items_start()
         .child(icon(g, 14.0).color(ink).mt(2.0).a11y_hidden())
-        .child(
-            text(body)
-                .font(TEXT_XS_RELAXED)
-                .color(c.secondary_foreground)
-                .wrap_anywhere()
-                .grow(1.0)
-                .min_w(0.0),
-        )
-        .children(action.map(|a| row().key("action").self_center().child(a)))
+        .child(words.grow(1.0).min_w(0.0))
 }
 
 /// `SettingsEmptyState`: an icon, what goes here, one line on what it is for, and the button
 /// that adds the first item.
 pub fn empty_state(t: &Tokens, key: &str, glyph: &str, title: &str, description: &str, action: Option<El>) -> El {
+    empty_state_in(t, key, glyph, title, description, action, (TEXT_SM_MEDIUM, TEXT_XS))
+}
+
+/// [`empty_state`] in the sizes of a phone page.
+pub fn touch_empty_state(t: &Tokens, key: &str, glyph: &str, title: &str, description: &str, action: Option<El>) -> El {
+    empty_state_in(t, key, glyph, title, description, action, (sans(16.0, 500.0, 24.0), sans(15.0, 400.0, 20.0)))
+}
+
+/// `fonts` are the title's and the line's.
+fn empty_state_in(
+    t: &Tokens,
+    key: &str,
+    glyph: &str,
+    title: &str,
+    description: &str,
+    action: Option<El>,
+    fonts: (rune::TextStyle, rune::TextStyle),
+) -> El {
     let c = &t.colors;
     let g = theme::icons::named(glyph).expect("bundled icon");
     let mut out = col()
@@ -321,8 +341,8 @@ pub fn empty_state(t: &Tokens, key: &str, glyph: &str, title: &str, description:
         .fill(c.card)
         .border(1.0, c.border)
         .child(row().key("glyph").mb(4.0).a11y_hidden().child(icon(g, 20.0).color(c.muted_foreground)))
-        .child(text(title).font(TEXT_SM_MEDIUM).color(c.foreground))
-        .child(text(description).font(TEXT_XS).color(c.muted_foreground).wrap().max_w(384.0).align(rune::Align::Center));
+        .child(text(title).font(fonts.0).color(c.foreground))
+        .child(text(description).font(fonts.1).color(c.muted_foreground).wrap().max_w(384.0).align(rune::Align::Center));
     if let Some(action) = action {
         out = out.child(row().key("action").pt(8.0).gap(8.0).child(action));
     }

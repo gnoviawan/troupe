@@ -93,13 +93,37 @@ impl State {
 }
 
 /// How tall the Crew band grows before it scrolls: seven rows, or five of the taller rows of a
-/// phone and of the folded rail.
-fn band(narrow: bool, phone: bool) -> f32 {
-    match (narrow, phone) {
-        (_, true) => 5.0 * 64.0,
-        (true, false) => 5.0 * 44.0,
-        (false, false) => 7.0 * rail::CODE_ROW + 6.0 * ROW_GAP,
+/// phone. The folded rail has [`folded_cut`].
+fn band(phone: bool) -> f32 {
+    if phone { 5.0 * 64.0 } else { 7.0 * rail::CODE_ROW + 6.0 * ROW_GAP }
+}
+
+/// The folded band shows this much of the crew whole, and half a row more.
+const FOLDED_BAND: f32 = 5.0 * 44.0;
+
+/// Where the folded rail cuts its rows, of these heights, and how many it shows. It has no bar, so
+/// it cuts one in the middle: half a face says that there is more.
+fn folded_cut(rows: impl Iterator<Item = f32>) -> (f32, usize) {
+    let (mut tall, mut shown) = (0.0, 0);
+    for row in rows {
+        shown += 1;
+        if tall + row / 2.0 >= FOLDED_BAND {
+            return (tall + row / 2.0, shown);
+        }
+        tall += row;
     }
+    (tall, shown)
+}
+
+/// The folded band's height, and whether something under it waits for the user.
+fn folded_band(s: &State) -> (f32, bool) {
+    let groups = super::group_rail::listed(s);
+    let members = s.crew.members.iter().map(|_| 44.0);
+    let (tall, shown) = folded_cut(members.chain(groups.iter().map(|_| 32.0)));
+    let under = shown.saturating_sub(s.crew.members.len());
+    let waits = s.crew.members.iter().skip(shown).any(|m| rail::member_waiting(s, m) > 0)
+        || groups.iter().skip(under).any(|group| s.group_waiting(&group.id) > 0);
+    (tall, waits)
 }
 
 const ROW_GAP: f32 = 1.0;
@@ -111,15 +135,17 @@ pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Opti
     }
     let collapsed = s.crew.code_rail_collapsed;
     let size = if phone { 44.0 } else { 28.0 };
+    let (tall, hidden_waits) = if narrow { folded_band(s) } else { (band(phone), false) };
     let head = if narrow {
-        col().items_center().child(toggle(s, t, size)).child(home_button(s, t, true, phone)).child(add_button(s, t, size))
+        let home = home_button(s, t, true, phone, collapsed || hidden_waits);
+        col().items_center().child(toggle(s, t, size)).child(home).child(add_button(s, t, size))
     } else {
         // Its "+" stands over the ones of Projects and Quick chats.
         row()
             .items_center()
             .gap(2.0)
             .pr(if phone { 0.0 } else { 8.0 })
-            .child(home_button(s, t, false, phone))
+            .child(home_button(s, t, false, phone, false))
             .children(folded_mark(s, t, phone))
             .child(toggle(s, t, size))
             .child(add_button(s, t, size))
@@ -143,7 +169,7 @@ pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Opti
         .key("code-crew-rows")
         .w_full()
         .gap(if code { ROW_GAP } else { 0.0 })
-        .max_h(band(narrow, phone))
+        .max_h(tall)
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         });
@@ -218,12 +244,13 @@ fn folded_mark(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     })
 }
 
-/// The section's title, which opens Crew's page in a tab.
-fn home_button(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> El {
+/// The section's title, which opens Crew's page in a tab. `tells`: the folded rail hides rows, so
+/// its icon says that something waits.
+fn home_button(s: &State, t: &'static Tokens, narrow: bool, phone: bool, tells: bool) -> El {
     let size = if phone { 44.0 } else { 28.0 };
     let open = s.code_crew_in_front() == Some(Shown::Page(&CrewTab::Home));
     let out = if narrow {
-        let waiting = if s.crew.code_rail_collapsed { today::things_waiting(s) } else { 0 };
+        let waiting = if tells { today::things_waiting(s) } else { 0 };
         let label = match waiting {
             0 => "Crew".to_owned(),
             count => format!("Crew, {}", model::crew::needs_you_title(count)),
