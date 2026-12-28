@@ -111,7 +111,7 @@ class DecisionRoomTest {
         }
     }
 
-    private fun check(vararg asks: Ask, rooms: List<Room> = this.rooms) {
+    private fun check(vararg asks: Ask) {
         chat()
         val problems = rooms.flatMap { next ->
             room = next
@@ -242,14 +242,10 @@ class DecisionRoomTest {
         val files = ComposerDraft(attachments = MenuFakes.attachments.draft.attachments)
         check(
             ask("a limit", ComposerFakes.limitReached, "Go on with Personal"),
+            ask("a limit with an email for a name", ComposerFakes.limitLongName, "Go on with a.very"),
             ask("a limit over files", ComposerFakes.limitReached.copy(draft = files), "Go on with Personal"),
         )
     }
-
-    /** Its button alone takes three lines in large text, so it is not asked of the lowest rooms. */
-    @Test
-    fun aUsageLimitWithAnEmailForAName() =
-        check(Ask("a long name", ComposerFakes.limitLongName.copy(busy = true), listOf("Go on with a.very", "Other agent")), rooms = rooms.filter { it.height >= 420 })
 
     @Test
     fun wordsThatChangeWhereThereIsNoRoomForThem() {
