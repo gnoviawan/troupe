@@ -2,7 +2,7 @@
 
 The split lives in `shards.txt`, one flow per line: `<flow> <shard> <seconds>`. A shard runs
 its flows in file order. A flow in `flows/` that the file does not list still runs, on the
-shard with the fewest listed seconds, so a new flow is never skipped.
+shard with the fewest listed seconds, so a new flow is never skipped. Only `tour-*` stays out.
 
     python3 -I shards.py plan [flow ...]      the job matrix as JSON; flows given = one job
     python3 -I shards.py balance results.tsv... [--shards N]   (default 3)
@@ -27,6 +27,9 @@ OUTSIDE = {"notifications": "the internet and Google's push service"}
 # Flows that run first on their shard: chat-open reads the seeded chat's own reply, which a
 # flow that sends into that chat (send, stop, review, ...) replaces.
 RUNS_FIRST = {"chat-open"}
+
+# The picture tour (`tour-home`, ...) replaces the data of the other flows, so it runs by name only.
+BY_NAME = "tour-"
 
 HEADER = """\
 # Which emulator job of android-e2e.yml runs each Maestro flow: <flow> <shard> <seconds>.
@@ -53,7 +56,9 @@ def read_shards() -> list[tuple[str, int, int]]:
 
 
 def all_flows() -> list[str]:
-    return sorted(p.stem for p in (HERE / "flows").glob("*.yaml"))
+    """The flows of a full round."""
+    names = (p.stem for p in (HERE / "flows").glob("*.yaml"))
+    return sorted(name for name in names if not name.startswith(BY_NAME))
 
 
 def assign() -> dict[int, list[str]]:

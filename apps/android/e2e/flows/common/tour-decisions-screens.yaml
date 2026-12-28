@@ -1,0 +1,147 @@
+# What an agent asks, in THEME (dark or light).
+appId: ${APP_ID}
+---
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=${THEME}
+- runFlow:
+    label: d-short
+    optional: true
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: tour-chat.yaml
+          env:
+            TITLE: Clean up the build cache
+      - extendedWaitUntil:
+          visible: "Allow once"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: d-short-${THEME}
+- runFlow:
+    label: d-always
+    optional: true
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: tour-chat.yaml
+          env:
+            TITLE: Clean up the build cache
+      - extendedWaitUntil:
+          visible: "Allow once"
+          timeout: 15000
+      - tapOn: "Always"
+      - extendedWaitUntil:
+          visible: "Always allow this\\?"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: d-always-${THEME}
+- runFlow:
+    label: d-question
+    optional: true
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: tour-chat.yaml
+          env:
+            TITLE: Pick the footer for signup
+      - extendedWaitUntil:
+          visible: "Which footer should I keep\\?"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: d-question-${THEME}
+- runFlow:
+    label: d-long
+    optional: true
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: tour-chat.yaml
+          env:
+            TITLE: Check every link on the landing page
+      - extendedWaitUntil:
+          visible: "Allow once"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: d-long-${THEME}
+- runFlow:
+    label: d-review
+    optional: true
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: tour-chat.yaml
+          env:
+            TITLE: Check every link on the landing page
+      - extendedWaitUntil:
+          visible: "Allow once"
+          timeout: 15000
+      - tapOn: "Show all .*"
+      - extendedWaitUntil:
+          notVisible: "Or tell it what to do instead"
+          timeout: 10000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: d-review-${THEME}
+- runFlow:
+    label: d-type
+    optional: true
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: tour-chat.yaml
+          env:
+            TITLE: Check every link on the landing page
+      - extendedWaitUntil:
+          visible: "Allow once"
+          timeout: 15000
+      - tapOn: "Message"
+      - inputText: "Only check the pages I changed"
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: d-type-${THEME}
+      - eraseText: 90
+- runFlow:
+    label: d-form
+    optional: true
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: tour-chat.yaml
+          env:
+            TITLE: Give the login test a database
+      - extendedWaitUntil:
+          visible: "(?s).*Database name.*"
+          timeout: 15000
+      - tapOn: "(?s)Database name.*"
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: d-form-${THEME}
+- runFlow:
+    label: p-agent
+    optional: true
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: tour-chat.yaml
+          env:
+            TITLE: Fix the three oldest bugs
+      - extendedWaitUntil:
+          visible: "Add the Linear connector\\?"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: p-agent-${THEME}

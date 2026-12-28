@@ -1,0 +1,13 @@
+# On Home: opens the chat called TITLE.
+appId: ${APP_ID}
+---
+- extendedWaitUntil:
+    visible: "(?s).*${TITLE}, .*"
+    timeout: 30000
+- tapOn: "(?s).*${TITLE}, .*"
+- extendedWaitUntil:
+    visible: "Chat menu"
+    timeout: 15000
+- extendedWaitUntil:
+    notVisible: "Loading.*"
+    timeout: 10000

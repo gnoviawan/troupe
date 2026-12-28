@@ -1,0 +1,136 @@
+# The pages of Settings, in THEME (dark or light).
+appId: ${APP_ID}
+---
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=${THEME}
+- runFlow:
+    label: s-root
+    optional: true
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - tapOn: "Settings"
+      - extendedWaitUntil:
+          visible: "This phone"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: s-root-${THEME}
+- runFlow:
+    label: s-agents
+    optional: true
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - tapOn: "Settings"
+      - extendedWaitUntil:
+          visible: "This phone"
+          timeout: 15000
+      - tapOn: "Agents"
+      - extendedWaitUntil:
+          visible: "Claude Code"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: s-agents-${THEME}
+- runFlow:
+    label: s-accounts
+    optional: true
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - tapOn: "Settings"
+      - extendedWaitUntil:
+          visible: "This phone"
+          timeout: 15000
+      - tapOn: "Accounts and usage"
+      - extendedWaitUntil:
+          visible: "Add an account"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: s-accounts-${THEME}
+- runFlow:
+    label: s-subs
+    optional: true
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - tapOn: "Settings"
+      - extendedWaitUntil:
+          visible: "This phone"
+          timeout: 15000
+      - tapOn: "Subagents"
+      - extendedWaitUntil:
+          visible: "Working at once: .*"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: s-subs-${THEME}
+- runFlow:
+    label: s-pcs
+    optional: true
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - tapOn: "Settings"
+      - extendedWaitUntil:
+          visible: "This phone"
+          timeout: 15000
+      - tapOn: "(?s).*Studio.*"
+      - extendedWaitUntil:
+          visible: "Add a computer"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: s-pcs-${THEME}
+- runFlow:
+    label: s-notif
+    optional: true
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - tapOn: "Settings"
+      - extendedWaitUntil:
+          visible: "This phone"
+          timeout: 15000
+      - scrollUntilVisible:
+          element: "Notifications.*"
+          direction: DOWN
+      - tapOn: "Notifications.*"
+      - extendedWaitUntil:
+          visible: "On this phone, for every computer."
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: s-notif-${THEME}
+- runFlow:
+    label: s-devices
+    optional: true
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - tapOn: "Settings"
+      - extendedWaitUntil:
+          visible: "This phone"
+          timeout: 15000
+      - runScript:
+          file: ../scripts/control.js
+          env:
+            PATH_AND_QUERY: /devices/ask?name=Firefox%20on%20Linux
+      - extendedWaitUntil:
+          visible: "(?s).*1 waiting.*"
+          timeout: 15000
+      - tapOn: "(?s)Devices.*"
+      - extendedWaitUntil:
+          visible: "Firefox on Linux"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: s-devices-${THEME}
+      - tapOn: "Reject"
+      - extendedWaitUntil:
+          notVisible: "Firefox on Linux"
+          timeout: 10000

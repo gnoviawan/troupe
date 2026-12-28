@@ -1,0 +1,93 @@
+# Pictures of Terminal, Files and GitHub. The commit comes last, since it changes what Files shows. See
+# tour-home.yaml.
+appId: ${APP_ID}
+onFlowComplete:
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /server/start
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /phone?do=dark
+---
+- runFlow:
+    file: common/tour-setup.yaml
+    env:
+      STAGE: quiet
+- runFlow:
+    file: common/tour-restart.yaml
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: troupe-web
+- tapOn: "Terminal"
+- extendedWaitUntil:
+    visible: "New terminal"
+    timeout: 30000
+- runFlow:
+    file: common/tour-terminal.yaml
+    env:
+      NAME: claude
+      LINE: Waiting for input
+- runFlow:
+    file: common/tour-terminal.yaml
+    env:
+      NAME: bun run dev
+      LINE: Listening on http://localhost:3000
+- runFlow:
+    file: common/tour-tabs-screens.yaml
+    env:
+      THEME: dark
+- runFlow:
+    file: common/tour-tabs-screens.yaml
+    env:
+      THEME: light
+- runFlow:
+    label: t-push
+    optional: true
+    commands:
+      - runScript:
+          file: scripts/control.js
+          env:
+            PATH_AND_QUERY: /phone?do=dark
+      - runFlow:
+          file: common/tour-restart.yaml
+      - runFlow:
+          file: common/show.yaml
+          env:
+            WHAT: troupe-web
+      - tapOn: "Files"
+      - extendedWaitUntil:
+          visible: "\\d+ of 6 in the commit"
+          timeout: 30000
+      - runFlow:
+          when:
+            visible: "6 of 6 in the commit"
+          commands:
+            - tapOn: "old-theme.css in the commit"
+      - tapOn: "Commit message"
+      - inputText: "Add dark mode to settings"
+      - runFlow:
+          file: common/hide-keyboard.yaml
+      - tapOn: "Commit"
+      - extendedWaitUntil:
+          visible: "Committed to main"
+          timeout: 20000
+      - extendedWaitUntil:
+          visible: "1 of 1 in the commit"
+          timeout: 15000
+      - extendedWaitUntil:
+          notVisible: "Committed to main"
+          timeout: 20000
+      - takeScreenshot: t-push-dark
+      - runScript:
+          file: scripts/control.js
+          env:
+            PATH_AND_QUERY: /phone?do=light
+      - extendedWaitUntil:
+          visible: "1 of 1 in the commit"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: t-push-light

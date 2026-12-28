@@ -1,0 +1,13 @@
+# Before a tour: a paired app whose theme follows the phone, and STAGE of the mockup's data on the server.
+appId: ${APP_ID}
+---
+- runFlow: workspace.yaml
+- runFlow: open-settings.yaml
+- runFlow:
+    file: pick-theme.yaml
+    env:
+      THEME: System
+- runScript:
+    file: ../scripts/tour.js
+    env:
+      PATH_AND_QUERY: /tour/seed?stage=${STAGE}

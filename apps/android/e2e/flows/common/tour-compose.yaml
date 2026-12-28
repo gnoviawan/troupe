@@ -1,0 +1,23 @@
+# On Home: opens the composer with Claude Code picked, the agent of the mockup.
+appId: ${APP_ID}
+---
+- tapOn: "Start a task"
+- extendedWaitUntil:
+    visible: "(?s)(Default model|.+)\\. (Claude Code|Codex|Gemini CLI)"
+    timeout: 30000
+- runFlow:
+    when:
+      notVisible: "(?s).+\\. Claude Code"
+    commands:
+      - tapOn: "(?s).+\\. (Codex|Gemini CLI)|Default model\\. .*"
+      - extendedWaitUntil:
+          visible: "Agent"
+          timeout: 15000
+      - scrollUntilVisible:
+          element: "Claude Code"
+          timeout: 15000
+      - tapOn: "Claude Code"
+      - pressKey: back
+      - extendedWaitUntil:
+          notVisible: "Agent"
+          timeout: 5000

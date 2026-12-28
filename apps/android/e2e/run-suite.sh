@@ -32,6 +32,7 @@ if [ ${#flows[@]} -eq 0 ] || [ -z "${flows[*]// /}" ]; then
   flows=(pair shell host-select chat-open send stop permission switch-project resume reconnect cleartext-off)
   for file in "$HERE"/flows/*.yaml; do
     name="$(basename "$file" .yaml)"
+    [[ "$name" == tour-* ]] && continue # by name only, see shards.py
     [[ " ${flows[*]} " == *" $name "* ]] || flows+=("$name")
   done
 fi
