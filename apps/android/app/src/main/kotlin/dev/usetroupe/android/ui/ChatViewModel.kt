@@ -215,6 +215,8 @@ private data class ComposerLocal(
     val answering: Set<String> = emptySet(),
     /** The answers to permission requests that are on their way, by request. */
     val permissionsSent: Map<String, PermissionAnswer> = emptyMap(),
+    /** The last Stop that failed, by chat. */
+    val notStopped: Map<String, NotStopped> = emptyMap(),
     val assist: AssistLocal = AssistLocal(),
     /** The chat's own draft while a sent message is back in [draft] for Edit and resend (v2 G2). */
     val setAside: ComposerDraft? = null,
@@ -295,6 +297,14 @@ private fun ChatInputs.startedFrom(start: ChatStart, id: SessionId): ChatInputs 
 
 /** What [chatId] shows that the host does not have: the messages on their way, and the key of the prompt that started it. */
 private data class Outgoing(val chatId: String?, val pending: PendingSend?, val startKey: String?, val steering: List<SteeringPrompt>)
+
+/** Why [turn] goes on after a Stop. Of the next turn it says nothing. */
+private data class NotStopped(val turn: TurnId?, val why: String)
+
+/** The turn that runs: this phone's own from the tap on, any other by the message that started it. */
+private fun runningTurn(prompt: PromptState, model: TranscriptModel?): TurnId? =
+    prompt.turnId.takeIf { prompt.running }
+        ?: (model?.items?.lastOrNull { it is TranscriptItem.UserMessage && !it.steered } as? TranscriptItem.UserMessage)?.turnId
 
 /** What comes back into a chat's composer when a message does not go out. */
 private data class Returned(val title: String, val message: String, val draft: ComposerDraft? = null)
@@ -766,7 +776,7 @@ class ChatViewModel(
         chatId.value = id
         val back = id?.let { returned.remove(it) }
         val kept = if (continuing) local.value else with(local.value) {
-            ComposerLocal(dismissedError = id?.let(refused::get), permissionsSent = permissionsSent, answering = answering)
+            ComposerLocal(dismissedError = id?.let(refused::get), permissionsSent = permissionsSent, answering = answering, notStopped = notStopped)
         }
         local.value = if (back == null) kept else kept.with(back)
         workLocal.update { it.copy(stopping = emptySet()) }
@@ -974,6 +984,9 @@ class ChatViewModel(
             (event.event as? AssistEvent.Connectors)?.let { onConnectors(it.event) }
         }
         val current = composer.value
+        if (event == ComposerEvent.DismissError && (current.notice as? ComposerNotice.TurnError)?.title == TURN_NOT_STOPPED) {
+            return local.update { it.copy(notStopped = it.notStopped - chatId.value.orEmpty()) }
+        }
         val next = current.reduce(event)
         local.update { l ->
             l.copy(
@@ -1306,9 +1319,13 @@ class ChatViewModel(
 
     /** Ends the turn that runs in [id], or says why it goes on. */
     private fun stop(ws: HostWorkspace, id: SessionId) {
+        val atTap = runningTurn(ws.prompt(id).value, transcriptModel())
+        local.update { it.copy(notStopped = it.notStopped - id.value) }
         viewModelScope.launch {
-            val result = ws.stop(id)
-            if (result is StopResult.Failed) giveBack(id.value, Returned(TURN_NOT_STOPPED, result.message ?: TRY_AGAIN))
+            val failed = ws.stop(id) as? StopResult.Failed ?: return@launch
+            // The transcript may have come only after the tap.
+            val turn = atTap ?: runningTurn(ws.prompt(id).value, transcriptModel().takeIf { id.value == chatId.value })
+            local.update { it.copy(notStopped = it.notStopped + (id.value to NotStopped(turn, failed.message ?: TRY_AGAIN))) }
         }
     }
 
@@ -1542,11 +1559,10 @@ class ChatViewModel(
         val viewOnly = link is LinkState.Connected && !link.write
         // A view-only device cannot stop a turn: the button stays a disabled Send, not Stop.
         val busy = !viewOnly && (i.prompt.running || i.model?.busy == true || chat?.busy == true)
+        val notStopped = i.id?.let(l.notStopped::get)?.takeIf { busy && it.turn == runningTurn(i.prompt, i.model) }
         val notice = (
-            // That a turn did not stop is no news once it ended.
-            l.localError?.takeIf { busy || l.localErrorTitle != TURN_NOT_STOPPED }?.let {
-                ComposerNotice.TurnError(message = it, title = l.localErrorTitle, canRetry = l.localErrorTitle !in NOTHING_TO_SEND_AGAIN)
-            }
+            notStopped?.let { ComposerNotice.TurnError(message = it.why, title = TURN_NOT_STOPPED, canRetry = false) }
+                ?: l.localError?.let { ComposerNotice.TurnError(message = it, title = l.localErrorTitle, canRetry = l.localErrorTitle !in NOTHING_TO_SEND_AGAIN) }
                 ?: ChatMapping.notice(i.model, i.prompt)?.takeIf { i.pending == null && (it as? ComposerNotice.TurnError)?.message != l.dismissedError }
             ).let { if (it is ComposerNotice.TurnError) it.copy(detailsOpen = l.errorDetailsOpen) else it }
         val emptyChat = i.pending == null && i.model?.items?.none { it is TranscriptItem.UserMessage } != false
@@ -1683,7 +1699,7 @@ class ChatViewModel(
 
         /** Failures without a message that Retry could send. */
         private val NOTHING_TO_SEND_AGAIN =
-            setOf(QUESTION_FAILED, ANSWERED_ELSEWHERE, STOP_FAILED, TURN_NOT_STOPPED, SWITCH_REFUSED, SWITCH_SAVED_TITLE)
+            setOf(QUESTION_FAILED, ANSWERED_ELSEWHERE, STOP_FAILED, SWITCH_REFUSED, SWITCH_SAVED_TITLE)
 
         fun switchRefusal(block: SwitchBlock): String = "$SWITCH_PREFIX ${block.reason}"
         const val TICK_MS = 1_000L

@@ -4,7 +4,9 @@ import dev.usetroupe.android.core.data.domain.PermissionCard
 import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QuestionCard
 import dev.usetroupe.android.core.data.domain.QueuedPrompt
+import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.StopResult
+import dev.usetroupe.android.core.data.domain.TranscriptError
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.PermissionOption
@@ -12,6 +14,7 @@ import dev.usetroupe.android.core.model.PermissionOptionKind
 import dev.usetroupe.android.core.model.QuestionOption
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.ToolKind
+import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.feature.chat.composer.ChangesRequest
@@ -31,6 +34,7 @@ import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.session.LinkState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -140,12 +144,16 @@ class DecisionsComposerViewModelTest {
         assertTrue(vm.composer.value.draft.isBlank)
     }
 
+    private fun FakeWorkspace.busy(id: String, busy: Boolean) {
+        chats.value = chats.value.map { if (it.id.value == id) it.copy(busy = busy) else it }
+    }
+
     @Test
     fun aTurnThatDidNotStopSaysWhyUntilItEnds() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { live("c1") }
         val vm = open(ws)
         val prompt = ws.prompt(SessionId("c1")) as MutableStateFlow<PromptState>
-        prompt.value = PromptState(running = true)
+        prompt.value = PromptState(running = true, turnId = TurnId("t2"))
         ws.stopResult = StopResult.Failed(null, "The computer did not answer.")
 
         vm.onComposer(ComposerEvent.Stop)
@@ -156,10 +164,66 @@ class DecisionsComposerViewModelTest {
         // Retry would send the draft or the last message again.
         assertFalse(notice.canRetry)
 
-        prompt.value = PromptState()
-        ws.chats.value = ws.chats.value.map { if (it.id.value == "c1") it.copy(busy = false) else it }
+        prompt.value = PromptState(running = true, turnId = TurnId("t3"))
         runCurrent()
-        assertNull(vm.composer.value.notice)
+        assertNull("the queue's next message started a turn of its own", vm.composer.value.notice)
+
+        prompt.value = PromptState()
+        ws.busy("c1", false)
+        runCurrent()
+        ws.busy("c1", true)
+        runCurrent()
+        assertNull("nobody tried to stop the turn the computer started", vm.composer.value.notice)
+    }
+
+    @Test
+    fun aStopOfATurnFromTheComputerSaysWhyItFailedUntilItIsPutAwayOrWorks() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live("c1") }
+        val vm = open(ws)
+        fun title() = (vm.composer.value.notice as? ComposerNotice.TurnError)?.title
+        ws.stopResult = StopResult.Failed(null, null)
+
+        vm.onComposer(ComposerEvent.Stop)
+        runCurrent()
+        assertEquals("The agent was not stopped.", title())
+        vm.onComposer(ComposerEvent.DismissError)
+        runCurrent()
+        assertNull(title())
+
+        vm.onComposer(ComposerEvent.Stop)
+        runCurrent()
+        vm.show("c2")
+        runCurrent()
+        assertNull("another chat", title())
+        vm.show("c1")
+        runCurrent()
+        assertEquals("The agent was not stopped.", title())
+
+        ws.stopResult = StopResult.Stopped
+        vm.onComposer(ComposerEvent.Stop)
+        runCurrent()
+        assertNull(title())
+    }
+
+    @Test
+    fun aTurnThatFailsAfterAStopThatFailedIsSentAgain() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live("c1") }
+        val vm = open(ws)
+        ws.stopResult = StopResult.Failed(null, "The computer did not answer.")
+        vm.onComposer(ComposerEvent.Stop)
+        runCurrent()
+
+        ws.transcriptOf("c1").update { it.copy(runState = RunState.Failed, lastError = TranscriptError("The agent ended.")) }
+        ws.busy("c1", false)
+        vm.onComposer(ComposerEvent.DraftChanged(ComposerDraft("Half a")))
+        runCurrent()
+        val notice = vm.composer.value.notice as ComposerNotice.TurnError
+        assertEquals("The agent ended." to true, notice.message to notice.canRetry)
+
+        vm.onComposer(ComposerEvent.RetryTurn)
+        runCurrent()
+        assertEquals("The login test fails one run in five. Can you find out why?", ws.submitted.single().third)
+        assertEquals("Half a", vm.composer.value.draft.text)
     }
 
     @Test

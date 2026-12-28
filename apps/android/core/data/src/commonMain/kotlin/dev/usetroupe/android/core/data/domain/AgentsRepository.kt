@@ -13,6 +13,8 @@ import dev.usetroupe.android.core.model.WsAgentSummary
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.model.WsWatchName
+import dev.usetroupe.android.core.net.ws.RequestFailure
+import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -106,7 +108,9 @@ class AgentsRepository(
 
     /** Reads the agents again; null when the host did not answer, and [agents] then still shows the last list. */
     suspend fun refresh(): List<LiveAgent>? {
-        val reply = link.request(WsMethods.ListAgents, Empty)
+        var reply = link.request(WsMethods.ListAgents, Empty)
+        // A phone that wakes up still has its old connection. The next request waits for the new one.
+        if (reply is WsResult.Failed && reply.failure == RequestFailure.Closed) reply = link.request(WsMethods.ListAgents, Empty)
         val list = reply.okOrNull()?.map(::toLiveAgent)
         if (list != null) show(list) else DataLog.warn("list_agents failed: ${reply.failureLabel()}")
         return list
