@@ -34,7 +34,7 @@ fn apps_section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) 
         "crew-about-apps",
         "Apps",
         &meta,
-        &format!("{} can only use the apps switched on here.", m.name),
+        &super::brain::counts_everywhere(&m.name),
         vec![apps_card(s, t, m, &member_apps, phone)],
     )
 }

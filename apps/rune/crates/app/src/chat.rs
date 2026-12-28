@@ -21,6 +21,9 @@ use crate::sync::{Pending, Uuid};
 /// `AGENT_DEAD_MARKERS`: a refusal that means the agent process went away.
 const AGENT_DEAD: [&str; 2] = ["agent thread is no longer running", "agent thread dropped the reply"];
 
+/// The host's words for a prompt to an agent that does not have the chat any more.
+const AGENT_GONE: &str = "session does not belong to the supplied live agent";
+
 /// `isPromptTurnInProgressError`: the relay reports a busy turn as `rate_limited`, its message
 /// keeping the `ACP_TURN_IN_PROGRESS` prefix or not.
 fn is_turn_in_progress(e: &WsError) -> bool {
@@ -620,9 +623,17 @@ impl State {
 
     /// The prompt command's reply: the receipt, a busy host, or a refusal.
     pub(crate) fn prompt_settled(&mut self, session_id: String, turn_id: String, result: Result<Option<Value>, WsError>) {
+        let mut reopens = None;
         let outcome = match result {
             Ok(reply) => DispatchOutcome::Answered(reply.unwrap_or(Value::Null)),
             Err(e) if is_turn_in_progress(&e) => DispatchOutcome::Busy,
+            // The host closed the chat's agent, for one because the teammate lost an app: the
+            // message waits for the chat to open again.
+            Err(e) if e.message.contains(AGENT_GONE) && self.resumable_stop(&session_id) => {
+                log::info!("[chat] the agent of {session_id} was closed before the prompt; opening it again");
+                reopens = Some(session_id.clone());
+                DispatchOutcome::Busy
+            }
             Err(e) if is_outcome_uncertain(&e) => {
                 log::info!("[chat] the prompt for {session_id} lost its reply: {}", e.code);
                 DispatchOutcome::Uncertain { message: e.message, outcome_unknown: e.code == "outcome_unknown" }
@@ -642,6 +653,9 @@ impl State {
         self.acp_step(Event::PromptSettled(PromptSettled { session_id, turn_id: turn_id.clone(), outcome }));
         if let Some(first) = first.filter(|_| failed) {
             self.first_send_failed(&turn_id, first);
+        }
+        if let Some(chat) = reopens {
+            self.start_auto_resume(&chat);
         }
     }
 

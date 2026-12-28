@@ -31,6 +31,7 @@ crew-about-abilities
 crew-about-abilities-empty
 crew-about-brain
 crew-about-brain-none
+crew-about-brain-other-ai
 crew-about-brain-signed-out
 crew-about-job-full
 crew-about-memory
