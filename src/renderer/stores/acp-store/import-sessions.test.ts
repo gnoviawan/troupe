@@ -150,6 +150,7 @@ import { acpApi } from '@/lib/acp-api'
 import { AcpTransportError } from '@/lib/acp-transport'
 import { agentReuseKey } from '@/stores/acp-reuse-keys'
 import { useAcpStore } from '@/stores/acp-store'
+import { stoppingAgentIds } from './ephemeral-ids'
 import { withAuthRetry } from './slices/agent'
 import { FRESH } from './testkit'
 
@@ -206,6 +207,24 @@ describe('listImportableSessions', () => {
     expect(result.sessions.map((s) => s.sessionId)).toEqual(['a', 'b'])
     expect(list).toHaveBeenNthCalledWith(1, 'agent-1', '/work', undefined, 'p1')
     expect(list).toHaveBeenNthCalledWith(2, 'agent-1', '/work', '', 'p1')
+  })
+
+  it('does not list on an agent that is being stopped (#3721)', async () => {
+    const list = vi.spyOn(acpApi, 'listSessions').mockResolvedValue({ sessions: [] })
+    const spawn = vi.spyOn(acpApi, 'spawnAgent').mockResolvedValue({
+      agentId: 'agent-2',
+      capabilities: CAPABLE.capabilities,
+      authMethods: []
+    } as never)
+    stoppingAgentIds.add('agent-1')
+    try {
+      const result = await useAcpStore.getState().listImportableSessions('cfg-1', '/work', 'p1')
+      expect(result).toMatchObject({ status: 'ready', agentId: 'agent-2' })
+    } finally {
+      stoppingAgentIds.delete('agent-1')
+    }
+    expect(spawn).toHaveBeenCalledTimes(1)
+    expect(list).toHaveBeenCalledWith('agent-2', '/work', undefined, 'p1')
   })
 
   it('keeps listing past the tenth page', async () => {

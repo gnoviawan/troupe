@@ -58,6 +58,7 @@ import { pendingRestartVersionsAfterSpawn } from '../../agent-update-orchestrati
 import { dropPromptQueueForSession, moveQueuedPrompts } from '../../prompt-queue-orchestration'
 import { readReuseScope } from '../chat-reuse-scope'
 import { pruneRestoredChatTabs } from '../chat-tab-prune'
+import { reopenRestores } from '../composer-options'
 import {
   addAdvertisedOptionsKeepingCurrent,
   adoptIndexTitles,
@@ -129,11 +130,14 @@ import {
   commitMessageCollectors,
   ensureLiveAgent,
   ephemeralSessionIds,
+  hasPromptTurnEnded,
   invalidateSessionReopen,
   isCurrentSessionReopen,
   liveSwitchSources,
   noteHistoryWatermark,
   noteLiveTurnReplayFloor,
+  noteOtherPromptTurn,
+  otherPromptTurns,
   persistSession,
   rebaseSeqCounter,
   rebaseUntitledCounter,
@@ -156,7 +160,7 @@ import {
 } from '../types'
 import { authenticatedAgents, evictAgentForTransport, withAuthRetry } from './agent'
 import { flushNextQueuedPrompt, runPromptTurn } from './prompt'
-import { forgetParkedSteers } from './prompt-steer'
+import { forgetParkedSteers, queuedFileUris } from './prompt-steer'
 import { loadFreshSourcePayload } from './switch-seam'
 import {
   dropSessionBookkeeping,
@@ -271,25 +275,41 @@ function scheduleReplayEnd(
   }, 0)
 }
 
+/** A turn the host runs. */
+type LiveTurn = {
+  /** The chat's `openTurnId` for it. */
+  id: string
+  /** Its wire id, when the log names it. */
+  turnId?: string
+}
+
+/** A running turn whose prompt this client has not seen. */
+const UNNAMED_LIVE_TURN: LiveTurn = { id: 'turn:live' }
+
 /**
  * Attach to a turn the host is still running (issue #882). `session/load` and
  * `session/resume` are rejected by the single-owner guard while that turn is
  * active; the second-client path is subscribe/replay (web) or accepting the
  * already-broadcast events (desktop, which has no `subscribeSession`).
+ *
+ * With `openTurn` null the chat follows its agent without a turn; a prompt that
+ * the agent gets then opens the turn.
  */
 async function attachLiveTurn(
   set: TurnEndSetter,
   id: SessionId,
   agentId: AgentId,
   payload: SessionPayload | null,
-  reopenGeneration: number
+  reopenGeneration: number,
+  openTurn: LiveTurn | null = UNNAMED_LIVE_TURN
 ): Promise<void> {
   const watermark = payload ? Math.max(payload.metadata.lastSeq ?? 0, maxPayloadSeq(payload)) : 0
   // The payload only summarizes the open turn's tool calls, while the relay
   // still holds that turn's events in full. Subscribe from just before its
   // prompt so the replay restores the cards; the history watermark keeps the
-  // replayed prompt and chunks from rendering twice.
-  const promptSeq = payload ? openTurnPromptSeq(payload.messages) : null
+  // replayed prompt and chunks from rendering twice. Without a turn the last
+  // prompt is done with, and nothing before the watermark comes again.
+  const promptSeq = payload && openTurn ? openTurnPromptSeq(payload.messages) : null
   const cursor = promptSeq === null ? watermark : promptSeq - 1
   if (promptSeq !== null) noteLiveTurnReplayFloor(id, cursor)
   const transport = getAcpTransport()
@@ -311,25 +331,34 @@ async function attachLiveTurn(
           ...session,
           agentId,
           status: 'active',
-          ...plainLastError(null),
-          replaying: 'streaming',
-          activeTurn: true,
-          openTurnId: session.openTurnId ?? 'turn:live'
+          ...(openTurn
+            ? {
+                ...plainLastError(null),
+                replaying: 'streaming' as const,
+                activeTurn: true,
+                openTurnId: session.openTurnId ?? openTurn.id
+              }
+            : // A prompt replayed in a replay window would not open its turn.
+              { replaying: null })
         }
       }
     }
   })
   if (missing) throw new Error(`no session record to attach for ${id}`)
+  // It runs on its own model, which no heal may change under its turn.
+  reopenRestores.set(id, 'restored')
   void logFrontendError({
     level: 'info',
     source: 'acp.attachLiveTurn',
-    message: `Attaching to live turn for session ${id} via subscribe/replay instead of resume/load (cursor ${cursor}, history watermark ${watermark})`
+    message: `Attaching to ${openTurn ? 'live turn for' : 'the agent of'} session ${id} via subscribe/replay instead of resume/load (cursor ${cursor}, history watermark ${watermark})`
   })
+  // The replay can end an earlier turn first; the chat then goes back to this one.
+  if (openTurn?.turnId) noteOtherPromptTurn(id, openTurn.turnId)
   try {
     if (transport.subscribeSession) {
       await transport.subscribeSession(id, cursor, true)
     }
-    if (!isCurrentSessionReopen(id, reopenGeneration)) return
+    if (!openTurn || !isCurrentSessionReopen(id, reopenGeneration)) return
     set((s) => ({ sessions: withSessionActive(s.sessions, id) }))
     scheduleReplayEnd(set, id, reopenGeneration)
   } catch (err) {
@@ -346,6 +375,25 @@ async function attachLiveTurn(
     }
     throw err
   }
+}
+
+/**
+ * The turn that is open in the host's log of the chat now, or `null`. When the
+ * log cannot be read, `opened` tells: what this open read, and the replay brings
+ * what came after it.
+ */
+async function openTurnInHostLog(id: SessionId, opened: SessionPayload): Promise<LiveTurn | null> {
+  const log = (await loadSessionPayloadTail(id).catch(() => null)) ?? opened
+  // The host reads back to the newest prompt for this, however long its turn.
+  if (log.metadata.turnActive === false) return null
+  const prompts = log.messages.filter((message) => !message.steered)
+  const openTurnId = deriveOpenTurn(prompts, true)
+  if (openTurnId === null) return UNNAMED_LIVE_TURN
+  // An older record has no turn id, and gets one made from its position.
+  if (!prompts.some((message) => message.id === openTurnId)) return { id: openTurnId }
+  const turnId = openTurnId.slice('turn:'.length)
+  // Its end can overtake the answer to the read.
+  return hasPromptTurnEnded(turnId) ? null : { id: openTurnId, turnId }
 }
 
 /**
@@ -427,17 +475,20 @@ export function isAgentChatTabOpen(sessionId: SessionId): boolean {
 }
 
 /**
- * Evict the in-memory transcript of a closed session that no tab shows any
- * more (#436 memory bound). A live session — or one resumed since its close —
- * keeps its transcript, and so does an `'error'` session (as
- * `_onAgentDisconnected` does). The session was persisted when it closed.
+ * Evict the in-memory transcript of a stopped session that no tab shows any
+ * more (#436 memory bound): a closed one, or one whose agent crashed. A live
+ * session, or one resumed since its close, keeps its transcript, and so does a
+ * failed launch, which exists nowhere else. The session was persisted when it
+ * stopped.
  */
 export function evictClosedSessionTranscript(
   get: () => AcpState,
   set: (fn: (s: AcpState) => Partial<AcpState>) => void,
   sessionId: SessionId
 ): void {
-  if (get().sessions[sessionId]?.status !== 'closed') return
+  const session = get().sessions[sessionId]
+  const crashed = session?.status === 'error' && !session.launchConfigId
+  if (session?.status !== 'closed' && !crashed) return
   if (isAgentChatTabOpen(sessionId)) return
   set((s) => dropSessionTranscriptState(s, sessionId))
 }
@@ -841,11 +892,14 @@ async function openHistorySessionInner(
   // restored transcript sort after it (nextSeq() returns > max restored seq).
   rebaseSeqCounter(payloadSeqFloor(payload))
 
-  // The host refused a reopen naming a DIFFERENT live owner mid-turn
-  // (`ACP_SESSION_OWNED_BY_OTHER` — in-band proof the turn lives). The
-  // adoption listing above raced the owner's registration; re-list now,
-  // adopt the named owner, and attach. Only a still-unlisted owner falls
-  // through to the caller's resume-error surface.
+  // The host refused a reopen naming a DIFFERENT live owner with a turn
+  // (`ACP_SESSION_OWNED_BY_OTHER`). The adoption listing above raced the
+  // owner's registration; re-list now, adopt the named owner, and attach. Only
+  // a still-unlisted owner falls through to the caller's resume-error surface.
+  //
+  // The host also refuses while it still gets the turn ready, and that turn can
+  // be stopped or refused before the agent has it. Nothing says so here, so the
+  // chat shows a turn only once the host's log has its prompt.
   const attachAfterOwnedByOther = async (err: unknown): Promise<boolean> => {
     if (!isSessionOwnedByOtherError(err) || !meta.agentConfigId || !meta.cwd) return false
     const { adopted } = await adoptHostOwnedAgent(set, id, meta.agentConfigId, meta.cwd, {
@@ -856,12 +910,23 @@ async function openHistorySessionInner(
     })
     if (!adopted) return false
     if (deletedMidOpen() || !isCurrentSessionReopen(id, reopenGeneration)) return true
+    // Before the log is read: a prompt event that lands after the read must
+    // find a live chat, or it opens no turn. No heal may change its model.
+    reopenRestores.set(id, 'restored')
+    set((s) => {
+      const session = s.sessions[id]
+      if (!session) return {}
+      const live = { ...session, agentId: adopted, status: 'active' as const, replaying: null }
+      return { sessions: { ...s.sessions, [id]: live } }
+    })
+    const openTurn = await openTurnInHostLog(id, payload)
+    if (deletedMidOpen() || !isCurrentSessionReopen(id, reopenGeneration)) return true
     void logFrontendError({
       level: 'info',
       source: 'acp.openHistorySession',
-      message: `Session ${id} is owned by live agent ${adopted} with a turn in flight; attaching instead of failing the reopen`
+      message: `Session ${id} is owned by live agent ${adopted} with a turn ${openTurn ? 'in flight' : 'not yet in its log'}; attaching instead of failing the reopen`
     })
-    await attachLiveTurn(set, id, adopted, payload, reopenGeneration)
+    await attachLiveTurn(set, id, adopted, payload, reopenGeneration, openTurn)
     return true
   }
 
@@ -967,6 +1032,8 @@ async function openHistorySessionInner(
         )
       : {})
   }))
+  // What an earlier attach noted is not known to run any more.
+  otherPromptTurns.delete(id)
   onTranscriptInstalled()
 
   // Rehydrate the sticky plan from the latest assistant message's
@@ -2023,7 +2090,9 @@ export const createSessionSlice: StateCreator<AcpState, [], [], SessionSliceStat
           set((s) => ({ openingHistoryIds: dropRecordKey(s.openingHistoryIds, id) }))
           // Sends typed while the open was in flight were queued by
           // runPromptTurn — dispatch the first one now that agentId repointed.
-          flushNextQueuedPrompt(set, id)
+          // Still 'error': the open failed before that, so the chat names its
+          // dead agent and the prompt waits for the next open.
+          if (get().sessions[id]?.status !== 'error') flushNextQueuedPrompt(set, id)
         }
       }
     })()
@@ -2797,8 +2866,9 @@ export const createSessionSlice: StateCreator<AcpState, [], [], SessionSliceStat
     flushCoalescedSync()
     invalidateSessionReopen(e.sessionId)
     // Reclaim app-owned temp files staged for this session (e.g. agent
-    // disconnected) so they do not linger in the OS temp dir.
-    void deleteSessionTempFiles(e.sessionId)
+    // disconnected) so they do not linger in the OS temp dir. The queue outlives
+    // this close, so the files its prompts link stay for the next agent (#3652).
+    void deleteSessionTempFiles(e.sessionId, queuedFileUris(get(), e.sessionId))
     if (ephemeralSessionIds.has(e.sessionId)) {
       const hasContent = (get().messages[e.sessionId]?.length ?? 0) > 0
       if (!hasContent) {
@@ -2869,10 +2939,9 @@ export const createSessionSlice: StateCreator<AcpState, [], [], SessionSliceStat
     // live window is already bounded; it is evicted when the last tab closes.
     // Bookkeeping (prompt reconcile, wire turns, watermarks…) always goes;
     // live-switch links stay with the kept transcript.
-    // An errored session (status kept by the close) evicts as before: the
-    // tab-close eviction only handles 'closed' sessions.
-    const closedSession = get().sessions[e.sessionId]
-    if (closedSession && closedSession.status !== 'error' && isAgentChatTabOpen(e.sessionId)) {
+    // A crashed chat keeps it too (#3570): emptied, it showed only the error,
+    // and its next prompt counted as its first and renamed it.
+    if (get().sessions[e.sessionId] && isAgentChatTabOpen(e.sessionId)) {
       dropSessionBookkeeping(e.sessionId, { keepLiveSwitchLinks: true })
       // The send-now calls that held the queue are part of it.
       set((s) => ({ suppressQueueFlush: dropRecordKey(s.suppressQueueFlush, e.sessionId) }))

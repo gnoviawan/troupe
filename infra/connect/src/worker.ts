@@ -21,7 +21,14 @@ import {
   selectedRelaySubprotocol,
   stampRelayClientOrigin
 } from './relay-client-auth'
-import { HostRelayRoom, NULL_BODY_STATUSES, RelayRoomHub } from './relay-room'
+import {
+  HostRelayRoom,
+  NULL_BODY_STATUSES,
+  type RelayClientOrigin,
+  type RelayOpen,
+  RelayRoomHub,
+  type RelaySocketLike
+} from './relay-room'
 import { ConnectStore, type SqlDriver, type SqlParam } from './store-core'
 import { recordRelayOpened } from './telemetry'
 import { createTunnelProvider, reapIdleTunnels } from './tunnels'
@@ -51,6 +58,24 @@ interface DoState {
     sql: DoSqlStorage
     transactionSync<T>(closure: () => T): T
   }
+}
+
+/** What a relay socket must still know after its room was evicted from memory. */
+type RelaySocketTag =
+  | { role: 'host'; spki: string | null; opens: RelayOpen[] }
+  | { role: 'client'; channelId: string; origin: RelayClientOrigin }
+
+export interface HibernatableSocket {
+  send(data: string | Uint8Array<ArrayBuffer>): void
+  close(code?: number, reason?: string): void
+  serializeAttachment(value: RelaySocketTag | null): void
+  deserializeAttachment(): RelaySocketTag | null
+}
+
+export interface RelayDoState {
+  id: { toString(): string }
+  acceptWebSocket(ws: HibernatableSocket): void
+  getWebSockets(): HibernatableSocket[]
 }
 
 interface DoNamespace {
@@ -291,20 +316,91 @@ export class ControlPlaneRoom {
   }
 }
 
-function echoCloseFrame(ws: WebSocket, ev: CloseEvent): void {
-  const code = ev.code === 1000 || (ev.code >= 3000 && ev.code <= 4999) ? ev.code : 1000
+function echoCloseFrame(ws: HibernatableSocket, closeCode: number, reason: string): void {
+  const code = closeCode === 1000 || (closeCode >= 3000 && closeCode <= 4999) ? closeCode : 1000
   try {
-    ws.close(code, ev.reason || '')
+    ws.close(code, reason)
   } catch {
     // ignore
   }
 }
 
+/**
+ * A relay socket the room can end for good. A socket the room closed stays in
+ * `getWebSockets()` until its peer answers, so closing drops the tag first:
+ * a room that wakes in between must not take the socket back.
+ */
+class TaggedSocket implements RelaySocketLike {
+  constructor(private readonly ws: HibernatableSocket) {}
+
+  send(data: string | Uint8Array<ArrayBuffer>): void {
+    this.ws.send(data)
+  }
+
+  close(code?: number, reason?: string): void {
+    this.ws.serializeAttachment(null)
+    this.ws.close(code, reason)
+  }
+}
+
+/**
+ * Accepts sockets through the Hibernation API: `accept()` bills duration for as
+ * long as a host stays connected, idle or not. Every field here is lost on
+ * hibernation and rebuilt from the socket tags in the constructor.
+ */
 export class RelayHostRoom {
   private readonly inner: HostRelayRoom
+  private host: { ws: HibernatableSocket; socket: TaggedSocket } | null = null
 
-  constructor(state: DoState) {
+  constructor(private readonly state: RelayDoState) {
     this.inner = new HostRelayRoom(state.id.toString())
+    for (const ws of state.getWebSockets()) this.restore(ws, ws.deserializeAttachment())
+  }
+
+  private restore(ws: HibernatableSocket, tag: RelaySocketTag | null): void {
+    if (tag?.role === 'host') {
+      this.attachHost(ws, tag.spki)
+      this.inner.restoreOpens(tag.opens, Date.now())
+    } else if (tag?.role === 'client') {
+      this.inner.restoreClient(new TaggedSocket(ws), tag.channelId, tag.origin)
+    }
+  }
+
+  private attachHost(ws: HibernatableSocket, spki: string | null): void {
+    const socket = new TaggedSocket(ws)
+    this.inner.attachHost(socket, spki)
+    this.host = { ws, socket }
+  }
+
+  private saveHostTag(): void {
+    this.host?.ws.serializeAttachment({
+      role: 'host',
+      spki: this.inner.getHostPublicSpki(),
+      opens: this.inner.recentOpens(Date.now())
+    })
+  }
+
+  webSocketMessage(ws: HibernatableSocket, message: string | ArrayBuffer): void {
+    const tag = ws.deserializeAttachment()
+    const data = typeof message === 'string' ? message : new Uint8Array(message)
+    if (tag?.role === 'host') this.inner.onHostMessage(data)
+    else if (tag?.role === 'client') this.inner.onClientMessage(tag.channelId, data)
+  }
+
+  webSocketClose(ws: HibernatableSocket, code: number, reason: string): void {
+    this.detach(ws)
+    echoCloseFrame(ws, code, reason)
+  }
+
+  webSocketError(ws: HibernatableSocket): void {
+    this.detach(ws)
+  }
+
+  private detach(ws: HibernatableSocket): void {
+    const tag = ws.deserializeAttachment()
+    if (tag?.role === 'host' && this.host) this.inner.detachHost(this.host.socket)
+    else if (tag?.role === 'client') this.inner.detachClient(tag.channelId)
+    ws.serializeAttachment(null)
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -346,48 +442,29 @@ export class RelayHostRoom {
 
       const WebSocketPairCtor = (
         globalThis as unknown as {
-          WebSocketPair: new () => { 0: WebSocket; 1: WebSocket }
+          WebSocketPair: new () => { 0: WebSocket; 1: HibernatableSocket }
         }
       ).WebSocketPair
       const pair = new WebSocketPairCtor()
       const clientSide = pair[0]
       const serverSide = pair[1]
-      ;(serverSide as unknown as { accept(): void }).accept()
+      this.state.acceptWebSocket(serverSide)
 
       if (isHost) {
-        const hostSpki = request.headers.get(INTERNAL_HOST_SPKI_HEADER)?.trim() || null
-        this.inner.attachHost(serverSide, hostSpki)
-        serverSide.addEventListener('message', (ev) => {
-          this.inner.onHostMessage(
-            typeof ev.data === 'string' ? ev.data : new Uint8Array(ev.data as ArrayBuffer)
-          )
-        })
-        serverSide.addEventListener('close', (ev) => {
-          this.inner.detachHost(serverSide)
-          echoCloseFrame(serverSide, ev)
-        })
-        serverSide.addEventListener('error', () => this.inner.detachHost(serverSide))
+        this.attachHost(serverSide, request.headers.get(INTERNAL_HOST_SPKI_HEADER)?.trim() || null)
+        this.saveHostTag()
       } else {
         const target = url.pathname.endsWith('/terminal/ws') ? '/terminal/ws' : '/ws'
         const channelId = this.inner.attachClient(
-          serverSide,
+          new TaggedSocket(serverSide),
           target,
           expectedSpki,
           Date.now(),
           origin
         )
         if (channelId) {
-          serverSide.addEventListener('message', (ev) => {
-            this.inner.onClientMessage(
-              channelId,
-              typeof ev.data === 'string' ? ev.data : new Uint8Array(ev.data as ArrayBuffer)
-            )
-          })
-          serverSide.addEventListener('close', (ev) => {
-            this.inner.detachClient(channelId)
-            echoCloseFrame(serverSide, ev)
-          })
-          serverSide.addEventListener('error', () => this.inner.detachClient(channelId))
+          serverSide.serializeAttachment({ role: 'client', channelId, origin })
+          this.saveHostTag()
         }
       }
       const subprotocol = isHost ? null : selectedRelaySubprotocol(request)
@@ -432,6 +509,12 @@ export default {
 
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: connectCorsHeaders(request) })
+    }
+
+    // Clients that dial Connect as if it were a host retry these for hours; a
+    // Durable Object request each time is billed for the same 404.
+    if (url.pathname === '/ws' || url.pathname === '/terminal/ws') {
+      return new Response('Not found', { status: 404, headers: connectCorsHeaders(request) })
     }
 
     if (url.pathname.startsWith('/v1/relay/')) {

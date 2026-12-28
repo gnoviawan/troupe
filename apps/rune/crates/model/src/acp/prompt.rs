@@ -658,6 +658,20 @@ impl State {
         self.run_prompt_turn(session_id, turn, env, fx);
     }
 
+    /// `queuedFileUris`: the files that the prompts still waiting in a session link to: held
+    /// steers, then its queue.
+    pub(crate) fn queued_file_uris(&self, session_id: &str) -> Vec<String> {
+        let held = self.book.parked_steers.get(session_id);
+        let queue = self.prompt_queues.get(session_id);
+        held.into_iter()
+            .chain(queue)
+            .flatten()
+            .flat_map(|item| item_blocks(item, "blocks"))
+            .filter(|block| block.get("type").and_then(Value::as_str) == Some("resource_link"))
+            .filter_map(|block| block.get("uri").and_then(Value::as_str).map(str::to_owned))
+            .collect()
+    }
+
     pub(crate) fn remove_queued_prompt(&mut self, session_id: &str, queue_id: &Value) {
         let queue = self.prompt_queues.entry(session_id.to_owned()).or_default();
         queue.retain(|item| item.get("id") != Some(queue_id));
@@ -735,8 +749,10 @@ impl State {
             return fx.push(Effect::rejected(format!("unknown session {session_id}")));
         };
         if session.status == SessionStatus::Closed {
-            // A reopen in flight (a stopped chat's automatic resume) flushes the item.
+            // A reopen in flight (a stopped chat's automatic resume) flushes the item: it
+            // waits at the head.
             if self.book.history.opening(session_id) {
+                self.move_queued_prompt(session_id, queue_id, 0.0, fx);
                 return;
             }
             return fx.push(Effect::rejected("session is closed"));
