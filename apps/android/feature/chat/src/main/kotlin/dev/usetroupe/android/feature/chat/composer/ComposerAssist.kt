@@ -143,7 +143,8 @@ data class ComposerAssist(
      * tools, which the desktop keeps in its `+` menu. A filter ranks
      * the rows of a section, then the sections by their best row, so a weak hit on a skill never
      * sits above the exact name of a model. A risky mode is left out: it asks first, which only the
-     * agent sheet does. Empty sections are dropped.
+     * agent sheet does. Empty sections are dropped. While another agent takes over next, the settings of
+     * this one are left out: they would not reach that message.
      */
     fun slashSections(filter: String, picker: ModelPickerState): List<SlashSection> {
         val models = (picker.models as? ModelListState.Loaded)?.let { loaded ->
@@ -172,7 +173,8 @@ data class ComposerAssist(
                 )
             }
         }
-        return bestFirst(itemSections(filter) + models + options + section(AddPage.Tools.title, toolItems(filter), SlashRow::Tool))
+        val settings = (listOf(models) + options).takeIf { picker.armedId == null }.orEmpty()
+        return bestFirst(itemSections(filter) + settings + section(AddPage.Tools.title, toolItems(filter), SlashRow::Tool))
     }
 
     private fun itemSections(filter: String): List<Scored<SlashSection>?> = listOf(

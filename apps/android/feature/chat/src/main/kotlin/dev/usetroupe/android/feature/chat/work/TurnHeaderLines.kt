@@ -10,7 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,14 +51,15 @@ internal fun TurnHeaderLines(
         val width = constraints.maxWidth
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         fun upTo(room: Int) = loose.copy(maxWidth = room.coerceAtLeast(0))
-        fun widthOf(words: Measurable) = words.maxIntrinsicWidth(constraints.maxHeight) + gap
 
         val end = trailings.firstOrNull()?.measure(loose)
         val endRoom = end?.let { it.width + 8.dp.roundToPx() } ?: 0
         val timeText = times.first().measure(upTo(width - if (trailingOptional) 0 else endRoom))
-        val fit = headerFit(width, timeText.width, fulls.firstOrNull()?.let(::widthOf) ?: 0, endRoom, trailingOptional)
+        // Measured also where the short words take its place: one that is only asked for its width can lay out again without end.
+        val fullText = fulls.firstOrNull()?.measure(loose)
+        val fit = headerFit(width, timeText.width, fullText?.let { it.width + gap } ?: 0, endRoom, trailingOptional)
         val room = width - if (fit.trailing) endRoom else 0
-        val failure = (if (fit.shortFailure) shorts else fulls).firstOrNull()?.measure(upTo(room - timeText.width - gap))
+        val failure = if (fit.shortFailure) shorts.firstOrNull()?.measure(upTo(room - timeText.width - gap)) else fullText
         val under = summaries.firstOrNull()?.measure(upTo(room))
 
         val line = maxOf(timeText.height, failure?.height ?: 0)

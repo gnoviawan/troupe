@@ -159,7 +159,7 @@ class ConnectorsPageTest {
         picture("p-restart", ConnectorFakes.state(chat = ChatConnectorsUi.Previous()))
         says("This chat keeps the old list until it restarts.")
         composeRule.onNodeWithText("Restart chat").performClick()
-        assertEquals(listOf<ConnectorEvent>(ConnectorEvent.RestartChat), sent())
+        assertEquals(listOf<ConnectorEvent>(ConnectorEvent.RestartChat()), sent())
     }
 
     @Test fun aChatWithTheOldListRestartsLight() = picture("p-restart-light", ConnectorFakes.state(chat = ChatConnectorsUi.Previous()), dark = false)
@@ -172,7 +172,7 @@ class ConnectorsPageTest {
         says("A restart stops the work this chat still does in the background.")
         composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/connectors/restart-confirm.png")
         composeRule.onNodeWithTag("connectors-restart-confirm").performClick()
-        assertEquals(listOf<ConnectorEvent>(ConnectorEvent.RestartChat), sent())
+        assertEquals(listOf<ConnectorEvent>(ConnectorEvent.RestartChat(mayStopWork = true)), sent())
     }
 
     @Test
