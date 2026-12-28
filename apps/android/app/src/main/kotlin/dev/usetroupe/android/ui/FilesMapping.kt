@@ -270,6 +270,9 @@ object FilesMapping {
         else -> failure.message
     }
 
+    /** Beside what was read before, when a new read got no answer although the computer is connected. */
+    fun stale(computer: String): String = "${first(computer)} did not answer. This list may be old."
+
     /** A computer without a known name is "the computer", which starts a sentence with a capital. */
     private fun first(computer: String): String = if (computer == NO_NAME) "The computer" else computer
 

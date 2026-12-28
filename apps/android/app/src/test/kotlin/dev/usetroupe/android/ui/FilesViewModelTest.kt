@@ -511,6 +511,44 @@ class FilesViewModelTest {
     }
 
     @Test
+    fun aReadWithoutAnAnswerWhileConnectedSaysThatTheListMayBeOld() = runTest(main.dispatcher) {
+        val h = harness()
+        h.host.disk["README.md"] = "edited"
+        h.look()
+        h.host.readFailure = WorkspaceResult.Failed(WorkspaceCodes.UNREACHABLE, "The computer did not answer.")
+        h.look()
+        assertFalse(h.ui.away)
+        assertEquals(listOf("README.md"), h.ui.changes.rows.map { it.name })
+        assertEquals(GitTrouble("studio-mac did not answer. This list may be old."), h.ui.changes.trouble)
+        assertEquals("studio-mac did not answer. This list may be old.", h.ui.notice)
+
+        h.host.readFailure = null
+        h.look()
+        assertNull(h.ui.changes.trouble)
+        assertNull(h.ui.notice)
+    }
+
+    @Test
+    fun nothingIsReadWithTheAppInTheBackAndOnceWhenItComesBack() = runTest(main.dispatcher) {
+        val h = harness()
+        var reads = 0
+        h.host.beforeStatus = { reads++ }
+        val front = backgroundScope.launch { h.vm.follow() }
+        assertEquals("opening read it", 0, reads)
+
+        front.cancel()
+        h.host.disk["README.md"] = "edited"
+        h.sessions.setLink(LinkState.Offline)
+        h.sessions.setLink(LinkState.Connected(write = true))
+        assertEquals(0, reads)
+        assertEquals(0, h.ui.changeCount)
+
+        backgroundScope.launch { h.vm.follow() }
+        assertEquals(1, reads)
+        assertEquals(listOf("README.md"), h.ui.changes.rows.map { it.name })
+    }
+
+    @Test
     fun aComputerThatWasNeverReadWaitsWithoutAnError() = runTest(main.dispatcher) {
         val api = FakeWorkspaceApi().apply {
             disk["README.md"] = "edited"

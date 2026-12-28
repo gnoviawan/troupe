@@ -246,6 +246,81 @@ class TickedCommitTest {
     }
 
     @Test
+    fun `a file that appears in a folder while it is staged loses the tick nobody made`() {
+        git.write("src/a.ts", "changed\n")
+        git.write("src/b.ts", "changed\n")
+        git.before = 0 to { git.write("src/late.ts", "late\n") }
+
+        assertEquals(CommitResult.Moved, commit())
+        assertEquals("Initial commit", git.git("log", "-1", "--format=%s"))
+        assertEquals("the folder went in as one", "stage src", git.writes.first())
+        assertEquals(listOf("M  src/a.ts", "M  src/b.ts", "?? src/late.ts"), git.porcelain())
+    }
+
+    @Test
+    fun `a ticked file that got its old text back stops the commit`() {
+        git.write("README.md", "changed\n")
+        git.write("src/a.ts", "changed\n")
+        git.before = 0 to { git.write("src/a.ts", "a\n") }
+
+        assertEquals(CommitResult.Moved, commit())
+        assertEquals("Initial commit", git.git("log", "-1", "--format=%s"))
+    }
+
+    @Test
+    fun `a file moved without git goes in with both names`() {
+        val lines = List(30) { "line $it of the button\n" }.joinToString("")
+        git.write("Button.kt", lines)
+        git.commitAll("Button")
+        git.remove("Button.kt")
+        git.write("PrimaryButton.kt", lines)
+        assertEquals(listOf(" D Button.kt", "?? PrimaryButton.kt"), git.porcelain())
+
+        assertEquals(CommitResult.Done, commit())
+        assertEquals(listOf("D Button.kt", "A PrimaryButton.kt"), git.committed())
+    }
+
+    @Test
+    fun `names with spaces and accents go in`() {
+        git.write("two words.txt", "x\n")
+        git.write("café.txt", "x\n")
+        git.write("left out.txt", "x\n")
+
+        assertEquals(CommitResult.Done, commit(mapOf("left out.txt" to Tick.Out)))
+        assertEquals(setOf("A two words.txt", "A café.txt"), git.committed().toSet())
+        assertEquals(listOf("left out.txt"), shown().map { it.path })
+    }
+
+    @Test
+    fun `a submodule with a conflict is not called solved`() {
+        val lib = File(git.repo, "lib")
+        fun inLib(vararg args: String) = git.run("-c", "user.name=Ada", "-c", "user.email=ada@example.com", "-c", "commit.gpgsign=false", *args, dir = lib)
+        fun moveLib(from: String, text: String) {
+            inLib("checkout", "-q", "--detach", from)
+            File(lib, "x").writeText(text)
+            inLib("commit", "-q", "-a", "-m", text)
+            git.git("commit", "-q", "-a", "-m", "lib: $text")
+        }
+        git.git("init", "-q", lib.path)
+        File(lib, "x").writeText("start")
+        inLib("add", "x")
+        inLib("commit", "-q", "-m", "start")
+        val start = inLib("rev-parse", "HEAD").out.trim()
+        git.git("add", "lib")
+        git.git("commit", "-q", "-m", "Add lib")
+        git.git("checkout", "-q", "-b", "other")
+        moveLib(start, "theirs")
+        git.git("checkout", "-q", "main")
+        moveLib(start, "ours")
+        git.run("merge", "other")
+        assertEquals(listOf("UU lib"), git.porcelain())
+
+        assertEquals(CommitResult.NotAdded("lib"), commit(mapOf("lib" to Tick.In)))
+        assertEquals(emptyList<String>(), git.writes)
+        assertEquals(listOf("UU lib"), git.porcelain())
+    }
+
+    @Test
     fun `a commit made on the computer meanwhile refuses ours`() {
         git.write("README.md", "changed\n")
         git.before = 1 to { git.git("update-ref", "HEAD", git.git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Someone else")) }

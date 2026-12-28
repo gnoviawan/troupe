@@ -230,7 +230,8 @@ fun SheetRow(
     val inGroup = LocalInSheetGroup.current
     val interaction = remember { MutableInteractionSource() }
     val touch = if (onClick == null) {
-        Modifier
+        // The branch that is on has nothing to tap, and still says that it is the one.
+        if (selected == true) Modifier.semantics(mergeDescendants = true) { this.selected = true } else Modifier
     } else {
         Modifier
             .combinedClickable(
