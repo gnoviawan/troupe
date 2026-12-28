@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.composer.AddPage
@@ -36,6 +37,7 @@ import dev.usetroupe.android.feature.chat.composer.RecentPhotoSource
 import dev.usetroupe.android.feature.chat.composer.RecentPhotos
 import dev.usetroupe.android.feature.chat.composer.ViewOnlyCard
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -104,6 +106,17 @@ class ConnectorsPageTest {
     fun aComputerThatHasNoConnectorsToTellHasNoRow() {
         sheet(MenuFakes.add)
         composeRule.onAllNodesWithText("Connectors").assertCountEquals(0)
+    }
+
+    /** 320dp: beside the button "Unreachable" broke after its eighth letter. */
+    @Test
+    @Config(qualifiers = "w320dp-h740dp-xxhdpi")
+    fun onANarrowPhoneTheButtonStandsUnderTheWords() {
+        sheet(ConnectorFakes.page(ConnectorFakes.state(ConnectorFakes.known)))
+        val words = composeRule.onNodeWithText("Unreachable", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val button = composeRule.onNodeWithContentDescription("Try Supabase again").getUnclippedBoundsInRoot()
+        assertTrue("$button is under $words", button.top >= words.bottom)
+        assertTrue("one line: $words", words.height < 30.dp)
     }
 
     @Test
