@@ -40,6 +40,8 @@ pub(crate) struct CodeTabs {
     pub(super) aside: Vec<Editor>,
     /// Code's filled hire is on no page. "Hire someone" goes on with it.
     pub(super) loose: bool,
+    /// The message that says so, while it can be on screen.
+    pub(super) kept_told: Option<u64>,
     /// Crew's own filled hire, left for another page. "Hire someone" goes on with it.
     pub(super) left: Option<Editor>,
 }

@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::code_hire::{Profiles, Start};
 use super::code_home::ADD_MENU;
-use super::intro_scenes::first_chat_scene;
+use super::intro_scenes::first_chat;
 use super::scenes::{code_expanded_scene, hire_scene};
 use super::routines::RunsOf;
 use super::{approval_scenes, routine_scenes};
@@ -102,6 +102,12 @@ pub fn code_home_scene(s: &mut State) {
     s.open_crew_home();
 }
 
+/// `--scene code-crew-home-light`: the same in light mode.
+pub fn code_home_light_scene(s: &mut State) {
+    code_home_scene(s);
+    s.dark = false;
+}
+
 /// `--scene code-crew-groups`: the crew and its groups in Code's rail, with one group at work.
 pub fn code_groups_scene(s: &mut State) {
     with_project(s);
@@ -185,7 +191,7 @@ pub fn code_chat_group_scene(s: &mut State) {
 /// `--scene code-crew-first-chat`: Sari's first chat as a Code tab.
 pub fn code_first_chat_scene(s: &mut State) {
     with_project(s);
-    first_chat_scene(s);
+    first_chat(s);
     s.crew.mode = WorkspaceMode::Code;
     s.crew_ui.place_loaded = true;
     s.show_home_chat_in_code("crew-sari");

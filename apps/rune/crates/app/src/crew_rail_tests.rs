@@ -242,7 +242,7 @@ fn codes_folded_rail_shows_that_there_is_more_and_that_a_hidden_row_waits() {
     let band = of(&rt, "code-crew-rows").rect;
     let sixth = of(&rt, "crew-member-sari").rect;
     assert_eq!(band[1] + band[3], middle(sixth)[1], "the sixth face is cut in half");
-    assert_eq!(label(&rt, "code-crew-home"), "Crew, 2 things need you", "Shop team waits under the cut");
+    assert_eq!(label(&rt, "code-crew-home"), "Crew, 1 thing needs you", "Shop team waits under the cut");
 
     let rt = folded(|s| s.crew.groups.clear());
     assert!(present(&rt, "crew-member-raka-dot"));

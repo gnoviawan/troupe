@@ -104,6 +104,12 @@ pub fn all_scene(s: &mut State) {
     s.crew_apps.tab = Tab::All;
 }
 
+/// `--scene crew-apps-all-light`: the same in light mode.
+pub fn all_light_scene(s: &mut State) {
+    all_scene(s);
+    s.dark = false;
+}
+
 /// The end of the list: what does not run here is one line.
 pub fn hidden_scene(s: &mut State) {
     all_scene(s);

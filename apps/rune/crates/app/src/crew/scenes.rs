@@ -87,6 +87,12 @@ pub fn hire_scene(s: &mut State) {
     }
 }
 
+/// `--scene crew-hire-light`: the same in light mode.
+pub fn hire_light_scene(s: &mut State) {
+    hire_scene(s);
+    s.dark = false;
+}
+
 /// `--scene crew-hire-jobs`: nobody is picked yet, and Code has profiles to copy.
 pub fn hire_jobs_scene(s: &mut State) {
     members_scene(s);

@@ -119,6 +119,12 @@ pub fn suggested_scene(s: &mut State) {
     s.suggest_crew();
 }
 
+/// `--scene crew-first-suggested-light`: the same in light mode.
+pub fn suggested_light_scene(s: &mut State) {
+    suggested_scene(s);
+    s.dark = false;
+}
+
 /// Two hired, one refused, one on the way and one in line.
 pub fn hiring_scene(s: &mut State) {
     suggested_scene(s);

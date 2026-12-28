@@ -29,7 +29,7 @@ pub(crate) mod app_shelf;
 pub(crate) mod apps_install;
 mod apps_scenes;
 pub use apps_scenes::{
-    all_scene as apps_all_scene, connect_details_scene as apps_connect_details_scene, connect_scene as apps_connect_scene,
+    all_light_scene as apps_all_light_scene, all_scene as apps_all_scene, connect_details_scene as apps_connect_details_scene, connect_scene as apps_connect_scene,
     empty_scene as apps_empty_scene, failed_scene as apps_failed_scene, found_scene as apps_found_scene,
     hidden_scene as apps_hidden_scene, installed_scene as apps_scene, nothing_scene as apps_nothing_scene,
     searching_scene as apps_searching_scene, sheet_refused_scene as apps_sheet_refused_scene, sheet_scene as apps_sheet_scene,
@@ -113,7 +113,7 @@ pub use code_rail::section as code_rail_section;
 mod code_scenes;
 pub use code_scenes::{
     code_chat_group_scene, code_first_chat_scene, code_group_scene, code_group_settings_scene, code_groups_scene, code_hire_profile_scene,
-    code_home_empty_scene, code_home_scene, code_menu_scene, code_new_group_scene,
+    code_home_empty_scene, code_home_light_scene, code_home_scene, code_menu_scene, code_new_group_scene,
 };
 mod doing;
 pub(crate) mod done_alone;
@@ -128,7 +128,7 @@ mod first_run_apps;
 mod first_run_scenes;
 pub use first_run_scenes::{
     ai_failed_scene, ai_installing_scene, ai_other_scene, ai_ready_scene, ai_why_scene, first_apps_empty_scene, apps_step_scene, hiring_scene,
-    meet_scene, refused_all_scene, refused_scene, suggested_scene, unavailable_scene, welcome_code_scene, welcome_off_scene, welcome_scene, zero_scene,
+    meet_scene, refused_all_scene, refused_scene, suggested_light_scene, suggested_scene, unavailable_scene, welcome_code_scene, welcome_off_scene, welcome_scene, zero_scene,
 };
 pub(crate) mod first_run_view;
 mod group_composer;
@@ -232,7 +232,7 @@ mod rail;
 mod rail_marks;
 mod rail_scenes;
 pub use rail_scenes::{
-    code_rail_folded_scene, code_rail_scene, rail_folded_scene, rail_phone_scene, rail_scene,
+    code_rail_folded_scene, code_rail_scene, rail_folded_scene, rail_phone_scene, rail_light_scene, rail_scene,
 };
 mod refusals;
 mod remembered;
@@ -290,7 +290,7 @@ pub use scenes::{
     approval_settings_sometimes_scene, approval_settings_waiting_scene, code_collapsed_scene,
     code_expanded_scene, detailed_scene, faces_done_scene,
     edit_brain_scene, edit_name_scene, faces_idle_scene, faces_working_scene, first_scene, hire_form_scene, hire_jobs_scene,
-    hire_instead_scene, hire_reconnected_scene, hire_refused_scene, hire_scene, hire_signed_out_scene, hire_throw_away_scene,
+    hire_instead_scene, hire_reconnected_scene, hire_refused_scene, hire_light_scene, hire_scene, hire_signed_out_scene, hire_throw_away_scene,
     let_go_scene, member_window_buttons_scene, members_scene,
     pause_scene, paused_scene, phone_scene, simple_scene, switch_scene,
     working_scene,

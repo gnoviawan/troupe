@@ -82,6 +82,12 @@ pub fn rail_scene(s: &mut State) {
     crew(s);
 }
 
+/// `--scene crew-rail-light`: the same in light mode.
+pub fn rail_light_scene(s: &mut State) {
+    rail_scene(s);
+    s.dark = false;
+}
+
 /// `--scene crew-rail-folded`: the same rail as a column of icons and faces.
 pub fn rail_folded_scene(s: &mut State) {
     crew(s);

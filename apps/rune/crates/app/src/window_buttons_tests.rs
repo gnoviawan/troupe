@@ -487,9 +487,9 @@ fn a_group_keeps_its_controls_beside_the_buttons() {
     assert!(!present(&rt, "crew-group-side"), "no room for the panel");
     assert_in_a_row(
         &[
-            shown(&rt, "crew-group-about"),
             shown(&rt, "crew-mode/0"),
             shown(&rt, "crew-mode/1"),
+            shown(&rt, "crew-group-about"),
         ],
         NARROW.0,
     );

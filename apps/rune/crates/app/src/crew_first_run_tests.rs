@@ -795,6 +795,101 @@ fn the_ai_step_shows_three_names_and_keeps_the_rest_folded() {
     assert!(shows(&rt, "Get Node.js"));
 }
 
+/// On each step of a phone the blue button is as wide as the window lets it be, at the bottom,
+/// with the others under it. A computer has them under the words.
+#[test]
+fn every_step_has_its_way_on_at_the_foot_of_a_phone() {
+    let steps: [(fn(&mut State), &str, Option<&str>); 6] = [
+        (crew::welcome_scene, "onboarding-start", None),
+        (crew::ai_ready_scene, "onboarding-continue", Some("onboarding-later")),
+        (crew::ai_failed_scene, "onboarding-continue", Some("onboarding-later")),
+        (crew::suggested_scene, "crew-meet-hire", None),
+        (crew::refused_scene, "crew-meet-hire", Some("crew-meet-continue")),
+        (crew::apps_step_scene, "crew-apps-open", None),
+    ];
+    for (scene, go, other) in steps {
+        let mut s = State::default();
+        scene(&mut s);
+        let rt = runtime_with(s, PHONE);
+        let (foot, button) = (rect(&rt, "onboarding-foot"), rect(&rt, go));
+        assert_eq!(foot[1] + foot[3], PHONE.1, "{go}: the foot stays at the bottom");
+        assert_eq!((button[0], button[2], button[3]), (16.0, PHONE.0 - 32.0, 44.0), "{go}");
+        assert!(button[1] >= foot[1], "{go} is in the foot");
+        if let Some(other) = other {
+            let other = rect(&rt, other);
+            assert_eq!((other[0], other[2]), (button[0], button[2]), "under {go}");
+            assert!(other[1] >= button[1] + button[3], "under {go}: {other:?}");
+        }
+        let mut s = State::default();
+        scene(&mut s);
+        let rt = runtime_with(s, DESKTOP);
+        assert!(present(&rt, go) && !present(&rt, "onboarding-foot"));
+    }
+    // What the button does is said over it.
+    let mut s = State::default();
+    crew::ai_failed_scene(&mut s);
+    let rt = runtime_with(s, PHONE);
+    let line = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Connect one to continue")).expect("the line").rect;
+    assert!(line[1] >= rect(&rt, "onboarding-foot")[1] && line[1] + line[3] <= rect(&rt, "onboarding-continue")[1]);
+}
+
+#[test]
+fn a_failed_install_has_a_phones_width_under_its_row() {
+    let mut s = State::default();
+    crew::ai_failed_scene(&mut s);
+    let rt = runtime_with(s, PHONE);
+    let line = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("ChatGPT couldn't be set up. Try again.")).expect("the line").rect;
+    let (again, why) = (rect(&rt, "onboarding-agent-action-codex-acp"), rect(&rt, "onboarding-agent-why-codex-acp"));
+    assert!(line[2] >= 300.0 && line[3] <= 20.5, "one line: {line:?}");
+    assert!(line[1] >= why[1] + why[3] && again[1] >= line[1] + line[3], "{why:?}, then {line:?}, then {again:?}");
+}
+
+/// When this device may not hire, that is said once, and the first run can still go on.
+#[test]
+fn a_reason_that_keeps_everybody_out_is_said_once() {
+    let why = "This device can't approve, so hire from one that can.";
+    for size in [DESKTOP, PHONE] {
+        let mut s = State::default();
+        crew::refused_all_scene(&mut s);
+        let mut rt = runtime_with(s, size);
+        let count = |rt: &Runtime<State>, part: &str| rt.elements().iter().filter(|e| e.text.as_deref().is_some_and(|text| text.contains(part))).count();
+        assert_eq!((count(&rt, "can't approve"), count(&rt, why), count(&rt, "Not hired")), (1, 1, 5), "{size:?}");
+        assert!(rect(&rt, "crew-meet-refused")[1] < rect(&rt, "crew-meet-people")[1], "over the list");
+        assert_eq!(count(&rt, "Everyone thinks with"), 0, "nobody was hired");
+        tap(&mut rt, "onboarding-later");
+        assert!(rt.state.in_crew() && !rt.state.onboarding_shown());
+    }
+
+    // Inside Crew the way out is Back.
+    let mut s = State::default();
+    crew::refused_all_scene(&mut s);
+    s.first_run.crew.in_crew = true;
+    s.first_run.latched = Some(model::setup::Decision::Skip);
+    s.crew.mode = WorkspaceMode::Crew;
+    s.crew.enter(CrewPage::Today);
+    let rt = runtime_with(s, PHONE);
+    assert!(present(&rt, "crew-meet-refused") && present(&rt, "onboarding-back") && !present(&rt, "onboarding-later"));
+
+    // One of them for another reason: each says their own.
+    let mut s = State::default();
+    crew::refused_all_scene(&mut s);
+    s.first_run.crew.people[0].hire = Hire::Refused("Your crew is full, so let someone go before you hire Nina.".into());
+    assert_eq!(s.first_run.crew.shared_refusal(), None);
+    let rt = runtime_with(s, DESKTOP);
+    assert!(shows(&rt, "This device can't approve, so hire Mia from one that can.") && !present(&rt, "crew-meet-refused"));
+}
+
+/// The same app looks and reads the same here, in the hire and in Settings.
+#[test]
+fn an_app_has_its_logo_and_says_on() {
+    let mut s = State::default();
+    crew::apps_step_scene(&mut s);
+    let rt = runtime_with(s, DESKTOP);
+    assert!(shows(&rt, "On") && !shows(&rt, "Connected"));
+    let letters = rt.elements().into_iter().filter(|e| e.text.as_deref() == Some("G")).count();
+    assert_eq!(letters, 1, "Google Sheets has a letter, and Gmail its own picture");
+}
+
 fn claude_only(status: &str) -> Value {
     json!({
         "host": { "os": "linux", "arch": "x86_64", "runtimes": {} },

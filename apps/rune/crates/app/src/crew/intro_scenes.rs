@@ -48,6 +48,14 @@ pub fn hire_no_agent_scene(s: &mut State) {
 
 /// `--scene crew-first-chat`: Sari was hired five minutes ago and waits on her one question.
 pub fn first_chat_scene(s: &mut State) {
+    first_chat(s);
+    let hired = now_ms() - 5.0 * MINUTE;
+    let wrote = json!({"sessionId": "crew-sari", "title": "Sari", "kind": "crew", "createdAt": hired, "lastActivityAt": hired + 4_000.0});
+    s.session.chats.list_mut().push(serde_json::from_value(wrote).expect("scene chat"));
+}
+
+/// Sari's first chat before the list of chats has heard of it.
+pub(super) fn first_chat(s: &mut State) {
     super::shell_scene(s);
     s.layout.record.rail_width = 248.0;
     let hired = now_ms() - 5.0 * MINUTE;

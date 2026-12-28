@@ -174,8 +174,8 @@ fn header(s: &State, t: &'static Tokens, group: &CrewGroupView, panel: Panel) ->
         .children(named)
         .child(who)
         .child(rest)
-        .children(about)
         .child(modes.shrink_by(0.0))
+        .children(about)
         .children((panel == Panel::Closed).then(|| super::group_side::toggle(t, false)))
 }
 
