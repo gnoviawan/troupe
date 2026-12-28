@@ -77,8 +77,8 @@ internal fun AddDevicePage(app: NavScope) {
     val add = viewModel { app.vms.hosts.addDeviceModel() }
     val devices = viewModel { app.vms.hosts.devicesModel() }
     val state by add.state.collectAsStateWithLifecycle()
+    OnShown { again -> add.open(again) }
     LaunchedEffect(add) {
-        add.open()
         add.arrived.collect { device ->
             if (!device.waits) devices.cameIn(device.name)
             app.nav.pop()

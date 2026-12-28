@@ -252,6 +252,7 @@ class AgentPagesModelsTest {
             listOf("Claude Code" to "Asks first", "reviewer" to "Codex, small, does not ask"),
             vm.rules.profiles.map { it.name to it.detail },
         )
+        assertTrue("reviewer is saved and does not ask", vm.rules.asksLess)
 
         host.answer("subagent_settings_set", AccountFrames.subagents(atOnce = 6))
         host.hold("subagent_settings_set")

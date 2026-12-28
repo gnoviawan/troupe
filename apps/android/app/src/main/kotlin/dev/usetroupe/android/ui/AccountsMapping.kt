@@ -264,7 +264,14 @@ object AccountsMapping {
     private const val OLD_USAGE_MS = 900_000L
 
     fun subagents(settings: SubagentSettings): SubagentRules =
-        SubagentRules(settings.enabled, settings.maxRunning, settings.maxDepth, settings.profiles.map(::subagentKind))
+        SubagentRules(
+            on = settings.enabled,
+            atOnce = settings.maxRunning,
+            levels = settings.maxDepth,
+            profiles = settings.profiles.map(::subagentKind),
+            // `asks_less` (`src-tauri/src/web/ws/subagents.rs`) reads the saved kinds only.
+            asksLess = settings.profiles.any { it.enabled && !it.implicit && !it.asksFirst },
+        )
 
     private fun subagentKind(profile: SubagentProfile): SubagentKind {
         val agent = profile.agentName ?: profile.agentId

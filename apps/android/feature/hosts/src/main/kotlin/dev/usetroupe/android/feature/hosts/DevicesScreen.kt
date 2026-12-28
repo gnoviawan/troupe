@@ -183,6 +183,9 @@ private fun CodePart(ask: DeviceAskUi, onEvent: (DevicesEvent) -> Unit) {
     // The field keeps its own text: an answer of the model that comes late would mix up fast digits.
     var typed by rememberSaveable(ask.id) { mutableStateOf(ask.typed) }
     LaunchedEffect(ask.wrongCode) { if (ask.wrongCode) typed = ask.typed }
+    // The page outlives its model when Android ends the app, and a failed answer clears the model's
+    // text: the digits on the screen are the ones Approve sends.
+    LaunchedEffect(ask.id, ask.busy) { if (!ask.busy && !ask.wrongCode && typed != ask.typed) onEvent(DevicesEvent.TypeCode(ask.id, typed)) }
     Column(Modifier.padding(top = 10.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         HostsTextField(
             value = typed,

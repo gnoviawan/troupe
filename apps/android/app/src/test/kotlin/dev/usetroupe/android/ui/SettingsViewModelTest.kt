@@ -1,8 +1,12 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.core.data.domain.ComputerDevice
 import dev.usetroupe.android.core.data.session.AppearanceMode
 import dev.usetroupe.android.core.data.session.InMemoryAppearanceSettings
 import dev.usetroupe.android.core.data.session.InMemoryConnectionSettings
+import dev.usetroupe.android.core.model.DeviceAccess
+import dev.usetroupe.android.core.model.DeviceId
+import dev.usetroupe.android.fakes.FakeDevices
 import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
@@ -155,6 +159,21 @@ class SettingsViewModelTest {
         computer.cardsKnown.value = true
         runCurrent()
         assertEquals(false, vm.state.value.cards)
+    }
+
+    @Test
+    fun whetherThisPhoneMayApproveComesFromTheListOfDevices() = runTest(main.dispatcher) {
+        fun device(id: String, may: Boolean?) = ComputerDevice(DeviceId(id), id, "", 1, DeviceAccess.FullControl, mayApprove = may)
+        val devices = FakeDevices(device("phone", false), device("laptop", true))
+        val vm = vm(sessions = FakeSessions(FakeWorkspace().also { it.devices = devices }, LinkState.Connected(write = true, deviceId = "phone")), computers = listOf(studio))
+        runCurrent()
+        assertEquals(false, vm.state.value.computer?.mayApprove)
+        devices.show(device("phone", true), device("laptop", false))
+        runCurrent()
+        assertEquals(true, vm.state.value.computer?.mayApprove)
+        devices.show(device("phone", null))
+        runCurrent()
+        assertEquals("an older computer does not say it", true, vm.state.value.computer?.mayApprove)
     }
 
     @Test

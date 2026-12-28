@@ -2,10 +2,14 @@ package dev.usetroupe.android.feature.hosts
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -120,6 +124,31 @@ class DevicesScreenTest {
         assertEquals(DevicesEvent.TypeCode("new", "482913"), events.last())
     }
 
+    /** Android ended the app: the page gets its digits back, a new model has none. */
+    @Test
+    fun theDigitsOnTheScreenAreTheOnesApproveSends() {
+        val restoration = StateRestorationTester(composeRule)
+        var model by mutableStateOf(state.asking(firefox.copy(code = null)))
+        restoration.setContent { TroupeTheme(dark = true, reducedMotion = true) { DevicesScreen(model) { model = model.after(it) } } }
+        composeRule.onNodeWithContentDescription("Code of Firefox on Linux").performTextInput("482913")
+        composeRule.onNodeWithText("Approve").assertIsEnabled()
+
+        model = state.asking(firefox.copy(code = null))
+        restoration.emulateSavedInstanceStateRestore()
+        composeRule.onNodeWithText("Approve").assertIsEnabled()
+
+        // The computer did not answer: the model starts over, the field keeps its text.
+        model = state.asking(firefox.copy(code = null, typed = "482913", busy = true))
+        composeRule.waitForIdle()
+        model = state.asking(firefox.copy(code = null))
+        composeRule.onNodeWithText("Approve").assertIsEnabled()
+    }
+
+    private fun DevicesUiState.after(event: DevicesEvent): DevicesUiState {
+        val ask = (body as DevicesBody.Ready).asks.single()
+        return if (event is DevicesEvent.TypeCode) asking(ask.copy(typed = event.code)) else this
+    }
+
     @Test
     fun aWrongCodeSaysSo() {
         show(state.asking(firefox.copy(code = null, wrongCode = true)))
@@ -227,6 +256,19 @@ class DevicesScreenTest {
         composeRule.onNodeWithText("New code").performClick()
         assertEquals(listOf<AddDeviceEvent>(AddDeviceEvent.NewCode), sent)
         shot("s-add-device_expired_dark")
+    }
+
+    @Test
+    fun withoutTheComputerThePageSaysSoInWords() {
+        val words = "Not connected. A new device can connect when this computer is back."
+        var shown by mutableStateOf(ready.copy(connected = false))
+        draw { AddDeviceScreen(shown) {} }
+        composeRule.onNodeWithText(words).assertIsDisplayed()
+        shot("s-add-device_offline_dark")
+        shown = ready.copy(connected = false, stage = AddDeviceStage.Failed(words))
+        composeRule.onNodeWithText(words).assertIsDisplayed()
+        shown = ready
+        composeRule.onNodeWithText(words).assertDoesNotExist()
     }
 
     /** What the camera of the other device reads. */

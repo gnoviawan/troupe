@@ -33,6 +33,7 @@ enum class DeviceAsk { Connect, MakeChanges }
  * @param name what the device calls itself, without characters that change how text reads
  * @param code the six digits the device shows, when this phone was connected as the device asked
  * @param oldLink an old access link: it can only be removed
+ * @param mayApprove it may answer what agents ask; null where the computer does not say
  */
 data class ComputerDevice(
     val id: DeviceId,
@@ -43,6 +44,7 @@ data class ComputerDevice(
     val ask: DeviceAsk? = null,
     val code: String? = null,
     val oldLink: Boolean = false,
+    val mayApprove: Boolean? = null,
 ) {
     override fun toString(): String = "ComputerDevice(id=$id, access=$access, ask=$ask, code=${if (code == null) "none" else "<redacted>"})"
 }
@@ -243,6 +245,7 @@ private fun DevicePublic.toDevice(code: String?): ComputerDevice? {
         ask = ask,
         code = code?.takeIf { ask != null },
         oldLink = compat || origin == DeviceOrigin.Compat,
+        mayApprove = canApprove,
     )
 }
 

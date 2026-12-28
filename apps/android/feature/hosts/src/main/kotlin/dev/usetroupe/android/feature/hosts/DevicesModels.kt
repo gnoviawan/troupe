@@ -197,6 +197,7 @@ object DevicesCopy {
     const val ADD_LEAD = "Lets one new device connect."
     const val ADD_STEP_SCAN = "Scan this with the other phone, or open the link on the other device."
     const val ADD_STEP_APPROVE = "If it shows a code, compare and approve it here. If it shows none, it is already in, and can only look."
+    const val ADD_OFFLINE = "Not connected. A new device can connect when this computer is back."
     const val QR_LABEL = "QR code for the other device"
     const val COPY_LINK = "Copy link"
     const val SHARE_LINK = "Share link"

@@ -2,8 +2,12 @@ package dev.usetroupe.android.feature.settings
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -460,6 +464,24 @@ class AgentPagesTest {
         subagentsPage(SubagentsUiState(studio, SubagentsPage.Ready(rules.copy(on = false)), notSaved = why), dark = false)
         shot("s-subs_approve_light")
         composeRule.onNodeWithText(why).assertExists()
+    }
+
+    @Test
+    fun aPhoneThatMayNotApproveReadsItBeforeTheTap() {
+        val why = "Turning this on needs the right to approve, and this phone does not have it on Studio. Turn it on there."
+        val off = SubagentsPage.Ready(rules.copy(on = false, asksLess = true))
+        var shown by mutableStateOf(SubagentsUiState(studio.copy(mayApprove = false), off))
+        draw(dark = true, textScale = 1f) { SubagentsScreen(shown, onBack = {}, onAskForAccess = {}) {} }
+        composeRule.onNodeWithText(why).assertIsDisplayed()
+        shown = shown.copy(notSaved = why)
+        composeRule.onNodeWithText(why).assertIsDisplayed()
+
+        shown = SubagentsUiState(studio, off)
+        composeRule.onNodeWithText(why).assertDoesNotExist()
+        shown = SubagentsUiState(studio.copy(mayApprove = false), SubagentsPage.Ready(rules.copy(on = false)))
+        composeRule.onNodeWithText(why).assertDoesNotExist()
+        shown = SubagentsUiState(studio.copy(mayApprove = false), SubagentsPage.Ready(rules.copy(asksLess = true)))
+        composeRule.onNodeWithText(why).assertDoesNotExist()
     }
 
     @Test
