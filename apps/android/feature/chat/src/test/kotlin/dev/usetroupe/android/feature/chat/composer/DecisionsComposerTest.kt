@@ -69,7 +69,11 @@ class DecisionsComposerTest {
             assertEquals(SendMode.Stop, it.sendMode)
             assertEquals(SendMode.Send, it.copy(draft = typed).sendMode)
             assertEquals(SendMode.Sending, it.copy(draft = typed, sending = true).sendMode)
+            assertFalse("Send is the only one that shows", it.copy(draft = typed, canSteer = true).offersSteer)
         }
+        assertTrue(ComposerFakes.working.copy(draft = typed, canSteer = true).offersSteer)
+        assertTrue(ComposerEvent.Send.sendsDraft && ComposerEvent.Steer.sendsDraft)
+        assertFalse(ComposerEvent.Stop.sendsDraft)
         assertEquals("Or tell it what to do instead", ComposerFakes.install.placeholder)
     }
 

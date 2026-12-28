@@ -37,6 +37,7 @@ import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.SetDefaultResult
 import dev.usetroupe.android.core.data.domain.StopResult
 import dev.usetroupe.android.core.data.domain.StoredAgentConfig
+import dev.usetroupe.android.core.data.domain.SteeringPrompt
 import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.SwitchBlock
 import dev.usetroupe.android.core.data.domain.SwitchGateInputs
@@ -91,6 +92,7 @@ import dev.usetroupe.android.session.SessionPort
 import dev.usetroupe.android.session.SubagentStopResult
 import dev.usetroupe.android.ui.followLink
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -672,6 +674,30 @@ class FakeWorkspace(
         }
         run(chatId.value, agentId, turnId)
         return SubmitResult.Sent(turnId)
+    }
+
+    /** The chats' agent takes messages into its running turn. */
+    val steerable = MutableStateFlow(false)
+
+    /** Each message steered into a turn, as (text, blocks). */
+    val steers = mutableListOf<Pair<String, PromptBlocks?>>()
+
+    override fun canSteer(chatId: SessionId): Flow<Boolean> = steerable
+
+    override fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?): SubmitResult? {
+        val flow = promptFlow(chatId.value)
+        if (!flow.value.running) return null
+        steers += text to blocks
+        val item = QueuedPrompt("s-${steers.size}", text, Fixtures.NOW, blocks)
+        flow.update { it.copy(steering = it.steering + SteeringPrompt(item)) }
+        return SubmitResult.Steering(item.id)
+    }
+
+    override fun steerQueued(chatId: SessionId, queuedId: String) {
+        val flow = promptFlow(chatId.value)
+        val item = flow.value.queued.first { it.id == queuedId }
+        flow.update { it.copy(queued = it.queued - item) }
+        steer(chatId, AgentId("agent-1"), item.text, item.blocks)
     }
 
     /** [chatId]'s turn [turnId] is open, as the domain leaves it after a send. */

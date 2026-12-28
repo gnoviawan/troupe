@@ -71,8 +71,8 @@ fun ChatComposer(
         Composer(
             state = state.card(),
             onEvent = { event ->
-                val send = { onEvent(event.toChat()) }
-                if (gate != null && event == ComposerCardEvent.Submit) gate.open(send) else send()
+                val out = event.toChat()
+                if (gate != null && out.sendsDraft) gate.open { onEvent(out) } else onEvent(out)
             },
             editor = editor,
             voice = voice,

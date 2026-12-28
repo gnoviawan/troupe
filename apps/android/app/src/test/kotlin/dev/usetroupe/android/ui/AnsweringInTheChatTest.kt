@@ -118,6 +118,73 @@ class AnsweringInTheChatTest {
     }
 
     @Test
+    fun wordsThatSteerRefuseTheRequestFirstAndThenGoIntoTheTurnOnce() = runTest(main.dispatcher) {
+        ws.live("c1")
+        ws.steerable.value = true
+        running()
+        model { copy(items = items + TranscriptItem.Permission(key = "perm:req-1", seq = 99, card = permission("allow_once" to "yes", "reject_once" to "no"))) }
+        val vm = open()
+        assertTrue(vm.composer.value.canSteer)
+        ws.replies = CompletableDeferred()
+        vm.onComposer(ComposerEvent.DraftChanged(ComposerDraft("Keep the old API")))
+        runCurrent()
+        vm.onComposer(ComposerEvent.Steer)
+        runCurrent()
+        assertTrue("the no comes first", ws.steers.isEmpty())
+        vm.onComposer(ComposerEvent.Steer)
+        vm.onComposer(ComposerEvent.Send)
+        ws.replies?.complete(Unit)
+        runCurrent()
+        assertEquals(listOf<Pair<String, String?>>("req-1" to "no"), ws.answers)
+        assertEquals(listOf("Keep the old API" to null), ws.steers)
+        assertTrue("not in the queue as well", ws.submitted.isEmpty())
+        assertTrue(vm.composer.value.draft.isBlank)
+    }
+
+    @Test
+    fun wordsThatSteerWaitBehindAnAllowAndStayWhenTheRequestWasAnsweredElsewhere() = runTest(main.dispatcher) {
+        ws.live("c1")
+        ws.steerable.value = true
+        running()
+        model { copy(items = items + TranscriptItem.Permission(key = "perm:req-1", seq = 99, card = permission("allow_once" to "yes", "reject_once" to "no"))) }
+        val vm = open()
+        ws.permissionResult = PermissionResult.AlreadyResolved
+        ws.replies = CompletableDeferred()
+        vm.onComposer(ComposerEvent.RespondPermission("req-1", "yes"))
+        vm.onComposer(ComposerEvent.DraftChanged(ComposerDraft("Keep the old API")))
+        runCurrent()
+        vm.onComposer(ComposerEvent.Steer)
+        runCurrent()
+        assertEquals("words cannot overtake an Allow", listOf<Pair<String, String?>>("req-1" to "yes"), ws.answers)
+        ws.replies?.complete(Unit)
+        runCurrent()
+        vm.onComposer(ComposerEvent.Steer)
+        runCurrent()
+        assertTrue(ws.steers.isEmpty() && ws.submitted.isEmpty())
+        assertEquals("Keep the old API", vm.composer.value.draft.text)
+        assertEquals("Already answered", (vm.composer.value.notice as ComposerNotice.TurnError).title)
+    }
+
+    @Test
+    fun wordsThatSteerGoOutTheNormalWayWhenTheTurnEndedWithTheNo() = runTest(main.dispatcher) {
+        ws.live("c1")
+        ws.steerable.value = true
+        running()
+        model { copy(items = items + TranscriptItem.Permission(key = "perm:req-1", seq = 99, card = permission("reject_once" to "no"))) }
+        val vm = open()
+        ws.replies = CompletableDeferred()
+        vm.onComposer(ComposerEvent.DraftChanged(ComposerDraft("Keep the old API")))
+        runCurrent()
+        vm.onComposer(ComposerEvent.Steer)
+        runCurrent()
+        ws.promptFlow("c1").value = PromptState()
+        ws.replies?.complete(Unit)
+        runCurrent()
+        assertTrue(ws.steers.isEmpty())
+        assertEquals(listOf("Keep the old API"), ws.submitted.map { it.third })
+    }
+
+    @Test
     fun aRefusalTheComputerDidNotGetKeepsTheWords() = runTest(main.dispatcher) {
         ws.live("c1")
         running()

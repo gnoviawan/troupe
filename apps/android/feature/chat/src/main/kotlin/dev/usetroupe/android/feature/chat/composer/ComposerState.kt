@@ -349,9 +349,16 @@ data class ComposerUiState(
     val folder: String? = null,
     /** The project on the decision card; null in a quick chat. */
     val project: String? = null,
+    /** A turn runs and the agent takes a message into it: [ComposerEvent.Steer] sends the draft there. */
+    val canSteer: Boolean = false,
+    /** The agent's context window; null until it reports one. */
+    val context: ContextMeter? = null,
 ) {
     /** The agent waits for an answer, and Send gives one. */
     val asks: Boolean get() = permission != null || question != null || elicitation != null || install != null
+
+    /** Steer stands beside Queue. Under a request there is only Send, which answers it. */
+    val offersSteer: Boolean get() = canSteer && !asks && !answering
     val placeholder: String get() = when {
         !enabled -> disabledPlaceholder
         permission != null || elicitation != null || install != null -> DECIDING_PLACEHOLDER

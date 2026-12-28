@@ -132,7 +132,7 @@ class ReplyGoldenTest {
         val typed = snapshot.events.map { it.decode() }
         assertTrue(typed[0] is SessionEvent.SessionCreated)
         assertEquals(TurnId("fixture-turn-1"), (typed[1] as SessionEvent.UserPrompt).turnId)
-        assertTrue("usage_update is not modelled in v1", typed[2] is SessionEvent.Unknown)
+        assertEquals(200_000L, (typed[2] as SessionEvent.UsageUpdated).size)
 
         val cursor = roundTrip("get_session_cursor", WsMethods.GetSessionCursor) as SessionCursorReply
         assertEquals(1L, cursor.watermark)
@@ -173,6 +173,24 @@ class ReplyGoldenTest {
         )
         val receipt = WsMethods.SendPrompt.decodeReply(WsReply.Ok("p", JsonObject(mapOf("receipt" to JsonPrimitive("in_progress")))))
         assertEquals(SendPromptReply.Receipt(PromptReceipt.InProgress), receipt)
+    }
+
+    @Test
+    fun steerPromptReplyNamesItsOutcome() {
+        assertEquals(SteerPromptReply(SteerOutcome.Injected), roundTrip("steer_prompt", WsMethods.SteerPrompt))
+        assertEquals(
+            SteerPromptReply(SteerOutcome.PromptRequired, "noRunningTurn"),
+            roundTrip("steer_prompt.prompt_required", WsMethods.SteerPrompt),
+        )
+    }
+
+    @Test
+    fun anAgentCanSteerOnlyWhenItSaysSo() {
+        fun canSteer(json: String) = TroupeJson.decodeFromString(AgentCapabilities.serializer(), json).canSteer
+        assertTrue(canSteer("""{"loadSession":true,"_meta":{"steering":{"supported":true}}}"""))
+        assertFalse(canSteer("""{"_meta":{"steering":{"supported":false}}}"""))
+        assertFalse(canSteer("""{"_meta":{"steering":true}}"""))
+        assertFalse(canSteer("""{"loadSession":true}"""))
     }
 
     @Test
