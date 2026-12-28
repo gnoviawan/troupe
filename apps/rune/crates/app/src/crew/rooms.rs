@@ -328,7 +328,7 @@ pub(super) fn words_or(error: &WsError, else_: &str) -> String {
         "forbidden" => "This device can only look.".to_owned(),
         "CREW_GROUP_NEEDS_MENTION" => format!("Nobody got this. {NAME_SOMEBODY}"),
         "CREW_GROUP_ARCHIVED" => "This group is archived. Bring it back to write here.".to_owned(),
-        "CREW_ROOMS_UNAVAILABLE" => "Group messages can't be read or written on this computer right now.".to_owned(),
+        "CREW_ROOMS_UNAVAILABLE" => "Group messages can't be read or written on your computer right now.".to_owned(),
         "CREW_FILE_NOT_FOUND" => "The files did not arrive. Send it again.".to_owned(),
         "CREW_WRITE_FAILED" => "Your computer couldn't save it. Its disk may be full.".to_owned(),
         "CREW_TURN_STATE" => "It has changed since. Look at it again.".to_owned(),

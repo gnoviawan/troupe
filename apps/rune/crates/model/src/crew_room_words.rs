@@ -176,8 +176,8 @@ pub fn failure_words(turn: &Turn, asked_by: Option<AskedBy<'_>>) -> String {
             let done = if turn.group_id.is_some() { "work" } else { "chat" };
             format!("Troupe stopped while {name} was working. Check {name}'s {done} before you try again.")
         }
-        Some("agent_not_installed") => format!("The agent {name} runs on isn't installed on this computer."),
-        Some("agent_did_not_start") => format!("The agent {name} runs on didn't start."),
+        Some("agent_not_installed") => format!("The AI {name} thinks with isn't installed on your computer."),
+        Some("agent_did_not_start") => format!("The AI {name} thinks with didn't start."),
         Some("chat_did_not_open" | "chat_unavailable") => format!("{name}'s chat didn't open."),
         Some("chat_refused_the_turn") => format!("{name}'s chat didn't take this."),
         Some("account_move_failed") => format!("{name}'s work couldn't go on after an account change."),
@@ -188,13 +188,13 @@ pub fn failure_words(turn: &Turn, asked_by: Option<AskedBy<'_>>) -> String {
             let next = asked_by.map(|by| {
                 let who: Vec<&str> = by.member.then_some(name.as_str()).into_iter().chain(by.group).collect();
                 if who.is_empty() {
-                    return format!(" A sub-agent of {name} may still work for a group that asks. Try again when it is done.");
+                    return format!(" {name} may still have work running for a group that asks. Try again when it is done.");
                 }
-                format!(" Give {name} another agent, or let {} act without asking.", name_list(&who))
+                format!(" Give {name} another AI, or let {} act without asking.", name_list(&who))
             });
-            format!("Nothing was sent: {name}'s agent couldn't be set to ask you first.{}", next.unwrap_or_default())
+            format!("Nothing was sent: {name}'s AI couldn't be set to ask you first.{}", next.unwrap_or_default())
         }
-        Some("crew_unavailable") => "Your crew couldn't be read on this computer.".to_owned(),
+        Some("crew_unavailable") => "Your crew couldn't be read on your computer.".to_owned(),
         // "turn_failed", none, and what a newer host may add.
         _ => format!("Something went wrong while {name} was working."),
     }

@@ -76,12 +76,12 @@ fn a_turn_in_a_new_chat_says_why() {
 fn a_turn_that_could_not_ask_first_was_not_sent() {
     let refused = Turn { reason: Some("cannot_ask_first".into()), ..turn() };
     let words = |member: bool, group: Option<&str>| failure_words(&refused, Some(AskedBy { member, group }));
-    let start = "Nothing was sent: Raka's agent couldn't be set to ask you first.";
+    let start = "Nothing was sent: Raka's AI couldn't be set to ask you first.";
     let shop = Some("Shop team");
-    assert_eq!(words(true, None), format!("{start} Give Raka another agent, or let Raka act without asking."));
-    assert_eq!(words(true, shop), format!("{start} Give Raka another agent, or let Raka and Shop team act without asking."));
-    assert_eq!(words(false, shop), format!("{start} Give Raka another agent, or let Shop team act without asking."));
-    assert_eq!(words(false, None), format!("{start} A sub-agent of Raka may still work for a group that asks. Try again when it is done."));
+    assert_eq!(words(true, None), format!("{start} Give Raka another AI, or let Raka act without asking."));
+    assert_eq!(words(true, shop), format!("{start} Give Raka another AI, or let Raka and Shop team act without asking."));
+    assert_eq!(words(false, shop), format!("{start} Give Raka another AI, or let Shop team act without asking."));
+    assert_eq!(words(false, None), format!("{start} Raka may still have work running for a group that asks. Try again when it is done."));
     assert_eq!(failure_words(&refused, None), start, "a setting is not known");
 }
 

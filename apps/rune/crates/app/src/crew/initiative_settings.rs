@@ -197,7 +197,7 @@ pub(super) fn words(error: &WsError, name: &str) -> String {
         CLOSED => NOT_ANSWERED.to_owned(),
         "REVISION_CONFLICT" => CHANGED.to_owned(),
         "CREW_ACT_UNAVAILABLE" => format!("{name} can't act alone yet"),
-        "CREW_ROUTINES_UNAVAILABLE" => "Looking around isn't running on this computer right now.".to_owned(),
+        "CREW_ROUTINES_UNAVAILABLE" => "Looking around isn't running on your computer right now.".to_owned(),
         "forbidden" => "This device can't change this".to_owned(),
         code => {
             let issue = issues(error).into_iter().map(|issue| issue.message).find(|words| !words.is_empty());

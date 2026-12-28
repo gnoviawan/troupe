@@ -366,14 +366,14 @@ pub fn reason_words(reason: &str, member: &str) -> String {
         "host_stopped" | "stranded" => "Troupe stopped mid-run".to_owned(),
         "turn_failed" => format!("{member} couldn't finish it"),
         "account_move_failed" => format!("{member} couldn't go on after an account change"),
-        "cannot_ask_first" => format!("Not sent, {member}'s agent can't ask you first"),
-        "agent_not_installed" => format!("{member}'s agent isn't installed"),
-        "agent_did_not_start" => format!("{member}'s agent didn't start"),
+        "cannot_ask_first" => format!("Not sent, {member}'s AI can't ask you first"),
+        "agent_not_installed" => format!("{member}'s AI isn't installed"),
+        "agent_did_not_start" => format!("{member}'s AI didn't start"),
         "chat_unavailable" | "chat_did_not_open" | "chat_refused_the_turn" => {
             format!("{member}'s chat didn't open")
         }
         "routines_unavailable" | "crew_unavailable" => {
-            "Routines weren't running on this computer".to_owned()
+            "Routines weren't running on your computer".to_owned()
         }
         "not_a_routine" => "It was changed outside Crew".to_owned(),
         "overlap" => "Still running from last time".to_owned(),

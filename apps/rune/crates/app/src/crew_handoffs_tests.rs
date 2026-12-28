@@ -278,7 +278,7 @@ fn a_turn_that_could_not_ask_says_what_to_change() {
         ("ask", "allowAll", "or let Raka act without asking."),
         ("ask", "ask", "or let Raka and Shop team act without asking."),
         ("allowAll", "ask", "or let Shop team act without asking."),
-        ("allowAll", "allowAll", "A sub-agent of Raka may still work for a group that asks. Try again when it is done."),
+        ("allowAll", "allowAll", "Raka may still have work running for a group that asks. Try again when it is done."),
     ] {
         assert!(says(&refused(Some(member), group), words), "{member}, {group}");
     }
