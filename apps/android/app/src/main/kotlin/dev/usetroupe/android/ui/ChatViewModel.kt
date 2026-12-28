@@ -546,9 +546,10 @@ class ChatViewModel(
         hosted,
         inputs.map { Outgoing(it.id, it.pending, it.start?.send?.key, it.prompt.steering) }.distinctUntilChanged(),
         link.map { it is LinkState.Connected }.distinctUntilChanged(),
-    ) { (id, state), out, linked ->
+        sessions.workspace.flatMapLatest { it?.composerConnectors?.holdsStart ?: flowOf(false) }.distinctUntilChanged(),
+    ) { (id, state), out, linked, connectorsLate ->
         // Between two chats, or two sessions of one, the last frame stays until both are of the new one.
-        if (id == out.chatId) ChatMapping.sending(state, out.pending, linked, out.startKey).withSteering(out.steering) else null
+        if (id == out.chatId) ChatMapping.sending(state, out.pending, linked, out.startKey, connectorsLate).withSteering(out.steering) else null
     }.filterNotNull().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatTranscriptUiState(phase = ChatPhase.Restoring))
 
     private val assistSource = ComposerAssistSource(viewModelScope, inputs.map(::assistTarget), local.map { AssistLook(it.draft, it.assist) }, computerName, connectors)

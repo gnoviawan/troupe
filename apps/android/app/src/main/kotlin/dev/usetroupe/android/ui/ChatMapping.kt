@@ -152,16 +152,17 @@ object ChatMapping {
     /**
      * [state] with [pending], the message the host has not echoed yet: the last row until its echo
      * has the same key, with what it waits for under it ([linked] is false while that is the
-     * connection). [startKey] is the key of the prompt that started this chat: nothing is older.
+     * connection, [connectorsLate] while a start waits long for the list of connectors). [startKey] is
+     * the key of the prompt that started this chat: nothing is older.
      */
-    fun sending(state: ChatTranscriptUiState, pending: PendingSend?, linked: Boolean, startKey: String?): ChatTranscriptUiState {
+    fun sending(state: ChatTranscriptUiState, pending: PendingSend?, linked: Boolean, startKey: String?, connectorsLate: Boolean = false): ChatTranscriptUiState {
         if (state.phase != ChatPhase.Ready) return state
-        val shown = if (pending == null) state else state.withPending(pending, linked)
+        val shown = if (pending == null) state else state.withPending(pending, thinking(pending, linked, connectorsLate))
         val started = startKey != null && shown.rows.firstOrNull()?.key == startKey
         return if (started && !shown.olderHistory.atHead) shown.copy(olderHistory = shown.olderHistory.copy(atHead = true)) else shown
     }
 
-    private fun ChatTranscriptUiState.withPending(pending: PendingSend, linked: Boolean): ChatTranscriptUiState {
+    private fun ChatTranscriptUiState.withPending(pending: PendingSend, waits: Thinking): ChatTranscriptUiState {
         val unsent = rows.none { it.key == pending.key }
         // The message is about to be the last one, so nothing before it can be edited or tried again.
         val still = rows.map { row ->
@@ -173,7 +174,7 @@ object ChatMapping {
         }
         return copy(
             rows = if (unsent) still + pending.row() else still,
-            thinking = if (unsent) thinking(pending, linked) else thinking,
+            thinking = if (unsent) waits else thinking,
             editEnabled = false,
         )
     }
@@ -181,10 +182,14 @@ object ChatMapping {
     private fun PendingSend.row() = TranscriptRow.User(key, turnId.value, text, pending = true, attachments = attachments)
 
     /** What a message the host has not echoed waits for. */
-    private fun thinking(send: PendingSend, linked: Boolean): Thinking = when (val stage = send.stage) {
-        is PendingSend.Stage.Starting -> Thinking(null, if (linked) ThinkingStep.StartingAgent(stage.agent) else ThinkingStep.Connecting)
-        PendingSend.Stage.Reading -> Thinking(null, if (linked) ThinkingStep.ReadingChats else ThinkingStep.Connecting)
-        is PendingSend.Stage.Sent -> if (linked) Thinking(stage.atMs) else Thinking(null, ThinkingStep.Connecting)
+    private fun thinking(send: PendingSend, linked: Boolean, connectorsLate: Boolean): Thinking {
+        val stage = send.stage
+        return when {
+            !linked -> Thinking(null, ThinkingStep.Connecting)
+            stage is PendingSend.Stage.Starting -> Thinking(null, if (connectorsLate) ThinkingStep.ReadingConnectors else ThinkingStep.StartingAgent(stage.agent))
+            stage is PendingSend.Stage.Sent -> Thinking(stage.atMs)
+            else -> Thinking(null, ThinkingStep.ReadingChats)
+        }
     }
 
     /**
