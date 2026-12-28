@@ -48,9 +48,10 @@ import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeLayout
-import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.sheet.ConfirmSheet
+import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.core.model.BackgroundCommandState
@@ -77,6 +78,7 @@ internal fun WorkSheetView(
     // The plan goes with its turn, and its page with it.
     val planGone = sheet.page == WorkPage.Plan && state.plan.isEmpty()
     LaunchedEffect(planGone) { if (planGone) onSheet(sheet.back()) }
+    var stopping by remember { mutableStateOf<SubagentRowState?>(null) }
     TroupeMobileSheet(
         visible = sheet.open,
         onDismissRequest = { onSheet(sheet.close()) },
@@ -110,13 +112,31 @@ internal fun WorkSheetView(
                 )
                 when (sheet.tab) {
                     WorkTab.Changes -> ChangesTab(changes, onEvent)
-                    WorkTab.Subagents -> SubagentsTab(state, onEvent)
+                    WorkTab.Subagents -> SubagentsTab(state, onEvent) { stopping = it }
                     WorkTab.Background -> BackgroundTab(state)
                 }
             }
         }
     }
+    SheetHost(stopping) { row ->
+        StopSubagentSheet(row.title, onDismiss = { stopping = null }) {
+            stopping = null
+            onEvent(WorkEvent.StopSubagent(row.toolCallId))
+        }
+    }
 }
+
+/** Asks before a subagent stops, from its row and from its own page. */
+@Composable
+fun StopSubagentSheet(name: String, onDismiss: () -> Unit, visible: Boolean = true, onStop: () -> Unit) = ConfirmSheet(
+    visible = visible,
+    onDismissRequest = onDismiss,
+    question = "Stop $name?",
+    message = "Its work so far is kept.",
+    confirmLabel = "Stop",
+    destructive = true,
+    onConfirm = onStop,
+)
 
 // ---- Changes -----------------------------------------------------------------------------------
 
@@ -254,8 +274,7 @@ private fun SubagentRowState.words(): AnnotatedString {
 }
 
 @Composable
-private fun SubagentsTab(state: ChatWorkUiState, onEvent: (WorkEvent) -> Unit) {
-    var confirmStop by remember { mutableStateOf<SubagentRowState?>(null) }
+private fun SubagentsTab(state: ChatWorkUiState, onEvent: (WorkEvent) -> Unit, onStop: (SubagentRowState) -> Unit) {
     val rows = state.subagents
     if (rows.isEmpty()) {
         RowNote("No subagents in this turn.")
@@ -271,26 +290,13 @@ private fun SubagentsTab(state: ChatWorkUiState, onEvent: (WorkEvent) -> Unit) {
                 row.agentLogo?.let { AgentLogo(spec = it, size = 20.dp, placeholder = bot) } ?: bot()
             },
             chevron = true,
-            onLongClick = if (row.canStop && !row.stopping) ({ confirmStop = row }) else null,
+            onLongClick = if (row.canStop && !row.stopping) ({ onStop(row) }) else null,
             onLongClickLabel = "Stop",
             onClick = { onEvent(WorkEvent.OpenSubagent(row.toolCallId, ids)) },
         )
     }
     subagentWaitingLabel(state.waitingBackground)?.let { RowNote(it) }
     if (rows.any { it.canStop && !it.stopping }) RowNote("Hold a running one to stop it.")
-    val target = confirmStop
-    TroupePhoneModal(
-        visible = target != null,
-        onDismissRequest = { confirmStop = null },
-        title = "Stop agent?",
-        message = "Its work so far is kept.",
-        confirmLabel = "Stop",
-        destructive = true,
-        onConfirm = {
-            target?.let { onEvent(WorkEvent.StopSubagent(it.toolCallId)) }
-            confirmStop = null
-        },
-    )
 }
 
 // ---- Background --------------------------------------------------------------------------------

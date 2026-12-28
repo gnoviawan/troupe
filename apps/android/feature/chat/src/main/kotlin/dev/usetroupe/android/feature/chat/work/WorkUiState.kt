@@ -136,7 +136,7 @@ sealed interface WorkEvent {
     /** A subagent row: open its panel (the full-screen subagent sheet). */
     data class OpenSubagent(val toolCallId: String, val siblings: List<String>) : WorkEvent
 
-    /** Confirmed "Stop agent?". */
+    /** The reader said yes to the question. */
     data class StopSubagent(val toolCallId: String) : WorkEvent
 
     /** The "Worked" line or a step: open the Work sheet on [tab]. The screen handles it. */

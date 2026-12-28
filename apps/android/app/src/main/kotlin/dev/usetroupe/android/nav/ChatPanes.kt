@@ -22,7 +22,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.composer.ChatComposer
 import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
@@ -40,6 +39,7 @@ import dev.usetroupe.android.feature.chat.work.ChatWorkScreen
 import dev.usetroupe.android.feature.chat.work.FileDiffEvent
 import dev.usetroupe.android.feature.chat.work.FileDiffScreen
 import dev.usetroupe.android.feature.chat.work.NarrationContent
+import dev.usetroupe.android.feature.chat.work.StopSubagentSheet
 import dev.usetroupe.android.feature.chat.work.SubagentBar
 import dev.usetroupe.android.feature.chat.work.TranscriptWorkRow
 import dev.usetroupe.android.feature.chat.work.WorkEvent
@@ -212,18 +212,10 @@ internal fun SubagentPane(chat: ChatViewModel, route: ChatsRoute.Subagent, onBac
                 }
             }
         }
-        TroupePhoneModal(
-            visible = confirmStop,
-            onDismissRequest = { confirmStop = false },
-            title = "Stop agent?",
-            message = "Its work so far is kept.",
-            confirmLabel = "Stop",
-            destructive = true,
-            onConfirm = {
-                confirmStop = false
-                chat.onWork(WorkEvent.StopSubagent(route.toolCallId), route.toolCallId)
-            },
-        )
+        StopSubagentSheet(state?.title ?: "this subagent", onDismiss = { confirmStop = false }, visible = confirmStop) {
+            confirmStop = false
+            chat.onWork(WorkEvent.StopSubagent(route.toolCallId), route.toolCallId)
+        }
     }
 }
 
