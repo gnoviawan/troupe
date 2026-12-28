@@ -50,9 +50,9 @@ class SearchModelTest {
     @Test
     fun aRowSaysWhereTheChatLivesAndItsBranch() {
         val row = SearchModel.build(chats, "uploads", null, now, ZoneOffset.UTC, Locale.US).single()
-        assertEquals(listOf("api-server"), row.meta)
+        assertEquals("api-server", row.place)
         assertEquals("object-store", row.branch)
-        assertEquals("50m", row.trailing)
+        assertEquals("50m", row.time)
     }
 
     @Test

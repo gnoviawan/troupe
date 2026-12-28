@@ -280,6 +280,58 @@ class ProjectsChatsTest : PlatformTest() {
     }
 
     @Test
+    fun `mark all read stops after a mark that got no answer and names the rest`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val repo = ChatsRepository(link, backgroundScope)
+        runCurrent()
+        val ids = (1..40).map { "chat-$it" }
+        link.watchFlow(WsWatchName.ChatActivity).emit(WatchUpdate.ChatActivity(Fixtures.activity(unread(ids))))
+        runCurrent()
+        link.on(WsRequestType.MarkChatRead) { mark ->
+            if ((mark as ChatReadMark).sessionId.value == "chat-3") WsResult.Failed(RequestFailure.Closed) else WsResult.Ok(mark)
+        }
+
+        val result = repo.markAllRead(ids.map(::SessionId))
+
+        assertEquals(16, link.callsOf(WsRequestType.MarkChatRead).size)
+        assertEquals(15, result.marked)
+        assertEquals(listOf("chat-3") + (17..40).map { "chat-$it" }, result.failed.map { it.value })
+    }
+
+    @Test
+    fun `mark all read goes up to the turn each chat had at the tap`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val repo = ChatsRepository(link, backgroundScope)
+        runCurrent()
+        val ids = (1..17).map { "chat-$it" }
+        val watch = link.watchFlow(WsWatchName.ChatActivity)
+        watch.emit(WatchUpdate.ChatActivity(Fixtures.activity(unread(ids))))
+        runCurrent()
+        link.on(WsRequestType.MarkChatRead) { WsResult.Ok(it as ChatReadMark) }
+        val gate = link.hold(WsRequestType.MarkChatRead)
+
+        val result = async { repo.markAllRead(ids.map(::SessionId)) }
+        runCurrent()
+        // The last chat waits for its turn to be marked; meanwhile it answers again.
+        watch.emit(
+            WatchUpdate.ChatActivityChanged(
+                ChatActivityDelta(SessionId("chat-17"), busy = false, needsYou = false, unread = true, turnEnd = ChatTurnEnd(9, "e")),
+            ),
+        )
+        runCurrent()
+        gate.complete(Unit)
+        result.await()
+
+        assertEquals(ChatReadMark(SessionId("chat-17"), 4, "e"), link.callsOf(WsRequestType.MarkChatRead).last().payload)
+        assertEquals(true, repo.activityOf(SessionId("chat-17"))?.unread)
+    }
+
+    private fun unread(ids: List<String>): String =
+        ids.joinToString(",", """{"sessions":{""", "}}") {
+            """"$it":{"busy":false,"needsYou":false,"unread":true,"turnEnd":{"seq":4,"logEpoch":"e"}}"""
+        }
+
+    @Test
     fun `mark all read keeps at most sixteen marks waiting for an answer`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         val repo = ChatsRepository(link, backgroundScope)

@@ -9,6 +9,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -28,6 +29,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -65,13 +67,12 @@ val HostStatus.word: String
 
 /**
  * The shell's text roles beyond the design system's 15sp floor, from the approved phone mockup:
- * 15/21 row titles, 13/18 meta, 12/16 times and pills. Built once, not per recomposition.
+ * 15/21 row titles, 13/18 meta, 12/16 pills. Built once, not per recomposition.
  */
 internal object ShellText {
     private val base = TroupeTypography.Default
     val rowTitle: TextStyle = base.row.copy(fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium)
     val meta: TextStyle = base.row.copy(fontSize = 13.sp, lineHeight = 18.sp)
-    val time: TextStyle = base.numeric.copy(fontSize = 12.sp, lineHeight = 16.sp)
     val pill: TextStyle = base.row.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
     val sectionLabel: TextStyle = base.row.copy(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
     val chip: TextStyle = base.row.copy(fontSize = 14.sp, lineHeight = 20.sp)
@@ -80,17 +81,10 @@ internal object ShellText {
     val tab: TextStyle = base.row.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
     val badge: TextStyle = base.numeric.copy(fontSize = 10.5.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold)
     val barTitle: TextStyle = base.row.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium)
-    val welcome: TextStyle = base.row.copy(
-        fontSize = 24.sp,
-        lineHeight = 30.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = (-0.3).sp,
-    )
     val body: TextStyle = base.body.copy(lineHeight = 22.sp)
-    val starter: TextStyle = base.row.copy(lineHeight = 21.sp)
 }
 
-/** `.list` / `.b-grp`: the 16dp card Home rows and starters sit in. */
+/** `.list` / `.b-grp`: a 16dp card of rows. */
 val ShellCardShape: Shape = RoundedCornerShape(16.dp)
 
 /**
@@ -155,25 +149,22 @@ fun selectableRowFill(selected: Boolean, interactionSource: InteractionSource): 
 
 /** `.sh`: a section label over a card. */
 @Composable
-fun ShellSectionLabel(text: String, modifier: Modifier = Modifier, trailing: String? = null) {
-    val colors = TroupeTheme.colors
-    Row(
-        modifier
-            .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = text,
-            style = ShellText.sectionLabel,
-            color = colors.mutedForeground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).semantics { heading() },
-        )
-        if (trailing != null) {
-            Text(text = trailing, style = ShellText.chipCount, color = colors.mutedForeground)
-        }
+fun ShellSectionLabel(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        style = ShellText.sectionLabel,
+        color = TroupeTheme.colors.mutedForeground,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 6.dp).semantics { heading() },
+    )
+}
+
+/** A muted line in the middle of the free space: an empty folder, an empty search. */
+@Composable
+internal fun CenteredNote(text: String, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize().padding(horizontal = 32.dp), contentAlignment = Alignment.Center) {
+        Text(text = text, style = TroupeTheme.typography.body, color = TroupeTheme.colors.mutedForeground, textAlign = TextAlign.Center)
     }
 }
 

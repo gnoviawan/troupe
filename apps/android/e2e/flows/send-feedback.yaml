@@ -70,7 +70,10 @@ onFlowComplete:
     file: common/restart-agents.yaml
     env:
       START: "delayMs=5000"
-- tapOn: "alpha-app, \\d+ chats?"
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: alpha-app
 - extendedWaitUntil:
     visible: "Start a task in alpha-app.*"
     timeout: 15000
@@ -140,7 +143,10 @@ onFlowComplete:
 # Closes the keyboard, whose own key is called Back too.
 - hideKeyboard
 - runFlow: common/home.yaml
-- tapOn: "alpha-app, \\d+ chats?"
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: alpha-app
 - extendedWaitUntil:
     visible: "Start a task in alpha-app.*"
     timeout: 15000
@@ -162,7 +168,10 @@ onFlowComplete:
     index: 1
 - tapOn: "Start a task"
 - eraseText: 30
-- tapOn: "All"
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: All chats
 - runFlow:
     file: common/delete-chat.yaml
     env:

@@ -1,0 +1,7 @@
+# The server is stopped: waits until Home says so. The chats of this phone stay listed.
+appId: ${APP_ID}
+---
+- extendedWaitUntil:
+    visible: "(?s).*(, offline since .*| is offline)\\. Change"
+    timeout: 60000
+- assertVisible: "Search chats"

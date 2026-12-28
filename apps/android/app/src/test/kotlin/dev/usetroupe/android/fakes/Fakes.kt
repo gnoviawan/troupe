@@ -616,7 +616,7 @@ class FakeWorkspace(
         refreshes++
     }
 
-    override suspend fun openTranscript(chatId: SessionId): StateFlow<TranscriptModel> = transcriptOf(chatId.value)
+    override suspend fun openTranscript(chatId: SessionId, hostAway: Boolean): StateFlow<TranscriptModel> = transcriptOf(chatId.value)
 
     override fun closeTranscript(chatId: SessionId, keep: Boolean) = Unit
 

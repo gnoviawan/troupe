@@ -89,6 +89,9 @@ sealed interface ShellEvent {
     /** A first-day starter: New chat with [text] filled in, nothing sent. */
     data class StartFromStarter(val text: String) : ShellEvent
 
+    /** Reach the computer now, not at the app's next own try. */
+    data object TryAgain : ShellEvent
+
     /** The toast's close button, or its timer. */
     data object DismissToast : ShellEvent
 }
@@ -164,6 +167,7 @@ object ShellReducer {
             ShellEvent.CopyChatReference, ShellEvent.ReloadChat, ShellEvent.OpenTerminalHere, ShellEvent.OpenFiles -> state.copy(sheet = null)
             ShellEvent.CloseChat -> state.copy(sheet = null, announcement = "Chat closed")
             is ShellEvent.StartFromStarter -> state.copy(sheet = null)
+            ShellEvent.TryAgain -> state
             ShellEvent.DismissToast -> state.copy(toast = null)
         }
     }

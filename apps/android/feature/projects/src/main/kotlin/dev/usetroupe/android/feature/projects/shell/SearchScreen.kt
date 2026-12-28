@@ -83,7 +83,7 @@ fun SearchScreen(search: SearchUi, onEvent: (ShellEvent) -> Unit, onBack: () -> 
                 contentPadding = PaddingValues(bottom = 16.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
             ) {
                 items(search.rows, key = { it.id }) { row ->
-                    ChatListRow(
+                    ChatRow(
                         row = row,
                         onClick = { onEvent(ShellEvent.SelectChat(row.id)) },
                         onLongClick = { onEvent(ShellEvent.OpenChatActions(row.id)) },

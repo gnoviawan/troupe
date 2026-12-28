@@ -89,7 +89,7 @@ interface DraftStore {
 
     suspend fun delete(key: DraftKey)
 
-    /** Every draft there is with the computer it was typed for, after the old ones went. */
+    /** Every draft there is with the computer it was typed for, after the old ones went, the oldest first. */
     suspend fun hosts(): Map<DraftKey, String?>
 }
 
@@ -131,8 +131,8 @@ class FileDraftStore(
             val json = stored(folder)
             val key = json?.string("key")?.let { DraftKey.parse(it) }
             if (key == null) folder.deleteRecursively()
-            key?.let { it to json.string("host") }
-        }.toMap()
+            key?.let { Triple(json["savedAt"]?.jsonPrimitive?.longOrNull ?: 0L, it, json.string("host")) }
+        }.sortedBy { it.first }.associate { (_, key, host) -> key to host }
     }
 
     /** What `draft.json` says; null when there is none, it is damaged, or it is too old. */

@@ -27,8 +27,11 @@ appId: ${APP_ID}
     env:
       PATH_AND_QUERY: /github/mode?mode=signed_out
 - runFlow: common/workspace.yaml
-# A project chip makes that project the active one, which the GitHub tab shows.
-- tapOn: "alpha-app, \\d+ chats?"
+# Picking a project in the header makes it the active one, which the GitHub tab shows.
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: alpha-app
 - extendedWaitUntil:
     visible: "Start a task in alpha-app.*"
     timeout: 15000

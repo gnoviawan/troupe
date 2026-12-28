@@ -116,12 +116,12 @@ class DraftKeeper(
 
     /**
      * Drops the drafts typed for computers that are not in [saved] any more, and every draft when none
-     * is left. The first list comes at the start of the app, and the old drafts go then too. What was
-     * typed in a new chat that was still starting when the app died goes to its project before that.
+     * is left. The first list comes at the start of the app, and the old drafts go then too, after
+     * [returnStarts].
      */
     fun followComputers(saved: Flow<Set<String>>) {
         scope.launch {
-            stored().keys.filterIsInstance<DraftKey.Start>().filter { it !in waiting }.forEach { move(listOf(it), it.target) }
+            returnStarts()
             saved.distinctUntilChanged().collect { hosts ->
                 val typedFor = stored() + waiting.mapValues { it.value.host }
                 for ((key, host) in typedFor) {
@@ -132,6 +132,16 @@ class DraftKeeper(
                 }
             }
         }
+    }
+
+    /**
+     * What was sent or typed in new chats that never started goes to their projects. For the moment
+     * the app or its window opens, when none is starting.
+     */
+    suspend fun returnStarts() {
+        stored().keys.filterIsInstance<DraftKey.Start>().filter { it !in waiting }
+            .groupBy { it.target }
+            .forEach { (project, starts) -> move(starts, project) }
     }
 
     private suspend fun stored(): Map<DraftKey, String?> = lock.withLock { orNull { store.hosts() } }.orEmpty()

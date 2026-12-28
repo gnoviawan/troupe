@@ -37,7 +37,7 @@ appId: ${APP_ID}
     notVisible: "More agents.*"
     timeout: 5000
 
-# Five times slower. A back during the push turns round.
+# Five times slower. A back during the push of the first chat (19% down the page) turns round.
 - runScript:
     file: scripts/control.js
     env:
@@ -47,7 +47,7 @@ appId: ${APP_ID}
 - runScript:
     file: scripts/control.js
     env:
-      PATH_AND_QUERY: /tap-back?x=50&y=28
+      PATH_AND_QUERY: /tap-back?x=50&y=19
 - extendedWaitUntil:
     visible: "Search chats"
     timeout: 15000
