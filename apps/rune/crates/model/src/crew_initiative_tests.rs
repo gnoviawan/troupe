@@ -107,7 +107,9 @@ fn each_reason_reads_in_plain_words() {
     };
     let why = |reason: &str| held(json!({"holding": {"reason": reason}, "looksToday": 12}));
     assert_eq!(why("paused"), "Paused");
-    assert_eq!(why("plan_limit"), "Plan is above 80%");
+    assert_eq!(why("plan_limit"), "Not looking now: your AI plan is past 80%");
+    let no_limit = json!({"holding": {"reason": "plan_limit"}, "stopAtPercent": 0});
+    assert_eq!(held(no_limit), "Not looking now: your AI plan is almost used up");
     assert_eq!(why("daily_limit"), "Looked 12 times today");
     assert_eq!(why("ideas_waiting"), "Waiting for you to answer 5 ideas");
     assert_eq!(why("failing"), "Couldn't look. Trying again tomorrow");

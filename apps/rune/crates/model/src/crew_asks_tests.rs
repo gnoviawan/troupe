@@ -114,3 +114,22 @@ fn a_group_is_only_known_where_the_host_names_it() {
     assert_eq!(AsksView::read(None), None);
     assert_eq!(AsksView::read(Some(&json!(null))), None);
 }
+
+#[test]
+fn only_an_ai_known_to_do_things_unasked_counts_as_one() {
+    let host = host();
+    let on = |id: &str, brain: Value, free: bool| {
+        let approvals = if free { "allowAll" } else { "askFirst" };
+        let member: CrewMemberView =
+            serde_json::from_value(json!({"id": id, "name": "Sari", "brain": brain, "approvals": approvals})).expect("a member");
+        acts_unasked(Some(&host), &member)
+    };
+    let assistant = || json!({"agentId": "claude-acp", "mode": "default"});
+    assert!(!on("sari", assistant(), false), "only its own word, which is no warning");
+    assert!(on("leo", assistant(), false), "the host has another mode for it");
+    assert!(!on("mia", assistant(), false), "not known");
+    assert!(!on("mia", assistant(), true), "nothing is known of it without asking either");
+    assert!(on("mia", json!({"agentId": "opencode"}), true), "it has no mode that asks");
+    assert!(on("mia", json!({"agentId": "claude-acp", "mode": "acceptEdits"}), true), "the mode it keeps acts unasked");
+    assert!(acts_unasked(None, &member(json!({"agentId": "claude-acp", "mode": "acceptEdits"}))), "an older host");
+}

@@ -39,11 +39,13 @@ crew-about-brain-none
 crew-about-brain-other-ai
 crew-about-brain-signed-out
 crew-about-job-full
+crew-about-job-saved
 crew-about-memory
 crew-about-memory-detailed
 crew-about-memory-empty
 crew-about-memory-alike
 crew-about-memory-from
+crew-about-memory-light
 crew-about-older
 crew-about-routines 390x844
 crew-activity
@@ -221,6 +223,7 @@ crew-ideas-starting
 crew-initiative
 crew-initiative-failing
 crew-initiative-hours
+crew-initiative-light
 crew-initiative-limit
 crew-initiative-limits
 crew-initiative-look
@@ -228,6 +231,7 @@ crew-initiative-muted
 crew-initiative-own
 crew-initiative-plan-unknown
 crew-initiative-quiet
+crew-initiative-unasked
 crew-let-go
 crew-looking-around
 crew-member-arrived
@@ -279,6 +283,7 @@ crew-routine-throw-changes
 crew-routines
 crew-routines-empty
 crew-routines-failing
+crew-routines-light
 crew-routines-paused
 crew-routines-proposal
 crew-routines-runs

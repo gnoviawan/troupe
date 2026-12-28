@@ -98,6 +98,12 @@ pub fn routines_scene(s: &mut State) {
     s.crew_ui.routines.fill(RunsOf::Member("mia".into()), &json!({ "runs": member_runs() }));
 }
 
+/// `--scene crew-routines-light`: the same in the light theme.
+pub fn routines_light_scene(s: &mut State) {
+    routines_scene(s);
+    s.dark = false;
+}
+
 /// An event routine whose app checks fail for `reason`, since just after midnight.
 fn failing(id: &str, name: &str, reason: &str, times: u32) -> (Value, Value) {
     let mut out = rows().swap_remove(1);

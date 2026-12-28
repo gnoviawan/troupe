@@ -129,15 +129,10 @@ impl Hours {
         (!days.is_empty()).then(|| Hours { days, ..self.clone() })
     }
 
-    /// "Mon to Sat, 08 to 20".
+    /// "Mon to Sat, 08:00 to 20:00", with the hours as a routine says them.
     #[must_use]
     pub fn words(&self) -> String {
-        let whole = |time: &str| time.strip_suffix(":00").map(str::to_owned);
-        let times = match (whole(&self.from), whole(&self.to)) {
-            (Some(from), Some(to)) => format!("{from} to {to}"),
-            _ => format!("{} to {}", self.from, self.to),
-        };
-        format!("{}, {times}", self.days_words())
+        format!("{}, {} to {}", self.days_words(), self.from, self.to)
     }
 
     fn days_words(&self) -> String {
@@ -154,12 +149,6 @@ impl Hours {
 }
 
 impl MemberInitiative {
-    /// A look of theirs is on.
-    #[must_use]
-    pub fn looks_somewhere(&self) -> bool {
-        self.looks.iter().any(|look| look.enabled)
-    }
-
     /// What a list of the crew says beside their level: "Looks at Mail, 2 ideas this week".
     #[must_use]
     pub fn hint(&self, ideas_this_week: usize) -> String {

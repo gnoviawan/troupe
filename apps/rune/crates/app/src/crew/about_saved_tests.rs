@@ -77,3 +77,25 @@ fn the_job_says_it_under_its_field_and_on_another_tab_in_the_bar() {
     s.select_about_tab(AboutTab::Brain);
     assert_eq!(shown(s), [false, true]);
 }
+
+#[test]
+fn the_next_part_stands_as_near_as_any_other_and_holds_still_when_it_is_said() {
+    for (size, field_high) in [((1440.0, 1200.0), 160.0..260.0), ((390.0, 1200.0), 90.0..140.0)] {
+        let drawn = |saved: bool| {
+            let mut s = about();
+            if saved {
+                super::saved_for_scene(&mut s, "mia", true);
+            }
+            crate::tests::runtime_with(s, size)
+        };
+        let of = |rt: &rune::Runtime<State>, key: &str| crate::crew_initiative_tests::rect(rt, key);
+        let (before, after) = (drawn(false), drawn(true));
+        for rt in [&before, &after] {
+            let (field, next) = (of(rt, "crew-about-role"), of(rt, "crew-about-where"));
+            assert!((next[1] - field[1] - field[3] - 24.0).abs() < 0.5, "{field:?}, then {next:?}");
+            assert!(field_high.contains(&field[3]), "{field:?} at {size:?}");
+        }
+        let (field, said, next) = (of(&after, "crew-about-role"), of(&after, "crew-about-role-saved"), of(&after, "crew-about-where"));
+        assert!(said[1] >= field[1] + field[3] && said[1] + said[3] <= next[1], "between the two: {said:?}");
+    }
+}

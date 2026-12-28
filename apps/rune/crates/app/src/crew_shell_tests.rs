@@ -194,6 +194,30 @@ fn a_page_that_is_no_tab_has_a_way_back_and_no_tab_bar() {
     }
 }
 
+/// The arrow's glyph is as far in as the page's words, and the title stands 6 px behind it.
+#[test]
+fn every_page_of_a_phone_has_its_title_at_the_same_place() {
+    let pages: [(fn(&mut State), &str, &str); 6] = [
+        (crew::about_scene, "crew-about-back", "Mia"),
+        (crew::activity_scene, "crew-phone-back", "Activity"),
+        (crew::done_page_scene, "crew-done-back", "Done without asking"),
+        (crew::settings_list_scene, "crew-phone-back", "Settings"),
+        (crew::code_about_scene, "crew-about-back", "Mia"),
+        (crew::code_activity_scene, "code-crew-close", "Activity"),
+    ];
+    for (scene, back, title) in pages {
+        let all = phone(scene).elements();
+        let arrow = all.iter().find(|e| !e.exiting && e.key.as_deref() == Some(back)).unwrap_or_else(|| panic!("no {back}")).rect;
+        let beside = |e: &&rune::ElementInfo| {
+            let middle = e.rect[1] + e.rect[3] / 2.0;
+            !e.exiting && e.text.as_deref() == Some(title) && middle > arrow[1] && middle < arrow[1] + arrow[3]
+        };
+        let x = all.iter().find(beside).unwrap_or_else(|| panic!("no {title} beside {back}")).rect[0];
+        assert!((x - 38.0).abs() < 0.5, "{title} is at {x}");
+        assert!(arrow[0] <= 16.0 - 8.0 && arrow[0] >= 0.0, "{title}: the arrow is at {arrow:?}");
+    }
+}
+
 #[test]
 fn the_crew_page_of_a_phone_leads_to_activity_settings_and_code() {
     let page = || {

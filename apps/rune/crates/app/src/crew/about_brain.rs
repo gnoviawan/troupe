@@ -405,7 +405,7 @@ fn mode_card(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, lay
         choices(s, t, MODE, anchor, "Mode", &names, Some(usize::from(allow)), layer, pick);
         let open = s.overlays.is_open(MODE);
         let control = picker(t, anchor, "Mode", names[usize::from(allow)], open, locked, true, |s| s.overlays.open(MODE));
-        choice(t, "crew-brain-mode-row", "Asking", "", true, control)
+        choice(t, "crew-brain-mode-row", "Before acting", "", true, control)
     } else {
         let options = names.map(|name| (name, None));
         row_of(settings::segmented(t, "crew-brain-mode-segmented", "Mode", &options, usize::from(allow), false, move |n, e| {
