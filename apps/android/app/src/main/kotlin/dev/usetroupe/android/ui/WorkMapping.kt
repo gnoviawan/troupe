@@ -678,7 +678,7 @@ object WorkMapping {
     // ---- the chrome ----------------------------------------------------------------------------
 
     /**
-     * The live strip and the Work sheet of the open chat. This client has no editor, so file
+     * The work line and the Work sheet of the open chat. This client has no editor, so file
      * opening stays off. The Changes list reads [git] ([chatChangedFiles]). [seen] maps a file path
      * to the [fileStamp] it had when its diff was last opened. [background] is the newest list the
      * chat's live agent sent ([backgroundCommandsFor]).

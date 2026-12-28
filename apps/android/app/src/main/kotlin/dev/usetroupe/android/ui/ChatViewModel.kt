@@ -527,7 +527,7 @@ class ChatViewModel(
         },
     )
 
-    /** The live strip and the Work sheet around the open chat (F3b `ChatWorkScreen`). */
+    /** The work line and the Work sheet around the open chat (F3b `ChatWorkScreen`). */
     val work: StateFlow<ChatWorkUiState> = combine(projected, link, workLocal, ticks, git.changes) { p, link, w, now, gitChanges ->
         val i = p.inputs
         val id = i.chat?.id ?: chatId.value?.let(::SessionId)
