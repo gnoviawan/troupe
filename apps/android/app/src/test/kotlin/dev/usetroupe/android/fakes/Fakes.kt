@@ -68,7 +68,6 @@ import dev.usetroupe.android.core.model.PersistedSessionStatus
 import dev.usetroupe.android.core.model.PlanEntry
 import dev.usetroupe.android.core.model.PlanEntryPriority
 import dev.usetroupe.android.core.model.PlanEntryStatus
-import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.ToolCallContent
 import dev.usetroupe.android.core.model.ToolCallLocation
@@ -661,8 +660,6 @@ class FakeWorkspace(
 
     /** Holds the answer to a [storedControls] read back. */
     var beforeStoredControls: suspend () -> Unit = {}
-
-    override val movingChats = MutableStateFlow<Map<SessionId, AccountId>>(emptyMap())
 
     /** What the computer has of a chat that is not open, by session; one that is not here cannot be read. */
     val tails = mutableMapOf<String, TranscriptModel>()

@@ -66,23 +66,25 @@ fun Modifier.toastFloor(): Modifier = composed {
     onGloballyPositioned { floor.put(bar, it.positionInRoot().y) }
 }
 
-/** The shell's notice, 8dp over the page's lowest bar, or 44dp from the bottom of a page that has none. */
-@Composable
-fun BoxScope.ShellToastHost(toast: ShellToast?, onEvent: (ShellEvent) -> Unit) {
+/** 8dp over the page's lowest bar, or 44dp from the bottom of a page that has none. */
+fun Modifier.overToastFloor(): Modifier = composed {
     val floor = LocalToastFloor.current
     val bottom = WindowInsets.navigationBars.union(WindowInsets.ime)
+    layout { measurable, constraints ->
+        val body = measurable.measure(constraints)
+        val top = floor.top?.takeIf { it <= constraints.maxHeight }
+        val lift = if (top != null) constraints.maxHeight - top.roundToInt() + 8.dp.roundToPx() else bottom.getBottom(this) + 44.dp.roundToPx()
+        layout(body.width, body.height + lift) { body.place(0, 0) }
+    }
+}
+
+/** The shell's notice. */
+@Composable
+fun BoxScope.ShellToastHost(toast: ShellToast?, onEvent: (ShellEvent) -> Unit) {
     TroupeToast(
         toast = toast?.let { ToastMessage(it.id, it.message, action = if (it.undo == null) null else "Undo", error = it.error) },
         onGone = { onEvent(ShellEvent.DismissToast) },
         onAction = { toast?.undo?.let(onEvent) },
-        modifier = Modifier
-            .align(Alignment.BottomCenter)
-            .layout { measurable, constraints ->
-                val body = measurable.measure(constraints)
-                val top = floor.top?.takeIf { it <= constraints.maxHeight }
-                val lift = if (top != null) constraints.maxHeight - top.roundToInt() + 8.dp.roundToPx() else bottom.getBottom(this) + 44.dp.roundToPx()
-                layout(body.width, body.height + lift) { body.place(0, 0) }
-            }
-            .testTag("shell-toast"),
+        modifier = Modifier.align(Alignment.BottomCenter).overToastFloor().testTag("shell-toast"),
     )
 }
