@@ -33,7 +33,7 @@ fn a_place_goes_by_what_it_is_called_now() {
     let nina = place(json!({"name": "Nina", "count": 1, "since": 5}));
     assert_eq!(place_words(&nina, None, "14:05"), "what Nina asked, 1 new since 14:05");
     let own = place(json!({"count": 2, "since": 5}));
-    assert_eq!(place_words(&own, None, "yesterday"), "own ideas, 2 new since yesterday");
+    assert_eq!(place_words(&own, None, "yesterday"), "own work, 2 new since yesterday");
 }
 
 #[test]

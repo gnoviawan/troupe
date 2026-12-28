@@ -31,7 +31,7 @@ pub fn place_words(place: &PromptKnowsPlace, group: Option<&str>, since: &str) -
     let whose = match (&place.group_id, &place.name) {
         (Some(_), name) => group.or(name.as_deref()).unwrap_or("a group").to_owned(),
         (None, Some(teammate)) => format!("what {teammate} asked"),
-        (None, None) => "own ideas".to_owned(),
+        (None, None) => "own work".to_owned(),
     };
     format!("{whose}, {} new since {since}", place.count)
 }
