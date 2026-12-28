@@ -272,6 +272,25 @@ fn a_new_chat_is_told_which_work_the_answers_are_for() {
     assert!(!has_message("new-chat"), "it is told apart from the others");
 }
 
+/// The turn about a reached limit follows from no single turn.
+#[test]
+fn a_new_chat_is_told_which_message_reached_the_limit() {
+    let (store, _dir) = store();
+    let ana = asker(&store, "ana");
+    hand_on(&store, &ana);
+    let cap = store.queue_cap(&ana, Some(target("ana")), 10);
+    let cap = run(&store, &cap.unwrap().unwrap().id);
+    assert_eq!(store.goes_on_with(&cap, "a-chat").unwrap(), None);
+    let first = store.goes_on_with(&cap, "new-chat").unwrap();
+    assert_eq!(first.map(|first| first.request_id), Some(ana.request_id));
+    let missed = store.recent(&cap, "new-chat", 20).unwrap();
+    let mut posted = missed.posted.iter();
+    assert!(
+        posted.all(|posted| posted.id != cap.request_id),
+        "it is told apart from the others"
+    );
+}
+
 /// Its asker waits until the last answer is told, also while the member only
 /// sums up what others answered.
 #[test]

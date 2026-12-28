@@ -298,6 +298,13 @@ pub(crate) async fn accept_turn_while(
     // (no dedupe, nothing recorded) rather than claiming a turn called "".
     let turn_id = turn_id.filter(|id| !id.is_empty());
 
+    // Before the agent is asked anything: from here on it is not stopped for
+    // being idle, or it is gone and the question below fails.
+    let turns = acp.starting_turns();
+    let named = turn_id.as_deref();
+    let first_try = named.and_then(|turn| turns.find(&session_id.0, turn));
+    let starting = turns.begin(&agent_id, &session_id.0, named);
+
     match acp.owns_session(&agent_id, session_id.clone()).await {
         Ok(true) => {}
         Ok(false) => return Err(PromptTurnError::NotOwned),
@@ -311,11 +318,6 @@ pub(crate) async fn accept_turn_while(
             content.push(ContentBlock::Text(TextContent::new(role)));
         }
     }
-
-    let turns = acp.starting_turns();
-    let named = turn_id.as_deref();
-    let first_try = named.and_then(|turn| turns.find(&session_id.0, turn));
-    let starting = turns.begin(&agent_id, &session_id.0, named);
 
     // After a host restart the completed turns exist only on disk: restore
     // them before claiming, or a resend of a completed turn would run again.

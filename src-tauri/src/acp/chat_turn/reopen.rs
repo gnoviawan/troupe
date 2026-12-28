@@ -73,7 +73,7 @@ pub(crate) fn caller_safe_reason(detail: &str, step: ReopenStep) -> &'static str
 /// Why a stopped chat got no agent. Its text is safe to show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RecoverError {
-    /// The agent answered that it does not have the chat's session.
+    /// The agent does not have the chat's session, or cannot open one again.
     SessionGone,
     /// It waits: as many agents are open as may be ([`crate::crew::room_to_reopen`]).
     NoRoom,
@@ -121,7 +121,13 @@ pub(crate) async fn owner_for_send(
             return Ok(owner);
         }
     }
-    let moving = acp.begin_host_move(chat).await;
+    // Only what opens such a chat itself needs to know where it goes, and a busy
+    // group reopens them all the time.
+    let moving = if crate::crew::is_place_chat(&chat.0) {
+        acp.begin_unlisted_move(chat).await
+    } else {
+        acp.begin_host_move(chat).await
+    };
     let result = recover(acp, chat, &moving).await;
     if let Err(reason) = &result {
         log::warn!(

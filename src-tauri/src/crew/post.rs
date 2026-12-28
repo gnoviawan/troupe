@@ -125,8 +125,8 @@ pub(super) async fn start(
 
 /// Opens the chat `member` has for `place`, for a turn of `origin`, or a new one
 /// when it has none that can go on. A chat that is not personal is live after
-/// this. When its agent answers that it does not have the session, the chat
-/// ends and a new one takes its place; after any other error it stays.
+/// this. When its agent does not have the session, or cannot open one again, the
+/// chat ends and a new one takes its place; after any other error it stays.
 pub(super) async fn open(
     acp: &Arc<AcpManager>,
     store: &Arc<CrewStore>,
@@ -158,7 +158,7 @@ pub(super) async fn open(
             Ok(_) => {}
             Err(RecoverError::SessionGone) => {
                 log::warn!(
-                    "[crew] the agent of {member} no longer has chat {}; opening a new one",
+                    "[crew] the agent of {member} cannot open chat {} again; opening a new one",
                     redact_session_id(&chat.0)
                 );
                 store

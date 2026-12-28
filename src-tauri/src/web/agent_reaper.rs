@@ -11,7 +11,8 @@
 //!
 //! An agent is reaped only when the host itself saw no sign of life:
 //!
-//! - no running prompt turn,
+//! - no running prompt turn, and none the host makes ready or is about to send
+//!   (after a move to another account, or an edited draft),
 //! - no unanswered permission, question or elicitation,
 //! - no running agent-owned ACP terminal ("reported background work"),
 //! - no running native subagent,
@@ -137,6 +138,17 @@ async fn dispose_ephemeral_sessions(acp: &AcpManager, agent_id: &AgentId) -> boo
     true
 }
 
+/// Whether a chat of the agent is about to get a prompt that no probe shows.
+/// Also `true` when the agent does not say which chats it has.
+async fn awaits_prompt(acp: &AcpManager, agent_id: &AgentId) -> bool {
+    let Ok(chats) = acp.agent_session_ids(agent_id).await else {
+        return true;
+    };
+    let gets_a_prompt =
+        |chat: &String| acp.is_host_moving(chat) || crate::crew::edit_goes_first(chat);
+    chats.iter().any(gets_a_prompt)
+}
+
 /// Stop `agent_id` when it is quiet for the whole `window` as of `now`, both at
 /// the first probe and again right before the stop. Answers whether it was
 /// stopped. Crew also closes agents with this, to make room for another.
@@ -147,6 +159,7 @@ pub(crate) async fn close_if_idle(
     window: Duration,
 ) -> bool {
     if !is_quiet(acp, agent_id, now, window).await
+        || awaits_prompt(acp, agent_id).await
         || !dispose_ephemeral_sessions(acp, agent_id).await
     {
         return false;
