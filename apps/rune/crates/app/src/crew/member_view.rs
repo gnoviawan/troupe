@@ -182,7 +182,7 @@ fn header(s: &State, t: &'static Tokens, m: &model::crew::CrewMemberView) -> El 
     .build(t, "crew-mode", false, |s: &mut State, i| s.show_every_step(i == 1));
     let about_id = m.id.clone();
     bar(t, "crew-member-head", false)
-        .child(avatar(s, m, 20.0, ui::crew_face::Motion::Ambient))
+        .child(avatar_on_page(s, m, 20.0, ui::crew_face::Motion::Ambient))
         .child(bar_line(m.name.clone(), 500.0, c.foreground, false))
         .child(bar_line(job_words(s, m), 400.0, c.muted_foreground, false).key("crew-member-job"))
         .child(el().grow(1.0).h_full().window_drag())
@@ -214,7 +214,7 @@ fn phone_header(s: &State, t: &'static Tokens, m: &model::crew::CrewMemberView, 
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .press(c.row_hover)
-        .child(avatar(s, m, 28.0, ui::crew_face::Motion::Ambient))
+        .child(avatar_on_page(s, m, 28.0, ui::crew_face::Motion::Ambient))
         .child(
             col()
                 .grow(1.0)
@@ -277,7 +277,7 @@ pub(super) fn chat_header(s: &State, t: &'static Tokens, chat: &str, phone: bool
     let name = who.map_or_else(title, |m| m.name.clone());
     let who = who.or_else(|| s.crew.seat(chat).filter(|seat| !seat.is_personal())?.member);
     let face = match who {
-        Some(m) => avatar(s, m, side, ui::crew_face::Motion::Still),
+        Some(m) => avatar_on_page(s, m, side, ui::crew_face::Motion::Still),
         None => super::today::initials(t, &name, side),
     };
     let name = bar_line(name, 500.0, c.foreground, phone);
@@ -387,6 +387,16 @@ pub fn avatar(
     side: f32,
     motion: ui::crew_face::Motion,
 ) -> El {
+    face(s, m, side, motion, false)
+}
+
+/// [`avatar`] where it stands on the page itself. In a light theme the page is as white as a chin,
+/// so the head has a thin line around it there.
+pub fn avatar_on_page(s: &State, m: &model::crew::CrewMemberView, side: f32, motion: ui::crew_face::Motion) -> El {
+    face(s, m, side, motion, !s.tokens().dark)
+}
+
+fn face(s: &State, m: &model::crew::CrewMemberView, side: f32, motion: ui::crew_face::Motion, edged: bool) -> El {
     let face = model::crew_face::Face::of_member(
         &m.id,
         m.rest.get("avatar").and_then(serde_json::Value::as_str),
@@ -401,8 +411,9 @@ pub fn avatar(
         ui::crew_face::Motion::Still | ui::crew_face::Motion::Asleep => model::crew_face::FaceState::Idle,
         _ => s.crew_face_state(m.chat_id.as_deref()),
     };
-    s.crew_faces
-        .view(face, state, side, motion)
+    let faces = &s.crew_faces;
+    let drawn = if edged { faces.view_edged(face, state, side, motion) } else { faces.view(face, state, side, motion) };
+    drawn
         // Beside a long line on a phone it keeps its size.
         .min_w(side)
         .opacity(if paused { 0.5 } else { 1.0 })

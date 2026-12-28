@@ -274,7 +274,7 @@ fn member_row(s: &State, t: &'static Tokens, group: &CrewGroupView, m: &CrewMemb
         .py(8.0)
         .gap(12.0)
         .items_center()
-        .child(super::member_view::avatar(s, m, 28.0, ui::crew_face::Motion::Still))
+        .child(super::member_view::avatar_on_page(s, m, 28.0, ui::crew_face::Motion::Still))
         .child(words)
         .children(leads)
         .child(

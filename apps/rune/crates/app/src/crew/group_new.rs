@@ -205,7 +205,7 @@ fn person(s: &State, t: &'static Tokens, m: &CrewMemberView, draft: &Draft, touc
         .gap(10.0)
         .items_center()
         .focus_ring(2.0, -2.0, c.focus_ring)
-        .child(super::member_view::avatar(s, m, FACE, ui::crew_face::Motion::Still))
+        .child(super::member_view::avatar_on_page(s, m, FACE, ui::crew_face::Motion::Still))
         .child(
             col()
                 .grow(1.0)

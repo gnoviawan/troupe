@@ -58,6 +58,9 @@ pub enum Layer {
     Loved,
     /// The hearts that float up from a tap.
     Hearts,
+    /// The head and the ears with a black edge this many SVG units wide, half of it outside them.
+    /// It goes under the face, so that only the outer half shows.
+    Edge(u16),
 }
 
 fn path(d: &str, c: &str) -> String {
@@ -93,6 +96,8 @@ const BEAK: &str = "M108 151Q120 142 132 151Q134 154 123 164Q120 167 117 164Q106
 
 /// The parts `portraitFace` builds, before they are put together.
 struct Parts {
+    /// The head and the ears alone, nothing drawn on them.
+    shape: String,
     head: String,
     band: String,
     cheeks: String,
@@ -130,6 +135,7 @@ fn parts(face: Face, state: FaceState, mini: bool) -> Parts {
     let left = format!(r#"<g class="twitch">{ear}</g>"#);
     let ears =
         format!(r#"{left}<g class="rightEar" transform="translate(240 0) scale(-1 1)">{left}</g>"#);
+    let shape = format!("{ears}{}", path(base, a));
     let mut head = if panda || bunny {
         format!("{ears}{}", path(base, a))
     } else {
@@ -327,6 +333,7 @@ fn parts(face: Face, state: FaceState, mini: bool) -> Parts {
         }
     );
     Parts {
+        shape,
         head,
         band,
         cheeks,
@@ -392,5 +399,9 @@ pub fn svg(face: Face, state: FaceState, size: Size, layer: Layer) -> String {
             p.accessory
         ),
         Layer::Hearts => format!("{open}{}</svg>", p.hearts),
+        Layer::Edge(width) => format!(
+            r##"{open}<g stroke="#000000" stroke-width="{width}" stroke-linejoin="round">{}</g></svg>"##,
+            p.shape
+        ),
     }
 }

@@ -27,6 +27,10 @@ const SCALE: f32 = 2.0;
 /// Rasters kept before the table starts over. A crew view draws a few layers per member.
 const CACHE_CAP: usize = 512;
 
+/// How strong the line around a face on a white page is: black at this share is the grey of the
+/// light theme's `border`.
+const EDGE: f32 = 0.15;
+
 /// How much a face moves where it is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Motion {
@@ -161,6 +165,16 @@ impl Faces {
 
     /// `face` acting out `state` in a `side`-point square. Decorative: the caller names it.
     pub fn view(&self, face: Face, state: FaceState, side: f32, motion: Motion) -> El {
+        self.draw(face, state, side, motion, false)
+    }
+
+    /// [`Self::view`] with a line of 1 pt around the head, for a face that stands on a white page:
+    /// its light parts, a chin or a whole pale face, have no edge there.
+    pub fn view_edged(&self, face: Face, state: FaceState, side: f32, motion: Motion) -> El {
+        self.draw(face, state, side, motion, true)
+    }
+
+    fn draw(&self, face: Face, state: FaceState, side: f32, motion: Motion, edged: bool) -> El {
         let root = el().size(side, side).shrink().a11y_hidden();
         let Some(cache) = self.cache.as_ref() else {
             return root.radius(side / 2.0).fill(fur(face));
@@ -176,19 +190,20 @@ impl Faces {
             };
             fill().pixels_fit(self.image(cache, key, side).pixels(), SurfaceFit::Fit)
         };
+        let frame = Frame::new(face, size, side);
+        let edge = edged.then(|| layer(Layer::Edge((2.0 / frame.unit).round() as u16)).opacity(EDGE));
         if motion == Motion::Asleep {
-            return root.child(layer(Layer::Shut));
+            return root.children(edge).child(layer(Layer::Shut));
         }
         if motion == Motion::Still || crate::base::shimmer_text::reduced_motion() {
-            return root.child(layer(Layer::Whole));
+            return root.children(edge).child(layer(Layer::Whole));
         }
-        let frame = Frame::new(face, size, side);
         let (ox, oy) = frame.pivot();
         let mut eyes = fill().child(layer(Layer::Eyes));
         if let Some(clip) = motion::gaze(state, size) {
             eyes = eyes.looping(motion::repeating(clip, frame.unit));
         }
-        let mut body = fill().origin(ox, oy).child(layer(Layer::Body)).child(eyes);
+        let mut body = fill().origin(ox, oy).children(edge).child(layer(Layer::Body)).child(eyes);
         let open_eyes = match state {
             FaceState::Idle => face.mood < 2,
             FaceState::Working => true,

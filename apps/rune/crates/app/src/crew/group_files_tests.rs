@@ -387,6 +387,14 @@ fn a_scene_shows_its_pictures() {
     assert!(thumbs[..2].iter().all(|thumb| thumb.as_ref().is_some_and(rune::Image::is_ready)), "the box too");
 }
 
+/// On a white page a white chin has no edge of its own.
+#[test]
+fn a_face_on_the_page_has_a_line_around_it_in_the_light_theme() {
+    let drawn = |of: fn(&mut State)| in_a_picture(of).state.crew_faces.built();
+    let (dark, light) = (drawn(crew::group_picture_words_scene), drawn(crew::group_picture_words_light_scene));
+    assert!(dark > 0 && light > dark, "{dark} pictures of faces in the dark theme, {light} in the light one");
+}
+
 fn labelled(rt: &Runtime<State>, label: &str) -> Option<[f32; 4]> {
     rt.elements().iter().find(|e| e.label.as_deref() == Some(label) && !e.exiting).map(|e| e.rect)
 }
