@@ -11,7 +11,9 @@ import dev.usetroupe.android.core.data.domain.FakeHostLink
 import dev.usetroupe.android.core.data.domain.Fixtures
 import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.domain.PickerRepository
+import dev.usetroupe.android.core.data.domain.PromptRoute
 import dev.usetroupe.android.core.data.domain.ReopenResult
+import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.SwitchGateInputs
 import dev.usetroupe.android.core.data.testing.PlatformTest
 import dev.usetroupe.android.core.model.AgentId
@@ -165,6 +167,44 @@ class ChatConnectorsTest : PlatformTest() {
         assertIs<RestartResult.Restarted>(host.chats.restart(chat, idle))
 
         assertEquals(listOf("close_session", "spawn_agent", "resume_session"), link.calls.map { it.type }.filter { it in RESTART_FRAMES })
+    }
+
+    @Test
+    fun `a restart does not end an agent that another chat joined a moment ago`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host(live = owning(Fixtures.CHAT))
+        link.respond(WsRequestType.ListAgents, owning(Fixtures.CHAT, "joined"))
+
+        assertIs<RestartResult.Restarted>(host.chats.restart(chat, idle))
+
+        assertEquals(listOf("close_session", "spawn_agent", "resume_session"), link.calls.map { it.type }.filter { it in RESTART_FRAMES })
+    }
+
+    @Test
+    fun `a restart touches nothing when the computer does not say who runs on the agent`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host(live = owning(Fixtures.CHAT))
+        link.failWith(WsRequestType.ListAgents, RequestFailure.Timeout)
+
+        assertEquals(false, assertIs<RestartResult.Failed>(host.chats.restart(chat, idle)).closed)
+
+        assertTrue(link.calls.none { it.type in RESTART_FRAMES })
+        assertEquals(PromptRoute.Open(), host.actions.prompt(chatId).value.route)
+    }
+
+    @Test
+    fun `a message typed during a restart goes to the fresh agent and not to the one that ends`() = runTest(UnconfinedTestDispatcher()) {
+        val old = owning(Fixtures.CHAT).single()
+        val host = host(live = listOf(old), spawn = Fixtures.SPAWN_REPLY_RESUME.replace(Fixtures.AGENT, "agent-fresh"))
+        link.on(WsRequestType.KillAgent) {
+            assertIs<SubmitResult.Queued>(host.actions.submit(chatId, old.id, "and now"))
+            link.respond(WsRequestType.ListAgents, listOf(old.copy(id = AgentId("agent-fresh"))))
+            WsResult.Ok(Empty)
+        }
+
+        assertIs<RestartResult.Restarted>(host.chats.restart(chat, idle))
+        runCurrent()
+
+        assertEquals(listOf(AgentId("agent-fresh") to "and now"), link.sentPrompts.map { it.agentId to it.text })
+        assertTrue(host.actions.prompt(chatId).value.queued.isEmpty())
     }
 
     @Test
