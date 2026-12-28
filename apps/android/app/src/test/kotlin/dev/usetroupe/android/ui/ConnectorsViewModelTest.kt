@@ -5,6 +5,7 @@ import dev.usetroupe.android.core.data.connectors.ConnectorAnswer
 import dev.usetroupe.android.core.data.connectors.ConnectorSave
 import dev.usetroupe.android.core.data.connectors.ConnectorSignIn
 import dev.usetroupe.android.core.data.connectors.ConnectorStatus
+import dev.usetroupe.android.core.data.connectors.ConnectorTool
 import dev.usetroupe.android.core.data.connectors.LaunchConnectors
 import dev.usetroupe.android.core.data.connectors.RestartBlock
 import dev.usetroupe.android.core.data.connectors.RestartCheck
@@ -85,6 +86,8 @@ class ConnectorsViewModelTest {
 
     private fun names() = state?.rows?.map { it.name }
 
+    private fun works(tools: Int) = ConnectorStatus.Works(List(tools) { ConnectorTool("tool-$it") })
+
     @Test
     fun aClosedPageAsksForLogosOnlyAndAnOpenOneTriesTheConnectors() = runTest(main.dispatcher) {
         place.value = place.value.copy(open = false)
@@ -122,18 +125,18 @@ class ConnectorsViewModelTest {
     @Test
     fun aBrokenConnectorGoesFirstAndStaysThereWhileItIsTriedAgain() = runTest(main.dispatcher) {
         watch()
-        host.statuses.value = mapOf("id-linear" to ConnectorStatus.Works(24), "id-github" to ConnectorStatus.Checking)
+        host.statuses.value = mapOf("id-linear" to works(24), "id-github" to ConnectorStatus.Checking)
         runCurrent()
         assertEquals(listOf("Linear", "GitHub", "Notion"), names())
 
-        host.statuses.value = mapOf("id-linear" to ConnectorStatus.Works(24), "id-github" to ConnectorStatus.Unreachable)
+        host.statuses.value = mapOf("id-linear" to works(24), "id-github" to ConnectorStatus.Unreachable)
         runCurrent()
         assertEquals(listOf("GitHub", "Linear", "Notion"), names())
         assertEquals(listOf("Unreachable", "24 tools", null), state?.rows?.map { it.status?.words })
 
         vm.onEvent(ConnectorEvent.TryAgain("id-github"))
         assertEquals(listOf("GitHub"), host.again)
-        host.statuses.value = mapOf("id-linear" to ConnectorStatus.Works(24), "id-github" to ConnectorStatus.Checking)
+        host.statuses.value = mapOf("id-linear" to works(24), "id-github" to ConnectorStatus.Checking)
         runCurrent()
         assertEquals(listOf("GitHub", "Linear", "Notion"), names())
 

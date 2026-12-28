@@ -6,6 +6,7 @@ import dev.usetroupe.android.core.data.connectors.ChatConnectorList
 import dev.usetroupe.android.core.data.connectors.ConnectorAnswer
 import dev.usetroupe.android.core.data.connectors.ConnectorIcon
 import dev.usetroupe.android.core.data.connectors.ConnectorSave
+import dev.usetroupe.android.core.data.connectors.ConnectorSignIn
 import dev.usetroupe.android.core.data.connectors.ConnectorStatus
 import dev.usetroupe.android.core.data.connectors.ConnectorsState
 import dev.usetroupe.android.core.data.connectors.LaunchConnectors
@@ -185,7 +186,7 @@ class ConnectorsViewModel internal constructor(
 
     private fun ConnectorStatus.shown(connector: Connector, opening: String?): ConnectorStatusUi = when (this) {
         ConnectorStatus.Checking -> ConnectorStatusUi.Checking
-        is ConnectorStatus.Works -> ConnectorStatusUi.Works(tools)
+        is ConnectorStatus.Works -> ConnectorStatusUi.Works(tools.size)
         ConnectorStatus.SignInNeeded -> ConnectorStatusUi.NeedsSignIn(connector.id == opening, canSignIn = connector.launch is ConnectorLaunch.Remote)
         ConnectorStatus.Unreachable -> ConnectorStatusUi.Unreachable
     }
@@ -270,7 +271,7 @@ class ConnectorsViewModel internal constructor(
             // Closed or forgotten in the browser: the row still offers Sign in.
             if (address == null) return@launch
             _signedIn.trySend(Unit)
-            if (finish(host, connectors, url, address)) {
+            if (finish(host, connectors, url, page, address)) {
                 connectors.tryAgain(connector)
             } else {
                 say(host, "The sign-in to ${connector.name} did not finish. Try again.", error = true)
@@ -279,11 +280,11 @@ class ConnectorsViewModel internal constructor(
     }
 
     /** The phone can lose the computer while the browser is in front, and an address works once: ask before it is sent again. */
-    private suspend fun finish(host: HostWorkspace, connectors: ComposerConnectors, url: String, address: String): Boolean {
+    private suspend fun finish(host: HostWorkspace, connectors: ComposerConnectors, url: String, started: ConnectorSignIn, address: String): Boolean {
         val first = connectors.finishSignIn(address)
         if ((first as? ConnectorAnswer.Failed)?.code != WorkspaceCodes.UNREACHABLE) return first is ConnectorAnswer.Ok
         withTimeoutOrNull(RECONNECT_WAIT) { sessions.links.map { it[host.hostId] }.first { it is LinkState.Connected } } ?: return false
-        if ((connectors.signedIn(url) as? ConnectorAnswer.Ok)?.value == true) return true
+        if ((connectors.signedIn(url, started) as? ConnectorAnswer.Ok)?.value == true) return true
         return connectors.finishSignIn(address) is ConnectorAnswer.Ok
     }
 

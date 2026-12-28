@@ -339,9 +339,20 @@ object TranscriptFold {
         return model.copy(pendingElicitations = restored + later).recompute()
     }
 
-    /** The host's pending install requests replace the known ones: none is in the log. */
-    fun restoreInstalls(model: TranscriptModel, listed: List<SessionEvent.InstallRequested>): TranscriptModel =
-        model.copy(pendingInstalls = listed.map(::installCard)).recompute()
+    /**
+     * The host's pending install requests replace the [known] ones: none is in the log. One that is
+     * gone from the list ended unseen, and that has to be said or its card is just gone.
+     */
+    fun restoreInstalls(
+        model: TranscriptModel,
+        listed: List<SessionEvent.InstallRequested>,
+        known: List<InstallCard> = model.pendingInstalls,
+    ): TranscriptModel {
+        val open = listed.mapTo(HashSet()) { it.requestId }
+        val unseen = known.lastOrNull { it.requestId !in open && it.requestId != model.installEnded?.requestId }
+            ?.let { InstallEnded(it.requestId, InstallEnded.UNSEEN, it.title, connectorId = null, nextSteps = emptyList(), signInNeeded = false) }
+        return model.copy(pendingInstalls = listed.map(::installCard), installEnded = unseen ?: model.installEnded).recompute()
+    }
 
     /** The host no longer holds the install request: it leaves the model. */
     fun settleInstall(model: TranscriptModel, requestId: String): TranscriptModel =

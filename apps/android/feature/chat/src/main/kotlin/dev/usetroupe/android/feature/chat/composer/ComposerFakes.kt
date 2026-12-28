@@ -344,7 +344,7 @@ object ComposerFakes {
             "install-linear",
             "Linear is added",
             listOf(
-                "Sign in to it on Studio: open Settings, then Connectors.",
+                "Sign in to it: open Settings, then Connectors.",
                 "Start a new chat so this agent can use the new tools. This chat keeps the tools it started with.",
             ),
         ),

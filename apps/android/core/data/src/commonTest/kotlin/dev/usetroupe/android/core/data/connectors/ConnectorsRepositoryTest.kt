@@ -12,6 +12,7 @@ import dev.usetroupe.android.core.model.AgentCapabilities
 import dev.usetroupe.android.core.model.ConnectorLaunch
 import dev.usetroupe.android.core.model.ConnectorTransport
 import dev.usetroupe.android.core.model.McpCapabilities
+import dev.usetroupe.android.core.model.StoreReadReply
 import dev.usetroupe.android.core.model.StoreWritePayload
 import dev.usetroupe.android.core.model.StoreWriteReply
 import dev.usetroupe.android.core.model.WsError
@@ -25,8 +26,11 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -214,6 +218,69 @@ class ConnectorsRepositoryTest : PlatformTest() {
 
         assertIs<ConnectorSave.Saved>(saved.await())
         assertEquals(listOf("Files off", "HTTP API off"), repository.shown())
+    }
+
+    @Test
+    fun `the second of two quick switches shows at once too`() = runTest(UnconfinedTestDispatcher()) {
+        val store = StoreScript(link, list(FILES, API))
+        val repository = repository()
+        store.watch()
+        val answer = link.hold(WsRequestType.StoreRead)
+
+        launch { repository.setEnabled("stdio", false) }
+        launch { repository.setEnabled("http", false) }
+        assertEquals(listOf("Files off", "HTTP API off"), repository.shown())
+
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("Files off", "HTTP API off"), repository.shown())
+        assertEquals(Fixtures.json(list(FILES.replace("\"enabled\":true", "\"enabled\":false"), API.replace("true", "false"))), store.value)
+    }
+
+    @Test
+    fun `a switch shows at once while the list is read`() = runTest(UnconfinedTestDispatcher()) {
+        val store = StoreScript(link, list(FILES, API))
+        val repository = repository()
+        store.watch()
+        link.hold(WsRequestType.StoreRead)
+
+        backgroundScope.launch { repository.refresh() }
+        backgroundScope.launch { repository.setEnabled("stdio", false) }
+
+        assertEquals(listOf("Files off", "HTTP API on"), repository.shown())
+    }
+
+    @Test
+    fun `a read that ends after the watch told a newer list does not show the older one`() = runTest(UnconfinedTestDispatcher()) {
+        val store = StoreScript(link, list(FILES))
+        val repository = repository()
+        store.watch()
+        val answer = link.hold(WsRequestType.StoreRead)
+        var reads = 0
+        val newer = Fixtures.json(list(FILES, API))
+        link.on(WsRequestType.StoreRead) { WsResult.Ok(if (reads++ == 0) StoreReadReply(Fixtures.json(list(FILES)), 7) else StoreReadReply(newer, 8)) }
+
+        val refreshed = async { repository.refresh() }
+        store.value = newer
+        store.watch()
+        answer.complete(Unit)
+        refreshed.await()
+
+        assertEquals(listOf("Files on", "HTTP API on"), repository.shown())
+    }
+
+    @Test
+    fun `a change on a computer that is removed fails and does not hang its screen`() = runTest(UnconfinedTestDispatcher()) {
+        val store = StoreScript(link, list(FILES))
+        val computer = CoroutineScope(backgroundScope.coroutineContext + Job())
+        val repository = ConnectorsRepository(link, computer) { "new" }
+        store.watch()
+        link.hold(WsRequestType.StoreRead)
+
+        val saved = async { repository.setEnabled("stdio", false) }
+        computer.cancel()
+
+        assertIs<ConnectorSave.Failed>(saved.await())
     }
 
     @Test

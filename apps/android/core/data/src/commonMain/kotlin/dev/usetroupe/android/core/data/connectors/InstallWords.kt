@@ -82,15 +82,16 @@ const val ANSWERED_ELSEWHERE_WHY = "Another device answered it, or the agent sto
 fun InstallCard.answeredElsewhere(): InstallOutcome =
     InstallOutcome(requestId, ANSWERED_ELSEWHERE, listOf(ANSWERED_ELSEWHERE_WHY))
 
-/** What happened, and what is left to do. The sign-in is on [computer]: its page there sends the browser back to it. */
-fun InstallEnded.words(computer: String): InstallOutcome {
+/** What happened, and what is left to do. */
+fun InstallEnded.words(): InstallOutcome {
     val what = name ?: "The connector"
     val steps = nextSteps.mapNotNull { step ->
-        if (step.kind == "oauth") "Sign in to it on $computer: open Settings, then Connectors." else step.message.ifBlank { null }
+        if (step.kind == "oauth") "Sign in to it: open Settings, then Connectors." else step.message.ifBlank { null }
     }
     return when (outcome) {
         "installed" -> InstallOutcome(requestId, "$what is added", steps)
         "already_exists" -> InstallOutcome(requestId, "$what is already there", steps)
+        InstallEnded.UNSEEN -> InstallOutcome(requestId, "$what: the request ended", listOf("That happened while this phone was away. Settings, then Connectors shows what is there."))
         else -> InstallOutcome(requestId, "$what was not added", listOf("Nothing was saved.") + steps)
     }
 }

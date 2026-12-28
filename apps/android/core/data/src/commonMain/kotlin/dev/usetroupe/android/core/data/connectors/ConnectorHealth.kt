@@ -18,7 +18,7 @@ import kotlinx.coroutines.sync.withPermit
 sealed interface ConnectorStatus {
     data object Checking : ConnectorStatus
 
-    data class Works(val tools: Int) : ConnectorStatus
+    data class Works(val tools: List<ConnectorTool>) : ConnectorStatus
 
     data object SignInNeeded : ConnectorStatus
 
@@ -123,7 +123,7 @@ class ConnectorHealth(
     /** Null when nobody tried the connector: the phone lost the computer, or it does not serve this. */
     private fun ConnectorAnswer<ConnectorCheck>.status(): ConnectorStatus? = when (this) {
         is ConnectorAnswer.Ok -> when (val check = value) {
-            is ConnectorCheck.Connected -> ConnectorStatus.Works(check.tools.size)
+            is ConnectorCheck.Connected -> ConnectorStatus.Works(check.tools)
             ConnectorCheck.SignInNeeded -> ConnectorStatus.SignInNeeded
             is ConnectorCheck.NotConnected -> ConnectorStatus.Unreachable
         }

@@ -442,14 +442,19 @@ data class InstallCardReview(val view: InstallReview, val planId: String, val la
 /** `mcp_install_resolved` of a request that was not refused. */
 data class InstallEnded(
     val requestId: String,
-    /** `installed`, `already_exists`, `error` or `unsupported`. */
+    /** `installed`, `already_exists`, `error` or `unsupported`; [UNSEEN] when nobody told this phone. */
     val outcome: String,
     val name: String?,
     /** The connector's id in the list. */
     val connectorId: String?,
     val nextSteps: List<InstallNextStep>,
     val signInNeeded: Boolean,
-)
+) {
+    companion object {
+        /** The request ended while this phone was away: the host says how only once, to who listens. */
+        const val UNSEEN = "unseen"
+    }
+}
 
 /** What an elicitation asks the user to do. */
 sealed interface ElicitationAsk {
