@@ -334,6 +334,21 @@ impl CrewStore {
     }
 }
 
+/// Raka, hired as `member` on the store tests share, works in `chat` for the
+/// group "Shop team", which is `{member}-shop`.
+#[cfg(test)]
+pub(crate) fn test_place_chat(member: &str, chat: &str) {
+    let crew = super::installed_for_test();
+    let mut raka = super::test_member(member);
+    raka.name = "Raka".to_string();
+    crew.upsert_member(raka, None).expect("hired");
+    let shop = format!("{member}-shop");
+    let group = serde_json::json!({ "id": shop, "name": "Shop team", "members": [member] });
+    let group: super::CrewGroup = serde_json::from_value(group).expect("a group");
+    crew.upsert_group(group).expect("the group is saved");
+    crew.chat_in_group(member, &shop, chat);
+}
+
 #[cfg(test)]
 #[path = "place_tests.rs"]
 mod place_tests;

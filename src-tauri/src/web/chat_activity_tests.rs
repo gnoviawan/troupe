@@ -319,6 +319,25 @@ async fn a_turn_end_before_registration_is_read_under_the_persisted_epoch() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// What a member did for a group is read in the group.
+#[test]
+fn a_members_chat_for_a_group_is_never_unread() {
+    use crate::web::sink::{AcpEvent, EventSink, WsRelaySink};
+
+    crate::crew::place::test_place_chat("activity-raka", "chat-activity-raka");
+    let relay = WsRelaySink::new();
+    for (chat, unread) in [("chat-activity-raka", false), ("chat-activity-own", true)] {
+        relay.emit(&AcpEvent {
+            sid: Some(chat.to_string()),
+            type_: "acp:prompt_complete",
+            payload: json!({ "sessionId": chat, "stopReason": "end_turn" }),
+        });
+        let activity = relay.chat_activity().get(chat);
+        assert!(activity.turn_end.is_some(), "{chat}");
+        assert_eq!(activity.unread, unread, "{chat}");
+    }
+}
+
 /// Two threads can observe one session's events out of seq order: a turn end
 /// numbered before the next turn opened must not close that turn.
 #[test]
