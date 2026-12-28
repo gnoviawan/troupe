@@ -202,7 +202,7 @@ class PartsTest {
         assertEquals(156f, width("first"), 0f)
         assertEquals(156f, width("second"), 0f)
 
-        first = "Allow for the whole session"
+        first = "Allow the whole session"
         composeRule.waitForIdle()
         assertTrue(width("first") > 156f)
         assertFalse(textOf(first).hasVisualOverflow)
