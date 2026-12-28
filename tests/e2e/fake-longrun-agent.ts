@@ -141,6 +141,10 @@
  * `[NEXT:<markers>]`: HANDOFF markers that run in the session's next prompt,
  * whatever that one says. So a member can hand off once more in the turn in
  * which it reads the answers.
+ *
+ * `[ELSEWHERE]`: answers with the lines the host told a crew member of what it
+ * did in its other chats (`<troupe-elsewhere>`), or `Nothing elsewhere.`, and
+ * ends the turn at once. What those lines quote never counts as a marker.
  */
 
 import { spawn } from 'node:child_process'
@@ -209,7 +213,21 @@ interface InFlight {
   scripted?: boolean
 }
 
+/** What a crew member did in its other chats. Its lines quote other prompts, markers included. */
+const ELSEWHERE_BLOCK = /<troupe-elsewhere>([\s\S]*?)<\/troupe-elsewhere>/g
+
 function promptText(prompt: JsonValue | undefined): string {
+  return wholePromptText(prompt).replace(ELSEWHERE_BLOCK, '')
+}
+
+/** The lines of the block above, as the host wrote them. */
+function toldOfElsewhere(prompt: JsonValue | undefined): string {
+  const blocks = [...wholePromptText(prompt).matchAll(ELSEWHERE_BLOCK)]
+  const lines = blocks.flatMap((block) => block[1].split('\n'))
+  return lines.filter((line) => line.startsWith('- ')).join('\n')
+}
+
+function wholePromptText(prompt: JsonValue | undefined): string {
   if (!Array.isArray(prompt)) return ''
   return prompt
     .map((block) =>
@@ -1415,6 +1433,15 @@ function handle(msg: JsonRpcMessage): void {
       const handOffs = takeHandOffs(sessionId, promptText(p.prompt))
       if (handOffs.length > 0 && id !== undefined) {
         void runHandOffs(id, sessionId, handOffs)
+        return
+      }
+      if (promptText(p.prompt).includes('[ELSEWHERE]')) {
+        const text = toldOfElsewhere(p.prompt) || 'Nothing elsewhere.'
+        notify('session/update', {
+          sessionId,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }
+        })
+        respond(id, { stopReason: 'end_turn' })
         return
       }
       if (/\[RICH\]/.test(promptText(p.prompt))) {
