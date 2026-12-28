@@ -417,7 +417,7 @@ private fun SheetViews(
                 SheetSurface { content(route) }
             }
             if (footer != null) {
-                Box(Modifier.fillMaxWidth().hairlineTop(colors.border).padding(start = 20.dp, top = 10.dp, end = 20.dp, bottom = bottomPadding)) {
+                Box(Modifier.fillMaxWidth().watchTouch(touch).hairlineTop(colors.border).padding(start = 20.dp, top = 10.dp, end = 20.dp, bottom = bottomPadding)) {
                     SheetSurface { footer(route) }
                 }
             }
