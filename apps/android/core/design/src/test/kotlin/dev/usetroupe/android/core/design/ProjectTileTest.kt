@@ -83,8 +83,10 @@ class ProjectTileTest {
 
     private operator fun PixelMap.get(x: Float, y: Float): Color = this[(width * x).toInt(), (height * y).toInt()]
 
+    private fun apart(one: Color, other: Color) = maxOf(abs(one.red - other.red), abs(one.green - other.green), abs(one.blue - other.blue))
+
     private fun assertColor(expected: Color, actual: Color, about: String = "") =
-        assertTrue("$about: expected $expected, was $actual", maxOf(abs(expected.red - actual.red), abs(expected.green - actual.green), abs(expected.blue - actual.blue)) < 0.02f)
+        assertTrue("$about: expected $expected, was $actual", apart(expected, actual) < 0.02f)
 
     private fun PixelMap.all() = (0 until height).flatMap { y -> (0 until width).map { x -> this[x, y] } }
 
@@ -100,7 +102,7 @@ class ProjectTileTest {
         val icon = tile(ProjectLook(png(64, 0xFFFF6600.toInt())))
         assertEquals("the swap moves nothing", letter.width to letter.height, icon.width to icon.height)
         listOf(0.02f to 0.5f, 0.98f to 0.5f, 0.5f to 0.02f, 0.5f to 0.98f, 0.5f to 0.5f).forEach { (x, y) -> assertColor(orange, icon[x, y], "the icon fills the tile at $x, $y") }
-        assertTrue("its corners are round", icon[0f, 0f].let { abs(it.red - orange.red) > 0.2f })
+        assertTrue("its corners are round", apart(orange, icon[0f, 0f]) > 0.2f)
 
         assertEquals("the icon went away on the computer", letter.all(), tile(ProjectLook()).all())
     }

@@ -9,16 +9,17 @@ import java.io.IOException
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 
 /** [ProjectIconStore] as a folder for each computer in [folder], with a file for each project that has an icon. */
 class ProjectIconFiles(private val folder: File, private val io: CoroutineContext = Dispatchers.IO) : ProjectIconStore {
-    @Serializable
-    private class Kept(val project: String, val icon: ProjectIcon)
+    /** The one project of a file, by its id. */
+    private val kept = MapSerializer(String.serializer(), ProjectIcon.serializer())
 
     override suspend fun load(hostId: String): Map<String, ProjectIcon> = withContext(io) {
-        of(hostId).listFiles().orEmpty().filter { it.extension == JSON }.mapNotNull(::read).associate { it.project to it.icon }
+        of(hostId).listFiles().orEmpty().filter { it.extension == JSON }.flatMap { read(it).entries }.associate { it.toPair() }
     }
 
     override suspend fun save(hostId: String, projectId: String, icon: ProjectIcon?) = withContext<Unit>(io) {
@@ -30,7 +31,7 @@ class ProjectIconFiles(private val folder: File, private val io: CoroutineContex
                 file.parentFile?.mkdirs()
                 // Whole or not at all: the app can be killed while it writes.
                 val next = File(file.path + ".new")
-                next.writeText(TroupeJson.encodeToString(Kept.serializer(), Kept(projectId, icon)))
+                next.writeText(TroupeJson.encodeToString(kept, mapOf(projectId to icon)))
                 next.renameTo(file)
             }
         } catch (_: IOException) {
@@ -40,16 +41,16 @@ class ProjectIconFiles(private val folder: File, private val io: CoroutineContex
 
     /** Forgets the computers that were removed from this phone. */
     suspend fun keepOnly(hostIds: Collection<String>) = withContext<Unit>(io) {
-        val kept = hostIds.mapTo(HashSet(), ::fileNameOf)
-        folder.listFiles().orEmpty().filterNot { it.name in kept }.forEach { it.deleteRecursively() }
+        val names = hostIds.mapTo(HashSet(), ::fileNameOf)
+        folder.listFiles().orEmpty().filterNot { it.name in names }.forEach { it.deleteRecursively() }
     }
 
-    private fun read(file: File): Kept? = try {
-        TroupeJson.decodeFromString(Kept.serializer(), file.readText())
+    private fun read(file: File): Map<String, ProjectIcon> = try {
+        TroupeJson.decodeFromString(kept, file.readText())
     } catch (_: IOException) {
-        null
+        emptyMap()
     } catch (_: SerializationException) {
-        null
+        emptyMap()
     }
 
     private fun of(hostId: String) = File(folder, fileNameOf(hostId))

@@ -10,7 +10,9 @@ import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
+import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
@@ -81,6 +83,14 @@ class HomeAgentTest {
         show(HomeSamples.input(listOf(quiet), emptyMap()).copy(filter = ChatFilter.Project("troupe-web")))
         assertMark("Sort the imports", "Claude Code", CLAUDE)
         row("Sort the imports").assertHeightIsEqualTo(44.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h915dp-xxhdpi")
+    fun narrow() {
+        show(HomeSamples.input())
+        composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/home_agents_360.png")
+        assertMark("Pick the footer for signup", "Claude Code", CLAUDE)
     }
 
     @Test
