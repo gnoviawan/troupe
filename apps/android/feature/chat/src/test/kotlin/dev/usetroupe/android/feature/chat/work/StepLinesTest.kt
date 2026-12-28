@@ -51,6 +51,16 @@ class StepLinesTest {
     }
 
     @Test
+    fun aRunDoesNotRepeatTheCountsOfItsTurn() {
+        val items = activity(WorkFakes.longTurn).items
+        val lines = stepLines(items, active = false)
+        val run = lines.withoutCountsOf(ToolActivitySummary("", added = 86, removed = 12)).single() as RunLine
+        assertEquals(0 to 0, run.summary.added to run.summary.removed)
+        assertEquals("Thought, read 44 files, edited 3 files, ran 2 commands", run.summary.label)
+        assertEquals("a part of the turn's keeps its own", lines, lines.withoutCountsOf(ToolActivitySummary("", added = 90, removed = 12)))
+    }
+
+    @Test
     fun aTurnFoldsTheSameWhileItRunsAndAfter() {
         val items = activity(WorkFakes.longTurn).items
         val live = stepLines(items, active = true)

@@ -98,9 +98,10 @@ fun WorkRow(
     statusLine: String? = null,
     narration: NarrationContent = PlainNarration,
     stopped: Boolean = false,
+    waiting: Boolean = false,
 ) {
     when (item) {
-        is TurnActivityItem -> TurnActivity(item, parentTurn, modifier, statusLine, narration, stopped)
+        is TurnActivityItem -> TurnActivity(item, parentTurn, modifier, statusLine, narration, stopped, waiting)
         is TimelineItem.Tool -> ToolCallCard(item.tool, modifier)
         is TimelineItem.ThoughtGroup -> ThoughtGroup(item.messages, isLiveTail = false, modifier = modifier)
         else -> Unit
@@ -112,7 +113,8 @@ fun WorkRow(
  * of them folded into one row as on the desktop ([RunLine]). Once the reply is there the turn folds to
  * "Worked for 4m 10s" over its summary, also when a step failed ([TurnFold]). A failed step of an ended
  * turn is a card in its run that says what failed and offers Retry and "Ask <agent> to fix". While its
- * steps scroll by, the turn's header stays at the list's top.
+ * steps scroll by, the turn's header stays at the list's top. An open turn that is [waiting] for an answer has no
+ * header: nothing works, and the chat's own header says that it waits.
  */
 @Composable
 fun TurnActivity(
@@ -122,10 +124,11 @@ fun TurnActivity(
     statusLine: String? = null,
     narration: NarrationContent = PlainNarration,
     stopped: Boolean = false,
+    waiting: Boolean = false,
 ) {
     val place = LocalTranscriptPlace.current
     val fold = rememberSaveable(item.key, saver = TurnFold.Saver) { TurnFold() }
-    fold.update(item.active, turnOpensItself(item, parentTurn)) { place?.atLiveEdge ?: true }
+    fold.update(item.active, turnOpensItself(item, parentTurn), waiting) { place?.atLiveEdge ?: true }
     val open = fold.open
     val asLive = fold.asLive
     val lines = remember(item.items, item.active, stopped, asLive) { stepLines(item.items, item.active, stopped, asLive) }
@@ -133,18 +136,20 @@ fun TurnActivity(
     val window = rememberSaveable(item.key, saver = StepWindow.Saver) { StepWindow() }
     val calls = remember(item.items) { item.items.mapNotNull { (it as? TimelineItem.Tool)?.tool?.takeUnless { tool -> tool.planTool } } }
     val summary = remember(calls) { summarizeToolActivity(calls) }
+    val shown = remember(lines, summary) { lines.withoutCountsOf(summary) }
     val worked = remember(calls, item.durationMs) { workedSummary(item.durationMs, calls) }
     val collapse = rememberCollapseState(open)
     val header = remember(item.key) { StickyHeader() }
     header.onFold(open, headTop = with(LocalDensity.current) { (ListTop + TurnPadding).roundToPx() })
-    if (open && place != null) DisposableEffect(place, item.key) { onDispose { place.headerGone(item.key) } }
+    val headed = !open || fold.headed
+    if (open && headed && place != null) DisposableEffect(place, item.key) { onDispose { place.headerGone(item.key) } }
 
     Column(modifier.fillMaxWidth().padding(vertical = TurnPadding)) {
         if (!open && !item.active && failures == 0) {
             WorkedLine(worked, onToggle = fold::toggle)
-        } else {
+        } else if (headed) {
             TurnHeader(
-                item = item,
+                item = if (waiting) item.copy(startedAt = null) else item,
                 open = open,
                 failures = failures,
                 summary = summary,
@@ -168,7 +173,7 @@ fun TurnActivity(
         }
         ChatCollapse(collapse) {
             Column(Modifier.skipTop { header.skipped }.fillMaxWidth().padding(start = 2.dp, bottom = 4.dp)) {
-                StepRows(lines, window, live = item.active, parentTurn, narration)
+                StepRows(if (headed) shown else lines, window, live = item.active, parentTurn, narration)
             }
         }
         if (stopped && !item.active) StoppedNotice()
@@ -237,7 +242,9 @@ private fun TurnHeader(
             },
             summary = {
                 if (folded && summary != null) {
-                    Text(summary.label, style = TroupeTheme.typography.row, color = colors.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    OneLine(summary.label, summary.shorter) {
+                        Text(it, style = TroupeTheme.typography.row, color = colors.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             },
             trailing = {
@@ -443,7 +450,7 @@ private fun RunRow(line: RunLine, isLiveTail: Boolean, parentTurn: ParentTurn, n
     var open by rememberSaveable(line.key) { mutableStateOf(false) }
     val window = rememberSaveable(line.key, saver = StepWindow.Saver) { StepWindow() }
     val ink = if (line.failed) colors.destructive else colors.mutedForeground
-    val (label, added, removed) = line.summary
+    val (label, added, removed, shorter) = line.summary
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier
@@ -463,17 +470,12 @@ private fun RunRow(line: RunLine, isLiveTail: Boolean, parentTurn: ParentTurn, n
         ) {
             DisclosureChevron(open, size = 16.dp, tint = ink)
             // Swapped in place: the counts change with every step, too often to animate.
-            if (isLiveTail) {
-                ShimmerText(text = label, style = TroupeTheme.typography.row, modifier = Modifier.weight(1f, fill = false))
-            } else {
-                Text(
-                    label,
-                    style = TroupeTheme.typography.row,
-                    color = ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
+            OneLine(label, shorter, Modifier.weight(1f, fill = false)) { words ->
+                if (isLiveTail) {
+                    ShimmerText(text = words, style = TroupeTheme.typography.row)
+                } else {
+                    Text(words, style = TroupeTheme.typography.row, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
             DiffStat(added, removed)
         }

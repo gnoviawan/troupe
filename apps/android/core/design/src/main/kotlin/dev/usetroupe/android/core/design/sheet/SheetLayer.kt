@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalContext
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.RememberObserver
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
@@ -29,6 +30,24 @@ import androidx.compose.ui.semantics.semantics
 private class OpenOverlays(val view: View) {
     val list = mutableStateListOf<Overlay>()
 }
+
+/** How much of a page its sheets leave to see, for what dims the same page in a way of its own. */
+@Stable
+class PageScrims {
+    private val scrims = mutableStateListOf<() -> Float>()
+
+    /** 1 without a sheet. Read it while drawing: it changes on every frame of a sheet's move. */
+    val left: Float get() = scrims.fold(1f) { left, scrim -> left * (1f - scrim()) }
+
+    /** Counts [scrim], the part it takes away, as long as this is called. */
+    @Composable
+    internal fun Count(scrim: () -> Float) = DisposableEffect(this) {
+        scrims += scrim
+        onDispose { scrims -= scrim }
+    }
+}
+
+val LocalPageScrims = staticCompositionLocalOf { PageScrims() }
 
 private val LocalOpenOverlays = staticCompositionLocalOf<OpenOverlays?> { null }
 
@@ -77,8 +96,9 @@ private class Overlay(private val all: OpenOverlays, val place: Any) : RememberO
 fun SheetLayer(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val view = LocalView.current
     val overlays = remember(view) { OpenOverlays(view) }
+    val scrims = remember { PageScrims() }
     Box(modifier.fillMaxSize()) {
-        CompositionLocalProvider(LocalOpenOverlays provides overlays, content = content)
+        CompositionLocalProvider(LocalOpenOverlays provides overlays, LocalPageScrims provides scrims, content = content)
         DrawOverlays(overlays)
     }
 }

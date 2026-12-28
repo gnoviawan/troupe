@@ -99,7 +99,7 @@ private fun Filters(picked: SearchFilter?, onPick: (SearchFilter?) -> Unit) {
                     .padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(filter.label, style = TroupeTheme.typography.control, color = if (on) colors.foreground else colors.mutedForeground, maxLines = 1)
+                Text(filter.label, style = TroupeTheme.typography.sheetRowTitle, color = if (on) colors.foreground else colors.mutedForeground, maxLines = 1)
             }
         }
     }

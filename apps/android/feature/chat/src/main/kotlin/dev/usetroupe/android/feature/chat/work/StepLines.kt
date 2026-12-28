@@ -48,6 +48,12 @@ data class CallLine(
  */
 data class RunLine(override val key: String, val summary: ToolActivitySummary, val failed: Boolean, val members: List<StepLine>) : StepLine
 
+/** The runs without the counts that the header of their [turn] says already, right over them. */
+internal fun List<StepLine>.withoutCountsOf(turn: ToolActivitySummary?): List<StepLine> = map { line ->
+    val said = line is RunLine && turn != null && line.summary.added == turn.added && line.summary.removed == turn.removed
+    if (said) (line as RunLine).copy(summary = line.summary.copy(added = 0, removed = 0)) else line
+}
+
 data class ThoughtLine(override val key: String, val messages: List<WorkMessage>, val durationMs: Long?) : StepLine
 
 data class NarrationLine(override val key: String, val message: WorkMessage) : StepLine
