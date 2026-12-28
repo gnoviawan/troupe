@@ -12,7 +12,8 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::group_faces::faces;
-use super::rail::{CODE_FACE, CODE_ROW, section, zero_row};
+use super::rail::{CODE_FACE, CODE_ROW, folded, name_line, section, zero_row};
+use super::rail_marks::Marks;
 use crate::State;
 
 const ARCHIVED: &str = "Archived groups";
@@ -64,8 +65,9 @@ fn line(t: &Tokens, label: &str, collapsed: bool, phone: bool) -> El {
         .items_center()
         .radius(8.0)
         .hover(t.colors.row_hover)
-        .focusable(true);
-    if collapsed { out.justify_center() } else { out.px(12.0) }
+        .focusable(true)
+        .focus_ring(2.0, -2.0, t.colors.focus_ring);
+    if collapsed { folded(out) } else { out.px(12.0) }
 }
 
 fn words(label: &str, weight: f32, ink: rune::Color, phone: bool) -> El {
@@ -78,7 +80,8 @@ fn words(label: &str, weight: f32, ink: rune::Color, phone: bool) -> El {
         .min_w(0.0)
 }
 
-/// One group with its faces. `code` is a row of Code's desktop rail, in step with its members.
+/// One group with its faces, saying the same things as a member's row. `code` is a row of Code's
+/// desktop rail, in step with its members.
 pub(super) fn group_row(
     s: &State,
     t: &'static Tokens,
@@ -88,25 +91,17 @@ pub(super) fn group_row(
     phone: bool,
     code: bool,
 ) -> El {
-    let mut out = line(t, &group.name, collapsed, phone);
-    if code {
-        out = out.h(CODE_ROW).px(10.0).gap(6.0);
-    }
-    let mut out = out
-        .key(format!("crew-rail-group-{}", group.id))
-        .child(faces(s, group, if code { CODE_FACE } else { 24.0 }, if phone { t.colors.background } else { t.colors.rail_ground }));
-    if !collapsed {
-        out = out.child(words(&group.name, 500.0, t.colors.foreground, phone));
-    }
-    if !collapsed && s.crew_ui.rooms.running(&group.id) > 0 {
-        out = out.child(
-            ui::Spinner::new()
-                .size(12.0)
-                .label(format!("{} is working", group.name))
-                .build(t.colors.muted_foreground, false)
-                .key(format!("crew-rail-group-{}-busy", group.id)),
-        );
-    }
+    let marks = Marks::of_group(s, group);
+    let ground = if phone { t.colors.background } else { t.colors.rail_ground };
+    let side = if code { CODE_FACE } else { 24.0 };
+    let faces = faces(s, group, side, ground);
+    let out = line(t, &marks.label(), collapsed, phone).key(format!("crew-rail-group-{}", group.id));
+    let out = if code { out.h(CODE_ROW).px(10.0).pr(12.0).gap(6.0) } else { out };
+    let out = if collapsed {
+        out.help(marks.help()).help_side(rune::Side::Right).child(marks.on_face(t, faces, side))
+    } else {
+        out.child(faces).child(name_line(t, &group.name, &marks, phone).grow(1.0)).children(marks.trail(t, phone))
+    };
     if open { out.fill(t.colors.foreground.alpha(0.10)) } else { out }
 }
 

@@ -108,6 +108,11 @@ mod own_rules;
 mod page;
 pub(crate) mod page_swap;
 mod rail;
+mod rail_marks;
+mod rail_scenes;
+pub use rail_scenes::{
+    code_rail_folded_scene, code_rail_scene, rail_folded_scene, rail_phone_scene, rail_scene,
+};
 mod room_scenes;
 pub use room_scenes::{
     activity_hand_offs_scene, chat_hand_offs_detailed_scene, chat_hand_offs_phone_scene, chat_hand_offs_scene,

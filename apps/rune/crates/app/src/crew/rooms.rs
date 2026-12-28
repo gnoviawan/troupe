@@ -153,6 +153,8 @@ pub(crate) struct RoomsUi {
     /// This link watches how busy the groups are.
     watching_all: bool,
     running: BTreeMap<String, u32>,
+    /// When somebody last wrote in a group, for those where somebody did.
+    last_at: BTreeMap<String, i64>,
     /// This host has no group conversations.
     pub unsupported: bool,
     /// This host does not list a turn's steps.
@@ -205,6 +207,22 @@ impl RoomsUi {
 
     pub fn group_mut(&mut self, id: &str) -> &mut GroupRoom {
         self.groups.entry(id.to_owned()).or_default()
+    }
+
+    /// Whether what is here of a group's conversation is kept up to date.
+    pub fn follows(&self, id: &str) -> bool {
+        self.watching.as_deref() == Some(id)
+    }
+
+    /// The group whose conversation has a turn, among those that were read.
+    pub fn group_of(&self, turn: &str) -> Option<&str> {
+        let mut groups = self.groups.iter().filter(|(id, _)| !super::handoffs::is_own_room(id));
+        groups.find(|(_, held)| held.room.turn(turn).is_some()).map(|(id, _)| id.as_str())
+    }
+
+    /// When somebody last wrote in a group. None for an empty one.
+    pub fn last_at(&self, group: &str) -> Option<i64> {
+        self.last_at.get(group).copied()
     }
 
     /// How many turns of a group run now.
@@ -321,6 +339,8 @@ impl State {
     /// The `groups` scope: which groups work now.
     pub(crate) fn crew_rooms_activity(&mut self, value: &Value) {
         let rows = crew_rooms::parse_activity(value);
+        let written = rows.iter().filter(|row| row.last_at > 0);
+        self.crew_ui.rooms.last_at = written.map(|row| (row.group_id.clone(), row.last_at)).collect();
         self.crew_ui.rooms.running = rows.into_iter().map(|row| (row.group_id, row.running)).collect();
         self.hand_offs_changed(value);
     }
