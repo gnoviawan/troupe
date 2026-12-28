@@ -313,6 +313,7 @@ pub use skill_scenes::{
     light_scene as about_skills_light_scene,
     loading_scene as about_skills_loading_scene,
     older_scene as about_skills_older_scene,
+    unreadable_scene as about_skills_unreadable_scene,
     view_only_scene as about_skills_view_only_scene,
     sheet_scene as skill_sheet_scene,
     sheet_change_scene as skill_sheet_change_scene,

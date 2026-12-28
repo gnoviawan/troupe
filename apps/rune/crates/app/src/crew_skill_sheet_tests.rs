@@ -251,7 +251,7 @@ fn a_file_changed_on_the_computer_waits_for_the_persons_choice() {
     assert!(says(&rt, "Its file was changed on your computer") && tells(&rt, "Send them all at once."));
     assert!(says(&rt, "Bima uses this only for Board team."));
     tap(&mut rt, "crew-skill-file-take");
-    assert_eq!(calls(&rt.state, "crew_skill_file")[0].1, json!({"memberId": "bima", "skillId": "invoices", "take": true}));
+    assert_eq!(calls(&rt.state, "crew_skill_file")[0].1, json!({"memberId": "bima", "skillId": "invoices", "take": true, "seen": "file-1"}));
     reply(&mut rt, "crew_skill_file", Ok(detail(&invoices(&json!({"rev": 4})), &words("Send them all at once."))));
     assert!(!says(&rt, "Its file was changed on your computer"));
     let sheet = rt.state.crew_ui.skill_work.sheets.last().expect("the sheet");
@@ -267,11 +267,14 @@ fn a_file_that_changed_again_is_shown_and_asked_about_once_more() {
         tap(&mut rt, button);
         let mut now = detail(&invoices(&json!({"fileChanged": true, "onlyIn": "board-team"})), &words(TOTAL));
         now["fileText"] = json!("3. Send them to everybody.");
+        now["fileHash"] = json!("file-2");
         refuse(&mut rt, "crew_skill_file", "REVISION_CONFLICT", json!({"reason": "changedSince", "current": now}));
         assert!(says(&rt, "The file was changed again. Look at what it says now."));
         assert!(tells(&rt, "Send them to everybody.") && !tells(&rt, "Send them all at once."), "{button}: the new words stand there");
         assert!(present(&rt, "crew-skill-file-take") && present(&rt, "crew-skill-file-keep"), "{button}: and both answers");
         assert_eq!(rt.state.crew_ui.skill_work.sheets[0].fields().steps[1], TOTAL, "{button}: the skill is as it was");
+        tap(&mut rt, button);
+        assert_eq!(calls(&rt.state, "crew_skill_file")[1].1["seen"], "file-2", "{button}: the next answer is for the new ones");
     }
 }
 

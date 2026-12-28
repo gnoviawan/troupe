@@ -158,3 +158,32 @@ fn a_device_that_may_only_look_reads_and_moves_nothing() {
     tap(&mut rt, "crew-skill-switch-invoices");
     assert!(calls(&rt.state, SET).is_empty());
 }
+
+/// A newer Troupe saved them, or the computer cannot open them: they are not lost, and not there.
+#[test]
+fn skills_the_computer_cannot_read_are_not_called_none() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = drawn(crew::about_skills_unreadable_scene, size);
+        assert!(tells(&rt, "Bima has skills, but your computer can't read them."));
+        assert!(!tells(&rt, "No skills yet"));
+        for key in ["crew-skill-teach", "crew-skill-learns", "crew-about-skills-retry"] {
+            assert!(!present(&rt, key), "{key}: nothing here can be pressed");
+        }
+        update(&mut rt, |s| s.teach_skill("bima"));
+        assert!(rt.state.crew_ui.skill_work.sheets.is_empty());
+    }
+}
+
+/// A sheet that is open when that happens is not called deleted.
+#[test]
+fn an_open_skill_is_not_called_deleted_when_the_list_cannot_be_read() {
+    let mut rt = drawn(crew::skill_sheet_scene, DESKTOP);
+    let mut list = frame(&[], &[]);
+    list["members"][0]["readOnly"] = json!(true);
+    update(&mut rt, |s| {
+        s.crew_skills_watched(&list);
+        s.skill_sheets_tick();
+    });
+    assert_eq!(rt.state.crew_ui.skill_work.sheets.len(), 1);
+    assert!(!tells(&rt, "is deleted"));
+}

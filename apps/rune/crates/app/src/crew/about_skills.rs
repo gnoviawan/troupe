@@ -37,6 +37,11 @@ pub(super) fn section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: 
                 .child(words(t, "Your computer has an older Troupe", &format!("Update it to teach {} skills.", m.name), phone))
                 .child(again("Check again")),
         ),
+        // They are there, so nothing here says that there are none.
+        Status::Ready if list.unreadable(&m.id) => {
+            let why = format!("{} has skills, but your computer can't read them. A newer Troupe on it may help.", m.name);
+            rows.push(says(t, "crew-about-skills-unreadable", &why, phone));
+        }
         Status::Ready => {
             // A change that a teammate suggests waits on the row of its skill.
             let new = list.waiting(&m.id).filter(|offer| offer.skill_id.as_deref().is_none_or(|id| shown.iter().all(|skill| skill.id != id)));

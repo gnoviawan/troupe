@@ -174,7 +174,7 @@ impl State {
 
     /// "Teach Bima a skill".
     pub(crate) fn teach_skill(&mut self, member: &str) {
-        if !self.skills_locked() {
+        if !self.skills_locked() && !self.crew_ui.skills.list.unreadable(member) {
             self.put_skill_sheet(|id| SkillSheet::new(id, member, Of::New));
         }
     }
@@ -218,7 +218,7 @@ impl State {
                     sheet.read = Read::Wanted;
                 }
             }
-            None if list.status == Status::Ready && sheet.detail.is_some() && !sheet.busy() => {
+            None if list.status == Status::Ready && !list.unreadable(&sheet.member) && sheet.detail.is_some() && !sheet.busy() => {
                 self.skill_went(shown);
                 return;
             }
@@ -330,7 +330,9 @@ impl State {
     pub(super) fn answer_skill_file(&mut self, take: bool) {
         self.ask_sheet("crew_skill_file", Doing::Take(take), |sheet| {
             let Of::Skill(skill_id) = sheet.of.clone() else { return None };
-            Some(json!(CrewSkillFilePayload { member_id: sheet.member.clone(), skill_id, take }))
+            // The answer is for the words on screen, and not for what the file says by then.
+            let seen = sheet.detail.as_ref().and_then(|detail| detail.file_hash.clone());
+            Some(json!(CrewSkillFilePayload { member_id: sheet.member.clone(), skill_id, take, seen }))
         });
     }
 

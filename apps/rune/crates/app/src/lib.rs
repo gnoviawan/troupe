@@ -1986,6 +1986,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about-skills-light", crew::about_skills_light_scene),
             ("crew-about-skills-loading", crew::about_skills_loading_scene),
             ("crew-about-skills-older", crew::about_skills_older_scene),
+            ("crew-about-skills-unreadable", crew::about_skills_unreadable_scene),
             ("crew-about-skills-view-only", crew::about_skills_view_only_scene),
             ("crew-skill-sheet", crew::skill_sheet_scene),
             ("crew-skill-sheet-change", crew::skill_sheet_change_scene),

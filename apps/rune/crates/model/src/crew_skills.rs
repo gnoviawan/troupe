@@ -83,6 +83,12 @@ impl Skills {
         (self.status == Status::Ready).then(|| self.of(member).is_none_or(|one| one.learns))
     }
 
+    /// The teammate has skills that the host cannot read, so the list is empty and none can be changed.
+    #[must_use]
+    pub fn unreadable(&self, member: &str) -> bool {
+        self.of(member).is_some_and(|one| one.read_only == Some(true))
+    }
+
     #[must_use]
     pub fn list(&self, member: &str) -> &[CrewSkill] {
         self.of(member).map_or(&[][..], |one| one.skills.as_slice())
@@ -138,7 +144,7 @@ impl Skills {
     fn entry(&mut self, member: &str) -> &mut CrewMemberSkills {
         let at = self.members.iter().position(|one| one.member_id == member).unwrap_or_else(|| {
             let (member_id, learns) = (member.to_owned(), true);
-            self.members.push(CrewMemberSkills { member_id, learns, skills: vec![], offers: vec![], last_uses: vec![] });
+            self.members.push(CrewMemberSkills { member_id, learns, skills: vec![], offers: vec![], last_uses: vec![], read_only: None });
             self.members.len() - 1
         });
         &mut self.members[at]

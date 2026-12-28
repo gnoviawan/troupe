@@ -169,6 +169,14 @@ pub fn older_scene(s: &mut State) {
     s.crew_ui.skills.list.status = Status::Unsupported;
 }
 
+/// `--scene crew-about-skills-unreadable`: Bima has skills that this computer cannot read.
+pub fn unreadable_scene(s: &mut State) {
+    bima(s);
+    let mut list = frame(&[], &[]);
+    list["members"][0]["readOnly"] = json!(true);
+    s.crew_skills_watched(&list);
+}
+
 /// `--scene crew-about-skills-view-only`: a device that may only look.
 pub fn view_only_scene(s: &mut State) {
     list_scene(s);
@@ -250,5 +258,6 @@ pub fn sheet_file_scene(s: &mut State) {
     s.open_skill("bima", "invoices");
     let mut all = detail(&stock, &words("Put the total on top."));
     all["fileText"] = json!("# Monthly invoices\n\nUse when: The month ends and the invoices go out\n\n## Steps\n1. Take the list from the sheet Orders.\n2. Put the total on top.\n3. Send them all at once.\n");
+    all["fileHash"] = json!("file-1");
     heard(s, all);
 }

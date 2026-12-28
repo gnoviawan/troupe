@@ -60,6 +60,7 @@ crew-about-skills-failed
 crew-about-skills-light 1440x1100 390x1500
 crew-about-skills-loading
 crew-about-skills-older
+crew-about-skills-unreadable
 crew-about-skills-view-only
 crew-activity
 crew-activity-failed
