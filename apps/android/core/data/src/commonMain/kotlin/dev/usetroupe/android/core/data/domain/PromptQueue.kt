@@ -280,9 +280,14 @@ internal class PromptQueue(
     /** `cancel_prompt`: the turn then ends with `prompt_complete` `cancelled`. Queued prompts stay. */
     suspend fun stop(chatId: SessionId): StopResult {
         val current = entry(chatId).state.value
-        val agentId = current.agentId ?: agents.agentFor(chatId)?.id
-        if (!current.running && agents.agentFor(chatId) == null) return StopResult.Idle
-        if (agentId == null) return StopResult.Failed(null, "No live agent owns this chat.")
+        // A turn of this phone runs where its prompt went, any other one where the chat is.
+        val agentId = current.agentId?.takeIf { current.running } ?: agents.agentFor(chatId)?.id ?: run {
+            val list = agents.refresh() ?: return StopResult.Failed(null, ChatActions.NO_ANSWER)
+            agents.agentFor(chatId, list)?.id
+        }
+        if (agentId == null) {
+            return if (current.running || hostBusy(chatId)) StopResult.Failed(null, "No agent on the computer has this chat.") else StopResult.Idle
+        }
         val reply = link.request(WsMethods.CancelPrompt, AgentSessionPayload(agentId, chatId))
         if (reply.okOrNull() != null) return StopResult.Stopped
         return StopResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
