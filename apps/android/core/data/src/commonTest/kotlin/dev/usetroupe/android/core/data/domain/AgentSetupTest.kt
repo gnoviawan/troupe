@@ -10,16 +10,15 @@ import dev.usetroupe.android.core.model.AgentSignInNotice
 import dev.usetroupe.android.core.model.AgentsDelta
 import dev.usetroupe.android.core.model.AgentsWatchEvent
 import dev.usetroupe.android.core.model.DeliverRedirectPayload
-import dev.usetroupe.android.core.model.Empty
 import dev.usetroupe.android.core.model.InstallAgentPayload
 import dev.usetroupe.android.core.model.InstalledAgent
+import dev.usetroupe.android.core.model.MayHoldSecrets
+import dev.usetroupe.android.core.model.SpawnOutcome
 import dev.usetroupe.android.core.model.StoreReadReply
 import dev.usetroupe.android.core.model.SubagentSettingsChange
 import dev.usetroupe.android.core.model.SubagentSettingsMethods
 import dev.usetroupe.android.core.model.TroupeJson
 import dev.usetroupe.android.core.model.WatchUpdate
-import dev.usetroupe.android.core.model.WsError
-import dev.usetroupe.android.core.model.WsErrorCode
 import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.model.WsWatchName
 import dev.usetroupe.android.core.net.ws.RequestFailure
@@ -27,6 +26,7 @@ import dev.usetroupe.android.core.net.ws.WsResult
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -119,27 +119,58 @@ class AgentSetupTest : PlatformTest() {
     }
 
     @Test
-    fun `a sign-in outlives a dropped connection`() = runTest {
-        var asked = 0
-        val (link, domain) = host()
-        link.on(AgentSetupMethods.Authenticate.type) {
-            asked++
-            if (asked < 3) WsResult.Err(WsError(WsErrorCode("command_in_progress"), "still running")) else WsResult.Ok(Empty)
-        }
-
-        assertEquals(SetupResult.Done(Unit), domain.setup.signIn(agent, "oauth-personal"))
-        assertEquals(1, link.callsOf(AgentSetupMethods.Authenticate.type).map { it.commandId }.distinct().size, "one sign-in, asked about three times")
-    }
-
-    @Test
-    fun `the address of the sign-in page goes past the journal`() = runTest(UnconfinedTestDispatcher()) {
+    fun `the address of the sign-in page goes out as a command that stays off the disk`() = runTest(UnconfinedTestDispatcher()) {
         val (link, domain) = host { answer(AgentSetupMethods.DeliverRedirect, """{"status":200}""") }
         assertEquals(SetupResult.Done(true), domain.setup.sendBack(agent, " http://localhost:1455/?code=abc "))
         val call = link.callsOf(AgentSetupMethods.DeliverRedirect.type).single()
         assertEquals(DeliverRedirectPayload(agent, "http://localhost:1455/?code=abc"), call.payload)
-        assertNull(call.commandId)
+        assertNotNull(call.commandId, "the host refuses it without one")
+        assertEquals(true, (call.payload as? MayHoldSecrets)?.holdsSecrets)
         link.answer(AgentSetupMethods.DeliverRedirect, """{"status":500}""")
         assertEquals(SetupResult.Done(false), domain.setup.sendBack(agent, "http://localhost:1455/?code=abc"))
+        link.answer(AgentSetupMethods.DeliverRedirect, """{"receipt":"accepted"}""")
+        assertEquals(SetupResult.Done(true), domain.setup.sendBack(agent, "http://localhost:1455/?code=abc"), "all a second answer says")
+    }
+
+    private fun FakeHostLink.running(vararg ids: String) = respond(
+        WsRequestType.ListAgents,
+        Fixtures.agents(ids.joinToString(",", "[", "]") { """{"id":"$it","name":"Gemini CLI","configId":"acp-registry:gemini","capabilities":{}}""" }),
+    )
+
+    @Test
+    fun `no new chat joins the agent of a sign-in`() = runTest(UnconfinedTestDispatcher()) {
+        val (link, domain) = host { respond(WsRequestType.SpawnAgent, Fixtures.spawn(Fixtures.SPAWN_REPLY)) }
+        val signingIn = assertIs<SetupResult.Done<SpawnOutcome>>(domain.setup.start("acp-registry:gemini")).value.agentId
+        link.running(signingIn.value)
+        domain.agents.refresh()
+        assertNull(domain.agents.agentForConfig("acp-registry:gemini"))
+
+        link.running(signingIn.value, "another")
+        domain.agents.refresh()
+        assertEquals("another", domain.agents.agentForConfig("acp-registry:gemini")?.id?.value)
+    }
+
+    @Test
+    fun `no new chat joins it either while its start is still on the way`() = runTest(UnconfinedTestDispatcher()) {
+        val (link, domain) = host {
+            respond(WsRequestType.SpawnAgent, Fixtures.spawn(Fixtures.SPAWN_REPLY))
+            running("before")
+        }
+        domain.agents.refresh()
+        val gate = link.hold(WsRequestType.SpawnAgent)
+        backgroundScope.launch { domain.setup.start("acp-registry:gemini") }
+        runCurrent()
+        link.running("just-started")
+        domain.agents.refresh()
+        assertNull(domain.agents.agentForConfig("acp-registry:gemini"), "it can be the one of the sign-in")
+        link.running("before", "just-started")
+        domain.agents.refresh()
+        assertEquals("before", domain.agents.agentForConfig("acp-registry:gemini")?.id?.value)
+        gate.complete(Unit)
+        runCurrent()
+        link.running("just-started")
+        domain.agents.refresh()
+        assertEquals("just-started", domain.agents.agentForConfig("acp-registry:gemini")?.id?.value, "the start's answer named another one")
     }
 
     @Test

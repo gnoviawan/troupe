@@ -5,8 +5,10 @@ import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.core.model.AccountSignInMethods
 import dev.usetroupe.android.core.model.AccountUsageStatus
+import dev.usetroupe.android.core.model.ClaudeLoginCode
 import dev.usetroupe.android.core.model.ClaudeLoginLink
 import dev.usetroupe.android.core.model.ListUsagePayload
+import dev.usetroupe.android.core.model.MayHoldSecrets
 import dev.usetroupe.android.core.model.ProjectAccountPayload
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
@@ -17,6 +19,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -285,6 +288,10 @@ class AccountsRepositoryTest : PlatformTest() {
 
         h.link.answer(AccountSignInMethods.FinishClaudeLink, "{}")
         assertEquals(AccountResult.Done(Unit), h.accounts.finishLinkSignIn(AccountFrames.WORK, " abc#def "))
+        val sent = h.link.callsOf(AccountSignInMethods.FinishClaudeLink.type).last()
+        assertEquals(ClaudeLoginCode(AccountFrames.WORK, "abc#def"), sent.payload)
+        assertNotNull(sent.commandId, "the host refuses it without one")
+        assertEquals(true, (sent.payload as? MayHoldSecrets)?.holdsSecrets, "the phone keeps no code")
         assertEquals(1, h.link.callsOf(claude.methods.listUsage.type).size, "the new login's usage is read")
     }
 

@@ -23,6 +23,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -42,9 +43,9 @@ class AccountsViewModelTest {
     private val computer = MutableStateFlow<SettingsComputer?>(SettingsComputer(Fixtures.HOST_A, "Studio", ComputerStatus.Online, inUse = true))
     private val workspace = MutableStateFlow<HostWorkspace?>(null)
 
-    private fun TestScope.open(host: ScriptedHost): AccountsViewModel {
+    private fun TestScope.open(host: ScriptedHost, clock: () -> Long = { AccountFrames.NOW }): AccountsViewModel {
         workspace.value = host.workspace(backgroundScope, now = AccountFrames.NOW)
-        val vm = AccountsViewModel(workspace, computer, clock = { AccountFrames.NOW })
+        val vm = AccountsViewModel(workspace, computer, clock)
         backgroundScope.launch { vm.state.collect {} }
         runCurrent()
         return vm
@@ -85,6 +86,25 @@ class AccountsViewModelTest {
         val host = AccountFrames.studio()
         host.answer(claude.methods.listUsage.type.value, """{"usage":[${AccountFrames.claudeUsage("default", "max", 88.0, "2026-12-27T14:00:00Z", 34.0, "2026-12-31T09:00:00Z")}]}""")
         assertEquals(UsageLine("5-hour limit", "Started again", 0f), open(host).providers.first().accounts.first().windows.first())
+    }
+
+    @Test
+    fun aWindowThatStartsAgainWhileThePageIsOpenSaysSo() = runTest(main.dispatcher) {
+        // The first test's 5-hour window of Work starts again at 16:05, 65 minutes after NOW.
+        val vm = open(AccountFrames.studio()) { AccountFrames.NOW + testScheduler.currentTime }
+        fun work() = vm.providers.first().accounts[1].windows.first()
+        assertTrue(work().says, work().says.startsWith("93%, resets "))
+        advanceTimeBy(66 * 60_000L)
+        runCurrent()
+        assertEquals(UsageLine("5-hour limit", "Started again", 0f), work())
+    }
+
+    @Test
+    fun usageThatWasReadLongAgoSaysHowLong() = runTest(main.dispatcher) {
+        fun note(later: Long) = AccountFrames.studio().let { host -> open(host) { AccountFrames.NOW + later }.providers.first().accounts.first().note }
+        assertNull("read a minute ago", note(0))
+        assertEquals("Updated 3h ago", note(3 * 3_600_000L))
+        assertEquals("Updated 2d ago", note(2 * 86_400_000L))
     }
 
     @Test
@@ -178,6 +198,23 @@ class AccountsViewModelTest {
         assertNull(vm.state.value.signIn)
         assertTrue("it ended by itself", host.payloads("cancel_claude_login").isEmpty())
         assertTrue("the default works", host.payloads("set_default_claude_account").isEmpty())
+    }
+
+    @Test
+    fun addingAgainAfterALostAnswerAddsNoSecondAccount() = runTest(main.dispatcher) {
+        val host = AccountFrames.studio()
+        val vm = open(host)
+        host.lose("add_claude_account")
+        tell(vm, AccountsEvent.StartAdd, AccountsEvent.NameChange("Team"), AccountsEvent.SaveName)
+        assertEquals("The computer did not answer. Try again.", (vm.state.value.sheet as AccountSheet.Add).error)
+        host.answer("add_claude_account", """{"id":"team","name":"Team"}""")
+        host.answer("list_claude_accounts", AccountFrames.accounts(account("default", "Personal"), account("team", "Team")))
+        tell(vm, AccountsEvent.SaveName)
+        assertNull(vm.state.value.sheet)
+        assertEquals("the computer answers a resend with the account it added", 1, host.commandIds("add_claude_account").toSet().size)
+
+        tell(vm, AccountsEvent.InSignIn(SignInEvent.Close), AccountsEvent.StartAdd, AccountsEvent.NameChange("Team"), AccountsEvent.SaveName)
+        assertEquals("a new form is a new account", 2, host.commandIds("add_claude_account").toSet().size)
     }
 
     @Test

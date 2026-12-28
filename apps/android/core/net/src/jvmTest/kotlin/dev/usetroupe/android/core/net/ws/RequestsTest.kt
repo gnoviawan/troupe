@@ -2,8 +2,12 @@ package dev.usetroupe.android.core.net.ws
 
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.AgentSessionPayload
+import dev.usetroupe.android.core.model.AgentSetupMethods
+import dev.usetroupe.android.core.model.AuthenticateAgentPayload
 import dev.usetroupe.android.core.model.CommandId
 import dev.usetroupe.android.core.model.Empty
+import dev.usetroupe.android.core.model.InstallAgentPayload
+import dev.usetroupe.android.core.model.InstalledAgent
 import dev.usetroupe.android.core.model.PromptReceipt
 import dev.usetroupe.android.core.model.SendPromptPayload
 import dev.usetroupe.android.core.model.SendPromptReply
@@ -139,6 +143,45 @@ class RequestsTest {
         h.settle(1_000)
         assertEquals(WsResult.Ok(Empty), result.await())
         assertEquals(listOf(CommandId("c-1"), CommandId("c-1")), host.requests("respond_permission").map { it.commandId })
+        h.finish()
+    }
+
+    /** The host answers a resend of a command that still runs with a receipt, not with an error (`ws/commands.rs` `reply_of`). */
+    @Test
+    fun a_command_that_still_runs_after_a_reconnect_is_asked_about_until_it_is_done() = runTest {
+        val host = FakeHost()
+        var sends = 0
+        host.handlers["install_acp_agent"] = { c, r ->
+            when (++sends) {
+                1 -> c.close(1001, "going away")
+                in 2..7 -> c.ok(r.id, """{"receipt":"in_progress"}""")
+                else -> c.ok(r.id, """{"command":"npx"}""")
+            }
+        }
+        val h = Harness(this, host).start()
+        val result = async { h.connection.command(AgentSetupMethods.Install, InstallAgentPayload("gemini"), CommandId("c-1")) }
+        h.settle(1_000)
+        h.connected()
+        assertFalse("a receipt is not an answer", result.isCompleted)
+        h.settle(30_000)
+        assertEquals(WsResult.Ok(InstalledAgent("npx")), result.await())
+        assertEquals(List(8) { CommandId("c-1") }, host.requests("install_acp_agent").map { it.commandId })
+        h.finish()
+    }
+
+    @Test
+    fun a_sign_in_waits_for_the_person_also_after_a_dropped_connection() = runTest {
+        val host = FakeHost()
+        var running = true
+        host.handlers["authenticate_agent"] = { c, r -> c.ok(r.id, if (running) """{"receipt":"in_progress"}""" else """{"receipt":"accepted"}""") }
+        val h = Harness(this, host).start()
+        val result = async { h.connection.command(AgentSetupMethods.Authenticate, AuthenticateAgentPayload(agent, "oauth"), CommandId("c-1")) }
+        repeat(90) { h.settle(10_000) }
+        assertFalse("a quarter of an hour in the browser", result.isCompleted)
+        running = false
+        h.settle(10_000)
+        assertEquals(WsResult.Ok(Empty), result.await())
+        assertEquals(setOf(CommandId("c-1")), host.requests("authenticate_agent").map { it.commandId }.toSet())
         h.finish()
     }
 
