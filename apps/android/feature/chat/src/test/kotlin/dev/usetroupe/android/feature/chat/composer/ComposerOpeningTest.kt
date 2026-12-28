@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertContentDescriptionEquals
@@ -34,14 +35,17 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
@@ -414,6 +418,32 @@ class ComposerOpeningTest {
         composeRule.onNodeWithText(why, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("composer-refused", useUnmergedTree = true).assertIsNotDisplayed()
         composeRule.onNodeWithTag("composer-refused-one", useUnmergedTree = true).assertIsNotDisplayed()
+    }
+
+    /** A word cut in the middle says nothing, so on a narrow phone the effort goes before the model gets shorter. */
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-mdpi")
+    fun theEffortIsWholeOrNotThere() {
+        height = 780
+        chat()
+        field().performClick()
+        assertTrue(isOpen())
+        val shown = listOf(1f, 1.3f, 1.5f, 2f).associateWith { scale ->
+            composeRule.runOnIdle { fontScale = scale }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("Sonnet 4.5. High. Claude Code").assertIsDisplayed()
+            wholeAt(scale, "Sonnet 4.5")
+            composeRule.onNodeWithText("High", useUnmergedTree = true).isDisplayed().also { if (it) wholeAt(scale, "High") }
+        }
+        assertEquals("with room it is there, at 200 % it is not: $shown", listOf(true, false), listOf(shown[1f], shown[2f]))
+    }
+
+    private fun wholeAt(scale: Float, word: String) {
+        val node = composeRule.onNodeWithText(word, useUnmergedTree = true)
+        val drawn = mutableListOf<TextLayoutResult>()
+        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(drawn) }
+        assertTrue("$word is shortened at $scale", !drawn.single().isLineEllipsized(0))
+        assertEquals("$word is cut at $scale", node.getUnclippedBoundsInRoot().width.value, node.fetchSemanticsNode().boundsInRoot.width, 0.5f)
     }
 
     @Test
