@@ -44,6 +44,7 @@ class DevicesGoldenTest {
             access = DeviceAccess.FullControl,
             approval = DeviceApproval.Approved,
             revoked = false,
+            canApprove = true,
         )
         assertEquals(listOf(phone), reply("devices.list", DeviceMethods.List))
         assertEquals("Bob laptop", reply("devices.approve", DeviceMethods.Approve).name)
