@@ -79,7 +79,6 @@ sealed interface TerminalNav {
     data class NewChat(val projectId: String?, val draft: String) : TerminalNav
 }
 
-
 /** The project a list or an action is for. An answer that comes after the project changed belongs to the old one. */
 private data class Place(val hostId: String, val projectId: String)
 
@@ -127,7 +126,6 @@ class TerminalViewModel(
 ) : ViewModel() {
     private val _nav = MutableSharedFlow<TerminalNav>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val nav: SharedFlow<TerminalNav> = _nav.asSharedFlow()
-
 
     /** The notes of every project read so far. A terminal on screen can belong to another project than the one of the header. */
     private val notes = MutableStateFlow<Map<Place, ProjectNotes>>(emptyMap())
