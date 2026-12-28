@@ -4,6 +4,8 @@
 
 use super::store_tests::member;
 use super::*;
+use crate::crew::model::MAX_RETAINED_CHATS;
+use crate::crew::RetainedChat;
 
 fn id(raw: &str) -> MemberId {
     MemberId::parse(raw).unwrap()
