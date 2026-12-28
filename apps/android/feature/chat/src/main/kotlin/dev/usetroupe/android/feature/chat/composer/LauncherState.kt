@@ -67,26 +67,6 @@ enum class BannerIcon { Download }
 @Immutable
 data class LauncherProject(val id: String, val name: String)
 
-/** Where the agent edits files (the phone worktree strip, `context-strip.tsx`). */
-enum class WorkspaceMode(val label: String) {
-    Current("Current checkout"),
-    Existing("Existing worktree"),
-    New("New worktree"),
-}
-
-@Immutable
-data class LauncherWorkspace(
-    val mode: WorkspaceMode = WorkspaceMode.Current,
-    /** The current branch; null is a detached HEAD. */
-    val branch: String? = "main",
-    /** A new worktree's base branch. */
-    val baseBranch: String? = branch,
-    /** The picked existing worktree. */
-    val worktree: String? = null,
-    /** Why a mode cannot be picked (`No worktrees yet`, a read-only server), by mode. */
-    val disabledReasons: Map<WorkspaceMode, String> = emptyMap(),
-)
-
 /** A recent chat's state, as a word plus a dot, or a muted spinner while it works. */
 enum class RecentStatus(val word: String) {
     NeedsYou("Needs you"),
@@ -130,7 +110,7 @@ data class LauncherUiState(
     /** A chat sent from here is still starting. */
     val starting: Boolean = false,
     val banner: LauncherBanner? = null,
-    /** Null hides the strip (quick chat, or not a git repository). */
+    /** Where the chat runs. Null for a quick chat, off a git repository, and until the computer has answered. */
     val workspace: LauncherWorkspace? = null,
     val projects: List<LauncherProject> = emptyList(),
     val projectId: String? = null,
@@ -143,7 +123,25 @@ data class LauncherUiState(
     val computerName: String? = null,
     /** The project's current branch (`/git/commit-context`); null when not a repository or unknown. */
     val branch: String? = null,
+    /** The connectors that are on for the new chat, in the order the chip shows them. */
+    val connectors: List<LauncherConnector> = emptyList(),
 ) {
+    /** The project's folder is a git repository, so it has a branch chip. */
+    val isGitRepo: Boolean get() = workspace != null || branch != null
+
+    /** The branch chip; null hides it. */
+    val branchLabel: String? get() = workspace?.label ?: branch
+
+    /** The model the chat will run on; [DEFAULT_MODEL] when the computer does not know the agent's models. */
+    val modelLabel: String
+        get() = (picker.models as? ModelListState.Loaded)?.let { list -> list.models.firstOrNull { it.id == list.currentModelId }?.name } ?: DEFAULT_MODEL
+
+    /** The effort next to it; null when the agent has none or none is known. */
+    val effortLabel: String? get() = picker.effortLabel
+
+    /** The mode the first turn runs in; null when the agent has none or none is known. */
+    val mode: LauncherMode? get() = picker.launcherModes.firstOrNull { it.id == picker.modeId }
+
     val heroText: String get() = HERO_TEXT
 
     /** Chat v2 A1: "Runs on {computer} in {project}.", either half dropped when unknown. */
@@ -200,7 +198,21 @@ sealed interface LauncherEvent {
     data class Assist(val event: AssistEvent) : LauncherEvent
     /** Null picks a quick chat, with no project. */
     data class PickProject(val projectId: String?) : LauncherEvent
-    data class PickWorkspace(val mode: WorkspaceMode) : LauncherEvent
+
+    /** Run in the project's own folder. */
+    data object UseProjectFolder : LauncherEvent
+
+    /** Run in one of [LauncherWorkspace.worktrees]. */
+    data class UseWorktree(val path: String) : LauncherEvent
+
+    /** Run in a new worktree from [LauncherWorkspace.baseBranch], made on Send. */
+    data object UseNewWorktree : LauncherEvent
+
+    /** Start the new worktree from [branch], one of [LauncherWorkspace.bases]. The sheet stays. */
+    data class PickBase(val branch: String) : LauncherEvent
+
+    /** The new worktree's branch, as typed; blank goes back to the proposed one. The sheet stays. */
+    data class NameNewWorktree(val text: String) : LauncherEvent
     data class BannerActionTapped(val label: String) : LauncherEvent
 
     /** A recent chat's row: open that chat in place of New chat. */
@@ -224,11 +236,20 @@ fun LauncherUiState.reduce(event: LauncherEvent): LauncherUiState = when (event)
         })
     }
     is LauncherEvent.PickProject -> copy(sheet = null)
-    is LauncherEvent.PickWorkspace -> if (workspace == null || event.mode in workspace.disabledReasons) {
+    LauncherEvent.UseProjectFolder -> copy(sheet = null, workspace = workspace?.copy(mode = WorkspaceMode.Current, worktree = null))
+    is LauncherEvent.UseWorktree -> workspace?.worktrees?.firstOrNull { it.path == event.path && it.disabledReason == null }
+        ?.let { copy(sheet = null, workspace = workspace.copy(mode = WorkspaceMode.Existing, worktree = it)) } ?: this
+    LauncherEvent.UseNewWorktree -> if (workspace == null || WorkspaceMode.New in workspace.disabledReasons) {
         this
     } else {
-        copy(sheet = null, workspace = workspace.copy(mode = event.mode))
+        copy(sheet = null, workspace = workspace.copy(mode = WorkspaceMode.New, worktree = null))
     }
+    is LauncherEvent.PickBase -> if (event.branch in workspace?.bases.orEmpty()) {
+        copy(workspace = workspace?.copy(baseBranch = event.branch))
+    } else {
+        this
+    }
+    is LauncherEvent.NameNewWorktree -> copy(workspace = workspace?.copy(typedBranch = event.text))
     is LauncherEvent.Picker -> copy(picker = picker.reduce(event.event))
     else -> this
 }

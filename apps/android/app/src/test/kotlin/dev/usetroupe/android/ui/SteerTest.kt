@@ -1,5 +1,6 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.core.data.domain.PromptRoute
 import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.SwitchState
@@ -67,7 +68,7 @@ class SteerTest {
             live("c2")
             this.steerable.value = steerable
             transcript("c2", runningTurn())
-            promptFlow("c2").value = PromptState(running = true, turnId = TurnId("t1"), agentId = AgentId("agent-1"))
+            promptFlow("c2").value = PromptState(running = true, turnId = TurnId("t1"), route = PromptRoute.Open(AgentId("agent-1")))
         }
         val sessions = FakeSessions(ws)
         val vm = ChatViewModel(sessions, InMemoryLastPlaceStore(), clock = { 9_000L }, compute = main.dispatcher)

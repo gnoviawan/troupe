@@ -2,11 +2,15 @@ package dev.usetroupe.android.session
 
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
 import dev.usetroupe.android.core.data.connectors.HostConnectors
+import dev.usetroupe.android.core.data.domain.AccountMoves
+import dev.usetroupe.android.core.data.domain.AccountsRepository
+import dev.usetroupe.android.core.data.domain.ChatLimit
 import dev.usetroupe.android.core.data.domain.SwitchBlock
 import dev.usetroupe.android.core.data.domain.SwitchGateInputs
 import dev.usetroupe.android.core.data.domain.SwitchOutcome
 import dev.usetroupe.android.core.data.domain.SwitchState
 import dev.usetroupe.android.core.data.domain.SwitchTarget
+import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
@@ -45,6 +49,7 @@ import dev.usetroupe.android.core.data.workspace.GitDiffStat
 import dev.usetroupe.android.core.data.workspace.HttpWorkspaceApi
 import dev.usetroupe.android.core.data.workspace.LinkPreviewApi
 import dev.usetroupe.android.core.data.workspace.WorkspaceApi
+import dev.usetroupe.android.core.data.workspace.WorktreeApi
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ChatAsk
 import dev.usetroupe.android.core.model.ChatDetail
@@ -94,6 +99,18 @@ interface HostWorkspace {
 
     /** The computer's connectors: list, catalog, installs, sign-in and restarts; null where there is no computer to ask. */
     val connectors: HostConnectors? get() = null
+
+    /** The project's branches and worktrees (`/worktree/`); null where no host answers them. */
+    val worktrees: WorktreeApi? get() = null
+
+    /** What each agent offers a new chat, by config id, for the agents [loadCatalog] or [askAgent] found one of. */
+    val agentCatalogs: StateFlow<Map<String, SessionControls>> get() = NO_CATALOGS
+
+    /** Reads what this phone last knew [configId]'s agent offers. */
+    suspend fun loadCatalog(configId: String) = Unit
+
+    /** Has [entry]'s agent say what it offers, without a chat; null where no host answers that. */
+    suspend fun askAgent(project: Project, entry: ComposerAgentEntry): AskResult? = null
 
     /** Whether replies draw their `openui` blocks as cards: one setting for every device of this computer. */
     val cards: StateFlow<Boolean>
@@ -198,7 +215,12 @@ interface HostWorkspace {
      */
     suspend fun respondElicitation(requestId: String, agentId: AgentId, reply: ElicitationReply): ElicitationResult
 
-    /** [effort] is the agent's thought-level option id and the picked value. The host echoes the first prompt under [turnId]. */
+    /**
+     * [effort] is the agent's thought-level option id and the picked value. The host echoes the first
+     * prompt under [turnId]. [cwd] is the worktree the chat runs in, null for the project's folder.
+     * An agent that refuses [modeId] gets no prompt and no chat stays; [modePicked] is false for the
+     * default the launcher shows, which only holds back an agent that starts in a looser mode.
+     */
     suspend fun newChat(
         project: Project?,
         entry: ComposerAgentEntry,
@@ -207,6 +229,9 @@ interface HostWorkspace {
         blocks: PromptBlocks?,
         effort: Pair<String, JsonPrimitive>?,
         turnId: TurnId,
+        cwd: String? = null,
+        modeId: String? = null,
+        modePicked: Boolean = true,
     ): NewChatResult
 
     /**
@@ -245,7 +270,18 @@ interface HostWorkspace {
 
     /** The computer's bug report routes, over the same `http.invoke` as [files]. */
     val bugReports: BugReportApi
+
+    /** The logins of Claude, Codex and Antigravity and how much of each is left; null in a fake that has none. */
+    val accounts: AccountsRepository? get() = null
+
+    /** The usage limit [chatId] stopped at, null while there is none. The chat has to be open. */
+    fun limit(chatId: SessionId): Flow<ChatLimit?> = flowOf(null)
+
+    /** Goes on with another account after a limit. */
+    val accountMoves: AccountMoves? get() = null
 }
+
+private val NO_CATALOGS: StateFlow<Map<String, SessionControls>> = MutableStateFlow(emptyMap())
 
 /** What `stop_subagent` answered. */
 sealed interface SubagentStopResult {
@@ -274,6 +310,17 @@ class DomainWorkspace(
     override val linkPreviews: LinkPreviewApi = LinkPreviewApi(http)
     override val cardTools: CardToolsApi = CardToolsApi(http)
     override val connectors: HostConnectors get() = domain.connectors
+    override val accounts: AccountsRepository get() = domain.accounts
+    override val accountMoves: AccountMoves get() = domain.moves
+
+    override fun limit(chatId: SessionId): Flow<ChatLimit?> = domain.limits.of(chatId)
+
+    override val worktrees: WorktreeApi = WorktreeApi(http)
+    override val agentCatalogs: StateFlow<Map<String, SessionControls>> get() = domain.catalogs.catalogs
+
+    override suspend fun loadCatalog(configId: String) = domain.catalogs.load(configId)
+
+    override suspend fun askAgent(project: Project, entry: ComposerAgentEntry): AskResult = domain.actions.askControls(project, entry)
 
     override val cards: StateFlow<Boolean> get() = domain.settings.cards
 
@@ -364,8 +411,21 @@ class DomainWorkspace(
         blocks: PromptBlocks?,
         effort: Pair<String, JsonPrimitive>?,
         turnId: TurnId,
-    ): NewChatResult =
-        domain.actions.newChat(project, entry, draft = draft, modelId = modelId, blocks = blocks, configOption = effort, turnId = turnId)
+        cwd: String?,
+        modeId: String?,
+        modePicked: Boolean,
+    ): NewChatResult = domain.actions.newChat(
+        project,
+        entry,
+        draft = draft,
+        modelId = modelId,
+        blocks = blocks,
+        modeId = modeId,
+        configOption = effort,
+        turnId = turnId,
+        cwd = cwd,
+        modePicked = modePicked,
+    )
 
     // Not seeded into the picker: held controls win over a page, so a stale one would stick.
     override suspend fun storedControls(chatId: SessionId): SessionControls? =

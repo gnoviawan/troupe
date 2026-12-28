@@ -304,6 +304,7 @@ object V1 {
         "rename_session" to WsMethods.RenameSession,
         "delete_session" to WsMethods.DeleteSession,
         "close_session" to WsMethods.CloseSession,
+        "dispose_ephemeral_session" to WsMethods.DisposeEphemeralSession,
         "record_agent_switch" to WsMethods.RecordAgentSwitch,
         "set_default_project" to WsMethods.SetDefaultProject,
         "update_project" to WsMethods.UpdateProject,

@@ -1,0 +1,55 @@
+# V07: a chat in a new worktree. Pass: "Work on" offers the project's folder and a new worktree from
+# main (launch-work-on.png); the picked one shows on New chat (launch-new-worktree.png); the chat
+# that starts names its branch, chat/ and eight characters, in the header (launch-worktree-chat.png);
+# and the next New chat is back on the project's folder and lists that worktree with the chat that
+# uses it (launch-worktree-listed.png).
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- tapOn: "alpha-app, \\d+ chats?"
+- extendedWaitUntil:
+    visible: "Start a task in alpha-app.*"
+    timeout: 15000
+- runFlow: common/home-agent.yaml
+- runFlow: common/open-new-chat.yaml
+- extendedWaitUntil:
+    visible: "Project alpha-app, This folder, change"
+    timeout: 15000
+- tapOn: "Project alpha-app, This folder, change"
+- extendedWaitUntil:
+    visible: "main, in the project folder"
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: launch-work-on
+- tapOn: "New worktree from main"
+- extendedWaitUntil:
+    visible: "Project alpha-app, New worktree, change"
+    timeout: 10000
+- assertVisible: "Branch New worktree"
+- takeScreenshot: launch-new-worktree
+- tapOn: "Agent prompt"
+- inputText: "[REPLY:40] V07 worktree"
+- tapOn: "Start chat"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*V07 worktree.*"
+    timeout: 90000
+- extendedWaitUntil:
+    visible: "(?s).*chat/[0-9a-f]{8}.*"
+    timeout: 15000
+- takeScreenshot: launch-worktree-chat
+- runFlow: common/home.yaml
+- runFlow: common/open-new-chat.yaml
+- extendedWaitUntil:
+    visible: "Project alpha-app, This folder, change"
+    timeout: 15000
+- tapOn: "Project alpha-app, This folder, change"
+- extendedWaitUntil:
+    visible: "main, in the project folder"
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      text: "(?s).*Used by .*V07 worktree.*"
+    direction: DOWN
+    timeout: 20000
+- waitForAnimationToEnd
+- takeScreenshot: launch-worktree-listed
