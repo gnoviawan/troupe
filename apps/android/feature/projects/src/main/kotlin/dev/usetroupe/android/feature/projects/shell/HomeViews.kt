@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -29,14 +30,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.ButtonRow
 import dev.usetroupe.android.core.design.LocalRowEnd
@@ -54,6 +60,7 @@ import dev.usetroupe.android.core.design.TroupeTouch
 import dev.usetroupe.android.core.design.pressFill
 import dev.usetroupe.android.core.design.raised
 import dev.usetroupe.android.core.design.travelItem
+import kotlin.math.abs
 
 /** Every project with its chats, one line each, and what changed in it. */
 @Composable
@@ -158,30 +165,76 @@ private fun FocusCards(cards: List<HomeChatUi>, onEvent: (ShellEvent) -> Unit, o
         if (before != lead && list.firstVisibleItemIndex == 1 && !list.isScrollInProgress && cards.any { cardKey(it) == before }) list.requestScrollToItem(0)
         before = lead
     }
+    val slidIn = slidIn(cards.map(::cardKey), list)
     BoxWithConstraints(modifier.fillMaxWidth()) {
         // The next card looks in from the side.
         val width = maxWidth - 56.dp
-        LazyRow(
-            state = list,
-            flingBehavior = rememberSnapFlingBehavior(list, SnapPosition.Start),
-            contentPadding = PaddingValues(start = 8.dp, top = 4.dp, bottom = 6.dp),
-        ) {
-            // The row holds on to its first item: with this one a chat that starts to wait shows.
-            item(key = "start") { Spacer(Modifier.width(0.5.dp)) }
-            itemsIndexed(cards, key = { _, chat -> cardKey(chat) }, contentType = { _, _ -> "card" }) { at, chat ->
-                FocusCard(
-                    chat,
-                    first = at == 0,
-                    // The last card can go too: then the one before it slides in, at its own number.
-                    place = at to cards.size,
-                    onOpen = { onEvent(ShellEvent.SelectChat(chat.row.id)) },
-                    onLongClick = { onEvent(ShellEvent.OpenChatMenu(chat.row.id)) },
-                    onAnswer = { requestId, allow -> onAnswer(chat.row.id, requestId, allow) },
-                    modifier = travelItem().padding(end = 8.dp).width(width),
-                )
+        AsHighAsTheHighest(cards, width) {
+            LazyRow(
+                state = list,
+                flingBehavior = rememberSnapFlingBehavior(list, SnapPosition.Start),
+                contentPadding = RowPadding,
+            ) {
+                // The row holds on to its first item: with this one a chat that starts to wait shows.
+                item(key = ROW_START) { Spacer(Modifier.width(0.5.dp)) }
+                itemsIndexed(cards, key = { _, chat -> cardKey(chat) }, contentType = { _, _ -> "card" }) { at, chat ->
+                    FocusCard(
+                        chat,
+                        first = at == 0,
+                        place = at to slidIn[cardKey(chat)],
+                        onOpen = { onEvent(ShellEvent.SelectChat(chat.row.id)) },
+                        onLongClick = { onEvent(ShellEvent.OpenChatMenu(chat.row.id)) },
+                        onAnswer = { requestId, allow -> onAnswer(chat.row.id, requestId, allow) },
+                        modifier = travelItem().padding(end = 8.dp).width(width),
+                    )
+                }
             }
         }
     }
+}
+
+private const val ROW_START = "start"
+private val RowPadding = PaddingValues(start = 8.dp, top = 4.dp, bottom = 6.dp)
+
+/**
+ * How often each card slid in under the finger at its own number: the last card was looked at and
+ * went, so the one before it took its place. Another card that comes or goes is not that.
+ */
+@Composable
+private fun slidIn(keys: List<String>, list: LazyListState): Map<String, Int> {
+    val before = remember { arrayOf(keys) }
+    val times = remember { mutableMapOf<String, Int>() }
+    Snapshot.withoutReadObservation {
+        if (before[0] != keys) {
+            // The layout is still the one of the cards before.
+            val seen = list.layoutInfo.run {
+                val middle = (viewportStartOffset + viewportEndOffset) / 2
+                visibleItemsInfo.filter { it.key != ROW_START }.minByOrNull { abs(it.offset + it.size / 2 - middle) }?.key
+            }
+            if (seen != null && seen !in keys) times[keys.last()] = (times[keys.last()] ?: 0) + 1
+            before[0] = keys
+        }
+    }
+    return times
+}
+
+/** [row] at the height of the highest of its [cards] from the start, so the list under it stays where it is while the row is swiped. */
+@Composable
+private fun AsHighAsTheHighest(cards: List<HomeChatUi>, width: Dp, row: @Composable () -> Unit) = Layout(
+    contents = listOf<@Composable () -> Unit>(
+        {
+            // Measured and not placed. A card that works has one line to say, so it is never the highest.
+            cards.filter { it.row.status != RowStatus.Working }.forEach { chat ->
+                FocusCard(chat, first = false, place = null, onOpen = {}, onLongClick = {}, onAnswer = { _, _ -> }, modifier = Modifier.width(width).clearAndSetSemantics {})
+            }
+        },
+        row,
+    ),
+) { (all, rows), constraints ->
+    val highest = all.maxOfOrNull { it.measure(Constraints()).height } ?: 0
+    val around = (RowPadding.calculateTopPadding() + RowPadding.calculateBottomPadding()).roundToPx()
+    val placed = rows.single().measure(constraints.copy(minHeight = (highest + around).coerceAtMost(constraints.maxHeight)))
+    layout(placed.width, placed.height) { placed.placeRelative(0, 0) }
 }
 
 /**

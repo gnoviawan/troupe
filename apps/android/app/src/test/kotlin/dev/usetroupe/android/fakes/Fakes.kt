@@ -546,6 +546,7 @@ class FakeWorkspace(
     override fun changesIn(folder: String): StateFlow<GitDiffStat?> = changes.getOrPut(folder) { MutableStateFlow(null) }
 
     override val noLayoutYet = MutableStateFlow(false)
+    override val newerLayout = MutableStateFlow(false)
     override val movingChats = MutableStateFlow<Map<SessionId, AccountId>>(emptyMap())
     override val restartingChats = MutableStateFlow<Set<SessionId>>(emptySet())
 

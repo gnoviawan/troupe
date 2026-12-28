@@ -152,6 +152,9 @@ interface HostWorkspace {
     /** The computer has no list to keep pins and the archive in until Troupe was opened on it once. */
     val noLayoutYet: StateFlow<Boolean> get() = MutableStateFlow(false)
 
+    /** The computer keeps that list in a newer form than this app reads: no pin and no archive from here. */
+    val newerLayout: StateFlow<Boolean> get() = MutableStateFlow(false)
+
     /** Pins a chat, or takes the pin away, on every device. */
     suspend fun setPinned(chatId: SessionId, pinned: Boolean): PlaceResult = PlaceResult.Failed(null, null)
 
@@ -406,6 +409,7 @@ class DomainWorkspace(
     override fun changesIn(folder: String): StateFlow<GitDiffStat?> = domain.changes.of(folder)
 
     override val noLayoutYet: StateFlow<Boolean> get() = domain.chats.noLayoutYet
+    override val newerLayout: StateFlow<Boolean> get() = domain.chats.newerLayout
 
     override suspend fun setPinned(chatId: SessionId, pinned: Boolean): PlaceResult = domain.chats.setPinned(chatId, pinned)
 

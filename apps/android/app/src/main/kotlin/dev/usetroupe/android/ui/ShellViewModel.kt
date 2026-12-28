@@ -154,11 +154,13 @@ class ShellViewModel(
         } else {
             combine(workspace.projects, workspace.chats, workspace.agentEntries, workspace.chatsLoaded, failures.turns) { p, c, e, l, f ->
                 WorkspaceData(p, c, e, l, f)
-            }.combine(combine(workspace.noLayoutYet, workspace.movingChats, workspace.restartingChats, ::Triple)) { all, (noLayout, moving, restarting) ->
-                all.copy(hasLayout = !noLayout, holds = ShellMapping.holds(moving.keys, restarting))
+            }.combine(combine(canPlaceOn(workspace), workspace.movingChats, workspace.restartingChats, ::Triple)) { all, (hasLayout, moving, restarting) ->
+                all.copy(hasLayout = hasLayout, holds = ShellMapping.holds(moving.keys, restarting))
             }
         }
     }
+
+    private fun canPlaceOn(workspace: HostWorkspace) = combine(workspace.noLayoutYet, workspace.newerLayout) { none, newer -> !none && !newer }
 
     private val link = combine(sessions.links, sessions.activeHostId) { links, id -> id?.let { links[it] } }
 

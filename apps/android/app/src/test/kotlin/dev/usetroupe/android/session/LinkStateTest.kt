@@ -3,10 +3,22 @@ package dev.usetroupe.android.session
 import dev.usetroupe.android.core.data.host.StoredRoute
 import dev.usetroupe.android.core.data.session.HostSessionState
 import dev.usetroupe.android.core.data.session.HostStatus
+import dev.usetroupe.android.core.model.AuthDevice
+import dev.usetroupe.android.core.model.AuthHost
+import dev.usetroupe.android.core.model.DeviceAccess
+import dev.usetroupe.android.core.model.DeviceApproval
+import dev.usetroupe.android.core.model.DeviceAuthCapabilities
+import dev.usetroupe.android.core.model.DeviceId
 import dev.usetroupe.android.core.net.connect.ConnectRouteKind
 import dev.usetroupe.android.core.net.crypto.E2eeFailure
+import dev.usetroupe.android.core.net.ws.AuthenticatedSession
+import dev.usetroupe.android.core.net.ws.ChangesRequestAuth
 import dev.usetroupe.android.core.net.ws.DisconnectReason
 import dev.usetroupe.android.core.net.ws.RefusalReason
+import dev.usetroupe.android.ui.ShellMapping
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,6 +35,35 @@ class LinkStateTest {
         assertEquals(LinkState.Reconnecting(3), LinkState.of(state(HostStatus.Reconnecting(3, null))))
         assertEquals(LinkState.Pending("K7Q2"), LinkState.of(state(HostStatus.PendingApproval(null), code = "K7Q2")))
     }
+
+    @Test
+    fun aPhoneThatMayOnlyLookMayNotDoMoreWhileTheConnectionComesBack() = runTest {
+        fun host(status: HostStatus, write: Boolean = false) = mapOf("h" to state(status, write))
+        val dropped = HostStatus.Reconnecting(1, null)
+        val links = LinkState.follow(
+            flowOf(
+                host(HostStatus.Connecting),
+                host(HostStatus.Connected(session)),
+                host(dropped),
+                host(HostStatus.Reconnecting(2, null)),
+                host(HostStatus.Connected(session), write = true),
+                host(dropped),
+            ),
+        ).toList().map { it["h"] }
+
+        assertEquals(listOf(true, true, false, false, false, true, true), links.map(ShellMapping::canWrite))
+        assertEquals(LinkState.Reconnecting(2, write = false), links[4])
+    }
+
+    private val session = AuthenticatedSession(
+        host = AuthHost("h", "Studio", "spki", 1),
+        device = AuthDevice(DeviceId("phone"), DeviceApproval.Approved, DeviceAccess.ViewOnly),
+        capabilities = DeviceAuthCapabilities(write = false, hostLocal = false),
+        historyMode = null,
+        runtimePolicy = null,
+        routes = emptyList(),
+        changes = ChangesRequestAuth(requested = false, canRequest = false, code = null),
+    )
 
     @Test
     fun credentialRefusalsRouteToPairing() {
