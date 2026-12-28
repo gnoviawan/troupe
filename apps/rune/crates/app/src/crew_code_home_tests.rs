@@ -414,6 +414,30 @@ fn a_profile_read_that_fails_can_be_tried_again() {
 }
 
 #[test]
+fn the_list_of_profiles_fits_a_phone_and_takes_a_thumb() {
+    let mut s = code();
+    s.crew.mode = WorkspaceMode::Crew;
+    s.edit_crew_member(None);
+    s.crew_code_tick();
+    profiles_answered(&mut s, Ok(listed()));
+    let mut rt = runtime_with(s, PHONE);
+    tap_settled(&mut rt, "crew-start-profile");
+    for id in ["reviewer", "planner", "gone"] {
+        let key = format!("crew-profile-{id}");
+        let elements = rt.elements();
+        let row = elements.iter().find(|e| e.key.as_deref() == Some(key.as_str())).expect("a row");
+        assert!(row.rect[0] >= 0.0 && row.rect[0] + row.rect[2] <= PHONE.0, "{id} is inside the screen: {:?}", row.rect);
+        assert!(row.rect[3] >= 44.0, "{id} is tall enough: {:?}", row.rect);
+    }
+    assert!(says(&rt, "missing is not installed on your computer"));
+    tap(&mut rt, "crew-profile-gone");
+    assert!(rt.state.crew_ui.editor.as_ref().is_some_and(|e| e.profile.is_none()), "its agent is not here");
+    tap(&mut rt, "crew-profile-planner");
+    let e = rt.state.crew_ui.editor.as_ref().expect("the form");
+    assert_eq!(e.profile.as_ref().map(|p| p.id.as_str()), Some("planner"));
+}
+
+#[test]
 fn what_a_hire_may_do_think_and_ask_is_saved() {
     let mut s = hiring(Start::Job);
     let effort = json!({"id": "effort", "category": "thought_level", "type": "select", "currentValue": "low",
