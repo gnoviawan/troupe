@@ -170,6 +170,9 @@ pub fn stand_in(files: &[RoomFile]) -> String {
 #[derive(Debug)]
 pub struct RoomFiles {
     folder: PathBuf,
+    /// The threads that wrote or read bytes.
+    #[cfg(test)]
+    pub(crate) used_on: parking_lot::Mutex<Vec<std::thread::ThreadId>>,
 }
 
 impl RoomFiles {
@@ -178,6 +181,8 @@ impl RoomFiles {
     pub fn beside(store: &Path) -> Self {
         Self {
             folder: store.with_file_name(FOLDER),
+            #[cfg(test)]
+            used_on: parking_lot::Mutex::default(),
         }
     }
 
@@ -196,13 +201,18 @@ impl RoomFiles {
             .is_ok_and(|found| found.is_file())
     }
 
+    /// Up to 10 MB, as [`Self::read`]: not for a thread that serves others.
     pub fn write(&self, id: &str, bytes: &[u8]) -> io::Result<()> {
+        #[cfg(test)]
+        self.used_on.lock().push(std::thread::current().id());
         let path = self.path(id)?;
         private_folder(&self.folder)?;
         atomic_file::replace_private(&path, bytes)
     }
 
     pub fn read(&self, id: &str) -> io::Result<Vec<u8>> {
+        #[cfg(test)]
+        self.used_on.lock().push(std::thread::current().id());
         let path = self.path(id)?;
         if !fs::symlink_metadata(&path)?.is_file() {
             return Err(io::Error::other("not a regular file"));

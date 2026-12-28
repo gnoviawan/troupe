@@ -42,7 +42,11 @@ use crate::web::prompt_turn::complete_prompt_turn;
 const STILL_WORKING: &str = "still_working";
 
 impl RoomsEngine {
-    pub(super) async fn deliver(&self, turn: &Turn, cancel: &CancellationToken) -> Outcome {
+    pub(super) async fn deliver(
+        self: &Arc<Self>,
+        turn: &Turn,
+        cancel: &CancellationToken,
+    ) -> Outcome {
         let started = match self.post(turn, cancel).await {
             Ok(started) => started,
             Err(outcome) => return outcome,
@@ -121,7 +125,11 @@ impl RoomsEngine {
     }
 
     /// Hands the turn to the member's chat, with one try at a busy one.
-    async fn post(&self, turn: &Turn, cancel: &CancellationToken) -> Result<Started, Outcome> {
+    async fn post(
+        self: &Arc<Self>,
+        turn: &Turn,
+        cancel: &CancellationToken,
+    ) -> Result<Started, Outcome> {
         let failed = |reason| Outcome::Ended(End::Failed(reason));
         let member = MemberId::parse(&turn.member_id).map_err(|_| failed("member_gone"))?;
         let place = self.place_for(turn).map_err(|error| {
@@ -160,7 +168,8 @@ impl RoomsEngine {
             }
         }
         let (mut content, mut record) = self.texts(turn, &opened.chat.0).map_err(failed)?;
-        let files = self.bring_files(turn, &opened.chat.0).map_err(|error| {
+        let files = self.bring_files(turn, &opened.chat.0).await;
+        let files = files.map_err(|error| {
             log::warn!("[crew-rooms] files of turn {} not read: {error}", turn.id);
             failed("turn_failed")
         })?;

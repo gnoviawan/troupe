@@ -78,7 +78,12 @@ pub(super) fn unavailable(id: String) -> WsReply {
     WsReply::err_with_code(id, error.code(), error.to_string())
 }
 
-/// `crew_group_messages`, `crew_group_file`, `crew_group_send`, `crew_group_mark_read`,
+fn no_crew(id: String) -> WsReply {
+    let message = "Crew is not available on this host";
+    WsReply::err(id, WsErrorCode::Unsupported, message)
+}
+
+/// `crew_group_messages`, `crew_group_send`, `crew_group_mark_read`,
 /// `crew_message_take_back`, `crew_turn_stop`, `crew_turn_retry`,
 /// `crew_turn_continue` and `crew_handoffs`. What a command stored keeps its id, so a resend after a
 /// restart does nothing twice.
@@ -86,18 +91,13 @@ pub(super) fn handle_crew_rooms(id: String, request: &WsRequest) -> WsReply {
     let (payload, command) = (&request.payload, request.command_id.as_deref());
     let request = request.type_.as_str();
     let Some(crew) = crate::crew::installed() else {
-        return WsReply::err(
-            id,
-            WsErrorCode::Unsupported,
-            "Crew is not available on this host",
-        );
+        return no_crew(id);
     };
     let Some(rooms) = crate::crew::rooms::installed() else {
         return unavailable(id);
     };
     let answer = match request {
         "crew_group_messages" => messages(&crew, &rooms, payload),
-        "crew_group_file" => take_file(&rooms, payload),
         "crew_group_send" => send(&rooms, payload, command),
         "crew_group_mark_read" => mark_read(&rooms, payload),
         "crew_message_take_back" => take_back(&rooms, payload),
@@ -115,6 +115,27 @@ pub(super) fn handle_crew_rooms(id: String, request: &WsRequest) -> WsReply {
             )
         }
     };
+    reply(id, request, answer)
+}
+
+/// `crew_group_file`, on a thread that may wait: the file is decoded, looked at
+/// and written, and can hold 10 MB.
+pub(super) async fn take_group_file(id: String, payload: Value) -> WsReply {
+    if crate::crew::installed().is_none() {
+        return no_crew(id);
+    }
+    let Some(rooms) = crate::crew::rooms::installed() else {
+        return unavailable(id);
+    };
+    let taking = tokio::task::spawn_blocking(move || take_file(&rooms, &payload));
+    let answer = taking.await.unwrap_or_else(|error| {
+        log::error!("[crew-rooms] a file was not taken: {error}");
+        Err(RoomError::Unavailable)
+    });
+    reply(id, "crew_group_file", answer)
+}
+
+fn reply(id: String, request: &str, answer: Result<Value, RoomError>) -> WsReply {
     match answer {
         Ok(value) => WsReply::ok(id, Some(value)),
         Err(error) => {

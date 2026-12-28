@@ -14,14 +14,15 @@ use std::sync::Arc;
 
 use super::{hired, End, RoomsEngine, Scope};
 use crate::crew::gone::delete_gone_chats;
+use crate::crew::rooms::model::RoomError;
 use crate::crew::seats::ended_chats;
-use crate::crew::CrewState;
+use crate::crew::{CrewError, CrewState};
 use crate::logging::redact_session_id;
 
 impl RoomsEngine {
     /// Does again what a crew change could not. Answers whether nothing of it
     /// is left.
-    pub(super) fn clean_up(&self) -> bool {
+    pub(super) fn clean_up(self: &Arc<Self>) -> bool {
         let all_cleared = {
             let mut uncleared = self.uncleared.lock();
             let groups: Vec<String> = uncleared.iter().cloned().collect();
@@ -32,7 +33,7 @@ impl RoomsEngine {
         };
         let no_chat_left = self.delete_gone_chats();
         let nothing_left_to_stop = self.stop_ended_chats();
-        let no_file_left = self.remove_files();
+        let no_file_left = self.remove_files_beside();
         self.end_let_go() && all_cleared && no_chat_left && nothing_left_to_stop && no_file_left
     }
 
@@ -134,6 +135,15 @@ impl RoomsEngine {
                 false
             }
         }
+    }
+
+    /// What was just stored for a group that was deleted meanwhile goes.
+    pub(super) fn keep_only_in_a_group(&self, group: &str) -> Result<(), RoomError> {
+        if self.crew.state().group(group).is_some() {
+            return Ok(());
+        }
+        self.clear_group(&mut self.uncleared.lock(), group);
+        Err(CrewError::UnknownGroup(group.to_string()).into())
     }
 
     /// Ends the open turns of members who were let go.

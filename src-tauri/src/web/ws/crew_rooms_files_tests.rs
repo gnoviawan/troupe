@@ -21,6 +21,10 @@ async fn a_picture_is_kept_sent_and_read_again() {
     let kept = ok(&host.env, "crew_group_file", None, file(group, ID)).await;
     let photo = json!({ "id": ID, "name": "photo.png", "mimeType": "image/png", "size": 12 });
     assert_eq!(kept, json!({ "file": photo }));
+    // Not on the thread that serves everybody.
+    let rooms = crate::crew::rooms::installed().unwrap();
+    let used_on = rooms.store().files().used_on.lock().clone();
+    assert!(!used_on.is_empty() && !used_on.contains(&std::thread::current().id()));
 
     let send = json!({ "groupId": group, "text": "", "mentions": [], "files": [ID] });
     let sent = ok(&host.env, "crew_group_send", Some("send-1"), send.clone()).await;

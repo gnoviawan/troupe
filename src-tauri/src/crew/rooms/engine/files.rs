@@ -4,6 +4,8 @@
 //! A member gets a copy in its home, because its agent works there and may
 //! change what it was given. What the host keeps stays as it was sent.
 
+use std::sync::Arc;
+
 use agent_client_protocol::schema::v1::{ContentBlock, ImageContent};
 use base64::Engine as _;
 
@@ -24,6 +26,16 @@ const MAX_WAIT_MS: i64 = 24 * 60 * 60 * 1000;
 const MAX_EARLIER: usize = 8;
 /// Dead files one look removes.
 const MAX_REMOVED: usize = 50;
+
+/// The one thread that removes files, if any.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Removing {
+    #[default]
+    Nothing,
+    Runs,
+    /// Something changed since it began, so it has to look again.
+    RunsAgain,
+}
 
 /// A file as a client sends it.
 pub struct Upload<'a> {
@@ -137,9 +149,23 @@ impl RoomsEngine {
         Ok(files)
     }
 
+    /// [`Self::files_for`] on a thread that may wait: they can hold 80 MB.
+    pub(super) async fn bring_files(
+        self: &Arc<Self>,
+        turn: &Turn,
+        chat: &str,
+    ) -> rusqlite::Result<Brought> {
+        let (engine, turn, chat) = (Arc::clone(self), turn.clone(), chat.to_string());
+        let bringing = tokio::task::spawn_blocking(move || engine.files_for(&turn, &chat));
+        bringing.await.unwrap_or_else(|error| {
+            log::error!("[crew-rooms] bringing files stopped: {error}");
+            Err(rusqlite::Error::InvalidQuery)
+        })
+    }
+
     /// Gives the member of `turn`, which goes to `chat`, the files of the
     /// message it is about, and those of the earlier ones it is told of.
-    pub(super) fn bring_files(&self, turn: &Turn, chat: &str) -> rusqlite::Result<Brought> {
+    fn files_for(&self, turn: &Turn, chat: &str) -> rusqlite::Result<Brought> {
         let Some(group) = turn.group_id.as_deref() else {
             return Ok(Brought::default());
         };
@@ -237,6 +263,48 @@ impl RoomsEngine {
         given
     }
 
+    /// [`Self::remove_files`] on a thread that may wait, when there is one to
+    /// remove. The queue goes on meanwhile. Answers whether there is none.
+    pub(super) fn remove_files_beside(self: &Arc<Self>) -> bool {
+        if !self.has_files_to_remove() {
+            return true;
+        }
+        let Some(runtime) = self.runtime.get() else {
+            return false;
+        };
+        let mut removing = self.removing.lock();
+        if *removing != Removing::Nothing {
+            *removing = Removing::RunsAgain;
+            return false;
+        }
+        *removing = Removing::Runs;
+        let engine = Arc::clone(self);
+        runtime.spawn_blocking(move || loop {
+            engine.remove_files();
+            let mut removing = engine.removing.lock();
+            if *removing == Removing::Runs {
+                *removing = Removing::Nothing;
+                return;
+            }
+            *removing = Removing::Runs;
+        });
+        false
+    }
+
+    /// What cannot be read may have one: [`Self::remove_files`] then says why.
+    fn has_files_to_remove(&self) -> bool {
+        // A crew that could not be read has nobody in it.
+        if self.crew.writable().is_err() {
+            return false;
+        }
+        let dead = self.store.dead_files(waited_since(), 1);
+        let crew = self.crew.state();
+        let is_gone = |member: &String| crew.member(member).is_none();
+        let copies = self.store.copy_holders();
+        dead.map_or(true, |dead| !dead.is_empty())
+            || copies.map_or(true, |holders| holders.iter().any(is_gone))
+    }
+
     /// Removes the files whose message is gone, and the copies of members who
     /// were let go. What a teammate changed or made is never touched. Answers
     /// whether nothing is left to remove.
@@ -245,8 +313,7 @@ impl RoomsEngine {
         if self.crew.writable().is_err() {
             return true;
         }
-        let waited_since = now().saturating_sub(MAX_WAIT_MS);
-        let dead = match self.store.dead_files(waited_since, MAX_REMOVED) {
+        let dead = match self.store.dead_files(waited_since(), MAX_REMOVED) {
             Ok(dead) => dead,
             Err(error) => {
                 log::warn!("[crew-rooms] the files to remove could not be read: {error}");
@@ -345,6 +412,11 @@ impl RoomsEngine {
         self.store.copy_gone(&file.id, &copy.member)?;
         Ok(())
     }
+}
+
+/// A file that came before this and has no message yet is not waited for.
+fn waited_since() -> i64 {
+    now().saturating_sub(MAX_WAIT_MS)
 }
 
 /// A link in its place is not the host's.
