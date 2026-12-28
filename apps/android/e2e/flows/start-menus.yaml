@@ -1,5 +1,6 @@
-# C6: start a chat (chat v2 flow A). Pass: New chat shows the computer and branch strip
-# (start-strip.png) and, on a project with no chats, the hero (start-hero.png); `@guide` finds the
+# C6: start a chat (chat v2 flow A). Pass: Home's composer shows the project and its branch
+# (start-strip.png); the project chip lists the projects and Quick chat (start-in.png), and a project
+# without git has no branch (start-no-git.png); `@guide` finds the
 # file (start-mention.png); the Add sheet starts with the pushed JPEG (start-add-sheet.png) and a tap
 # attaches it inside the composer card (start-attached.png); in a running chat a `/` typed
 # mid-sentence opens the menu (start-slash.png) and the picked command is sent where it was typed
@@ -16,24 +17,34 @@ appId: ${APP_ID}
     env:
       PATH_AND_QUERY: /chats/create?prompt=%5BREPLY%3A20%5D%20C6%20named%20chat
 - startRecording: C6-review
-- runFlow: common/open-new-chat.yaml
+- runFlow: common/open-composer.yaml
 - extendedWaitUntil:
     visible: "Branch main, .*"
     timeout: 15000
 - takeScreenshot: start-strip
-- tapOn: "Project alpha-app.*"
-- tapOn: "beta-service"
+- tapOn: "Project alpha-app, change"
 - extendedWaitUntil:
-    visible: "What should we build?"
+    visible: "No project, just a question"
     timeout: 10000
-- assertVisible: "(?s)Runs on .* in beta-service\\."
-- takeScreenshot: start-hero
-- tapOn: "Project beta-service.*"
-- tapOn: "alpha-app"
+- waitForAnimationToEnd
+- takeScreenshot: start-in
+- tapOn:
+    text: "beta-service"
+    below: "Start in"
+- extendedWaitUntil:
+    visible: "Project beta-service, change"
+    timeout: 10000
+- assertNotVisible: "Branch .*"
+- waitForAnimationToEnd
+- takeScreenshot: start-no-git
+- tapOn: "Project beta-service, change"
+- tapOn:
+    text: "alpha-app"
+    below: "Start in"
 - extendedWaitUntil:
     visible: "Branch main, .*"
     timeout: 10000
-- tapOn: "Agent prompt"
+- tapOn: "Start a task"
 - inputText: "Fix @guide"
 - extendedWaitUntil:
     visible: "Mention docs/guide.md"
@@ -61,10 +72,12 @@ appId: ${APP_ID}
 - takeScreenshot: start-attached
 # What stays here waits in alpha-app's composer as its draft.
 - tapOn: "Remove c1-photo.*"
-- tapOn: "Agent prompt"
+- tapOn: "Start a task"
 - eraseText: 30
 - hideKeyboard
-- back
+- extendedWaitUntil:
+    notVisible: "Project alpha-app, change"
+    timeout: 5000
 - runFlow: common/open-seeded-chat.yaml
 # The fake agent lists review, compact and init with one available_commands_update.
 - runFlow:

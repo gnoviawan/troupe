@@ -124,7 +124,7 @@ class LaunchStartTest : PlatformTest() {
     private fun claudeIn(mode: String) = host(
         """{"sessionId":"s1","modes":{"currentModeId":"$mode","availableModes":[{"id":"default","name":"Default"},{"id":"acceptEdits","name":"Accept edits"},{"id":"plan","name":"Plan"},{"id":"auto","name":"Auto"},{"id":"bypassPermissions","name":"Bypass"}]}}""",
     )
-    private val claude = entry.copy(configId = "acp-registry:claude-acp", name = "Claude Code")
+    private val claude = entry.copy(id = "claude-acp", configId = "acp-registry:claude-acp", name = "Claude Code")
 
     /** The modes set before the first prompt of a chat that shows [shown], which nobody picked, on an agent that starts in [real]. */
     private suspend fun TestScope.modesSet(shown: String, real: String): List<String> {
@@ -150,6 +150,14 @@ class LaunchStartTest : PlatformTest() {
         assertEquals(emptyList(), modesSet(shown = "auto", real = "default"))
         assertEquals(emptyList(), modesSet(shown = "bypassPermissions", real = "auto"))
         assertEquals(emptyList(), modesSet(shown = "bypassPermissions", real = "bypassPermissions"))
+    }
+
+    @Test
+    fun `an agent set up by hand is judged by the agent it was made from`() = runTest(UnconfinedTestDispatcher()) {
+        val link = host("""{"sessionId":"s1","modes":{"currentModeId":"approve","availableModes":[{"id":"approve","name":"Approve"},{"id":"auto","name":"Auto"}]}}""")
+        val goose = entry.copy(config = entry.config!!.copy(templateId = "goose"))
+        assertIs<NewChatResult.Started>(domain(link, backgroundScope).actions.newChat(project, goose, draft = "go", modeId = "auto", modePicked = false))
+        assertTrue(link.callsOf(WsRequestType.SetMode).isEmpty(), "auto never asks there, whatever its name says")
     }
 
     @Test

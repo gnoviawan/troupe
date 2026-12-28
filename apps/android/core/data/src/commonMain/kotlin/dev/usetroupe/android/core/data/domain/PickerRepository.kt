@@ -122,6 +122,11 @@ class PickerRepository(
     /** Every agent row, in catalog order, then the custom configs the catalog does not name. */
     val entries: StateFlow<List<ComposerAgentEntry>> = _entries.asStateFlow()
 
+    private val _loaded = MutableStateFlow(false)
+
+    /** The host said which agents are stored and which there are. Before that a missing agent is only not here yet. */
+    val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
+
     private val controls = ConcurrentMap<String, MutableStateFlow<SessionControls>>()
 
     init {
@@ -166,6 +171,8 @@ class PickerRepository(
             DataLog.warn("get_acp_agent_overlay failed: ${overlayReply.failureLabel()}")
         }
         reproject()
+        // A host that refuses one of them has said all it will.
+        if (store !is WsResult.Failed && reply !is WsResult.Failed) _loaded.value = true
     }
 
     /** The entry a chat reopens with: its `config:<configId>` namespace, else the sole ready row. */

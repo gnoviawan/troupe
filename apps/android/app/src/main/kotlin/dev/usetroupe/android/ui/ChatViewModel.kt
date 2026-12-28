@@ -144,7 +144,7 @@ sealed interface ChatNav {
 
     data class OpenUrl(val url: String) : ChatNav
 
-    /** New chat, its composer seeded with [draft] when set (the chat error screen's secondary). */
+    /** A new chat where this one runs, its composer seeded with [draft] when set (the chat error screen's secondary). */
     data class NewChat(val draft: String? = null) : ChatNav
 
     /** The system share sheet with [text] (a message's Share). */
