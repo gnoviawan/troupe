@@ -12,7 +12,7 @@ use super::{Close, OverlayMotion, animate, scrim_animated};
 use crate::ThinBar as _;
 use crate::paint::shadows;
 use crate::shell::TOP_ROW;
-use crate::type_::{TEXT_SM, TEXT_XS_MEDIUM, TITLE_LG};
+use crate::type_::{TEXT_SM, TEXT_XS_MEDIUM, TITLE_LG, sans};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SheetSide {
@@ -59,6 +59,7 @@ pub struct Sheet {
     close: Option<Close>,
     pane: Option<f32>,
     page: Option<(f32, f32)>,
+    touch: bool,
 }
 
 impl Sheet {
@@ -74,6 +75,7 @@ impl Sheet {
             close: None,
             pane: None,
             page: None,
+            touch: false,
         }
     }
     pub fn side(mut self, s: SheetSide) -> Self {
@@ -115,6 +117,13 @@ impl Sheet {
         self
     }
 
+    /// A [`Sheet::pane`] over the whole of a phone's window: its bar is as tall as a phone page's,
+    /// with a page's title that starts where the sections' words do, and it has no line at its left.
+    pub fn touch(mut self, on: bool) -> Self {
+        self.touch = on;
+        self
+    }
+
     pub fn build(self, t: &Tokens, layer: &mut Vec<El>) {
         let (Some(close), true) = (self.close, self.open) else { return };
         let c = &t.colors;
@@ -122,17 +131,22 @@ impl Sheet {
         // under them: a pane's title bar ends before them, another sheet's words begin below. Its ✕ is
         // pressed from 6 points above what is drawn (8 with a finger), and that part is below too.
         let caption = crate::shell::caption_width();
-        let drag = || el().h(TOP_ROW).window_drag();
         if let Some(width) = self.pane {
+            let (high, font, left, line) = if self.touch {
+                (crate::mobile::HEADER, sans(16.0, 500.0, 24.0), 20.0, 0.0)
+            } else {
+                (TOP_ROW, TEXT_XS_MEDIUM, 17.0, 1.0)
+            };
+            let drag = || el().h(high).window_drag();
             let bar = row()
                 .key("header")
                 .w_full()
-                .h(TOP_ROW)
-                .pl(17.0)
+                .h(high)
+                .pl(left)
                 .pr(if caption > 0.0 { 0.0 } else { 8.0 })
                 .items_center()
                 .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
-                .child(text(self.title.clone()).key("title").font(TEXT_XS_MEDIUM).color(c.foreground).single_line().truncate().min_w(0.0))
+                .child(text(self.title.clone()).key("title").font(font).color(c.foreground).single_line().truncate().min_w(0.0))
                 .child(drag().grow(1.0))
                 .child(close.press(super::close_button(t, "Close", 28.0)).shrink_by(0.0))
                 .children((caption > 0.0).then(|| drag().ml(8.0).w(caption).min_w(caption)));
@@ -145,7 +159,7 @@ impl Sheet {
                 .w_full()
                 .max_w(width)
                 .fill(c.background)
-                .border_sides([0.0, 0.0, 0.0, 1.0], c.border)
+                .border_sides([0.0, 0.0, 0.0, line], c.border)
                 .child(bar)
                 .child(
                     col()

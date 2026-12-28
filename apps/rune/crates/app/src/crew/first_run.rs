@@ -170,6 +170,22 @@ impl CrewRun {
         self.people.iter().filter(|p| matches!(p.hire, Hire::Failed(_) | Hire::Refused(_))).count()
     }
 
+    /// The crew takes nobody that was picked, and a second try cures it for no one.
+    pub fn refused_for_good(&self) -> bool {
+        !self.people.is_empty() && self.people.iter().all(|p| matches!(p.hire, Hire::Refused(_)))
+    }
+
+    /// What keeps two or more people out for the same reason, without their names.
+    pub fn shared_refusal(&self) -> Option<String> {
+        let mut whys = self.people.iter().filter_map(|p| match &p.hire {
+            Hire::Refused(why) => Some(why.replacen(&format!(" hire {}", p.name.text.trim()), " hire", 1)),
+            _ => None,
+        });
+        let first = whys.next()?;
+        let mut others = whys.peekable();
+        (others.peek().is_some() && others.all(|why| why == first)).then_some(first)
+    }
+
     /// Someone picked has no name yet.
     pub fn unnamed(&self) -> bool {
         self.people.iter().any(|p| p.to_hire() && p.name.text.trim().is_empty())

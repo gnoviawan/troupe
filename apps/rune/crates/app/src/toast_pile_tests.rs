@@ -82,3 +82,31 @@ fn the_phone_shell_keeps_the_stack_spread() {
     }
     assert!(!present(&rt, "toast-peek-1"));
 }
+
+/// The newest toast over the page that `scene` draws, and that page's `foot`.
+fn over_the_foot(scene: fn(&mut State), size: (f32, f32), foot: &str) -> ([f32; 4], [f32; 4]) {
+    let mut s = State::default();
+    scene(&mut s);
+    let id = s.toasts.push(s.now, ToastKind::Info, "Saved", None);
+    let mut rt = crate::tests::runtime_with(s, size);
+    rt.settle_all();
+    rt.frame(0.016);
+    (rect(&rt, &format!("toast{id}")), rect(&rt, foot))
+}
+
+#[test]
+fn a_toast_stands_above_the_buttons_of_a_page() {
+    for size in [(1440.0, 900.0), (390.0, 844.0)] {
+        let (toast, foot) = over_the_foot(crate::crew::hire_scene, size, "crew-hire-foot");
+        assert!(toast[1] + toast[3] <= foot[1] - 7.5, "{toast:?} over {foot:?} at {size:?}");
+    }
+    let (toast, foot) = over_the_foot(crate::crew::welcome_scene, (390.0, 844.0), "onboarding-foot");
+    assert!(toast[1] + toast[3] <= foot[1] - 7.5, "{toast:?} over {foot:?}");
+}
+
+#[test]
+fn a_toast_stands_above_a_phones_tabs() {
+    let (toast, tabs) = over_the_foot(crate::crew::group_archive_undo_scene, (390.0, 844.0), "crew-phone-tabs");
+    let gap = tabs[1] - toast[1] - toast[3];
+    assert!((gap - 8.0).abs() <= 1.0, "{toast:?} is 8 points above {tabs:?}");
+}

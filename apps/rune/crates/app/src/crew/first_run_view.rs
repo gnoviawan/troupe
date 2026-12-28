@@ -117,6 +117,20 @@ pub(super) fn footer() -> El {
     row().key("footer").w_full().flex_wrap().gap(8.0).items_center().justify_end()
 }
 
+/// The way on of a step on a phone, where the thumb is: `words`, then the buttons one under the
+/// other as wide as the phone, the blue one first.
+pub(super) fn phone_foot(words: Option<El>, buttons: impl IntoIterator<Item = El>) -> El {
+    col()
+        .key("onboarding-foot")
+        .w_full()
+        .px(16.0)
+        .pt(8.0)
+        .pb(16.0 + ui::overlay::mobile_sheet::safe_area_bottom())
+        .gap(8.0)
+        .children(words)
+        .children(buttons.into_iter().map(El::w_full))
+}
+
 /// The welcome screen: Crew or Code.
 pub(crate) fn welcome(s: &State, t: &'static Tokens, phone: bool) -> El {
     let c = &t.colors;
@@ -131,7 +145,7 @@ pub(crate) fn welcome(s: &State, t: &'static Tokens, phone: bool) -> El {
         faces = faces.opacity(0.5);
     }
     let crew_line = match &offer {
-        CrewCard::On => "Hire helpers for your business. Each has a job, its own apps and a memory. You choose what each may do without asking.".to_owned(),
+        CrewCard::On => "Hire teammates for your business. Each has a job, its own apps and a memory. You choose what each may do without asking.".to_owned(),
         CrewCard::Loading => "Loading…".to_owned(),
         CrewCard::Off(reason) => reason.clone(),
     };
@@ -172,18 +186,9 @@ pub(crate) fn welcome(s: &State, t: &'static Tokens, phone: bool) -> El {
         .gap(20.0)
         .child(heading(t, "How do you want to use Troupe?", note(t, "You can switch any time.", phone)))
         .child(cards);
-    // A thumb is at the bottom of a phone, and so is the way on.
     let foot = if phone {
         body = body.children(update);
-        Some(
-            col()
-                .key("onboarding-foot")
-                .w_full()
-                .px(16.0)
-                .pt(8.0)
-                .pb(16.0 + ui::overlay::mobile_sheet::safe_area_bottom())
-                .child(next.w_full()),
-        )
+        Some(phone_foot(None, [next]))
     } else {
         body = body.child(footer().children(update).child(next));
         None
@@ -225,9 +230,20 @@ fn choice(t: &'static Tokens, key: &str, name: &str, line: &str, art: El, on: bo
 pub(crate) fn screen(s: &State, t: &'static Tokens, step: Step, phone: bool, layer: &mut Vec<El>) -> El {
     let bar = |at: usize| step_bar(s, t, at, phone);
     match step {
-        Step::Ai => page(t, "onboarding-ai", bar(1), 560.0, phone, super::first_run_ai::step(s, t, phone), None),
-        Step::Meet => page(t, "onboarding-meet", bar(2), 640.0, phone, meet(s, t, phone), None),
-        Step::Apps => page(t, "onboarding-apps", bar(3), 560.0, phone, super::first_run_apps::step(s, t, phone, layer), None),
+        Step::Ai => {
+            let (body, foot) = super::first_run_ai::step(s, t, phone);
+            page(t, "onboarding-ai", bar(1), 560.0, phone, body, foot)
+        }
+        Step::Meet => {
+            // Before the answer, the way on is in Nina's own card.
+            let apart = phone && s.first_run.crew.asked.is_some();
+            let foot = apart.then(|| phone_foot(foot(s, t, true), ways_on(s, t, true).into_iter().rev()));
+            page(t, "onboarding-meet", bar(2), 640.0, phone, meet(s, t, phone, apart), foot)
+        }
+        Step::Apps => {
+            let (body, foot) = super::first_run_apps::step(s, t, phone, layer);
+            page(t, "onboarding-apps", bar(3), 560.0, phone, body, foot)
+        }
     }
 }
 
@@ -247,7 +263,7 @@ pub(super) fn in_crew(s: &State, t: &'static Tokens, phone: bool) -> Option<El> 
         .max_w(640.0)
         .gap(8.0)
         .child(row().w_full().child(back_button(t, phone, s.first_run.crew.running)))
-        .child(meet(s, t, phone));
+        .child(meet(s, t, phone, false));
     Some(
         col()
             .key("crew-meet-scroll")
@@ -287,8 +303,9 @@ fn nina_says(s: &State, t: &'static Tokens, key: &str, words: &str, phone: bool,
         )
 }
 
-/// Nina's question, the user's answer, and who she suggests.
-fn meet(s: &State, t: &'static Tokens, phone: bool) -> El {
+/// Nina's question, the user's answer, and who she suggests. `apart`: the way on is in the page's
+/// foot.
+fn meet(s: &State, t: &'static Tokens, phone: bool, apart: bool) -> El {
     let c = &t.colors;
     let run = &s.first_run.crew;
     let mut out = col().w_full().gap(18.0);
@@ -333,16 +350,29 @@ fn meet(s: &State, t: &'static Tokens, phone: bool) -> El {
     } else {
         "Here's a common start. Turn off anyone you don't need."
     };
-    let rows = run.people.iter().enumerate().map(|(at, p)| person_row(s, t, at, p, phone)).collect();
-    out.child(nina_says(s, t, "suggestion", words, phone, vec![
-        card(t, "crew-meet-people", rows).mt(6.0),
-        foot(s, t, phone).mt(6.0),
-        actions(s, t, phone).mt(14.0),
-    ]))
+    let shared = run.shared_refusal();
+    let rows = run.people.iter().enumerate().map(|(at, p)| person_row(s, t, at, p, shared.is_some(), phone)).collect();
+    let mut rest: Vec<El> = Vec::new();
+    rest.extend(shared.map(|why| refused(t, why, phone).key("crew-meet-refused").mt(6.0)));
+    rest.push(card(t, "crew-meet-people", rows).mt(6.0));
+    let add = (!run.running).then(|| add_button(t, phone));
+    if apart {
+        rest.extend(add.map(|add| add.w_full().mt(8.0)));
+    } else {
+        rest.extend(foot(s, t, phone).map(|foot| foot.mt(6.0)));
+        rest.push(footer().children(add).children(ways_on(s, t, phone)).mt(14.0));
+    }
+    out.child(nina_says(s, t, "suggestion", words, phone, rest))
 }
 
-/// What the hires share, or what is in the way of hiring.
-fn foot(s: &State, t: &'static Tokens, phone: bool) -> El {
+/// Why somebody could not be hired.
+fn refused(t: &Tokens, why: String, phone: bool) -> El {
+    text(why).font(small(phone, 400.0)).color(t.colors.destructive).role("alert").wrap().w_full()
+}
+
+/// What the hires share, or what is in the way of hiring. Nothing when nobody can be hired: the
+/// list says why.
+fn foot(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     let run = &s.first_run.crew;
     let words = if s.crew_hires_offline() {
         "Waiting for the connection. Hiring goes on by itself once it is back.".to_owned()
@@ -350,6 +380,8 @@ fn foot(s: &State, t: &'static Tokens, phone: bool) -> El {
         reason
     } else if run.unnamed() {
         "Give everyone a name.".to_owned()
+    } else if run.refused_for_good() {
+        return None;
     } else if let Some(agent) = s.new_hire_agent() {
         format!(
             "Everyone thinks with {} and is set to Ask me first. You can change both for each of them later.",
@@ -365,36 +397,44 @@ fn foot(s: &State, t: &'static Tokens, phone: bool) -> El {
                 }
             },
         );
-        return row()
-            .key("crew-meet-foot")
-            .w_full()
-            .flex_wrap()
-            .gap(8.0)
-            .items_center()
-            .child(note(t, "Your crew needs an AI to think with before you can hire.", phone))
-            .child(set_up);
+        return Some(
+            row()
+                .key("crew-meet-foot")
+                .w_full()
+                .flex_wrap()
+                .gap(8.0)
+                .items_center()
+                .child(note(t, "Your crew needs an AI to think with before you can hire.", phone))
+                .child(set_up),
+        );
     };
-    note(t, words, phone).key("crew-meet-foot").role("status").w_full()
+    Some(note(t, words, phone).key("crew-meet-foot").role("status").w_full())
 }
 
-fn actions(s: &State, t: &'static Tokens, phone: bool) -> El {
+fn add_button(t: &'static Tokens, phone: bool) -> El {
+    Button::new("Add someone else")
+        .variant(ButtonVariant::Secondary)
+        .size(button_size(phone, ButtonSize::Sm))
+        .build(t)
+        .key("crew-meet-add")
+        .on_press(|s: &mut State| s.add_candidate())
+}
+
+/// What leads on from here, the blue button last.
+fn ways_on(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
     let run = &s.first_run.crew;
     let left = run.to_hire();
-    let mut out = footer();
     if run.running {
-        return out.child(Button::new("Hiring…").size(button_size(phone, ButtonSize::Sm)).disabled(true).build(t).key("crew-meet-hire"));
+        return vec![Button::new("Hiring…").size(button_size(phone, ButtonSize::Sm)).disabled(true).build(t).key("crew-meet-hire")];
     }
-    out = out.child(
-        Button::new("Add someone else")
-            .variant(ButtonVariant::Secondary)
-            .size(button_size(phone, ButtonSize::Sm))
-            .build(t)
-            .key("crew-meet-add")
-            .on_press(|s: &mut State| s.add_candidate()),
-    );
+    let mut out = Vec::new();
+    // Nobody can be hired from here. Inside Crew, Back leads out.
+    if run.refused_for_good() && !run.in_crew {
+        out.push(set_up_later(t, phone));
+    }
     // Someone is hired already: a refusal does not hold the user here.
     if run.hired() > 0 {
-        out = out.child(
+        out.push(
             Button::new(if run.in_crew { "Go to Today" } else { "Continue" })
                 .variant(if left == 0 { ButtonVariant::Default } else { ButtonVariant::Secondary })
                 .size(button_size(phone, ButtonSize::Sm))
@@ -413,7 +453,7 @@ fn actions(s: &State, t: &'static Tokens, phone: bool) -> El {
             _ if only_failed => "Try again for all".to_owned(),
             _ => format!("Hire {left}"),
         };
-        out = out.child(
+        out.push(
             Button::new(words)
                 .size(button_size(phone, ButtonSize::Sm))
                 .disabled(!s.can_hire_people())
@@ -425,9 +465,19 @@ fn actions(s: &State, t: &'static Tokens, phone: bool) -> El {
     out
 }
 
+/// Ends the first run with nobody hired.
+pub(super) fn set_up_later(t: &'static Tokens, phone: bool) -> El {
+    Button::new("Set up later")
+        .variant(ButtonVariant::Ghost)
+        .size(button_size(phone, ButtonSize::Sm))
+        .build(t)
+        .key("onboarding-later")
+        .on_press(|s: &mut State| s.finish_crew_first_run())
+}
+
 /// One person: face, name and job, what they do, and their switch or how their hire is going.
-fn person_row(s: &State, t: &'static Tokens, at: usize, p: &Candidate, phone: bool) -> El {
-    let c = &t.colors;
+/// `told`: the line over the list says why they were not hired.
+fn person_row(s: &State, t: &'static Tokens, at: usize, p: &Candidate, told: bool, phone: bool) -> El {
     let running = s.first_run.crew.running;
     let mut words = col().key("words").grow(1.0).min_w(0.0).gap(if phone { 2.0 } else { 0.0 });
     let who = match (p.name.text.trim(), p.job.text.trim()) {
@@ -457,7 +507,10 @@ fn person_row(s: &State, t: &'static Tokens, at: usize, p: &Candidate, phone: bo
         Hire::Waiting => end.child(state_word(t, StatusTone::Muted, "Waiting", false, phone)),
         Hire::Hiring => end.child(state_word(t, StatusTone::Muted, "Hiring…", true, phone)),
         Hire::Hired => end.child(state_word(t, StatusTone::Success, "Hired", false, phone)),
-        Hire::Refused(_) => end.child(state_word(t, StatusTone::Danger, "Not hired", false, phone)),
+        Hire::Refused(_) => {
+            let tone = if told { StatusTone::Muted } else { StatusTone::Danger };
+            end.child(state_word(t, tone, "Not hired", false, phone))
+        }
         Hire::Failed(_) => end
             .child(state_word(t, StatusTone::Danger, "Not hired", false, phone))
             // A phone has no room for it beside the name.
@@ -476,11 +529,11 @@ fn person_row(s: &State, t: &'static Tokens, at: usize, p: &Candidate, phone: bo
     let out = col().key(format!("crew-meet-person-{at}")).w_full().child(line);
     let (why, again) = match &p.hire {
         Hire::Failed(why) => (why, true),
-        Hire::Refused(why) => (why, false),
+        Hire::Refused(why) if !told => (why, false),
         _ => return out,
     };
     // Under the row, so a phone gives it the whole width.
-    let why = text(why.clone()).key("why").font(small(phone, 400.0)).color(c.destructive).role("alert").wrap().w_full();
+    let why = refused(t, why.clone(), phone).key("why");
     out.child(
         col()
             .w_full()

@@ -239,6 +239,57 @@ fn the_crew_page_of_a_phone_leads_to_activity_settings_and_code() {
     assert!(!rt.state.in_crew());
 }
 
+/// A page of Settings starts 16 points under the bar of a phone, whichever it is.
+#[test]
+fn the_pages_of_settings_start_at_one_height_on_a_phone() {
+    let pages: [(fn(&mut State), &str); 3] = [
+        (crew::initiative_settings_scene, "crew-initiative-scroll"),
+        (crew::approval_settings_scene, "crew-approvals-scroll"),
+        (crew::apps_scene, "crew-apps-tools"),
+    ];
+    for (scene, page) in pages {
+        let rt = phone(scene);
+        let all = rt.elements();
+        let under = |e: &&rune::ElementInfo| e.path.contains(page) && (e.text.is_some() || e.key.as_deref() == Some("crew-apps-tools"));
+        let top = all.iter().filter(under).map(|e| e.rect[1]).fold(f32::MAX, f32::min);
+        assert_eq!(top, ui::mobile::HEADER + 16.0, "{page}");
+    }
+}
+
+/// On a phone a panel fills the window, so its bar and its title are those of a page.
+#[test]
+fn a_panel_over_a_phone_has_the_bar_of_a_page() {
+    let panels: [(fn(&mut State), &str); 3] = [
+        (crew::panel_scene, "crew-routine-panel-dialog"),
+        (crew::apps_sheet_scene, "crew-app-sheet-dialog"),
+        (crew::approval_rule_scene, "crew-rule-sheet-dialog"),
+    ];
+    for (scene, panel) in panels {
+        for (size, tall, words) in [(PHONE, ui::mobile::HEADER, 16.0), (DESKTOP, ui::shell::TOP_ROW, 12.0)] {
+            let mut s = State::default();
+            scene(&mut s);
+            let mut rt = runtime_with(s, size);
+            rt.settle_all();
+            rt.frame(0.016);
+            let all = rt.elements();
+            let panel_at = all.iter().find(|e| e.key.as_deref() == Some(panel)).expect(panel).rect;
+            let part = |key: &str| all.iter().find(|e| e.path.contains(panel) && e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} of {panel}"));
+            let title = part("title");
+            assert_eq!(part("header").rect[3], tall, "{panel} at {size:?}");
+            assert_eq!(title.text_style.as_ref().map(|style| style.size), Some(words), "{panel} at {size:?}");
+            if size == PHONE {
+                assert_eq!((panel_at[0], title.rect[0]), (0.0, 20.0), "{panel}: in line with the words under it");
+            }
+            // The words of a button without an edge stand in that line too.
+            if panel != "crew-rule-sheet-dialog" {
+                let foot = part("footer").path.clone();
+                let words = all.iter().find(|e| e.path.starts_with(&foot) && e.text.is_some()).expect("the button's words");
+                assert!((words.rect[0] - panel_at[0] - 20.0).abs() <= 1.0, "{panel} at {size:?}: {:?}", words.rect);
+            }
+        }
+    }
+}
+
 #[test]
 fn a_crew_without_people_says_so_on_its_page() {
     let mut rt = phone(crew::people_empty_scene);

@@ -10,7 +10,7 @@ use rune::{El, TextEdit, col, el, icon, row, text, text_input};
 use theme::Tokens;
 use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
-use ui::settings::{StatusTone, card, empty_state, status_word};
+use ui::settings::{StatusTone, card, empty_state, status_word, touch_empty_state};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Spinner, Switch, SwitchSize};
 
@@ -42,6 +42,11 @@ pub(super) fn tone_of(tone: Tone) -> StatusTone {
         Tone::Danger => StatusTone::Danger,
         Tone::Muted => StatusTone::Muted,
     }
+}
+
+/// The word for a server's state while a crew is hired: "On", as [`state_word`] has it here.
+pub(super) fn said(status: &servers::Status) -> &'static str {
+    if status.tone == Tone::Success { "On" } else { status.label }
 }
 
 /// An app's logo, the icon its server gives, or its letter in the app's colour. `id` is the
@@ -382,7 +387,8 @@ fn installed_list(s: &State, t: &'static Tokens, per_row: usize, phone: bool) ->
     }
     let all = |label: &str| button(t, "crew-apps-browse", label, ButtonVariant::Secondary, false, phone).on_press(|s: &mut State| s.crew_apps.tab = Tab::All);
     if acp.mcp_servers.is_empty() {
-        let empty = empty_state(t, "crew-apps-empty", "Plug", "No apps yet", "Add one, then choose who can use it.", Some(all("See all apps")));
+        let look = if phone { touch_empty_state } else { empty_state };
+        let empty = look(t, "crew-apps-empty", "Plug", "No apps yet", "Add one, then choose who can use it.", Some(all("See all apps")));
         return col().w_full().gap(24.0).child(empty).children(shelf(s, t, &s.crew_shelf(""), per_row, phone));
     }
     let query = s.mcp_ui.catalog.query.text.trim().to_lowercase();
@@ -399,7 +405,8 @@ fn installed_list(s: &State, t: &'static Tokens, per_row: usize, phone: bool) ->
     grid("crew-apps-grid", cards, per_row)
 }
 
-fn all_list(s: &State, t: &'static Tokens, per_row: usize, phone: bool) -> Vec<El> {
+/// Every app there is. `by_link`: the page's last line, which goes where the list has its button.
+fn all_list(s: &State, t: &'static Tokens, per_row: usize, phone: bool, by_link: &mut Option<El>) -> Vec<El> {
     let search = &s.mcp_ui.catalog.search;
     let results = match (search, search.shown()) {
         (Search::Failed, _) => {
@@ -463,6 +470,7 @@ fn all_list(s: &State, t: &'static Tokens, per_row: usize, phone: bool) -> Vec<E
         let (line, next) = if let Some(get) = whole_list {
             (format!("{line} {A_FEW}"), get)
         } else {
+            *by_link = None;
             let off = link_off(s);
             let link = button(t, "crew-apps-nothing-link", "Add by link", ButtonVariant::Secondary, off, phone);
             (line, pressed(link, off, |s| s.open_mcp_add_for(s.crew_apps_for())))
@@ -628,18 +636,19 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
     if let Some(reason) = s.crew_apps_view_only() {
         page = page.child(note(t, "crew-apps-view-only", reason.into(), false, None, phone));
     }
+    let mut link = Some(by_link(s, t, phone));
     page = match s.crew_apps.tab {
         Tab::Installed => page.child(installed_list(s, t, per_row, phone)),
-        Tab::All => page.children(all_list(s, t, per_row, phone)),
+        Tab::All => page.children(all_list(s, t, per_row, phone, &mut link)),
     };
-    page = page.child(by_link(s, t, phone));
+    page = page.children(link);
     let scroller = col()
         .key("crew-apps-scroll")
         .grow(1.0)
         .w_full()
         .min_h(0.0)
         .px(pad)
-        .pt(if phone { 12.0 } else { 24.0 })
+        .pt(if phone { 16.0 } else { 24.0 })
         .pb(40.0)
         .child(page)
         .scroll(rune::ScrollSpec { stick_bottom: false })

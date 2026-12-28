@@ -12,7 +12,7 @@ use ui::settings::{StatusTone, card};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::first_run::{Path, Step};
-use super::first_run_view::{button_size, footer, heading, named, note, small, state_word};
+use super::first_run_view::{button_size, footer, heading, named, note, phone_foot, set_up_later, small, state_word};
 use crate::State;
 use crate::first_run_agents::{icon_data, tone};
 
@@ -71,8 +71,8 @@ impl State {
     }
 }
 
-/// The step's words, rows and way on.
-pub(super) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
+/// The step's words and rows, and its way on: on a phone that is the page's foot.
+pub(super) fn step(s: &State, t: &'static Tokens, phone: bool) -> (El, Option<El>) {
     let ui = &s.first_run.agents_step;
     let entries = s.onboarding_entries();
     let saved: Vec<String> = s.session.composer.agents.iter().map(|a| a.id.clone()).collect();
@@ -144,28 +144,23 @@ pub(super) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
 
     let nobody = !ui.checking && !undecided && chosen.is_none();
     let body = "Use a plan you already pay for. Troupe never sees your password. You can add more later, and pick one for each teammate.";
-    col()
+    let page = col()
         .gap(20.0)
         .child(heading(t, "Connect the AI your crew thinks with", note(t, body, phone)))
-        .child(content)
-        .child(way_on(s, t, chosen, nobody, phone))
+        .child(content);
+    let missing = nobody.then(|| note(t, "Connect one to continue", phone));
+    let (later, next) = (set_up_later(t, phone), next_button(s, t, chosen, phone));
+    if phone {
+        return (page, Some(phone_foot(missing.map(El::w_full), [next, later])));
+    }
+    (page.child(footer().children(missing).child(later).child(next)), None)
 }
 
-/// "Set up later" and Continue.
-fn way_on(s: &State, t: &'static Tokens, chosen: Option<&SupportedEntry>, nobody: bool, phone: bool) -> El {
-    let mut end = footer();
-    if nobody {
-        end = end.child(note(t, "Connect one to continue", phone));
-    }
-    let later = Button::new("Set up later")
-        .variant(ButtonVariant::Ghost)
-        .size(button_size(phone, ButtonSize::Sm))
-        .build(t)
-        .key("onboarding-later")
-        .on_press(|s: &mut State| s.finish_crew_first_run());
+/// Goes on with the AI that is picked.
+fn next_button(s: &State, t: &'static Tokens, chosen: Option<&SupportedEntry>, phone: bool) -> El {
     let words = chosen.map_or("Continue".to_owned(), |e| format!("Continue with {}", rules::crew_name(&e.id, &e.agent_name)));
     let id = chosen.map(|e| e.id.clone());
-    let next = Button::new(words)
+    Button::new(words)
         .size(button_size(phone, ButtonSize::Sm))
         .disabled(chosen.is_none() || s.first_run.agents_step.meet_after_save)
         .build(t)
@@ -177,8 +172,7 @@ fn way_on(s: &State, t: &'static Tokens, chosen: Option<&SupportedEntry>, nobody
                 s.first_run.agents_step.sign_in_after_save = None;
                 s.onboarding_crew_agent(id);
             }
-        });
-    end.child(later).child(next)
+        })
 }
 
 /// One AI: its logo, its name over who uses it, its state, and the one press that is left to do.
@@ -194,6 +188,12 @@ fn ai_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool, p
     let failed = step.failed.get(&entry.id).filter(|_| !busy && status == Status::Installable);
     let why = failed.cloned().or_else(|| rules::crew_why(&name, status));
     let why_open = why.is_some() && step.guides.contains(&entry.id);
+    let trouble = failed.map(|_| {
+        let line = format!("{name} couldn't be set up. Try again.");
+        text(line).key("detail").font(small(phone, 400.0)).color(c.destructive).role("alert").wrap().w_full()
+    });
+    // A phone has no room for it beside the buttons, so it goes under the row.
+    let (beside, mut under) = if phone { (None, trouble) } else { (trouble, None) };
 
     let mut words = col()
         .key("words")
@@ -201,9 +201,8 @@ fn ai_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool, p
         .min_w(0.0)
         .gap(if phone { 2.0 } else { 0.0 })
         .child(named(t, name.clone(), phone).single_line().truncate().w_full());
-    if failed.is_some() {
-        let line = format!("{name} couldn't be set up. Try again.");
-        words = words.child(text(line).key("detail").font(small(phone, 400.0)).color(c.destructive).role("alert").wrap().w_full());
+    if let Some(trouble) = beside {
+        words = words.child(trouble);
     } else if let Some(detail) = rules::crew_detail(&entry.id, status, sign_in, account.as_ref().map(|a| a.name.as_str())) {
         words = words.child(note(t, detail, phone).key("detail").single_line().truncate().w_full());
     }
@@ -243,20 +242,22 @@ fn ai_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool, p
     };
     if let Some(label) = label {
         let id = entry.id.clone();
-        end = end.child(
-            Button::new(label)
-                .variant(ButtonVariant::Secondary)
-                .size(button_size(phone, ButtonSize::Xs))
-                .build(t)
-                .key(format!("onboarding-agent-action-{}", entry.id))
-                .label(format!("{label}: {name}"))
-                .on_press(move |s: &mut State| if status == Status::NeedsSignIn { s.onboarding_open_sign_in(&id) } else { s.crew_set_up_ai(&id) }),
-        );
+        let action = Button::new(label)
+            .variant(ButtonVariant::Secondary)
+            .size(button_size(phone, ButtonSize::Xs))
+            .build(t)
+            .key(format!("onboarding-agent-action-{}", entry.id))
+            .label(format!("{label}: {name}"))
+            .on_press(move |s: &mut State| if status == Status::NeedsSignIn { s.onboarding_open_sign_in(&id) } else { s.crew_set_up_ai(&id) });
+        match under.take() {
+            Some(trouble) => under = Some(col().key("trouble").w_full().gap(8.0).items_start().px(14.0).pb(12.0).child(trouble).child(action)),
+            None => end = end.child(action),
+        }
     }
 
     let logo = row().key("icon").size(24.0, 24.0).center().child(crate::agent_icons::view(s, t, &icon_data(entry), 16.0));
     let line = row().w_full().min_h(if phone { 64.0 } else { 52.0 }).px(14.0).py(8.0).gap(12.0).items_center().child(logo).child(words).child(end);
-    let mut out = col().key(format!("agent-{}", entry.id)).label(name.clone()).w_full().child(line);
+    let mut out = col().key(format!("agent-{}", entry.id)).label(name.clone()).w_full().child(line).children(under);
     if why_open {
         let mut more = col().key("why").w_full().gap(8.0).items_start().pl(50.0).pr(14.0).pb(12.0).child(note(t, why.unwrap_or_default(), phone).w_full());
         if let Status::NeedsRuntime(runtime) = status {

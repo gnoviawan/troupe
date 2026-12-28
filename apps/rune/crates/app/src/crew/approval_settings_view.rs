@@ -70,15 +70,10 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
     let ui = &s.crew_ui.approval_settings;
     let free = free_rows(s, t, phone);
     let count = (ui.rules_support == Support::Yes && s.crew.loaded).then(|| free.len() + ui.shown_rules().count()).filter(|n| *n > 0);
+    let first = section(t, phone, "Without asking", count, rules_note(s), rules_card(s, t, phone, free));
     page = page
-        .child(section(
-            t,
-            phone,
-            "Without asking",
-            count,
-            rules_note(s),
-            rules_card(s, t, phone, free),
-        ))
+        // Every page of Settings starts at one height under a phone's bar.
+        .child(if phone { first.pt(16.0) } else { first })
         .child(section(
             t,
             phone,

@@ -22,6 +22,7 @@ code-crew-groups
 code-crew-hire-profile
 code-crew-home
 code-crew-home-empty
+code-crew-home-light
 code-crew-menu
 code-crew-new-group
 code-crew-palette
@@ -81,6 +82,7 @@ crew-approval-two
 crew-approval-unseen
 crew-apps
 crew-apps-all
+crew-apps-all-light
 crew-apps-connect
 crew-apps-connect-details
 crew-apps-empty
@@ -136,6 +138,7 @@ crew-first-meet
 crew-first-refused
 crew-first-refused-all
 crew-first-suggested
+crew-first-suggested-light
 crew-from-code 1440x900
 crew-group
 crew-group-about
@@ -207,6 +210,7 @@ crew-hire-apps
 crew-hire-form
 crew-hire-instead
 crew-hire-jobs
+crew-hire-light
 crew-hire-no-agent
 crew-hire-no-apps
 crew-hire-reconnected
@@ -256,6 +260,7 @@ crew-question-explained
 crew-question-light
 crew-rail 1440x900
 crew-rail-folded 1440x900
+crew-rail-light 1440x900
 crew-rail-phone 390x844 320x640
 crew-routine-31st
 crew-routine-31st-saved

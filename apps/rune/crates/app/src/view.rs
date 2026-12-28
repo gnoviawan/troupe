@@ -328,17 +328,22 @@ fn toast_inset(s: &State, desktop: bool) -> [f32; 2] {
     [right, bottom + notice.map_or(0.0, |[_, h]| h + ui::overlay::toast::GAP)]
 }
 
+/// What a page keeps at the window's bottom edge: its own buttons, or the tabs of a phone.
+const PAGE_FEET: [&str; 3] = ["crew-hire-foot", "onboarding-foot", "crew-phone-tabs"];
+
 /// The corner toasts sit in, `[right, bottom]`: the phone shell keeps the plain inset, unless the
 /// privacy notice shows, which stays until the user closes it; the desktop clears the tool strip.
 /// Both rise above a composer docked under the stack ([`ui::overlay::toast::inset_clear_of`]),
-/// from last frame's layout.
+/// from last frame's layout. The foot of a page ([`PAGE_FEET`]) lifts them on a phone too.
 fn toast_corner(s: &State, desktop: bool) -> [f32; 2] {
     use ui::overlay::toast::{INSET, inset_clear_of};
-    let clears = desktop || s.session.privacy.notice.open;
-    let (Some(window), true) = (rune::memo::layout_size("overlay-root"), clears) else { return [INSET, INSET] };
-    let composers: Vec<[f32; 4]> = s.session.composer.attach.shown.borrow().iter().filter_map(|host| rune::memo::window_layout(&format!("{}-tray", host.key()))).collect();
+    let Some(window) = rune::memo::layout_size("overlay-root") else { return [INSET, INSET] };
+    let mut under: Vec<[f32; 4]> = PAGE_FEET.into_iter().filter_map(rune::memo::window_layout).collect();
+    if desktop || s.session.privacy.notice.open {
+        under.extend(s.session.composer.attach.shown.borrow().iter().filter_map(|host| rune::memo::window_layout(&format!("{}-tray", host.key()))));
+    }
     let right = if desktop { INSET + ui::shell::TOOL_STRIP } else { INSET };
-    inset_clear_of(window, right, &composers)
+    inset_clear_of(window, right, &under)
 }
 
 /// The toasts' region, pinned to the bottom-right of what holds it ([`toast_inset`]). The

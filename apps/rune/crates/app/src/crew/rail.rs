@@ -116,7 +116,7 @@ pub fn body(
     } else {
         add.on_press(|s: &mut State| s.edit_crew_member(None))
     };
-    nav = nav.child(section(t, "Crew", hire_help(s, add), false));
+    nav = nav.child(section(t, "Crew", hire_help(s, add), collapsed, false));
     if s.crew.members.is_empty() {
         nav = nav.child(hire_row(s, t, collapsed));
     } else {
@@ -166,8 +166,19 @@ pub fn body(
 }
 
 /// A rail section's label and its action: the label sits 18 px from the rail's edge and the
-/// action's glyph lines up with the badges below it (mockup `.rsec`).
-pub(super) fn section(t: &'static Tokens, title: &str, action: El, phone: bool) -> El {
+/// action's glyph lines up with the badges below it (mockup `.rsec`). The folded rail has no room
+/// for the words: a line, then the action in line with the faces.
+pub(super) fn section(t: &'static Tokens, title: &str, action: El, collapsed: bool, phone: bool) -> El {
+    if collapsed {
+        return col()
+            .w_full()
+            .pt(8.0)
+            .pb(2.0)
+            .gap(6.0)
+            .items_center()
+            .child(shell::section_divider(t).pt(0.0).h(1.0))
+            .child(action.help_side(rune::Side::Right));
+    }
     let size = if phone { 15.0 } else { 12.0 };
     row()
         .w_full()

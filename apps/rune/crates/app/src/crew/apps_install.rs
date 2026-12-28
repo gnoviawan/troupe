@@ -12,7 +12,7 @@ use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 use ui::overlay::Dialog;
-use ui::settings::{Tone, card, toned_notice, toned_notice_with};
+use ui::settings::{Tone, card, toned_notice_with, touch_notice};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
@@ -181,7 +181,7 @@ fn consent(s: &State, t: &'static Tokens, filling: &Filling, plan: &Value, commi
             .map(|warning| consent_words(warning))
             .collect();
         if !lines.is_empty() {
-            body.push(toned_notice(t, &format!("crew-app-{key}"), tone, &lines.join("\n")));
+            body.push(told(t, &format!("crew-app-{key}"), tone, &lines.join("\n"), None, phone));
         }
     }
     let digest = plan["launchDigest"].as_str().unwrap_or_default();
@@ -191,7 +191,7 @@ fn consent(s: &State, t: &'static Tokens, filling: &Filling, plan: &Value, commi
     let old_list = matches!(&s.mcp_ui.catalog.status, CatalogStatus::Ready { catalog, .. } if sync_state(catalog) == "disabled");
     if old_list {
         let on = button(t, "turn-on-sync", "Turn updates on", ButtonVariant::Outline, false, phone).on_press(|s: &mut State| s.catalog_set_sync(true));
-        body.push(toned_notice_with(t, "sync-off", Tone::Info, "Troupe does not update its list of apps now, so this one can be old.", Some(on)));
+        body.push(told(t, "sync-off", Tone::Info, "Troupe does not update its list of apps now, so this one can be old.", Some(on), phone));
     }
     Shown {
         title: title(s, &filling.target.title),
@@ -264,16 +264,16 @@ fn done(s: &State, t: &'static Tokens, target: &Target, server: &Value, probe: O
     let signed_in = s.mcp_flag(&acp.mcp_oauth_connected, id);
     let (title, mut body) = match probe {
         None => (format!("Checking {app}"), vec![busy(t, "probing", format!("Asking {app} if it works…"), phone)]),
-        Some(Probe::SignInRequired) if signed_in => (format!("{app} is connected"), vec![toned_notice(t, "probe", Tone::Success, "Signed in.")]),
+        Some(Probe::SignInRequired) if signed_in => (format!("{app} is connected"), vec![told(t, "probe", Tone::Success, "Signed in.", None, phone)]),
         Some(probe @ Probe::SignInRequired) => {
             let connecting = s.mcp_flag(&acp.mcp_oauth_connecting, id);
             (format!("Sign in to {app}"), sign_in(s, t, id, connecting, &probe_words(probe, app, who), phone))
         }
         Some(probe @ Probe::Connected(_)) => {
-            (format!("{app} is connected"), vec![toned_notice(t, "probe", Tone::Success, &probe_words(probe, app, who))])
+            (format!("{app} is connected"), vec![told(t, "probe", Tone::Success, &probe_words(probe, app, who), None, phone)])
         }
         Some(probe @ Probe::Disconnected(raw)) => {
-            let mut body = vec![toned_notice(t, "probe", Tone::Warning, &probe_words(probe, app, who))];
+            let mut body = vec![told(t, "probe", Tone::Warning, &probe_words(probe, app, who), None, phone)];
             if let Some(raw) = raw.as_deref().filter(|raw| !raw.is_empty()) {
                 let raw = quiet(t, phone, raw).wrap_anywhere().key("crew-app-raw");
                 body.push(details(s, t, &format!("probe {id}"), "Details", false, raw, phone));
@@ -304,6 +304,11 @@ fn done(s: &State, t: &'static Tokens, target: &Target, server: &Value, probe: O
     Shown { title, line: from_the_list(s, target), body, footer }
 }
 
+/// A banner, with the button that resolves it.
+fn told(t: &Tokens, key: &str, tone: Tone, words: &str, action: Option<El>, phone: bool) -> El {
+    if phone { touch_notice(t, key, tone, words, action) } else { toned_notice_with(t, key, tone, words, action) }
+}
+
 /// The sign-in of a new app: waiting on the browser, failed, or not started.
 fn sign_in(s: &State, t: &'static Tokens, id: &str, connecting: bool, needed: &str, phone: bool) -> Vec<El> {
     if connecting {
@@ -312,10 +317,10 @@ fn sign_in(s: &State, t: &'static Tokens, id: &str, connecting: bool, needed: &s
     let error = s.mcp_ui.sign_in_errors.get(id);
     let button = button(t, "sign-in", if error.is_some() { "Try again" } else { "Sign in" }, ButtonVariant::Outline, false, phone)
         .on_press(|s: &mut State| s.install_sign_in());
-    let Some(raw) = error else { return vec![toned_notice_with(t, "probe", Tone::Info, needed, Some(button))] };
+    let Some(raw) = error else { return vec![told(t, "probe", Tone::Info, needed, Some(button), phone)] };
     let raw = quiet(t, phone, raw.as_str()).wrap_anywhere().key("crew-app-raw");
     vec![
-        toned_notice_with(t, "probe", Tone::Danger, SIGN_IN_FAILED, Some(button)),
+        told(t, "probe", Tone::Danger, SIGN_IN_FAILED, Some(button), phone),
         details(s, t, &format!("problem {id}"), "Details", false, raw, phone),
     ]
 }
@@ -362,7 +367,7 @@ fn failed(s: &State, t: &'static Tokens, target: &Target, failure: &rules::Failu
 fn granted(s: &State, t: &'static Tokens, member: &str, app: &str, phone: bool) -> Option<El> {
     let m = s.crew.members.iter().find(|m| m.id == member)?;
     if s.app_users(app).iter().any(|user| user.id == member) {
-        return Some(toned_notice(t, "crew-app-granted", Tone::Success, &format!("{} can use it now.", m.name)));
+        return Some(told(t, "crew-app-granted", Tone::Success, &format!("{} can use it now.", m.name), None, phone));
     }
     if s.crew_apps.grants.iter().any(|g| g.member == member && g.app == app && g.step != Step::Refused) {
         return Some(
@@ -380,5 +385,5 @@ fn granted(s: &State, t: &'static Tokens, member: &str, app: &str, phone: bool) 
     let (target, server) = (member.to_owned(), app.to_owned());
     let again = button(t, "crew-app-give", "Try again", ButtonVariant::Outline, reason.is_some(), phone)
         .on_press(move |s: &mut State| s.crew_apps_give(&target, &server));
-    Some(toned_notice_with(t, "crew-app-not-granted", Tone::Warning, &line, Some(again)))
+    Some(told(t, "crew-app-not-granted", Tone::Warning, &line, Some(again), phone))
 }

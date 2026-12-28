@@ -87,6 +87,12 @@ pub fn hire_scene(s: &mut State) {
     }
 }
 
+/// `--scene crew-hire-light`: the same in light mode.
+pub fn hire_light_scene(s: &mut State) {
+    hire_scene(s);
+    s.dark = false;
+}
+
 /// `--scene crew-hire-jobs`: nobody is picked yet, and Code has profiles to copy.
 pub fn hire_jobs_scene(s: &mut State) {
     members_scene(s);
@@ -269,6 +275,9 @@ pub fn first_scene(s: &mut State) {
 
 /// Code with the shared member rows above Projects.
 pub fn code_expanded_scene(s: &mut State) {
+    if s.session.projects.store.projects.is_empty() {
+        super::code_scenes::with_project(s);
+    }
     members_scene(s);
     s.crew.mode = model::crew::WorkspaceMode::Code;
     s.crew.code_rail_collapsed = false;

@@ -17,7 +17,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 use super::code_hire::{Profiles, Start};
 use super::code_home::crew_shortcut;
 use super::routines::RunsOf;
-use super::{approval_card, code_home_parts, member_view, rail, today, today_routines};
+use super::{approval_card, code_home_parts, member_view, rail, rail_marks, today, today_routines};
 use crate::State;
 use crate::ids::now_ms;
 
@@ -30,11 +30,13 @@ const SIDE: f32 = 40.0;
 const WIDE_ROWS: f32 = 600.0;
 const RUNS_ON: f32 = 110.0;
 const TODAY: f32 = 60.0;
+/// What the status keeps from the jobs of today beside it, over the 10 px between the columns.
+const APART: f32 = 14.0;
 
 pub(super) fn page(s: &State, t: &'static Tokens, phone: bool) -> El {
     let width = s.crew_ui.pane_width.get();
     let (side, top, max) = match (phone, s.crew.members.is_empty()) {
-        (true, _) => (16.0, 8.0, f32::MAX),
+        (true, _) => (16.0, 16.0, f32::MAX),
         (false, true) => (SIDE, 56.0, 960.0),
         (false, false) => (SIDE, 28.0, 1120.0),
     };
@@ -79,11 +81,10 @@ fn quiet(t: &Tokens, words: impl Into<String>, phone: bool) -> El {
     text(words.into()).font(sans(small(phone), 400.0, 20.0)).color(t.colors.muted_foreground).wrap()
 }
 
+/// A phone's bar has the title already.
 fn heading(t: &Tokens, about: String, phone: bool) -> El {
-    col()
-        .gap(4.0)
-        .child(text("Crew").font(sans(22.0, 500.0, 28.0)).color(t.colors.foreground).role("heading"))
-        .child(quiet(t, about, phone).key("code-crew-home-about"))
+    let title = text("Crew").font(sans(22.0, 500.0, 28.0)).color(t.colors.foreground).role("heading");
+    col().gap(4.0).children((!phone).then_some(title)).child(quiet(t, about, phone).key("code-crew-home-about"))
 }
 
 fn workspace_button(s: &State, t: &'static Tokens, words: &'static str, variant: ButtonVariant, phone: bool) -> El {
@@ -321,9 +322,9 @@ pub(super) fn card_title(t: &Tokens, title: &str, phone: bool) -> El {
     )
 }
 
-/// How many routine runs `member` started today. Chat turns are not counted anywhere. None
+/// How many jobs a routine of `member` started today. Chat turns are not counted anywhere. None
 /// until the runs are read; "3+" when the host's list may not reach back to midnight.
-fn runs_today(s: &State, member: &str) -> Option<String> {
+fn jobs_today(s: &State, member: &str) -> Option<String> {
     let runs = s.crew_ui.routines.runs(&RunsOf::Today).filter(|runs| runs.loaded)?;
     let midnight = crate::ids::day_start(now_ms()) as i64;
     let count = runs
@@ -332,9 +333,9 @@ fn runs_today(s: &State, member: &str) -> Option<String> {
         .filter(|run| run.member_id == member && run.started_at >= midnight && run.status != RunStatus::Skipped)
         .count();
     Some(match (runs_cut(&runs.rows, midnight), count) {
-        (true, count) => format!("{count}+ runs"),
-        (false, 1) => "1 run".to_owned(),
-        (false, count) => format!("{count} runs"),
+        (true, count) => format!("{count}+ jobs"),
+        (false, 1) => "1 job".to_owned(),
+        (false, count) => format!("{count} jobs"),
     })
 }
 
@@ -348,6 +349,8 @@ fn table(s: &State, t: &'static Tokens, wide: bool, phone: bool) -> El {
             .build(t)
             .label("Crew settings, in the Crew workspace")
             .key("code-crew-settings")
+            // Its words end where the rows do.
+            .mr(if phone { -16.0 } else { -8.0 })
             .on_press(|s: &mut State| s.leave_code_for(model::crew::CrewPage::Settings)),
     );
     let head = wide.then(|| {
@@ -356,8 +359,8 @@ fn table(s: &State, t: &'static Tokens, wide: bool, phone: bool) -> El {
             .child(el().w(24.0))
             .child(word("Name").grow(1.0).flex_basis(0.0))
             .child(word("Runs on").w(RUNS_ON))
-            .child(word("Today").w(TODAY).align(rune::Align::End))
-            .child(word("Status").grow(1.2).flex_basis(0.0))
+            .child(word("Today").w(TODAY).align(rune::Align::End).mr(APART))
+            .child(word("Status").grow(1.2).flex_basis(0.0).align(rune::Align::End))
     });
     // The column names stand on the first row with no rule between.
     let rows = s.crew.members.iter().enumerate().map(|(n, m)| {
@@ -383,9 +386,9 @@ fn member_row(s: &State, t: &'static Tokens, m: &CrewMemberView, wide: bool, pho
         .child(line(m.name.clone(), 500.0, c.foreground))
         .children((!under.is_empty()).then(|| line(under, 400.0, c.muted_foreground)));
     let state = match status(t, m, doing, phone) {
-        Some(state) if wide => Some(row().grow(1.2).flex_basis(0.0).min_w(0.0).child(state)),
+        Some(state) if wide => Some(row().grow(1.2).flex_basis(0.0).min_w(0.0).justify_end().child(state.key(format!("code-crew-status-{}", m.id)))),
         Some(state) => Some(state.shrink_by(0.0)),
-        None => wide.then(|| line(now.clone(), 400.0, c.muted_foreground).grow(1.2).flex_basis(0.0).min_w(0.0)),
+        None => wide.then(|| line(now.clone(), 400.0, c.muted_foreground).grow(1.2).flex_basis(0.0).min_w(0.0).align(rune::Align::End)),
     };
     let id = m.id.clone();
     row()
@@ -407,20 +410,21 @@ fn member_row(s: &State, t: &'static Tokens, m: &CrewMemberView, wide: bool, pho
             line(runs_on(s, m), 400.0, c.muted_foreground).w(RUNS_ON).key(format!("code-crew-ai-{}", m.id))
         }))
         .children(wide.then(|| {
-            let runs = runs_today(s, &m.id).unwrap_or_default();
-            line(runs, 400.0, c.muted_foreground).w(TODAY).align(rune::Align::End).key(format!("code-crew-runs-{}", m.id))
+            let jobs = jobs_today(s, &m.id).unwrap_or_default();
+            line(jobs, 400.0, c.muted_foreground).w(TODAY).align(rune::Align::End).mr(APART).key(format!("code-crew-runs-{}", m.id))
         }))
         .children(state)
         .on_press(move |s: &mut State| s.open_code_crew_member(&id))
 }
 
-/// The name of the AI a teammate thinks with, as its user knows it. Nothing for one this device has
-/// no name for.
+/// The name of the AI a teammate thinks with, as its user knows it. One the computer does not have
+/// is not set up; until its list is read nothing is said of it.
 fn runs_on(s: &State, m: &CrewMemberView) -> String {
     let brain = m.rest.get("brain").and_then(|brain| brain.get("agentId"));
     let agent = brain.and_then(serde_json::Value::as_str).unwrap_or_default();
     let name = s.session.composer.agents.iter().find(|a| a.id == agent).map_or("", |a| a.name.as_str());
-    model::setup::agents::crew_name(agent, name)
+    let name = model::setup::agents::crew_name(agent, name);
+    if name.is_empty() && s.session.composer.agents_read { "Not set up".to_owned() } else { name }
 }
 
 /// The last routine they finished this week: "Finished Weekly report, 2 h ago".
@@ -443,7 +447,7 @@ fn happening(s: &State, m: &CrewMemberView, doing: Doing) -> String {
             .pending()
             .find(|r| s.asks_in_own_chat(r, m))
             .map_or_else(|| "Waiting for your answer".to_owned(), |r| r.title.clone()),
-        Doing::Free if model::crew_intro::is_new(m, &s.rail.live.activity, now_ms() as u64) => "Just joined".to_owned(),
+        Doing::Free if rail_marks::just_hired(s, m) => "Just joined".to_owned(),
         Doing::Free => finished(s, &m.id).unwrap_or_else(|| "Free".to_owned()),
     }
 }

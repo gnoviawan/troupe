@@ -267,7 +267,7 @@ fn a_filled_hire_whose_page_went_waits_for_hire_someone() {
     assert_eq!((hired_name(&s), kept_said(&s)), (Some("Sari"), 1));
     s.open_code_hire(Start::Job);
     polled(&mut s);
-    assert_eq!((front(&s), hired_name(&s)), (Some(HIRE), Some("Sari")));
+    assert_eq!((front(&s), hired_name(&s), kept_said(&s)), (Some(HIRE), Some("Sari"), 0));
 
     let mut s = code();
     s.open_code_hire(Start::Job);
@@ -805,10 +805,48 @@ fn the_members_table_counts_todays_runs_and_settings_open_in_crew() {
     );
     let mut rt = runtime_with(s, DESKTOP);
     let runs = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("code-crew-runs-leo"));
-    assert_eq!(runs.and_then(|e| e.text).as_deref(), Some("2 runs"));
+    assert_eq!(runs.and_then(|e| e.text).as_deref(), Some("2 jobs"));
     tap(&mut rt, "code-crew-settings");
     assert!(rt.state.in_crew());
     assert_eq!(rt.state.crew.crew_page, model::crew::CrewPage::Settings);
+}
+
+/// What somebody did today and what they do now are apart, and the second ends where the row does.
+#[test]
+fn the_members_table_has_the_status_at_its_right_edge() {
+    let mut s = State::default();
+    crew::code_home_scene(&mut s);
+    let rt = runtime_with(s, DESKTOP);
+    let of = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}")).rect;
+    let (row, jobs, status) = (of("code-crew-row-leo"), of("code-crew-runs-leo"), of("code-crew-status-leo"));
+    assert!((status[0] + status[2] - (row[0] + row[2] - 16.0)).abs() <= 1.0, "{status:?} in {row:?}");
+    assert!(status[0] - (jobs[0] + jobs[2]) >= 24.0, "{jobs:?}, then {status:?}");
+}
+
+#[test]
+fn a_teammate_without_an_ai_is_not_set_up() {
+    for (read, words) in [(true, "Not set up"), (false, "")] {
+        let mut s = State::default();
+        crew::code_home_scene(&mut s);
+        s.session.composer.agents_read = read;
+        s.crew.members.iter_mut().filter(|m| m.id == "leo").for_each(|m| drop(m.rest.remove("brain")));
+        let rt = runtime_with(s, DESKTOP);
+        let ai = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("code-crew-ai-leo"));
+        assert_eq!(ai.and_then(|e| e.text).unwrap_or_default(), words, "the list of AIs was read: {read}");
+    }
+}
+
+#[test]
+fn a_phone_names_the_page_once() {
+    for (size, titles) in [(DESKTOP, 1), (PHONE, 0)] {
+        for scene in [crew::code_home_scene as fn(&mut State), crew::code_home_empty_scene] {
+            let mut s = State::default();
+            scene(&mut s);
+            let rt = runtime_with(s, size);
+            let large = |e: &rune::ElementInfo| e.text.as_deref() == Some("Crew") && e.role == "heading";
+            assert_eq!(rt.elements().iter().filter(|e| large(e)).count(), titles, "{size:?}");
+        }
+    }
 }
 
 #[test]

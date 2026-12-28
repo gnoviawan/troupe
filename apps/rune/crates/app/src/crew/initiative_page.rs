@@ -26,7 +26,7 @@ const WEEK: i64 = 7 * 24 * 3_600_000;
 pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Page {
     let mut page = col().w_full().max_w(900.0);
     if phone {
-        page = page.child(note(t, WHAT, true).pt(12.0));
+        page = page.child(note(t, WHAT, true).mt(16.0));
     } else {
         let title = text("Initiative").font(sans(22.0, 500.0, 28.0).tracking(-0.2)).color(t.colors.foreground);
         page = page.child(col().gap(4.0).pb(16.0).child(title.role("heading")).child(note(t, WHAT, false)));
@@ -108,6 +108,7 @@ fn member_row(
     col()
         .key(format!("crew-initiative-row-{}", m.id))
         .w_full()
-        .child(line.child(level.shrink_by(0.0)))
+        // As wide for every level, so the boxes of the list stand under each other.
+        .child(line.child(level.shrink_by(0.0).min_w(if phone { 104.0 } else { 96.0 }).justify_between()))
         .children(why.map(|why| under(error(t, why, phone).key("crew-initiative-level-error"))))
 }
