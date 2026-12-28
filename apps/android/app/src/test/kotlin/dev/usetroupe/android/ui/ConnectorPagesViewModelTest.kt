@@ -3,6 +3,7 @@ package dev.usetroupe.android.ui
 import dev.usetroupe.android.core.data.connectors.ConnectorStatus
 import dev.usetroupe.android.core.data.connectors.ConnectorsState
 import dev.usetroupe.android.core.model.AgentCapabilities
+import dev.usetroupe.android.core.model.Connector
 import dev.usetroupe.android.core.model.ConnectorLaunch
 import dev.usetroupe.android.core.model.McpCapabilities
 import dev.usetroupe.android.fakes.ConnectorComputer
@@ -306,7 +307,7 @@ class ConnectorPagesViewModelTest {
         val works = ConnectorsMapping.worksWith(linear, agents, known)
         assertEquals(listOf("Claude Code") to listOf("OpenCode"), works.agents.map { it.name } to works.not)
 
-        val command = ConnectorsMapping.worksWith(linear.copy(launch = ConnectorLaunch.Command("npx")), agents, known)
+        val command = ConnectorsMapping.worksWith(checkNotNull(Connector.create("id-files", "Files", ConnectorLaunch.Command("npx"))), agents, known)
         assertTrue(command.everyone)
         assertEquals(listOf("Claude Code", "OpenCode", "Quiet"), command.agents.map { it.name })
     }

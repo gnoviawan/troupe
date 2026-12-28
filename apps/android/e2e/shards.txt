@@ -109,3 +109,7 @@ connectors-composer 4 120
 
 # shard 9 (V17)
 install-request 9 110
+
+# shard 7 (V31)
+connectors-settings 7 120
+connector-sign-in 7 60
