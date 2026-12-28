@@ -639,6 +639,7 @@ fn a_tab_that_waits_for_its_save_stays_open_when_its_project_is_left() {
     closing_in_the_first_pane(&mut s);
     let before = tabs(&s);
     activate_project(&mut s, "project-b", "/q", Vec::new(), Vec::new(), "");
+    s.sync_editors();
     assert!(s.session.editor_host.closing.is_empty(), "nobody is told how the save ends");
     s.editor_fetched(Fetch::FileWrite { path: "/p/a.md".into(), content: "ab".into() }, refused());
     s.activate_workspace("project-a", None);
