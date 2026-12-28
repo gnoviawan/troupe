@@ -94,6 +94,8 @@ data class FileDiffUiState(
     val file: ChangedFile,
     /** One list of hunks per edit with text on this phone, oldest first. */
     val edits: List<List<DiffHunk>>,
+    /** What stands over each of [edits]; without them they are numbered, and one alone has no line of its own. */
+    val labels: List<String> = emptyList(),
     /** Edits to this file whose lines never reached this phone. */
     val missing: Int = 0,
     /** 1-based place of [file] in the chat's changed files, and how many there are. */
@@ -262,7 +264,7 @@ private const val MAX_HANG = 12
 private sealed interface DiffItem {
     val key: String
 
-    data class Label(override val key: String, val index: Int, val total: Int) : DiffItem
+    data class Label(override val key: String, val text: String, val first: Boolean) : DiffItem
 
     data class Fold(override val key: String, val count: Int) : DiffItem
 
@@ -272,9 +274,10 @@ private sealed interface DiffItem {
 }
 
 /** Each edit's hunks in order; a hunk's unchanged run above it is a fold until [opened] names it. */
-private fun diffItems(edits: List<List<DiffHunk>>, opened: Set<String>): List<DiffItem> = buildList {
+private fun diffItems(edits: List<List<DiffHunk>>, labels: List<String>, opened: Set<String>): List<DiffItem> = buildList {
     edits.forEachIndexed { e, hunks ->
-        if (edits.size > 1) add(DiffItem.Label("e$e", e, edits.size))
+        val label = labels.getOrNull(e) ?: "Change ${e + 1} of ${edits.size}".takeIf { edits.size > 1 }
+        if (label != null) add(DiffItem.Label("e$e", label, first = e == 0))
         hunks.forEachIndexed { h, hunk ->
             val id = "e$e-h$h"
             when {
@@ -320,7 +323,7 @@ private class CodeScroll {
 @Composable
 private fun DiffBody(path: String, state: FileDiffUiState, wrap: Boolean) {
     var opened by remember(path) { mutableStateOf(emptySet<String>()) }
-    val rows = remember(state.edits, opened) { diffItems(state.edits, opened) }
+    val rows = remember(state.edits, state.labels, opened) { diffItems(state.edits, state.labels, opened) }
     val (longest, lastLine) = remember(state.edits) {
         var chars = 0
         var number = 0
@@ -391,12 +394,12 @@ private fun DiffBody(path: String, state: FileDiffUiState, wrap: Boolean) {
 private fun EditLabel(item: DiffItem.Label) {
     val colors = TroupeTheme.colors
     Text(
-        "Change ${item.index + 1} of ${item.total}",
+        item.text,
         style = TroupeTheme.typography.caption,
         color = colors.mutedForeground,
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (item.index > 0) Modifier.hairlineTop(colors.border.copy(alpha = 0.6f), TroupeHairline.Regular) else Modifier)
+            .then(if (!item.first) Modifier.hairlineTop(colors.border.copy(alpha = 0.6f), TroupeHairline.Regular) else Modifier)
             .padding(horizontal = 14.dp, vertical = 10.dp)
             .semantics { heading() },
     )

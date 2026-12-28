@@ -14,6 +14,7 @@ import dev.usetroupe.android.feature.chat.files.FileViewEvent
 import dev.usetroupe.android.feature.chat.files.FileViewUiState
 import dev.usetroupe.android.feature.chat.files.MarkdownMode
 import dev.usetroupe.android.feature.chat.files.SaveState
+import dev.usetroupe.android.feature.chat.work.DiffLineType
 import dev.usetroupe.android.feature.chat.work.FileDiffUiState
 import dev.usetroupe.android.feature.projects.files.FilesEvent
 import dev.usetroupe.android.feature.projects.files.FilesSegment
@@ -664,6 +665,26 @@ class FilesViewModelTest {
         backgroundScope.launch { h.vm.gitDiff("README.md", staged = false).collect { diff = it } }
         assertEquals(2, diff?.total)
         assertEquals("docs/guide.md", listOfNotNull(diff?.previous, diff?.next).single())
+    }
+
+    @Test
+    fun aFileStagedInPartThatGoesInWholeShowsBothItsDiffs() = runTest(main.dispatcher) {
+        val h = harness()
+        h.host.disk["README.md"] = "first half"
+        h.host.stage(root, "README.md")
+        h.host.disk["README.md"] = "first half\nsecond half"
+        h.look()
+        var diff: FileDiffUiState? = null
+        backgroundScope.launch { h.vm.gitDiff("README.md", staged = false).collect { diff = it } }
+        assertEquals(listOf("Staged", "Not staged"), diff?.labels)
+        assertEquals(
+            listOf(listOf("first half"), listOf("first half", "second half")),
+            diff?.edits?.map { hunks -> hunks.flatMap { it.lines }.filter { it.type == DiffLineType.Added }.map { it.text } },
+        )
+
+        backgroundScope.launch { h.vm.gitDiff("README.md", staged = true).collect { diff = it } }
+        assertEquals(1, diff?.edits?.size)
+        assertEquals(emptyList<String>(), diff?.labels)
     }
 
     @Test

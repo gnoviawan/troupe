@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.chat.work
 
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -66,6 +67,15 @@ class DiffScreenshotTest {
         composeRule.onNodeWithText("13 unchanged lines").performClick()
         composeRule.waitForIdle()
         capture("d-diff_unfolded")
+    }
+
+    @Test fun aFileStagedInPart() {
+        val second = diffHunks(LoginSpecDiff.new, LoginSpecDiff.new.replace("5_000", "10_000"))
+        show(dark = true, wrap = true, state = loginSpec.copy(edits = listOf(second) + loginSpec.edits, labels = listOf("Staged", "Not staged")))
+        composeRule.onNodeWithText("Staged").assertIsDisplayed()
+        composeRule.onNodeWithText("Not staged").assertIsDisplayed()
+        composeRule.onNodeWithText("Change 1 of 2").assertDoesNotExist()
+        capture("d-diff_staged_in_part")
     }
 
     @Test fun twoEdits() {

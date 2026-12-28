@@ -232,6 +232,7 @@ class TerminalConnection(
     /** Closes the socket and stops following the host for good. PTYs keep running. */
     fun close() {
         scope.launch {
+            following = false
             failJournal()
             live.value?.teardown()
             scope.cancel()
@@ -254,8 +255,11 @@ class TerminalConnection(
         sendResize(socket, terminalId, cols, rows)
     }
 
-    internal fun kill(terminalId: String) {
-        submit(Command(TerminalRequestType.Kill, TerminalCodec.payload(TerminalIdPayload.serializer(), TerminalIdPayload(terminalId)), newCommandId()))
+    /** Waits for the next socket when this one is gone; false when the host refused, or can no longer be reached. */
+    internal suspend fun kill(terminalId: String): Boolean {
+        val command = Command(TerminalRequestType.Kill, TerminalCodec.payload(TerminalIdPayload.serializer(), TerminalIdPayload(terminalId)), newCommandId())
+        submit(command)
+        return command.result.await() is TerminalFrame.Ok
     }
 
     internal fun detach(terminalId: String, sink: AttachSink) {

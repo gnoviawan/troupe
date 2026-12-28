@@ -98,7 +98,6 @@ private data class SnapshotsUi(
     val expandedId: String? = null,
     val saveFirst: Boolean = true,
     val saveDraft: String? = null,
-    val busy: Boolean = false,
     val toast: ToastMessage? = null,
 )
 
@@ -137,6 +136,10 @@ class TerminalViewModel(
 
     /** Terminals closed here that the host still lists until it sweeps an exited PTY. */
     private val closed = MutableStateFlow<Set<String>>(emptySet())
+    private val closing = HashSet<String>()
+
+    /** Projects whose screens are being saved or restored. Going to another project and back does not end that. */
+    private val working = MutableStateFlow<Set<Place>>(emptySet())
     private val exitedAt = HashMap<String, Long>()
     private val trackers = HashMap<String, LineTracker>()
     private var follow: Job? = null
@@ -215,10 +218,11 @@ class TerminalViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIBED_MS), null)
 
-    val snapshots: StateFlow<SnapshotsUiState> = combine(shell, notes, list, snapUi) { sh, n, l, ui ->
+    val snapshots: StateFlow<SnapshotsUiState> = combine(shell, notes, list, snapUi, working) { sh, n, l, ui, busy ->
+        val at = placeOf(sessions.activeHostId.value, sh.project?.id)
         SnapshotsUiState(
             projectName = sh.project?.name,
-            snapshots = TerminalMapping.snapshots(placeOf(sessions.activeHostId.value, sh.project?.id)?.let(n::get)?.snapshots.orEmpty(), clock(), zone, locale),
+            snapshots = TerminalMapping.snapshots(at?.let(n::get)?.snapshots.orEmpty(), clock(), zone, locale),
             expandedId = ui.expandedId,
             openTerminals = l.rows.size,
             runningNames = l.rows.filter { it.status == TerminalStatusUi.Live }.map { it.name },
@@ -226,7 +230,7 @@ class TerminalViewModel(
             saveDraft = ui.saveDraft,
             readOnly = l.readOnly,
             away = l.away,
-            busy = ui.busy,
+            busy = at in busy,
             toast = ui.toast,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIBED_MS), SnapshotsUiState())
@@ -531,13 +535,30 @@ class TerminalViewModel(
 
     private fun sheet(sheet: SessionSheet?) = view.update { it.copy(sheet = sheet) }
 
+    /** It stays in the list until the computer has ended it: one that is only gone from the phone runs on there. */
     private fun close(t: OpenTerminal) {
-        t.handle.kill()
-        hub.value?.forget(t.id)
-        closed.update { it + t.id }
-        editNotes(t) { it.copy(names = it.names - t.id) }
         sheet(null)
-        _nav.tryEmit(TerminalNav.Back)
+        val h = hub.value ?: return
+        val at = placeOf(t) ?: return
+        if (t.handle.screen.value.status !is TerminalStatus.Exited) {
+            if (isAway()) return tell(t, AwayWords.refused(computer()), error = true)
+            if (h.link.value !is TerminalLinkState.Live) tell(t, "Closes once ${computer()} is connected.")
+        }
+        if (!closing.add(t.id)) return
+        viewModelScope.launch {
+            val ended = t.handle.kill()
+            closing -= t.id
+            if (!ended) return@launch tell(t, "${computer()} did not close this terminal. Try again.", error = true)
+            h.forget(t.id)
+            closed.update { it + t.id }
+            editNotes(at) { it.copy(names = it.names - t.id) }
+            if (onScreen.value == t.id) _nav.tryEmit(TerminalNav.Back)
+        }
+    }
+
+    /** Where the person is: on [t], or back on the list. */
+    private fun tell(t: OpenTerminal, text: String, error: Boolean = false) {
+        if (onScreen.value == t.id) view.update { it.copy(toast = toast(text, error = error)) } else toastOnList(text, error)
     }
 
     /** A new shell in the exited one's folder under its name; the exited one leaves the list. */
@@ -588,7 +609,7 @@ class TerminalViewModel(
         val draft = snapUi.value.saveDraft ?: return
         val at = placeNow() ?: return
         val rows = list.value.rows
-        busy {
+        busy(at) {
             val saved = capture(draft.trim().ifEmpty { TerminalMapping.savedName(clock(), zone, locale) }, at, rows)
             editNotes(at) { it.copy(snapshots = listOf(saved) + it.snapshots) }
             if (placeNow() == at) snapUi.update { it.copy(saveDraft = null, toast = toast("Saved on this phone")) }
@@ -604,14 +625,14 @@ class TerminalViewModel(
         snapUi.update { it.copy(expandedId = null, toast = toast("Deleted “${oneLine(snapshot.name)}”", action = "Undo")) }
     }
 
-    private fun busy(block: suspend () -> Unit) {
-        if (snapUi.value.busy) return
-        snapUi.update { it.copy(busy = true) }
+    private fun busy(at: Place, block: suspend () -> Unit) {
+        if (at in working.value) return
+        working.update { it + at }
         viewModelScope.launch {
             try {
                 block()
             } finally {
-                snapUi.update { it.copy(busy = false) }
+                working.update { it - at }
             }
         }
     }
@@ -629,27 +650,37 @@ class TerminalViewModel(
         if (isAway()) return
         val rows = list.value.rows
         val saveFirst = snapUi.value.saveFirst
-        busy {
+        busy(at) {
             if (saveFirst && rows.isNotEmpty()) {
                 val before = capture("Before restoring ${snapshot.name}", at, rows)
                 editNotes(at) { it.copy(snapshots = listOf(before) + it.snapshots) }
             }
             for (row in rows) {
                 val handle = handleFor(h, at.projectId, row.id) ?: continue
-                handle.kill()
+                if (!handle.kill()) continue
                 h.forget(row.id)
                 closed.update { it + row.id }
             }
+            var refused: String? = null
             val names = HashMap<String, String>()
             for (saved in snapshot.terminals) {
                 val preface = saved.output.takeIf { it.isNotEmpty() }?.joinToString("\r\n", postfix = "\r\n")
                 val result = h.spawn(at.projectId, lastSize.first, lastSize.second, saved.cwd, preface)
-                if (result is OpenResult.Opened) names[result.terminal.id] = saved.name
+                when (result) {
+                    is OpenResult.Opened -> names[result.terminal.id] = saved.name
+                    is OpenResult.Failed -> refused = result.message
+                }
             }
             editNotes(at) { it.copy(names = it.names + names) }
             if (placeNow() != at) return@busy
+            val why = refused
+            if (why != null && names.isEmpty()) {
+                snapUi.update { it.copy(toast = toast("Nothing was restored. $why", error = true)) }
+                return@busy
+            }
             snapUi.update { it.copy(expandedId = null) }
-            toastOnList("Restored “${oneLine(snapshot.name)}”")
+            val part = if (why == null) "" else "${names.size} of ${snapshot.terminals.size} terminals of "
+            toastOnList("Restored $part“${oneLine(snapshot.name)}”", error = why != null)
             _nav.tryEmit(TerminalNav.Back)
         }
     }

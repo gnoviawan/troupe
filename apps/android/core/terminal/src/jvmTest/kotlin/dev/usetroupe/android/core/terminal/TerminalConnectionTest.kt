@@ -174,6 +174,38 @@ class TerminalConnectionTest {
     }
 
     @Test
+    fun aKillAskedWhileTheSocketIsAwayIsDoneAndAnsweredOnTheNextOne() = runTest {
+        val connection = connect()
+        advanceUntilIdle()
+        val session = spawned(connection)
+        host.conns.last().drop(1001)
+        runCurrent()
+        val killed = async { session.kill() }
+        runCurrent()
+        assertTrue(killed.isActive)
+        assertTrue(host.requests("kill").isEmpty())
+
+        advanceUntilIdle()
+        assertTrue(killed.await())
+        assertEquals(listOf("attach", "kill"), host.requests.filter { it.conn == 1 && it.type != "authenticate" }.map { it.type })
+        connection.close()
+    }
+
+    @Test
+    fun aKillNoComputerCanAnswerIsNotDone() = runTest {
+        val routes = MutableStateFlow<HostRoute?>(route)
+        val connection = TerminalConnection(host.device("a"), routes, dispatcher = StandardTestDispatcher(testScheduler), random = Random(7))
+        advanceUntilIdle()
+        val session = spawned(connection)
+        routes.value = null
+        advanceUntilIdle()
+        val killed = async { session.kill() }
+        advanceUntilIdle()
+        assertEquals(false, killed.await())
+        connection.close()
+    }
+
+    @Test
     fun aHoleInTheSequenceReattaches() = runTest {
         val connection = connect()
         advanceUntilIdle()

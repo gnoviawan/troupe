@@ -38,7 +38,8 @@ interface TerminalHandle {
 
     fun clear()
 
-    fun kill()
+    /** Ends the PTY for every device. True once the computer said so, or when it had ended before. */
+    suspend fun kill(): Boolean
 
     /** Stops following the terminal here; the PTY keeps running. */
     fun close()
@@ -175,7 +176,7 @@ private class SessionHandle(private val session: TerminalSession) : TerminalHand
 
     override fun clear() = session.clear()
 
-    override fun kill() = session.kill()
+    override suspend fun kill(): Boolean = session.kill()
 
     override fun close() = session.close()
 
