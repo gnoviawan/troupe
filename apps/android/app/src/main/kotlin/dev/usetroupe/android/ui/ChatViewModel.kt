@@ -523,7 +523,7 @@ class ChatViewModel(
             projection = projection,
             entries = i.entries,
             agentLogo = chatLogo,
-        ).copy(canReply = false)
+        ).copy(canReply = false, canOpenGit = ShellMapping.projectOf(i.chat, i.projects) != null)
         val dispatch = p.projection?.calls?.firstOrNull { it.toolCallId == dispatchId }
         val transcript = ChatMapping.transcript(lens?.model, opened, OlderHistoryPhase.Idle, projectName = null, quick = false, projection = projection)
         val status = dispatch?.let { call -> i.model?.let { WorkMapping.subagentStatusIn(it, call, agentLive) } }

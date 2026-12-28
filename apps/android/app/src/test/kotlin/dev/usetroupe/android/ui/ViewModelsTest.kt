@@ -424,6 +424,20 @@ class ViewModelsTest {
     }
 
     @Test
+    fun onlyAChatOfAProjectInUseOffersOpenInGit() = runTest(main.dispatcher) {
+        val projects = Fixtures.projects.copy(projects = Fixtures.projects.projects.map { if (it.id.value == "p-api") it.copy(archived = true) else it })
+        val ws = FakeWorkspace(projects = projects)
+        val vm = ChatViewModel(FakeSessions(ws), InMemoryLastPlaceStore(), compute = main.dispatcher)
+        backgroundScope.launch { vm.work.collect {} }
+        val offered = listOf("c1", "c3", "c4").map { id ->
+            vm.show(id)
+            runCurrent()
+            vm.work.value.canOpenGit
+        }
+        assertEquals("in use, archived, quick", listOf(true, false, false), offered)
+    }
+
+    @Test
     fun aViewOnlyPhoneHasNoProjectActions() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
         val vm = shell(ws, FakeSessions(ws, LinkState.Connected(write = false)))
