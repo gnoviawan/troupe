@@ -93,7 +93,7 @@ impl ServerTools {
                 ..
             } => (ServerStatus::Unavailable, Some(reason), Vec::new()),
             Listing::Failed {
-                failure: McpFailure::UnknownTool,
+                failure: McpFailure::UnknownTool | McpFailure::NotReadOnly,
                 ..
             }
             | Listing::Pending => (
@@ -176,6 +176,11 @@ impl McpTools {
     /// The enabled server `server_id` names, by id or alias.
     pub fn server(&self, project_id: &str, server_id: &str) -> Option<McpServerEntry> {
         find_server(&self.servers(project_id), server_id).cloned()
+    }
+
+    /// The project's folder, where its stdio servers start.
+    pub fn root(&self, project_id: &str) -> Option<std::path::PathBuf> {
+        (self.roots)(project_id)
     }
 
     pub fn client(&self) -> &Arc<dyn McpClient> {
@@ -297,7 +302,8 @@ impl McpTools {
         self.keep(project_id, server, listing);
     }
 
-    async fn list(&self, project_id: &str, server: &McpServerEntry) -> Listing {
+    /// Lists `server` now, within [`LISTING_DEADLINE`], and keeps the result.
+    pub async fn list(&self, project_id: &str, server: &McpServerEntry) -> Listing {
         let started = std::time::Instant::now();
         let root = (self.roots)(project_id);
         let listed = tokio::time::timeout(

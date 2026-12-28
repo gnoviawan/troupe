@@ -33,6 +33,86 @@ fn ssh_session_requests_never_share_a_key_with_an_acp_session() {
 }
 
 #[test]
+fn what_waits_for_an_app_or_a_chat_does_not_queue_with_crew_changes() {
+    let key = |type_| entity_key(&request(type_, json!({"memberId": "ana"})));
+    for type_ in [
+        "crew_app_checks",
+        "crew_app_sample",
+        "crew_look_save",
+        "crew_idea_start",
+    ] {
+        assert_eq!(key(type_), None, "{type_}");
+    }
+    for type_ in [
+        "crew_set_paused",
+        "crew_initiative_set",
+        "crew_idea_answer",
+        "crew_routine_cancel_run",
+        "crew_routine_save",
+        "crew_list",
+    ] {
+        assert_eq!(key(type_).as_deref(), Some("crew"), "{type_}");
+    }
+}
+
+#[test]
+fn browser_tab_requests_key_by_tab_with_input_on_its_own_queue() {
+    let key = |type_, payload| entity_key(&request(type_, payload));
+    let ids = json!({"tabId": "t1", "projectId": "p", "sessionId": "s"});
+    for type_ in [
+        "browser_tab_input",
+        "browser_tab_clipboard",
+        "browser_tab_find",
+    ] {
+        assert_eq!(
+            key(type_, ids.clone()).as_deref(),
+            Some("browser-input:t1"),
+            "{type_} keeps its order with keys and clicks"
+        );
+    }
+    for type_ in [
+        "browser_tab_annotation_outbox",
+        "browser_tab_annotation_cmd",
+        "browser_tab_screenshot",
+        "browser_tab_dialog",
+        "browser_tab_file_chooser",
+        "browser_tab_navigate",
+        "browser_tab_resize",
+        "browser_tab_close",
+        "browser_tab_attach",
+    ] {
+        assert_eq!(
+            key(type_, ids.clone()).as_deref(),
+            Some("browser-tab:t1"),
+            "{type_}"
+        );
+    }
+    assert_eq!(
+        key(
+            "browser_tab_input",
+            json!({"tabId": "t2", "sessionId": "s"})
+        )
+        .as_deref(),
+        Some("browser-input:t2"),
+        "each tab has its own input queue"
+    );
+    assert_eq!(
+        key(
+            "browser_tab_open",
+            json!({"projectId": "p", "sessionId": "s", "url": "u"})
+        )
+        .as_deref(),
+        Some("session:s"),
+        "a tab not yet open keeps its chat's key"
+    );
+    assert_eq!(
+        key("browser_tab_input", json!({"tabId": "", "sessionId": "s"})).as_deref(),
+        Some("session:s"),
+        "an empty tab id names no tab"
+    );
+}
+
+#[test]
 fn entity_keys_name_the_first_entity_and_never_collide_across_kinds() {
     let key = |type_, payload| entity_key(&request(type_, payload));
     assert_eq!(

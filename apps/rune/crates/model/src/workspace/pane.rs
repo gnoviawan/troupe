@@ -247,7 +247,8 @@ pub fn move_tab_to_pane(
     target: &str,
     ids: &mut dyn Ids,
 ) {
-    if source == target {
+    // A drop can name a pane that closed meanwhile: the tab stays where it is.
+    if source == target || find_leaf(&state.tree.root, target).is_none() {
         return;
     }
     let Some(tab) = find_leaf(&state.tree.root, source)
@@ -285,36 +286,34 @@ pub fn move_tab_to_new_split(
         move_tab_to_pane(state, tab_id, source, target, ids);
         return;
     }
-    let Some(tab) = find_leaf(&state.tree.root, source)
-        .and_then(|leaf| leaf.tabs.iter().find(|t| t.id() == tab_id))
-        .cloned()
-    else {
+    let Some(source_leaf) = find_leaf(&state.tree.root, source) else {
         return;
     };
+    let Some(tab) = source_leaf.tabs.iter().find(|t| t.id() == tab_id).cloned() else {
+        return;
+    };
+    // Neither a pane that closed meanwhile nor a pane this move would empty
+    // can be split: the tab stays where it is (#2004).
+    if find_leaf(&state.tree.root, target).is_none()
+        || (source == target && source_leaf.tabs.len() == 1)
+    {
+        return;
+    }
     let root = take_tab(&state.tree.root, source, tab_id);
     let mut root = drop_if_empty(root, source, ids);
 
     let Some(target_leaf) = find_leaf(&root, target).cloned() else {
-        // The target was the source pane that just collapsed.
-        let leaf = create_leaf(ids, vec![tab], Some(tab_id.to_owned()));
-        state.tree.active_pane_id = leaf.id().to_owned();
-        state.tree.root = leaf;
-        state.tree.fullscreen_pane_id = None;
         return;
     };
     let direction = match position {
         Position::Left | Position::Right => Direction::Horizontal,
         _ => Direction::Vertical,
     };
-    let new_leaf = create_leaf(ids, vec![tab.clone()], Some(tab_id.to_owned()));
+    let new_leaf = create_leaf(ids, vec![tab], Some(tab_id.to_owned()));
     let new_leaf_id = new_leaf.id().to_owned();
 
     if let Some(parent) = find_parent_split(&root, target).filter(|p| p.direction == direction) {
         let Some(target_index) = parent.children.iter().position(|c| c.id() == target) else {
-            let leaf = create_leaf(ids, vec![tab], Some(tab_id.to_owned()));
-            state.tree.active_pane_id = leaf.id().to_owned();
-            state.tree.root = leaf;
-            state.tree.fullscreen_pane_id = None;
             return;
         };
         let insert = if position.is_leading() {

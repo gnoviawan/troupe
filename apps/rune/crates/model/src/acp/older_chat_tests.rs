@@ -30,6 +30,7 @@ fn a_chat_filed_under_no_project_without_a_quick_kind_is_older() {
 fn a_quick_chat_and_a_project_chat_are_not_older() {
     assert!(!state(Some(json!({ "projectId": "__unassigned__", "kind": "quick" })), None).is_older_chat("s1"));
     assert!(!state(None, Some(json!({ "projectId": "__unassigned__", "kind": "quick" }))).is_older_chat("s1"));
+    assert!(!state(None, Some(json!({ "projectId": "__unassigned__", "kind": "crew" }))).is_older_chat("s1"));
     assert!(!state(Some(json!({ "projectId": "p1" })), None).is_older_chat("s1"));
     assert!(!state(None, None).is_older_chat("s1"));
 }

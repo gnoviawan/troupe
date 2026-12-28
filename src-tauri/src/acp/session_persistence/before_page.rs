@@ -169,7 +169,7 @@ impl SessionPersistence {
             let mut records = read_message_records(&messages_path, session_id, wanted)?;
             records.extend(tool_stubs(&tools, start_seq));
             records.sort_by_key(|record| record.seq);
-            let payload = materialize_session_payload(&metadata, &records);
+            let mut payload = materialize_session_payload(&metadata, &records);
             let folded = payload
                 .messages
                 .iter()
@@ -186,6 +186,8 @@ impl SessionPersistence {
                     start_seq,
                     at_head
                 );
+                // The stubs carry no tool data; the scan folded the calls.
+                payload.tool_calls = tools.summaries;
                 break finish_page(payload, before_seq, older_limit, at_head);
             }
             lines = lines.saturating_mul(2);

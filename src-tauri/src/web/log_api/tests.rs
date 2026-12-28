@@ -97,6 +97,22 @@ async fn frontend_error_succeeds_on_loopback() {
     assert!(body.success, "log should succeed: {:?}", body.error);
 }
 
+#[test]
+fn a_report_keeps_what_the_client_says_about_its_build() {
+    let request: FrontendErrorRequest = serde_json::from_value(serde_json::json!({
+        "message": "boom", "version": "0.8.0", "os": "macos", "pageAgeMs": 5.0,
+    }))
+    .unwrap();
+    assert_eq!(
+        request.error().build,
+        ClientBuild {
+            version: Some("0.8.0"),
+            os: Some("macos"),
+            page_age_ms: Some(5.0),
+        }
+    );
+}
+
 #[tokio::test]
 async fn frontend_error_refused_from_non_loopback() {
     let req = serde_json::json!({

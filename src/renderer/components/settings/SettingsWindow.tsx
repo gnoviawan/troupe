@@ -1,4 +1,3 @@
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { type ReactNode, useEffect, useRef } from 'react'
 import { NativeWebviewOccluder } from '@/hooks/use-native-webview-occlusion'
 import { setTrafficLightsHidden } from '@/lib/tauri-traffic-lights'
@@ -6,9 +5,6 @@ import { useShellLayoutStore } from '@/stores/shell-layout-store'
 
 const FOCUSABLE_SELECTOR =
   'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
-
-/** Strong ease-out for anything the user caused. */
-const EASE_OUT = [0.23, 1, 0.32, 1] as const
 
 /** Controls the user can reach. Hidden pages stay mounted, so skip them. */
 function renderedFocusables(root: HTMLElement): HTMLElement[] {
@@ -34,7 +30,8 @@ interface SettingsWindowProps {
 /**
  * Full-window shell for App Preferences and Project settings. It covers the
  * whole app window above the workspace, which stays mounted under it, so
- * "Back to app" returns to the same place. Esc closes it unless a sibling
+ * "Back to app" returns to the same place. It opens and closes at once: it is
+ * a screen, and fading one drew two screens through each other. Esc closes it unless a sibling
  * confirm is open or a shortcut is being recorded.
  *
  * Native browser webviews draw above the DOM, so they are hidden while the
@@ -46,10 +43,9 @@ export function SettingsWindow({
   onClose,
   title,
   children
-}: SettingsWindowProps): React.JSX.Element {
+}: SettingsWindowProps): React.JSX.Element | null {
   const windowRef = useRef<HTMLDivElement>(null)
   const previouslyFocusedRef = useRef<HTMLElement | null>(null)
-  const reducedMotion = useReducedMotion() ?? false
 
   useEffect(() => {
     if (!isOpen) return
@@ -112,35 +108,20 @@ export function SettingsWindow({
     return () => window.removeEventListener('keydown', handleTab)
   }, [isOpen])
 
-  const rise = reducedMotion ? 0 : 8
+  if (!isOpen) return null
 
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <motion.div
-          ref={windowRef}
-          tabIndex={-1}
-          initial={{ opacity: 0, transform: `translateY(${rise}px)` }}
-          animate={{
-            opacity: 1,
-            transform: 'translateY(0px)',
-            transition: { duration: 0.2, ease: EASE_OUT }
-          }}
-          exit={{
-            opacity: 0,
-            transform: `translateY(${rise}px)`,
-            transition: { duration: 0.15, ease: EASE_OUT }
-          }}
-          className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-background focus:outline-none"
-          role="dialog"
-          aria-modal="true"
-          aria-label={title}
-          data-settings-window
-        >
-          <NativeWebviewOccluder />
-          {children}
-        </motion.div>
-      )}
-    </AnimatePresence>
+    <div
+      ref={windowRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-background focus:outline-none"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      data-settings-window
+    >
+      <NativeWebviewOccluder />
+      {children}
+    </div>
   )
 }

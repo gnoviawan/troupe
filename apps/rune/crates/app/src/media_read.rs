@@ -1,0 +1,91 @@
+//! A `GET /fs/raw` read, window by window: a relay carries each reply as one socket message
+//! (`http.invoke` caps it at 3 MiB), so a large image or video is read in pieces and joined.
+//! React's `readWeb` in `src/renderer/lib/media-bytes-api.ts`.
+
+use std::future::Future;
+
+use client::http::{HttpError, RawWindow};
+
+use crate::host::MediaFetched;
+
+/// Bytes per window; mirrors `MEDIA_WINDOW_BYTES` in `src/renderer/lib/media-bytes-api.ts`.
+pub(crate) const MEDIA_WINDOW_BYTES: u64 = 2 * 1024 * 1024;
+
+/// A media read in flight: the file, the bytes joined so far, and where the next window starts.
+#[derive(Debug, PartialEq)]
+pub(crate) struct MediaRead {
+    path: String,
+    bytes: Vec<u8>,
+    offset: u64,
+}
+
+/// What one window's reply leaves: the read waiting for its next window, or the finished read.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Step {
+    Next(MediaRead),
+    Done(MediaFetched),
+}
+
+impl MediaRead {
+    pub(crate) fn new(path: String) -> Self {
+        Self {
+            path,
+            bytes: Vec::new(),
+            offset: 0,
+        }
+    }
+
+    /// The `/fs/raw` request for the next window.
+    pub(crate) fn window_path(&self) -> String {
+        format!(
+            "/fs/raw?path={}&offset={}&length={MEDIA_WINDOW_BYTES}",
+            ui::composer::encode_query(&self.path),
+            self.offset
+        )
+    }
+
+    /// End the read with `error`.
+    pub(crate) fn fail(self, error: HttpError) -> MediaFetched {
+        (self.path, Err(error))
+    }
+
+    /// Take in the next window's reply. A short window or a 416 ends the read, a 200 is the
+    /// whole file, and any failure fails the read.
+    pub(crate) fn advance(mut self, window: Result<RawWindow, HttpError>) -> Step {
+        let result = match window {
+            Err(error) => Err(error),
+            Ok(RawWindow::Whole(bytes)) => Ok(bytes),
+            Ok(RawWindow::PastEnd) => Ok(self.bytes),
+            Ok(RawWindow::Part(part)) => {
+                let last = (part.len() as u64) < MEDIA_WINDOW_BYTES;
+                self.bytes.extend_from_slice(&part);
+                self.offset += MEDIA_WINDOW_BYTES;
+                if !last {
+                    return Step::Next(self);
+                }
+                Ok(self.bytes)
+            }
+        };
+        Step::Done((self.path, result))
+    }
+}
+
+/// Read `path` whole, asking `get` for one window at a time.
+pub(crate) async fn read_windows<F, Fut>(path: String, mut get: F) -> MediaFetched
+where
+    F: FnMut(String) -> Fut,
+    Fut: Future<Output = Result<RawWindow, HttpError>>,
+{
+    let mut read = MediaRead::new(path);
+    loop {
+        let window = get(read.window_path()).await;
+        match read.advance(window) {
+            Step::Next(next) => read = next,
+            Step::Done(done) => return done,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "media_read_tests.rs"]
+mod tests;

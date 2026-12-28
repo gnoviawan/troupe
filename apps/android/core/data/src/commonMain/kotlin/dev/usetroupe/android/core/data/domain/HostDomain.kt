@@ -11,7 +11,9 @@ import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
 import dev.usetroupe.android.core.net.ws.WsResult
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
@@ -45,7 +47,7 @@ import kotlinx.coroutines.launch
  * - [setup] installs agents and signs them in, [subagents] says what agents may start themselves.
  *
  * The wiring that is not obvious: the picker's per-chat controls are fed by the transcript's live
- * events and history pages (they are not in `SessionControls`' own stream), the prompt queue is
+ * events, resets and history pages (they are not in `SessionControls`' own stream), the prompt queue is
  * released by the transcript's turn ends, an answered question leaves the transcript through the
  * actions, an open chat stops working when the chat list's activity watch says so, the agents are
  * read again when a chat starts to work (the host does not say when an agent gets a chat), and the
@@ -65,6 +67,8 @@ class HostDomain(
     signIns: SignInAgents = SignInAgents(),
     /** This phone's id on the host, once signed in. */
     deviceId: () -> String? = { null },
+    /** Where the transcript folds pages; a test keeps it on its own thread. */
+    compute: CoroutineContext = Dispatchers.Default,
 ) {
     val projects: ProjectsRepository = ProjectsRepository(link, scope)
 
@@ -89,7 +93,15 @@ class HostDomain(
     val devices: DevicesRepository = DevicesRepository(link, scope)
 
     val transcript: TranscriptRepository =
-        TranscriptRepository(link, hostId, scope, cache, clock, pageSize, onHistoryPage = picker::seedFromHistory)
+        TranscriptRepository(
+            link, hostId, scope, cache, clock, pageSize, compute,
+            onHistoryPage = picker::seedFromHistory,
+            onReset = { chat, events ->
+                picker.restarted(chat, events)
+                // Those are only the end of the log and need not name the mode. A page always does.
+                scope.launch { link.pageTail(chat, limit = 1)?.let { picker.seedFromHistory(chat, agentId = null, page = it) } }
+            },
+        )
 
     private val connectorList = ConnectorsRepository(link, scope, idFactory)
 
@@ -148,7 +160,7 @@ class HostDomain(
 
     init {
         scope.launch {
-            transcript.liveEvents.collect { event -> picker.apply(event.event) }
+            transcript.liveEvents.collect { event -> picker.apply(event.event, event.seq) }
         }
         scope.launch {
             transcript.liveEvents.filter { it.event is SessionEvent.ConnectorsChanged }.conflate().collect { connectorList.refresh() }

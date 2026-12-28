@@ -151,6 +151,23 @@ impl Source {
         }
     }
 
+    /// The unquoted tag a response for `path` carries: of the file and its
+    /// compressed copies together. A copy is written after its file, so for a
+    /// while it is of another build. A tag of the file alone would then name
+    /// the old copy, and go on naming it once the new one is there.
+    fn tag(&self, path: &str) -> Option<String> {
+        use sha2::Digest as _;
+        let own = self.opaque(path)?;
+        let copies = Encoding::PREFERRED.map(|encoding| {
+            self.opaque(&format!("{path}.{}", encoding.extension()))
+        });
+        if copies.iter().all(Option::is_none) {
+            return Some(own);
+        }
+        let [br, gz] = copies.map(Option::unwrap_or_default);
+        Some(super::hex(&sha2::Sha256::digest(format!("{own} {br} {gz}"))))
+    }
+
     fn data(&self, path: &str) -> Option<Cow<'static, [u8]>> {
         match self {
             Self::Dir(dir) => {
@@ -343,8 +360,9 @@ fn decode_bundle_path(raw: &str) -> Option<String> {
     is_contained_bundle_path(&path).then_some(path)
 }
 
-/// `GET`/`HEAD` of one bundle file. The tag names the file's content, so it
-/// is the same for every encoding and a `304` needs no body read. A `br` or
+/// `GET`/`HEAD` of one bundle file. The tag names the file's content and its
+/// copies' ([`Source::tag`]), so it is the same for every encoding and a `304`
+/// needs no body read. A `br` or
 /// `gzip` copy beside the file (`app_bg.wasm.br`) is sent as is when the
 /// client accepts it; without one the plain file goes out and the router's
 /// compression layer may still gzip it, which it never does to a body that
@@ -358,7 +376,7 @@ fn bundle_response(source: &Source, method: &Method, path: &str, request: &Heade
     } else {
         path
     };
-    let Some(opaque) = source.opaque(path) else {
+    let Some(opaque) = source.tag(path) else {
         return not_found();
     };
     let opaque = format!("\"{opaque}\"");
@@ -541,5 +559,7 @@ fn contained_file(root: &Path, path: &str) -> Option<PathBuf> {
     Some(full)
 }
 
+#[cfg(test)]
+mod cache_props_tests;
 #[cfg(test)]
 mod tests;

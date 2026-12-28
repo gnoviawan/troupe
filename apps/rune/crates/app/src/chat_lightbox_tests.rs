@@ -108,3 +108,17 @@ fn a_clip_with_no_host_says_it_could_not_be_read() {
     assert_eq!(file_text, "demo.mp4 couldn't be read");
     assert_eq!(web_text, "remote.mp4 couldn't be read");
 }
+
+/// While the viewer is open, the whole-UI zoom keys (whatever they are bound to) zoom the picture.
+#[test]
+fn the_ui_zoom_shortcuts_name_the_viewers_zoom() {
+    use rune::{Key, KeyEvent, Mods};
+    use ui::chat::lightbox::ZoomKey;
+    let s = State::default();
+    let mac = crate::keys::platform().mac;
+    let chord = |c: char| KeyEvent { key: Key::Command(c), mods: Mods { ctrl: !mac, cmd: true, ..Mods::default() } };
+    assert_eq!(crate::chat_lightbox::zoom_shortcut(&s, &chord('=')), Some(ZoomKey::In));
+    assert_eq!(crate::chat_lightbox::zoom_shortcut(&s, &chord('-')), Some(ZoomKey::Out));
+    assert_eq!(crate::chat_lightbox::zoom_shortcut(&s, &chord('0')), Some(ZoomKey::Fit));
+    assert_eq!(crate::chat_lightbox::zoom_shortcut(&s, &chord('l')), None, "other shortcuts stay the app's");
+}

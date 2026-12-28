@@ -46,7 +46,15 @@ export interface ServerSetupAnswers {
   allowRemoteWrites: boolean
   updateChannel: ServerUpdateChannel | null
   updateIntervalSecs: number
+  telemetry?: { enabled: boolean }
 }
+
+export interface SetupPrivacyAnswers {
+  usageStats: boolean
+  errorReports: boolean
+}
+
+export type ServerSetupApplyBody = ServerSetupAnswers & { privacy?: SetupPrivacyAnswers }
 
 /** `GET /health` gains `setupRequired` (server HealthBody). */
 export interface SetupStatusResponse {

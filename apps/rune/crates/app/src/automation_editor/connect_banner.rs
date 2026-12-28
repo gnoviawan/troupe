@@ -8,7 +8,7 @@ use model::automations::{Edge, Graph, Port};
 use rune::{El, row, text};
 use theme::Tokens;
 use ui::automations::port_look;
-use ui::type_::{TEXT_SM, TEXT_XS, sans};
+use ui::type_::{TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -34,7 +34,7 @@ pub fn cannot_take(graph: &Graph, from: &str, port: &str, to: &str) -> bool {
 /// The step's label, then ` · port` unless the port is the plain `out` (`source`).
 fn source(t: &Tokens, from: &str, port: &str, ink: rune::Color) -> Vec<El> {
     let c = &t.colors;
-    let mut parts = vec![text(from.to_owned()).font(sans(14.0, 500.0, 20.0)).color(c.foreground)];
+    let mut parts = vec![text(from.to_owned()).font(TEXT_SM_MEDIUM).color(c.foreground)];
     if port != "out" {
         let tone = serde_json::from_value::<Port>(serde_json::Value::String(port.to_owned())).map_or(c.muted_foreground, |p| port_look(t, p).0);
         parts.push(text(" \u{b7} ".to_owned()).font(TEXT_SM).color(ink));

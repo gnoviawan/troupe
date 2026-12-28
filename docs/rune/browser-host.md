@@ -187,9 +187,11 @@ Two counters per tab, owned by `BrowserHost`:
   hidden, the tab shown in another thread, or the window minimised. R11b
   sends `unwatch` for each of those. The stream also stops when a watcher's
   socket queue is full, and starts again on the next acknowledged frame. Each
-  frame is acknowledged to Chromium (`Page.screencastFrameAck`) only after it
-  was queued, so a slow client paces Chromium and a hidden tab encodes
-  nothing.
+  frame is acknowledged to Chromium (`Page.screencastFrameAck`) only after
+  every watching socket has written it, or after 250 ms
+  (`FRAME_DELIVERY_WAIT`) so one stuck watcher cannot stall the others. A
+  slow client therefore paces Chromium and gets the newest frame next, not a
+  queue of stale ones, and a hidden tab encodes nothing.
 - **Open tabs** per profile process, user and agent alike. When a process has
   had no open tab for 5 minutes it gets `Browser.close`, then a kill after a
   5 s grace, and its entry goes. The next tab launches it again. An agent tab

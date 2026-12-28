@@ -138,7 +138,7 @@ impl State {
             .filter(|live| !live.is_empty())
             .map(str::to_owned);
         if let Some(live) = live
-            && self.agent_status.get(&live) == Some(&json!("connected"))
+            && self.agent_ready(&live)
             && self.runs_current_launch(&live, config_id, &cwd, project_id.as_deref())
         {
             return self.on_import_agent(id, Some(live), fx);

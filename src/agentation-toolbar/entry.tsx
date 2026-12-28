@@ -43,6 +43,7 @@ interface OverlayCommand {
     | 'set_pause'
     | 'set_pins_hidden'
     | 'set_capture_hidden'
+    | 'set_host_drag_box'
     | 'place_guide'
     | 'clear'
     | 'outbox_ack'
@@ -51,6 +52,7 @@ interface OverlayCommand {
   paused?: boolean
   hidden?: boolean
   axis?: GuideAxis
+  on?: boolean
   ids?: string[]
   reqId?: string
   ok?: boolean
@@ -96,6 +98,9 @@ class TroupeAnnotationOverlay {
   private transport: OverlayTransport
 
   private active = false
+  // The host draws the box-tool drag over its own view of the page, ahead of
+  // the frames this page sends it, so a second box here would trail behind it.
+  private hostDrawsDragBox = false
   private tool: AnnotateTool = 'comment'
   private rulerAxis: GuideAxis = 'vertical'
   private pinsHidden = false
@@ -328,6 +333,10 @@ class TroupeAnnotationOverlay {
         this.captureHidden = Boolean(cmd.hidden)
         this.syncHostVisibility()
         break
+      case 'set_host_drag_box':
+        this.hostDrawsDragBox = Boolean(cmd.on)
+        if (this.hostDrawsDragBox) this.dragBox.style.display = 'none'
+        break
       case 'place_guide':
         if (cmd.axis) {
           const pos = cmd.axis === 'vertical' ? Math.round(window.innerWidth / 3) : 64
@@ -403,7 +412,7 @@ class TroupeAnnotationOverlay {
       if (!this.active || this.popoverEl || this.draggingGuideId) return
 
       if (this.dragStart && (this.tool === 'rectangle' || this.tool === 'screenshot-area')) {
-        if (this.pinsHidden && this.tool === 'rectangle') {
+        if (this.hostDrawsDragBox || (this.pinsHidden && this.tool === 'rectangle')) {
           this.dragBox.style.display = 'none'
           return
         }

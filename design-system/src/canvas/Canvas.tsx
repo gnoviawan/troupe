@@ -495,7 +495,7 @@ export function Canvas({
   }
 
   return (
-    <div className="fixed inset-0 overflow-hidden bg-sidebar-background text-foreground">
+    <div className="fixed inset-0 overflow-hidden bg-sidebar text-foreground">
       <div
         ref={viewportRef}
         role="application"

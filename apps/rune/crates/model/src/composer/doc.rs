@@ -84,7 +84,8 @@ impl Pill {
     /// What the chip shows.
     pub fn label(&self) -> String {
         match self {
-            Pill::Skill { name, .. } | Pill::Command { name } => name.clone(),
+            Pill::Skill { name, .. } => name.clone(),
+            Pill::Command { name } => format!("/{name}"),
             Pill::File { display, .. } => display.clone(),
             Pill::Context { text, .. } => context_preview(text, 40),
             Pill::Conversation { title, .. } => {

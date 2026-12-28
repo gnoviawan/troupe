@@ -187,3 +187,7 @@ fn lcs_len(a: &[&str], b: &[&str]) -> usize {
     }
     row[inner.len()]
 }
+
+#[cfg(test)]
+#[path = "diff_stat_props_tests.rs"]
+mod props_tests;

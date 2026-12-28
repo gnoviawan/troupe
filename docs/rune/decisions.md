@@ -39,7 +39,7 @@ repeated both results once: `click` 39 ms, `wait` for "Pressed 1" 37 ms,
 `snap` 170 ms, PSNR infinite against `ffmpeg x11grab`.
 
 **Limit.** Injected input enters after the OS message path. It does not test
-winit's pointer and DPI translation or IME from the OS, so lanes that need
+Rune's window backend's pointer and DPI translation or IME from the OS, so lanes that need
 those still need a platform-level check.
 
 **Source.** `R0-live.md`, `R0b.md`. Images: `r0-live-driver.png`,
@@ -137,6 +137,25 @@ without FigCraft's font input, so the cause is probably missing fonts
 
 **Source.** `R0-figcraft-video.md`. Images: `r0-figcraft-pixels-window.png`,
 `r0-figcraft-egui-window.png` and the other `r0-figcraft-*.png`.
+
+### On rune-gpu
+
+**Answer.** Path B stays. Upstream Rune replaced wgpu with its own `rune-gpu` and winit with
+`rune-window` (#3269). An effect slot still gives app code a device, a queue and a command
+encoder, and `rune-gpu` keeps wgpu's API. The canvas and the glow name `rune-gpu` as `wgpu` in
+their manifests and keep their code. `egui-wgpu` is vendored for the same reason
+(`apps/rune/vendor/egui-wgpu/README.md`).
+
+**Rule.** Call `rune::gpu::register_wgsl_compiler()` before you create a shader from WGSL. Rune
+compiles only its own shaders ahead of time. Without the call the app builds, and the shader fails
+at run time.
+
+**Limit.** On Linux, `rune-gpu` draws with Vulkan only. The OpenGL fallback is gone. Without a Vulkan
+driver Rune draws the window on the CPU and runs no effect slot, so the glow is absent and the
+canvas reports that the editor did not finish loading.
+
+**Check.** `scripts/rune/drive-canvas.sh` opens the editor in a real window in the Rune CI job, and
+`the_glow_draws_faint_glyphs_in_its_ink_and_moves` draws the glow.
 
 ## Video on Linux
 

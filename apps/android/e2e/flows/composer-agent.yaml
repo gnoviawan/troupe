@@ -76,6 +76,42 @@ appId: ${APP_ID}
     timeout: 5000
 - assertVisible: "Mode: Plan mode"
 - takeScreenshot: chips-plan-high
+# The computer restarts, so the chat has no agent. A model picked now shows at once. The next message
+# starts an agent, which comes up on Opus, Medium and Always ask; `[CONTROLS]` has it say what the
+# message ran on: the pick, and the effort of before.
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /server/restart?downMs=20000
+- extendedWaitUntil:
+    visible: "Reconnecting"
+    timeout: 25000
+- extendedWaitUntil:
+    notVisible: "Reconnecting"
+    timeout: 90000
+- tapOn: "Opus 5\\.5\\. High\\. Fake Longrun"
+- extendedWaitUntil:
+    visible: "Fake Second"
+    timeout: 10000
+- waitForAnimationToEnd
+- tapOn: "Sonnet 5.5"
+- extendedWaitUntil:
+    visible: "Sonnet 5\\.5\\. High\\. Fake Longrun"
+    timeout: 10000
+- takeScreenshot: resting-pick
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[CONTROLS] [REPLY:8] on what do you run"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*on what do you run.*"
+    timeout: 60000
+- extendedWaitUntil:
+    visible: "Dictate"
+    timeout: 30000
+- assertVisible: "Sonnet 5\\.5\\. High\\. Fake Longrun"
+- assertVisible: "Mode: Plan mode"
+- takeScreenshot: resting-pick-answered
 # Dictation (Q3). The CI emulator has Google's recognizer and a silent microphone. The row shows
 # the language it listens in, the sheet offers the phone's own, Indonesian can be picked on this
 # English phone, and the row stays through the silence (a pause used to close it) until the user

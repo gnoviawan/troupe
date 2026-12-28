@@ -5,7 +5,7 @@
 use model::setup::policy_off::{BODY, CHECKING, RETRY, TITLE};
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
-use ui::type_::sans;
+use ui::type_::{TEXT_SM, TEXT_XS, TITLE_LG};
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use crate::State;
@@ -38,10 +38,10 @@ pub(crate) fn screen(s: &State, t: &'static Tokens, phone: bool) -> El {
                 .w_full()
                 .gap(6.0)
                 .items_center()
-                .child(text(TITLE).font(sans(18.0, 600.0, 28.0)).color(c.foreground).role("heading"))
+                .child(text(TITLE).font(TITLE_LG).color(c.foreground).role("heading"))
                 .child(
                     text(BODY)
-                        .font(sans(14.0, 400.0, 20.0))
+                        .font(TEXT_SM)
                         .color(c.muted_foreground)
                         .wrap()
                         .w_full()
@@ -52,7 +52,7 @@ pub(crate) fn screen(s: &State, t: &'static Tokens, phone: bool) -> El {
         body = body.child(
             text(error)
                 .key(ERROR_LINE)
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.destructive)
                 .role("alert")
                 .wrap()
@@ -62,7 +62,7 @@ pub(crate) fn screen(s: &State, t: &'static Tokens, phone: bool) -> El {
     }
     let mut retry = Button::new(if gate.checking { CHECKING } else { RETRY })
         .variant(ButtonVariant::Default)
-        .size(ButtonSize::Sm)
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
         .disabled(gate.checking);
     if gate.checking {
         retry = retry.leading(Spinner::new().size(16.0).decorative().build(c.primary_foreground, false));
@@ -72,7 +72,6 @@ pub(crate) fn screen(s: &State, t: &'static Tokens, phone: bool) -> El {
             .build(t)
             .key(RETRY_BUTTON)
             .w_full()
-            .h(if phone { 44.0 } else { 36.0 })
             .on_press(|s: &mut State| s.policy_off_retry()),
     );
     col().key(SCREEN).w_full().h_full().fill(c.background).px(24.0).center().child(body)

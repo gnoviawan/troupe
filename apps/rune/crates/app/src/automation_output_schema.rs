@@ -7,7 +7,7 @@ use rune::{El, col, row, text};
 use serde_json::{Map, Value};
 use theme::Tokens;
 use ui::overlay::Select;
-use ui::type_::{TEXT_XS, sans};
+use ui::type_::{TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use crate::State;
@@ -85,8 +85,11 @@ fn header(t: &Tokens, _open: bool, kind: &str) -> El {
         .label("Output schema")
         .w_full()
         .h(28.0)
+        .radius(6.0)
         .items_center()
         .justify_between()
+        .hover(t.colors.foreground.alpha(0.03))
+        .press(t.colors.foreground.alpha(0.06))
         .on_press(|s: &mut State| {
             if let Some(editor) = s.session.automations.editor.as_mut() {
                 editor.schema_open = !editor.schema_open;
@@ -94,7 +97,7 @@ fn header(t: &Tokens, _open: bool, kind: &str) -> El {
         })
         .child(
             text("Output schema".to_owned())
-                .font(sans(14.0, 400.0, 20.0))
+                .font(TEXT_SM)
                 .color(t.colors.secondary_foreground),
         )
         .child(
@@ -107,7 +110,7 @@ fn header(t: &Tokens, _open: bool, kind: &str) -> El {
 fn fields(t: &Tokens, fields: &[SchemaField]) -> El {
     let mut col = col().w_full().gap(4.0).child(
         text("Fields".to_owned())
-            .font(sans(12.0, 500.0, 16.0))
+            .font(TEXT_XS_MEDIUM)
             .color(t.colors.foreground),
     );
     for field in fields {

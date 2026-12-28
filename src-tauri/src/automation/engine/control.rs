@@ -67,6 +67,7 @@ pub(super) async fn for_each(
                 )))
             }
             Err(Stop::Halt(message)) => return Err(NodeError::Halt(message)),
+            Err(Stop::Skipped(reason)) => return Err(NodeError::Skipped(reason)),
             Err(Stop::Cancelled) => return Err(NodeError::Cancelled),
             Err(Stop::Parked { wait_until }) => return Err(NodeError::Parked { wait_until }),
         }

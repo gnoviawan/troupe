@@ -116,6 +116,8 @@ class TranscriptRepository(
     private val compute: CoroutineContext = Dispatchers.Default,
     /** Every history page the host returns, for the controls it carries ([HostDomain] seeds the picker). */
     private val onHistoryPage: (SessionId, AgentId?, MaterializedSessionPayload) -> Unit = { _, _, _ -> },
+    /** The events of every [SessionUpdate.Reset]: they are no [liveEvents]. */
+    private val onReset: (SessionId, List<Pair<Long, SessionEvent>>) -> Unit = { _, _ -> },
 ) {
     private class OpenChat(
         val state: MutableStateFlow<TranscriptModel>,
@@ -477,6 +479,7 @@ class TranscriptRepository(
             is SessionUpdate.Reset -> {
                 val snapshot = update.snapshot
                 val events = snapshot.events.map { it.seq to it.decode() }
+                onReset(chatId, events)
                 val rebuilt = TranscriptFold.fromSnapshot(entry.state.value, snapshot.logEpoch, snapshot.watermark, events)
                 val withQuestions = snapshot.pendingQuestions
                     ?.let { TranscriptFold.restoreQuestions(rebuilt, it, snapshot.headSeq) }

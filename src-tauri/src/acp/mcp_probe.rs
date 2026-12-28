@@ -713,6 +713,8 @@ async fn drive_running(connection: McpConnection) -> ProbeResult {
 }
 
 #[cfg(test)]
+mod sharing_props_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(all(test, windows))]
 mod windows_tests;

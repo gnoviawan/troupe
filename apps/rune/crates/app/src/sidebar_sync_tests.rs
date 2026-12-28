@@ -107,6 +107,11 @@ fn a_reorder_is_written_against_what_the_host_holds_and_retried_after_a_lost_rac
     assert_eq!(last_call(&s, WsRequestType::StoreWrite).0, write, "no second write");
 }
 
+/// The host's `is_valid_command_id`: 1-128 characters of `[A-Za-z0-9_-]`.
+fn valid_command_id(id: &Value) -> bool {
+    id.as_str().is_some_and(|id| (1..=128).contains(&id.len()) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+}
+
 #[test]
 fn writes_carry_a_command_id_through_the_ledgered_path() {
     let mut s = loaded();
@@ -114,7 +119,21 @@ fn writes_carry_a_command_id_through_the_ledgered_path() {
     let ledgered = s.session.sync.sent.iter().any(|c| {
         matches!(c, Command::Call { kind: WsRequestType::StoreWrite, payload, ledgered: true, .. } if payload["key"] == KEY)
     });
-    assert!(ledgered, "a shared/cas write without a commandId is refused by the host");
+    assert!(ledgered, "a resend after a dropped socket reuses the write's frame");
+}
+
+#[test]
+fn each_write_carries_its_own_command_id_in_the_payload_the_host_checks() {
+    let mut s = loaded();
+    s.apply(first_frame(None));
+    let (import_call, import) = last_call(&s, WsRequestType::StoreWrite);
+    assert!(valid_command_id(&import["commandId"]), "the import is refused without one: {import}");
+    s.apply(written(import_call, &import["value"]));
+    assert!(s.sidebar_apply(Op::FoldProjects { ids: vec!["p-a".into()], collapsed: Some(true) }));
+    let (fold_call, fold) = last_call(&s, WsRequestType::StoreWrite);
+    assert_ne!(fold_call, import_call);
+    assert!(valid_command_id(&fold["commandId"]), "the fold is refused without one: {fold}");
+    assert_ne!(fold["commandId"], import["commandId"], "a fold is not a resend of the import");
 }
 
 #[test]

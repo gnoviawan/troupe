@@ -105,6 +105,13 @@ pub(crate) struct EnsureBook {
     detached: BTreeSet<EnsureId>,
 }
 
+impl EnsureBook {
+    /// The spawns in flight are never answered: the next ensure starts its own.
+    pub(crate) fn forget_in_flight(&mut self) {
+        self.in_flight.clear();
+    }
+}
+
 /// `currentLaunch`: what a new agent of the config gets now.
 struct Launch {
     config: Object,
@@ -405,7 +412,7 @@ impl State {
             }
         }
         if let Some(existing) = self.live_agent(&key)
-            && self.agent_status.get(&existing) == Some(&json!("connected"))
+            && self.agent_ready(&existing)
         {
             if let Some(holder) = holder {
                 self.hold_agent(&existing, holder);

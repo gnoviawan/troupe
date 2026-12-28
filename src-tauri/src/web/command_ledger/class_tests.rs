@@ -174,6 +174,25 @@ fn only_creates_and_non_prompt_commands_enter_the_ledger() {
             "sftp_create_file",
             "listeners_rotate_token",
             "projects.ensure_repo",
+            "crew_member_let_go",
+            "crew_member_memory_add",
+            "crew_member_memory_remove",
+            "crew_request_edit",
+            "crew_rule_set_enabled",
+            "crew_rule_delete",
+            "crew_rule_from_request",
+            "crew_rule_offer_answer",
+            "crew_routine_save",
+            "crew_routine_approve",
+            "crew_routine_run_now",
+            "crew_routine_ask",
+            "crew_group_send",
+            "crew_turn_retry",
+            "crew_turn_continue",
+            "crew_initiative_set",
+            "crew_look_save",
+            "crew_idea_start",
+            "device_set_can_approve",
         ])
     );
     assert!(
@@ -183,7 +202,7 @@ fn only_creates_and_non_prompt_commands_enter_the_ledger() {
 }
 
 #[test]
-fn credential_bearing_kinds_are_receipt_only() {
+fn kinds_with_credentials_or_drafts_are_receipt_only() {
     for name in [
         "authenticate_agent",
         "respond_elicitation",
@@ -192,6 +211,8 @@ fn credential_bearing_kinds_are_receipt_only() {
         // A terminal claim and token-bearing share URLs.
         "ssh_session_open",
         "listeners_rotate_token",
+        // The drafts of every pending request.
+        "crew_request_edit",
     ] {
         assert!(!class_of(name).unwrap().1.stores_payload(), "{name}");
     }
@@ -229,6 +250,15 @@ fn an_ssh_fingerprint_never_derives_from_a_password_or_file_contents() {
         )
     };
     assert_ne!(rename("/b"), rename("/c"));
+}
+
+#[test]
+fn a_routine_started_at_another_revision_is_another_command() {
+    let run = |payload| Fingerprint::of("crew_routine_run_now", &payload);
+    let read = run(json!({"routineId": "r", "revision": 3}));
+    assert_eq!(read, run(json!({"revision": 3, "routineId": "r"})));
+    assert_ne!(read, run(json!({"routineId": "r", "revision": 4})));
+    assert_ne!(read, run(json!({"routineId": "r"})));
 }
 
 #[test]

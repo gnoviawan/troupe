@@ -270,12 +270,26 @@ export function normalizePaneTree(root: PaneNode): PaneNode {
     const total = validSizes.reduce((sum, size) => sum + size, 0)
     const normalizedSizes = validSizes.map((size) => (size / total) * 100)
 
+    // Unwrapping a single-child split can expose one of this direction, which
+    // the flatten above could not see: its children join this level (#2004).
+    const children: PaneNode[] = []
+    const sizes: number[] = []
+    survivingEntries.forEach(({ child }, i) => {
+      if (child.type === 'split' && child.direction === flattened.direction) {
+        children.push(...child.children)
+        sizes.push(...child.sizes.map((size) => (normalizedSizes[i] * size) / 100))
+      } else {
+        children.push(child)
+        sizes.push(normalizedSizes[i])
+      }
+    })
+
     return {
       type: 'split' as const,
       id: flattened.id,
       direction: flattened.direction,
-      children: survivingEntries.map((entry) => entry.child),
-      sizes: normalizedSizes
+      children,
+      sizes
     }
   }
 

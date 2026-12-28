@@ -67,12 +67,19 @@ impl HostPlanServer {
         }
     }
 
-    pub(in crate::acp::host_mcp::parent) fn cancel_mcp_installs_for_session(&self, session_id: &str) {
+    pub(in crate::acp::host_mcp::parent) fn cancel_mcp_installs(
+        &self,
+        session_id: &str,
+        agent_id: Option<&str>,
+    ) {
         let senders: Vec<mpsc::UnboundedSender<McpInstallDecision>> = {
             let mut pending = self.pending_installs.lock();
             let ids: Vec<String> = pending
                 .iter()
-                .filter(|(_, open)| open.session_id == session_id)
+                .filter(|(_, open)| {
+                    open.session_id == session_id
+                        && agent_id.is_none_or(|agent_id| open.agent_id == agent_id)
+                })
                 .map(|(id, _)| id.clone())
                 .collect();
             let mut finished = self.finished_installs.lock();

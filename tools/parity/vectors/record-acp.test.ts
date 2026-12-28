@@ -209,8 +209,12 @@ vi.mock(`${renderer}/lib/automation-api`, async (importOriginal) => ({
 }))
 vi.mock(`${renderer}/lib/attachment-temp-cleanup`, async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  deleteSessionTempFiles: async (sessionId: string) =>
-    emit({ kind: 'deleteSessionTempFiles', sessionId })
+  deleteSessionTempFiles: async (sessionId: string, queued: readonly string[] = []) =>
+    emit({
+      kind: 'deleteSessionTempFiles',
+      sessionId,
+      ...(queued.length > 0 ? { queued } : {})
+    })
 }))
 vi.mock(`${renderer}/lib/web-tab-session`, () => ({
   setTabFocusedSessionId: () => {},

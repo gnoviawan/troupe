@@ -126,3 +126,9 @@ pub fn folder(name: &str, expanded: bool, root: bool, dark: bool) -> &'static Ic
 pub fn file_icons() -> &'static [&'static Icon] {
     file_types::ALL
 }
+
+/// Every icon `components/icons` exports, by name, in name order. The gallery's kitchen sink
+/// draws them in one grid.
+pub fn all() -> &'static [(&'static str, &'static Icon)] {
+    app::BY_NAME
+}

@@ -36,7 +36,7 @@ impl State {
     /// place already is the chat the user stays in.
     pub(crate) fn keeps_failed_launch(&self, launch: &Launch) -> bool {
         launch.handoff.is_none()
-            && self.troupe_connect.intent_launch_seq.is_none()
+            && self.troupe_connect.intent_launch.is_none()
             && launch.replaces.as_ref().is_none_or(|old| self.is_retried_launch(old))
     }
 
@@ -186,6 +186,7 @@ impl State {
             worktree,
             handoff: None,
             replaces: Some(session_id.to_owned()),
+            saved: None,
         });
         self.session.composer.launch_seq += 1;
         self.launch_spawn();

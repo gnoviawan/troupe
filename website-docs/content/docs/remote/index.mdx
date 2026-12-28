@@ -1,9 +1,9 @@
 ---
-title: Browser and phone
-description: Reach Troupe from another computer's browser or from your phone.
+title: Remote access
+description: Open Troupe on this computer from your phone or another computer, or run troupe-server.
 ---
 
-You can open Troupe in a web browser on another device, including your phone. The browser shows the same projects, chats, terminals and files as the app on the machine that runs them.
+You can open Troupe in a web browser on your phone or another computer. The browser shows the same projects, chats, terminals and files as the app on the machine that runs them.
 
 ![Troupe open in a desktop web browser](/screenshots/remote-browser-connected.png)
 
@@ -11,22 +11,22 @@ You can open Troupe in a web browser on another device, including your phone. Th
 
 There are two ways to reach Troupe from another device.
 
-| | Share your desktop app | Run `troupe-server` |
+| | Share this computer (Troupe Connect) | Run `troupe-server` |
 | --- | --- | --- |
 | What runs the work | The Troupe desktop app on your computer | A small server program, often on a Linux machine or in Docker |
-| How you connect | Scan a QR code or open a private link | Open the server's address in a browser, or scan the server's QR code |
-| Setup | One switch in the tool strip, plus the `cloudflared` program | Install the server, then finish setup in the browser |
-| What the other device can do | Watch your chats and terminals, or everything if you turn on **Allow full control** (see [Give the other device full control](/docs/remote/share-desktop#give-the-other-device-full-control)) | Everything, once you allow it (see [Allow changes from other devices](/docs/remote/server-options#allow-changes-from-other-devices)) |
-| Stays up when your computer sleeps | No | Yes, if the machine stays on |
+| How you connect | Open **Remote** -> **Set up**, sign in with GitHub, scan the QR code on your phone, and allow the device | Open the server's address in a browser, scan the server's QR code, or link the server to Troupe Connect |
+| Setup | Two steps inside **Remote** or **Settings** > **Remote access**; no tunnel binary to install | Install the server, then finish setup in the browser or with `troupe-server onboard` |
+| What the other device can do | Pick **Full control** or **View only** when you allow each device (see [Give the other device full control](/docs/remote/share-desktop#give-the-other-device-full-control)) | Everything, once you allow it (see [Allow changes from other devices](/docs/remote/server-options#allow-changes-from-other-devices)) |
+| Stays up when your computer sleeps | No. Closing the window on macOS keeps Troupe running; **Quit Troupe** or sleep pauses access | Yes, if the server stays on |
 
-Share your desktop app when you want to check on your agents from your phone for a while. The link works from any network, and you don't have to install anything on a server.
+Use **Remote** in the desktop app when you want to open your computer from your phone or another computer with no server setup.
 
-Run `troupe-server` when you want Troupe to be available all the time, or when your projects live on a remote machine. Both ways let you work fully from a phone or another browser once you allow it: send prompts, answer approvals, open terminals and edit files.
+Run `troupe-server` when you want Troupe to stay reachable on an always-on machine, or when your projects live on a remote server. Both paths let you send prompts, answer approvals, open terminals and edit files once you allow the device.
 
 ## In this section
 
 <Cards>
-  <Card title="Share your desktop app" href="/docs/remote/share-desktop" description="Open your desktop sessions on a phone with a QR code." />
+  <Card title="Share your desktop app" href="/docs/remote/share-desktop" description="Set up Remote access with GitHub, connect your phone, and approve devices." />
   <Card title="Install and start troupe-server" href="/docs/remote/server" description="Download the server and set it up in the browser, or use Docker." />
   <Card title="Server options" href="/docs/remote/server-options" description="Flags, the access token, remote changes, reverse proxies and updates." />
   <Card title="Use Troupe in a browser" href="/docs/remote/web-browser" description="The token screen, the connection light, and what differs from the desktop app." />

@@ -52,6 +52,7 @@ pub fn tool(name: &str, input_schema: Value, output_schema: Option<Value>) -> To
         description: Some(format!("{name} tool")),
         input_schema,
         output_schema,
+        read_only: false,
     }
 }
 
@@ -83,6 +84,8 @@ pub struct FakeMcp {
     pub responses: Mutex<HashMap<String, ToolResponse>>,
     /// Calls wait this long before answering.
     pub call_delay: Mutex<Option<Duration>>,
+    /// `tools/list` waits this long before answering.
+    pub list_delay: Mutex<Option<Duration>>,
     /// `tools/list` fails with this while `tools/call` still answers.
     pub list_failure: Mutex<Option<McpFailure>>,
     pub list_calls: AtomicUsize,
@@ -129,7 +132,14 @@ impl McpClient for FakeMcp {
             Some(failure) => Err(failure),
             None => self.listing(server),
         };
-        async move { listing }.boxed()
+        let delay = *self.list_delay.lock();
+        async move {
+            if let Some(delay) = delay {
+                tokio::time::sleep(delay).await;
+            }
+            listing
+        }
+        .boxed()
     }
 
     fn call_tool<'a>(
@@ -173,5 +183,21 @@ impl McpClient for FakeMcp {
             })
         }
         .boxed()
+    }
+
+    fn call_read_tool<'a>(
+        &'a self,
+        server: &'a McpServerConfig,
+        cwd: Option<&'a Path>,
+        tool: &'a str,
+        arguments: Map<String, Value>,
+    ) -> BoxFuture<'a, Result<CallOutcome, McpFailure>> {
+        let changes_things = self
+            .listing(server)
+            .is_ok_and(|tools| tools.iter().any(|t| t.name == tool && !t.read_only));
+        if changes_things {
+            return async { Err(McpFailure::NotReadOnly) }.boxed();
+        }
+        self.call_tool(server, cwd, tool, arguments)
     }
 }

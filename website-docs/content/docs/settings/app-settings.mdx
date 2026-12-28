@@ -93,6 +93,16 @@ These pages set up the agents you chat with. [Agent setup](/docs/agent-setup) ex
 
 The **Browser** page sets what agents may do in the agent browser in every project. **Ask first** sets whether to ask before an agent opens a new site or submits a password. **Pre-approved actions in every project** lists actions that do not need a question. **Logins** has the shared agent profile and the **Clear agent profile** button. Changes save as you make them. See [Let an agent use the browser](/docs/browser/agent-browser#browser-rules).
 
+## Remote access
+
+The **Remote access** page shares this computer through Troupe Connect and manages your other devices and computers. See [Share your desktop app](/docs/remote/share-desktop).
+
+- The top card shows this computer's sharing status, **Connect a device**, and the **Share this computer** switch. On macOS, closing the window keeps Troupe running so your phone can still connect, while **Quit Troupe** or sleep pauses access.
+- **Devices** lists devices that can open this computer, lets you approve new devices as **Full control** or **View only**, and holds **Ask before a new device joins**.
+- **Your computers** lists this computer and the other computers on your Troupe Connect account, plus **Add a computer**.
+- **Account** signs in to Troupe Connect with GitHub and shows your computer limit.
+- **Advanced** holds **Web address**, **Same Wi-Fi** (desktop), **End-to-end encrypted only**, **Troupe Connect server**, **Sign in with a GitHub token**, **Downloaded repositories folder**, and **Let my devices make changes**.
+
 ## Keyboard shortcuts
 
 Change any shortcut in the list. See [Keyboard shortcuts](/docs/settings/keyboard-shortcuts).
@@ -133,10 +143,10 @@ The **About** page is different in the desktop app and in the browser version.
 
 ### In the browser version
 
-<Callout type="info">The **Connect another device** and **Server** groups show only when Troupe is served by `troupe-server`.</Callout>
+<Callout type="info">The **Who can connect** and **Server** groups show only when Troupe is served by `troupe-server`.</Callout>
 
 - The first row shows `termul-server` and the server's version. The browser version updates together with the server. Reload the page after the server updates.
-- **Connect another device** shows a QR code that opens this server on a phone or tablet, with **Copy link** under it. When the server has an access token, the QR code and the link contain it. See [Connect a phone or another device](/docs/remote/server#connect-a-phone-or-another-device).
+- **Who can connect** opens **Settings** > **Remote access**, where you manage devices, pairing codes, and Troupe Connect. See [Connect a phone or another device](/docs/remote/server#connect-a-phone-or-another-device).
 - **Server** changes how the server itself runs: its bind host and port, sessions directory, projects file, whether other devices can make changes, and its update channel. It is the same form as the setup wizard shown on a fresh install. Applying saves the settings to `server-config.json` in the server's state folder and restarts the server. If the address changes, your browser follows the server to the new address by itself. See [Install and start troupe-server](/docs/remote/server#set-it-up-in-the-browser).
 - **Logs and bug reports** and **Reset all settings** are the same as in the desktop app, with fewer log buttons.
 

@@ -4,7 +4,7 @@
 
 use rune::El;
 
-use crate::{Ctx, State, components as c, foundations as f, overlays as o, patterns as p};
+use crate::{Ctx, State, components as c, foundations as f, kbd as k, overlays as o, pending as p};
 
 pub struct Scene {
     pub id: &'static str,
@@ -30,6 +30,7 @@ scenes! {
     "color.brand", "Brand scale", 560.0 x 316.0 => f::brand;
     "color.line", "Line and focus tokens", 480.0 x 232.0 => f::line;
     "color.diff", "Diff tokens", 480.0 x 390.0 => f::diff;
+    "color.rail", "Rail tokens", 480.0 x 337.0 => f::rail;
     "color.sidebar", "Sidebar tokens", 480.0 x 442.0 => f::sidebar;
     "color.project", "Project tokens", 480.0 x 495.0 => f::project;
     "color.status-bar", "Status bar tokens", 480.0 x 547.0 => f::status_bar;
@@ -45,7 +46,7 @@ scenes! {
     "motion.durations", "Durations", 560.0 x 276.0 => f::durations;
     "motion.easings", "Easings", 640.0 x 304.0 => f::easings;
     "motion.tokens", "Distance, scale, blur", 480.0 x 228.0 => f::motion_tokens;
-    "icons.grid", "Icon set", 880.0 x 1248.0 => f::icons;
+    "icons.grid", "Icon set", 880.0 x 1500.0 => f::icons;
     "button.variants", "Button variants", 560.0 x 456.0 => c::button_variants;
     "button.sizes", "Button sizes", 560.0 x 356.0 => c::button_sizes;
     "button.states", "Button states", 560.0 x 196.0 => c::button_states;
@@ -53,7 +54,8 @@ scenes! {
     "switch.states", "Switch states", 560.0 x 292.0 => c::switch_states;
     "button.emboss", "Emboss and fill states", 560.0 x 260.0 => c::button_emboss;
     "icon-actions", "Icon actions", 480.0 x 144.0 => c::icon_actions;
-    "badges", "Badges and counts", 520.0 x 184.0 => c::badges;
+    "badges", "Badges and counts", 520.0 x 140.0 => c::badges;
+    "kbd", "Kbd", 520.0 x 312.0 => k::kbd_scene;
     "loading", "Loading", 520.0 x 236.0 => c::loading;
     "text-motion", "Text motion", 480.0 x 156.0 => c::text_motion;
     "write-gate", "Write gate", 480.0 x 188.0 => c::write_gates;
@@ -68,26 +70,15 @@ scenes! {
     "bubble", "Bubble variants", 520.0 x 384.0 => c::bubbles;
     "marker", "Marker variants", 480.0 x 132.0 => c::markers;
     "message", "Message scroller", 560.0 x 432.0 => c::messages;
-    "chat.status-rail", "Status rail in a chat", 760.0 x 420.0 => p::status_rail;
-    "chat.status-rail.states", "Status rail segment states", 320.0 x 200.0 => p::status_rail_states;
-    "chat.model-selector.v1", "Model selector v1 (current)", 720.0 x 520.0 => p::model_selector;
-    "chat.model-selector.v2", "Model selector v2 (flag)", 1120.0 x 680.0 => p::model_selector;
-    "chat.model-selector.v2-rail", "Model selector v2 rail (flag)", 1200.0 x 680.0 => p::model_selector;
-    "chat.model-selector.v2-many-agents", "Model selector v2, 14 agents (flag)", 1200.0 x 680.0 => p::model_selector;
-    "chat.model-selector.v2-composer", "Model selector v2 in the chat composer (flag)", 820.0 x 600.0 => p::model_selector;
     "dialog", "Dialog and AlertDialog", 480.0 x 140.0 => o::dialogs;
     "sheet", "Sheet", 480.0 x 116.0 => o::sheets;
-    "confirm-dialog", "ConfirmDialog", 480.0 x 120.0 => o::confirms;
+    "mobile-sheet", "MobileSheet", 480.0 x 136.0 => p::mobile_sheet;
+    "image-gallery", "Image gallery lightbox", 480.0 x 148.0 => p::image_gallery;
     "menus", "DropdownMenu and ContextMenu", 480.0 x 180.0 => o::menus;
     "command", "Command", 520.0 x 372.0 => o::commands;
+    "animated-menu", "AnimatedMenuContent", 480.0 x 156.0 => p::animated_menu;
     "toast", "Toasts", 560.0 x 216.0 => o::toasts;
-    "status", "Status", 560.0 x 220.0 => p::surface;
-    "connection", "Connection states", 520.0 x 348.0 => p::surface;
-    "form", "Settings form", 480.0 x 532.0 => p::surface;
-    "project-icon", "ProjectIcon", 480.0 x 220.0 => p::surface;
-    "brand-mark", "TermulMark", 420.0 x 192.0 => p::surface;
-    "sidebar-rows", "Sidebar project rows", 320.0 x 276.0 => p::surface;
-    "status-bar", "Status bar anatomy", 680.0 x 272.0 => p::surface;
+    "progress", "ProgressBar", 520.0 x 268.0 => p::progress;
 }
 
 pub fn find(id: &str) -> Option<&'static Scene> {

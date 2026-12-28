@@ -832,6 +832,7 @@ fn unresolved_remote_policy_fails_closed_until_health_resolves() {
         origin: troupe_protocol::ws::DeviceOrigin::Paired,
         compat: false,
         requires_token_rotation: false,
+        can_approve: false,
         changes_requested: false,
     };
     rt.update_if(move |s, _| {

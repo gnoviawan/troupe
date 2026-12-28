@@ -8,14 +8,18 @@ function showsFileColumn({
   isExplorerVisible,
   activeProject,
   workspaceOpen,
-  hasSidePanel
+  hasSidePanel,
+  quickPanel
 }: {
   isExplorerVisible: boolean
   activeProject: Project | undefined
   workspaceOpen: boolean
   hasSidePanel: boolean
+  quickPanel: boolean
 }): boolean {
-  return Boolean(isExplorerVisible && activeProject?.path && !(hasSidePanel && workspaceOpen))
+  return Boolean(
+    isExplorerVisible && (activeProject?.path || quickPanel) && !(hasSidePanel && workspaceOpen)
+  )
 }
 
 /**
@@ -26,19 +30,23 @@ export function getExplorerColumnBlocks({
   isExplorerVisible,
   activeProject,
   ssh,
-  hasSidePanel
+  hasSidePanel,
+  quickPanel = false
 }: {
   isExplorerVisible: boolean
   activeProject: Project | undefined
   ssh: SSHWorkspaceState
   hasSidePanel: boolean
+  /** The body is a quick chat's Notes, which needs no project folder. */
+  quickPanel?: boolean
 }): { showFileColumn: boolean; sftpSession: SSHWorkspaceState['activeSSHSession'] | null } {
   const { workspaceOpen, activeSSHSession } = ssh
   const showFileColumn = showsFileColumn({
     isExplorerVisible,
     activeProject,
     workspaceOpen,
-    hasSidePanel
+    hasSidePanel,
+    quickPanel
   })
   // Remote files of the active, connected session tab.
   const sftpSession =

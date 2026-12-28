@@ -22,8 +22,7 @@ use std::env;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::Arc;
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use std::time::{Duration, Instant};
 use tauri::ipc::{Channel, Response};
@@ -317,6 +316,8 @@ mod lifecycle_tests;
 mod launcher_env_tests;
 #[cfg(all(test, unix))]
 mod exit_watch_tests;
+#[cfg(test)]
+mod flusher_tests;
 #[cfg(test)]
 mod lifetime_tests;
 #[cfg(test)]

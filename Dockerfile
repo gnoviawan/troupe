@@ -67,6 +67,7 @@ RUN apt-get update \
 		libwebkit2gtk-4.1-0 \
 		openssh-client \
 		procps \
+		ripgrep \
 		tini \
 	&& rm -rf /var/lib/apt/lists/* \
 	&& groupadd --non-unique --gid "$TROUPE_GID" termul \

@@ -32,6 +32,7 @@ import dev.usetroupe.android.core.model.PermissionOption
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
+import dev.usetroupe.android.core.data.domain.ControlPick
 import dev.usetroupe.android.core.data.domain.ControlResult
 import dev.usetroupe.android.core.data.domain.DeleteResult
 import dev.usetroupe.android.core.data.domain.DevicesApi
@@ -945,11 +946,23 @@ class FakeWorkspace(
         read += chatId.value
     }
 
-    override suspend fun setModel(chatId: SessionId, agentId: AgentId, modelId: String): ControlResult = ControlResult.Ok
+    val picks = mutableListOf<Pair<String, ControlPick>>()
 
-    override suspend fun setMode(chatId: SessionId, agentId: AgentId, modeId: String): ControlResult = ControlResult.Ok
+    /** What the agent says to a [pick]. */
+    var pickResult: ControlResult = ControlResult.Ok
 
-    override suspend fun setOption(chatId: SessionId, agentId: AgentId, optionId: String, value: JsonPrimitive): ControlResult = ControlResult.Ok
+    override suspend fun pick(chatId: SessionId, pick: ControlPick): ControlResult {
+        picks += chatId.value to pick
+        if (pickResult == ControlResult.Ok && pick is ControlPick.Model) {
+            liveControls[chatId.value]?.update { it.copy(models = it.models?.copy(currentModelId = pick.id)) }
+        }
+        return pickResult
+    }
+
+    /** Chats whose agent still has a [pick] to answer. */
+    val settling = mutableSetOf<String>()
+
+    override fun readyAgent(chatId: SessionId): AgentId? = agentFor(chatId)?.takeUnless { chatId.value in settling }
 
     override suspend fun stopSubagent(chatId: SessionId, agentId: AgentId, subagentId: String): SubagentStopResult {
         subagentStops += Triple(chatId.value, agentId.value, subagentId)

@@ -7,6 +7,7 @@
 use crate::web::permissions::{PermissionRendezvous, QuestionRendezvous};
 use crate::web::sink::{AcpEvent, EventSink};
 
+use super::wire::command_request;
 use super::*;
 
 /// Far past the old ticket timeout (60 s) and reconnect grace (15 s).
@@ -195,6 +196,57 @@ async fn a_release_reaches_only_the_session_or_agent_that_ended() {
     });
     assert!(!outstanding(&host, "perm-s2"));
     assert!(outstanding(&host, "perm-s3"), "another agent is untouched");
+}
+
+/// A chat can move to a new agent while the old one still holds a copy. The old one closing its
+/// copy ends neither the new agent's turn nor its prompts (#3485); the new one closing ends all.
+#[tokio::test(start_paused = true)]
+async fn an_agent_the_chat_left_closes_only_its_own_copy() {
+    let host = host();
+    let emit = |type_: &'static str, agent: &str| {
+        host.relay.emit(&AcpEvent {
+            sid: Some(SESSION.to_string()),
+            type_,
+            payload: json!({"agentId": agent, "sessionId": SESSION}),
+        });
+    };
+    let prompt = |agent: &str| {
+        host.relay
+            .record_user_prompt(SESSION, json!({"agentId": agent, "sessionId": SESSION}));
+    };
+    prompt("old");
+    emit("acp:prompt_complete", "old");
+    prompt("new");
+    question_request(&host, "q-old", "old", SESSION);
+    question_request(&host, "q-new", "new", SESSION);
+    permission_request(&host, "perm-new", "new", SESSION);
+
+    emit("acp:session_closed", "old");
+    assert!(outstanding(&host, "perm-new"), "the new agent's approval still waits");
+    assert!(question_outstanding(&host, "q-new"), "and so does its question");
+    assert!(!question_outstanding(&host, "q-old"), "nothing can answer the old agent's");
+    let activity = host.relay.chat_activity().get(SESSION);
+    assert!(activity.busy && activity.needs_you, "{activity:?}");
+
+    // A sub-agent of the chat waits for an answer too.
+    question_request(&host, "q-sub", "sub", SESSION);
+    emit("acp:session_closed", "new");
+    assert!(!outstanding(&host, "perm-new"));
+    assert!(!question_outstanding(&host, "q-new") && !question_outstanding(&host, "q-sub"));
+    assert!(!host.relay.chat_activity().get(SESSION).busy);
+}
+
+/// With nobody at work in the chat, a close ends everything waiting under it, whoever raised it.
+#[tokio::test(start_paused = true)]
+async fn closing_an_idle_chat_releases_a_sub_agents_prompt() {
+    let host = host();
+    question_request(&host, "q-sub", "sub", SESSION);
+    host.relay.emit(&AcpEvent {
+        sid: Some(SESSION.to_string()),
+        type_: "acp:session_closed",
+        payload: json!({"agentId": TICKET_AGENT, "sessionId": SESSION}),
+    });
+    assert!(!question_outstanding(&host, "q-sub"));
 }
 
 /// The first answer wins across connections, and the answered ticket promotes
@@ -404,4 +456,61 @@ async fn subagent_prompts_outlive_the_chat_turn_and_end_with_its_agent() {
     assert_eq!(killed["ok"], true, "{killed}");
     assert!(!question_outstanding(&host, "q-child"));
     assert!(listed_prompts(&host).is_empty(), "{:?}", listed_prompts(&host));
+}
+
+/// `respond_permission` enforcement: a signed full-control device answers
+/// only while its live `can_approve` capability is on; a legacy principal
+/// keeps the prior write-only behavior.
+#[tokio::test(start_paused = true)]
+async fn a_signed_device_needs_can_approve_but_legacy_keeps_the_prior_behavior() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = host();
+    host.state.connections = crate::web::connection_runtime::ConnectionRuntime::default()
+        .with_remote_auth_dir(dir.path().to_path_buf());
+
+    let mut signed = host.connect();
+    let device = crate::web::auth::challenge::register_signed_test_device_with_access(
+        dir.path(),
+        "approval-phone",
+        "approval-credential",
+        crate::web::auth::registry::Approval::Approved,
+        crate::web::auth::registry::Access::FullControl,
+    );
+    let challenge = signed.peer.wait_event("authChallenge").await;
+    let auth_reply = signed
+        .request("signed-auth", "authenticate", device.payload(&challenge["payload"]))
+        .await;
+    assert_eq!(auth_reply["ok"], true, "{auth_reply}");
+
+    permission_request(&host, "perm-signed-on", TICKET_AGENT, SESSION);
+    let allowed = respond(&mut signed, "signed-on", "perm-signed-on").await;
+    assert_eq!(allowed["ok"], true, "{allowed}");
+
+    let auth = crate::web::auth::principal::RemoteAuth::shared(dir.path().to_path_buf()).unwrap();
+    auth.registry
+        .write()
+        .set_can_approve(auth.dir(), "approval-phone", false)
+        .unwrap();
+    permission_request(&host, "perm-signed-off", TICKET_AGENT, SESSION);
+    let refused = respond(&mut signed, "signed-off", "perm-signed-off").await;
+    assert_eq!(refused["err"]["code"], "APPROVE_NOT_ALLOWED", "{refused}");
+    assert!(outstanding(&host, "perm-signed-off"), "a refused answer must not resolve the ticket");
+
+    // The refusal is not replayed: the same commandId works once the owner
+    // turns approving back on.
+    permission_request(&host, "perm-resend", "a2", "sess-resend");
+    let answer = json!({"requestId": "perm-resend", "optionId": "allow"});
+    let first = command_request(&mut signed.peer, "resend-1", "respond_permission", answer.clone(), "cmd-resend").await;
+    assert_eq!(first["err"]["code"], "APPROVE_NOT_ALLOWED", "{first}");
+    auth.registry
+        .write()
+        .set_can_approve(auth.dir(), "approval-phone", true)
+        .unwrap();
+    let second = command_request(&mut signed.peer, "resend-2", "respond_permission", answer, "cmd-resend").await;
+    assert_eq!(second["ok"], true, "{second}");
+
+    let mut legacy = host.connect();
+    legacy.authenticate().await;
+    let legacy_answer = respond(&mut legacy, "legacy-answer", "perm-signed-off").await;
+    assert_eq!(legacy_answer["ok"], true, "{legacy_answer}");
 }

@@ -62,7 +62,6 @@ import {
   type ChatReadMark,
   type HistoryMode,
   type PersistedSessionSummary,
-  type ProjectBusyDetails,
   type SessionSnapshotEvent,
   WS_ERROR_CODES,
   type WsAgentSummary
@@ -107,10 +106,10 @@ export class AcpTransportError extends Error {
    * when the reply carried one. Absent on transport-local failures.
    */
   readonly visibleAt?: number
-  /** The host's structured context for the code: the bound entities of a `project_busy` refusal. */
-  readonly details?: ProjectBusyDetails
+  /** The host's structured context, shaped by `code`: a `ProjectBusyDetails` on `project_busy`. */
+  readonly details?: unknown
 
-  constructor(code: string, message: string, visibleAt?: number, details?: ProjectBusyDetails) {
+  constructor(code: string, message: string, visibleAt?: number, details?: unknown) {
     super(code === WS_ERROR_CODES.OUTCOME_UNKNOWN ? OUTCOME_UNKNOWN_MESSAGE : message)
     this.name = 'AcpTransportError'
     this.code = code

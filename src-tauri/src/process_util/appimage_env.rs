@@ -176,7 +176,9 @@ fn plan_filtered_path(value: &OsStr, appdir: &Path, remove_when_empty: bool) -> 
         return None;
     }
 
-    if kept.is_empty() {
+    // The runtime writes `$APPDIR/…:$VAR`, so an unset variable leaves one empty
+    // entry behind. Joined, that is an empty value: nothing was kept.
+    if kept.is_empty() || kept == [PathBuf::new()] {
         return remove_when_empty.then_some(EnvEdit::Remove);
     }
 
