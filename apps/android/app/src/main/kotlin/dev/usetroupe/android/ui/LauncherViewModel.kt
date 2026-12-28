@@ -428,7 +428,7 @@ class LauncherViewModel(
                 is WorkspaceResult.Failed -> {
                     // The computer may have made it: Retry has to ask for the same one, also when the default base has changed since.
                     val place = if (made.code == WorkspaceCodes.UNREACHABLE) {
-                        l.place.copy(base = shown.workspace?.baseBranch)
+                        l.place.copy(base = shown.workspace?.baseBranch ?: l.place.base)
                     } else {
                         l.place.copy(createId = WorktreeApi.newCommandId())
                     }

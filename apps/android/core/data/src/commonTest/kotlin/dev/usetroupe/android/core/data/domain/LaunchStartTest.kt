@@ -142,13 +142,13 @@ class LaunchStartTest : PlatformTest() {
         assertEquals(listOf("acceptEdits"), modesSet(shown = "acceptEdits", real = "auto"))
         assertEquals(listOf("default"), modesSet(shown = "default", real = "auto"))
         assertEquals(listOf("plan"), modesSet(shown = "plan", real = "default"))
+        assertEquals(listOf("default"), modesSet(shown = "default", real = "plan"), "Claude may judge commands itself in its plan mode")
     }
 
     @Test
     fun `an old mode on the phone never loosens a chat`() = runTest(UnconfinedTestDispatcher()) {
         assertEquals(emptyList(), modesSet(shown = "auto", real = "default"))
         assertEquals(emptyList(), modesSet(shown = "bypassPermissions", real = "auto"))
-        assertEquals(emptyList(), modesSet(shown = "default", real = "plan"))
         assertEquals(emptyList(), modesSet(shown = "bypassPermissions", real = "bypassPermissions"))
     }
 
