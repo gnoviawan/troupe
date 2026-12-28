@@ -464,6 +464,26 @@ fn rule_for(crew: &mut CrewState, request: &ApprovalRequest, label: &str, device
     Ok(crew.rules.len() - 1)
 }
 
+/// The answer that lets `request` of `member` through and the rule it is by,
+/// `None` for the member's own setting. Nothing when the user is to be asked.
+pub(super) fn allowed_by(rules: &[ApprovalRule], member: &CrewMember, request: &mut ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry], asks_first: bool) -> Option<(String, Option<String>)> {
+    // One yes to a tool that does what its arguments say, tells nothing about
+    // the next call.
+    request.beyond_offer = context.names_action || !context.is_harmless(request);
+    request.always_asks = fired_guard(member, request, context, registry).map(str::to_string);
+    if request.always_asks.is_some() || (context.began_alone && !context.is_harmless(request)) { return None; }
+    let allow_all = member.approvals == SubagentApprovals::AllowAll && !asks_first && !context.began_alone;
+    // `other` says nothing about what the tool does: only a rule made for that
+    // exact kind, or AllowAll, covers it.
+    let other = request.kind.as_deref() == Some("other");
+    let rule = rules.iter()
+        .find(|r| r.matches(request) && (!other || r.matcher.kind.as_deref() == Some("other")))
+        .map(|r| r.id.clone());
+    if rule.is_none() && !allow_all { return None; }
+    // Some agents offer no "once": then nothing is decided here.
+    Some((request.option("allow_once")?, rule))
+}
+
 impl CrewStore {
     /// The member on the crew the first of `chats` that is a member's chat
     /// belongs to. When that member left, nobody's policy counts: see
@@ -556,23 +576,9 @@ impl CrewStore {
             log::debug!("[crew-approvals] one of the host's own tools allowed once");
             return Ok(Some(option));
         }
-        // One yes to a tool that does what its arguments say, tells nothing
-        // about the next call.
-        request.beyond_offer = context.names_action || !context.is_harmless(request);
-        // Before `writable`, so a read-only crew still names the guard.
-        request.always_asks = fired_guard(&member, request, context, registry).map(str::to_string);
-        if request.always_asks.is_some() || (context.began_alone && !context.is_harmless(request)) { return Ok(None); }
+        let Some((option, rule)) = allowed_by(&self.state().rules, &member, request, context, registry, asks_first) else { return Ok(None); };
+        // After the guards, so a read-only crew still names the one that fired.
         self.writable()?;
-        let allow_all = member.approvals == SubagentApprovals::AllowAll && !asks_first && !context.began_alone;
-        // `other` says nothing about what the tool does: only a rule made for
-        // that exact kind, or AllowAll, covers it.
-        let other = request.kind.as_deref() == Some("other");
-        let rule = self.state().rules.iter()
-            .find(|r| r.matches(request) && (!other || r.matcher.kind.as_deref() == Some("other")))
-            .map(|r| r.id.clone());
-        if rule.is_none() && !allow_all { return Ok(None); }
-        // Some agents offer no "once": then nothing is decided here.
-        let Some(option) = request.option("allow_once") else { return Ok(None); };
         request.rule_id.clone_from(&rule);
         request.state = RequestState::AutoAllowed;
         request.resolved_at = Some(now_ms());

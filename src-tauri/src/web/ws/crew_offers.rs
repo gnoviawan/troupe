@@ -1,7 +1,7 @@
 //! What the approval ledger tells about members, over `/ws`: rule offers and
 //! their answers, and what was done without asking (`crate::crew::offers`).
 
-use super::crew_approvals::approval_device;
+use super::crew_approvals::{answer_what_waits, approval_device};
 use super::crew_routines::{on_crew, Refusal};
 use super::*;
 use crate::crew::offers::{accept_offer, rule_offers};
@@ -101,6 +101,7 @@ fn answer(payload: &Value, crew: &CrewStore, env: &HandlerEnv) -> Result<Value, 
                 "[crew-offers] {} may use a tool by rule {}",
                 rule.member_id, rule.id
             );
+            answer_what_waits(env);
             Ok(json!({ "rule": rule }))
         }
         OfferAnswer::KeepAsking => {

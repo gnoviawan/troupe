@@ -999,6 +999,9 @@ pub(super) async fn drive_connection(
                     if let Some(entry) = crate::crew::rooms::shown_in(&session_string) {
                         store.requests.show_in(&request_id, entry);
                     }
+                    if crew_request.member_id.is_some() {
+                        store.requests.keep_checks(&request_id, guard_context);
+                    }
                     store.requests.record_delivery(crew_request, || perm_state.lock().has_pending_permission(&request_id));
                 }
                 let event = events::PermissionRequestEvent {

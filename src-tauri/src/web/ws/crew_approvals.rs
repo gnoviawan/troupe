@@ -12,6 +12,12 @@ pub(super) fn approval_device(env: &HandlerEnv) -> Option<(String, Option<String
     Some((id, name))
 }
 
+/// A rule was turned on. The reply does not wait for the agents.
+pub(super) fn answer_what_waits(env: &HandlerEnv) {
+    let (acp, relay) = (Arc::clone(&env.acp), Arc::clone(&env.relay));
+    tokio::spawn(crate::crew::waiting::answer_what_waits(acp, relay));
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ApprovalPayload {
@@ -45,7 +51,10 @@ pub(super) async fn handle_crew_approvals(id: String, request: &str, payload: &V
             Some(enabled)
         } else { None };
         return match store.change_rule(rule_id, enabled) {
-            Ok(()) => WsReply::ok(id, Some(json!({"rules": store.state().rules}))),
+            Ok(()) => {
+                if enabled == Some(true) { answer_what_waits(env); }
+                WsReply::ok(id, Some(json!({"rules": store.state().rules})))
+            }
             Err(error) => WsReply::err_with_code(id, error.code(), error.to_string()),
         };
     }
@@ -103,7 +112,10 @@ pub(super) async fn handle_crew_approvals(id: String, request: &str, payload: &V
         log::warn!("[crew-approvals] permission answered but attribution could not be saved");
     }
     match rule {
-        Some(Ok(rule)) => return WsReply::ok(id, Some(json!({"rule": rule}))),
+        Some(Ok(rule)) => {
+            answer_what_waits(env);
+            return WsReply::ok(id, Some(json!({"rule": rule})));
+        }
         Some(Err(error)) => {
             log::error!("[crew-approvals] the rule of an answer could not be turned on: {error}");
             return WsReply::err_with_code(id, error.code(), "the request was allowed this once, but its rule could not be turned on: turn it on in Approvals");

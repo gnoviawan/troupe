@@ -203,6 +203,86 @@ async fn a_rule_goes_with_the_answer_that_did_not_count() {
     }
 }
 
+/// The agent asked for more of the same tool while the person read the first
+/// request.
+#[tokio::test]
+async fn a_rule_that_is_turned_on_answers_what_it_covers_and_already_waits() {
+    use crate::crew::approvals::GuardContext;
+    use crate::crew::requests::{ApprovalRequest, RequestState};
+    use crate::web::permissions::PermissionRendezvous;
+    let store = crate::crew::installed_for_test();
+    for member in ["waiting-member", "waiting-other"] {
+        store.upsert_member(crate::crew::test_member(member), None).unwrap();
+    }
+    let hired = store.state().member("waiting-member").unwrap().created_at;
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
+    let capture = acp.install_approval_test_agent(crate::acp::AgentId("waiting-agent".into()), "waiting-chat");
+    let rendezvous = Arc::new(PermissionRendezvous::new(acp.clone()));
+    relay.set_rendezvous(rendezvous.clone());
+    let registry = Arc::new(ProjectRegistry::new());
+    let (tx, _rx) = test_outbound();
+    let subs = Arc::new(Subscriptions::default());
+    let env = test_env(&acp, &relay, &registry, &tx, &subs);
+    let plain = GuardContext::from_raw(Some(&json!({})));
+    let (mut pays, mut alone) = (plain.clone(), plain.clone());
+    pays.payment_title = true;
+    alone.began_alone = true;
+    let far = store.state().member("waiting-other").unwrap().created_at + 60_000;
+    // The covered one stands in line behind one that still asks.
+    for (at, id, member, tool, checks) in [
+        (1, "waiting-first", "waiting-member", "Edit", &plain),
+        (2, "waiting-pays", "waiting-member", "Edit", &pays),
+        (3, "waiting-covered", "waiting-member", "Edit", &plain),
+        (4, "waiting-alone", "waiting-member", "Edit", &alone),
+        (5, "waiting-tool", "waiting-member", "Write", &plain),
+        (6, "waiting-somebody", "waiting-other", "Edit", &plain),
+        (0, "waiting-earlier-hire", "waiting-member", "Edit", &plain),
+    ] {
+        let entry = ApprovalRequest {
+            request_id:id.into(), agent_id:"waiting-agent".into(), session_id:"waiting-chat".into(), turn_id: None,
+            member_id:Some(member.into()), created_at: if at == 0 { hired - 1 } else { far + at }, tool_call_id:id.into(), kind:Some("edit".into()), title:"Edit notes".into(),
+            tool_name:Some(tool.into()), mcp_server:None, options:vec![json!({"optionId":"once", "kind":"allow_once"})],
+            preview:String::new(), draft:None, always_asks:None, rule_id: None, beyond_offer: false, state:RequestState::Pending, answer:None, resolved_at:None,
+        };
+        store.requests.keep_checks(id, checks.clone());
+        store.requests.insert(entry.clone()).unwrap();
+        rendezvous.register_event(&json!({"requestId":id,"agentId":entry.agent_id,"sessionId":entry.session_id,"toolCall":{"toolCallId":id},"options":entry.options}));
+    }
+    let of = |id: &str| {
+        let view = store.requests.view();
+        view["requests"].as_array().unwrap().iter().find(|r| r["requestId"] == id).unwrap().clone()
+    };
+    let reply = handle_crew_approvals("waiting".into(), "crew_rule_from_request", &json!({"requestId":"waiting-first"}), &env).await;
+    assert!(reply.ok, "{reply:?}");
+    let rule = reply.payload.unwrap()["rule"]["id"].clone();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while of("waiting-covered")["state"] == "pending" { tokio::time::sleep(std::time::Duration::from_millis(5)).await; }
+    }).await.unwrap();
+    let covered = of("waiting-covered");
+    assert_eq!((&covered["state"], &covered["ruleId"], &covered["answer"]), (&json!("auto_allowed"), &rule, &Value::Null));
+    assert_eq!(of("waiting-first")["state"], "answered", "a person said yes to that one");
+    for id in ["waiting-pays", "waiting-alone", "waiting-tool", "waiting-somebody", "waiting-earlier-hire"] {
+        assert_eq!(of(id)["state"], "pending", "{id}");
+    }
+    assert_eq!(capture.lock().len(), 2);
+    assert_eq!(capture.lock()[1]["permission"]["optionId"], "once");
+
+    // The same when a rule that was off is turned on again.
+    store.change_rule(rule.as_str().unwrap(), Some(false)).unwrap();
+    let again = ApprovalRequest { request_id:"waiting-again".into(), ..store.requests.pending("waiting-tool").unwrap() };
+    store.requests.keep_checks("waiting-again", plain.clone());
+    store.requests.insert(ApprovalRequest { tool_name:Some("Edit".into()), ..again }).unwrap();
+    let reply = handle_crew_approvals("waiting-on".into(), "crew_rule_set_enabled", &json!({"ruleId":rule, "enabled":true}), &env).await;
+    assert!(reply.ok, "{reply:?}");
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while of("waiting-again")["state"] == "pending" { tokio::time::sleep(std::time::Duration::from_millis(5)).await; }
+    }).await.unwrap();
+    assert_eq!(of("waiting-again")["ruleId"], rule);
+    let left = ["waiting-pays", "waiting-alone", "waiting-tool", "waiting-somebody", "waiting-earlier-hire"].map(String::from);
+    store.requests.expire(&left).unwrap();
+}
+
 #[tokio::test]
 async fn an_edit_whose_chat_has_no_running_agent_waits_for_one() {
     use crate::crew::requests::{ApprovalRequest, RequestState};

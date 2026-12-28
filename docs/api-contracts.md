@@ -2842,6 +2842,13 @@ existing matching one) and only then answers `allow_once`; it never sends
 `allow_always`. If the rule cannot be saved (`CREW_READ_ONLY`, the 1000-rule
 cap, `CREW_WRITE_FAILED`) the request is not answered.
 
+When a rule is turned on, by a request, an offer or `crew_rule_set_enabled`, the host also
+answers `allow_once` to the member's requests that already wait and that the rule covers,
+by every check a new request passes: one that names an `alwaysAsks` guard, or that is not
+harmless in work the member began by itself, goes on waiting. Each becomes `auto_allowed`
+with the rule's id in `ruleId`, and clients get `acp:permission_resolved` for it. The reply
+does not wait for that.
+
 Editing requires nonblank text of at most 8192 UTF-8 bytes and a pending id.
 It answers `reject_once` (or cancel), records `edited:true`, then queues a user
 follow-up through shared prompt admission on the same chat with the exact prefix
