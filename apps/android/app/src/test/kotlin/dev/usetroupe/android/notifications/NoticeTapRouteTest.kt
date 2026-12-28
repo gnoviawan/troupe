@@ -51,7 +51,7 @@ class NoticeTapRouteTest {
     /** What notifications take for the chat on screen. */
     private val places = mutableListOf<ChatPlace>()
 
-    /** The disk hands out the last chat once this is complete. */
+    /** The last chat is read at once and arrives when this is complete. */
     private var slowDisk: CompletableDeferred<Unit>? = null
     private val sessions = FakeSessions(FakeWorkspace())
     private val hosts = FakeHostsPort(listOf(Fixtures.host(HOST_A, "Studio"), Fixtures.host(HOST_B, "Laptop")), signedIn = true)
@@ -78,8 +78,9 @@ class NoticeTapRouteTest {
                 TroupeApp(
                     vms = vms,
                     lastChat = {
+                        val last = lastPlace.load().chatId
                         slowDisk?.await()
-                        lastPlace.load().chatId
+                        last
                     },
                     onOpenUrl = {},
                     onExit = {},
