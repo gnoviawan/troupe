@@ -204,7 +204,7 @@ fn undo_goes_when_there_is_nothing_to_take_back() {
     s.remove_from_group("shop-team", "mia");
     answer(&mut s, UPSERT, Err(("STORE_FAILED", "Disk full")));
     assert!(!undo_offered(&s), "the host refused it, so Mia is still in the group");
-    assert_eq!(notice(&s).0, "Could not change the group");
+    assert_eq!(notice(&s).0, "Could not change Shop team");
 
     let mut s = about();
     s.remove_from_group("shop-team", "mia");
