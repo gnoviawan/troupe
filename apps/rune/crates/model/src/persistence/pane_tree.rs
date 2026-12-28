@@ -108,7 +108,7 @@ pub struct TerminalInfo {
     pub cwd: Option<String>,
 }
 
-/// The record's view of a tab; a canvas tab is never stored.
+/// The record's view of a tab; a canvas tab is never stored, and neither is a Crew group's.
 fn tab_ref(tab: &Tab) -> Option<TabRef> {
     Some(match tab.clone() {
         Tab::Editor { file_path, .. } => TabRef::Editor { file_path },
@@ -161,8 +161,16 @@ fn tab_ref(tab: &Tab) -> Option<TabRef> {
             old_path,
         },
         Tab::Automations { id, project_id } => TabRef::Automations { id, project_id },
-        Tab::Canvas { .. } => return None,
+        Tab::Canvas { .. } | Tab::CrewGroup { .. } => return None,
     })
+}
+
+/// The leaf's active tab as the record keeps it. None for a Crew group's: its id is Crew's.
+#[must_use]
+pub fn stored_active(leaf: &Leaf) -> Option<String> {
+    let active = leaf.active_tab_id.as_deref()?;
+    let group = leaf.tabs.iter().any(|tab| tab.id() == active && matches!(tab, Tab::CrewGroup { .. }));
+    (!group).then(|| active.to_owned())
 }
 
 #[must_use]
@@ -171,7 +179,7 @@ pub fn serialize(node: &PaneNode) -> PersistedNode {
         PaneNode::Leaf(leaf) => PersistedNode::Leaf(PersistedLeaf {
             id: leaf.id.clone(),
             tabs: leaf.tabs.iter().filter_map(tab_ref).collect(),
-            active_tab_id: leaf.active_tab_id.clone(),
+            active_tab_id: stored_active(leaf),
         }),
         PaneNode::Split(split) => PersistedNode::Split(PersistedSplit {
             id: split.id.clone(),
