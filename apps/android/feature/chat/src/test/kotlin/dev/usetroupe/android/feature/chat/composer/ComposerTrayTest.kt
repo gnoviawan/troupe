@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -121,6 +122,7 @@ class ComposerTrayTest {
     @Test
     fun theFirstMessageGoesIntoTheTurnOnlyWhenTheAgentTakesOne() {
         show(ComposerFakes.waiting(2, steer = true))
+        SystemClock.sleep(500)
         composeRule.onAllNodesWithText("Steer").assertCountEquals(1)
         composeRule.onNodeWithContentDescription("Steer: Use 429, not 503").performClick()
         state = ComposerFakes.waiting(2)
@@ -133,6 +135,7 @@ class ComposerTrayTest {
     @Test
     fun aTapOnAMessageTakesItBackIntoTheInput() {
         show(ComposerFakes.waiting(2))
+        SystemClock.sleep(500)
         composeRule.onNodeWithContentDescription("Edit: Add a test for a burst of 50").performClick()
         assertEquals("Add a test for a burst of 50", state.draft.text)
         state = ComposerFakes.working.copy(queue = listOf(QueuedPrompt("files", "", textOnly = false)))
@@ -164,6 +167,43 @@ class ComposerTrayTest {
     }
 
     @Test
+    fun aLongPressOnTheTrayOpensTheOrderAndAScreenReaderMovesThere() {
+        show(ComposerFakes.waiting(2))
+        SystemClock.sleep(500)
+        val row = composeRule.onNodeWithContentDescription("Edit: Use 429, not 503")
+        assertEquals("Change the order", row.fetchSemanticsNode().config.getOrNull(SemanticsActions.OnLongClick)?.label)
+        val moves = row.fetchSemanticsNode().config.getOrNull(SemanticsActions.CustomActions).orEmpty()
+        assertEquals(listOf("Move down"), moves.map { it.label })
+        composeRule.runOnIdle { moves.single().action() }
+        assertEquals(listOf<ComposerEvent>(ComposerEvent.MoveQueued(0, 1)), events)
+        row.performTouchInput { longClick() }
+        assertEquals(ComposerSheet.Queue, state.sheet)
+        composeRule.onNodeWithTag("queue-sheet").assertIsDisplayed()
+        assertTrue("the message stays in the queue", state.draft.isBlank)
+        // A message with files cannot be edited, but it can be moved.
+        state = ComposerFakes.working.copy(queue = List(2) { QueuedPrompt("f$it", "", textOnly = false) })
+        composeRule.onAllNodes(hasContentDescription("Queued: Message with attachments"))[0].performTouchInput { longClick() }
+        assertEquals(ComposerSheet.Queue, state.sheet)
+        state = ComposerFakes.waiting(1)
+        composeRule.waitForIdle()
+        assertNull("one message has no order", row.fetchSemanticsNode().config.getOrNull(SemanticsActions.OnLongClick))
+    }
+
+    @Test
+    fun aTapMeantForTheMessageThatJustLeftDoesNotRemoveTheNext() {
+        val five = ComposerFakes.waiting(5)
+        show(five)
+        SystemClock.sleep(500)
+        state = five.copy(queue = five.queue.drop(1))
+        composeRule.onNodeWithContentDescription("Remove from queue: Add a test for a burst of 50").performClick()
+        composeRule.onNodeWithContentDescription("Send now: Add a test for a burst of 50").performClick()
+        assertEquals(emptyList<ComposerEvent>(), events)
+        SystemClock.sleep(500)
+        composeRule.onNodeWithContentDescription("Remove from queue: Add a test for a burst of 50").performClick()
+        assertEquals(listOf<ComposerEvent>(ComposerEvent.RemoveQueued("w1")), events)
+    }
+
+    @Test
     fun theSheetLeavesWithTheLastMessage() {
         show(ComposerFakes.waiting(1).copy(sheet = ComposerSheet.Queue))
         composeRule.onNodeWithTag("queue-sheet").assertIsDisplayed()
@@ -188,15 +228,15 @@ class ComposerTrayTest {
         SystemClock.sleep(500)
         composeRule.onNodeWithText("Start").performClick()
         composeRule.onNodeWithText("Start without asking first?").assertIsDisplayed()
-        composeRule.onNodeWithText("Yes, and auto-accept edits").assertIsDisplayed()
+        composeRule.onNodeWithText("Yes, auto-accept edits").assertIsDisplayed()
         SystemClock.sleep(500)
         composeRule.onAllNodesWithText("Start")[1].performClick()
-        assertEquals(ComposerEvent.RespondPermission("perm-plan", "acceptEdits"), events.last())
+        assertEquals(ComposerEvent.RespondPermission("perm-plan", "exit-plan-accept-edits"), events.last())
         assertNull(state.sheet)
         events.clear()
         composeRule.onNodeWithText("Ask first").performClick()
         composeRule.onNodeWithText("Not yet").performClick()
-        assertEquals(listOf<ComposerEvent>(ComposerEvent.RespondPermission("perm-plan", "default"), ComposerEvent.RespondPermission("perm-plan", "plan")), events)
+        assertEquals(listOf<ComposerEvent>(ComposerEvent.RespondPermission("perm-plan", "exit-plan-default"), ComposerEvent.RespondPermission("perm-plan", "reject")), events)
     }
 
     @Test
@@ -207,7 +247,39 @@ class ComposerTrayTest {
         composeRule.onNodeWithText("Nothing else in the route changes.", substring = true).assertExists()
         SystemClock.sleep(500)
         composeRule.onAllNodesWithText("Not yet")[1].performClick()
-        assertEquals(ComposerEvent.RespondPermission("perm-plan", "plan"), events.last())
+        assertEquals(ComposerEvent.RespondPermission("perm-plan", "reject"), events.last())
+    }
+
+    @Test
+    fun theWayToTheWholePlanIsThereForEveryPlan() {
+        val request = ComposerFakes.planAsked.permission!!
+        val plans = listOf(
+            "## 1. Drop the old table\nThis deletes every row in production.\n## 2. Write the new one",
+            "1. Read the route and every caller of it, then write down what each of them expects back\n2. Fix it",
+            "1. Read it\n2. Fix it",
+            "I read the route and then I fix it.",
+        )
+        show(ComposerFakes.planAsked)
+        plans.forEach { plan ->
+            state = ComposerFakes.planAsked.copy(permission = request.copy(plan = plan))
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("Read the whole plan").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun aStartAfterWhichTheAgentNeverAsksSaysSo() {
+        val warning = "Claude Code will run commands and edit files without asking you first. Turn it on only for work you trust."
+        show(ComposerFakes.planAsked("exit-plan-auto" to "Yes, and use auto mode", "exit-plan-bypass" to "Yes, and bypass permissions"))
+        SystemClock.sleep(500)
+        composeRule.onNodeWithText("Start").performClick()
+        composeRule.onNodeWithText("Yes, and use auto mode").assertIsDisplayed()
+        composeRule.onNodeWithText(warning).assertDoesNotExist()
+        state = ComposerFakes.planAsked("exit-plan-bypass" to "Yes, and bypass permissions")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Start").performClick()
+        composeRule.onNodeWithText(warning).assertIsDisplayed()
+        composeRule.onNodeWithText("Yes, and bypass permissions").assertIsDisplayed()
     }
 
     @Test

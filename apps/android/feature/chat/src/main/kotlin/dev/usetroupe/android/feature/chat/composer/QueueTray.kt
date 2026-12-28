@@ -5,7 +5,9 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -41,6 +43,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +69,8 @@ fun queuedSummary(prompt: QueuedPrompt): String = prompt.summary.ifBlank { "Mess
 
 private const val READING = "Reading the chats you named…"
 
+private const val REORDER = "Change the order"
+
 /** More rows than this are one tap away, so the queue never fills the screen. */
 private const val ROWS = 3
 
@@ -74,8 +79,8 @@ internal fun sendAtOnce(steer: Boolean): String = if (steer) "Steer" else "Send 
 
 /**
  * The messages that go out when the turn ends (mockup `c-queue`), under the line that says what runs: three of them,
- * then how many more. A tap on one takes it back into the input. When there is little room the rows scroll and the
- * line stays.
+ * then how many more. A tap on one takes it back into the input, a long press opens the sheet that orders them. When
+ * there is little room the rows scroll and the line stays.
  */
 @Composable
 internal fun QueueTray(queue: List<QueuedPrompt>, steer: Boolean, work: WorkDock?, onEvent: (ComposerEvent) -> Unit) {
@@ -91,6 +96,7 @@ internal fun QueueTray(queue: List<QueuedPrompt>, steer: Boolean, work: WorkDock
                         movable = queue.count { !it.reading },
                         send = sendAtOnce(steer).takeIf { i == 0 },
                         onEvent = onEvent,
+                        onHold = all.takeIf { queue.size > 1 },
                         lead = {
                             Text("${i + 1}", style = TroupeTheme.typography.meta, color = TroupeTheme.colors.mutedForeground, modifier = Modifier.padding(end = 6.dp).width(14.dp))
                         },
@@ -116,7 +122,10 @@ internal fun QueueTray(queue: List<QueuedPrompt>, steer: Boolean, work: WorkDock
     }
 }
 
-/** One message: [lead], its words, which are the button that edits it, then what sends it at once and what removes it. */
+/**
+ * One message: [lead], its words, which are the button that edits it, then what sends it at once and what removes it.
+ * When the row takes the place of one that left, a tap meant for that one does nothing.
+ */
 @Composable
 private fun QueueRow(
     prompt: QueuedPrompt,
@@ -127,15 +136,29 @@ private fun QueueRow(
     lead: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     grip: Modifier = Modifier,
+    onHold: (() -> Unit)? = null,
 ) {
     val colors = TroupeTheme.colors
+    val gate = rememberAnswerGate(index)
     val summary = queuedSummary(prompt)
     val moves = buildList {
         if (index in 1 until movable) add(CustomAccessibilityAction("Move up") { onEvent(ComposerEvent.MoveQueued(index, index - 1)); true })
         if (index < movable - 1) add(CustomAccessibilityAction("Move down") { onEvent(ComposerEvent.MoveQueued(index, index + 1)); true })
     }
-    val edit = if (!prompt.textOnly) Modifier else {
-        Modifier.clickable(interactionSource = null, indication = null, role = Role.Button) { onEvent(ComposerEvent.EditQueued(prompt.id)) }
+    val hold by rememberUpdatedState(onHold)
+    val edit = when {
+        prompt.textOnly -> Modifier.combinedClickable(
+            interactionSource = null,
+            indication = null,
+            role = Role.Button,
+            onLongClickLabel = onHold?.let { REORDER },
+            onLongClick = onHold,
+        ) { gate.open { onEvent(ComposerEvent.EditQueued(prompt.id)) } }
+        onHold != null ->
+            Modifier
+                .pointerInput(Unit) { detectTapGestures(onLongPress = { hold?.invoke() }) }
+                .semantics { onLongClick(REORDER) { hold?.invoke(); true } }
+        else -> Modifier
     }
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(
@@ -168,7 +191,7 @@ private fun QueueRow(
             Box(
                 Modifier
                     .heightIn(min = 44.dp)
-                    .clickable(interactionSource = null, indication = null, role = Role.Button) { onEvent(ComposerEvent.SendQueuedNow(prompt.id)) }
+                    .clickable(interactionSource = null, indication = null, role = Role.Button) { gate.open { onEvent(ComposerEvent.SendQueuedNow(prompt.id)) } }
                     .semantics { contentDescription = "$send: $summary" }
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
@@ -179,7 +202,7 @@ private fun QueueRow(
         SmallIconAction(
             TroupeIcons.X,
             "Remove from queue: $summary",
-            onClick = { onEvent(ComposerEvent.RemoveQueued(prompt.id)) },
+            onClick = { gate.open { onEvent(ComposerEvent.RemoveQueued(prompt.id)) } },
             box = 44.dp,
             iconSize = 18.dp,
             tint = colors.secondaryForeground,

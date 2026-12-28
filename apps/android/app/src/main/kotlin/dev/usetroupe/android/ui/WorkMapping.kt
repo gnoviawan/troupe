@@ -708,10 +708,11 @@ object WorkMapping {
         val logos = subagentLogos(projection.calls, entries, agentLogo)
         val status = stripStatus(model, projection)
         val subagents = subagents(model, projection.calls, agentLive, canControl, nowMs, stopping, logos)
+        val plan = runningPlan(model, status)
         return ChatWorkUiState(
-            plan = plan(model),
+            plan = plan,
             status = status,
-            working = workingLine(model, status, projection.calls, subagents, chat?.cwd.orEmpty()),
+            working = workingLine(model, status, plan, projection.calls, subagents, chat?.cwd.orEmpty()),
             subagents = subagents,
             subagentLogos = logos,
             background = background?.commands.orEmpty().map { command ->

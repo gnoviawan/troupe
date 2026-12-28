@@ -692,7 +692,7 @@ function ask(sessionId: string, kind: AskKind): void {
       })
       break
     case 'plan':
-      // Claude's request to leave plan mode: the plan is the tool's input.
+      // A request to leave plan mode as claude-agent-acp 0.120.1 sends it: the plan is the tool's input.
       send('session/request_permission', {
         sessionId,
         toolCall: {
@@ -703,9 +703,10 @@ function ask(sessionId: string, kind: AskKind): void {
           rawInput: { plan: PLAN_TEXT }
         },
         options: [
-          { optionId: 'acceptEdits', name: 'Yes, and auto-accept edits', kind: 'allow_always' },
-          { optionId: 'default', name: 'Yes, and manually approve edits', kind: 'allow_once' },
-          { optionId: 'plan', name: 'No, keep planning', kind: 'reject_once' }
+          { optionId: 'exit-plan-auto', name: 'Yes, and use auto mode', kind: 'allow_always' },
+          { optionId: 'exit-plan-bypass', name: 'Yes, and bypass permissions', kind: 'allow_always' },
+          { optionId: 'exit-plan-default', name: 'Yes, manually approve edits', kind: 'allow_once' },
+          { optionId: 'reject', name: 'No, keep planning', kind: 'reject_once' }
         ]
       })
       break

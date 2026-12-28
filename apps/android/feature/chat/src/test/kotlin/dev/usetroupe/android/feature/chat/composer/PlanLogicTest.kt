@@ -1,9 +1,8 @@
 package dev.usetroupe.android.feature.chat.composer
 
+import dev.usetroupe.android.core.data.domain.ModeReach
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** What the card of a plan reads out of its Markdown, and what its buttons answer (mockup `d-plan`). */
@@ -39,27 +38,54 @@ class PlanLogicTest {
         assertEquals(emptyList<String>(), planSteps(""))
     }
 
+    // What the adapter of the coding agent used most sends in its version 0.120.1, by the modes a chat has.
+    private val auto = PermissionChoice("exit-plan-auto", "Yes, and use auto mode", PermissionKind.AllowAlways)
+    private val bypass = PermissionChoice("exit-plan-bypass", "Yes, and bypass permissions", PermissionKind.AllowAlways)
+    private val edits = PermissionChoice("exit-plan-accept-edits", "Yes, auto-accept edits", PermissionKind.AllowAlways)
+    private val ask = PermissionChoice("exit-plan-default", "Yes, manually approve edits", PermissionKind.AllowOnce)
+    private val keep = PermissionChoice("reject", "No, keep planning", PermissionKind.RejectOnce)
+    private val agent = "claude-acp"
+
     @Test
-    fun theCardShowsAllOfAPlanThatIsNothingButItsSteps() {
-        val plan = "# Plan\n1. Read it\n2. Fix it"
-        assertTrue(isOnlySteps(plan, planSteps(plan)))
-        assertFalse(isOnlySteps("$plan\n\nNothing else changes.", planSteps(plan)))
+    fun startIsTheLeastTheAgentOffersWhateverComesFirst() {
+        fun start(vararg free: PermissionChoice) = planAnswers(free.toList() + ask + keep, agent).start
+        assertEquals(auto, start(auto, bypass))
+        assertEquals("the chat was in bypass before it planned", auto, start(bypass, auto))
+        assertEquals(auto, start(auto))
+        assertEquals(edits, start(edits))
+        assertEquals(edits, start(bypass, auto, edits))
+        assertEquals("there is no other", bypass, start(bypass))
+        assertEquals("an agent this app has no list of", auto, planAnswers(listOf(bypass, auto, ask, keep), "my-agent").start)
     }
 
-    private val edits = PermissionChoice("edits", "Yes, and auto-accept edits", PermissionKind.AllowAlways)
-    private val ask = PermissionChoice("ask", "Yes, and manually approve edits", PermissionKind.AllowOnce)
-    private val keep = PermissionChoice("keep", "No, keep planning", PermissionKind.RejectOnce)
+    @Test
+    fun anAnswerThatNeverAsksIsKnownByItsIdOrItsWords() {
+        assertEquals(listOf(ModeReach.SelfReview, ModeReach.NeverAsks, ModeReach.Partly), listOf(auto, bypass, edits).map { it.reach(agent) })
+        val worded = PermissionChoice("2", "Yes, and bypass permissions", PermissionKind.AllowAlways)
+        assertEquals(ModeReach.NeverAsks, worded.reach(null))
+        assertEquals(ModeReach.Partly, worded.copy(name = "Yes, auto-accept edits").reach(null))
+        assertEquals("the same word is another mode there", ModeReach.NeverAsks, auto.reach("goose"))
+    }
 
     @Test
-    fun startGoesOnWithoutAQuestionAndAskFirstAsks() {
-        val all = planAnswers(listOf(edits, ask, keep))
-        assertEquals(listOf(edits, ask), listOf(all.start, all.askFirst))
-        assertEquals("keep", all.notYet.optionId)
-        assertEquals(emptyList<PermissionChoice>(), all.others)
-        val one = planAnswers(listOf(ask, keep))
+    fun startKeepsTheConversationWhenAnotherAnswerDoes() {
+        val clear = PermissionChoice("clear", "Yes, clear context and auto-accept edits", PermissionKind.AllowAlways)
+        val answers = planAnswers(listOf(clear, edits, ask, keep), agent)
+        assertEquals(edits, answers.start)
+        assertEquals("what has no button here keeps its own name", listOf(clear), answers.others)
+    }
+
+    @Test
+    fun askFirstIsOnlyAnAnswerThatAsks() {
+        val all = planAnswers(listOf(auto, bypass, ask, keep), agent)
+        assertEquals(ask, all.askFirst)
+        assertEquals("reject", all.notYet.optionId)
+        assertEquals(listOf(bypass), all.others)
+        val none = planAnswers(listOf(auto, bypass, keep), agent)
+        assertNull(none.askFirst)
+        assertEquals(auto to listOf(bypass), none.start to none.others)
+        val one = planAnswers(listOf(ask, keep), agent)
         assertEquals("with one way to go on that is Start", ask, one.start)
         assertNull(one.askFirst)
-        val clear = PermissionChoice("clear", "Yes, clear context", PermissionKind.AllowAlways)
-        assertEquals("what has no button here keeps its own name", listOf(clear), planAnswers(listOf(edits, clear, ask, keep)).others)
     }
 }

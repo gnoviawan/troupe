@@ -182,6 +182,8 @@ data class PermissionRequest(
     val sent: PermissionAnswer? = null,
     /** The plan the agent asks to start with, in its Markdown; null when it asks for something else. */
     val plan: String? = null,
+    /** The agent's registry id, also of one the user made from it: it says what its modes mean ([isRiskyMode]). */
+    val agentId: String? = null,
 )
 
 /** What a request was answered with: one of its options, or null, which cancels it. */

@@ -57,6 +57,10 @@ fun pillDescription(picker: ModelPickerState): String = listOfNotNull(
     picker.agentName,
 ).joinToString(". ")
 
+/** What a mode that never asks lets [agentName] do, said before it is turned on. */
+internal fun neverAsksWords(agentName: String): String =
+    "$agentName will run commands and edit files without asking you first. Turn it on only for work you trust."
+
 /** What the mode's colour says, for TalkBack. */
 internal fun modeWarning(agentId: String?, modeId: String?): String? = when {
     isRiskyMode(agentId, modeId) -> "Never asks"
@@ -459,7 +463,7 @@ private fun ConfirmBypassView(picker: ModelPickerState, route: ModelSheetRoute.C
     val colors = TroupeTheme.colors
     Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(
-            "${picker.agentName} will run commands and edit files without asking you first. Turn it on only for work you trust.",
+            neverAsksWords(picker.agentName),
             style = TroupeTheme.typography.row,
             color = colors.foreground,
         )
