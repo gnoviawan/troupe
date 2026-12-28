@@ -19,26 +19,22 @@ onFlowComplete:
 - inputText: "[CONNECTORS] V15 without notes"
 - tapOn: "Add to chat"
 - extendedWaitUntil:
-    visible: "(?s)Connectors.*on"
+    visible: "1 on"
     timeout: 15000
-- tapOn: "(?s)Connectors.*on"
+- tapOn: "Connectors"
 - extendedWaitUntil:
     visible: "(?s)For every chat you start next on .*"
     timeout: 10000
-- assertVisible: "(?s)Docs.*"
-- assertVisible: "(?s)Switched off.*"
+- assertVisible: "Docs"
+- assertVisible: "Switched off"
 - takeScreenshot: connectors-page
-- tapOn: "(?s)Notes.*"
-- extendedWaitUntil:
-    visible:
-      text: "(?s)Notes.*"
-      checked: false
-    timeout: 10000
+- tapOn: "Notes"
+- waitForAnimationToEnd
 - takeScreenshot: connectors-off
 - back
 - extendedWaitUntil:
-    visible: "Files on this phone"
-    timeout: 5000
+    visible: "0 on"
+    timeout: 10000
 - back
 - extendedWaitUntil:
     notVisible: "Files on this phone"
@@ -49,11 +45,11 @@ onFlowComplete:
     timeout: 60000
 
 - tapOn: "Add to chat"
-- tapOn: "(?s)Connectors.*on"
+- tapOn: "Connectors"
 - extendedWaitUntil:
     visible: "(?s)This chat uses the ones that are on\\..*"
     timeout: 20000
-- tapOn: "(?s)Notes.*"
+- tapOn: "Notes"
 - extendedWaitUntil:
     visible: "This chat keeps the old list until it restarts."
     timeout: 20000
