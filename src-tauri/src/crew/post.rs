@@ -21,7 +21,7 @@ use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::AcpManager;
 use crate::logging::redact_session_id;
 use crate::web::prompt_turn::{
-    accept_turn_while, PromptAdmission, PromptTurnError, PromptTurnRequest, RunningPrompt,
+    accept_host_turn, HostPart, PromptAdmission, PromptTurnError, PromptTurnRequest, RunningPrompt,
     StillWanted, TurnOrigin,
 };
 use crate::web::WsRelaySink;
@@ -44,6 +44,9 @@ pub enum StartError {
     Paused,
     /// The chat was still busy when the wait ran out.
     Busy,
+    /// The same: something still runs there with an app the member does not
+    /// have any more.
+    KeepsApp,
     /// As many agents are open as this host may have, and all are at work.
     NoRoom,
     MemberGone,
@@ -262,8 +265,12 @@ pub(super) async fn send(
             turn_id: Some(turn.turn_id.clone()),
             origin: turn.origin,
         };
-        let (sent_for, still_wanted) = (turn.sent_for.clone(), turn.still_wanted.clone());
-        let accepting = accept_turn_while(acp, relay, request, sent_for, still_wanted);
+        let part = HostPart {
+            sent_for: turn.sent_for.clone(),
+            still_wanted: turn.still_wanted.clone(),
+            on_taken: None,
+        };
+        let accepting = accept_host_turn(acp, relay, request, part);
         tokio::pin!(accepting);
         let accepted = tokio::select! {
             biased;
@@ -300,7 +307,18 @@ pub(super) async fn send(
             // member has other apps or another sign-in: the next try opens it.
             Err(PromptTurnError::NotOwned) if !lost_agent => lost_agent = true,
             Err(error) if is_busy(&error) || matches!(error, PromptTurnError::NotOwned) => {
-                wait_for_chat(member, deadline, cancel).await?;
+                let keeps_app = matches!(
+                    error,
+                    PromptTurnError::Busy {
+                        keeps_app: true,
+                        ..
+                    }
+                );
+                let waited = wait_for_chat(member, deadline, cancel).await;
+                waited.map_err(|error| match error {
+                    StartError::Busy if keeps_app => StartError::KeepsApp,
+                    error => error,
+                })?;
             }
             Err(error) => {
                 log::warn!(

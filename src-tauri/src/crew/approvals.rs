@@ -51,6 +51,12 @@ pub struct ApprovalRule {
     /// hand. It never covers what [`ApprovalRequest::beyond_offer`] marks.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub offered: bool,
+    /// Saved, switched off, for an answer that has not counted yet
+    /// ([`CrewStore::save_rule_off`]). One left like this by a host that
+    /// stopped goes at the next start: nobody made it, and it would keep the
+    /// host from offering a rule for that tool.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unanswered: bool,
 }
 
 impl ApprovalRule {
@@ -454,8 +460,28 @@ fn rule_for(crew: &mut CrewState, request: &ApprovalRequest, label: &str, device
         return Ok(at);
     }
     if crew.rules.len() >= 1000 { return Err(CrewError::Invalid("too many approval rules".into())); }
-    crew.rules.push(ApprovalRule { id: uuid::Uuid::new_v4().to_string(), member_id: member, label: label.into(), matcher, created_at: now_ms(), created_by_device: device, uses: 0, last_used_at: None, enabled: false, offered });
+    crew.rules.push(ApprovalRule { id: uuid::Uuid::new_v4().to_string(), member_id: member, label: label.into(), matcher, created_at: now_ms(), created_by_device: device, uses: 0, last_used_at: None, enabled: false, offered, unanswered: false });
     Ok(crew.rules.len() - 1)
+}
+
+/// The answer that lets `request` of `member` through and the rule it is by,
+/// `None` for the member's own setting. Nothing when the user is to be asked.
+pub(super) fn allowed_by(rules: &[ApprovalRule], member: &CrewMember, request: &mut ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry], asks_first: bool) -> Option<(String, Option<String>)> {
+    // One yes to a tool that does what its arguments say, tells nothing about
+    // the next call.
+    request.beyond_offer = context.names_action || !context.is_harmless(request);
+    request.always_asks = fired_guard(member, request, context, registry).map(str::to_string);
+    if request.always_asks.is_some() || (context.began_alone && !context.is_harmless(request)) { return None; }
+    let allow_all = member.approvals == SubagentApprovals::AllowAll && !asks_first && !context.began_alone;
+    // `other` says nothing about what the tool does: only a rule made for that
+    // exact kind, or AllowAll, covers it.
+    let other = request.kind.as_deref() == Some("other");
+    let rule = rules.iter()
+        .find(|r| r.matches(request) && (!other || r.matcher.kind.as_deref() == Some("other")))
+        .map(|r| r.id.clone());
+    if rule.is_none() && !allow_all { return None; }
+    // Some agents offer no "once": then nothing is decided here.
+    Some((request.option("allow_once")?, rule))
 }
 
 impl CrewStore {
@@ -482,7 +508,7 @@ impl CrewStore {
         let mut next = self.prepare()?;
         let rule = next.rules.iter_mut().find(|r| r.id == id)
             .ok_or_else(|| CrewError::Invalid("unknown ruleId".into()))?;
-        if let Some(enabled) = enabled { rule.enabled = enabled; }
+        if let Some(enabled) = enabled { (rule.enabled, rule.unanswered) = (enabled, false); }
         let deleted = enabled.is_none().then(|| rule.clone());
         if deleted.is_some() { next.rules.retain(|r| r.id != id); }
         self.finish(next)?;
@@ -507,6 +533,7 @@ impl CrewStore {
         let known = next.rules.len();
         let at = rule_for(&mut next, request, label.unwrap_or(&request.title), device, false)?;
         if at < known { return Ok(None); }
+        next.rules[at].unanswered = true;
         let id = next.rules[at].id.clone();
         self.finish(next)?;
         Ok(Some(id))
@@ -528,7 +555,7 @@ impl CrewStore {
         let mut next = self.prepare()?;
         let at = rule_for(&mut next, request, label, device, offered)?;
         let rule = &mut next.rules[at];
-        rule.enabled = true;
+        (rule.enabled, rule.unanswered) = (true, false);
         rule.offered &= offered;
         let rule = rule.clone();
         self.finish(next)?;
@@ -549,23 +576,9 @@ impl CrewStore {
             log::debug!("[crew-approvals] one of the host's own tools allowed once");
             return Ok(Some(option));
         }
-        // One yes to a tool that does what its arguments say, tells nothing
-        // about the next call.
-        request.beyond_offer = context.names_action || !context.is_harmless(request);
-        // Before `writable`, so a read-only crew still names the guard.
-        request.always_asks = fired_guard(&member, request, context, registry).map(str::to_string);
-        if request.always_asks.is_some() || (context.began_alone && !context.is_harmless(request)) { return Ok(None); }
+        let Some((option, rule)) = allowed_by(&self.state().rules, &member, request, context, registry, asks_first) else { return Ok(None); };
+        // After the guards, so a read-only crew still names the one that fired.
         self.writable()?;
-        let allow_all = member.approvals == SubagentApprovals::AllowAll && !asks_first && !context.began_alone;
-        // `other` says nothing about what the tool does: only a rule made for
-        // that exact kind, or AllowAll, covers it.
-        let other = request.kind.as_deref() == Some("other");
-        let rule = self.state().rules.iter()
-            .find(|r| r.matches(request) && (!other || r.matcher.kind.as_deref() == Some("other")))
-            .map(|r| r.id.clone());
-        if rule.is_none() && !allow_all { return Ok(None); }
-        // Some agents offer no "once": then nothing is decided here.
-        let Some(option) = request.option("allow_once") else { return Ok(None); };
         request.rule_id.clone_from(&rule);
         request.state = RequestState::AutoAllowed;
         request.resolved_at = Some(now_ms());

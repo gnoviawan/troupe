@@ -70,6 +70,7 @@ mod seats;
 pub mod store;
 pub(crate) mod told;
 pub mod turns;
+pub(crate) mod waiting;
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};

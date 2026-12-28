@@ -29,7 +29,8 @@ mod crew_rooms_loop_tests;
 /// from turn to turn, and with `native-told` once the chat wrote to it. With
 /// `native-ends` that one is done, and the member itself asks. `native-late` is
 /// the same, and asks like `late`. The sub-agent of `brief` starts and ends
-/// first.
+/// first. `serves` leaves a command running and asks for another one, and
+/// `served` ends that.
 const MOCK_MEMBER: &str = r#"
 import json, os, sys, time
 
@@ -68,10 +69,12 @@ def wait(session):
 
 pending_prompt = None
 count = 0
+asked_in = None
 
 def ask(session, call):
-    global count
+    global count, asked_in
     count += 1
+    asked_in = session
     send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update":
           dict(call, sessionUpdate="tool_call", toolCallId="call-%d" % count, status="pending")}})
     send({"jsonrpc": "2.0", "id": 900 + count, "method": "session/request_permission",
@@ -120,6 +123,12 @@ for line in sys.stdin:
         if tool in ("late", "native-late"):
             send(ended)
             wait(session)
+        if tool == "serves":
+            tells(session, {"sessionUpdate": "tool_call", "toolCallId": "server", "title": "serve",
+                            "kind": "execute", "status": "in_progress"})
+        if tool == "served":
+            tells(session, {"sessionUpdate": "tool_call_update", "toolCallId": "server",
+                            "status": "completed"})
         chat = session
         if tool in ("native", "native-told"):
             session = chat + "-native"
@@ -129,7 +138,7 @@ for line in sys.stdin:
             tells(view, {"sessionUpdate": "session_message", "messageId": "sent-%d" % (count + 1),
                          "senderSessionId": chat, "recipientSessionId": session,
                          "content": [{"type": "text", "text": "Do this too"}]})
-        ask(session, calls.get(tool, calls["edit"]))
+        ask(session, calls["command"] if tool == "serves" else calls.get(tool, calls["edit"]))
         pending_prompt = None if tool in ("late", "leaves", "native-late") else rid
         if tool == "leaves":
             wait(session)
@@ -137,6 +146,9 @@ for line in sys.stdin:
     elif "result" in msg and rid == 900 + count and pending_prompt is not None:
         outcome = msg["result"].get("outcome", {})
         reason = "end_turn" if outcome.get("optionId") == "allow" else "refusal"
+        # A call that stays open would count as a command that still runs.
+        tells(asked_in, {"sessionUpdate": "tool_call_update", "toolCallId": "call-%d" % count,
+                         "status": "completed"})
         send({"jsonrpc": "2.0", "id": pending_prompt, "result": {"stopReason": reason}})
 "#;
 

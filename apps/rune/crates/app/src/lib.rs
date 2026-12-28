@@ -1912,6 +1912,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-approval", crew::group_approval_scene),
             ("crew-group-waiting", crew::group_waiting_scene),
             ("crew-group-waiting-answer", crew::group_waiting_answer_scene),
+            ("crew-group-waiting-apps", crew::group_waiting_apps_scene),
             ("crew-group-unread", crew::group_unread_scene),
             ("crew-group-unread-long", crew::group_unread_long_scene),
             ("crew-group-writing", crew::group_writing_scene),

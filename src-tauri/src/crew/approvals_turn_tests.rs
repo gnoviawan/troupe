@@ -409,6 +409,27 @@ fn a_rule_lets_nothing_through_before_its_answer_counted() {
     assert!(!is_allowed("turned off"));
 }
 
+/// The host stops between saving the rule and the answer.
+#[test]
+fn a_rule_whose_answer_never_counted_goes_at_the_next_start() {
+    let (dir, store) = store(SubagentApprovals::Ask);
+    let new = store.save_rule_off(&request(), None, None).unwrap();
+    let new = new.expect("a new rule");
+    assert!(CrewStore::open(dir.path()).state().rules.is_empty());
+
+    // One that a person switched stays, on or off.
+    store.change_rule(&new, Some(false)).unwrap();
+    let rules = CrewStore::open(dir.path()).state().rules;
+    assert_eq!(rules.len(), 1);
+    // The answer counted, and the rule was turned off after that.
+    store.change_rule(&new, None).unwrap();
+    store.save_rule_off(&request(), None, None).unwrap();
+    let rule = store.rule_from_request(&request(), None, None).unwrap();
+    store.change_rule(&rule.id, Some(false)).unwrap();
+    let rules = CrewStore::open(dir.path()).state().rules;
+    assert_eq!((rules.len(), rules[0].enabled), (1, false));
+}
+
 #[test]
 fn a_rule_a_person_makes_again_by_hand_is_no_offer_any_more() {
     let (_dir, store) = store(SubagentApprovals::Ask);

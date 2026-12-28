@@ -254,6 +254,20 @@ async fn all_work_keeps_the_rule_of_the_turn_that_began_it() {
     assert_eq!(room.acts(lost, host).await, asks(lost));
     let (_, asked) = room.uses("command", "subagent-wake-lost-2", host).await;
     assert!(asked, "a rule for commands does not count");
+    // It leaves a server running. That asks from turn to turn, and the rule
+    // helps.
+    let (_, asked) = room.uses("serves", "subagent-wake-lost-3", host).await;
+    assert!(asked, "the work itself is lost");
+    let ruled = room.uses("command", "own-served-1", user).await;
+    assert_eq!(ruled, acts_alone("own-served-1"));
+    let beside = room.acts("own-served-2", user).await;
+    assert_eq!(beside, asks("own-served-2"));
+    let ends = room.uses("served", "own-served-3", user).await;
+    assert_eq!(ends, asks("own-served-3"));
+    let after = room.acts("own-served-4", user).await;
+    assert_eq!(after, asks("own-served-4"));
+    let later = room.acts("own-served-5", user).await;
+    assert_eq!(later, acts_alone("own-served-5"));
 
     let group = room.group_turn();
     assert_eq!(room.acts(&group, host).await, asks(&group));

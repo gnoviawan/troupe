@@ -15,7 +15,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use parking_lot::Mutex;
@@ -27,15 +27,16 @@ pub use arriving::{Received, Upload};
 mod clean_up;
 mod deliver;
 mod elsewhere;
-pub(crate) use elsewhere::{news_for, News};
+pub(crate) use elsewhere::{news_for, news_of_cut_off, News};
 mod files;
 mod hand_offs;
 pub use hand_offs::HandOffError;
 mod in_chat;
 pub(crate) use in_chat::{
     asks_first, at_work_in, began_alone, cannot_tell_work, chat_turn_of, goes_on_with,
-    helper_works, installed_work_for, is_for_a_group, member_turn_of, open_work_asks_for,
-    reported_in, reports_to, turn_asks_for, wakes_for, work_turn, AsksFor, WorkFor,
+    helper_works, installed_work_for, is_for_a_group, may_be_alone, member_turn_of,
+    open_work_asks_for, reported_in, reports_to, turn_asks_for, wakes_for, work_turn, AsksFor,
+    WorkFor,
 };
 mod late;
 pub(crate) use late::shown_in;
@@ -48,6 +49,7 @@ pub(crate) use outside::own_work_in;
 mod places;
 pub(crate) use places::{place_for, place_for_turn_in, Taken};
 mod read_mark;
+mod rounds;
 mod take_back;
 
 use super::files::stand_in;
@@ -144,6 +146,7 @@ pub struct RoomsEngine {
     removing: Mutex<files::Removing>,
     /// The files of which something is still to come.
     arriving: arriving::Arriving,
+    cut_off: elsewhere::CutOff,
 }
 
 impl RoomsEngine {
@@ -181,6 +184,7 @@ impl RoomsEngine {
             deleting: Mutex::default(),
             removing: Mutex::default(),
             arriving: Mutex::default(),
+            cut_off: elsewhere::CutOff::default(),
         });
         engine.sink.attach(&engine);
         let weak = Arc::downgrade(&engine);
@@ -203,8 +207,11 @@ impl RoomsEngine {
     pub(crate) fn start_queue(self: &Arc<Self>, runtime: &tokio::runtime::Handle) {
         if self.crew.writable().is_ok() && self.runtime.set(runtime.clone()).is_ok() {
             self.open();
-            runtime.spawn(keep_starting(Arc::downgrade(self), Arc::clone(&self.due)));
-            runtime.spawn(keep_sending(
+            runtime.spawn(rounds::keep_starting(
+                Arc::downgrade(self),
+                Arc::clone(&self.due),
+            ));
+            runtime.spawn(rounds::keep_sending(
                 Arc::downgrade(self),
                 Arc::clone(&self.groups_due),
             ));
@@ -686,39 +693,6 @@ impl RoomsEngine {
             self.groups_due.notify_one();
         } else {
             watch::send_groups(&self.relay, &self.crew, &self.store);
-        }
-    }
-}
-
-/// Sends the list of groups after each change, a burst of changes as one
-/// delta, until the engine is gone.
-async fn keep_sending(engine: Weak<RoomsEngine>, due: Arc<Notify>) {
-    loop {
-        due.notified().await;
-        let Some(engine) = engine.upgrade() else {
-            return;
-        };
-        watch::send_groups(&engine.relay, &engine.crew, &engine.store);
-        drop(engine);
-        tokio::time::sleep(GROUPS_EVERY).await;
-    }
-}
-
-/// Starts due turns until the engine is gone.
-async fn keep_starting(engine: Weak<RoomsEngine>, due: Arc<Notify>) {
-    loop {
-        let left_alone = match engine.upgrade() {
-            Some(engine) => engine.start_due(),
-            None => return,
-        };
-        match left_alone {
-            Some(left_alone) => {
-                tokio::select! {
-                    () = due.notified() => {}
-                    () = tokio::time::sleep(left_alone) => {}
-                }
-            }
-            None => due.notified().await,
         }
     }
 }

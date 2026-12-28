@@ -798,8 +798,8 @@ A session log event has one of three delivery tiers (`tier_of` in `src-tauri/src
 | `acp:config_options_update` | session | Session log event (reliable). Also sent when a reopened agent answers with another value of an option that decides when it asks, such as `auto_approve`; the other options in it are the recorded ones. |
 | `acp:models_update` | session | Session log event (reliable). A legacy-only session's model switch (`session/set_model`) with the whole model list. |
 | `acp:usage_update` | session | Session log event (reliable). Context-window use and optional cost. |
-| `acp:claude_limit_action` | session | Session log event (reliable). The host acted on a Claude chat at its Account's limit, `{sessionId, projectId, action}`. `action` is `switched` (`{from, to, fromAgentId, newAgentId}`), `resume_scheduled` (`{at}`, epoch ms), `resume_cancelled`, `resumed` (`{fromAgentId, newAgentId}`) or `failed` (`{reason}`). `switched` moves only that chat; other chats on the same agent keep running there. |
-| `acp:codex_limit_action` | session | Session log event (reliable). The host acted on a Codex chat at its Account's limit, `{sessionId, projectId, action}`. `action` is `switched` (`{from, to, fromAgentId, newAgentId}`), `resume_scheduled` (`{at}`, epoch ms), `resume_cancelled`, `resumed` (`{fromAgentId, newAgentId}`) or `failed` (`{reason}`). `switched` moves only that chat; other chats on the same agent keep running there. |
+| `acp:claude_limit_action` | session | Session log event (reliable). The host acted on a Claude chat at its Account's limit, `{sessionId, projectId, action}`. `action` is `switched` (`{from, to, fromAgentId, newAgentId}`), `resume_scheduled` (`{at}`, epoch ms), `resume_cancelled`, `resumed` (`{fromAgentId, newAgentId}`) or `failed` (`{reason}`). `resumed` comes when the agent has taken the turn that goes on, right before that turn's `user_prompt`. A chat that is busy then, or whose agent has to be closed for other apps first, is tried again for a day, and each `resume_scheduled` names the next try. When it takes no turn at all, `failed` says why in words for a person. `switched` moves only that chat; other chats on the same agent keep running there. |
+| `acp:codex_limit_action` | session | Session log event (reliable). The host acted on a Codex chat at its Account's limit, `{sessionId, projectId, action}`. `action` is `switched` (`{from, to, fromAgentId, newAgentId}`), `resume_scheduled` (`{at}`, epoch ms), `resume_cancelled`, `resumed` (`{fromAgentId, newAgentId}`) or `failed` (`{reason}`). `resumed` comes when the agent has taken the turn that goes on, right before that turn's `user_prompt`. A chat that is busy then, or whose agent has to be closed for other apps first, is tried again for a day, and each `resume_scheduled` names the next try. When it takes no turn at all, `failed` says why in words for a person. `switched` moves only that chat; other chats on the same agent keep running there. |
 | `acp:antigravity_limit_action` | session | Session log event (reliable). The host acted on an Antigravity chat at its Account's limit (the agent's "Usage Limit Reached" turn, reported as an `agent_error` with `data: {errorKind: "quota_exhausted", agent: "antigravity", resetsAt}`), `{sessionId, projectId, action}` with the same `action` shapes as `acp:codex_limit_action`. |
 | `acp:agent_working` | session | Session log event (reliable). Live only. The agent started or stopped working in the session outside a prompt turn, `{agentId, sessionId, working}`. The `list_agents` summary carries the current set as `workingSessions`. |
 | `acp:prompt_suggestions` | session | Session log event (reliable). Live only, and never in a cursor replay. The prompts the agent predicts the user will send next (ACP `prompt_suggestions_update`), `{agentId, sessionId, suggestions: [{text}]}`, most likely first. Each event replaces the list; an empty list withdraws it. The host advertises `clientCapabilities.session.promptSuggestions` to every agent, offers text-only suggestions (a suggestion with any other block, or blank, is skipped), and strips Private Use Area characters and U+001F so the text cannot form composer pill markup. The composer offers the first one in an empty, idle chat; Tab (a tap on the phone) fills the draft and never sends. |
@@ -1089,7 +1089,7 @@ A crew member's own chat (`chatId` in the crew view) does not hold what the memb
 - `places` counts the finished work the member was told of, the place with the newest first. `since` is when the first piece of it ended (epoch ms). Work outside a group has no `groupId`: `name` is then the member who asked for it, and is left out when nobody else did. `places` is empty when the turn only names what goes on.
 - `text` is the exact block the agent got: one line for each piece of work with when, where, who asked, and the first 160 characters of the request and of the reply. Where it quotes a message of a group, the names of up to 3 of its files come after it, without a path: `"Is it paid?" (files: a.png, b.pdf)`. It says "you worked on" where the host does not know that a person or a teammate asked, as for a routine or the report of a reached limit. It has at most 8 lines and 2 KiB, and each finished piece ends with its id (`[turn 812]`), which `crew_look_back` takes. Finished work that finds no room is counted (`Shop team: 2 more.`).
 - What may hold a password or a token, in the request or the reply, is counted and not quoted.
-- **Once:** the host keeps a mark for each chat and moves it when the turn ends with `end_turn`, before the next one can start. A turn that the agent did not accept, that failed, was stopped, was refused or met a limit, or that a host restart cut off leaves the news for the next one, so after such a turn the same work can be told again. A turn that goes on after an account limit is part of the answer before it and is told nothing. Work that ended more than 14 days ago is not told.
+- **Once:** the host keeps a mark for each chat and moves it when the turn ends with `end_turn`, before the next one can start. A turn that the agent did not accept, that failed, was stopped, was refused or met a limit, or that a host restart cut off leaves the news for the next one, so after such a turn the same work can be told again. A turn that goes on after an account limit is part of the answer before it and is told nothing. When it ends with `end_turn`, what the turn before it was told counts as told too. Work that ended more than 14 days ago is not told.
 - **What goes on:** up to 3 turns that run, wait for the user or failed in the last day and were not tried again get a line that says so on every turn, with the first 60 characters of the request. A turn that failed before it began does not say what was asked. That does not move the mark, so their end is still told. When there is not room for all, the 3 newest finished pieces of work go first, then these lines, then older finished work.
 - **Left out:** what ran in this very chat, what an earlier hire of the member did, turns that were stopped, and groups with `keepsToItself`. That switch counts when the member's chat is told, not when the work was done: once it is off, earlier work can be told too.
 
@@ -2002,6 +2002,11 @@ that does shows only the files.
   - `{ "place": { "kind": "group", "id": "grp-ads" } }`: the member works there. Kinds are those of
     [A member's chats](#a-members-chats). `{ "place": null }` is a place the host does not name: a
     group that `keepsToItself` or is gone. In that group's own conversation it is named.
+- `appsWait: true` beside `waitsFor: { "place": … }` says why the member is busy there: its apps
+  changed, and something, such as a command it left running, still works with one it had
+  before. The turn starts once nothing does, and fails with `waited_too_long` like any other.
+  It is left out otherwise, and by older hosts. A client that does not know it still says
+  where the member is busy.
 - `follows` is set on **late work**: what a member goes on to say or ask in the group's chat
   when no turn is waiting for it, after a sub-agent reported, after the 2 hours of a turn, or
   for an edited draft. Such an entry is a turn of its own, at the end of the conversation, with
@@ -2647,7 +2652,7 @@ Not covered:
 - The host goes by what the agent reports before it answers a switch. A switch with no report, or with a late one, counts as done, and a false report can keep a member in the asking mode or hide one that asks less.
 - Without the store of the groups the host cannot tell what a member's chat works for. A turn that goes on with earlier work then asks, also when that work was the member's own, and a device that may not approve cannot loosen the mode of any member's chat.
 - What the member's agent does by itself after its turn, such as after a background command, counts for that turn. The host notices it only when the agent shows text or a tool call. A request of a native sub-agent that comes before that, and before the message that gave it the work, is judged by its earlier work.
-- What a background command of a turn brings has no turn of its own, and the member's agent may go on with it in a later one. So while such a command runs, and until the end of the next turn after it ended, a request in that chat asks when the turn that left the command running did, whatever the running turn is for. The mode is the running turn's: in one that does something unasked the agent sends the host no request for that, so there is nothing to ask about.
+- What a background command of a turn brings has no turn of its own, and the member's agent may go on with it in a later one. So while such a command runs, and until the end of the next turn after it ended, a request in that chat asks when the turn that left the command running did, whatever the running turn is for. What a sub-agent reported to that turn does not go on with the command. When the host lost what the turn was for in a restart, the request asks, and a rule that covers it lets it through, except in a chat for teammates, where the work may be one that a member began by itself. The mode is the running turn's: in one that does something unasked the agent sends the host no request for that, so there is nothing to ask about.
 - When a sub-agent [reported other work](#act), the member's own requests ask. The mode of the running turn stays as it is, and the next turn takes the member's own mode. In a mode that does something unasked, such as Claude `acceptEdits`, the agent sends the host no request for that, so there is nothing to ask about.
 - A request of the chat itself that reaches the host before the report is judged by the turn alone.
 - A report counts until the end of the next turn. What the agent still does with it after that is judged by the turn that runs then.
@@ -2873,12 +2878,22 @@ Hosts older than these fields omit `draft` and `alwaysAsks`.
 `ApprovalRule` has `id`, `memberId`, `label`, `match: {toolName?, mcpServer?,
 kind?}`, `createdAt`, nullable `createdByDevice`, `uses`, nullable `lastUsedAt`,
 `enabled`, and `offered: true` when it came from a [rule offer](#rule-offers).
+`unanswered: true` marks a rule that is saved, switched off, for an answer that has not
+counted yet. When the host stops before it does, the rule goes at the next start. Older
+hosts keep it, switched off.
 At least one of toolName or mcpServer is required. All supplied match fields and
 the member must match. Labels contain 1–512 UTF-8 bytes.
 Rule creation from a pending request saves the rule first (or re-enables an
 existing matching one) and only then answers `allow_once`; it never sends
 `allow_always`. If the rule cannot be saved (`CREW_READ_ONLY`, the 1000-rule
 cap, `CREW_WRITE_FAILED`) the request is not answered.
+
+When a rule is turned on, by a request, an offer or `crew_rule_set_enabled`, the host also
+answers `allow_once` to the member's requests that already wait and that the rule covers,
+by every check a new request passes: one that names an `alwaysAsks` guard, or that is not
+harmless in work the member began by itself, goes on waiting. Each becomes `auto_allowed`
+with the rule's id in `ruleId`, and clients get `acp:permission_resolved` for it. The reply
+does not wait for that.
 
 Editing requires nonblank text of at most 8192 UTF-8 bytes and a pending id.
 It answers `reject_once` (or cancel), records `edited:true`, then queues a user

@@ -192,6 +192,37 @@ async fn a_message_that_comes_during_late_work_waits_for_it() {
     assert_eq!(host.ended(&next.id).await.state, TurnState::Done);
 }
 
+/// The agent of a chat that is over still talks until it is stopped, also when
+/// the group came back under its id meanwhile.
+#[tokio::test]
+async fn a_chat_that_is_over_shows_no_late_words() {
+    for is_made_anew in [false, true] {
+        let host = host(&["ana", "ben"], Some("ana"));
+        let (turns, mut ends) = holds(2);
+        host.agent("ana", turns);
+        host.answered(&mut ends, "My helper looks").await;
+        host.goes_on("ana", WAKE).await;
+        if is_made_anew {
+            host.crew.delete_group(GROUP).unwrap();
+            host.crew
+                .upsert_group(group(&["ana", "ben"], Some("ana")))
+                .unwrap();
+        } else {
+            host.crew
+                .upsert_group(group(&["ben"], Some("ben")))
+                .unwrap();
+        }
+        let chat = group_chat_of("ana");
+        host.say_in(&chat, "ana", "Half of it is done");
+        assert!(host.late().is_empty(), "made anew: {is_made_anew}");
+        // It may be stopped before that.
+        let _ = ends.pop_front().unwrap().send(());
+        host.chat_is_free(&chat).await;
+        host.quiet().await;
+        assert!(host.late().is_empty(), "made anew: {is_made_anew}");
+    }
+}
+
 /// Nobody can read or answer it once she is out of the group.
 #[tokio::test]
 async fn late_work_stops_when_its_member_leaves_the_group() {

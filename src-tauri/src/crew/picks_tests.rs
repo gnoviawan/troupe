@@ -14,7 +14,7 @@ use super::super::model::MemberId;
 use super::super::{installed_for_test, post, CrewGroup};
 use super::*;
 use crate::acp::chat_turn::{live_owner, owner_for_send, start_text_turn};
-use crate::acp::claude_limit::real_loop_tests::Host;
+use crate::acp::claude_limit::real_loop_tests::{actions, now_secs, Host};
 use crate::acp::config::AgentConfig;
 use crate::acp::manager::real_loop_tests::{find_python, MOCK_AGENT};
 use crate::acp::orchestrator::SubagentApprovals::Ask;
@@ -331,9 +331,48 @@ async fn a_message_in_a_group_waits_while_the_chat_works_with_an_app_taken_away(
     save(&crew, id, |member| apps(member, &[])).await;
 
     let sent = send_as_the_queue(&crew, id, &place, &config).await;
-    assert_eq!(sent.err(), Some(post::StartError::Busy));
+    assert_eq!(sent.err(), Some(post::StartError::KeepsApp));
     assert_eq!(crew.agent(&group).await, agent);
     assert_eq!(reopened_with(&crew, &group), [[""; 0]; 0]);
+    crew.stop_agents().await;
+}
+
+/// The account of the chat is at its limit, an app is taken away while the chat
+/// waits, and a command still runs with it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn work_that_waited_for_a_limit_goes_on_once_no_command_keeps_an_old_app() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let _rooms = crew.install_rooms();
+    install_apps(&crew);
+    let id = "picks-limit";
+    let one = |member: &mut CrewMember| apps(member, &["notes-id"]);
+    let chat = crew.hire(id, &[], one).await;
+    crew.turn(&chat, "leave-open").await.unwrap();
+    let agent = crew.agent(&chat).await;
+    crew.host.set_resume(&chat, Some(now_secs() + 1)).await;
+    save(&crew, id, |member| apps(member, &[])).await;
+
+    let said = |records: &[(String, Value)]| -> Vec<String> {
+        let actions = actions(records).into_iter();
+        let names = actions.map(|action| action["action"].as_str().unwrap().to_string());
+        names.collect()
+    };
+    let waits = |records: &[(String, Value)]| said(records).len() > 1;
+    let records = crew.host.log_until(&chat, waits).await;
+    assert_eq!(said(&records)[..2], ["resume_scheduled"; 2]);
+    assert_eq!(crew.agent(&chat).await, agent);
+
+    // The command ends with its agent.
+    crew.host.acp.reap_agent(&agent).await.unwrap();
+    let goes_on = |records: &[(String, Value)]| {
+        let prompts = records.iter().filter(|(kind, _)| kind == "user_prompt");
+        prompts.count() == 2
+    };
+    let records = crew.host.log_until(&chat, goes_on).await;
+    assert_eq!(said(&records).last().unwrap(), "resumed");
+    assert_eq!(reopened_with(&crew, &chat).last(), Some(&Vec::new()));
     crew.stop_agents().await;
 }
 

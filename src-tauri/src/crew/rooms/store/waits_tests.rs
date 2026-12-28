@@ -48,16 +48,21 @@ fn why_a_turn_waits_is_on_disk_and_on_the_wire() {
             Wait::for_place(None),
             json!({ "waitsFor": { "place": null } }),
         ),
+        (
+            Wait::for_apps(shop()),
+            json!({ "waitsFor": { "place": { "kind": "group", "id": "shop" } }, "appsWait": true }),
+        ),
         (Waiting::Busy.into(), json!({})),
     ];
     for (wait, wire) in cases {
         let turn = store.set_waiting(&id, wait.clone()).unwrap().unwrap();
         assert_eq!(wait_of(&turn), (wait.waits_for.clone(), wait.working));
+        assert_eq!(turn.apps_wait, wait.apps_wait);
         assert!(store.set_waiting(&id, wait).unwrap().is_none(), "the same");
 
         let sent = json!(Entry::Turn(Box::new(turn.clone())));
         assert_eq!(sent["waiting"], "busy");
-        for field in ["waitsFor", "working"] {
+        for field in ["waitsFor", "working", "appsWait"] {
             assert_eq!(sent.get(field), wire.get(field), "{field}");
         }
         let again = RoomStore::open(&path).unwrap();
@@ -68,16 +73,23 @@ fn why_a_turn_waits_is_on_disk_and_on_the_wire() {
 #[test]
 fn a_turn_that_does_not_wait_says_nothing_of_it() {
     let (store, id, _dir) = queued();
-    for wait in [Wait::for_the_host(6), Wait::for_place(Some(shop()))] {
+    let waits = [
+        Wait::for_the_host(6),
+        Wait::for_place(Some(shop())),
+        Wait::for_apps(shop()),
+    ];
+    for wait in waits {
         store.set_waiting(&id, wait.clone()).unwrap();
         let paused = store.set_waiting(&id, Waiting::Paused).unwrap().unwrap();
-        assert_eq!(wait_of(&paused), (None, None));
+        assert_eq!((wait_of(&paused), paused.apps_wait), ((None, None), false));
 
         store.set_waiting(&id, wait.clone()).unwrap();
         let taken = store.take(&id, 2).unwrap().unwrap();
         assert_eq!(taken.state, TurnState::Running);
         assert_eq!((taken.waiting, wait_of(&taken)), (None, (None, None)));
+        assert!(!taken.apps_wait);
         let back = store.requeue(&id, wait.clone(), 3).unwrap().unwrap();
+        assert_eq!(back.apps_wait, wait.apps_wait);
         assert_eq!(wait_of(&back), (wait.waits_for, wait.working));
     }
 }
@@ -94,6 +106,11 @@ fn hosts_of_other_versions_read_the_same_row() {
     let column = "SELECT waits_for FROM entry WHERE id = ?1";
     let word: Option<String> = db.query_row(column, params![id], |row| row.get(0)).unwrap();
     assert_eq!(word, None);
+    // And the place without what stands beside it.
+    store.set_waiting(&id, Wait::for_apps(shop())).unwrap();
+    let column = "SELECT waits_in_json FROM entry WHERE id = ?1";
+    let place: String = db.query_row(column, params![id], |row| row.get(0)).unwrap();
+    assert_eq!(serde_json::from_str::<Place>(&place).unwrap(), shop());
 
     db.execute(
         "UPDATE entry SET waits_in_json = '{\"kind\":\"moon\"}' WHERE id = ?1",

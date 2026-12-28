@@ -176,6 +176,8 @@ pub struct Wait {
     pub waits_for: Option<WaitsFor>,
     /// See [`Turn::working`].
     pub working: Option<u32>,
+    /// See [`Turn::apps_wait`].
+    pub apps_wait: bool,
 }
 
 impl Wait {
@@ -198,6 +200,16 @@ impl Wait {
             ..Waiting::Busy.into()
         }
     }
+
+    /// Something still runs in `place` with an app the member does not have any
+    /// more.
+    #[must_use]
+    pub fn for_apps(place: Place) -> Self {
+        Self {
+            apps_wait: true,
+            ..Self::for_place(Some(place))
+        }
+    }
 }
 
 impl From<Waiting> for Wait {
@@ -206,6 +218,7 @@ impl From<Waiting> for Wait {
             waiting,
             waits_for: None,
             working: None,
+            apps_wait: false,
         }
     }
 }
@@ -286,6 +299,12 @@ pub struct Turn {
     /// How many members are at work, when the turn waits for a free place.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub working: Option<u32>,
+    /// The turn waits because the member's apps changed and something, such as a
+    /// command, still runs in the place of `waits_for` with one it had before.
+    /// A field of its own, so a client that does not know it still reads where
+    /// the member is busy.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub apps_wait: bool,
     pub reason: Option<String>,
     pub question: Option<Value>,
     pub can_continue: bool,

@@ -458,6 +458,13 @@ fn a_turn_says_what_it_waits_for() {
         room.turn("t1").expect("the turn").working
     };
     assert_eq!((working(json!(6)), working(json!("many"))), (Some(6), None));
+    let waits = json!({"state": "queued", "waiting": "busy", "waitsFor": {"place": {"kind": "group", "id": "shop"}}});
+    let mut apps = waits.clone();
+    apps["appsWait"] = json!(true);
+    for (turn_fields, apps_wait) in [(waits, false), (apps, true)] {
+        let room = room(&[turn("t1", 1, turn_fields)]);
+        assert_eq!(room.turn("t1").expect("the turn").apps_wait, apps_wait);
+    }
 }
 
 #[test]

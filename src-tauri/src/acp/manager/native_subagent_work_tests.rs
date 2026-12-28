@@ -9,11 +9,13 @@ use serde_json::json;
 
 use super::native_subagents::{route_session_update, SessionRoute};
 use super::{ChildOrigin, DriverState};
+use crate::acp::events::EVENT_PROMPT_COMPLETE;
 use crate::acp::orchestrator::work_turn_tests::{rooms_of, turn_of};
 use crate::acp::work_turn::WorkTurn;
 use crate::crew::rooms::{test_install, RoomsSink};
 use crate::crew::{CrewGroup, CrewStore};
 use crate::web::prompt_turn::TurnOrigin;
+use crate::web::sink::AcpEvent;
 use crate::web::EventSink;
 
 pub(super) const CHAT: &str = "chat-native-work";
@@ -73,6 +75,16 @@ impl Member {
     pub(super) fn takes(&self, turn: &str) {
         self.sink
             .note_prompt_accepted(CHAT, Some(turn), TurnOrigin::Host);
+    }
+
+    /// The turn `turn` of the member's chat is over.
+    pub(super) fn ends(&self, turn: &str) {
+        let payload = json!({ "sessionId": CHAT, "turnId": turn, "stopReason": "end_turn" });
+        self.sink.emit(&AcpEvent {
+            type_: EVENT_PROMPT_COMPLETE,
+            sid: Some(CHAT.to_string()),
+            payload,
+        });
     }
 }
 

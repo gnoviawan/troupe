@@ -46,7 +46,7 @@ use crate::acp::limit_runtime::is_notice_turn;
 use crate::acp::manager::{PromptAcceptHook, StartedPrompt};
 use crate::acp::{AcpManager, AgentId, SessionId};
 use crate::crew::remembered::Remembering;
-use crate::crew::rooms::{goes_on_with, news_for, News};
+use crate::crew::rooms::{goes_on_with, news_for, news_of_cut_off, News};
 use crate::crew::told::{AgentSession, Telling};
 use crate::web::permissions::TurnClaim;
 use crate::web::WsRelaySink;
@@ -100,7 +100,12 @@ pub enum PromptTurnError {
     NotOwned,
     /// A different turn is running for this session, or it is a crew member's
     /// and the host has no place for a turn of its own now.
-    Busy { session_id: String },
+    Busy {
+        session_id: String,
+        /// Its member has other apps now, and something still runs in the chat
+        /// with one that was taken away. That may take as long as it likes.
+        keeps_app: bool,
+    },
     /// A host turn to a crew member's chat while the member or the crew is
     /// paused.
     Paused(crate::crew::PausedTurn),
@@ -152,7 +157,7 @@ impl PromptTurnError {
     pub fn into_message(self) -> String {
         match self {
             Self::NotOwned => "session does not belong to the supplied live agent".to_string(),
-            Self::Busy { session_id } => format!("ACP_TURN_IN_PROGRESS: session {session_id}"),
+            Self::Busy { session_id, .. } => format!("ACP_TURN_IN_PROGRESS: session {session_id}"),
             Self::Paused(paused) => format!("{}: {paused}", crate::crew::PausedTurn::CODE),
             Self::Ended(ended) => format!("{}: {ended}", crate::crew::EndedChat::CODE),
             Self::CannotAsk(refusal) => {
@@ -212,6 +217,18 @@ pub struct PromptTurnRequest {
 /// Whether the host still wants a turn it starts, asked right before the agent
 /// gets it: getting the chat ready can take many seconds.
 pub(crate) type StillWanted = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// What the host adds to a turn it starts.
+#[derive(Default)]
+pub(crate) struct HostPart {
+    /// What the record of the turn says it was sent for.
+    pub sent_for: Option<PromptOrigin>,
+    pub still_wanted: Option<StillWanted>,
+    /// Runs once the agent took the turn, right before its prompt is recorded:
+    /// what it says stands before the first word of the turn. Dropped when the
+    /// turn does not start.
+    pub on_taken: Option<PromptAcceptHook>,
+}
 
 /// Holds the session turn claim while the prompt runs.
 pub struct PromptClaim {
@@ -287,17 +304,21 @@ pub(crate) async fn accept_turn_for(
     request: PromptTurnRequest,
     sent_for: Option<PromptOrigin>,
 ) -> Result<PromptAdmission, PromptTurnError> {
-    accept_turn_while(acp, relay, request, sent_for, None).await
+    let part = HostPart {
+        sent_for,
+        ..HostPart::default()
+    };
+    accept_host_turn(acp, relay, request, part).await
 }
 
-/// [`accept_turn_for`] for a turn that ends as [`PromptTurnError::Stopped`]
-/// when it is not `still_wanted` once the chat is ready for it.
-pub(crate) async fn accept_turn_while(
+/// [`accept_turn_for`] with everything the host may add. The turn ends as
+/// [`PromptTurnError::Stopped`] when it is not `still_wanted` once the chat is
+/// ready for it.
+pub(crate) async fn accept_host_turn(
     acp: &Arc<AcpManager>,
     relay: &Arc<WsRelaySink>,
     request: PromptTurnRequest,
-    sent_for: Option<PromptOrigin>,
-    still_wanted: Option<StillWanted>,
+    part: HostPart,
 ) -> Result<PromptAdmission, PromptTurnError> {
     let PromptTurnRequest {
         agent_id,
@@ -339,6 +360,7 @@ pub(crate) async fn accept_turn_while(
             let place = crate::crew::rooms::place_for_turn_in(&session_id.0);
             place.map_err(|_| PromptTurnError::Busy {
                 session_id: session_id.0.clone(),
+                keeps_app: false,
             })?
         }
     };
@@ -386,6 +408,7 @@ pub(crate) async fn accept_turn_while(
         TurnClaim::DuplicateInFlight | TurnClaim::Busy => {
             return Err(PromptTurnError::Busy {
                 session_id: session_id.0,
+                keeps_app: false,
             });
         }
     }
@@ -431,8 +454,7 @@ pub(crate) async fn accept_turn_while(
             record_content,
             turn_id,
             origin,
-            sent_for,
-            still_wanted,
+            part,
         )
         .await;
         let refused = outcome.as_ref().err().cloned();
@@ -448,6 +470,8 @@ pub(crate) async fn accept_turn_while(
         let by_host = origin == TurnOrigin::Host;
         match refused {
             Some(PromptTurnError::Stopped) if by_host => {}
+            // Whoever sent it tells the clients itself.
+            Some(_) if after_limit => {}
             Some(error) if by_host || unheard => tell_refused(&acp, &agent, &chat, &error),
             _ => {}
         }
@@ -477,9 +501,13 @@ async fn start_claimed_prompt(
     record_content: Vec<ContentBlock>,
     turn_id: Option<String>,
     origin: TurnOrigin,
-    sent_for: Option<PromptOrigin>,
-    still_wanted: Option<StillWanted>,
+    part: HostPart,
 ) -> Result<RunningPrompt, PromptTurnError> {
+    let HostPart {
+        sent_for,
+        still_wanted,
+        on_taken,
+    } = part;
     let ephemeral = acp
         .is_ephemeral_session(&agent_id, session_id.clone())
         .await
@@ -546,10 +574,10 @@ async fn start_claimed_prompt(
     // One that goes on after an account limit is still the answer that the turn
     // before it began, which was told.
     let after_limit = turn_id.as_deref().is_some_and(is_notice_turn);
-    let news = if ephemeral || after_limit {
-        None
-    } else {
-        news_for(&session_id.0)
+    let news = match (ephemeral, after_limit) {
+        (true, _) => None,
+        (false, true) => news_of_cut_off(&session_id.0),
+        (false, false) => news_for(&session_id.0),
     };
     let knows = news.as_ref().and_then(|news| news.knows.as_ref());
     if let Some(knows) = knows {
@@ -560,7 +588,7 @@ async fn start_claimed_prompt(
     // Durable `user_prompt`: sequenced + fanned out on the driver thread the
     // moment the driver accepts (never before, never after a chunk of its
     // turn). Ephemeral sessions have no durable history, so no record.
-    let on_accept: Option<PromptAcceptHook> = (!ephemeral).then(|| {
+    let record: Option<PromptAcceptHook> = (!ephemeral).then(|| {
         let mut payload = json!({
             "agentId": agent_id.clone(),
             "sessionId": session_id.clone(),
@@ -584,6 +612,13 @@ async fn start_claimed_prompt(
             }
         }) as PromptAcceptHook
     });
+    let on_accept = match (on_taken, record) {
+        (Some(taken), Some(record)) => Some(Box::new(move || {
+            taken();
+            record();
+        }) as PromptAcceptHook),
+        (taken, record) => taken.or(record),
+    };
 
     let started = acp
         .start_prompt(&agent_id, session_id.clone(), content, turn_id, on_accept)
@@ -665,13 +700,14 @@ pub async fn complete_prompt_turn(
     let result = acp.wait_prompt(started).await;
     // Before the claim goes: the next turn is not told the same. Every other end
     // leaves open what the session kept of the prompt.
-    if matches!(result, Ok(StopReason::EndTurn)) {
-        if let Some(news) = news {
-            news.told();
-        }
-        if let Some(telling) = telling {
-            telling.told();
-        }
+    let is_well = matches!(result, Ok(StopReason::EndTurn));
+    match news {
+        Some(news) if is_well => news.told(),
+        Some(news) => news.cut_off(),
+        None => {}
+    }
+    if let Some(telling) = telling.filter(|_| is_well) {
+        telling.told();
     }
     // However it ended: what was written stays written. Before the claim goes,
     // so the next turn of the chat gets none of it.

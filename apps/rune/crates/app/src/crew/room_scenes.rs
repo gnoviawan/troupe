@@ -192,6 +192,17 @@ pub fn group_waiting_answer_scene(s: &mut State) {
     s.rail.live.activity.replace(json!({"sessions": {"launch-raka": waits, "crew-mia": waits}})).expect("scene activity");
 }
 
+/// `--scene crew-group-waiting-apps`: Raka's connectors changed, and a command still runs in Raka's
+/// chat for this group.
+pub fn group_waiting_apps_scene(s: &mut State) {
+    let raka = json!({
+        "state": "queued", "waiting": "busy", "startedAt": null, "finishedAt": null,
+        "waitsFor": {"place": {"kind": "group", "id": "shop-team"}}, "appsWait": true,
+    });
+    let entries = [message("@Raka draft one post.", &json!(["raka"])), turn(2, "t-raka", "Raka", &raka)];
+    show(s, &entries, 1);
+}
+
 /// The words so far of turns that run, as the host sends them.
 fn writing(s: &mut State, words: &[(&str, &str)]) {
     s.session.status = client::link::Status::Live;

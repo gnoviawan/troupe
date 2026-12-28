@@ -224,6 +224,7 @@ impl RoomsEngine {
         let failed = |reason| Outcome::Ended(End::Failed(reason));
         match error {
             StartError::Busy => Outcome::Wait(Wait::for_place(Some(place.clone()))),
+            StartError::KeepsApp => Outcome::Wait(Wait::for_apps(place.clone())),
             StartError::NoRoom => Outcome::Wait(Wait::for_the_host(
                 self.at_work_beside(&turn.member_id, place),
             )),

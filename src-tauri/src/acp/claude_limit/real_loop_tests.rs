@@ -224,7 +224,7 @@ impl Host {
         self.dir.path().to_string_lossy().to_string()
     }
 
-    async fn set_resume(&self, session_id: &SessionId, at: Option<i64>) {
+    pub(crate) async fn set_resume(&self, session_id: &SessionId, at: Option<i64>) {
         let at = at.map(|secs| UNIX_EPOCH + Duration::from_secs(u64::try_from(secs).unwrap()));
         self.acp
             .claude_limit()
@@ -572,6 +572,12 @@ async fn with_no_room_the_chat_continues_at_the_reset_after_its_agent_was_reaped
             "newAgentId": new_agent.0,
         })
     );
+    // Clients follow the chat to its new agent before the first of its words.
+    let place = |found: &dyn Fn(&(String, Value)) -> bool| records.iter().position(found).unwrap();
+    let resumed = place(&|(_, payload)| payload["action"] == "resumed");
+    let prompt = records.iter().rposition(|(kind, _)| kind == "user_prompt");
+    let words = place(&|(kind, _)| kind == "message_chunk");
+    assert!(resumed < prompt.unwrap() && prompt.unwrap() < words);
     let reset = chrono::DateTime::from_timestamp(resets_at, 0)
         .unwrap()
         .format("%H:%M UTC")

@@ -252,6 +252,7 @@ async fn is_quiet(acp: &AcpManager, agent: &AgentId, chat: &SessionId) -> bool {
 fn busy(chat: &SessionId) -> PromptTurnError {
     PromptTurnError::Busy {
         session_id: chat.0.clone(),
+        keeps_app: false,
     }
 }
 
@@ -400,7 +401,10 @@ async fn give_apps(
         member.id
     );
     Err(if is_queued {
-        busy(chat)
+        PromptTurnError::Busy {
+            session_id: chat.0.clone(),
+            keeps_app: true,
+        }
     } else {
         PromptTurnError::Failed(format!(
             "{} still does something in the background, so its apps can't change yet. Stop that, \

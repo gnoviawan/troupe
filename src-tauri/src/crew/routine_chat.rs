@@ -146,7 +146,7 @@ impl HostMemberChats {
         .await
         .map_err(|error| match error {
             StartError::Paused => RoutinePostError::Paused,
-            StartError::Busy | StartError::NoRoom => RoutinePostError::Busy,
+            StartError::Busy | StartError::KeepsApp | StartError::NoRoom => RoutinePostError::Busy,
             StartError::MemberGone => RoutinePostError::MemberGone,
             StartError::CannotAsk(_) => RoutinePostError::Unavailable(CannotAsk::REASON),
             StartError::Unavailable(reason) => RoutinePostError::Unavailable(reason),

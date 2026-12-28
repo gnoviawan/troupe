@@ -215,6 +215,10 @@ pub struct Turn {
     /// How many are at work, when it waits for a free place. None on an older host.
     #[serde(default, deserialize_with = "soft")]
     pub working: Option<u32>,
+    /// It waits because the member's connectors changed and something, such as a command, still runs
+    /// in that place with one they had before.
+    #[serde(default)]
+    pub apps_wait: bool,
     #[serde(default)]
     pub reason: Option<String>,
     #[serde(default, deserialize_with = "soft")]

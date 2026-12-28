@@ -214,6 +214,9 @@ async fn an_answer_that_goes_on_after_a_limit_is_not_told_the_news_twice() {
     assert!(went_on.is_ok());
     assert_eq!(times(&ana, "Go on"), 1);
     assert_eq!(times(&ana, BLOCK), 1);
+    // The answer is whole now, and with it what it was told.
+    assert!(host.asks_ana().await);
+    assert_eq!(times(&ana, BLOCK), 1);
 }
 
 /// The agent may not have what it was told: it did not take the turn, or the

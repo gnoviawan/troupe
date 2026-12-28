@@ -10,6 +10,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{json, Value};
 
+use super::approvals::GuardContext;
 use super::draft::{DraftText, MAX_DRAFT_BYTES};
 use super::secrets::contains_secret;
 use super::store::now_ms;
@@ -161,6 +162,9 @@ pub struct RequestStore {
     /// (`rooms::shown_in`). Locked after `ledger`, and not saved: what a stopped
     /// host left waiting is over.
     entries: Mutex<HashMap<String, String>>,
+    /// What the host found in the call of a request, by its id, for a rule that
+    /// is turned on while it waits (`super::waiting`). Kept like `entries`.
+    checks: Mutex<HashMap<String, GuardContext>>,
 }
 
 const LEDGER_VERSION: u32 = 1;
@@ -312,7 +316,7 @@ impl RequestStore {
             }
         }
         let lost = give_up_edits(&mut ledger, now_ms());
-        let store = Self { path, ledger: Mutex::new(ledger), writer: Mutex::new(()), listeners: Mutex::new(vec![]), sending: Mutex::new(HashMap::new()), entries: Mutex::default() };
+        let store = Self { path, ledger: Mutex::new(ledger), writer: Mutex::new(()), listeners: Mutex::new(vec![]), sending: Mutex::new(HashMap::new()), entries: Mutex::default(), checks: Mutex::default() };
         if expired > 0 || lost > 0 {
             if store.change(|_| Ok(())).is_err() {
                 log::warn!("[crew-approvals] boot expiry could not be saved");
@@ -354,6 +358,41 @@ impl RequestStore {
         // Not every time: another request may be about to be recorded.
         if entries.len() >= 100 { entries.retain(|id, _| ledger.requests.iter().any(|r| r.request_id == *id)); }
         entries.insert(id.to_string(), entry);
+    }
+
+    /// The request `id`, which is recorded next, was checked with `checks`.
+    pub fn keep_checks(&self, id: &str, checks: GuardContext) {
+        let ledger = self.ledger.lock();
+        let mut kept = self.checks.lock();
+        if kept.len() >= 100 { kept.retain(|id, _| ledger.requests.iter().any(|r| r.request_id == *id)); }
+        kept.insert(id.to_string(), checks);
+    }
+
+    /// The requests that wait, oldest first, with their checks.
+    pub(super) fn waiting(&self) -> Vec<(ApprovalRequest, GuardContext)> {
+        let ledger = self.ledger.lock();
+        let kept = self.checks.lock();
+        let pending = ledger.requests.iter().filter(|r| r.state == RequestState::Pending);
+        pending.filter_map(|r| Some((r.clone(), kept.get(&r.request_id)?.clone()))).collect()
+    }
+
+    /// The host answered the request `id` because of the rule `rule`, and no
+    /// person did.
+    pub(super) fn let_through(&self, id: &str, rule: &str) {
+        let update = |ledger: &mut Ledger| {
+            let request = ledger.requests.iter_mut().find(|r| r.request_id == id);
+            // A handoff that failed is over.
+            if let Some(request) = request.filter(|r| r.state != RequestState::Expired) {
+                request.state = RequestState::AutoAllowed;
+                request.rule_id = Some(rule.to_string());
+                request.answer = None;
+                request.resolved_at = Some(now_ms());
+            }
+        };
+        if self.change(|ledger| { update(ledger); Ok(()) }).is_err() {
+            self.apply_live(update);
+            log::warn!("[crew-approvals] that a rule let a waiting request through could not be saved");
+        }
     }
 
     /// The pending entry, without its draft: a caller may outlive the wait.
