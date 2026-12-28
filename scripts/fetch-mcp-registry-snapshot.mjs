@@ -13,7 +13,7 @@ const OFFICIAL = 'io.modelcontextprotocol.registry/official'
 const PAGE_LIMIT = 100
 const MAX_PAGES = 5000
 const MAX_PAGE_BYTES = 8 * 1024 * 1024
-const MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024
+const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
 const REQUEST_TIMEOUT_MS = 30_000
 const RETRIES = 4
 
@@ -200,6 +200,11 @@ async function main() {
   const gz = gzipSync(Buffer.from(JSON.stringify(snapshot), 'utf8'), { level: 9 })
   if (gz.length > MAX_SNAPSHOT_BYTES)
     throw new Error(`snapshot exceeds ${MAX_SNAPSHOT_BYTES} bytes`)
+  if (gz.length > MAX_SNAPSHOT_BYTES * 0.75) {
+    console.log(
+      `::warning::MCP snapshot: ${gz.length} of ${MAX_SNAPSHOT_BYTES} bytes. Raise the limit soon.`
+    )
+  }
   const meta = {
     sha256: createHash('sha256').update(gz).digest('hex'),
     fetchedAt,
