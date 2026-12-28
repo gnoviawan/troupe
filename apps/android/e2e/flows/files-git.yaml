@@ -1,17 +1,18 @@
-# U08: the Files tab against the fixture's alpha-app, a git repository with one commit
-# (`server-fixture.ts` seedRepo). Browse to README.md, read it as Preview and as Source, edit
-# and save it, see the change under Changes, stage and commit it, and find the commit in the
-# history and its detail.
+# U08, V40: the Files tab against the fixture's alpha-app, a git repository with one commit
+# (`server-fixture.ts` seedRepo). An agent changed docs/guide.md, so the tab opens on Changes. Browse to
+# README.md, read it as Preview and as Source, edit and save it, leave guide.md out and commit README.md.
+# The server's disk says the commit holds README.md and nothing else. Then find it in the history.
 # Pass screenshots:
+# - files-opens-on-changes (guide.md, ticked);
 # - files-tree (the project's folder with README.md, docs and src);
 # - file-preview (README.md rendered as Markdown), file-source (the same file as text);
 # - file-editing (the editor with a change, "Not saved"), file-saved ("Saved");
 # - file-changed (the viewer's Git strip with "See changes" after the save);
-# - changes (README.md under Changes), staged (under Staged with a commit message),
-#   committed ("Committed to main", nothing left to commit);
+# - changes (both files ticked), ticked (guide.md left out, with a commit message),
+#   committed ("Committed to main", guide.md is what is left);
 # - history (the new commit heads Git history), commit-detail (its README.md change).
 # The review video (U08-review.mp4, in the logs artifact) covers the whole flow.
-# It runs on alpha-app and leaves it committed, so a second run starts clean.
+# It commits guide.md at the end too, so a second run starts clean.
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
@@ -21,8 +22,18 @@ appId: ${APP_ID}
     visible: "Start a task in alpha-app.*"
     timeout: 15000
 
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /repo/write?path=docs/guide.md
 - startRecording: U08-review
 - tapOn: "Files"
+- extendedWaitUntil:
+    visible: "1 of 1 in the commit"
+    timeout: 30000
+- assertVisible: "guide.md, Modified, in docs, .*"
+- takeScreenshot: files-opens-on-changes
+- tapOn: "All files"
 - extendedWaitUntil:
     visible: "README.md, file.*"
     timeout: 30000
@@ -72,32 +83,36 @@ appId: ${APP_ID}
     timeout: 15000
 - takeScreenshot: file-changed
 
-# Changes: stage README.md, write the message and commit.
+# Changes: guide.md stays out, README.md is committed.
 - tapOn: "Back"
 - extendedWaitUntil:
-    visible: "Changes, 1 changed file"
+    visible: "Changes +2"
     timeout: 15000
-- tapOn: "Changes, 1 changed file"
+- tapOn: "Changes +2"
 - extendedWaitUntil:
-    visible: "Stage README.md"
+    visible: "2 of 2 in the commit"
     timeout: 15000
 - takeScreenshot: changes
-- tapOn: "Stage README.md"
+- tapOn: "guide.md in the commit"
 - extendedWaitUntil:
-    visible: "Unstage README.md"
-    timeout: 15000
+    visible: "1 of 2 in the commit"
+    timeout: 5000
 - tapOn: "Commit message"
 - inputText: "U08 edit README from the phone"
 - hideKeyboard
-- takeScreenshot: staged
-- tapOn: "Commit to main"
+- takeScreenshot: ticked
+- tapOn: "Commit"
 - extendedWaitUntil:
     visible: "Committed to main"
     timeout: 20000
 - extendedWaitUntil:
-    notVisible: "Unstage README.md"
+    visible: "1 of 1 in the commit"
     timeout: 10000
 - takeScreenshot: committed
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /repo/check?title=U08%20edit%20README%20from%20the%20phone&committed=README.md&left=docs/guide.md
 
 # History: the commit heads the list, and opens to its files.
 - tapOn: "More for files"
@@ -125,5 +140,16 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "More for files"
     timeout: 10000
+- tapOn: "Commit message"
+- inputText: "U08 the rest"
+- hideKeyboard
+- tapOn: "Commit"
+- extendedWaitUntil:
+    visible: "No changes|Everything is committed"
+    timeout: 20000
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /repo/check?title=U08%20the%20rest&committed=docs/guide.md&left=
 - back
 - runFlow: common/home.yaml

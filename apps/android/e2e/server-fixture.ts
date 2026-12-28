@@ -45,6 +45,9 @@
  *                          A running agent is not touched, so restart the server first.
  *   POST /touch?x=91&y=58.2   a finger on that percent of the screen for 60 ms, through the emulator's
  *                          touch screen, so `/device?touches=1` draws it in a recording
+ *   POST /repo/write?path=docs/guide.md   an agent's edit in alpha-app: one more line at the end of that file
+ *   POST /repo/check?committed=README.md&left=docs/guide.md&title=T   what is on disk in alpha-app: the files
+ *                          of the last commit, those still changed, and its title; 409 when they differ
  *   POST /github/mode?mode=connected|signed_out|cli_missing   what the server's `gh` reports:
  *                          signed in as gn, signed out, or not installed. Leaving `connected`
  *                          restarts the server first, since it trusts a signed-in answer for 60 s
@@ -145,6 +148,25 @@ async function seedRepo(dir: string): Promise<void> {
   await git('add', '-A')
   await git('commit', '-q', '-m', 'Initial commit')
   await git('remote', 'add', 'origin', GITHUB_REMOTE)
+}
+
+/** What git on the server's disk says: the last commit's title and files, and what is still changed. */
+async function repoState(dir: string): Promise<{ title: string; committed: string; left: string }> {
+  const gitLines = async (...args: string[]) => {
+    const { stdout } = await run('git', args, { cwd: dir })
+    return stdout.split('\n').filter((line) => line.trim() !== '')
+  }
+  const [title = ''] = await gitLines('log', '-1', '--format=%s')
+  const committed = await gitLines('show', '--name-only', '--format=', 'HEAD')
+  const changed = await gitLines('status', '--porcelain', '--untracked-files=all')
+  return {
+    title,
+    committed: committed.sort().join(','),
+    left: changed
+      .map((line) => line.slice(3))
+      .sort()
+      .join(',')
+  }
 }
 
 type GithubMode = Mode | 'cli_missing'
@@ -1133,6 +1155,20 @@ async function main(): Promise<void> {
             await writeFile(START_PLAN, JSON.stringify(plan))
             note(`agent start ${JSON.stringify(plan)}`)
             return json(plan)
+          }
+          case 'POST /repo/write': {
+            const path = url.searchParams.get('path') ?? ''
+            if (!/^[\w-]+(\/[\w-]+)*\.\w+$/.test(path)) return json({ error: 'path is a file' }, 400)
+            const dir = join(fixture.workspace, SEED.projects[0].dir)
+            await appendFile(join(dir, path), '\nOne more line.\n')
+            return json(await repoState(dir))
+          }
+          case 'POST /repo/check': {
+            const state = await repoState(join(fixture.workspace, SEED.projects[0].dir))
+            const wrong = (['title', 'committed', 'left'] as const).filter(
+              (key) => url.searchParams.has(key) && url.searchParams.get(key) !== state[key]
+            )
+            return json({ ...state, wrong }, wrong.length === 0 ? 200 : 409)
           }
           case 'POST /github/mode': {
             const mode = url.searchParams.get('mode') ?? ''

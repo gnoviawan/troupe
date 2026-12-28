@@ -29,7 +29,9 @@ uses the fake ACP agent and a seeded project. Each user journey is a Maestro flo
      | `POST /chats/archive?sessionId=S&archived=1` | Archives a chat as the desktop does; `archived=0` brings it back |
      | `POST /server/restart?downMs=N`       | Kills the server, waits N ms, then starts it on the same state    |
      | `POST /server/stop`, `/server/start`  | Stops or starts the server                                        |
-     | `POST /wait?ms=N`                     | Sleeps (Maestro has no sleep command)                             |
+     | `POST /repo/write?path=P`             | Adds a line to that file of alpha-app, as an agent would          |
+    | `POST /repo/check?title=T&committed=F&left=G` | Compares alpha-app's last commit (title, files) and its changed files on disk; a difference fails the flow |
+    | `POST /wait?ms=N`                     | Sleeps (Maestro has no sleep command)                             |
      | `POST /mark?flow=F&name=N`            | Adds a timestamp to `marks.jsonl` for the suite timers            |
      | `POST /gfx?action=reset`              | Runs `adb shell dumpsys gfxinfo <APP_ID> reset` on the runner, so frame stats start now |
      | `POST /gfx?action=dump&flow=F&name=N` | Saves `dumpsys gfxinfo <APP_ID>` as `F/gfxinfo-N.txt` and appends one summary line to `perf.jsonl` |
