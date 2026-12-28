@@ -116,9 +116,11 @@ private fun CardBody(card: CardState, drawn: DrawnCard, root: CardElement, strea
                 card.edit(it)
             },
             press = { run, form ->
-                reading.touched()
                 val store = currentHooks.store
-                card.press(run, form, store.world, store.clock()).forEach { answer(it, currentHooks, currentActions, reading) }
+                val pressed = card.press(run, form, store.world, store.clock())
+                if (!pressed.again) reading.touched()
+                val since = reading.acts
+                pressed.asks.forEach { answer(it, currentHooks, currentActions, reading, since) }
             },
         )
     }
@@ -135,9 +137,14 @@ private fun CardBody(card: CardState, drawn: DrawnCard, root: CardElement, strea
                     held = card.view.held,
                     needed = drawn.page.needed,
                     running = card.view.running,
-                    onAgain = { card.edit(CardEdit.Retry(it.statement)) },
+                    onAgain = {
+                        reading.touched()
+                        card.edit(CardEdit.Retry(it.statement))
+                    },
                     onDecide = { call, allow ->
-                        card.decide(call, allow).forEach { answer(it, currentHooks, currentActions, reading) }
+                        reading.touched()
+                        val since = reading.acts
+                        card.decide(call, allow).forEach { answer(it, currentHooks, currentActions, reading, since) }
                     },
                 )
             }
@@ -152,12 +159,13 @@ private fun Note(words: String) = CardWords(words, TroupeTheme.typography.captio
 /** The place of a card's outermost component. */
 private const val ROOT = "0"
 
-private fun answer(ask: CardAsk, hooks: CardHooks, actions: MarkdownActions, reading: CardReading): Unit = when (ask) {
+/** [since] is what [CardReading.acts] was when the reader asked for this. */
+private fun answer(ask: CardAsk, hooks: CardHooks, actions: MarkdownActions, reading: CardReading, since: Int): Unit = when (ask) {
     is CardAsk.Send -> {
-        reading.sent()
+        reading.sent(since)
         hooks.onSend(ask.text)
     }
     is CardAsk.OpenUrl -> actions.onExternalLink(ask.url)
     is CardAsk.Copy -> actions.onCopy(ask.text)
-    is CardAsk.Call -> hooks.onCall(ask) { answer(it, hooks, actions, reading) }
+    is CardAsk.Call -> hooks.onCall(ask) { answer(it, hooks, actions, reading, since) }
 }
