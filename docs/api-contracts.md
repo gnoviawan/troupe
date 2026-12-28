@@ -2391,6 +2391,8 @@ that asks (see [Groups that ask first](#groups-that-ask-first)). Two limits:
   a group's turn left running follows the user's own turn once the user writes to the member.
 - Outside a group nobody asks for others: a member that asks can hand work to a teammate on
   `allowAll`, which then acts without asking. `canAsk` of the member says whom it may ask.
+  The same holds in a group on `allowAll`, where every member may ask every other one and
+  `canAsk` does not count.
 
 Two of the host's own MCP tools, `crew_hand_off` and `crew_routine_propose`, are allowed
 once without the user, before the guard, and leave no entry in `crew_requests`. Each

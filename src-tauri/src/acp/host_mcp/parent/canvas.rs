@@ -69,8 +69,8 @@ impl HostPlanServer {
             canvas_policy::route(&method, parsed)
         });
         let route = match route {
-            CanvasRoute::ExportTo { .. } if tool != EXPORT_TOOL => {
-                CanvasRoute::Refuse(canvas_policy::export_through_another_tool())
+            CanvasRoute::ExportTo { execute, .. } if tool != EXPORT_TOOL => {
+                CanvasRoute::Refuse(canvas_policy::export_through_another_tool(&execute))
             }
             route => route,
         };
