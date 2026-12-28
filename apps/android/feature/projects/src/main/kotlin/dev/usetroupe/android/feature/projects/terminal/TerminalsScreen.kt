@@ -2,7 +2,6 @@ package dev.usetroupe.android.feature.projects.terminal
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,9 +31,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -41,29 +43,35 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.HeaderAction
+import dev.usetroupe.android.core.design.ListRow
 import dev.usetroupe.android.core.design.PaperMonoFamily
+import dev.usetroupe.android.core.design.RowMark
+import dev.usetroupe.android.core.design.RowNote
+import dev.usetroupe.android.core.design.RowWeight
+import dev.usetroupe.android.core.design.SectionLabel
 import dev.usetroupe.android.core.design.TroupeButton
-import dev.usetroupe.android.core.design.TroupeButtonVariant
+import dev.usetroupe.android.core.design.TroupeButtonSize
+import dev.usetroupe.android.core.design.TroupeColors
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.TroupeToast
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.feature.projects.shell.ScopeHeader
 import dev.usetroupe.android.feature.projects.shell.ScopeUi
-import dev.usetroupe.android.feature.projects.shell.ShellCardShape
 import dev.usetroupe.android.feature.projects.shell.ShellText
+import dev.usetroupe.android.feature.projects.shell.TabNote
 import dev.usetroupe.android.feature.projects.shell.selectableRowFill
-import dev.usetroupe.android.feature.projects.shell.shellCard
 
 /** Recent commands the New terminal sheet offers at most. */
 private const val MAX_RECENT = 4
 
 /**
- * The Terminal tab (`e-terminals`): the header, the project's terminals as cards (name,
- * shell and folder, status, the last row of output in its colours), the Snapshots row and New
- * terminal above the tab bar. New terminal opens its sheet (`e-new`) over the list.
+ * The Terminal tab: the project's terminals as flat rows with the last line of their output, then the
+ * newest screens this phone saved. New terminal is the header's plus and opens its sheet over the list.
  */
 @Composable
 fun TerminalsScreen(
@@ -73,235 +81,151 @@ fun TerminalsScreen(
     tabBar: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = TroupeTheme.colors
-    // Previews draw default text in `fg2`, as `.e-tail` does.
-    val palette = remember(colors) { TerminalPalette.from(colors, foreground = colors.secondaryForeground) }
-    Box(modifier.fillMaxSize().background(colors.background)) {
+    val ready = state.phase == TerminalListPhase.Ready
+    Box(modifier.fillMaxSize().background(TroupeTheme.colors.background)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            ScopeHeader(scope, onOpen = { onEvent(TerminalListEvent.OpenProjects) })
+            ScopeHeader(scope, onOpen = { onEvent(TerminalListEvent.OpenProjects) }) {
+                if (!state.readOnly) {
+                    HeaderAction(
+                        icon = TroupeIcons.Plus,
+                        label = TerminalLabels.NEW_TERMINAL,
+                        onClick = { onEvent(TerminalListEvent.NewTerminal) },
+                        enabled = ready && state.away == null,
+                    )
+                }
+            }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (val phase = state.phase) {
                     TerminalListPhase.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        TroupeSpinner(size = 20.dp, tint = colors.mutedForeground)
+                        TroupeSpinner(size = 20.dp, tint = TroupeTheme.colors.mutedForeground)
                     }
-                    TerminalListPhase.NoProject -> EmptyNote(
-                        icon = TroupeIcons.FolderGit2,
-                        title = "No project picked",
-                        body = "Pick a project to see its terminals.",
+                    TerminalListPhase.NoProject -> TabNote(
+                        text = "Choose a project to see its terminals.",
+                        action = "Choose a project",
+                        onAction = { onEvent(TerminalListEvent.OpenProjects) },
                     )
-                    is TerminalListPhase.Unavailable -> EmptyNote(
-                        icon = TroupeIcons.WifiOff,
-                        title = "Terminals are unavailable",
-                        body = phase.message,
-                    )
-                    TerminalListPhase.Ready -> ReadyList(state = state, palette = palette, onEvent = onEvent)
+                    is TerminalListPhase.Unavailable -> TabNote(phase.message)
+                    TerminalListPhase.Ready -> ReadyList(state, onEvent)
                 }
-            }
-            if (state.phase == TerminalListPhase.Ready && !state.readOnly) {
-                Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 10.dp)) {
-                    TroupeButton(
-                        text = TerminalLabels.NEW_TERMINAL,
-                        onClick = { onEvent(TerminalListEvent.NewTerminal) },
-                        variant = TroupeButtonVariant.Secondary,
-                        leadingIcon = TroupeIcons.Plus,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                TroupeToast(
+                    toast = state.toast,
+                    onGone = { onEvent(TerminalListEvent.ToastShown) },
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                )
             }
             tabBar()
         }
         SheetHost(state.newTerminal) { NewTerminalSheet(sheet = it, onEvent = onEvent) }
-        TerminalToast(state.toast) { onEvent(TerminalListEvent.ToastShown) }
     }
 }
 
 @Composable
-private fun ReadyList(state: TerminalListUiState, palette: TerminalPalette, onEvent: (TerminalListEvent) -> Unit) {
-    if (state.rows.isEmpty()) {
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                EmptyNote(
-                    icon = TroupeIcons.TerminalSquare,
-                    title = "No terminals in ${state.project?.name ?: "this project"}",
-                    body = if (state.readOnly) null else "A new terminal opens a shell in the project's folder.",
-                )
-            }
-            SnapshotsRow(count = state.snapshotCount, onClick = { onEvent(TerminalListEvent.OpenSnapshots) })
-        }
+private fun ReadyList(state: TerminalListUiState, onEvent: (TerminalListEvent) -> Unit) {
+    if (state.rows.isEmpty() && state.savedCount == 0) {
+        EmptyTerminals(state, onEvent)
         return
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp)) {
-        item(key = "section") {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Running on ${state.computerName ?: "your computer"}",
-                    style = ShellText.sectionLabel,
-                    color = TroupeTheme.colors.mutedForeground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).semantics { heading() },
-                )
-                Text(text = state.rows.size.toString(), style = ShellText.chipCount, color = TroupeTheme.colors.mutedForeground)
-            }
+        state.away?.let { words -> item(key = "away", contentType = "note") { RowNote(words) } }
+        if (state.rows.isEmpty()) item(key = "none", contentType = "note") { RowNote(noTerminals(state)) }
+        items(state.rows, key = { it.id }, contentType = { "terminal" }) { row ->
+            TerminalRow(row, away = state.away != null, onClick = { onEvent(TerminalListEvent.Open(row.id)) })
         }
-        items(state.rows, key = { it.id }) { row ->
-            TerminalCard(
-                row = row,
-                palette = palette,
-                onClick = { onEvent(TerminalListEvent.Open(row.id)) },
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
-            )
-        }
-        item(key = "snapshots") {
-            SnapshotsRow(count = state.snapshotCount, onClick = { onEvent(TerminalListEvent.OpenSnapshots) })
-        }
+        savedScreens(state, onEvent)
     }
 }
 
-/** `.e-card`: name and status, then shell and folder, then the last row of output. */
 @Composable
-private fun TerminalCard(row: TerminalRowUi, palette: TerminalPalette, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val colors = TroupeTheme.colors
-    Column(
-        modifier
-            .fillMaxWidth()
-            .shellCard()
-            .clip(ShellCardShape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-    ) {
-        Row(
-            Modifier.heightIn(min = 22.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = row.name,
-                style = ShellText.rowTitle,
-                color = colors.foreground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            row.status.label()?.let { StatusWord(it) }
+private fun EmptyTerminals(state: TerminalListUiState, onEvent: (TerminalListEvent) -> Unit) {
+    val canStart = !state.readOnly && state.away == null
+    TabNote(
+        text = listOfNotNull(noTerminals(state), state.away).joinToString(" "),
+        action = if (canStart) TerminalLabels.NEW_TERMINAL else null,
+        onAction = { onEvent(TerminalListEvent.NewTerminal) },
+    )
+}
+
+private fun noTerminals(state: TerminalListUiState): String =
+    "No terminal ${if (state.away == null) "is" else "was"} open in ${state.project?.name ?: "this project"}."
+
+private fun LazyListScope.savedScreens(state: TerminalListUiState, onEvent: (TerminalListEvent) -> Unit) {
+    if (state.savedCount == 0 && (state.rows.isEmpty() || state.away != null)) return
+    item(key = "saved", contentType = "label") {
+        SectionLabel(TerminalLabels.SAVED_SCREENS, count = state.savedCount.takeIf { it > 0 })
+    }
+    if (state.savedCount == 0) {
+        item(key = "save", contentType = "saved") {
+            ListRow(title = TerminalLabels.SAVE_SCREENS, onClick = { onEvent(TerminalListEvent.SaveScreens) }, weight = RowWeight.Old)
         }
-        if (row.shell != null || row.folder != null) {
-            Row(
-                Modifier.padding(top = 3.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                row.shell?.let { Text(text = it, style = TerminalText.boxMono, color = colors.secondaryForeground, maxLines = 1) }
-                if (row.shell != null && row.folder != null) SubtitleDot()
-                row.folder?.let {
-                    Icon(TroupeIcons.Folder, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(14.dp))
-                    Text(text = it, style = ShellText.meta, color = colors.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-        val preview = row.preview
-        if (preview != null) {
-            val text = remember(preview, palette) { preview.annotated(palette) }
-            if (text.isNotEmpty()) {
-                val shape = RoundedCornerShape(9.dp)
-                Text(
-                    text = text,
-                    style = TerminalText.footMono,
-                    color = colors.secondaryForeground,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .padding(top = 10.dp)
-                        .fillMaxWidth()
-                        .background(colors.background, shape)
-                        .border(TroupeHairline.Thin, colors.border, shape)
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                )
-            }
-        }
+    }
+    items(state.saved, key = { "saved-${it.id}" }, contentType = { "saved" }) { saved ->
+        ListRow(title = saved.name, onClick = { onEvent(TerminalListEvent.OpenSaved(saved.id)) }, weight = RowWeight.Old, meta = saved.time)
     }
 }
 
-/** The Snapshots row: a camera tile, the count saved on this phone, a chevron. */
+/** Green runs, a red mark ended badly, and one that ended well says so in words only. */
 @Composable
-private fun SnapshotsRow(count: Int, onClick: () -> Unit) {
+private fun TerminalRow(row: TerminalRowUi, away: Boolean, onClick: () -> Unit) {
     val colors = TroupeTheme.colors
-    Row(
-        Modifier
-            .padding(start = 12.dp, end = 12.dp, top = 2.dp)
-            .fillMaxWidth()
-            .shellCard()
-            .clip(ShellCardShape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .heightIn(min = 60.dp)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        LeadTile(TroupeIcons.Camera)
-        Column(Modifier.weight(1f)) {
-            Text(text = TerminalLabels.SNAPSHOTS, style = ShellText.rowTitle, color = colors.foreground, maxLines = 1)
-            Text(
-                text = if (count == 0) "None saved yet" else "$count saved on this phone",
-                style = ShellText.meta,
-                color = colors.mutedForeground,
-                maxLines = 1,
-            )
+    ListRow(
+        title = row.name,
+        onClick = onClick,
+        mark = when (val status = row.status) {
+            TerminalStatusUi.Connecting -> if (away) null else RowMark.Spinner("Connecting")
+            TerminalStatusUi.Live -> if (away) null else RowMark.Dot(colors.success, "Running")
+            is TerminalStatusUi.Exited -> if (exitFailed(status.code)) RowMark.Glyph(TroupeIcons.AlertCircle, colors.destructive) else null
+            is TerminalStatusUi.Ended, is TerminalStatusUi.NotOpen -> null
+        },
+        weight = if (row.status is TerminalStatusUi.Exited || row.status is TerminalStatusUi.Ended) RowWeight.Old else RowWeight.Live,
+        meta = row.time,
+        strong = row.folder,
+        quiet = remember(row, colors) { row.words(colors) },
+    )
+}
+
+/** How the terminal ended, in the words' own type, then its last line in the terminal's. */
+internal fun TerminalRowUi.words(colors: TroupeColors): AnnotatedString? {
+    val word = when (val status = status) {
+        TerminalStatusUi.Connecting, TerminalStatusUi.Live -> if (lastLine == null) "No output yet" else null
+        is TerminalStatusUi.Exited -> exitedWord(status.code)
+        is TerminalStatusUi.Ended -> "Ended"
+        is TerminalStatusUi.NotOpen -> when {
+            status.elsewhere -> "Open on another device"
+            folder == null -> "Not open on this phone"
+            else -> null
         }
-        Icon(TroupeIcons.ChevronRight, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(16.dp))
     }
-}
-
-/** `.row .lead`: a 32dp `secondary` tile with an 18dp icon. */
-@Composable
-internal fun LeadTile(icon: ImageVector) {
-    val colors = TroupeTheme.colors
-    Box(
-        Modifier.size(32.dp).shellCard(RoundedCornerShape(9.dp), colors.secondary),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, contentDescription = null, tint = colors.secondaryForeground, modifier = Modifier.size(18.dp))
-    }
-}
-
-/** An honest empty state: a muted tile, what is missing, and what to do. */
-@Composable
-internal fun EmptyNote(icon: ImageVector, title: String, body: String?, modifier: Modifier = Modifier) {
-    val colors = TroupeTheme.colors
-    Box(modifier.fillMaxSize().padding(horizontal = 32.dp), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(
-                Modifier.padding(bottom = 8.dp).size(56.dp).shellCard(RoundedCornerShape(16.dp), colors.secondary),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(26.dp))
-            }
-            Text(text = title, style = ShellText.barTitle, color = colors.foreground, textAlign = TextAlign.Center)
-            if (body != null) {
-                Text(text = body, style = TroupeTheme.typography.body, color = colors.mutedForeground, textAlign = TextAlign.Center)
-            }
+    if (word == null && lastLine == null) return null
+    val failed = (status as? TerminalStatusUi.Exited)?.let { exitFailed(it.code) } == true
+    return buildAnnotatedString {
+        if (word != null) withStyle(if (failed) SpanStyle(color = colors.destructive) else SpanStyle()) { append(word) }
+        if (lastLine != null) {
+            if (word != null) append("  ")
+            withStyle(TerminalText.boxMono.toSpanStyle()) { append(lastLine) }
         }
     }
 }
 
 /**
- * `e-new`: what to run (the shell, or a command typed here before), an optional name, and Open
- * terminal with a line that says exactly what will run where. System back dismisses it.
+ * What to run (the shell, or a command typed here before), an optional name, a line that says exactly
+ * what will run where, and Open terminal, which stays on the screen at every text size.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NewTerminalSheet(sheet: NewTerminalUi, onEvent: (TerminalListEvent) -> Unit) {
     val colors = TroupeTheme.colors
-    val open = { if (!sheet.opening) onEvent(TerminalListEvent.NewOpen) }
+    val open = { if (!sheet.opening && sheet.blocked == null) onEvent(TerminalListEvent.NewOpen) }
     TroupeMobileSheet(
         visible = true,
         onDismissRequest = { onEvent(TerminalListEvent.NewDismiss) },
         title = TerminalLabels.NEW_TERMINAL,
         bodySpacing = 8.dp,
+        footer = {
+            TroupeButton(onClick = open, enabled = sheet.blocked == null, size = TroupeButtonSize.Phone, modifier = Modifier.fillMaxWidth()) {
+                if (sheet.opening) TroupeSpinner(size = 16.dp, tint = LocalContentColor.current)
+                Text(text = TerminalLabels.OPEN_TERMINAL, style = LocalTextStyle.current, color = LocalContentColor.current)
+            }
+        },
     ) {
         SheetLabel("Run")
         FlowRow(
@@ -335,21 +259,13 @@ private fun NewTerminalSheet(sheet: NewTerminalUi, onEvent: (TerminalListEvent) 
             modifier = Modifier.padding(horizontal = 4.dp),
         )
         Column(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp)) {
-            TroupeButton(onClick = open, modifier = Modifier.fillMaxWidth()) {
-                if (sheet.opening) {
-                    TroupeSpinner(size = 16.dp, tint = LocalContentColor.current)
-                } else {
-                    Icon(TroupeIcons.TerminalSquare, contentDescription = null, tint = LocalContentColor.current, modifier = Modifier.size(16.dp))
-                }
-                Text(text = TerminalLabels.OPEN_TERMINAL, style = LocalTextStyle.current, color = LocalContentColor.current, maxLines = 1)
-            }
-            sheet.error?.let {
+            (sheet.error ?: sheet.blocked)?.let {
                 Text(
                     text = it,
                     style = ShellText.meta,
-                    color = colors.destructive,
+                    color = if (sheet.error != null) colors.destructive else colors.foreground,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
             Text(
@@ -367,7 +283,7 @@ private fun NewTerminalSheet(sheet: NewTerminalUi, onEvent: (TerminalListEvent) 
                 style = ShellText.meta,
                 color = colors.mutedForeground,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }

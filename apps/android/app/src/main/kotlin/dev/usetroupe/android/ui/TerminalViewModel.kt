@@ -2,6 +2,7 @@ package dev.usetroupe.android.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.usetroupe.android.core.design.ToastMessage
 import dev.usetroupe.android.core.model.TerminalSetEntry
 import dev.usetroupe.android.core.terminal.ScreenLine
 import dev.usetroupe.android.core.terminal.TerminalLinkState
@@ -14,6 +15,7 @@ import dev.usetroupe.android.feature.projects.terminal.SnapshotsEvent
 import dev.usetroupe.android.feature.projects.terminal.SnapshotsUiState
 import dev.usetroupe.android.feature.projects.terminal.TerminalListEvent
 import dev.usetroupe.android.feature.projects.terminal.TerminalListUiState
+import dev.usetroupe.android.feature.projects.terminal.TerminalRowUi
 import dev.usetroupe.android.feature.projects.terminal.TerminalSessionEvent
 import dev.usetroupe.android.feature.projects.terminal.TerminalSessionUiState
 import dev.usetroupe.android.feature.projects.terminal.TerminalStatusUi
@@ -34,6 +36,7 @@ import java.util.UUID
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,11 +49,13 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -76,28 +81,34 @@ sealed interface TerminalNav {
 
 private data class NotesFor(val hostId: String, val projectId: String, val notes: ProjectNotes)
 
+/** The project a list or an action is for. An answer that comes after the project changed belongs to the old one. */
+private data class Place(val hostId: String, val projectId: String)
+
 private data class HostSide(
+    val place: Place?,
     val hub: TerminalHub?,
     val link: TerminalLinkState?,
     val set: List<TerminalSetEntry>?,
-    val screens: Map<String, TerminalScreen>,
+    val glances: Map<String, TerminalGlance>,
 )
 
-private data class ListUi(val newTerminal: NewTerminalUi? = null, val toast: String? = null)
+private data class ListUi(val newTerminal: NewTerminalUi? = null, val toast: ToastMessage? = null)
 
-private data class SessionView(val back: Int = 0, val newLines: Int = 0, val sheet: SessionSheet? = null, val toast: String? = null)
+private data class SessionView(val back: Int = 0, val newLines: Int = 0, val sheet: SessionSheet? = null, val toast: ToastMessage? = null)
 
 private data class SnapshotsUi(
     val expandedId: String? = null,
     val saveFirst: Boolean = true,
     val saveDraft: String? = null,
     val busy: Boolean = false,
-    val toast: String? = null,
+    val toast: ToastMessage? = null,
 )
 
+/** A saved screen that was deleted, and where it was, for Undo. */
+private data class Deleted(val place: Place, val at: Int, val snapshot: Snapshot)
+
 /**
- * The Terminal tab: the project's terminals (`e-terminals`), the terminal on screen
- * (`e-session`), and snapshots (`e-snapshots`). Terminals run on the computer; the list is the
+ * The Terminal tab: the project's terminals, the terminal on screen, and the screens saved of them. Terminals run on the computer; the list is the
  * host's `terminals` watch for the project chip's project, and a terminal opened here stays open
  * in its [TerminalHub] while the app runs, so going back to it is instant. Names, the commands
  * typed and snapshots are this phone's ([TerminalNotes]); the host has no field for them.
@@ -131,8 +142,10 @@ class TerminalViewModel(
     private val trackers = HashMap<String, LineTracker>()
     private var follow: Job? = null
 
-    /** The host's last set for the project chip's project: a snapshot reads unopened terminals' folders from it. */
-    private var lastSet: List<TerminalSetEntry> = emptyList()
+    /** What each project's list held when it was last read. It is shown until the host answers again, or while it cannot. */
+    private val lastSets = HashMap<Place, List<TerminalSetEntry>>()
+    private var lastDeleted: Deleted? = null
+    private var toastSeq = 0L
 
     /** The size the last session view measured: new terminals start at it. */
     private var lastSize = 80 to 24
@@ -144,27 +157,47 @@ class TerminalViewModel(
             .distinctUntilChanged()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIBED_MS), null)
 
-    private val hostSide: Flow<HostSide> = hub.flatMapLatest { h ->
-        if (h == null) {
-            flowOf(HostSide(null, null, null, emptyMap()))
+    private val place: Flow<Place?> = combine(sessions.activeHostId, projectId, ::placeOf).distinctUntilChanged()
+
+    private val hostSide: Flow<HostSide> = combine(hub, place) { h, at -> h to at }.distinctUntilChanged().flatMapLatest { (h, at) ->
+        val read = at?.let(lastSets::get)
+        if (h == null || at == null) {
+            flowOf(HostSide(at, h, null, read, emptyMap()))
         } else {
-            combine(h.link, setFor(h), screensFor(h), closed) { link, set, screens, gone ->
-                HostSide(h, link, set?.filter { it.terminalId !in gone }, screens)
+            combine(h.link, setFor(h, at), glancesFor(h, at.projectId), closed) { link, set, glances, gone ->
+                HostSide(at, h, link, set?.filter { it.terminalId !in gone }, glances)
             }
         }
     }
 
-    val list: StateFlow<TerminalListUiState> = combine(shell, hostSide, notes, listUi) { sh, host, n, ui ->
+    /** Time labels grow old without any news from the host. */
+    private val minutes: Flow<Unit> = flow {
+        while (true) {
+            emit(Unit)
+            delay(MINUTE_MS)
+        }
+    }
+
+    val list: StateFlow<TerminalListUiState> = combine(shell, hostSide, notes, listUi, minutes) { sh, host, n, ui, _ ->
         val computer = sh.host?.name ?: "your computer"
-        val facts = TerminalMapping.facts(host.set.orEmpty(), host.screens)
+        val away = AwayWords.isAway(sh.link.state)
+        // The shell and the host's side follow a new project one after the other.
+        val set = host.set.takeIf { host.place?.projectId == sh.project?.id }
+        val own = n?.notes?.takeIf { sh.project != null && n.projectId == sh.project?.id }
         TerminalListUiState(
             project = sh.project,
             computerName = sh.host?.name,
-            phase = TerminalMapping.phase(sh.project != null, host.hub != null, host.link, host.set, computer),
-            rows = TerminalMapping.rows(facts, n?.notes?.names.orEmpty()),
-            snapshotCount = n?.notes?.snapshots?.size ?: 0,
+            phase = TerminalMapping.phase(sh.project != null, host.hub != null, host.link, set, computer, away),
+            rows = if (set == null) {
+                emptyList()
+            } else {
+                TerminalMapping.rows(TerminalMapping.facts(set, host.glances), own?.names.orEmpty(), projectPath(), clock(), zone, locale)
+            },
+            saved = TerminalMapping.saved(own?.snapshots.orEmpty(), clock(), zone, locale),
+            savedCount = own?.snapshots?.size ?: 0,
+            away = AwayWords.over(sh.link.state, computer),
             readOnly = (host.link as? TerminalLinkState.Live)?.write == false,
-            newTerminal = ui.newTerminal,
+            newTerminal = ui.newTerminal?.copy(blocked = if (away) AwayWords.refused(computer) else null),
             toast = ui.toast,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIBED_MS), TerminalListUiState())
@@ -193,6 +226,7 @@ class TerminalViewModel(
             saveFirst = ui.saveFirst,
             saveDraft = ui.saveDraft,
             readOnly = l.readOnly,
+            away = l.away,
             busy = ui.busy,
             toast = ui.toast,
         )
@@ -200,9 +234,11 @@ class TerminalViewModel(
 
     init {
         viewModelScope.launch {
-            combine(sessions.activeHostId, projectId) { host, project -> if (host != null && project != null) host to project else null }
-                .distinctUntilChanged()
-                .collect { key -> notes.value = key?.let { (host, project) -> NotesFor(host, project, notesStore.load(host, project)) } }
+            place.collect { at ->
+                listUi.value = ListUi()
+                snapUi.value = SnapshotsUi()
+                notes.value = at?.let { NotesFor(it.hostId, it.projectId, notesStore.load(it.hostId, it.projectId)) }
+            }
         }
         viewModelScope.launch { notesStore.fontSize()?.let { fontSize.value = it } }
     }
@@ -213,7 +249,14 @@ class TerminalViewModel(
         when (event) {
             TerminalListEvent.OpenProjects -> _nav.tryEmit(TerminalNav.OpenProjects)
             is TerminalListEvent.Open -> open(event.terminalId)
-            TerminalListEvent.OpenSnapshots -> _nav.tryEmit(TerminalNav.OpenSnapshots)
+            is TerminalListEvent.OpenSaved -> {
+                snapUi.update { it.copy(expandedId = event.id) }
+                _nav.tryEmit(TerminalNav.OpenSnapshots)
+            }
+            TerminalListEvent.SaveScreens -> {
+                snapUi.update { it.copy(saveDraft = "") }
+                _nav.tryEmit(TerminalNav.OpenSnapshots)
+            }
             TerminalListEvent.NewTerminal -> listUi.update {
                 it.copy(
                     newTerminal = NewTerminalUi(
@@ -235,61 +278,87 @@ class TerminalViewModel(
         listUi.update { ui -> ui.newTerminal?.let { ui.copy(newTerminal = change(it).copy(error = null)) } ?: ui }
 
     private fun open(terminalId: String) {
-        val h = hub.value ?: return
-        if (h.open.value.containsKey(terminalId)) {
+        val h = hub.value
+        if (h?.open?.value?.containsKey(terminalId) == true) {
             _nav.tryEmit(TerminalNav.OpenSession(terminalId))
             return
         }
-        val project = shell.value.project?.id ?: return
+        if (h == null || isAway()) {
+            toastOnList(AwayWords.refused(computer()), error = true)
+            return
+        }
+        val at = placeNow() ?: return
         viewModelScope.launch {
-            when (val result = h.join(project, terminalId, lastSize.first, lastSize.second)) {
+            val result = h.join(at.projectId, terminalId, lastSize.first, lastSize.second)
+            if (placeNow() != at) return@launch
+            when (result) {
                 is OpenResult.Opened -> _nav.tryEmit(TerminalNav.OpenSession(terminalId))
-                is OpenResult.Failed -> listUi.update { it.copy(toast = result.message) }
+                is OpenResult.Failed -> toastOnList(result.message, error = true)
             }
         }
     }
 
-    /** A new terminal in [cwd] (the chat menu's Open terminal here), else the project folder; it opens once spawned. */
-    fun openHere(cwd: String?) {
+    /**
+     * A new terminal in [cwd] (the chat menu's Open terminal here), else the project folder; it opens once
+     * spawned. [run] is typed into it, as when GitHub needs a sign-in.
+     */
+    fun openHere(cwd: String?, run: String? = null) {
         // The hub is shared while the Terminal tab is on screen; from a chat, look it up directly.
-        val h = hub.value ?: sessions.activeHostId.value?.takeIf { sessions.links.value.containsKey(it) }?.let(terminals::hub) ?: return
-        val project = shell.value.project?.id ?: return
+        val h = hub.value ?: sessions.activeHostId.value?.takeIf { sessions.links.value.containsKey(it) }?.let(terminals::hub)
+        val at = placeNow() ?: return
+        if (h == null || isAway()) {
+            toastOnList(AwayWords.refused(computer()), error = true)
+            return
+        }
         viewModelScope.launch {
-            when (val result = h.spawn(project, lastSize.first, lastSize.second, cwd ?: projectPath())) {
+            val result = h.spawn(at.projectId, lastSize.first, lastSize.second, cwd ?: projectPath())
+            if (result is OpenResult.Opened && run != null) {
+                result.terminal.handle.input(run + "\r")
+                editNotes(at) { it.copy(names = it.names + (result.terminal.id to run)) }
+            }
+            if (placeNow() != at) return@launch
+            when (result) {
                 is OpenResult.Opened -> _nav.tryEmit(TerminalNav.OpenSession(result.terminal.id))
-                is OpenResult.Failed -> listUi.update { it.copy(toast = result.message) }
+                is OpenResult.Failed -> toastOnList(result.message, error = true)
             }
         }
     }
 
     private fun spawnNew() {
         val pending = listUi.value.newTerminal ?: return
-        if (pending.opening) return
+        if (pending.opening || isAway()) return
         val h = hub.value ?: return
-        val project = shell.value.project?.id ?: return
+        val at = placeNow() ?: return
         // Numbered before the spawn: the host's set may list the new terminal before it answers.
-        val fallbackName = "Terminal ${list.value.rows.size + 1}"
+        val name = pending.name.trim().ifEmpty { pending.run ?: "Terminal ${list.value.rows.size + 1}" }
         editNew { it.copy(opening = true) }
         // Without a cwd the host starts the shell in its home folder (`terminal_ws/commands.rs` spawn).
         val cwd = projectPath()
         viewModelScope.launch {
-            when (val result = h.spawn(project, lastSize.first, lastSize.second, cwd)) {
+            val result = h.spawn(at.projectId, lastSize.first, lastSize.second, cwd)
+            if (result is OpenResult.Opened) {
+                val terminal = result.terminal
+                pending.run?.let { command -> terminal.handle.input(command + "\r") }
+                editNotes(at) { n ->
+                    val typed = pending.run?.let { listOf(HistoryEntry(it, name, clock())) }.orEmpty()
+                    n.copy(names = n.names + (terminal.id to name), history = (typed + n.history).take(ProjectNotes.MAX_HISTORY))
+                }
+            }
+            if (placeNow() != at) return@launch
+            when (result) {
                 is OpenResult.Opened -> {
-                    val terminal = result.terminal
-                    val name = pending.name.trim().ifEmpty { fallbackName }
-                    editNotes { it.copy(names = it.names + (terminal.id to name)) }
-                    pending.run?.let { command ->
-                        terminal.handle.input(command + "\r")
-                        record(terminal.id, listOf(command))
-                    }
                     listUi.update { it.copy(newTerminal = null) }
-                    _nav.tryEmit(TerminalNav.OpenSession(terminal.id))
+                    _nav.tryEmit(TerminalNav.OpenSession(result.terminal.id))
                 }
                 is OpenResult.Failed ->
                     listUi.update { ui -> ui.copy(newTerminal = ui.newTerminal?.copy(opening = false, error = result.message)) }
             }
         }
     }
+
+    private fun toastOnList(text: String, error: Boolean = false) = listUi.update { it.copy(toast = toast(text, error = error)) }
+
+    private fun toast(text: String, action: String? = null, error: Boolean = false) = ToastMessage(++toastSeq, text, action, error)
 
     // ---- session ------------------------------------------------------------------------------
 
@@ -318,7 +387,7 @@ class TerminalViewModel(
         val project = shell.value.project?.id
         val result = project?.let { h.join(it, id, lastSize.first, lastSize.second) }
         if (result is OpenResult.Opened) return result.terminal
-        listUi.update { it.copy(toast = (result as? OpenResult.Failed)?.message ?: "That terminal is not on this computer any more.") }
+        toastOnList((result as? OpenResult.Failed)?.message ?: "That terminal is not on this computer any more.", error = true)
         _nav.tryEmit(TerminalNav.Back)
         return null
     }
@@ -347,7 +416,7 @@ class TerminalViewModel(
             id = t.id,
             name = nameOf(t.id, frame.notes),
             detail = TerminalMapping.detail(screen, null),
-            status = TerminalMapping.status(screen, null),
+            status = TerminalMapping.status(screen.status, null),
             cols = screen.cols,
             rows = screen.rows,
             lines = TerminalMapping.window(history, screen, back),
@@ -430,12 +499,12 @@ class TerminalViewModel(
             TerminalSessionEvent.CopyAll -> viewModelScope.launch {
                 val lines = allText(t.handle)
                 _nav.tryEmit(TerminalNav.Copy(lines.joinToString("\n")))
-                view.update { it.copy(sheet = null, toast = "Copied ${lines.size} lines") }
+                view.update { it.copy(sheet = null, toast = toast("Copied ${lines.size} lines")) }
             }
             TerminalSessionEvent.SendToChat -> viewModelScope.launch {
                 val lines = allText(t.handle).takeLast(SEND_LINES)
                 sheet(null)
-                _nav.tryEmit(TerminalNav.NewChat(t.projectId, "```\n${lines.joinToString("\n")}\n```\n"))
+                _nav.tryEmit(TerminalNav.NewChat(t.projectId, TerminalMapping.chatDraft(lines)))
             }
             TerminalSessionEvent.ShowHistory -> sheet(SessionSheet.History(TerminalMapping.history(currentNotes().history, clock())))
             is TerminalSessionEvent.InsertHistory -> {
@@ -487,7 +556,7 @@ class TerminalViewModel(
                     closed.update { it + t.id }
                     _nav.tryEmit(TerminalNav.ReplaceSession(next.id))
                 }
-                is OpenResult.Failed -> view.update { it.copy(toast = result.message) }
+                is OpenResult.Failed -> view.update { it.copy(toast = toast(result.message, error = true)) }
             }
         }
     }
@@ -502,21 +571,37 @@ class TerminalViewModel(
             SnapshotsEvent.StartSave -> snapUi.update { it.copy(saveDraft = "") }
             is SnapshotsEvent.SaveDraft -> snapUi.update { it.copy(saveDraft = event.name) }
             SnapshotsEvent.CancelSave -> snapUi.update { it.copy(saveDraft = null) }
-            SnapshotsEvent.Save -> {
-                val draft = snapUi.value.saveDraft ?: return
-                busy {
-                    val snapshot = capture(draft.trim().ifEmpty { "Snapshot ${TerminalMapping.snapshotWhen(clock(), clock(), zone, locale)}" })
-                    editNotes { it.copy(snapshots = listOf(snapshot) + it.snapshots) }
-                    snapUi.update { it.copy(saveDraft = null, toast = "Snapshot saved") }
-                }
-            }
+            SnapshotsEvent.Save -> save()
             is SnapshotsEvent.Restore -> restore(event.id)
-            is SnapshotsEvent.Delete -> {
-                editNotes { n -> n.copy(snapshots = n.snapshots.filterNot { it.id == event.id }) }
-                snapUi.update { it.copy(expandedId = null, toast = "Snapshot deleted") }
+            is SnapshotsEvent.Delete -> delete(event.id)
+            SnapshotsEvent.UndoDelete -> lastDeleted?.let { gone ->
+                lastDeleted = null
+                editNotes(gone.place) { n ->
+                    n.copy(snapshots = n.snapshots.toMutableList().apply { add(gone.at.coerceAtMost(size), gone.snapshot) })
+                }
             }
             SnapshotsEvent.ToastShown -> snapUi.update { it.copy(toast = null) }
         }
+    }
+
+    private fun save() {
+        val draft = snapUi.value.saveDraft ?: return
+        val at = placeNow() ?: return
+        val rows = list.value.rows
+        busy {
+            val saved = capture(draft.trim().ifEmpty { TerminalMapping.savedName(clock(), zone, locale) }, at, rows)
+            editNotes(at) { it.copy(snapshots = listOf(saved) + it.snapshots) }
+            if (placeNow() == at) snapUi.update { it.copy(saveDraft = null, toast = toast("Saved on this phone")) }
+        }
+    }
+
+    private fun delete(id: String) {
+        val at = placeNow() ?: return
+        val index = currentNotes().snapshots.indexOfFirst { it.id == id }
+        val snapshot = currentNotes().snapshots.getOrNull(index) ?: return
+        lastDeleted = Deleted(at, index, snapshot)
+        editNotes(at) { n -> n.copy(snapshots = n.snapshots.filterNot { it.id == id }) }
+        snapUi.update { it.copy(expandedId = null, toast = toast("Deleted “${oneLine(snapshot.name)}”", action = "Undo")) }
     }
 
     private fun busy(block: suspend () -> Unit) {
@@ -534,19 +619,23 @@ class TerminalViewModel(
     /**
      * Restores [id]: optionally saves the open terminals first, kills every terminal of the
      * project (`kill`, commands.rs:201-256), then spawns each saved one in its folder (`spawn`,
-     * commands.rs:47-120) with its saved output drawn above the new shell.
+     * commands.rs:47-120) with its saved output drawn above the new shell. All of it stays with the
+     * project it was asked in, also when another one is chosen meanwhile.
      */
     private fun restore(id: String) {
         val snapshot = currentNotes().snapshots.firstOrNull { it.id == id } ?: return
         val h = hub.value ?: return
-        val project = shell.value.project?.id ?: return
+        val at = placeNow() ?: return
+        if (isAway()) return
+        val rows = list.value.rows
+        val saveFirst = snapUi.value.saveFirst
         busy {
-            if (snapUi.value.saveFirst && list.value.rows.isNotEmpty()) {
-                val before = capture("Before restoring ${snapshot.name}")
-                editNotes { it.copy(snapshots = listOf(before) + it.snapshots) }
+            if (saveFirst && rows.isNotEmpty()) {
+                val before = capture("Before restoring ${snapshot.name}", at, rows)
+                editNotes(at) { it.copy(snapshots = listOf(before) + it.snapshots) }
             }
-            for (row in list.value.rows) {
-                val handle = handleFor(h, project, row.id) ?: continue
+            for (row in rows) {
+                val handle = handleFor(h, at.projectId, row.id) ?: continue
                 handle.kill()
                 h.forget(row.id)
                 closed.update { it + row.id }
@@ -554,27 +643,29 @@ class TerminalViewModel(
             val names = HashMap<String, String>()
             for (saved in snapshot.terminals) {
                 val preface = saved.output.takeIf { it.isNotEmpty() }?.joinToString("\r\n", postfix = "\r\n")
-                val result = h.spawn(project, lastSize.first, lastSize.second, saved.cwd, preface)
+                val result = h.spawn(at.projectId, lastSize.first, lastSize.second, saved.cwd, preface)
                 if (result is OpenResult.Opened) names[result.terminal.id] = saved.name
             }
-            editNotes { it.copy(names = it.names + names) }
-            snapUi.update { it.copy(expandedId = null, toast = "Restored “${snapshot.name}”") }
+            editNotes(at) { it.copy(names = it.names + names) }
+            if (placeNow() != at) return@busy
+            snapUi.update { it.copy(expandedId = null) }
+            toastOnList("Restored “${oneLine(snapshot.name)}”")
             _nav.tryEmit(TerminalNav.Back)
         }
     }
 
-    /** The project's terminals as they are now: names, folders and the last lines of each. */
-    private suspend fun capture(name: String): Snapshot {
+    /** [rows] as they are now: names, folders and the last lines of each. */
+    private suspend fun capture(name: String, at: Place, rows: List<TerminalRowUi>): Snapshot {
         val h = hub.value
-        val project = shell.value.project?.id
         val saved = ArrayList<SavedTerminal>()
-        for (row in list.value.rows) {
+        for (row in rows) {
             val wasOpen = h?.open?.value?.containsKey(row.id) == true
-            val handle = if (h != null && project != null) handleFor(h, project, row.id) else null
+            val handle = h?.let { handleFor(it, at.projectId, row.id) }
             val screen = handle?.screen?.value
             val output = handle?.let { allText(it).takeLast(ProjectNotes.SNAPSHOT_LINES) }.orEmpty()
-            saved += SavedTerminal(row.name, screen?.cwd ?: cwdOf(row.id), output)
-            if (!wasOpen && handle != null) h?.forget(row.id)
+            val cwd = screen?.cwd ?: lastSets[at]?.firstOrNull { it.terminalId == row.id }?.cwd
+            saved += SavedTerminal(row.name, cwd, output)
+            if (!wasOpen && handle != null) h.forget(row.id)
         }
         return Snapshot(UUID.randomUUID().toString(), name, clock(), saved)
     }
@@ -587,30 +678,38 @@ class TerminalViewModel(
         return joined.terminal.handle
     }
 
-    private fun cwdOf(terminalId: String): String? = lastSet.firstOrNull { it.terminalId == terminalId }?.cwd
-
     // ---- shared -------------------------------------------------------------------------------
 
-    private fun setFor(h: TerminalHub): Flow<List<TerminalSetEntry>?> = projectId.flatMapLatest { project ->
-        if (project == null) {
-            flowOf(null)
-        } else {
-            h.terminals(project)
-                .map<List<TerminalSetEntry>, List<TerminalSetEntry>?> { set -> set.also { lastSet = it } }
-                .onStart { emit(null) }
-        }
-    }
+    private fun placeOf(hostId: String?, projectId: String?): Place? =
+        if (hostId != null && projectId != null) Place(hostId, projectId) else null
 
-    private fun screensFor(h: TerminalHub): Flow<Map<String, TerminalScreen>> =
-        combine(h.open, projectId) { open, project -> open.values.filter { it.projectId == project } }
+    private fun placeNow(): Place? = placeOf(sessions.activeHostId.value, shell.value.project?.id)
+
+    private fun isAway(): Boolean = AwayWords.isAway(shell.value.link.state)
+
+    private fun computer(): String = shell.value.host?.name ?: "Your computer"
+
+    private fun setFor(h: TerminalHub, at: Place): Flow<List<TerminalSetEntry>?> =
+        h.terminals(at.projectId)
+            .map<List<TerminalSetEntry>, List<TerminalSetEntry>?> { set -> set.also { lastSets[at] = it } }
+            .onStart { emit(lastSets[at]) }
+
+    private fun glancesFor(h: TerminalHub, project: String): Flow<Map<String, TerminalGlance>> =
+        h.open.map { open -> open.values.filter { it.projectId == project } }
             .distinctUntilChanged()
             .flatMapLatest { open ->
-                if (open.isEmpty()) {
-                    flowOf(emptyMap())
-                } else {
-                    combine(open.map { t -> t.handle.screen.map { t.id to it } }) { pairs -> pairs.toMap() }
-                }
+                if (open.isEmpty()) flowOf(emptyMap()) else combine(open.map { t -> glances(t.handle).map { t.id to it } }) { it.toMap() }
             }
+
+    /** A start or an end shows at once. Output shows at most once a second, however fast a program writes. */
+    private fun glances(handle: TerminalHandle): Flow<TerminalGlance> {
+        val calm = handle.screen.transform { screen ->
+            emit(TerminalMapping.glance(screen))
+            delay(GLANCE_MS)
+        }
+        return combine(handle.screen.map { it.status }.distinctUntilChanged(), calm) { status, glance -> glance.copy(status = status) }
+            .distinctUntilChanged()
+    }
 
     private suspend fun allText(handle: TerminalHandle): List<String> {
         val screen = handle.screen.value
@@ -619,7 +718,7 @@ class TerminalViewModel(
     }
 
     private fun nameOf(terminalId: String, notes: ProjectNotes?): String =
-        notes?.names?.get(terminalId) ?: list.value.rows.firstOrNull { it.id == terminalId }?.name ?: "Terminal"
+        notes?.names?.get(terminalId)?.let(::oneLine)?.ifBlank { null } ?: list.value.rows.firstOrNull { it.id == terminalId }?.name ?: "Terminal"
 
     private fun currentNotes(): ProjectNotes = notes.value?.notes ?: ProjectNotes()
 
@@ -628,6 +727,16 @@ class TerminalViewModel(
         val next = current.copy(notes = change(current.notes))
         notes.value = next
         viewModelScope.launch { notesStore.save(next.hostId, next.projectId, next.notes) }
+    }
+
+    /** For an answer: it goes to the notes of [at], also when another project is shown by now. */
+    private fun editNotes(at: Place, change: (ProjectNotes) -> ProjectNotes) {
+        val shown = notes.value
+        if (shown?.hostId == at.hostId && shown.projectId == at.projectId) {
+            editNotes(change)
+        } else {
+            viewModelScope.launch { notesStore.save(at.hostId, at.projectId, change(notesStore.load(at.hostId, at.projectId))) }
+        }
     }
 
     private fun record(terminalId: String, commands: List<String>) {
@@ -653,6 +762,8 @@ class TerminalViewModel(
 
     private companion object {
         const val SUBSCRIBED_MS = 5_000L
+        const val GLANCE_MS = 1_000L
+        const val MINUTE_MS = 60_000L
         const val ATTACH_WAIT_MS = 5_000L
 
         /** Send output to a chat takes the last lines, enough for an error and its context. */
