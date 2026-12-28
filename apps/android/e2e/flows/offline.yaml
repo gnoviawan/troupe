@@ -17,7 +17,7 @@ onFlowComplete:
 - inputText: "[REPLY:40] V20 sent while away"
 - tapOn: "Start chat"
 - extendedWaitUntil:
-    visible: "Starting .*…"
+    visible: "Waiting for the connection…"
     timeout: 10000
 - runScript:
     file: scripts/control.js
