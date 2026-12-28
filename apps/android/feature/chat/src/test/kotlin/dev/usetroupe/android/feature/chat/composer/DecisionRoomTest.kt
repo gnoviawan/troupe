@@ -392,6 +392,21 @@ class DecisionRoomTest {
         }
     }
 
+    /** What went wrong is one tap away as long as the command can still show its least over its answers. */
+    @Test
+    fun aFailureBehindALongCommandKeepsItsRow() {
+        ask = Ask("37 lines", command("behind", lines(37)).copy(notice = failure), answers, plan(30), shows = oneLine, question = RUN)
+        room = Room(412, 915, 1f, keyboard = false)
+        chat()
+        listOf(915, 640, 480).forEach { height ->
+            room = room.copy(height = height)
+            composeRule.waitForIdle()
+            val row = composeRule.onAllNodes(hasText("The agent stopped")).fetchSemanticsNodes().filter { it.layoutInfo.isPlaced }
+            assertEquals("the failure at $height", 1, row.size)
+            assertEquals("at $height", emptyList<String>(), problems())
+        }
+    }
+
     /** Down to a room with no Allow. The lowest ones before it have one row for the question and the first line. */
     @Test
     fun aShortRoomShowsTheFirstLineAndOpensTheRest() {

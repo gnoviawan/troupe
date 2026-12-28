@@ -59,6 +59,7 @@ internal fun composerTray(
                     failure?.let { FailureRow(it) { onEvent(ComposerEvent.ToggleErrorDetails) } }
                     BehindRow(waits, work, onEvent)
                 },
+                keepsFirst = failure != null,
                 front = asks,
             )
         })
@@ -73,7 +74,7 @@ internal fun composerTray(
 /** The messages that wait at the start, what the turn changed so far at the end. Nothing when there is neither. */
 @Composable
 private fun BehindRow(waits: Int, work: WorkDock?, onEvent: (ComposerEvent) -> Unit) {
-    val rest = work?.line?.atRest()
+    val rest = work?.rest
     if (waits == 0 && rest == null) return
     Row(Modifier.fillMaxWidth().hairlineBottom(TroupeTheme.colors.border).testTag("tray-behind"), verticalAlignment = Alignment.CenterVertically) {
         if (waits > 0) RowOver("$waits queued", Modifier.weight(1f)) { onEvent(ComposerEvent.ShowQueue) }
@@ -113,19 +114,25 @@ internal fun RowOver(text: String, modifier: Modifier = Modifier, dot: Color? = 
     }
 }
 
-/** [front] takes the room it needs, and the rows of [behind] stand over it, the first one last to leave. */
+/**
+ * [front] takes the room it needs, and the rows of [behind] stand over it, the first one last to leave. With
+ * [keepsFirst] that one leaves only when [front] could not show the least of itself beside it.
+ */
 @Composable
-private fun InFront(behind: @Composable () -> Unit, front: @Composable () -> Unit) =
-    Layout(contents = listOf(behind, { Box(propagateMinConstraints = true) { front() } }), measurePolicy = InFrontPolicy)
+private fun InFront(behind: @Composable () -> Unit, keepsFirst: Boolean = false, front: @Composable () -> Unit) =
+    Layout(contents = listOf(behind, { Box(propagateMinConstraints = true) { front() } }), measurePolicy = InFrontPolicy(keepsFirst))
 
-private object InFrontPolicy : MultiContentMeasurePolicy {
+private data class InFrontPolicy(val keepsFirst: Boolean) : MultiContentMeasurePolicy {
     override fun MeasureScope.measure(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult {
         val (behind, fronts) = measurables
         val width = constraints.maxWidth
-        val front = fronts.single().measure(Constraints(width, width, 0, constraints.maxHeight))
-        var left = constraints.maxHeight.coerceAtMost(MAX_ROOM) - front.height
         // Measured also without the room: a part that is asked for its height and left alone keeps the layout from settling.
-        val rows = behind.map { it.measure(Constraints(width, width, 0, MAX_ROOM)) }.takeWhile { row -> (row.height <= left).also { if (it) left -= row.height } }
+        val over = behind.map { it.measure(Constraints(width, width, 0, MAX_ROOM)) }
+        val room = constraints.maxHeight.coerceAtMost(MAX_ROOM)
+        val beside = room - if (keepsFirst) over.first().height else 0
+        val front = fronts.single().measure(Constraints(width, width, 0, if (fronts.single().minIntrinsicHeight(width) <= beside) beside else room))
+        var left = room - front.height
+        val rows = over.takeWhile { row -> (row.height <= left).also { if (it) left -= row.height } }
         return layout(width, rows.sumOf { it.height } + front.height) {
             var y = 0
             (rows + front).forEach {

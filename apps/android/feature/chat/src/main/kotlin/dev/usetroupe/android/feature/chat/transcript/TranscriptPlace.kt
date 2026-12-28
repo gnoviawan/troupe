@@ -21,8 +21,10 @@ import androidx.compose.ui.zIndex
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** The list's top padding, and the height of the fade over it. */
-internal val ListTop = 24.dp
+/** The list's top padding. With a bubble's own 8dp the first message stands 10dp under the header. */
+internal val ListTop = 2.dp
+
+/** The height of the fade over each end of the list. */
 internal val EdgeFadeHeight = 24.dp
 
 /** What a turn asks of the list it scrolls in. */
@@ -35,12 +37,18 @@ internal class TranscriptPlace(
     /** The list's viewport, for a row to find itself in. Plain: placement reads it, nothing observes it. */
     var viewport: LayoutCoordinates? = null
 
-    /** How much of the list's top fade shows: it would wash out a turn's row that sits under it. */
-    var topFade by mutableFloatStateOf(1f)
-        private set
+    /** How much of the top fade a turn's header at the top leaves: the fade would wash it out. */
+    private var headerFade by mutableFloatStateOf(1f)
     private var fadeOwner: String? = null
 
     val atLiveEdge: Boolean get() = follow.pinned
+
+    /**
+     * How much of the list's top fade shows, [height] px high. At rest at the start of the chat there is
+     * nothing above to fade out. [start] is the index of the first row that has a height.
+     */
+    fun topFade(start: Int, height: Float): Float =
+        if (listState.firstVisibleItemIndex > start) headerFade else minOf(headerFade, listState.firstVisibleItemScrollOffset / height)
 
     fun topOf(row: LayoutCoordinates): Float? =
         viewport?.takeIf { it.isAttached }?.localPositionOf(row, Offset.Zero)?.y
@@ -49,7 +57,7 @@ internal class TranscriptPlace(
     fun headerNearTop(turn: String, distance: Float) {
         if (distance < 1f) {
             fadeOwner = turn
-            topFade = distance
+            headerFade = distance
         } else {
             headerGone(turn)
         }
@@ -58,7 +66,7 @@ internal class TranscriptPlace(
     fun headerGone(turn: String) {
         if (fadeOwner != turn) return
         fadeOwner = null
-        topFade = 1f
+        headerFade = 1f
     }
 
     /**

@@ -194,11 +194,11 @@ object ChatMapping {
 
     /**
      * The thinking row (mockup `c-thinking`): the open turn has its prompt (`user_prompt`) and
-     * nothing after it yet but empty text. The first reply text, thought, tool call or permission
-     * ends it. Its time counts from the prompt's arrival.
+     * nothing after it yet but empty text. The first reply text, thought, tool call or permission,
+     * and a request that waits for an answer, ends it. Its time counts from the prompt's arrival.
      */
     fun thinking(model: TranscriptModel): Thinking? {
-        if (model.runState != RunState.Running) return null
+        if (model.runState != RunState.Running || model.waitsForAnswer) return null
         val turn = model.lastTurn ?: return null
         val prompt = turn.items.firstOrNull() as? TranscriptItem.UserMessage ?: return null
         val answered = turn.items.drop(1).any { item ->

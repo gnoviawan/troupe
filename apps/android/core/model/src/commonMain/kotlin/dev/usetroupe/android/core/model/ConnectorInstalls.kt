@@ -45,8 +45,26 @@ data class CatalogItem(
     val repositoryUrl: String? = null,
     val hasIcon: Boolean = false,
 ) {
-    val label: String get() = title ?: name.substringAfterLast('/')
+    /**
+     * What a person calls it: the title, else the last part of the name. When that part only says what
+     * every row is ("mcp"), or repeats its maker ("vercel-mcp"), it is the maker's: `com.notion/mcp` is "Notion".
+     */
+    val label: String
+        get() {
+            title?.takeIf { it.isNotBlank() }?.let { return it }
+            val last = name.substringAfterLast('/')
+            // The first part is the end of a web address ("com"), which is nobody's name.
+            val maker = name.substringBefore('/', "").split('.').drop(1).lastOrNull { it.telling().isNotEmpty() } ?: return last
+            val telling = last.telling()
+            if (telling.isNotEmpty() && telling != maker.telling()) return last
+            return maker.replace('-', ' ').replaceFirstChar(Char::uppercaseChar)
+        }
 }
+
+/** The words of a part of a name that set it apart from the others. */
+private fun String.telling(): List<String> = lowercase().split('-', '_').filter { it !in SAYS_NOTHING }
+
+private val SAYS_NOTHING = setOf("", "mcp", "server", "remote", "www")
 
 /** Why something cannot be installed: a [code] and the detail that goes with it. */
 @Serializable

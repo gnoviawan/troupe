@@ -92,7 +92,7 @@ internal fun WorkSheetView(
         bodyPadding = PaddingValues(0.dp),
         bodySpacing = 0.dp,
         footer = when {
-            sheet.page == WorkPage.Discard -> ({ _ -> DiscardButtons(sheet, onSheet, onEvent) })
+            sheet.page == WorkPage.Discard -> ({ _ -> DiscardButtons(changes.turnActive, sheet, onSheet, onEvent) })
             sheet.page == null && sheet.tab == WorkTab.Changes && count > 0 && (state.canOpenGit || changes.discardable) ->
                 ({ _ -> ChangesButtons(changes, state.canOpenGit, onEvent) { onSheet(sheet.show(WorkPage.Discard)) } })
             else -> null
@@ -160,7 +160,7 @@ private fun ChangesTab(changes: ChangesUiState, onEvent: (WorkEvent) -> Unit) {
             color = TroupeTheme.colors.destructive,
             modifier = Modifier.padding(horizontal = TroupeLayout.SheetInset, vertical = 6.dp),
         )
-        changes.discardable && changes.turnActive -> RowNote("Stop the turn to discard.")
+        changes.discardable && changes.turnActive -> RowNote(STOP_TO_DISCARD)
         files.any { it.unseen } -> RowNote("A blue dot marks changes you have not opened yet.")
     }
 }
@@ -191,19 +191,32 @@ private fun ChangesButtons(changes: ChangesUiState, canOpenGit: Boolean, onEvent
 }
 
 @Composable
-private fun DiscardButtons(sheet: WorkSheet, onSheet: (WorkSheet) -> Unit, onEvent: (WorkEvent) -> Unit) = ButtonRow(equal = true) {
-    TroupeButton(
-        "Discard",
-        onClick = {
-            onSheet(sheet.back())
-            onEvent(WorkEvent.DiscardAll)
-        },
-        variant = TroupeButtonVariant.Destructive,
-        size = TroupeButtonSize.Phone,
-        modifier = Modifier.testTag("discard-confirm"),
-    )
-    TroupeButton("Cancel", onClick = { onSheet(sheet.back()) }, variant = TroupeButtonVariant.Secondary, size = TroupeButtonSize.Phone)
+private fun DiscardButtons(turnActive: Boolean, sheet: WorkSheet, onSheet: (WorkSheet) -> Unit, onEvent: (WorkEvent) -> Unit) = Column {
+    ButtonRow(equal = true) {
+        TroupeButton(
+            "Discard",
+            onClick = {
+                onSheet(sheet.back())
+                onEvent(WorkEvent.DiscardAll)
+            },
+            variant = TroupeButtonVariant.Destructive,
+            size = TroupeButtonSize.Phone,
+            enabled = !turnActive,
+            modifier = Modifier.testTag("discard-confirm"),
+        )
+        TroupeButton("Cancel", onClick = { onSheet(sheet.back()) }, variant = TroupeButtonVariant.Secondary, size = TroupeButtonSize.Phone)
+    }
+    if (turnActive) {
+        Text(
+            STOP_TO_DISCARD,
+            style = TroupeTheme.typography.listSecond,
+            color = TroupeTheme.colors.mutedForeground,
+            modifier = Modifier.padding(start = 4.dp, top = 8.dp, end = 4.dp),
+        )
+    }
 }
+
+private const val STOP_TO_DISCARD = "Stop the turn to discard."
 
 /** Git's letter for what happened to a file. */
 private fun ChangedFileStatus.letter(): String = when (this) {
