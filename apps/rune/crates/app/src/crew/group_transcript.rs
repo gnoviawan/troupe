@@ -327,8 +327,13 @@ fn written(p: &Page, message: &Message) -> El {
             None => body.pill(at, style),
         };
     }
+    let has_words = !message.text.trim().is_empty();
+    let body = match super::group_file_view::files(p, message) {
+        Some(files) => col().min_w(0.0).gap(8.0).children(has_words.then_some(body)).child(files),
+        None => body,
+    };
     let own = p.said(&message.id, &message.text);
-    let copy = (!p.phone).then(|| talk::copy(p.s, p.look(), own));
+    let copy = (!p.phone && has_words).then(|| talk::copy(p.s, p.look(), own));
     talk::held(p.look(), talk::bubble(p.look(), talk::COLUMN, copy, body), own, false)
 }
 

@@ -216,6 +216,7 @@ impl State {
         let there = match &source.host {
             Host::Chat(id) => self.session.chats.get(id).is_some(),
             Host::Launcher(id) => id == QUICK || self.session.projects.store.projects.iter().any(|p| p.id == *id),
+            Host::Group(_) => false,
         };
         if !there || self.composer_holds_something(&source.host) {
             return false;

@@ -8,6 +8,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use troupe_protocol::ws::CrewPlace;
 
+use crate::crew_group_files::GroupFile;
 use crate::crew_live::Live;
 use crate::crew_requests::ApprovalRequest;
 
@@ -54,6 +55,21 @@ pub struct Message {
     pub text: String,
     #[serde(default)]
     pub mentions: Vec<String>,
+    #[serde(default)]
+    pub files: Vec<GroupFile>,
+    /// Nothing was written. The host has words of its own there, for clients that show no files.
+    #[serde(default)]
+    only_files: bool,
+}
+
+impl Message {
+    fn read(value: &Value) -> Option<Self> {
+        let mut message = Self::deserialize(value).ok()?;
+        if message.only_files && !message.files.is_empty() {
+            message.text.clear();
+        }
+        Some(message)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -325,7 +341,7 @@ impl Entry {
     #[must_use]
     pub fn parse(value: &Value) -> Option<Self> {
         match value.get("kind")?.as_str()? {
-            "message" => Message::deserialize(value).ok().map(Entry::Message),
+            "message" => Message::read(value).map(Entry::Message),
             "turn" => Turn::deserialize(value).ok().map(|turn| Entry::Turn(Box::new(turn))),
             _ => None,
         }
@@ -405,6 +421,8 @@ pub struct Room {
     pub loaded: bool,
     /// The host can take a message back that nobody has read.
     pub can_take_back: bool,
+    /// The host takes files for this group.
+    pub takes_files: bool,
     /// Entries of messages that were taken back. A late reply does not bring them back.
     gone: BTreeSet<String>,
     /// What the turns that run have said so far.
@@ -438,6 +456,7 @@ impl Room {
         let missing: Vec<String> = missing.map(|entry| entry.id().to_owned()).collect();
         let gone = self.take_out(&missing);
         self.can_take_back = value.get("canTakeBack").and_then(Value::as_bool) == Some(true);
+        self.takes_files = value.get("takesFiles").and_then(Value::as_bool) == Some(true);
         if let Some(first) = first {
             let joins = self.entries.values().any(|entry| entry.seq() >= first);
             let settled = |entry: &Entry| match entry {

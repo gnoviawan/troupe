@@ -38,7 +38,7 @@ impl State {
                 refusals.push(attach::UNSUPPORTED);
                 continue;
             }
-            let shown = self.host_is_local().then(|| path.to_string_lossy().into_owned());
+            let shown = self.attaches_by_path(&host).then(|| path.to_string_lossy().into_owned());
             let name = path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -131,6 +131,7 @@ impl State {
         }
         match host {
             Host::Launcher(id) => self.session.composer.launching.is_none() && self.launcher_ready(id),
+            Host::Group(id) => !self.group_box_locked(id),
             Host::Chat(id) => {
                 if self.restart_pending(id) {
                     return false;

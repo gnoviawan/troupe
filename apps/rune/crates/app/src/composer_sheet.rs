@@ -142,8 +142,13 @@ fn root_view(s: &State, t: &Tokens) -> Vec<El> {
         .child(tile(t, &i::CAMERA, "Camera", PickKind::Camera, can_pick_images))
         .child(tile(t, &i::IMAGE_ICON, "Photos", PickKind::Photos, can_pick_images))
         .child(tile(t, &i::FILE_TEXT, "Files", PickKind::Files, can_pick));
-    // A teammate in Crew is given files. The other rows are Code's.
-    if matches!(host, Some(crate::composer::Host::Chat(id)) if s.crew_member_for_chat(id).is_some()) {
+    // A teammate in Crew and a group are given files. The other rows are Code's.
+    let is_crew = match host {
+        Some(Host::Chat(id)) => s.crew_member_for_chat(id).is_some(),
+        Some(Host::Group(_)) => true,
+        _ => false,
+    };
+    if is_crew {
         return vec![tiles];
     }
     vec![

@@ -28,6 +28,14 @@ impl State {
 
     /// Hand focus back to the prompt: a menu or a picker closed.
     pub(crate) fn refocus_field(&mut self, host: &Host, tx: &mut Tx) {
-        tx.focus(format!("{}-field", host.key()), false);
+        tx.focus(self.composer_field(host), false);
+    }
+
+    /// The key of a composer's field.
+    pub(crate) fn composer_field(&self, host: &Host) -> String {
+        match host {
+            Host::Group(id) => self.group_field(id),
+            _ => format!("{}-field", host.key()),
+        }
     }
 }

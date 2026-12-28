@@ -125,6 +125,8 @@ pub(crate) mod first_run_view;
 mod group_composer;
 mod group_drafts;
 mod group_faces;
+mod group_file_view;
+mod group_files;
 mod group_history;
 mod group_new;
 mod group_page;

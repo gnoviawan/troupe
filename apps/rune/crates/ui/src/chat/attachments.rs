@@ -79,7 +79,7 @@ pub fn image_tile<S: 'static>(t: &Tokens, key: &str, set: &Rc<[ChatImage]>, at: 
 }
 
 /// `ResourceText`: embedded text in a bordered, scrolling block at most 288 points tall.
-fn resource_text(t: &Tokens, key: &str, name: &str, words: &str) -> El {
+pub fn resource_text(t: &Tokens, key: &str, name: &str, words: &str) -> El {
     let c = &t.colors;
     col()
         .key(key.to_owned())

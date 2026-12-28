@@ -1,4 +1,4 @@
-//! A `GET /fs/raw` read, window by window: a relay carries each reply as one socket message
+//! A `GET /fs/raw` read, or one of a file in a group (`GET /fs/group-file`), window by window: a relay carries each reply as one socket message
 //! (`http.invoke` caps it at 3 MiB), so a large image or video is read in pieces and joined.
 //! React's `readWeb` in `src/renderer/lib/media-bytes-api.ts`.
 
@@ -35,13 +35,17 @@ impl MediaRead {
         }
     }
 
-    /// The `/fs/raw` request for the next window.
+    /// The request for the next window.
     pub(crate) fn window_path(&self) -> String {
-        format!(
-            "/fs/raw?path={}&offset={}&length={MEDIA_WINDOW_BYTES}",
-            ui::composer::encode_query(&self.path),
-            self.offset
-        )
+        use ui::composer::encode_query as encoded;
+        let of = match model::crew_group_files::of_key(&self.path) {
+            Some((group, file)) => {
+                format!("group-file?group={}&file={}", encoded(group), encoded(file))
+            }
+            None => format!("raw?path={}", encoded(&self.path)),
+        };
+        let offset = self.offset;
+        format!("/fs/{of}&offset={offset}&length={MEDIA_WINDOW_BYTES}")
     }
 
     /// End the read with `error`.

@@ -103,7 +103,7 @@ impl State {
 
     /// The key of a group's message field. Two groups can stand side by side in Code, and the
     /// keyboard finds a field by its key.
-    pub(super) fn group_field(&self, id: &str) -> String {
+    pub(crate) fn group_field(&self, id: &str) -> String {
         if self.in_crew() {
             "crew-group-field".to_owned()
         } else {

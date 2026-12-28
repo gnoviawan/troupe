@@ -157,7 +157,7 @@ impl State {
     fn chip_scope(&self, host: &Host) -> Option<(Provider, String, Option<String>)> {
         let (config, session) = match host {
             Host::Chat(id) => (self.chat_config_id(id)?, Some(id.clone())),
-            Host::Launcher(_) => (self.shown_agent_id(host)?, None),
+            Host::Launcher(_) | Host::Group(_) => (self.shown_agent_id(host)?, None),
         };
         let provider = chip::provider_for_config(&config)?;
         let project = self.project_of(host).filter(|p| !p.is_empty())?;

@@ -449,3 +449,31 @@ fn a_turn_says_that_it_waits_for_the_computer() {
         assert_eq!(waits(newer), None);
     }
 }
+
+#[test]
+fn a_picture_alone_has_no_words_of_the_persons() {
+    let file = json!({"id": "f1", "name": "label.png", "mimeType": "image/png", "size": 2048});
+    let of = |fields: Value| {
+        let mut message = message("m1", 1);
+        for (key, value) in fields.as_object().expect("fields") {
+            message[key] = value.clone();
+        }
+        let mut room = Room::default();
+        room.newest(&json!({"entries": [message], "hasMore": false, "takesFiles": true}));
+        room
+    };
+    let alone = of(json!({"text": "1 picture", "files": [file], "onlyFiles": true}));
+    assert!(alone.takes_files);
+    let message = alone.message("m1").expect("the message");
+    assert_eq!(message.text, "", "the host wrote them, for older clients");
+    assert!(message.files[0].is_picture());
+
+    let written = of(json!({"text": "1 picture", "files": [file]}));
+    assert_eq!(written.message("m1").expect("the message").text, "1 picture");
+    let older = of(json!({"text": "Hi"}));
+    assert!(older.message("m1").expect("the message").files.is_empty());
+
+    let mut room = Room::default();
+    room.newest(&json!({"entries": []}));
+    assert!(!room.takes_files, "an older computer does not say so");
+}
