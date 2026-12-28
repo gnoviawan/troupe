@@ -10,6 +10,7 @@ import dev.usetroupe.android.core.model.TroupeJson
 import dev.usetroupe.android.core.model.WsCodec
 import dev.usetroupe.android.core.model.WsRequest
 import dev.usetroupe.android.core.net.connect.ConnectRouteKind
+import dev.usetroupe.android.core.net.crypto.RelayBearer
 import dev.usetroupe.android.core.net.crypto.SoftwareDeviceSigner
 import dev.usetroupe.android.core.net.ws.DeviceIdentity
 import dev.usetroupe.android.core.net.ws.DisconnectReason
@@ -360,6 +361,7 @@ internal class SessionWorld(val test: TestScope) {
         config: SessionManagerConfig = SessionManagerConfig(),
         enrollment: EnrollmentSource = EnrollmentSource.None,
         allowCleartext: StateFlow<Boolean> = MutableStateFlow(true),
+        relayBearer: suspend () -> RelayBearer? = { null },
     ): HostSessionManager = HostSessionManager(
         directory = directory,
         credentials = credentials,
@@ -368,6 +370,7 @@ internal class SessionWorld(val test: TestScope) {
         foreground = foreground,
         networks = network,
         enrollment = enrollment,
+        relayBearer = relayBearer,
         allowCleartextDirect = allowCleartext,
         config = config,
         dispatcher = dispatcher,
