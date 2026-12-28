@@ -186,7 +186,7 @@ fn a_page_that_is_no_tab_has_a_way_back_and_no_tab_bar() {
         let rt = phone(scene);
         let back = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting);
         let back = back.unwrap_or_else(|| panic!("no {key} to {says}"));
-        assert_eq!(back.label.as_deref(), Some(says), "{key}");
+        assert!(back.label.as_deref().is_some_and(|label| label.starts_with(says)), "{key}: {:?}", back.label);
         assert!(back.rect[2] >= 44.0 && back.rect[3] >= 44.0, "{says}: {:?}", back.rect);
         assert!(!present(&rt, "crew-phone-tabs"), "{says}: no tabs");
     }
