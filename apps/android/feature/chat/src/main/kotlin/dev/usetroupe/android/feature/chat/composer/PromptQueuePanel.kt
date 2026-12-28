@@ -28,6 +28,8 @@ import dev.usetroupe.android.core.design.troupeShadow
 /** The summary a queued row shows; an empty one names what it carries. */
 fun queuedSummary(prompt: QueuedPrompt): String = prompt.summary.ifBlank { "Message with attachments" }
 
+private const val READING = "Reading the chats you named…"
+
 private val QueueShape = RoundedCornerShape(14.dp)
 
 /** The queue card's heading (v2 `C4`): "Queued · sends when this turn ends", or the count when several wait. */
@@ -64,7 +66,7 @@ internal fun PromptQueuePanel(queue: List<QueuedPrompt>, onEvent: (ComposerEvent
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).semantics { heading() },
             )
-            queue.firstOrNull()?.let { first ->
+            queue.firstOrNull { !it.reading }?.let { first ->
                 ComposerButton(
                     onClick = { onEvent(ComposerEvent.SendQueuedNow(first.id)) },
                     style = ComposerButtonStyle.Ghost,
@@ -77,18 +79,18 @@ internal fun PromptQueuePanel(queue: List<QueuedPrompt>, onEvent: (ComposerEvent
             }
         }
         Column(Modifier.weight(1f, fill = false).leastHeight(44.dp).heightIn(max = CardBodyMax).cardScroll()) {
-            queue.forEachIndexed { index, prompt -> QueueRow(prompt, index, queue.size, onEvent) }
+            queue.forEachIndexed { index, prompt -> QueueRow(prompt, index, queue.size, waiting = queue.count { !it.reading }, onEvent) }
         }
     }
 }
 
 @Composable
-private fun QueueRow(prompt: QueuedPrompt, index: Int, count: Int, onEvent: (ComposerEvent) -> Unit) {
+private fun QueueRow(prompt: QueuedPrompt, index: Int, count: Int, waiting: Int, onEvent: (ComposerEvent) -> Unit) {
     val colors = TroupeTheme.colors
     val summary = queuedSummary(prompt)
     val moves = buildList {
-        if (index > 0) add(CustomAccessibilityAction("Move up") { onEvent(ComposerEvent.MoveQueued(index, index - 1)); true })
-        if (index < count - 1) add(CustomAccessibilityAction("Move down") { onEvent(ComposerEvent.MoveQueued(index, index + 1)); true })
+        if (index in 1 until waiting) add(CustomAccessibilityAction("Move up") { onEvent(ComposerEvent.MoveQueued(index, index - 1)); true })
+        if (index < waiting - 1) add(CustomAccessibilityAction("Move down") { onEvent(ComposerEvent.MoveQueued(index, index + 1)); true })
     }
     Row(
         Modifier
@@ -106,19 +108,23 @@ private fun QueueRow(prompt: QueuedPrompt, index: Int, count: Int, onEvent: (Com
                 modifier = Modifier.width(20.dp),
             )
         }
-        Text(
-            summary,
-            style = TroupeTheme.typography.row.copy(lineHeight = 20.sp),
-            color = colors.foreground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
+        Column(
+            Modifier
                 .weight(1f)
-                .semantics {
-                    contentDescription = "Queued ${index + 1}: $summary"
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "Queued ${index + 1}: $summary" + if (prompt.reading) ", $READING" else ""
                     customActions = moves
                 },
-        )
+        ) {
+            Text(
+                summary,
+                style = TroupeTheme.typography.row.copy(lineHeight = 20.sp),
+                color = colors.foreground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (prompt.reading) Text(READING, style = TroupeTheme.typography.caption, color = colors.mutedForeground, modifier = Modifier.padding(bottom = 4.dp))
+        }
         if (prompt.textOnly) {
             SmallIconAction(TroupeIcons.Edit, "Edit: $summary", onClick = { onEvent(ComposerEvent.EditQueued(prompt.id)) }, box = 40.dp, iconSize = 17.dp)
         }
