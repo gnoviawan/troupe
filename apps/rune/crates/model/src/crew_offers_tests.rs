@@ -19,7 +19,7 @@ fn an_offer_for_an_app_says_that_it_covers_more_than_the_five() {
     let mail = offer(json!({}));
     assert_eq!(
         mail.question("Leo"),
-        "You said yes 5 times to \"Label mail\" in Gmail. Should Leo just do it from now on?"
+        "You said yes 5 times to \"Label mail\" in Gmail. Should Leo do it without asking from now on?"
     );
     assert_eq!(
         mail.covers("Leo"),
@@ -41,6 +41,16 @@ fn an_offer_for_files_names_the_folder_and_what_still_asks() {
 fn an_offer_for_commands_says_every_command() {
     let shell = offer(json!({"label": "Bash", "toolName": "Bash", "mcpServer": null}));
     assert!(shell.covers("Leo").starts_with("Covers every command Leo runs"));
+}
+
+#[test]
+fn a_rule_for_every_command_is_not_named_after_the_one_it_came_from() {
+    let title = |matcher: Value| {
+        let rule = json!({"id": "r", "memberId": "leo", "label": "npm test -- auth", "enabled": true, "match": matcher});
+        rules(&json!({ "rules": [rule] })).expect("rules").remove(0).title()
+    };
+    assert_eq!(title(json!({"toolName": "Bash", "kind": "execute"})), "Running commands");
+    assert_eq!(title(json!({"toolName": "run", "mcpServer": "shop", "kind": "execute"})), "npm test -- auth", "an app's own tool");
 }
 
 #[test]

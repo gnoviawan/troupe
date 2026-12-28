@@ -1,141 +1,70 @@
-//! The Abilities tab: the apps (the host's MCP registry) and teammates the member may use,
-//! then Skills and Web-and-computer as disabled coming-later sections: no fake toggles.
+//! The Abilities tab: the apps of this computer and the teammates a member may use.
 
 use model::crew::{self, CrewMemberView};
 use model::settings::mcp as rules;
-use rune::{El, col, row, text};
+use rune::{El, col, icon, row};
 use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
+use ui::Switch;
 use ui::settings::{card, status_word};
-use ui::type_::sans;
-use ui::{Button, ButtonSize, ButtonVariant, Switch};
 
 use crate::State;
 use crate::crew::apps_view::{cancel_sign_in, sign_in, sign_in_error, tile, tone_of, waiting};
+use crate::crew::form_rows::pressed;
 
-use super::section;
+use super::rows::{button, detail, leads, part, says, shell, title, words};
 
 pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> Vec<El> {
-    vec![
-        apps_section(s, t, m, phone),
-        coming_later(
-            t,
-            "crew-about-skills",
-            "Skills",
-            &format!("Step-by-step know-how {} follows when a job matches.", m.name),
-        ),
-        coming_later(
-            t,
-            "crew-about-web-computer",
-            "Web and computer",
-            "Off unless you turn them on.",
-        ),
-        teammates_section(s, t, m),
-    ]
+    vec![apps_section(s, t, m, phone), teammates_section(s, t, m, phone)]
+}
+
+fn locked(s: &State) -> bool {
+    s.crew.read_only || s.crew_ui.mutation_pending
 }
 
 fn apps_section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
     let member_apps = crew::member_string_list(m, "mcpServers");
-    let on_count = s
-        .session
-        .chat
-        .acp
-        .mcp_servers
-        .iter()
-        .filter(|server| member_apps.iter().any(|id| id == crate::settings_mcp::id_of(server)))
-        .count();
-    let meta = if on_count == 0 { String::new() } else { on_count.to_string() };
-    super::section_meta(
+    let servers = &s.session.chat.acp.mcp_servers;
+    let on = servers.iter().filter(|server| member_apps.iter().any(|id| id == crate::settings_mcp::id_of(server))).count();
+    let meta = if on == 0 { String::new() } else { on.to_string() };
+    part(
         t,
+        phone,
         "crew-about-apps",
         "Apps",
         &meta,
-        &format!("From the Troupe app catalog. {} can only use the apps here.", m.name),
+        &format!("{} can only use the apps switched on here.", m.name),
         vec![apps_card(s, t, m, &member_apps, phone)],
     )
 }
 
 fn apps_card(s: &State, t: &'static Tokens, m: &CrewMemberView, member_apps: &[String], phone: bool) -> El {
-    let locked = s.crew.read_only || s.crew_ui.mutation_pending;
+    let acp = &s.session.chat.acp;
     let mut rows: Vec<El> = Vec::new();
-    if !s.session.chat.acp.mcp_servers_loaded {
-        let failed = s.crew_ui.abilities_requested && !s.session.chat.acp.mcp_read_pending;
-        if failed {
-            rows.push(
-                row()
-                    .key("crew-about-apps-error")
-                    .w_full()
-                    .px(16.0)
-                    .py(12.0)
-                    .gap(12.0)
-                    .items_center()
-                    .child(
-                        col()
-                            .key("words")
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .gap(2.0)
-                            .child(
-                                text("Could not load the apps")
-                                    .font(sans(12.0, 500.0, 16.0))
-                                    .color(t.colors.foreground),
-                            )
-                            .child(
-                                text("The app catalog did not answer. Try again.")
-                                    .font(sans(12.0, 400.0, 16.0))
-                                    .color(t.colors.muted_foreground)
-                                    .wrap(),
-                            ),
-                    )
-                    .child(
-                        Button::new("Try again")
-                            .variant(ButtonVariant::Secondary)
-                            .size(ButtonSize::Xs)
-                            .build(t)
-                            .key("crew-about-apps-retry")
-                            .min_h(28.0)
-                            .on_press(|s: &mut State| s.retry_about_abilities()),
-                    ),
-            );
+    if !acp.mcp_servers_loaded {
+        rows.push(if s.crew_ui.abilities_requested && !acp.mcp_read_pending {
+            shell("crew-about-apps-error", phone)
+                .child(words(t, "Could not load the apps", "Your computer did not answer.", phone))
+                .child(button(t, "crew-about-apps-retry", "Try again", phone, false, State::retry_about_abilities))
         } else {
-            rows.push(
-                row()
-                    .key("crew-about-apps-loading")
-                    .w_full()
-                    .px(16.0)
-                    .py(12.0)
-                    .child(
-                        text("Loading the apps…")
-                            .font(sans(12.0, 400.0, 16.0))
-                            .color(t.colors.muted_foreground),
-                    ),
-            );
-        }
-    } else if s.session.chat.acp.mcp_servers.is_empty() {
-        rows.push(
-            row()
-                .key("crew-about-apps-empty")
-                .w_full()
-                .px(16.0)
-                .py(12.0)
-                .child(
-                    text("No apps added yet.")
-                        .font(sans(12.0, 400.0, 16.0))
-                        .color(t.colors.muted_foreground),
-                ),
-        );
+            says(t, "crew-about-apps-loading", "Loading the apps…", phone)
+        });
+    } else if acp.mcp_servers.is_empty() {
+        rows.push(says(t, "crew-about-apps-empty", "No apps on this computer yet.", phone));
     }
-    for server in &s.session.chat.acp.mcp_servers {
-        rows.push(app_row(s, t, m, server, member_apps, locked, phone));
-    }
-    rows.push(add_app_row(t, &m.id, locked));
+    rows.extend(acp.mcp_servers.iter().map(|server| app_row(s, t, m, server, member_apps, phone)));
+    let member = m.id.clone();
+    let label = s.app_words("Add an app");
+    let add = shell("crew-about-add-app", phone)
+        .child(icon(&i::PLUS, 16.0).color(t.colors.muted_foreground).a11y_hidden())
+        .child(title(t, &label, phone).grow(1.0).min_w(0.0));
+    rows.push(leads(t, add, &label, locked(s), move |s| s.open_crew_apps(Some(&member))));
     card(t, "crew-about-apps-card", rows)
 }
 
-/// One registry server: its name and target, the live sign-in state, and the per-member
-/// toggle editing `mcpServers` (registry ids only).
-fn app_row(s: &State, t: &'static Tokens, m: &CrewMemberView, server: &rules::Object, member_apps: &[String], locked: bool, phone: bool) -> El {
+/// One app: what it is, whether it can be reached, and whether the member may use it.
+fn app_row(s: &State, t: &'static Tokens, m: &CrewMemberView, server: &rules::Object, member_apps: &[String], phone: bool) -> El {
     let server_id = crate::settings_mcp::id_of(server).to_owned();
     let on = member_apps.iter().any(|id| id == &server_id);
     let registry_on = crate::settings_mcp::enabled(server);
@@ -143,22 +72,11 @@ fn app_row(s: &State, t: &'static Tokens, m: &CrewMemberView, server: &rules::Ob
     let probe = s.session.chat.acp.mcp_probe_status.get(&server_id).and_then(Value::as_str);
     let status = rules::status(registry_on, probing, probe);
     let name = s.app_title(server);
-    let detail = server
-        .get("description")
-        .and_then(Value::as_str)
-        .filter(|d| !d.is_empty())
-        .map(str::to_owned)
-        .unwrap_or_else(|| rules::target(server).to_owned());
-    let member = m.id.clone();
-    let toggle_id = server_id.clone();
-    let toggle = Switch::new(on)
-        .label(format!("{} {}", if on { "Disable" } else { "Enable" }, name))
-        .disabled(locked)
-        .build(t)
-        .key(format!("crew-about-app-{server_id}-switch"))
-        .on_press(move |s: &mut State| s.toggle_member_list(&member, "mcpServers", &toggle_id, !on));
+    // What an app does is worth reading; the address or command behind it is for Detailed.
+    let about = server.get("description").and_then(Value::as_str).filter(|d| !d.is_empty()).map(str::to_owned);
+    let about = about.or_else(|| s.crew.detailed.then(|| rules::target(server).to_owned())).unwrap_or_default();
     let needs_sign_in = registry_on && probe == Some("authRequired");
-    let mut right = row().key("right").gap(10.0).items_center();
+    let mut right = row().key("right").gap(10.0).items_center().shrink_by(0.0);
     // What the sign-in says goes under the name, so a phone keeps room for the name.
     let mut under = None;
     if registry_on && s.mcp_flag(&s.session.chat.acp.mcp_oauth_connecting, &server_id) {
@@ -173,176 +91,58 @@ fn app_row(s: &State, t: &'static Tokens, m: &CrewMemberView, server: &rules::Ob
             right = right.child(sign_in(s, t, &server_id, phone));
         }
     }
-    right = right.child(toggle);
-    row()
-        .key(format!("crew-about-app-{server_id}"))
-        .w_full()
-        .px(16.0)
-        .py(12.0)
-        .gap(12.0)
-        .items_center()
-        .child(tile(s, t, &name, Some(&server_id), 32.0))
-        .child(
-            col()
-                .key("words")
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(2.0)
-                .child(
-                    text(name)
-                        .font(sans(12.0, 500.0, 16.0))
-                        .color(if registry_on { t.colors.foreground } else { t.colors.muted_foreground })
-                        .single_line()
-                        .truncate(),
-                )
-                .child(
-                    text(detail)
-                        .font(sans(12.0, 400.0, 16.0))
-                        .color(t.colors.muted_foreground)
-                        .single_line()
-                        .truncate(),
-                )
-                .children(under),
-        )
-        .child(right)
+    let key = format!("crew-about-app-{server_id}");
+    let said = col()
+        .key("words")
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(2.0)
+        .child(title(t, &name, phone).color(if registry_on { t.colors.foreground } else { t.colors.muted_foreground }))
+        .children((!about.is_empty()).then(|| detail(t, &about, phone).max_lines(1)))
+        .children(under);
+    let toggle = may(s, t, &key, format!("{} can use {name}", m.name), on, &m.id, "mcpServers", server_id.clone());
+    shell(key, phone).child(tile(s, t, &name, Some(&server_id), 32.0)).child(said).child(right.child(toggle))
 }
 
-/// "+ Add an app": Crew's Apps page, for this member.
-fn add_app_row(t: &'static Tokens, member: &str, locked: bool) -> El {
-    let (add, browse) = (member.to_owned(), member.to_owned());
-    row()
-        .key("crew-about-add-app")
-        .role("button")
-        .label("Add an app")
-        .focusable(!locked)
-        .disabled(locked)
-        .w_full()
-        .px(16.0)
-        .py(12.0)
-        .gap(12.0)
-        .items_center()
-        .hover(t.colors.row_hover)
-        .child(rune::icon(&i::PLUS, 16.0).color(t.colors.muted_foreground).a11y_hidden())
-        .child(
-            text("Add an app")
-                .font(sans(12.0, 400.0, 16.0))
-                .color(t.colors.foreground)
-                .grow(1.0),
-        )
-        .child(
-            Button::new("Browse apps")
-                .variant(ButtonVariant::Secondary)
-                .size(ButtonSize::Xs)
-                .disabled(locked)
-                .build(t)
-                .key("crew-about-browse-apps")
-                .min_h(28.0)
-                .on_press(move |s: &mut State| s.open_crew_apps(Some(&browse))),
-        )
-        .on_press(move |s: &mut State| s.open_crew_apps(Some(&add)))
+/// The switch that puts `id` on the member's `list`, or takes it off.
+#[allow(clippy::too_many_arguments)]
+fn may(s: &State, t: &'static Tokens, key: &str, label: String, on: bool, member: &str, list: &'static str, id: String) -> El {
+    let locked = locked(s);
+    let member = member.to_owned();
+    let toggle = Switch::new(on).label(label).disabled(locked).build(t).key(format!("{key}-switch"));
+    pressed(toggle, locked, move |s| s.toggle_member_list(&member, list, &id, !on))
 }
 
-/// A section whose controls do not exist yet: the note says so, and there is nothing to press.
-fn coming_later(t: &'static Tokens, key: &str, title: &str, note: &str) -> El {
-    section(
-        t,
-        key,
-        title,
-        note,
-        vec![card(
-            t,
-            &format!("{key}-card"),
-            vec![row()
-                .key(format!("{key}-later"))
-                .w_full()
-                .px(16.0)
-                .py(12.0)
-                .child(
-                    text("Coming later")
-                        .font(sans(12.0, 400.0, 16.0))
-                        .color(t.colors.muted_foreground),
-                )],
-        )],
-    )
-}
-
-/// Every other member with a switch editing `canAsk`.
-fn teammates_section(s: &State, t: &'static Tokens, m: &CrewMemberView) -> El {
-    let locked = s.crew.read_only || s.crew_ui.mutation_pending;
+/// Every other member, with whether this one may ask them.
+fn teammates_section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
     let asked = crew::member_string_list(m, "canAsk");
     let mut rows: Vec<El> = Vec::new();
-    let others: Vec<&CrewMemberView> = s.crew.members.iter().filter(|o| o.id != m.id).collect();
-    if others.is_empty() {
-        rows.push(
-            row()
-                .key("crew-about-teammates-empty")
-                .w_full()
-                .px(16.0)
-                .py(12.0)
-                .child(
-                    text("No teammates yet. Hire someone and they can work together.")
-                        .font(sans(12.0, 400.0, 16.0))
-                        .color(t.colors.muted_foreground)
-                        .wrap(),
-                ),
-        );
-    }
-    for other in others {
+    for other in s.crew.members.iter().filter(|other| other.id != m.id) {
         let on = asked.iter().any(|id| id == &other.id);
-        let member = m.id.clone();
-        let other_id = other.id.clone();
-        let toggle = Switch::new(on)
-            .label(format!("{} can ask {}", m.name, other.name))
-            .disabled(locked)
-            .build(t)
-            .key(format!("crew-about-teammate-{}-switch", other.id))
-            .on_press(move |s: &mut State| s.toggle_member_list(&member, "canAsk", &other_id, !on));
+        let key = format!("crew-about-teammate-{}", other.id);
+        let toggle = may(s, t, &key, format!("{} can ask {}", m.name, other.name), on, &m.id, "canAsk", other.id.clone());
         rows.push(
-            row()
-                .key(format!("crew-about-teammate-{}", other.id))
-                .w_full()
-                .px(16.0)
-                .py(12.0)
-                .gap(12.0)
-                .items_center()
+            shell(key, phone)
                 .child(crate::crew::member_view::avatar(s, other, 24.0, ui::crew_face::Motion::Ambient))
-                .child(
-                    col()
-                        .key("words")
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(2.0)
-                        .child(
-                            text(other.name.clone())
-                                .font(sans(12.0, 500.0, 16.0))
-                                .color(t.colors.foreground)
-                                .single_line()
-                                .truncate(),
-                        )
-                        .child(
-                            text(other.job.clone())
-                                .font(sans(12.0, 400.0, 16.0))
-                                .color(t.colors.muted_foreground)
-                                .single_line()
-                                .truncate(),
-                        ),
-                )
+                .child(words(t, &other.name, &other.job, phone))
                 .child(toggle),
         );
     }
-    section(
+    if rows.is_empty() {
+        let none = "No teammates yet. Hire someone and they can work together.";
+        rows.push(says(t, "crew-about-teammates-empty", none, phone));
+    }
+    part(
         t,
+        phone,
         "crew-about-teammates",
         "Teammates",
-        &format!("{} can hand part of a job to these members and get the answer back.", m.name),
+        "",
+        &format!("{} can hand part of a job to these teammates and get the answer back.", m.name),
         vec![
             card(t, "crew-about-teammates-card", rows),
             // The switches do not hold in a group.
-            text("In a group, anyone can ask anyone.")
-                .key("crew-about-teammates-groups")
-                .font(sans(12.0, 400.0, 16.0))
-                .color(t.colors.muted_foreground)
-                .wrap(),
+            detail(t, "In a group, anyone can ask anyone.", phone).key("crew-about-teammates-groups"),
         ],
     )
 }

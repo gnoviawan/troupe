@@ -147,6 +147,62 @@ pub(super) fn offers_edit(s: &State, routine: &CrewRoutine) -> bool {
     matches!(fix, Some(Fix::Edit(_)))
 }
 
+/// Whether the row of its routine already says how `run` went.
+pub(super) fn told_by_row(s: &State, run: &RoutineRun) -> bool {
+    let Some(routine) = s.crew_ui.routines.list.get(&run.routine_id).filter(|_| run.status == RunStatus::Failed) else {
+        return false;
+    };
+    if routine.is_failing() {
+        return failed_check(s, routine).is_some_and(|told| told.run_id == run.run_id);
+    }
+    // A routine that is off says that it is paused, and an app's count comes before a failure.
+    let speaks = routine.enabled || routine.spent(crate::ids::now_ms() as i64);
+    speaks && count_today(s, routine).is_none() && last_failed(routine).is_some_and(|last| last.run_id == run.run_id)
+}
+
+/// Why its app checks fail.
+pub(super) fn failing_words(s: &State, t: &'static Tokens, m: &CrewMemberView, routine: &CrewRoutine, key: &str, phone: bool) -> Option<El> {
+    if !routine.is_failing() {
+        return None;
+    }
+    let c = &t.colors;
+    let problem = failed_check(s, routine).and_then(RoutineRun::app_problem);
+    let words = problem.map_or_else(|| NO_REASON.to_owned(), |problem| problem.words(&m.name));
+    Some(
+        row()
+            .key(key.to_owned())
+            .role("status")
+            .w_full()
+            .gap(6.0)
+            .items_center()
+            .child(icon(&i::ALERT_TRIANGLE, 14.0).color(c.warning).a11y_hidden())
+            .child(
+                text(words)
+                    .key(format!("{key}-why"))
+                    .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
+                    .color(c.muted_foreground)
+                    .wrap()
+                    .max_lines(if phone { 3 } else { 2 })
+                    .grow(1.0)
+                    .shrink()
+                    .min_w(0.0),
+            ),
+    )
+}
+
+/// The button that puts failing app checks right. None where nothing here helps.
+pub(super) fn failing_fix(s: &State, t: &'static Tokens, routine: &CrewRoutine, key: &str, phone: bool) -> Option<El> {
+    let fix = failed_check(s, routine).filter(|_| routine.is_failing()).and_then(|run| Fix::of(s, run))?;
+    let words = fix.words(s);
+    let button = small_button(t, Button::new(words.clone()).variant(ButtonVariant::Secondary), phone);
+    Some(
+        button
+            .label(format!("{words}: {}", routine.name))
+            .key(format!("{key}-fix"))
+            .on_press(move |s: &mut State| fix.run(s)),
+    )
+}
+
 /// Why its app checks fail, and at the right edge the button for it.
 pub(super) fn failing_line(
     s: &State,
@@ -156,40 +212,5 @@ pub(super) fn failing_line(
     key: &str,
     phone: bool,
 ) -> Option<El> {
-    if !routine.is_failing() {
-        return None;
-    }
-    let c = &t.colors;
-    let run = failed_check(s, routine);
-    let problem = run.and_then(RoutineRun::app_problem);
-    let words = problem.map_or_else(|| NO_REASON.to_owned(), |problem| problem.words(&m.name));
-    let out = row()
-        .key(key.to_owned())
-        .role("status")
-        .w_full()
-        .gap(6.0)
-        .items_center()
-        .child(icon(&i::ALERT_TRIANGLE, 14.0).color(c.warning).a11y_hidden())
-        .child(
-            text(words)
-                .key(format!("{key}-why"))
-                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
-                .color(c.muted_foreground)
-                .wrap()
-                .max_lines(if phone { 3 } else { 2 })
-                .grow(1.0)
-                .shrink()
-                .min_w(0.0),
-        );
-    let Some(fix) = run.and_then(|run| Fix::of(s, run)) else { return Some(out) };
-    let words = fix.words(s);
-    let button = small_button(t, Button::new(words.clone()).variant(ButtonVariant::Secondary), phone);
-    Some(
-        out.child(
-            button
-                .label(format!("{words}: {}", routine.name))
-                .key(format!("{key}-fix"))
-                .on_press(move |s: &mut State| fix.run(s)),
-        ),
-    )
+    Some(failing_words(s, t, m, routine, key, phone)?.children(failing_fix(s, t, routine, key, phone)))
 }

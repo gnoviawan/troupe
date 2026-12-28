@@ -574,7 +574,7 @@ fn a_group_needs_two_teammates_to_start() {
     assert!(s.crew_ui.groups.draft.is_none());
     s.crew.read_only = true;
     s.crew.read_only_reason = Some("From a newer Troupe.".into());
-    assert_eq!(s.new_group_blocked().as_deref(), Some("From a newer Troupe."));
+    assert_eq!(s.new_group_blocked().as_deref(), Some(model::crew::OUTDATED));
 }
 
 #[test]
@@ -651,7 +651,7 @@ fn a_phone_group_has_one_header_with_its_name() {
     assert!(!present(&rt, "crew-phone-tabs"), "a conversation takes the screen");
     assert!(!says(&rt, "4 teammates · Nina leads"), "a phone's header has the name alone");
     tap(&mut rt, "crew-group-about");
-    assert!(present(&rt, "crew-group-about-bar") && present(&rt, "crew-phone-tabs"));
+    assert!(present(&rt, "crew-group-about-bar") && !present(&rt, "crew-phone-tabs"));
     tap(&mut rt, "crew-group-about-back");
     tap(&mut rt, "crew-group-back");
     assert!(rt.state.in_crew());
@@ -665,7 +665,7 @@ fn a_phone_makes_a_group_in_a_sheet() {
     let mut rt = runtime_with(s, PHONE);
     tap_settled(&mut rt, "crew-phone-tab-Crew");
     tap_settled(&mut rt, "crew-group-new");
-    assert!(present(&rt, "crew-group-form-sheet") && !present(&rt, "crew-drawer"));
+    assert!(present(&rt, "crew-group-form-sheet") && present(&rt, "crew-people"));
     tap(&mut rt, "crew-group-pick-raka");
     assert_eq!(rt.state.crew_ui.groups.draft.as_ref().expect("the form").picked, ["raka"]);
 }

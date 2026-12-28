@@ -162,7 +162,7 @@ impl State {
 
     /// The way out of Settings: the page it was opened from, in Code too.
     pub(crate) fn leave_crew_settings(&mut self) {
-        if self.page_from_code() {
+        if self.page_from_code().is_some() {
             self.leave_crew_page();
             return;
         }

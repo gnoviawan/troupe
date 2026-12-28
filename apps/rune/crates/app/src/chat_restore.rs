@@ -467,6 +467,9 @@ impl State {
 /// to restore chat." with Retry, or "This chat is unavailable." with Close tab when the history
 /// has no such chat.
 pub(crate) fn unloaded_body(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> El {
+    if let Some(body) = crate::crew::instead_of_chat(s, t, session_id, phone) {
+        return body;
+    }
     let c = &t.colors;
     let Some(error) = s.session.chat.restore.error(session_id) else {
         return col().key(format!("chat-loading-{session_id}")).w_full().grow(1.0).min_h(0.0).center().child(

@@ -125,13 +125,16 @@ impl Counts {
     }
 }
 
+/// Who passes work on to whoever fits.
+#[must_use]
+pub fn chief(crew: &State) -> Option<&CrewMemberView> {
+    crew.members.iter().find(|m| m.job.to_lowercase().contains("chief of staff"))
+}
+
 /// Who gets what is typed on Today: the chief of staff, else the member last used here.
 #[must_use]
 pub fn today_target(crew: &State) -> Option<&CrewMemberView> {
-    crew.members
-        .iter()
-        .find(|m| m.job.to_lowercase().contains("chief of staff"))
-        .or_else(|| crew.ask_target())
+    chief(crew).or_else(|| crew.ask_target())
 }
 
 /// Something to ask for on the first day, with the icon that goes beside it.

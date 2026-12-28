@@ -5,12 +5,16 @@ use model::crew::MemberChat;
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
+use ui::overlay::{Menu, MenuItem, Placement};
 use ui::type_::sans;
 use ui::{Button, ButtonVariant};
 
+/// The overlay key of the ⋯ of a teammate's chat, on a phone.
+pub(super) const MENU: &str = "crew-member-menu";
+
 pub fn banner(s: &State, t: &Tokens, phone: bool) -> El {
     let Some(card) = banner_card(s, t, phone) else { return col() };
-    row().w_full().px(if phone { 12.0 } else { 24.0 }).pt(16.0).child(card)
+    row().w_full().px(if phone { 16.0 } else { 24.0 }).pt(16.0).child(card)
 }
 
 /// The banner without the room around it, for a page that draws it in its own column.
@@ -21,7 +25,7 @@ pub(super) fn banner_card(s: &State, t: &Tokens, phone: bool) -> Option<El> {
             .crew
             .read_only_reason
             .as_deref()
-            .unwrap_or("This crew record is read-only.");
+            .unwrap_or("You can look at this crew here, but not change it.");
         return Some(
             text(message.to_owned())
                 .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
@@ -33,13 +37,11 @@ pub(super) fn banner_card(s: &State, t: &Tokens, phone: bool) -> Option<El> {
     if !s.crew.paused_at(now) {
         return None;
     }
-    let title = paused_words(s, now);
     Some(
         row()
             .key("crew-record-banner")
             .role("status")
             .w_full()
-            .max_w(680.0)
             .px(16.0)
             .py(12.0)
             .gap(12.0)
@@ -53,7 +55,7 @@ pub(super) fn banner_card(s: &State, t: &Tokens, phone: bool) -> Option<El> {
                     .grow(1.0)
                     .min_w(0.0)
                     .child(
-                        text(title)
+                        text(paused_words(s, now))
                             .font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0))
                             .color(t.colors.foreground)
                             .wrap(),
@@ -78,8 +80,7 @@ pub(super) fn banner_card(s: &State, t: &Tokens, phone: bool) -> Option<El> {
 
 /// "Your crew is paused until 08:00".
 pub(super) fn paused_words(s: &State, now: u64) -> String {
-    s
-        .crew
+    s.crew
         .paused_until
         .filter(|until| *until < super::pause::OPEN_END)
         .and_then(|until| until_label(until, now))
@@ -133,42 +134,8 @@ fn until_label(until: u64, now: u64) -> Option<String> {
     }
 }
 
-/// Avatar plus "Name  Title" on the left; Simple | Detailed and About on the right.
-/// Back is a phone-only control: the desktop rail is always beside the chat.
-fn header(s: &State, t: &'static Tokens, m: &model::crew::CrewMemberView, phone: bool) -> El {
-    let small = if phone { 15.0 } else { 12.0 };
-    let mut head = row()
-        .key("crew-member-head")
-        .w_full()
-        .px(if phone { 8.0 } else { 16.0 })
-        .gap(8.0)
-        .items_center()
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border);
-    head = if phone { head.min_h(ui::mobile::HEADER) } else { head.h(ui::shell::TOP_ROW) };
-    if phone {
-        head = head.child(
-            Button::icon_only(&i::CHEVRON_LEFT, s.leave_crew_page_words(), ui::ButtonSize::IconXs)
-                .variant(ButtonVariant::Ghost)
-                .build(t)
-                .min_w(44.0)
-                .min_h(44.0)
-                .key("crew-member-back")
-                .on_press(|s: &mut State| s.leave_crew_page()),
-        );
-    }
-    head = head.child(avatar(
-        s,
-        m,
-        if phone { 28.0 } else { 20.0 },
-        ui::crew_face::Motion::Ambient,
-    ));
-    let line = if phone { 18.0 } else { 16.0 };
-    let name = text(m.name.clone())
-        .font(sans(small, 500.0, line))
-        .color(t.colors.foreground)
-        .single_line()
-        .truncate()
-        .min_w(0.0);
+/// "Customer chat · new": a teammate's job, and what is not usual about them now.
+fn job_words(s: &State, m: &model::crew::CrewMemberView) -> String {
     let now = crate::ids::now_ms() as u64;
     let state = if m.paused {
         "Paused"
@@ -178,39 +145,152 @@ fn header(s: &State, t: &'static Tokens, m: &model::crew::CrewMemberView, phone:
         ""
     };
     let words: Vec<&str> = [m.job.as_str(), state].into_iter().filter(|w| !w.is_empty()).collect();
-    let job = text(words.join(" · "))
-        .key("crew-member-job")
-        .font(sans(small, 400.0, line))
-        .color(t.colors.muted_foreground)
+    words.join(" · ")
+}
+
+/// One line of a chat's bar: its name, or what stands beside it.
+fn bar_line(words: String, weight: f32, ink: rune::Color, phone: bool) -> El {
+    text(words)
+        .font(sans(if phone { 15.0 } else { 12.0 }, weight, if phone { 18.0 } else { 16.0 }))
+        .color(ink)
         .single_line()
         .truncate()
-        .min_w(0.0);
-    // A phone stacks the job under the name.
-    head = if phone {
-        head.child(col().grow(1.0).min_w(0.0).child(name).child(job))
-    } else {
-        head.child(name)
-            .child(job)
-            .child(el().grow(1.0).h_full().window_drag())
-    };
+        .min_w(0.0)
+}
+
+fn bar(t: &Tokens, key: &'static str, phone: bool) -> El {
+    let bar = row()
+        .key(key)
+        .w_full()
+        .px(if phone { 8.0 } else { 16.0 })
+        .gap(if phone { 4.0 } else { 8.0 })
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border);
+    if phone { bar.min_h(ui::mobile::HEADER) } else { bar.h(ui::shell::TOP_ROW) }
+}
+
+/// Avatar plus "Name  Title" on the left; Simple | Detailed and About on the right. There is no
+/// way back here: the desktop rail is always beside the chat.
+fn header(s: &State, t: &'static Tokens, m: &model::crew::CrewMemberView) -> El {
+    let c = &t.colors;
     let modes = ui::Segmented::new(
         "Transcript detail",
         &["Simple", "Detailed"],
         usize::from(s.crew.detailed),
     )
     .page(&[])
-    .build(t, "crew-mode", false, |s: &mut State, i| {
-        s.crew.detailed = i == 1;
-        s.persist_crew();
-    });
+    .build(t, "crew-mode", false, |s: &mut State, i| s.show_every_step(i == 1));
     let about_id = m.id.clone();
-    let about = about_button(s, t, &i::INFO, format!("About {}", m.name), phone);
-    head.child(modes.shrink_by(0.0)).child(
-        about
-            .min_h(if phone { 44.0 } else { 28.0 })
-            .key("crew-member-about")
-            .on_press(move |s: &mut State| s.open_crew_about(&about_id)),
-    )
+    bar(t, "crew-member-head", false)
+        .child(avatar(s, m, 20.0, ui::crew_face::Motion::Ambient))
+        .child(bar_line(m.name.clone(), 500.0, c.foreground, false))
+        .child(bar_line(job_words(s, m), 400.0, c.muted_foreground, false).key("crew-member-job"))
+        .child(el().grow(1.0).h_full().window_drag())
+        .child(modes.shrink_by(0.0))
+        .child(
+            about_button(s, t, &i::INFO, format!("About {}", m.name), false)
+                .min_h(28.0)
+                .key("crew-member-about")
+                .on_press(move |s: &mut State| s.open_crew_about(&about_id)),
+        )
+}
+
+/// A phone's: the way back, the teammate, who opens their About, and a menu with what a desktop
+/// window has in its bar.
+fn phone_header(s: &State, t: &'static Tokens, m: &model::crew::CrewMemberView, layer: &mut Vec<El>) -> El {
+    const MORE: &str = "crew-member-more";
+    let c = &t.colors;
+    let who = row()
+        .key("crew-member-about")
+        .role("button")
+        .label(format!("About {}", m.name))
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(44.0)
+        .px(4.0)
+        .gap(8.0)
+        .items_center()
+        .radius(8.0)
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .press(c.row_hover)
+        .child(avatar(s, m, 28.0, ui::crew_face::Motion::Ambient))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .child(bar_line(m.name.clone(), 500.0, c.foreground, true))
+                .child(bar_line(job_words(s, m), 400.0, c.muted_foreground, true).key("crew-member-job")),
+        );
+    let about = m.id.clone();
+    let who = who.on_press(move |s: &mut State| s.open_crew_about(&about));
+    if s.overlays.is_open(MENU) {
+        let about = m.id.clone();
+        Menu::new(MENU)
+            .name(m.name.clone())
+            .open(true)
+            .touch(true)
+            .placement(Placement::BottomEnd)
+            .on_close(|s: &mut State| s.close(MENU))
+            .item(MenuItem::new(format!("About {}", m.name)).icon(&i::INFO).on_select(move |s: &mut State| {
+                s.close(MENU);
+                s.open_crew_about(&about);
+            }))
+            .item(MenuItem::new("Show every step").icon(&i::LIST).switch(s.crew.detailed).on_select(|s: &mut State| {
+                s.close(MENU);
+                s.show_every_step(!s.crew.detailed);
+            }))
+            .overlay(t, layer, MORE);
+    }
+    bar(t, "crew-member-head", true)
+        .child(back_button(s, t, "crew-member-back"))
+        .child(who)
+        .child(
+            ui::mobile::icon_button(t, &i::MORE_HORIZONTAL, "More")
+                .key(MORE)
+                .shrink_by(0.0)
+                .expanded(s.overlays.is_open(MENU))
+                .on_press(|s: &mut State| s.overlays.open(MENU)),
+        )
+}
+
+/// A phone's arrow on every page that is no tab. Its label says where it goes.
+pub(super) fn back_button(s: &State, t: &'static Tokens, key: &'static str) -> El {
+    ui::mobile::icon_button(t, &i::CHEVRON_LEFT, s.leave_crew_page_words())
+        .key(key)
+        .shrink_by(0.0)
+        .on_press(|s: &mut State| s.leave_crew_page())
+}
+
+/// The bar of a chat that is no teammate's own: who works in it, and the routine that began it.
+pub(super) fn chat_header(s: &State, t: &'static Tokens, chat: &str, phone: bool) -> El {
+    let c = &t.colors;
+    let side = if phone { 28.0 } else { 20.0 };
+    let run = s.crew_ui.routines.run_in(chat);
+    let routine = run.and_then(|run| {
+        let list = &s.crew_ui.routines.list;
+        let name = Some(run.routine_name.clone()).filter(|name| !name.trim().is_empty());
+        name.or_else(|| list.get(&run.routine_id).map(|routine| routine.name.clone()))
+    });
+    let who = run.and_then(|run| s.crew.members.iter().find(|m| m.id == run.member_id));
+    let title = || crate::chat_view::tab_title(s, &super::today::chat_tab(chat)).unwrap_or_else(|| "Chat".to_owned());
+    let name = who.map_or_else(title, |m| m.name.clone());
+    let face = match who {
+        Some(m) => avatar(s, m, side, ui::crew_face::Motion::Still),
+        None => super::today::initials(t, &name, side),
+    };
+    let name = bar_line(name, 500.0, c.foreground, phone);
+    let from = routine.map(|routine| {
+        bar_line(format!("From the routine “{routine}”"), 400.0, c.muted_foreground, phone).key("crew-chat-from")
+    });
+    let out = bar(t, "crew-chat-head", phone);
+    if phone {
+        return out
+            .child(back_button(s, t, "crew-phone-back"))
+            .child(face)
+            .child(col().grow(1.0).min_w(0.0).pl(4.0).child(name).children(from));
+    }
+    out.child(face).child(name).children(from).child(el().grow(1.0).h_full().window_drag())
 }
 
 /// A chat's way to its settings: words where the bar has room for them, else an icon that says
@@ -223,24 +303,29 @@ pub(super) fn about_button(s: &State, t: &'static Tokens, glyph: &'static rune::
     if phone { icon.min_w(44.0) } else { icon.min_w(28.0).help(words) }
 }
 
-/// The host gave no Crew view, with its reason.
+/// No crew from this computer: why, and the way out where there is one.
 pub fn unavailable(t: &Tokens, reason: &str, phone: bool) -> El {
-    col()
-        .key("crew-unavailable")
+    let words = text(reason.to_owned())
+        .font(sans(if phone { 16.0 } else { 14.0 }, 500.0, if phone { 24.0 } else { 20.0 }))
+        .color(t.colors.foreground)
+        .wrap()
         .w_full()
-        .gap(8.0)
-        .child(
-            text(model::crew::UNAVAILABLE)
-                .font(sans(if phone { 16.0 } else { 14.0 }, 500.0, 20.0))
-                .color(t.colors.foreground)
-                .role("heading"),
-        )
-        .child(
-            text(reason.to_owned())
-                .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
-                .color(t.colors.muted_foreground)
-                .wrap(),
-        )
+        .role("heading");
+    let mut out = col().key("crew-unavailable").w_full().gap(12.0).items_start().child(words);
+    if reason == model::crew::OUTDATED {
+        out = out.child(how_to_update(t, phone));
+    }
+    out
+}
+
+/// Opens the page the newest Troupe comes from.
+pub(super) fn how_to_update(t: &Tokens, phone: bool) -> El {
+    Button::new("How to update")
+        .variant(ButtonVariant::Secondary)
+        .size(if phone { ui::ButtonSize::Touch } else { ui::ButtonSize::Sm })
+        .build(t)
+        .key("crew-how-to-update")
+        .on_press(|s: &mut State, tx: &mut rune::Tx| s.add_computer_open_download(tx))
 }
 
 /// The home chat this member's page shows: the one the host opened, or while that call is on its
@@ -280,51 +365,15 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Ve
     if s.crew_ui.about {
         return super::about::page(s, t, m, phone, layer);
     }
-    let button = |label: &str| {
-        Button::new(label)
-            .variant(ButtonVariant::Ghost)
-            .build(t)
-            .min_h(if phone { 44.0 } else { 32.0 })
-    };
-    out = out.bar(header(s, t, m, phone));
+    let bar = if phone { phone_header(s, t, m, layer) } else { header(s, t, m) };
+    out = out.strip().bar(bar);
     if let Some(chat) = shown_chat(s, id) {
         let tab = super::today::chat_tab(chat);
         let place = if phone { ui::composer::view::Place::Phone } else { ui::composer::view::Place::Chat };
         return out.children(crate::chat_view::tab_body(s, t, &tab, place));
     }
-    match &s.crew.member_chat {
-        MemberChat::Error {
-            member_id,
-            message: _,
-        } if member_id == id => {
-            let id = id.to_owned();
-            out.child(
-                col()
-                    .px(16.0)
-                    .py(16.0)
-                    .gap(12.0)
-                    .child(
-                        text("Your teammate’s conversation couldn’t open. Try again when the host is connected.")
-                            .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
-                            .color(t.colors.destructive)
-                            .wrap(),
-                    )
-                    .child(
-                        button("Try again")
-                            .key("crew-member-retry")
-                            .on_press(move |s: &mut State| s.open_crew_member(&id)),
-                    ),
-            )
-        }
-        _ => out.child(
-            text("Opening home chat…")
-                .key("crew-member-opening")
-                .font(sans(16.0, 400.0, 24.0))
-                .color(t.colors.muted_foreground)
-                .px(16.0)
-                .py(16.0),
-        ),
-    }
+    let failed = matches!(&s.crew.member_chat, MemberChat::Error { member_id, .. } if member_id == id);
+    out.child(if failed { super::chat_wait::not_open(t, m, phone) } else { super::chat_wait::opening(s, t, m, phone) })
 }
 
 /// The member's face acting out its home chat. A paused member is dimmed and sleeps.

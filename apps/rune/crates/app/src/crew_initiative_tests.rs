@@ -152,6 +152,7 @@ fn start_sends_the_words_on_screen_and_a_second_press_sends_nothing() {
     update(&mut rt, |s| answer(s, "crew_idea_start", Ok(json!({"chatId": "crew-leo"}))));
     assert_eq!(text_of(&rt, "crew-idea-note-a").as_deref(), Some("Leo is on it"));
     assert!(!present(&rt, "crew-idea-start-a"));
+    assert_eq!(text_of(&rt, "crew-idea-title-a").as_deref(), Some("Idea a"), "which idea it was");
     update(&mut rt, |s| frame(s, &[in_state("a", "started")]));
     assert!(present(&rt, "crew-idea-note-a"), "the frame that follows does not take the line away");
     tap(&mut rt, "crew-idea-open-a");
@@ -558,19 +559,39 @@ fn looking_around_leaves_quiet_members_out_and_opens_about() {
     crew::looking_around_scene(&mut s);
     let mut rt = runtime_with(s, DESKTOP);
     assert!(!present(&rt, "crew-looking-quin"), "a quiet member does not look");
-    for words in [
-        "Leo checked Mail",
-        "Mia checked Chat · Nothing new",
-        "Raka · Paused",
-        "Nina · Plan is above 80%",
-        "Sari · Looked 12 times today",
-        "Dodi · Waiting for your answers",
-        "Tara · Couldn't look. Trying again tomorrow",
-    ] {
+    for words in ["Leo checked Mail", "Mia checked Chat · Nothing new", "Nina stopped looking: your AI plan is past 80%"] {
         assert!(shows(&rt, words), "{words}");
     }
+    for id in ["raka", "bima", "sari", "dodi", "tara", "edo"] {
+        assert!(!present(&rt, &format!("crew-looking-{id}")), "{id} did not look, and that is nobody's news");
+    }
+    assert!(present(&rt, "crew-looking-change-nina"), "the way to the limit");
     tap(&mut rt, "crew-looking-leo");
     assert_eq!(rt.state.initiative_tab_member().as_deref(), Some("leo"), "where his looks are set");
+}
+
+#[test]
+fn a_phone_has_one_line_for_everyone_who_looked() {
+    let mut s = State::default();
+    crew::looking_around_scene(&mut s);
+    let mut rt = runtime_with(s, (390.0, 1400.0));
+    assert!(shows(&rt, "Leo and Mia looked around today"));
+    tap(&mut rt, "crew-looking");
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Settings);
+}
+
+#[test]
+fn a_phone_lists_three_ideas_and_their_menu_is_a_sheet() {
+    let mut rt = open(with(&["a", "b", "c", "d", "e"].map(idea)), (390.0, 2600.0));
+    assert!(present(&rt, "crew-idea-c") && !present(&rt, "crew-idea-d"));
+    assert!(shows(&rt, "5 new"));
+    tap(&mut rt, "crew-ideas-more");
+    assert!(present(&rt, "crew-idea-e") && !present(&rt, "crew-ideas-more"));
+    tap_settled(&mut rt, "crew-idea-more-a");
+    assert!(present(&rt, "crew-idea-menu-sheet") && shows(&rt, "He wrote twice"));
+    tap_settled(&mut rt, "crew-idea-menu-row1");
+    assert_eq!(calls(&rt.state, "crew_idea_answer")[0].1, json!({"ideaId": "a", "answer": "mute"}));
+    assert!(!present(&rt, "crew-idea-menu-sheet"));
 }
 
 #[test]

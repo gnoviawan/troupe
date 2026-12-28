@@ -71,10 +71,9 @@ impl State {
         self.crew_ui.from_code = Some(FromCode { page });
     }
 
-    /// Whether the Crew page on screen was opened from Code. Its header has "Back to Code" then.
-    pub(crate) fn page_from_code(&self) -> bool {
-        self.crew.mode == WorkspaceMode::Crew
-            && self.crew_ui.from_code.as_ref().is_some_and(|from| from.page == self.crew.crew_page)
+    /// Whether the Crew page on screen was opened from Code.
+    pub(crate) fn page_from_code(&self) -> Option<&FromCode> {
+        self.crew_ui.from_code.as_ref().filter(|from| from.page == self.crew.crew_page)
     }
 
     /// A phone's way out of a group's page: in Code it closes, in Crew as a member's.
@@ -85,17 +84,9 @@ impl State {
         }
     }
 
-    /// The way out of a page of Crew: to the tab it was opened from in Code, else to Today.
-    pub(crate) fn leave_crew_page(&mut self) {
-        if self.page_from_code() {
-            self.switch_workspace(WorkspaceMode::Code);
-        } else {
-            self.open_crew_page(CrewPage::Today);
-        }
-    }
-
-    pub(super) fn leave_crew_page_words(&self) -> &'static str {
-        if self.crew.mode == WorkspaceMode::Code || self.page_from_code() { "Back to Code" } else { "Back to Today" }
+    /// To Code, which shows the tab that was left.
+    pub(crate) fn leave_crew_for_code(&mut self) {
+        self.switch_workspace(WorkspaceMode::Code);
     }
 }
 

@@ -308,7 +308,7 @@ fn the_palette_finds_the_crew_and_opens_it_in_the_workspace_on_screen() {
     let mut rt = find(scene(crew::code_home_scene), "schedule");
     assert!(says(&rt, "Schedule in Crew"));
     tap(&mut rt, "cmd-crew-schedule");
-    assert!(rt.state.in_crew() && rt.state.page_from_code());
+    assert!(rt.state.in_crew() && rt.state.page_from_code().is_some());
 }
 
 /// Whether Crew's card and the chat's own prompt ask for Mia's request.

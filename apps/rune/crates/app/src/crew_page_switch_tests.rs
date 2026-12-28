@@ -107,8 +107,8 @@ fn a_group_opens_in_one_frame() {
 }
 
 #[test]
-fn a_chat_from_today_opens_in_one_frame() {
-    there_and_back(|s| s.open_crew_chat("crew-mia"), "crew-chat");
+fn a_routines_chat_from_today_opens_in_one_frame() {
+    there_and_back(|s| s.open_crew_chat("run-sweep"), "crew-chat");
 }
 
 #[test]
@@ -392,19 +392,14 @@ fn each_step_of_first_run_shows_in_one_frame() {
 }
 
 #[test]
-fn a_phones_crew_tab_covers_the_page_in_one_frame_and_a_member_opens_from_it() {
+fn a_phones_crew_tab_opens_in_one_frame_and_a_member_opens_from_it() {
     for still in [false, true] {
         let mut s = State::default();
         on_today(&mut s);
         let mut rt = runtime_with(s, PHONE);
         rt.set_system_reduced_motion(still);
-        rt.settle_all();
-        rt.frame(0.016);
-        rt.update(|s, _| s.open_drawer());
-        rt.frame(0.016);
-        let drawer = all(&rt, "crew-drawer");
-        assert_eq!((drawer.len(), drawer[0].opacity), (1, 1.0), "the member list shows whole");
-        lands(&mut rt, |s| s.open_crew_member("mia"), "crew-member-chat", "crew-drawer");
+        lands(&mut rt, State::open_phone_people, "crew-people", "crew-today");
+        lands(&mut rt, |s| s.open_crew_member("mia"), "crew-member-chat", "crew-people");
     }
 }
 

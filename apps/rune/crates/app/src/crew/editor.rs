@@ -67,7 +67,7 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
     }
     form_menus(s, t, phone, layer);
     super::pause::dialog(s, t, phone, layer);
-    super::about::let_go_dialog(s, t, layer);
+    super::about::let_go_dialog(s, t, phone, layer);
 }
 
 /// What the open form hangs over itself: its menus and the face picker.
