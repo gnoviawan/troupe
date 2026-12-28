@@ -649,7 +649,7 @@ class DraftsTest {
         after.home("p-web")
         assertEquals("", after.homeField)
         after.home("p-api")
-        assertEquals("and tag it", after.homeField)
+        assertEquals("the message that never went out is there too, ahead of them", "write the release notes\nand tag it", after.homeField)
         assertEquals(1, after.keptFiles)
     }
 
