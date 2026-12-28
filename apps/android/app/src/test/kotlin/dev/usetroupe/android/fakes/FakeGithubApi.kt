@@ -29,6 +29,7 @@ import dev.usetroupe.android.core.data.github.GithubStateAction
 import dev.usetroupe.android.core.data.github.GithubStateFilter
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import java.time.Instant
+import kotlinx.coroutines.CompletableDeferred
 
 /**
  * The computer's `gh` for one repository, in memory: the mockup's PRs and issues (`g-home`,
@@ -44,6 +45,9 @@ class FakeGithubApi(private val now: Long = Fixtures.NOW) : GithubApi {
 
     /** Set to refuse every write with this code. */
     var refuseWrites: String? = null
+
+    /** Set to hold the answer to a comment until it completes. */
+    var holdComment: CompletableDeferred<Unit>? = null
     val calls = mutableListOf<String>()
     val filters = mutableListOf<GithubListFilter>()
     val merges = mutableListOf<GithubMergeAction>()
@@ -192,6 +196,7 @@ class FakeGithubApi(private val now: Long = Fixtures.NOW) : GithubApi {
 
     override suspend fun comment(cwd: String, kind: GithubItemKind, number: Long, body: String): WorkspaceResult<GithubComment> {
         calls += "comment:$number"
+        holdComment?.await()
         refused()?.let { return it }
         val comment = GithubComment("new-${comments[number]?.size ?: 0}", "gn", false, body, ago(0), "")
         comments.getOrPut(number) { mutableListOf() } += comment
