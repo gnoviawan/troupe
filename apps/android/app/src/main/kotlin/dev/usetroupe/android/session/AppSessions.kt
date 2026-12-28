@@ -8,9 +8,12 @@ import dev.usetroupe.android.core.data.session.requestChanges
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
 import dev.usetroupe.android.ui.HandoffMapping
+import dev.usetroupe.android.ui.ShownLink
+import dev.usetroupe.android.ui.followLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -24,6 +27,9 @@ interface SessionPort {
     /** One [LinkState] per started host. */
     val links: StateFlow<Map<String, LinkState>>
     val activeHostId: StateFlow<String?>
+
+    /** The link to the shown host with how long it has been gone: one count for every header and the offline page. */
+    val shownLink: Flow<ShownLink>
 
     /** The shown host's repositories, once its connection object exists. */
     val workspace: StateFlow<HostWorkspace?>
@@ -58,6 +64,7 @@ class AppSessions(
     private val cacheFor: (String) -> TranscriptCache?,
     private val snapshots: HostSnapshots,
     private val scope: CoroutineScope,
+    clock: () -> Long = System::currentTimeMillis,
 ) : SessionPort {
     private val workspaces = LinkedHashMap<String, Pair<DomainWorkspace, CoroutineScope>>()
 
@@ -66,6 +73,9 @@ class AppSessions(
         .stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
     override val activeHostId: StateFlow<String?> get() = manager.activeHostId
+
+    override val shownLink: StateFlow<ShownLink> =
+        followLink(links, manager.activeHostId, clock).stateIn(scope, SharingStarted.Eagerly, ShownLink(link = null))
 
     private val changes = DeviceChangesStore(manager.states, manager::requestChanges, scope)
 

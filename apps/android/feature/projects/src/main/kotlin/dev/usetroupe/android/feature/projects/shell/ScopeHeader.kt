@@ -22,9 +22,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -124,6 +126,7 @@ fun ScopeHeader(scope: ScopeUi, onOpen: () -> Unit, modifier: Modifier = Modifie
                 .semantics {
                     contentDescription = scope.label
                     heading()
+                    if (scope.link == ScopeLink.Reconnecting || scope.link == ScopeLink.Offline) liveRegion = LiveRegionMode.Polite
                 }
                 .heightIn(min = 52.dp)
                 .padding(horizontal = PRESS_INSET),

@@ -133,7 +133,7 @@ class ShellViewModel(
 
     private val link = combine(sessions.links, sessions.activeHostId) { links, id -> id?.let { links[it] } }
 
-    private val headerLink: Flow<HostLink> = combine(sessions.shownLink(clock), sessions.activeHostId, hosts.hosts) { shown, id, saved ->
+    private val headerLink: Flow<HostLink> = combine(sessions.shownLink, sessions.activeHostId, hosts.hosts) { shown, id, saved ->
         shown.inHeader(saved?.firstOrNull { it.hostId == id }, clock())
     }
 

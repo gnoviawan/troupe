@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.feature.projects.shell.ScopeLink
 import dev.usetroupe.android.feature.projects.shell.ShellSamples
 import dev.usetroupe.android.feature.projects.shell.Tab
 import dev.usetroupe.android.feature.projects.shell.TroupeTabBar
@@ -38,10 +39,10 @@ class TerminalScreenshotTest {
         composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
     }
 
-    private fun list(name: String, state: TerminalListUiState, dark: Boolean = true) = capture(name, dark) {
+    private fun list(name: String, state: TerminalListUiState, dark: Boolean = true, link: ScopeLink = ScopeLink.Online) = capture(name, dark) {
         TerminalsScreen(
             state = state,
-            scope = ShellSamples.home().scope(Tab.Terminal),
+            scope = ShellSamples.home().scope(Tab.Terminal).copy(link = link),
             onEvent = {},
             tabBar = { TroupeTabBar(current = Tab.Terminal, attentionCount = 1, onSelect = {}) },
         )
@@ -66,7 +67,7 @@ class TerminalScreenshotTest {
     fun terminalsEmptyDark() = list("e_terminals_empty_dark", TerminalSamples.listEmpty())
 
     @Test
-    fun terminalsUnavailableDark() = list("e_terminals_unavailable_dark", TerminalSamples.listUnavailable())
+    fun terminalsUnavailableDark() = list("e_terminals_unavailable_dark", TerminalSamples.listUnavailable(), link = ScopeLink.Offline)
 
     @Test
     fun newTerminalDark() = list("e_new_dark", TerminalSamples.newTerminal())
