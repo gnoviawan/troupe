@@ -11,11 +11,11 @@ use model::crew_rooms::{Cause, Turn, TurnState};
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
-use ui::type_::sans;
 
 use super::group_transcript::Page;
 use super::handoffs::own_room;
 use super::rooms::GroupRoom;
+use super::talk::Look;
 use crate::State;
 
 /// The words under a member's name start here.
@@ -49,7 +49,7 @@ impl<'a> HandedOff<'a> {
     pub fn next(&mut self, turn: Option<String>) -> Option<El> {
         let ended = std::mem::replace(&mut self.turn, turn)?;
         let rows = self.left.remove(ended.as_str()).unwrap_or_default();
-        self.draw(&ended, Some(&ended), &rows)
+        self.draw(&ended, Some(&ended), &rows).map(indented)
     }
 
     /// [`HandedOff::next`] where nobody sees it: the turn that is over was in a group, and the
@@ -61,7 +61,7 @@ impl<'a> HandedOff<'a> {
     }
 
     /// In Detailed, what the turn handed off before the message at `at`: like its tool calls, these
-    /// stand above the words that came after them (mockup 13).
+    /// stand under the name and above the words that came after them (mockup 13).
     pub fn before(&mut self, at: f64) -> Option<El> {
         if !self.s.crew.detailed {
             return None;
@@ -81,7 +81,7 @@ impl<'a> HandedOff<'a> {
         let here = |turn: &Turn| self.s.crew.detailed || !in_group(turn);
         let goes_on = |turn: &&Turn| here(turn) && (turn.open() || !room.room.open_below(&turn.id).is_empty());
         let rows: Vec<&Turn> = std::mem::take(&mut self.left).into_values().flatten().filter(goes_on).collect();
-        self.draw("rest", None, &rows)
+        self.draw("rest", None, &rows).map(indented)
     }
 
     /// These hand-offs, and the way on when the chat's `turn` is the one that hit the limit: outside
@@ -89,18 +89,18 @@ impl<'a> HandedOff<'a> {
     fn draw(&self, id: &str, turn: Option<&str>, rows: &[&Turn]) -> Option<El> {
         let page = Page::own(self.s, self.t, &self.held, self.room?, self.phone);
         let key = format!("crew-hand-offs-{id}");
+        let limit = |t: &&Turn| t.cause == Cause::Cap && t.group_id.is_none() && t.can_continue;
+        let limit = turn.and_then(|turn| page.room.room.turns().filter(limit).find(|t| t.chat_turn_id.as_deref() == Some(turn)));
+        let mut limit = limit.map(|turn| super::group_turn::limit(&page, turn));
         let body = if self.s.crew.detailed {
             let rows = super::group_plan::asked_rows(&page, rows.iter().copied());
             (!rows.is_empty()).then(|| col().key(key.clone()).w_full().children(rows))
         } else {
             let went = rows.iter().copied().filter(|turn| turn.state != TurnState::Refused);
-            super::group_plan::plan(&page, &key, &self.member.name, went)
+            super::group_plan::plan(&page, &key, &self.member.name, went, &mut limit)
         };
-        let limit = |t: &&Turn| t.cause == Cause::Cap && t.group_id.is_none() && t.can_continue;
-        let limit = turn.and_then(|turn| page.room.room.turns().filter(limit).find(|t| t.chat_turn_id.as_deref() == Some(turn)));
-        let more = limit.map(|turn| super::group_turn::more(&page, turn));
-        (body.is_some() || more.is_some())
-            .then(|| col().key(format!("{key}-under")).w_full().pl(INDENT).gap(8.0).children(body).children(more))
+        (body.is_some() || limit.is_some())
+            .then(|| col().key(format!("{key}-under")).w_full().gap(8.0).children(body).children(limit))
     }
 
     /// The group a post is about, while it exists. Its turn says which one; without that it is the
@@ -171,7 +171,7 @@ impl<'a> HandedOff<'a> {
             .child(icon(glyph, 14.0).color(c.muted_foreground).a11y_hidden())
             .child(
                 text(words.clone())
-                    .font(sans(if self.phone { 13.0 } else { 12.0 }, 400.0, 16.0))
+                    .font(Look { t: self.t, phone: self.phone }.small(400.0))
                     .color(c.muted_foreground)
                     .single_line()
                     .truncate()
@@ -193,4 +193,8 @@ impl<'a> HandedOff<'a> {
         let line = if self.phone { line.min_h(44.0) } else { line };
         row().w_full().child(line.shrink().min_w(0.0))
     }
+}
+
+fn indented(rows: El) -> El {
+    rows.pl(INDENT)
 }

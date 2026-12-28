@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Effect, Ids};
 
-pub use group_tabs::{GroupPlace, group_of, group_places};
+pub use group_tabs::{GroupPlace, group_of, group_places, page_of};
 pub use ids::{
     agent_chat as agent_chat_tab_id, canonical_path, commit_diff_tab_id, diff_tab_id,
     editor as editor_tab_id, normalize_path,
@@ -61,7 +61,7 @@ impl Position {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
     rename_all = "kebab-case",
@@ -131,6 +131,40 @@ pub enum Tab {
         id: String,
         group_id: String,
     },
+    /// One of Crew's pages. The workspace record does not keep it either.
+    CrewPage {
+        id: String,
+        page: CrewTab,
+    },
+}
+
+/// A page of Crew that opens as a tab of Code. There is one tab of each kind: About shows one
+/// teammate at a time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CrewTab {
+    /// Everyone on the crew, or how to start one.
+    Home,
+    /// What the crew did.
+    Activity,
+    /// The hire form.
+    Hire,
+    About {
+        member: String,
+    },
+}
+
+impl CrewTab {
+    /// The id of its tab.
+    #[must_use]
+    pub fn tab_id(&self) -> &'static str {
+        match self {
+            Self::Home => "crew-home",
+            Self::Activity => "crew-activity",
+            Self::Hire => "crew-hire",
+            Self::About { .. } => "crew-about",
+        }
+    }
 }
 
 impl Tab {
@@ -148,7 +182,8 @@ impl Tab {
             | Self::CommitDiff { id, .. }
             | Self::Canvas { id, .. }
             | Self::Automations { id, .. }
-            | Self::CrewGroup { id, .. } => id,
+            | Self::CrewGroup { id, .. }
+            | Self::CrewPage { id, .. } => id,
         }
     }
 }
@@ -306,7 +341,8 @@ pub enum Event {
     AddCanvasTab(String, String, #[serde(default)] Option<String>),
     AddAutomationsTab(String, #[serde(default)] Option<String>),
     AddCrewGroupTab(String, #[serde(default)] Option<String>),
-    /// Put back the group tabs this device had open. It brings nothing to the front.
+    AddCrewPageTab(CrewTab, #[serde(default)] Option<String>),
+    /// Put back the Crew tabs this device had open. It brings nothing to the front.
     RestoreCrewGroupTabs(Vec<GroupPlace>),
     RemapAgentChatSession(String, String, #[serde(default)] Option<String>),
     RemoveTab(String),
@@ -462,6 +498,9 @@ pub fn step(state: &mut State, event: Event, ids: &mut dyn Ids) -> Out {
         }
         Event::AddCrewGroupTab(group_id, target) => {
             tabs::add_crew_group_tab(state, &group_id, target.as_deref());
+        }
+        Event::AddCrewPageTab(page, target) => {
+            tabs::add_crew_page_tab(state, page, target.as_deref());
         }
         Event::RestoreCrewGroupTabs(places) => group_tabs::restore(state, &places),
         Event::RemapAgentChatSession(from, to, target) => {

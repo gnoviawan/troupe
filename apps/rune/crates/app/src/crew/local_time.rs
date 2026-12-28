@@ -133,6 +133,17 @@ pub(super) fn weekday_date(ms: i64) -> String {
     local(ms).map_or_else(String::new, |(at, day)| format!("{} {}", DAYS[day % 7], date(at)))
 }
 
+/// The name of a day in a talk: "Today", "Yesterday", "Fri 25 Dec", with the year when it is not the
+/// one `now` is in.
+pub(super) fn day_name(ms: i64, now: i64) -> String {
+    match days_from(ms, now) {
+        0 => "Today".to_owned(),
+        -1 => "Yesterday".to_owned(),
+        _ if minute(ms).year == minute(now).year => weekday_date(ms),
+        _ => format!("{} {}", weekday_date(ms), minute(ms).year),
+    }
+}
+
 /// "Saturday".
 pub(super) fn weekday(ms: i64) -> &'static str {
     local(ms).map_or("", |(_, day)| model::crew_routine_when::WEEKDAYS[day % 7])

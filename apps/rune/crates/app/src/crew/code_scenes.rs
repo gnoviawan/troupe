@@ -14,7 +14,7 @@ use super::{approval_scenes, routine_scenes};
 use crate::State;
 
 /// A project with nothing open in it, so a chat opens as a tab.
-fn with_project(s: &mut State) {
+pub(super) fn with_project(s: &mut State) {
     let project = json!({"id": "shop", "name": "kopi-arunika-web", "color": "blue", "isArchived": false});
     let projects = &mut s.session.projects.store;
     projects.projects = vec![serde_json::from_value(project).expect("scene project")];
@@ -51,10 +51,13 @@ pub fn code_home_empty_scene(s: &mut State) {
     s.open_crew_home();
 }
 
-/// `--scene code-crew-home`: requests waiting, the members, a group and what runs next.
+/// `--scene code-crew-home`: requests waiting, the crew, a group, what runs next and what they did.
 pub fn code_home_scene(s: &mut State) {
     with_project(s);
     approval_scenes::today_waiting_scene(s);
+    let mia = json!({"id": "mia", "name": "Mia", "avatar": "mia", "title": "Newsletter", "chatId": "crew-mia",
+                     "brain": {"agentId": "acp-registry:claude-acp"}});
+    s.crew.members.push(serde_json::from_value(mia).expect("scene member"));
     let hour = 3_600_000;
     let next = |id: &str, member: &str, name: &str, at: i64| {
         routine_scenes::routine(id, member, name, "0 8 * * *", routine_scenes::today(at * hour))
@@ -68,7 +71,9 @@ pub fn code_home_scene(s: &mut State) {
     let team = ["raka", "bima", "leo"].map(str::to_owned).to_vec();
     let mut shop = CrewGroupView::new("shop-team".into(), "Shop team".into(), team);
     shop.lead = Some("raka".into());
-    s.crew.groups = vec![shop];
+    let mut old = CrewGroupView::new("old-shop".into(), "Old shop".into(), vec!["raka".into(), "leo".into()]);
+    old.archived = true;
+    s.crew.groups = vec![shop, old];
     let now = crate::ids::now_ms() as i64;
     let run = |n: usize, member: &str| {
         json!({"runId": format!("run-{n}"), "routineId": "newsletter", "memberId": member, "status": "succeeded",
@@ -76,6 +81,13 @@ pub fn code_home_scene(s: &mut State) {
     };
     let runs: Vec<_> = ["leo", "leo", "leo", "mia", "mia", "raka"].into_iter().enumerate().map(|(n, m)| run(n, m)).collect();
     s.crew_ui.routines.fill(RunsOf::Today, &json!({ "runs": runs }));
+    let did = |id: &str, member: &str, name: &str, hours: i64| {
+        let at = now - hours * hour;
+        json!({"runId": id, "routineId": id, "memberId": member, "routineName": name, "status": "succeeded",
+               "startedAt": at, "finishedAt": at})
+    };
+    let week = [did("w1", "leo", "Draft the newsletter", 2), did("w2", "mia", "Answer the inbox", 5), did("w3", "leo", "Tidy the drive", 26)];
+    s.crew_ui.routines.fill(RunsOf::Week, &json!({ "runs": week }));
     s.crew.mode = WorkspaceMode::Code;
     s.crew_ui.place_loaded = true;
     s.rail

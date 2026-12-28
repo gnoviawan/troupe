@@ -18,7 +18,7 @@ const PHONE: (f32, f32) = (390.0, 844.0);
 const SEND: &str = "crew_group_send";
 const STEPS: &str = "crew_turn_steps";
 
-fn scene(scene: fn(&mut State)) -> State {
+pub(crate) fn scene(scene: fn(&mut State)) -> State {
     let mut s = State::default();
     scene(&mut s);
     s.session.sync.sent.clear();
@@ -42,12 +42,12 @@ fn crew_frame(s: &State) -> Output {
     Output::WatchState { watch: WsWatchName::Crew, scope: String::new(), state }
 }
 
-fn room_delta(entries: &Value) -> Output {
+pub(crate) fn room_delta(entries: &Value) -> Output {
     let delta = json!({"groupId": "shop-team", "entries": entries});
     Output::WatchDelta { watch: WsWatchName::Crew, scope: "group:shop-team".into(), delta }
 }
 
-fn turn(id: &str, rev: i64, fields: &Value) -> Value {
+pub(crate) fn turn(id: &str, rev: i64, fields: &Value) -> Value {
     let mut turn = json!({
         "kind": "turn", "id": id, "seq": rev, "rev": rev, "requestId": "m1", "memberId": "raka", "memberName": "Raka",
         "cause": "message", "state": "running", "chatId": "crew-raka", "chatTurnId": format!("crew-{id}"),
@@ -59,7 +59,7 @@ fn turn(id: &str, rev: i64, fields: &Value) -> Value {
     turn
 }
 
-fn draft(s: &State) -> &str {
+pub(crate) fn draft(s: &State) -> &str {
     &s.crew_ui.rooms.group("shop-team").expect("the group's room").draft.text
 }
 
@@ -71,15 +71,15 @@ fn count(rt: &Runtime<State>, key: &str) -> usize {
     rt.elements().iter().filter(|e| e.key.as_deref() == Some(key) && !e.exiting).count()
 }
 
-fn says(rt: &Runtime<State>, words: &str) -> bool {
+pub(crate) fn says(rt: &Runtime<State>, words: &str) -> bool {
     rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains(words)) && !e.exiting)
 }
 
-fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+pub(crate) fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
     rt.elements().iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no element keyed {key}")).rect
 }
 
-fn update(rt: &mut Runtime<State>, change: impl FnOnce(&mut State)) {
+pub(crate) fn update(rt: &mut Runtime<State>, change: impl FnOnce(&mut State)) {
     rt.update_if(|s, _| {
         change(s);
         true
@@ -443,7 +443,7 @@ fn a_hand_off_is_not_done_while_work_below_it_goes_on() {
     done["state"] = json!("done");
     let replies = json!({"cause": "replies", "fromTurnId": "t-bima", "memberId": "bima", "memberName": "Bima"});
     update(&mut rt, |s| s.apply(room_delta(&json!([done, turn("t-replies", 22, &replies)]))));
-    assert!(label(&rt).ends_with(", Writing"), "Bima reads the answer: {}", label(&rt));
+    assert!(label(&rt).ends_with(", Working"), "Bima reads the answer: {}", label(&rt));
     let mut ended = turn("t-replies", 23, &replies);
     ended["state"] = json!("done");
     update(&mut rt, |s| s.apply(room_delta(&json!([ended]))));
@@ -738,5 +738,5 @@ fn a_long_job_does_not_shrink_the_face_before_it() {
     let inside = |r: [f32; 4]| r[1] >= row[1] && r[1] + r[3] <= row[1] + row[3];
     let face = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("face") && !e.exiting && inside(e.rect));
     let face = face.expect("Raka's face").rect;
-    assert!((face[2] - 20.0).abs() < 0.5 && (face[3] - 20.0).abs() < 0.5, "{face:?}");
+    assert!((face[2] - 24.0).abs() < 0.5 && (face[3] - 24.0).abs() < 0.5, "{face:?}");
 }

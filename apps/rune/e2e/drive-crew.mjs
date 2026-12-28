@@ -478,9 +478,7 @@ async function sendComposer(base, text) {
 
 /** The keys of Code's tabs, in order. */
 async function codeTabs() {
-  return (await tree())
-    .map((el) => el.key ?? '')
-    .filter((key) => /^tab-(chat|crew-group)-/.test(key))
+  return (await tree()).map((el) => el.key ?? '').filter((key) => /^tab-(chat|crew)-/.test(key))
 }
 
 const alive = (pid) => {
@@ -982,7 +980,7 @@ async function run() {
     await writeInGroup('ana', '[HANDOFF:bo:when we are back]')
     const waiting = { keyPrefix: 'crew-group-row-', contains: 'E2E hand-off, Waiting' }
     await poll('the hand-off that waits', waiting, 60_000)
-    await pollGone("Ana's work", { contains: 'Ana is writing' }, 60_000)
+    await pollGone("Ana's work", { key: 'writing' }, 60_000)
     await clickKey((await pollStill('its row', waiting, 20_000)).key)
     await poll('what it waits for', { contains: 'Waiting, the crew is paused.' }, 10_000)
     const paused = await snapSettled('group-paused')
@@ -1419,13 +1417,13 @@ async function run() {
     await poll('the Crew section in Code', { key: 'code-crew-section' }, 15_000)
     const code = await snapSettled('code-crew-rail')
     await clickKey('code-crew-add')
-    await poll('New member in the menu', { key: 'code-crew-add-menu-item0' }, 10_000)
+    await poll('Hire someone in the menu', { key: 'code-crew-add-menu-item0' }, 10_000)
     return `${code}, ${await snapSettled('code-crew-menu')}`
   })
 
-  await step('hire Budi from a job on the page over Code', async () => {
+  await step('hire Budi from a job in a tab of Code', async () => {
     await clickKey('code-crew-add-menu-item0')
-    await poll('the New member page', { key: 'crew-hire-dialog' }, 10_000)
+    await poll('the hire form', { key: 'crew-hire-dialog' }, 10_000)
     await openMenu('crew-start', 'crew-start-menu')
     // Blank comes first, then the jobs.
     await clickKey('crew-start-menu-item1')
@@ -1448,14 +1446,16 @@ async function run() {
     return `${form}, ${await snapSettled('code-first-chat')}`
   })
 
-  await step('open and close the Crew page without touching the tabs', async () => {
+  await step('open the Crew page as a tab and close it', async () => {
     const before = await codeTabs()
     await clickKey('code-crew-home')
     await poll("Budi's row", { key: 'code-crew-row-budi' }, 10_000)
     await poll('Shop team on the page', { key: 'code-crew-group-shop-team' }, 10_000)
     const shot = await snapSettled('code-crew-home')
-    await clickKey('code-crew-close')
-    await pollGone('the Crew page', { key: 'code-crew-page' }, 10_000)
+    const open = await codeTabs()
+    if (open.at(-1) !== 'tab-crew-home') throw new Error(`the tabs are ${open}`)
+    await clickKey('tab-close-crew-home')
+    await pollGone('the Crew page', { key: 'code-crew-home-page' }, 10_000)
     await poll("Budi's card again", { key: 'code-crew-card-budi' }, 10_000)
     const after = await codeTabs()
     if (String(after) !== String(before)) throw new Error(`tabs were ${before}, now ${after}`)
@@ -1532,10 +1532,13 @@ async function run() {
     const panel = await snapSettled('routine-app-ran')
     await keyPress('Escape')
     await pollGone('the routine panel', { key: 'crew-routine-panel-dialog' }, 10_000)
-    // Detailed shows what the host gave her: the new order, and not the one it noted at first.
+    // Detailed shows what came in: the new order, and not the one it noted at first.
     await clickKey('crew-about-back')
     await clickKey('crew-mode/1')
-    const given = { keyPrefix: 'crew-routine-marker-body-' }
+    const given = { keyPrefix: 'crew-routine-came-' }
+    await clickKey(
+      (await pollStill('what came in', { ...given, contains: 'With 1 new item' }, 20_000)).key
+    )
     await poll('the new order in her chat', { ...given, contains: 'One bag of Toraja' }, 20_000)
     if (await countElements({ ...given, contains: 'Two bags of Gayo' }))
       throw new Error('the order that was there first started a run')

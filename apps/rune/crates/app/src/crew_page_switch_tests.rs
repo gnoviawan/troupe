@@ -335,6 +335,10 @@ fn crew_and_code_swap_in_one_frame() {
 fn codes_crew_page_and_its_hire_form_open_in_one_frame() {
     for size in [DESKTOP, PHONE] {
         let mut s = showing_alpha();
+        // The project's panes are read, so the pages have tabs to open in.
+        for call in [8, 9] {
+            s.apply(crate::tests::read_reply(call, serde_json::Value::Null));
+        }
         on_today(&mut s);
         let mut rt = runtime_with(s, size);
         // Straight from Crew: the page is laid out for the room it has, not for a guess.

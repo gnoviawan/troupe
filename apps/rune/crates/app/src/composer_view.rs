@@ -176,7 +176,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         (spec.agent, spec.agent_visual, spec.agents, spec.agent_open) = (None, None, Vec::new(), false);
         (spec.switch, spec.selector) = (None, None);
         if ordinary && spec.suggestion.is_none() {
-            let asks = member.is_some() && matches!(host, Host::Chat(id) if s.crew_chat_request(id).is_some());
+            let asks = matches!(host, Host::Chat(id) if s.crew_chat_request(id).or_else(|| s.crew_dock_request(id)).is_some());
             spec.placeholder = if asks {
                 format!("Or tell {} what to change…", home.name)
             } else {

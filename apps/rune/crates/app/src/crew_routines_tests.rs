@@ -1029,7 +1029,11 @@ fn every_scene_draws_on_a_desktop_and_a_phone() {
     assert!(present(&runtime_with(s, PHONE), "crew-about-phone-routines-card"));
     let mut s = State::default();
     crew::marker_detailed_scene(&mut s);
-    assert!(present(&runtime_with(s, DESKTOP), "crew-routine-marker-body-turn:routine-r1"));
+    let mut rt = runtime_with(s, DESKTOP);
+    let body = "crew-routine-marker-body-turn:routine-r1";
+    assert!(!present(&rt, body));
+    tap_settled(&mut rt, &format!("{body}-open"));
+    assert!(present(&rt, body), "the instructions are one press away");
 }
 
 #[test]

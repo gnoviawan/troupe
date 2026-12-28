@@ -77,7 +77,6 @@ impl State {
         self.leave_ssh_workspace_if_open();
         self.route = Route::Workspace;
         self.new_chat.quick = Some(QuickView::Chat(chat.to_owned()));
-        self.close_code_page();
         self.close_drawer_raw();
     }
 

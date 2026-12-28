@@ -1,4 +1,4 @@
-//! The rail while Crew Settings is open: Back to Crew, Crew's own pages, and under a line the
+//! The rail while Crew Settings is open: Back to Crew or to Code, Crew's own pages, and under a line the
 //! pages of the app's Settings window that a crew needs too. Those leave the page, and say so.
 
 use rune::{El, col, el, icon, row, text};
@@ -40,6 +40,7 @@ pub(super) fn body(s: &State, t: &'static Tokens, collapsed: bool, lights: f32, 
     let top = head.unwrap_or_else(|| {
         el().w_full().h(if lights > 0.0 { TOP_ROW } else { 12.0 }).window_drag()
     });
+    let back = if s.page_from_code().is_some() { "Back to Code" } else { "Back to Crew" };
     let mut nav = col()
         .key("crew-settings-nav")
         .w_full()
@@ -49,7 +50,7 @@ pub(super) fn body(s: &State, t: &'static Tokens, collapsed: bool, lights: f32, 
     if !phone {
         nav = nav
             .child(
-                nav_row(t, "ArrowLeft", "Back to Crew", collapsed, phone, false)
+                nav_row(t, "ArrowLeft", back, collapsed, phone, false)
                     .key("crew-settings-back")
                     .on_press(|s: &mut State| s.leave_crew_settings()),
             )

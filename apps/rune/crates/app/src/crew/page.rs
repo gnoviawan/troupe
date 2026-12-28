@@ -2,6 +2,7 @@
 //! a page with a second column that column's bar too. Only the shell puts them together
 //! ([`Page::desktop`]), so the room for the window's own buttons is made here for every page.
 
+use model::crew::CrewPage;
 use rune::{El, col, el, row};
 use theme::Tokens;
 use ui::shell::TOP_ROW;
@@ -165,9 +166,10 @@ fn column(key: &str) -> (f32, f32) {
     }
 }
 
-/// The way back to Code, first in the bar of a page of Crew that was opened there.
+/// The way back to Code, first in the bar of a page of Crew that was opened there. The rail of
+/// Settings has it.
 fn back_to_code(s: &State, t: &'static Tokens) -> Option<El> {
-    let shown = s.in_crew() && !super::shell::hiring(s) && s.page_from_code().is_some();
+    let shown = s.in_crew() && s.crew.crew_page != CrewPage::Settings && !super::shell::hiring(s) && s.page_from_code().is_some();
     shown.then(|| {
         Button::new("Back to Code")
             .variant(ButtonVariant::Ghost)

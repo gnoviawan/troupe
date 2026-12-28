@@ -267,6 +267,7 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
             .and_then(|id| s.crew_home_member(id))
             .map(|_| Rc::new(crate::crew::hired_words) as Rc<dyn Fn(f64) -> String>),
         speaker: crate::crew::member_speaker(s, session),
+        worker: session.and_then(|id| s.crew_home_member(id)).map(|m| m.name.clone()),
         scope,
         href_as_written: false,
         body_font: None,
@@ -503,8 +504,8 @@ fn elicitation_menus(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec
     }
 }
 
-/// A chat tab's label (`AgentChatTabInline`): the live session's title, then the session
-/// index's title, then the agent's name for a chat nobody has named yet.
+/// A chat tab's label (`AgentChatTabInline`): the teammate it belongs to, the live session's
+/// title, then the session index's title, then the agent's name for a chat nobody has named yet.
 pub fn tab_title(s: &State, tab: &Tab) -> Option<String> {
     let Tab::AgentChat { session_id, .. } = tab else {
         return None;
@@ -512,6 +513,9 @@ pub fn tab_title(s: &State, tab: &Tab) -> Option<String> {
     // It is in no list, and the host names it after nothing the user wrote.
     if let Some(title) = s.work_title(session_id) {
         return Some(title);
+    }
+    if let Some(member) = s.crew_home_member(session_id) {
+        return Some(member.name.clone());
     }
     let nonempty = |title: Option<&str>| title.filter(|title| !title.trim().is_empty()).map(str::to_owned);
     if let Some(title) = nonempty(s.session.chat.acp.sessions.get(session_id).and_then(|session| session.title.as_deref())) {

@@ -237,7 +237,7 @@ impl State {
     /// Keep the card Today, or Crew's page in Code, shows open until it is answered or another
     /// is picked. Leaving lets the next visit open its first card again.
     fn crew_today_pin(&mut self) {
-        let home = self.code_page_on().is_some_and(|page| page.kind == super::code_home::Kind::Home);
+        let home = self.code_home_on();
         let today = home || self.in_crew() && self.crew.crew_page == model::crew::CrewPage::Today;
         let open = today.then(|| self.crew_today_open().map(|r| r.request_id.clone())).flatten();
         let ui = &mut self.crew_ui.approval;
@@ -324,6 +324,26 @@ impl State {
     /// to ask: an older host, or a request the card has no button for.
     pub(crate) fn crew_chat_request(&self, session: &str) -> Option<&ApprovalRequest> {
         self.crew_member_for_chat(session).filter(|_| self.session.chat.loaded.contains(session))?;
+        self.card_request(session)
+    }
+
+    /// The request of a teammate's own chat where Crew's reading view does not draw it: in Code, and
+    /// where Crew shows the chat by its own address. Its card stands over the message box there, in place of the
+    /// chat's own prompt.
+    pub(crate) fn crew_dock_request(&self, session: &str) -> Option<&ApprovalRequest> {
+        self.crew_home_member(session).filter(|_| self.crew_member_for_chat(session).is_none())?;
+        self.card_request(session)
+    }
+
+    /// Whether a teammate's own chat has nothing left to ask with `request_id`: the ledger says it
+    /// was answered, and the chat hears of it a moment later.
+    pub(crate) fn crew_answered(&self, session: &str, request_id: &str) -> bool {
+        self.crew_home_member(session).is_some()
+            && self.crew_ui.approvals.get(request_id).is_some_and(|r| !r.is_pending())
+    }
+
+    /// The oldest permission a chat waits for, when the ledger has it and a card can answer it.
+    fn card_request(&self, session: &str) -> Option<&ApprovalRequest> {
         let p = self.session.chat.acp.pending_permissions.values().find(|p| p.session_id == session)?;
         let tool = p.tool_call.as_ref().and_then(|c| c.get("toolCallId")).and_then(Value::as_str);
         self.crew_ui

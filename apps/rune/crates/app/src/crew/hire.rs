@@ -380,7 +380,7 @@ impl State {
     fn leave_hire(&mut self) {
         let Some(e) = &self.crew_ui.editor else { return };
         if e.in_code {
-            self.close_code_page();
+            self.leave_code_tab(model::workspace::CrewTab::Hire.tab_id());
         } else if !e.saving {
             self.crew_address.up = true;
             super::editor::close_editor(self);

@@ -286,6 +286,7 @@ fn opens(event: &Event) -> bool {
             | Event::AddCanvasTab(..)
             | Event::AddAutomationsTab(..)
             | Event::AddCrewGroupTab(..)
+            | Event::AddCrewPageTab(..)
     )
 }
 

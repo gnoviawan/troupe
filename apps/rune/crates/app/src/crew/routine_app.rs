@@ -42,10 +42,11 @@ impl Fix {
         }
     }
 
-    pub(super) fn label(&self) -> &'static str {
+    /// The words of its button. An app is put right in the Crew workspace.
+    pub(super) fn words(&self, s: &State) -> String {
         match self {
-            Fix::App { .. } => "Fix",
-            Fix::Edit(_) => "Edit",
+            Fix::App { .. } => s.app_words("Fix"),
+            Fix::Edit(_) => "Edit".to_owned(),
         }
     }
 
@@ -192,10 +193,7 @@ pub(super) fn failing_words(s: &State, t: &'static Tokens, m: &CrewMemberView, r
 /// The button that puts failing app checks right. None where nothing here helps.
 pub(super) fn failing_fix(s: &State, t: &'static Tokens, routine: &CrewRoutine, key: &str, phone: bool) -> Option<El> {
     let fix = failed_check(s, routine).filter(|_| routine.is_failing()).and_then(|run| Fix::of(s, run))?;
-    let words = match fix {
-        Fix::App { .. } => s.app_words(fix.label()),
-        Fix::Edit(_) => fix.label().to_owned(),
-    };
+    let words = fix.words(s);
     let button = small_button(t, Button::new(words.clone()).variant(ButtonVariant::Secondary), phone);
     Some(
         button

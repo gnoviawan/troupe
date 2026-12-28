@@ -63,6 +63,7 @@ impl State {
             || ui.role.unsaved()
             || !ui.memory.add.text.trim().is_empty()
             || ui.editor.is_some()
+            || ui.code_tabs.hire_waits()
             || ui.routines.dialog.is_some()
             || !ui.routines.ask.text.trim().is_empty()
             || ui.groups.unsaved()

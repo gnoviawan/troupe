@@ -384,8 +384,9 @@ fn add_an_app_from_code_opens_the_apps_page_and_starts_nobody() {
     s.open_crew_apps(Some("mia"));
     assert!(s.crew_apps_open(), "the page is in the Crew workspace");
     assert_eq!((s.crew_apps.tab, s.crew_apps.member.as_deref()), (Tab::All, Some("mia")));
+    assert!(s.page_from_code().is_some());
     s.leave_crew_settings();
-    assert_eq!((s.crew.mode, &s.crew.crew_page), (WorkspaceMode::Crew, &CrewPage::Today));
+    assert_eq!(s.crew.mode, WorkspaceMode::Code, "back where it was opened");
     assert_eq!(chats_opened(&s), opened, "the member who was last on screen stays closed");
 }
 
