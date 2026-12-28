@@ -1,0 +1,457 @@
+//! What the session behind a member's chat was told last of the member's role,
+//! its notes and what the chat is for. A turn tells only what differs.
+//!
+//! The mark of that is in memory only, on the [`CrewStore`]. It says what an
+//! agent's session holds, and a host that was not running cannot know: the
+//! session may have been compacted, or used by another host. So after a restart
+//! each chat is told everything once. That is cheap, and a mark on disk that is
+//! wrong would leave a member without its role.
+//!
+//! When in doubt everything is told again. A turn takes the mark away and puts
+//! one back only when it ended by itself ([`Telling::told`]), so one that
+//! failed, was stopped or never got to its agent leaves none. [`hears`] takes
+//! it away when an agent compacted the session, and [`forget`] when it built
+//! the session anew. Another agent or account has another [`AgentSession`].
+//!
+//! | Agent | How the host hears of a compaction |
+//! |---|---|
+//! | The adapters for Claude and Codex | A tool call "Compact conversation" |
+//! | OpenCode 2 | A marker on `session_info_update` |
+//! | Any that reports its use | The context in use falls by half |
+//! | Any | A turn that is a slash command counts as one |
+//! | The others | Not at all: [`TURNS`] is there for them |
+
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use parking_lot::Mutex;
+use serde_json::Value;
+
+use super::memory::note;
+use super::model::MemberId;
+use super::store::CrewStore;
+use super::turns::{role_envelope, AdmittedTurn};
+use crate::acp::antigravity_agent::AntigravityLaunchAuth;
+use crate::acp::claude_agent::ClaudeLaunchAuth;
+use crate::acp::codex_agent::CodexLaunchAuth;
+use crate::acp::config::AgentId;
+use crate::acp::{events, AcpManager};
+use crate::logging::redact_session_id;
+use crate::web::sink::AcpEvent;
+
+/// For how many turns a session keeps what it was told, the turn that told
+/// everything included. The next one tells everything again.
+const TURNS: u32 = 19;
+
+/// How a member saves a note.
+const SAVE_A_NOTE: &str = "- <text> <!-- crew-note:<unique-id> added:<unix secs> -->";
+
+/// What a member has to know in one of its chats, as it is now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Briefing {
+    pub member: MemberId,
+    /// `None` when ROLE.md is there and could not be read.
+    pub role: Option<String>,
+    /// `None` when MEMORY.md is there and could not be read.
+    pub notes: Option<Notes>,
+    /// What the chat is for, as the member reads it. `None` for a personal one.
+    pub place: Option<String>,
+}
+
+/// The text of MEMORY.md as it may stand in a prompt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notes {
+    pub text: String,
+    /// Older notes had no room.
+    pub truncated: bool,
+}
+
+/// The agent that holds the session of a chat, as far as that decides what the
+/// session can hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AgentSession {
+    /// An installed agent on an account. A new process of it opens the same
+    /// session again.
+    Installed {
+        agent: String,
+        claude: ClaudeLaunchAuth,
+        codex: CodexLaunchAuth,
+        antigravity: AntigravityLaunchAuth,
+    },
+    /// The host does not know what it runs, so only this very process counts.
+    Process(AgentId),
+}
+
+impl AgentSession {
+    pub(crate) fn of(acp: &AcpManager, agent: &AgentId) -> Self {
+        let installed = acp.agent_launch(agent).and_then(|launch| {
+            Some(Self::Installed {
+                agent: launch.config.config_id?,
+                claude: launch.claude,
+                codex: launch.codex,
+                antigravity: launch.antigravity,
+            })
+        });
+        installed.unwrap_or_else(|| Self::Process(agent.clone()))
+    }
+}
+
+/// What a session was told. Hashes, because the texts can be long and private.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Mark {
+    session: AgentSession,
+    /// The turns since everything was told, that one included.
+    turns: u32,
+    /// `None`, here and below: not told as it was then.
+    role: Option<u64>,
+    notes: Option<NotesMark>,
+    place: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NotesMark {
+    lines: Vec<LineMark>,
+    truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LineMark {
+    hash: u64,
+    /// The id a saved note has. It names a note that is gone.
+    id: Option<String>,
+}
+
+fn hash(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+impl Briefing {
+    /// What a session that was told `told` still has to be told, and what it
+    /// was told after that.
+    fn since(&self, told: Option<&Mark>, session: AgentSession) -> (Option<String>, Mark) {
+        let told = told.filter(|told| told.session == session && told.turns < TURNS);
+        let blocks = [
+            self.role_since(told),
+            self.notes_since(told),
+            self.place_since(told),
+        ];
+        let blocks: Vec<String> = blocks.into_iter().flatten().collect();
+        let mark = Mark {
+            session,
+            turns: told.map_or(1, |told| told.turns + 1),
+            role: self.role.as_deref().map(|role| hash(role.trim())),
+            notes: self.notes.as_ref().map(Notes::mark),
+            place: self.place.as_deref().map(hash),
+        };
+        ((!blocks.is_empty()).then(|| blocks.join("\n")), mark)
+    }
+
+    fn role_since(&self, told: Option<&Mark>) -> Option<String> {
+        let role = self.role.as_deref()?;
+        if told.is_some_and(|told| told.role == Some(hash(role.trim()))) {
+            return None;
+        }
+        if role.trim().is_empty() {
+            return Some(format!(
+                "<troupe-role member=\"{}\">\nYour ROLE.md is empty. A role you were given \
+                 earlier in this chat no longer counts. This does not change what you must ask \
+                 about first.\n</troupe-role>",
+                self.member
+            ));
+        }
+        Some(role_envelope(&self.member, role))
+    }
+
+    fn notes_since(&self, told: Option<&Mark>) -> Option<String> {
+        let Some(notes) = &self.notes else {
+            return told.is_none().then(|| {
+                format!(
+                    "<troupe-memory>\nYour notes in MEMORY.md in your home folder could not be \
+                     read for this turn. To remember something new, append one line there as: \
+                     {SAVE_A_NOTE}. Notes save immediately; never store secrets.\n</troupe-memory>"
+                )
+            });
+        };
+        let Some(told) = told.and_then(|told| told.notes.as_ref()) else {
+            return Some(notes.whole());
+        };
+        let now = notes.mark();
+        if *told == now {
+            return None;
+        }
+        let whole = notes.whole();
+        let change = notes.change(told, &now);
+        Some(
+            change
+                .filter(|change| change.len() < whole.len())
+                .unwrap_or(whole),
+        )
+    }
+
+    fn place_since(&self, told: Option<&Mark>) -> Option<String> {
+        let place = self.place.as_deref()?;
+        let is_told = told.is_some_and(|told| told.place == Some(hash(place)));
+        (!is_told).then(|| place.to_string())
+    }
+
+    /// What a session is told that knows nothing yet.
+    #[cfg(test)]
+    pub(super) fn whole(&self) -> String {
+        let session = AgentSession::Process(AgentId::new());
+        self.since(None, session).0.unwrap_or_default()
+    }
+}
+
+impl Notes {
+    fn lines(&self) -> impl Iterator<Item = &str> {
+        self.text.lines().filter(|line| !line.trim().is_empty())
+    }
+
+    fn mark(&self) -> NotesMark {
+        let lines = self.lines().map(|line| {
+            let note = note(line);
+            LineMark {
+                hash: hash(line),
+                id: note.added_at.map(|_| note.id),
+            }
+        });
+        NotesMark {
+            lines: lines.collect(),
+            truncated: self.truncated,
+        }
+    }
+
+    /// Even without any note this says how to save the first one.
+    fn whole(&self) -> String {
+        let warning = if self.truncated {
+            "Memory is truncated: only the newest notes that fit are shown. MEMORY.md is too \
+             large to send in full; ask the user to prune it before relying on older notes.\n"
+        } else {
+            ""
+        };
+        format!(
+            "<troupe-memory>\nThese are your notes as they are now, from MEMORY.md in your home \
+             folder. They count until you are told of a change. To remember something new, append \
+             one line there as: {SAVE_A_NOTE}. Notes save immediately; never store secrets. If \
+             you ever do not find your role or your notes in this chat, read ROLE.md and MEMORY.md \
+             again.\n{warning}{}\n</troupe-memory>",
+            self.text
+        )
+    }
+
+    /// What was added to the end and what was taken out since `told`; `now` is
+    /// the mark of these notes. `None` when the change is another one, or
+    /// something that is gone has no id to name it by.
+    fn change(&self, told: &NotesMark, now: &NotesMark) -> Option<String> {
+        if told.truncated || now.truncated {
+            return None;
+        }
+        let mut kept = 0;
+        let mut gone = Vec::new();
+        for line in &told.lines {
+            if now.lines.get(kept).is_some_and(|now| now.hash == line.hash) {
+                kept += 1;
+            } else {
+                gone.push(line.id.as_deref()?);
+            }
+        }
+        let is_there = |id: &&str| now.lines.iter().any(|line| line.id.as_deref() == Some(*id));
+        if gone.iter().any(is_there) {
+            return None;
+        }
+        let mut block = "<troupe-memory>\nYour notes in MEMORY.md changed since you were last \
+                         told of them. With this change you have them as they are now.\n"
+            .to_string();
+        if kept < now.lines.len() {
+            block.push_str("Added:\n");
+            for line in self.lines().skip(kept) {
+                block.push_str(line);
+                block.push('\n');
+            }
+        }
+        if !gone.is_empty() {
+            block.push_str("Removed, so these no longer count:\n");
+            for id in gone {
+                block.push_str(&format!("- crew-note:{id}\n"));
+            }
+        }
+        block.push_str(&format!(
+            "To save a note, append one line there as: {SAVE_A_NOTE}. Never store secrets.\n\
+             </troupe-memory>"
+        ));
+        Some(block)
+    }
+}
+
+/// What the sessions of the members' chats were told, by chat.
+#[derive(Default)]
+pub(super) struct Told {
+    chats: Mutex<HashMap<String, Known>>,
+    tellings: AtomicU64,
+}
+
+struct Known {
+    stage: Stage,
+    /// The most context the session had in use since it was told.
+    most_used: u64,
+}
+
+enum Stage {
+    /// The turn with this number is telling it. Nobody knows how that ends.
+    Telling(u64),
+    Told(Mark),
+}
+
+impl Told {
+    /// A turn of `chat` tells what `tell` makes of the mark. That is taken away
+    /// until [`Self::end`] gets the answered number.
+    fn begin<T>(&self, chat: &str, tell: impl FnOnce(Option<&Mark>) -> T) -> (T, u64) {
+        let telling = self.tellings.fetch_add(1, Ordering::Relaxed);
+        let mut chats = self.chats.lock();
+        let before = chats.remove(chat);
+        let most_used = before.as_ref().map_or(0, |known| known.most_used);
+        let mark = before.and_then(|known| match known.stage {
+            Stage::Told(mark) => Some(mark),
+            Stage::Telling(_) => None,
+        });
+        let stage = Stage::Telling(telling);
+        chats.insert(chat.to_string(), Known { stage, most_used });
+        (tell(mark.as_ref()), telling)
+    }
+
+    /// The turn that took `telling` ended well. Does nothing when the session
+    /// lost what it was told meanwhile.
+    fn end(&self, chat: &str, telling: u64, mark: Mark) {
+        let mut chats = self.chats.lock();
+        let known = chats.get_mut(chat);
+        let known =
+            known.filter(|known| matches!(known.stage, Stage::Telling(now) if now == telling));
+        if let Some(known) = known {
+            known.stage = Stage::Told(mark);
+        }
+    }
+
+    fn forget(&self, chat: &str) {
+        if self.chats.lock().remove(chat).is_some() {
+            log::info!(
+                "[crew] chat {} may have lost what it was told; its next turn tells it again",
+                redact_session_id(chat)
+            );
+        }
+    }
+
+    /// The session has `used` tokens of context in use. Half of what it had
+    /// means that it was compacted.
+    fn uses(&self, chat: &str, used: u64) {
+        let is_compacted = {
+            let mut chats = self.chats.lock();
+            let Some(known) = chats.get_mut(chat) else {
+                return;
+            };
+            known.most_used = known.most_used.max(used);
+            used < known.most_used / 2
+        };
+        if is_compacted {
+            self.forget(chat);
+        }
+    }
+}
+
+/// What one turn tells the session of a member's chat.
+pub(crate) struct Telling {
+    /// `None` when the session holds everything already.
+    pub(crate) text: Option<String>,
+    store: Arc<CrewStore>,
+    chat: String,
+    number: u64,
+    mark: Mark,
+}
+
+impl Telling {
+    /// The turn is over and ended by itself, so the session has it.
+    pub(crate) fn told(self) {
+        self.store.told.end(&self.chat, self.number, self.mark);
+    }
+}
+
+impl CrewStore {
+    /// What the turn `admitted`, for which its chat is claimed, tells `session`.
+    /// One that `is_command` may be one that compacts or clears the session, so
+    /// the next turn tells everything. `None` when the chat is no longer the
+    /// member's.
+    pub(crate) async fn tell(
+        self: &Arc<Self>,
+        admitted: AdmittedTurn,
+        session: AgentSession,
+        is_command: bool,
+    ) -> Option<Telling> {
+        let chat = admitted.chat.clone();
+        let store = Arc::clone(self);
+        let read = tokio::task::spawn_blocking(move || store.role_block(&admitted)).await;
+        let briefing = read.unwrap_or_else(|error| {
+            log::warn!("[crew] the role read of a member turn did not finish: {error}");
+            None
+        });
+        let Some(briefing) = briefing else {
+            self.told.forget(&chat);
+            return None;
+        };
+        let ((text, mark), number) = self.told.begin(&chat, |told| briefing.since(told, session));
+        if let Some(text) = &text {
+            log::info!(
+                "[crew] a turn of chat {} tells {} its role, notes or place ({} bytes, turn {} \
+                 since everything was told)",
+                redact_session_id(&chat),
+                briefing.member,
+                text.len(),
+                mark.turns
+            );
+        }
+        if is_command {
+            self.told.forget(&chat);
+        }
+        Some(Telling {
+            text,
+            store: Arc::clone(self),
+            chat,
+            number,
+            mark,
+        })
+    }
+}
+
+/// The session of `chat` may not hold any more what it was told.
+pub(crate) fn forget(chat: &str) {
+    if let Some(crew) = super::installed() {
+        crew.told.forget(chat);
+    }
+}
+
+/// Follows what the agent of `chat` reports, for a compaction in it.
+pub(crate) fn hears(chat: &str, event: &AcpEvent) {
+    let payload = &event.payload;
+    match event.type_ {
+        events::EVENT_TOOL_CALL if is_compaction(&payload["toolCall"]) => forget(chat),
+        events::EVENT_SESSION_INFO_UPDATE if payload.get("compaction").is_some() => forget(chat),
+        events::EVENT_USAGE_UPDATE => {
+            if let (Some(crew), Some(used)) = (super::installed(), payload["used"].as_u64()) {
+                crew.told.uses(chat, used);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Whether `call` stands for a compaction. An adapter sends it to a client that
+/// does not take the protocol's own update for that, as this host does not.
+fn is_compaction(call: &Value) -> bool {
+    call["kind"] == "think" && call["title"] == "Compact conversation"
+}
+
+#[cfg(test)]
+#[path = "told_tests.rs"]
+mod tests;

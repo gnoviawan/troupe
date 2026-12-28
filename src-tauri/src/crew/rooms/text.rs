@@ -28,6 +28,8 @@ pub const REPLIES_MARKER: &str = "Replies · ";
 const IN_GROUP: &str = " · ";
 /// The hidden block's tag.
 const BLOCK: &str = "troupe-group";
+/// The tag of what the chat is for.
+const PLACE: &str = "troupe-place";
 /// The tag of what the host says about hand-offs.
 const HAND_OFFS: &str = "troupe-hand-offs";
 /// The tag of one member's answer.
@@ -46,6 +48,8 @@ const ADD_ONLY: &str = "Everyone here and the user read what the others post. Do
                         sum up what somebody already wrote, unless you are asked to. Add \
                         what is new, correct what is wrong, or say in one sentence that nothing \
                         is missing. Answer only your own part.";
+/// What of that goes with each message.
+const ANSWER_SHORT: &str = "Do not repeat or sum up what others wrote. Answer only your own part.";
 /// How a member reads what the block has no room for.
 const READ_LEFT_OUT: &str = "Get more with crew_look_back, where \"here\".";
 /// What a group is told of the member's other chats: that there are some. The
@@ -85,28 +89,36 @@ pub fn message_text(group: &str, message: &str) -> String {
     )
 }
 
-/// The hidden block that goes before it. `also_asked` are the other members
-/// the same message went to.
+/// What a chat for `group` is for. A session is told it once, and again when it
+/// changed ([`crate::crew::told`]).
 #[must_use]
-pub fn group_block(
-    group: &CrewGroup,
-    crew: &CrewState,
-    missed: &Missed,
-    also_asked: &[Asked],
-) -> String {
+pub fn place_block(group: &CrewGroup, crew: &CrewState) -> String {
+    let brief = if group.brief.is_empty() {
+        String::new()
+    } else {
+        let brief = escape_troupe_tags(&group.brief);
+        format!("What everyone here knows: {brief}\n")
+    };
+    format!(
+        "<{PLACE} name=\"{}\">\nThis chat is for your work in this Troupe group. This is how the \
+         group is now, until you are told of a change.\n{brief}Members: {}\n{ADD_ONLY}\n\
+         {OTHER_CHATS}\nYou may be working in another chat at the same moment. Read a file again \
+         before you change it, and keep this group's files in `groups/{}/`. Only add lines to \
+         `MEMORY.md`, do not write it anew.\nThe user does not see this block.\n</{PLACE}>",
+        group_name(group),
+        people(group, crew),
+        group.id
+    )
+}
+
+/// The hidden block that goes before a message of `group`. `also_asked` are the
+/// other members the same message went to.
+#[must_use]
+pub fn group_block(group: &CrewGroup, missed: &Missed, also_asked: &[Asked]) -> String {
     let mut block = format!(
-        "<{BLOCK} name=\"{}\">\nYou are in this Troupe group with the people below. Your reply is \
-         posted in the group.\n",
-        one_line(&group.name).replace('"', "'")
+        "<{BLOCK} name=\"{}\">\nYour reply is posted in the group.\n",
+        group_name(group)
     );
-    if !group.brief.is_empty() {
-        block.push_str("What everyone here knows: ");
-        block.push_str(&escape_troupe_tags(&group.brief));
-        block.push('\n');
-    }
-    block.push_str("Members: ");
-    block.push_str(&people(group, crew));
-    block.push('\n');
     let recent = recent_lines(&missed.posted);
     match missed.total.saturating_sub(recent.len()) {
         0 => {}
@@ -133,19 +145,14 @@ pub fn group_block(
         }
     }
     block.push_str(&asked_too(also_asked, shown));
-    block.push_str(ADD_ONLY);
-    block.push('\n');
-    block.push_str(OTHER_CHATS);
     block.push_str(&format!(
-        "\nYou may be working in another chat at the same moment. Read a file again before you \
-         change it, and keep this group's files in `groups/{}/`. Only add lines to `MEMORY.md`, do \
-         not write it anew.",
-        group.id
+        "{ANSWER_SHORT}\nThe user does not see this block.\n</{BLOCK}>"
     ));
-    block.push_str("\nThe user does not see this block.\n</");
-    block.push_str(BLOCK);
-    block.push('>');
     block
+}
+
+fn group_name(group: &CrewGroup) -> String {
+    one_line(&group.name).replace('"', "'")
 }
 
 /// What the member's chat shows for a hand-off, which the agent reads too.

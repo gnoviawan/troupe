@@ -739,6 +739,7 @@ impl EventSink for RoomsSink {
         let Some(chat) = event.sid.as_deref() else {
             return;
         };
+        crate::crew::told::hears(chat, event);
         match event.type_ {
             events::EVENT_PROMPT_COMPLETE => {
                 let text = |key: &str| event.payload.get(key).and_then(Value::as_str);
