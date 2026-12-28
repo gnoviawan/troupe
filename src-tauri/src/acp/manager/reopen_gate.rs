@@ -7,7 +7,9 @@
 //! client that looked then would start a second holder. Every reopen holds
 //! its chat's gate. A host move holds the gate of the chat it moves until the
 //! new agent has accepted its continuation turn, and `list_agents` waits for
-//! host moves, so the client finds the new holder.
+//! host moves, so the client finds the new holder. It does not wait for the
+//! reopen of a crew member's chat in a group: these are many, and what a person
+//! opens is nearly always another chat.
 //!
 //! The host also reopens a chat in place, on the agent that has it, before a
 //! turn. That cannot hold the gate: a host move holds it until this turn has
@@ -252,6 +254,8 @@ impl Drop for HeldChat {
 /// wait until it drops.
 pub struct HostMove {
     chat: Option<HeldChat>,
+    /// Whether a listing waits for it.
+    is_listed: bool,
     gates: Arc<ReopenGates>,
 }
 
@@ -269,7 +273,9 @@ impl Drop for HostMove {
         if let Some(chat) = self.chat.take() {
             self.gates.moving.lock().remove(&chat.session_id);
         }
-        self.gates.host_moves.send_modify(|moves| *moves -= 1);
+        if self.is_listed {
+            self.gates.host_moves.send_modify(|moves| *moves -= 1);
+        }
     }
 }
 
@@ -361,11 +367,23 @@ impl AcpManager {
     /// Start moving `session_id` to a new agent. Waits for a reopen of it
     /// that is in flight.
     pub async fn begin_host_move(&self, session_id: &SessionId) -> HostMove {
-        self.reopen_gates
-            .host_moves
-            .send_modify(|moves| *moves += 1);
+        self.begin_move(session_id, true).await
+    }
+
+    /// [`Self::begin_host_move`] that no listing waits for.
+    pub(crate) async fn begin_unlisted_move(&self, session_id: &SessionId) -> HostMove {
+        self.begin_move(session_id, false).await
+    }
+
+    async fn begin_move(&self, session_id: &SessionId, is_listed: bool) -> HostMove {
+        if is_listed {
+            self.reopen_gates
+                .host_moves
+                .send_modify(|moves| *moves += 1);
+        }
         let mut moving = HostMove {
             chat: None,
+            is_listed,
             gates: Arc::clone(&self.reopen_gates),
         };
         moving.chat = Some(self.reopen_gates.hold(&session_id.0).await);
