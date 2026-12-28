@@ -1,5 +1,5 @@
-//! What a member hears in its own chat of its work in others: once, when the
-//! agent takes the turn, and in the record of that turn.
+//! What a member hears in its own chat of its work in others: once, with a
+//! turn that works out, and in the record of that turn.
 
 use super::*;
 use crate::crew::rooms::test_install;
@@ -147,10 +147,15 @@ async fn work_that_goes_on_is_named_each_time_and_its_end_once() {
     assert_eq!(times(&ana, "your work on \"Call them\" did not finish"), 2);
 }
 
-/// The agent never answered these prompts, so it does not know.
+/// The agent may not have what it was told: it did not take the turn, or the
+/// turn failed.
 #[tokio::test]
-async fn a_turn_the_agent_did_not_take_leaves_the_news_for_the_next() {
-    for lost in [FakeTurn::Refuse, FakeTurn::SpawnFail] {
+async fn a_turn_that_did_not_work_out_leaves_the_news_for_the_next() {
+    for lost in [
+        FakeTurn::Refuse,
+        FakeTurn::SpawnFail,
+        FakeTurn::Fail("no".to_string()),
+    ] {
         let host = quiet();
         let _installed = test_install::install(Arc::clone(&host.engine));
         let ana = host.agent("ana", vec![lost]);
@@ -177,8 +182,9 @@ async fn two_turns_at_the_same_moment_are_not_both_told() {
     assert_eq!(times(&ana, BLOCK), 1);
 }
 
+/// The switch counts when the chat is told, not when the work was done.
 #[tokio::test]
-async fn a_group_that_keeps_to_itself_is_not_told_about_then_or_later() {
+async fn a_group_that_keeps_to_itself_is_not_told_about_while_it_does() {
     let host = quiet();
     let _installed = test_install::install(Arc::clone(&host.engine));
     let ana = host.agent("ana", vec![]);
@@ -188,10 +194,16 @@ async fn a_group_that_keeps_to_itself_is_not_told_about_then_or_later() {
     assert!(host.asks_ana().await);
     assert_eq!(times(&ana, BLOCK), 0);
 
+    // That turn passed the finished work over. What still runs is told now.
     host.keeps_to_itself(false);
-    host.did_elsewhere("Is it paid?");
     assert!(host.asks_ana().await);
-    assert_eq!(times(&ana, "Is it paid?"), 1);
     assert_eq!(times(&ana, "\"Between us\""), 0);
     assert_eq!(times(&ana, "you are working on \"Also between us\""), 1);
+
+    // No turn in between, so nothing was passed over.
+    host.keeps_to_itself(true);
+    host.did_elsewhere("Is it paid?");
+    host.keeps_to_itself(false);
+    assert!(host.asks_ana().await);
+    assert_eq!(times(&ana, "the user asked: \"Is it paid?\""), 1);
 }

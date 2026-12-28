@@ -6,36 +6,26 @@ use std::sync::Arc;
 
 use troupe_protocol::ws::PromptKnows;
 
-use super::{hire, now, RoomsEngine, Turn};
+use super::{hire, now, RoomsEngine};
 use crate::crew::rooms::{installed, text};
 
 /// What goes with one turn of a member's own chat.
-#[derive(Clone)]
 pub(crate) struct News {
     /// `None` when all there is belongs to groups that keep to themselves.
     pub(crate) knows: Option<PromptKnows>,
     engine: Arc<RoomsEngine>,
     chat: String,
-    from: i64,
-    until: i64,
+    until: Option<i64>,
 }
 
 impl News {
-    /// The agent took the turn.
-    pub(crate) fn told(&self) {
-        self.mark(self.until);
-    }
-
-    /// The agent never got the turn after all.
-    pub(crate) fn give_back(&self) {
-        self.mark(self.from);
-    }
-
-    fn mark(&self, rev: i64) {
-        if self.from == self.until {
+    /// The turn is over and the agent had it. Until then nothing is noted, so
+    /// a turn that failed or was cut off is told again rather than not at all.
+    pub(crate) fn told(self) {
+        let Some(until) = self.until else {
             return;
-        }
-        if let Err(error) = self.engine.store.set_told(&self.chat, rev) {
+        };
+        if let Err(error) = self.engine.store.set_told(&self.chat, until) {
             log::warn!("[crew-rooms] a chat is told of its member's other work again: {error}");
         }
     }
@@ -54,8 +44,7 @@ impl RoomsEngine {
         let member = crew
             .member(id.as_str())
             .filter(|member| member.chat_id.as_deref() == Some(chat))?;
-        let is_told = |turn: &Turn| {
-            let group = turn.group_id.as_deref();
+        let is_told = |group: Option<&str>| {
             group.is_none_or(|id| crew.group(id).is_some_and(|group| !group.keeps_to_itself))
         };
         let at = now();
@@ -67,7 +56,7 @@ impl RoomsEngine {
             })
             .ok()?;
         let knows = text::elsewhere_block(&crew, &news, at);
-        if knows.is_none() && news.from == news.until {
+        if knows.is_none() && news.until.is_none() {
             return None;
         }
         log::info!(
@@ -79,7 +68,6 @@ impl RoomsEngine {
             knows,
             engine: Arc::clone(self),
             chat: chat.to_string(),
-            from: news.from,
             until: news.until,
         })
     }
