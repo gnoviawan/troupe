@@ -74,9 +74,9 @@ class AgentSheetVoiceTest {
     }
 
     @Test
-    fun theAccountRowOpensTheAccounts() {
+    fun theAccountInTheHeaderOpensTheAccounts() {
         show(PickerFakes.agentPicker)
-        composeRule.onNodeWithText("Work account").performSemanticsAction(SemanticsActions.OnClick)
+        tap("picker-account")
         assertEquals(listOf<ComposerEvent>(ComposerEvent.Picker(ModelPickerEvent.OpenAccounts)), events)
     }
 
@@ -104,7 +104,6 @@ class AgentSheetVoiceTest {
     fun effortAndUsageAreOnTheSheetAndCompactAsksTheAgent() {
         show(PickerFakes.agentPicker)
         composeRule.onNodeWithTag("picker-segment-thought_level", useUnmergedTree = true).assertExists()
-        composeRule.onNodeWithText("Work account", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithText("5-hour limit, 71% used, resets 18:40", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithText("Compact").performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(listOf(ComposerEvent.Picker(ModelPickerEvent.Close), ComposerEvent.Compact), events)
@@ -139,13 +138,11 @@ class AgentSheetVoiceTest {
     @Test
     fun onlyALongModelListHasASearch() {
         var state by mutableStateOf(PickerFakes.agentPicker)
-        composeRule.setContent { TroupeTheme(dark = true, reducedMotion = true) { ComposerScreen(state, onEvent = {}) } }
-        composeRule.onNodeWithTag("picker-search", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.setContent { TroupeTheme(dark = true, reducedMotion = true) { ComposerScreen(state, onEvent = { state = state.reduce(it) }) } }
+        composeRule.onNodeWithTag("picker-find", useUnmergedTree = true).assertDoesNotExist()
         state = PickerFakes.agentPickerMany
-        composeRule.onNodeWithTag("picker-search", useUnmergedTree = true).assertExists()
-        composeRule.onNodeWithTag("picker-model-m33", useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithText("All 40 models").performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.onNodeWithTag("picker-model-m33", useUnmergedTree = true).assertExists()
+        tap("picker-find")
+        composeRule.waitForIdle()
         state = state.copy(picker = state.picker.copy(query = "33"))
         composeRule.onNodeWithTag("picker-model-m33", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithTag("picker-model-m1", useUnmergedTree = true).assertDoesNotExist()

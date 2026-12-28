@@ -10,34 +10,49 @@ import org.junit.Test
 class PickerSectionsTest {
     private val picker = PickerFakes.chat
 
-    @Test
-    fun settingsShowEffortThenFastInTheAgentsOwnIds() {
-        val rows = settingRows(picker.settings)
-        val effort = rows[0] as SettingRow.Segmented
-        assertEquals("thought_level", effort.optionId)
-        assertEquals(listOf("Low", "Medium", "High", "Max"), effort.segments.map { it.label })
-        assertEquals("high", effort.value)
+    private fun names(vararg names: String) = names.map { ModelChoice(it, it) }
 
-        assertEquals(SettingRow.Toggle("fast", "Fast mode", checked = false), rows[1])
-        assertEquals("the mode has its own sheet", 2, rows.size)
+    private fun List<ModelRow>.words() = map {
+        when (it) {
+            is ModelRow.Heading -> "# ${it.title}"
+            is ModelRow.Family -> "${it.word} ${it.count}"
+            is ModelRow.Model -> it.model.name
+        }
     }
 
     @Test
-    fun settingsTheAgentDoesNotOfferAreHidden() {
-        assertTrue(settingRows(ModelSettings.None).isEmpty())
-        val onlyFast = settingRows(ModelSettings.of(null, listOf(AgentOption.Toggle("fast", "Fast mode", true))))
-        assertEquals(listOf<SettingRow>(SettingRow.Toggle("fast", "Fast mode", true)), onlyFast)
+    fun moreThanTwelvePairsFoldAtTheirPlace() {
+        val pairs = List(13) { "Fusion (A$it + B)" }
+        val models = names("One", *pairs.toTypedArray(), "Two")
+        val folded = modelRows(models)
+        assertEquals(listOf("One", "Fusion 13", "Two"), folded.words())
+        assertEquals(listOf("One", "Fusion 13") + pairs + "Two", modelRows(models, open = setOf(folded[1].key)).words())
+        assertEquals("the search looks inside", listOf("Fusion (A7 + B)"), modelRows(models, "a7").words())
+        assertEquals("the picked one is in it", folded[1].key, familyOf(models, "Fusion (A7 + B)"))
+        assertNull(familyOf(models, "One"))
     }
 
     @Test
-    fun aLongChoiceListFallsBackToARowThatOpensIt() {
-        val context = AgentOption.Choice(
-            id = "context",
-            label = "Context window",
-            value = "200k",
-            choices = listOf("50k", "100k", "200k", "500k", "1m").map { OptionChoice(it, it.uppercase()) },
-        )
-        assertEquals(listOf<SettingRow>(SettingRow.Choices("context", "Context window", "200K")), settingRows(ModelSettings.Offered(context)))
+    fun twelvePairsAndWordsWithoutABracketStayAsTheyAre() {
+        val models = names(*Array(12) { "Fusion (A$it + B)" }, *Array(20) { "GPT $it" }, "Default (recommended)")
+        assertEquals(models.map { it.name }, modelRows(models).words())
+    }
+
+    @Test
+    fun theGroupsOfTheAgentAreHeadings() {
+        val models = names("a", "b").map { it.copy(group = "Free") } + names("c").map { it.copy(group = "Paid") }
+        assertEquals(listOf("# Free", "a", "b", "# Paid", "c"), modelRows(models).words())
+        assertEquals("one group says nothing", listOf("a", "b"), modelRows(models.take(2)).words())
+    }
+
+    @Test
+    fun aModelThatIsListedTwiceIsThereOnce() = assertEquals(listOf("a", "b"), modelRows(names("a", "b", "a")).words())
+
+    @Test
+    fun theSettingsBesidesTheEffortInAFewWords() {
+        assertEquals("Fast mode off", settingsSummary(picker.settings.others))
+        assertTrue(ModelSettings.None.others.isEmpty())
+        assertTrue("nothing to pick from is no setting", ModelSettings.Offered(null, listOf(AgentOption.Choice("x", "X", "", emptyList()))).others.isEmpty())
     }
 
     @Test

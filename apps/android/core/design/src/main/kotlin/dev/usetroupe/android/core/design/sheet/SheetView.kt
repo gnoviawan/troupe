@@ -72,7 +72,7 @@ internal fun SheetView(
 
 /** What is in a sheet starts and ends at the edges of the sheet, also when a card opened it. */
 @Composable
-private fun SheetSurface(content: @Composable () -> Unit) = OverlayContent {
+internal fun SheetSurface(content: @Composable () -> Unit) = OverlayContent {
     CompositionLocalProvider(
         LocalTextEdge provides TroupeLayout.SheetInset,
         LocalRowEnd provides TroupeLayout.RowEnd,

@@ -107,9 +107,7 @@ class ComposerLogicTest {
         assertEquals(listOf("haiku"), filterModels(models, "fast").map { it.id })
         assertEquals(2, filterModels(models, "OPUS").size)
         assertEquals(models, filterModels(models, " "))
-        val many = List(40) { ModelChoice("m$it", "Model $it") }
-        assertEquals(listOf("m0", "m1", "m2", "m3", "m4"), firstModels(many, "m2").map { it.id })
-        assertEquals("the current one is always there", listOf("m0", "m1", "m2", "m3", "m39"), firstModels(many, "m39").map { it.id })
+        assertEquals("every word, in any order", listOf("haiku"), filterModels(models, "fast HAI").map { it.id })
     }
 
     @Test
@@ -144,7 +142,8 @@ class ComposerLogicTest {
         p = p.reduce(ModelPickerEvent.ToggleOption("fast", true))
         assertTrue((p.settings.options[1] as AgentOption.Toggle).checked)
         p = p.reduce(ModelPickerEvent.SelectModel("sonnet"))
-        assertFalse(p.sheetOpen)
+        assertTrue("the settings of a model stand under it, so it leaves the sheet open", p.sheetOpen)
+        assertEquals("sonnet", (p.models as ModelListState.Loaded).currentModelId)
         p = p.reduce(ModelPickerEvent.OpenMode)
         assertTrue(p.sheetOpen)
         assertEquals(listOf<ModelSheetRoute>(ModelSheetRoute.Mode), p.path)

@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.test.junit4.createComposeRule
 import dev.usetroupe.android.core.design.shiftsBetween
+import dev.usetroupe.android.feature.chat.composer.AccountUse
 import dev.usetroupe.android.feature.chat.composer.AddPage
 import dev.usetroupe.android.feature.chat.composer.AddToChatSheet
 import dev.usetroupe.android.feature.chat.composer.ComposerAssist
@@ -159,6 +160,6 @@ class ChatStillTest {
     @Test
     fun theModelSheetStaysWhenItsAccountAndContextArrive() = assertEquals(
         none,
-        chat(PickerFakes.agentPicker.copy(context = null, picker = PickerFakes.agentPicker.picker.copy(account = null)), PickerFakes.agentPicker),
+        chat(PickerFakes.agentPicker.copy(context = null, picker = PickerFakes.agentPicker.picker.copy(account = AccountUse("Account", "Reading how much is left\u2026"))), PickerFakes.agentPicker),
     )
 }

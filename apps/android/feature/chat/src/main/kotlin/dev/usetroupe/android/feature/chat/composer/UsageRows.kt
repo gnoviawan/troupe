@@ -1,8 +1,5 @@
 package dev.usetroupe.android.feature.chat.composer
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Modifier
@@ -11,12 +8,10 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeTheme
-import dev.usetroupe.android.core.design.UsageBar
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.feature.chat.work.formatTokens
 
@@ -59,17 +54,9 @@ internal fun ContextRow(meter: ContextMeter, enabled: Boolean, onCompact: () -> 
     )
 }
 
-@Composable
-internal fun AccountUseRow(account: AccountUse, onOpen: () -> Unit) {
-    Column(Modifier.fillMaxWidth().testTag("picker-account")) {
-        SheetRow(title = account.name, subtitle = account.words, chevron = true, onClick = onOpen)
-        account.used?.let { UsageBar(it, label = account.words, warn = account.near, modifier = Modifier.padding(start = 24.dp, top = 1.dp, end = 20.dp, bottom = 8.dp)) }
-    }
-}
-
 /** This text with [part] in the warning colour. */
 @Composable
-private fun String.warned(part: String): AnnotatedString {
+internal fun String.warned(part: String): AnnotatedString {
     val at = indexOf(part)
     val ink = TroupeTheme.colors.warning
     return buildAnnotatedString {
