@@ -440,7 +440,7 @@ async fn a_groups_turn_says_where_else_its_member_looked() {
     let ads = Place::Group {
         id: ADS.to_string(),
     };
-    assert_eq!(host.turn(&turn.id).looked_in, [ads.clone()]);
+    assert_eq!(host.turn(&turn.id).looked_in, std::slice::from_ref(&ads));
     // It looked there, whatever it found.
     finds(&host, &chat, at("user")).await;
     let looked = host.turn(&turn.id);
