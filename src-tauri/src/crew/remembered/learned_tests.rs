@@ -1,0 +1,204 @@
+//! A note learned in a group that keeps to itself is told only there.
+
+use super::*;
+
+const HEADING: &str = "# The board meets on Monday\n";
+
+impl Ana {
+    /// Whether Shop keeps to itself from now on.
+    fn shop_keeps(&self, keeps_to_itself: bool) {
+        let mut shop = self.store.state().group("shop").unwrap().clone();
+        shop.keeps_to_itself = keeps_to_itself;
+        self.store.upsert_group(shop).unwrap();
+    }
+
+    /// The notes as a session that knows nothing is told them in `chat`.
+    fn told(&self, chat: &str) -> String {
+        let admitted = AdmittedTurn {
+            chat: chat.to_string(),
+            member: self.id.clone(),
+            hire: self.hire().1,
+        };
+        self.store.role_block(&admitted).unwrap().whole()
+    }
+
+    /// The groups that keep each note to themselves, as About has it.
+    fn only_in(&self) -> Vec<Vec<String>> {
+        let notes = self.store.member_memory("ana").unwrap().notes;
+        notes.into_iter().map(|note| note.only_in).collect()
+    }
+
+    /// One whole turn in `chat`, which leaves `text` as the notes.
+    async fn turn(&self, chat: &str, turn: &str, text: &str) {
+        let running = self.begins(chat, turn).await;
+        self.writes(text);
+        running.end().await;
+    }
+}
+
+/// Ana, whose group Shop keeps to itself.
+fn private_shop() -> Ana {
+    let ana = ana();
+    ana.shop_keeps(true);
+    ana
+}
+
+fn in_shop() -> Vec<String> {
+    vec!["shop".to_string()]
+}
+
+#[tokio::test]
+async fn a_note_is_told_only_there_while_its_group_keeps_to_itself() {
+    let ana = private_shop();
+    ana.turn("own", "1", TAXES).await;
+    ana.turn("in-shop", "crew-1", &format!("{TAXES}{HEADING}{FRIDAY}"))
+        .await;
+    let own = ana.told("own");
+    assert!(own.contains("Taxes are due"), "{own}");
+    assert!(
+        !own.contains("Fridays") && !own.contains("board meets"),
+        "{own}"
+    );
+    assert!(own.contains("Some lines of MEMORY.md are left out"));
+    assert!(!own.contains("Shop"), "the group is not named: {own}");
+    let shop = ana.told("in-shop");
+    assert!(shop.contains("Fridays") && shop.contains("board meets"));
+    assert!(!shop.contains("are left out"), "{shop}");
+    assert_eq!(ana.only_in(), [vec![], in_shop(), in_shop()]);
+    assert_eq!(ana.changes()[1].only_in, in_shop());
+
+    // It is judged when it is told, and watchers hear of it.
+    let before = ana.changes()[1].rev;
+    ana.shop_keeps(false);
+    assert!(ana.told("own").contains("Fridays"));
+    let change = ana.changes().remove(1);
+    assert!(change.only_in.is_empty() && change.rev > before);
+    ana.shop_keeps(true);
+    assert!(!ana.told("own").contains("Fridays"));
+}
+
+#[tokio::test]
+async fn a_deleted_group_leaves_its_notes_as_open_as_it_was() {
+    for keeps_to_itself in [true, false] {
+        let ana = ana();
+        ana.shop_keeps(keeps_to_itself);
+        ana.turn("in-shop", "crew-1", FRIDAY).await;
+        ana.store.delete_group("shop").unwrap();
+        let ana = ana.again();
+        assert_eq!(ana.told("own").contains("Fridays"), !keeps_to_itself);
+        let only_in = if keeps_to_itself { in_shop() } else { vec![] };
+        assert_eq!(ana.only_in(), [only_in]);
+        let from = ana.store.member_memory("ana").unwrap().notes[0]
+            .from
+            .clone();
+        assert_eq!(from.unwrap().place.unwrap().group(), Some("shop"));
+    }
+}
+
+#[tokio::test]
+async fn what_the_member_makes_of_such_a_note_elsewhere_stays_there_too() {
+    let ana = private_shop();
+    ana.turn("in-shop", "crew-1", &format!("{FRIDAY}{TAXES}"))
+        .await;
+    // Another date, then other words under the same id, then no id.
+    for (turn, text) in [
+        ("2", FRIDAY.replace("added:1", "added:9")),
+        ("3", MONDAY.to_string()),
+        ("4", "- Invoices go out on Mondays\n".to_string()),
+    ] {
+        ana.turn("own", turn, &format!("{text}{TAXES}")).await;
+        assert!(!ana.told("own").contains("Invoices"), "{text}");
+        assert_eq!(ana.only_in(), [in_shop(), in_shop()], "{text}");
+    }
+    // Its history is over long before the note is.
+    ana.store.remembered.held.lock().saved.changes.clear();
+    ana.turn("own", "5", &ana.reads()).await;
+    assert!(!ana.told("own").contains("Taxes"));
+}
+
+#[tokio::test]
+async fn what_may_be_of_such_a_group_is_kept_too() {
+    let ana = private_shop();
+    // While the group's turn runs, nobody has read its note yet.
+    let shop = ana.begins("in-shop", "crew-1").await;
+    ana.writes(FRIDAY);
+    assert!(!ana.told("own").contains("Fridays"));
+    assert_eq!(ana.only_in(), [in_shop()]);
+    // Two chats at once: it can be of either.
+    let own = ana.begins("own", "2").await;
+    ana.writes(&format!("{FRIDAY}{TAXES}"));
+    shop.end().await;
+    own.end().await;
+    assert_eq!(ana.changes()[1].from.by, CrewNoteBy::Unclear);
+    assert!(!ana.told("own").contains("Taxes"));
+
+    // A turn that nobody saw end.
+    let lost = ana.begins("in-shop", "crew-3").await;
+    let notes = format!("{FRIDAY}{TAXES}- Lost\n");
+    ana.writes(&notes);
+    drop(lost);
+    ana.turn("own", "4", &notes).await;
+    assert!(!ana.told("own").contains("Lost"));
+    assert!(ana.store.remembered.held.lock().watched.is_empty());
+}
+
+#[tokio::test]
+async fn the_person_can_have_a_note_count_everywhere() {
+    let ana = private_shop();
+    ana.store
+        .change_memory("ana", MemoryChange::Add("Mine"))
+        .unwrap();
+    let mine = ana.reads();
+    ana.turn("in-shop", "crew-1", &format!("{mine}{FRIDAY}{TAXES}"))
+        .await;
+    assert_eq!(ana.only_in(), [vec![], in_shop(), in_shop()]);
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&seen);
+    ana.store
+        .remembered
+        .on_change(move |delta| log.lock().push(delta["changes"][0].clone()));
+    let view = ana.store.note_everywhere("ana", "inv").unwrap();
+    assert!(view.notes[1].only_in.is_empty());
+    assert!(view.notes[1].from.is_some(), "it still says where it was");
+    assert_eq!(seen.lock().len(), 1);
+    assert_eq!(seen.lock()[0]["text"], "Invoices go out on Fridays");
+    assert!(seen.lock()[0].get("onlyIn").is_none());
+    let ana = ana.again();
+    let own = ana.told("own");
+    assert!(own.contains("Mine") && own.contains("Fridays"), "{own}");
+    assert!(!own.contains("Taxes"), "{own}");
+    assert!(ana.store.note_everywhere("ana", "unknown").is_err());
+}
+
+#[tokio::test]
+async fn notes_from_before_this_go_by_what_the_changes_say() {
+    let ana = private_shop();
+    ana.writes("- Old\n");
+    ana.turn("in-shop", "crew-1", &format!("- Old\n{FRIDAY}"))
+        .await;
+    let path = ana.dir.path().join(FILE_NAME);
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let mut saved: Value = serde_json::from_str(&saved).unwrap();
+    let fields = saved.as_object_mut().unwrap();
+    assert!(fields.remove("learned").is_some() && fields.remove("groups").is_some());
+    std::fs::write(&path, saved.to_string()).unwrap();
+
+    let ana = ana.again();
+    let own = ana.told("own");
+    assert!(own.contains("- Old") && !own.contains("Fridays"), "{own}");
+}
+
+#[tokio::test]
+async fn a_line_that_is_cut_is_not_told_as_if_nobody_knew_it() {
+    let ana = private_shop();
+    let private = format!("- Shop {}\n", "secret plan ".repeat(200));
+    let rest = format!(
+        "- {}\n",
+        "x".repeat(crate::crew::memory::MAX_MEMORY_BYTES - 500)
+    );
+    ana.turn("in-shop", "crew-1", &private).await;
+    ana.turn("own", "2", &format!("{private}{rest}")).await;
+    let own = ana.told("own");
+    assert!(own.contains("xxxx") && !own.contains("secret plan"));
+}

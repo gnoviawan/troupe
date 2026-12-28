@@ -82,13 +82,14 @@ fn ready_card(s: &State, t: &'static Tokens, m: &CrewMemberView, view: &crew::Me
     }
     let origins: Vec<Option<String>> = shown
         .iter()
-        .map(|note| crate::crew::remembered::origin_words(s, m, note.from.as_ref()?, now_ms as i64))
+        .map(|note| crate::crew::remembered::origin_words(s, m, note, now_ms as i64))
         .collect();
     let mut alike = 0;
     for (n, note) in shown.iter().enumerate() {
         alike += 1;
-        // Notes that share where they come from say it once, under the last of them.
-        let goes_on = origins[n].is_some() && origins.get(n + 1) == Some(&origins[n]);
+        // Notes that share where they come from say it once, under the last of them. One that a group
+        // keeps to itself says it alone: its button is for this note only.
+        let goes_on = note.only_in.is_empty() && origins[n].is_some() && origins.get(n + 1) == Some(&origins[n]);
         let origin = match &origins[n] {
             None => Origin::Unknown,
             Some(_) if goes_on => Origin::Below,
@@ -148,9 +149,13 @@ fn note_row(
     let c = &t.colors;
     let look = crate::crew::talk::Look { t, phone };
     // The words under the note say when, too.
-    let date = if matches!(origin, Origin::Unknown) { note_date(note.added_at, now_ms) } else { String::new() };
-    let from = match (origin, &note.from) {
-        (Origin::Here(words), Some(from)) => Some(crate::crew::remembered::origin(s, look, &note.id, from, words)),
+    let is_dated = note.from.is_some() && !matches!(origin, Origin::Unknown);
+    let date = if is_dated { String::new() } else { note_date(note.added_at, now_ms) };
+    let from = match origin {
+        Origin::Here(words) => {
+            let everywhere = (!note.only_in.is_empty()).then(|| use_everywhere(t, m, note, pending, phone));
+            Some(crate::crew::remembered::origin(s, look, note, words, everywhere))
+        }
         _ => None,
     };
     let (member, id) = (m.id.clone(), note.id.clone());
@@ -181,6 +186,20 @@ fn note_row(
             text(date).font(sans(if phone { 13.0 } else { 12.0 }, 400.0, 18.0)).color(c.muted_foreground).single_line()
         }))
         .child(pressed(remove, pending, move |s| s.remove_about_memory(&member, &id)))
+}
+
+/// Under a note that a group keeps to itself: from then on it counts in every chat.
+fn use_everywhere(t: &'static Tokens, m: &CrewMemberView, note: &crew::MemoryNote, pending: bool, phone: bool) -> El {
+    let (member, id) = (m.id.clone(), note.id.clone());
+    let button = Button::new("Use everywhere")
+        .variant(ButtonVariant::Ghost)
+        .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+        .disabled(pending)
+        .build(t)
+        .label(format!("Use everywhere: \u{201c}{}\u{201d}", note.text))
+        .shrink_by(0.0)
+        .key(format!("crew-memory-everywhere-{}", note.id));
+    pressed(button, pending, move |s| s.use_note_everywhere(&member, &id))
 }
 
 /// "Today", "Yesterday" or "8 Dec", in the user's zone.

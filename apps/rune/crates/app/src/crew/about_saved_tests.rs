@@ -1,5 +1,5 @@
 use crate::State;
-use crate::crew::about_state::AboutTab;
+use crate::crew::about_state::{AboutTab, MemoryPending};
 use crate::crew::approval_settings::{RuleChange, SettingsCall};
 use crate::crew::initiative_settings::MemberCall;
 use crate::crew::members::Call;
@@ -30,7 +30,7 @@ fn another_members_change_and_a_read_say_nothing_here() {
     s.note_about_saved(&Call::Save { id: "leo".into(), editor: false });
     assert_eq!(s.about_saved(), None);
     s.note_about_saved(&Call::Save { id: "mia".into(), editor: false });
-    s.note_about_saved(&Call::MemoryRead("mia".into(), 1));
+    s.note_about_saved(&Call::Memory(MemoryPending::Read, "mia".into(), 1));
     assert_eq!(s.about_saved(), Some(false), "a read takes nothing away");
 }
 

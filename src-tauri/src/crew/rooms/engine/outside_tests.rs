@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::acp::orchestrator::SubagentApprovals::{self, AllowAll, Ask as AsksFirst};
+use crate::acp::session::DriverState;
 use crate::crew::rooms::model::turn_of_chat_turn;
 use crate::crew::rooms::test_install;
 
@@ -145,6 +146,52 @@ async fn work_asks_as_the_strictest_teammate_it_came_through() {
     // A person's own work in the same chats is nobody else's.
     let own = turn_asks_for(&nina, Some("own-1"), TurnOrigin::User);
     assert_eq!(own, None);
+}
+
+/// Raka has one chat for both, and what runs inside his agent shares its mode
+/// and its tools with the turn.
+#[tokio::test]
+async fn a_sub_agent_for_a_strict_teammate_has_the_next_teammates_turn_ask_too() {
+    let host = host(&["nina", "cleo", "raka", "bima"], None);
+    let _installed = test_install::install(Arc::clone(&host.engine));
+    for (member, may_ask) in [("nina", "raka"), ("cleo", "raka"), ("raka", "bima")] {
+        host.let_ask(member, &[may_ask]);
+        host.set_approvals(member, AllowAll);
+    }
+    host.set_approvals("nina", AsksFirst);
+    host.agent("bima", vec![]);
+    let (turns, mut raka_ends) = holds(2);
+    host.agent("raka", turns);
+    let raka = teammates_chat_of("raka");
+    let mut agent = DriverState::new();
+    let mut held = Vec::new();
+    let mut last = None;
+    for from in ["nina", "cleo"] {
+        let (turns, ends) = holds(1);
+        host.agent(from, turns);
+        held.push(ends);
+        host.own_turn(from);
+        let own = chat_of(from);
+        host.wait("the own turn", || {
+            host.engine.sink.running_turn(&own).is_some()
+        })
+        .await;
+        let turn = host.asked_in(&own, "raka");
+        host.runs_in(&turn, &raka).await;
+        assert_eq!(host.why(&turn), teammate("nina"), "for {from}");
+        if from == "nina" {
+            agent.register_subagent(&raka, "helper").unwrap();
+            release(&mut raka_ends);
+            host.ended(&turn.id).await;
+        }
+        last = Some(turn);
+    }
+    let handed = host.engine.hand_off(&raka, "bima", TITLE, "Please");
+    assert_eq!(handed.unwrap_err().code(), "group_work");
+
+    agent.end_subagent("helper").unwrap();
+    assert_eq!(host.why(&last.unwrap()), None);
+    host.asked_in(&raka, "bima");
 }
 
 /// Before the update an idea ran in the member's own chat.
