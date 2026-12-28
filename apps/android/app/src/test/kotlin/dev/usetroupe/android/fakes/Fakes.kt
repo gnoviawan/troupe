@@ -533,6 +533,9 @@ class FakeWorkspace(
 
     /** False: [chats] is what the phone kept, and the computer has not answered yet. */
     override val chatsLive = MutableStateFlow(true)
+
+    /** False: the computer could not open its chats, and its list is empty. */
+    override val chatsComplete = MutableStateFlow(true)
     override val agentEntries = MutableStateFlow(entries)
     override val agentsLoaded = MutableStateFlow(true)
     override val cards = MutableStateFlow(false)

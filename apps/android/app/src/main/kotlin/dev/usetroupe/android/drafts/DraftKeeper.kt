@@ -238,13 +238,13 @@ class DraftKeeper(
         }
         scope.launch {
             workspaces.filterNotNull().collectLatest { ws ->
-                combine(ws.chats, ws.chatsLive) { chats, live ->
-                    if (live) chats.flatMapTo(HashSet()) { chat -> chat.chainIds.map { it.value } + chat.id.value } else null
+                combine(ws.chats, ws.chatsLive, ws.chatsComplete) { chats, live, complete ->
+                    if (live && complete) chats.flatMapTo(HashSet()) { chat -> chat.chainIds.map { it.value } + chat.id.value } else null
                 }
-                    .filterNotNull()
                     .distinctUntilChanged()
                     // The list says that it is there a moment before it has the chats.
                     .debounce(LIST_SETTLED_MS)
+                    .filterNotNull()
                     .collect { keepOnly(ws.hostId, it) }
             }
         }

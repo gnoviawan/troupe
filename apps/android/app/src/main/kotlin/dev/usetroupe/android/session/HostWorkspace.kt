@@ -102,6 +102,9 @@ interface HostWorkspace {
 
     /** The computer itself said which chats there are. Until then [chats] can be what this phone kept, which misses the newest. */
     val chatsLive: StateFlow<Boolean>
+
+    /** [chats] came from a computer that could read its chats, so one that is not there is gone. */
+    val chatsComplete: StateFlow<Boolean>
     val agentEntries: StateFlow<List<ComposerAgentEntry>>
 
     /** The computer listed its agents; until then one that is missing from [agentEntries] may still come. */
@@ -382,6 +385,7 @@ class DomainWorkspace(
     override val chats: StateFlow<List<ChatSummary>> get() = domain.chats.chats
     override val chatsLoaded: StateFlow<Boolean> get() = domain.chats.loaded
     override val chatsLive: StateFlow<Boolean> get() = domain.chats.live
+    override val chatsComplete: StateFlow<Boolean> get() = domain.chats.complete
     override val agentEntries: StateFlow<List<ComposerAgentEntry>> get() = domain.picker.entries
     override val agentsLoaded: StateFlow<Boolean> get() = domain.picker.loaded
     private val http = WorkspaceHttp { link.request(WsMethods.HttpInvoke, it) }

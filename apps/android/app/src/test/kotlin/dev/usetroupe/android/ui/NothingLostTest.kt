@@ -393,6 +393,34 @@ class NothingLostTest {
     }
 
     @Test
+    fun aComputerThatCannotOpenItsChatsDeletesNothing() = runTest(main.dispatcher) {
+        val before = App(this, computer().apply { works("c2", "t-now") })
+        before.open("c2")
+        before.send("first")
+        before.passes()
+        val chats = before.ws.chats.value
+        // The app on the computer starts again, and its store does not open.
+        before.then {
+            before.ws.chatsComplete.value = false
+            before.ws.chats.value = emptyList()
+        }
+        before.passes(10_000)
+        before.on(ComposerEvent.DraftChanged(ComposerDraft("half a thought")))
+        before.passes()
+        before.kill()
+
+        val away = App(this, computer("c2").apply { chatsComplete.value = false; this.chats.value = emptyList() })
+        away.passes(10_000)
+        away.kill()
+
+        val after = App(this, computer("c2").apply { this.chats.value = chats })
+        after.open("c2")
+        after.passes(10_000)
+        assertEquals("half a thought", after.field.text)
+        assertEquals(listOf("first"), after.queue)
+    }
+
+    @Test
     fun aFullDiskLosesNoWords() = runTest(main.dispatcher) {
         val before = App(this, computer().apply { agentStart = { awaitCancellation() } })
         before.open("c2")

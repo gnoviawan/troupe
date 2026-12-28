@@ -2,6 +2,7 @@ package dev.usetroupe.android.session
 
 import dev.usetroupe.android.core.data.domain.HostLink
 import dev.usetroupe.android.core.data.domain.SessionStream
+import dev.usetroupe.android.core.data.domain.keepsChats
 import dev.usetroupe.android.core.data.session.HostSessionManager
 import dev.usetroupe.android.core.model.CommandId
 import dev.usetroupe.android.core.model.SendPromptPayload
@@ -39,6 +40,8 @@ class ManagerHostLink(
     private fun connection(): HostConnection? = manager.connection(hostId)
 
     override val isOpen: Boolean get() = connection() != null
+
+    override val keepsChats: Boolean get() = connection()?.keepsChats == true
 
     override fun watch(name: WsWatchName, scope: String): Flow<WatchUpdate> =
         connection()?.watch(name, scope) ?: emptyFlow()
