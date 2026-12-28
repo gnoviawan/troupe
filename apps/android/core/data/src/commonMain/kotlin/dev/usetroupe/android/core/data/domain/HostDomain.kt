@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
  *   and [TranscriptRepository.turnEnds].
  * - [actions] mutates: new chat, send and queue, stop, permission and question answers, reopen,
  *   and a chat's rename, delete and close, which show in [chats] at once.
+ * - [catalogs] is what each agent offers before it has a chat.
  * - [chatDetails], [changes] and [answers] are for a chat list: what each chat asks and does, a
  *   project's uncommitted changes, and answering without opening the chat. Pins and the archive are in [chats].
  * - [settings] is what the app settings of every device say on this host.
@@ -51,6 +52,8 @@ class HostDomain(
     clock: () -> Long = ::epochMillis,
     idFactory: () -> String = ::randomUuid,
     handoff: HandoffBuilder = HandoffBuilder.DraftOnly,
+    /** This phone's id on the host, once signed in. */
+    deviceId: () -> String? = { null },
 ) {
     val projects: ProjectsRepository = ProjectsRepository(link, scope)
 
@@ -67,6 +70,8 @@ class HostDomain(
     val agents: AgentsRepository = AgentsRepository(link, scope)
 
     val picker: PickerRepository = PickerRepository(link, scope)
+
+    val catalogs: AgentCatalogs = AgentCatalogs(link, deviceId, clock)
 
     val settings: AppSettingsRepository = AppSettingsRepository(link, scope)
 
@@ -90,6 +95,7 @@ class HostDomain(
         onQuestionSettled = transcript::settleQuestion,
         onElicitationSettled = transcript::settleElicitation,
         connectors = connectorList,
+        onAgentControls = catalogs::keep,
     )
 
     val connectors: HostConnectors = HostConnectors(link, scope, connectorList, agents, picker, actions, transcript::settleInstall)
