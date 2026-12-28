@@ -97,6 +97,15 @@ class PickerSectionsTest {
     }
 
     @Test
+    fun theModesOfAnAgentThatIsReplacedNextAreGone() {
+        val armed = PickerFakes.chat.copy(armedId = "codex")
+        assertEquals("the one that starts does not take them over", emptyList<LauncherMode>(), armed.launcherModes)
+        assertFalse(armed.reduce(ModelPickerEvent.OpenMode).sheetOpen)
+        assertTrue(PickerFakes.chat.launcherModes.isNotEmpty())
+        assertTrue(PickerFakes.chat.reduce(ModelPickerEvent.OpenMode).sheetOpen)
+    }
+
+    @Test
     fun anAgentThatCannotStartSaysWhy() {
         assertNull(agentHint(picker.agent!!))
         assertEquals(

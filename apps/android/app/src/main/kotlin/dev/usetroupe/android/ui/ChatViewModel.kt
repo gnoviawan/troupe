@@ -298,6 +298,8 @@ private data class ChatInputs(
 private data class UsageFacts(
     val accounts: AccountsState? = null,
     val limit: ChatLimit? = null,
+    /** The account the chat's agent runs on, where the phone knows it. */
+    val runsOn: AccountId? = null,
     val movingTo: AccountId? = null,
     /** The chat restarts for new connectors. */
     val restarting: Boolean = false,
@@ -427,8 +429,8 @@ class ChatViewModel(
                 emit(limit to 1)
             }
         }
-        return combine(accounts, limit, ws.movingChats.map { it[id] }, ws.restartingChats.map { id in it }) { a, (l, passed), to, restarting ->
-            UsageFacts(a, l, to, restarting, passed)
+        return combine(accounts, limit, ws.accountOn(id), ws.movingChats.map { it[id] }, ws.restartingChats.map { id in it }) { a, (l, passed), runsOn, to, restarting ->
+            UsageFacts(a, l, runsOn, to, restarting, passed)
         }.distinctUntilChanged()
     }
 
@@ -1638,7 +1640,7 @@ class ChatViewModel(
                     p.copy(label = "→ ${armed.name}", note = ARMED_HINT, agentLogo = target?.let(ChatMapping::logo) ?: p.agentLogo, armedId = armed.configId)
                 }
             }
-            .copy(account = words.use(i.usage.accounts, chat?.projectId, chat?.id), computer = view.computer)
+            .copy(account = words.use(i.usage.accounts, chat?.projectId, chat?.id, i.usage.runsOn), computer = view.computer)
         val permission = i.model?.pendingPermissions?.firstOrNull()?.let { ChatMapping.permission(it, agentName).copy(sent = l.permissionsSent[it.requestId]) }
         val ended = i.model?.installEnded?.takeIf { it.requestId != l.installSeen }
         return ComposerUiState(

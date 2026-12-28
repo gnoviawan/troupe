@@ -60,6 +60,13 @@ class ComposerAssistTest {
     }
 
     @Test
+    fun `the slash menu leaves the settings out while another agent takes over next`() {
+        val state = typed("/")
+        val armed = state.copy(picker = state.picker.copy(armedId = "codex"))
+        assertEquals(listOf("Skills", "Commands", "Troupe tools"), slash(armed).sections.map { it.heading })
+    }
+
+    @Test
     fun `the slash menu finds a skill typed without its dash`() {
         assertEquals("bmad-build", (slash(typed("/bmadbuild")).rows.first() as SlashRow.Item).item.name)
     }

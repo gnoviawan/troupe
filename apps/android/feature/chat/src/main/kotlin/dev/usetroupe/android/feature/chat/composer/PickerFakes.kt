@@ -141,10 +141,10 @@ object PickerFakes {
     )
 
     /** A switch to Codex armed for the next message (S2 sets it). */
-    val armed = ComposerUiState(picker = chat.copy(label = "\u2192 Codex", note = "next message", agentLogo = AgentLogoSpec(templateId = "codex-acp")), agentName = "Claude Code")
+    val armed = ComposerUiState(picker = chat.copy(label = "\u2192 Codex", note = "next message", agentLogo = AgentLogoSpec(templateId = "codex-acp"), armedId = "codex"), agentName = "Claude Code")
 
     /** The sheet after Codex was picked in a chat on Claude Code. */
-    val agentPickerArmed = agentPicker.copy(picker = armed.picker.copy(sheetOpen = true, armedId = "codex"))
+    val agentPickerArmed = agentPicker.copy(picker = armed.picker.copy(sheetOpen = true))
 
     /** `c-mode`: the mode sheet. */
     val agentPickerModes = agentPicker.copy(picker = chat.copy(sheetOpen = true, path = listOf(ModelSheetRoute.Mode)))

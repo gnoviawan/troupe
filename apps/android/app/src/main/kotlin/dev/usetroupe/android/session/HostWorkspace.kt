@@ -313,6 +313,9 @@ interface HostWorkspace {
     /** What this phone knows of [provider]'s accounts; [loadAccounts] reads them. */
     fun accountsOf(provider: AccountProvider): Flow<AccountsState> = accounts?.state(provider) ?: flowOf(AccountsState.Unsupported)
 
+    /** The account [chatId]'s agent runs on, null when this phone does not know it. */
+    fun accountOn(chatId: SessionId): Flow<AccountId?> = flowOf(null)
+
     suspend fun loadAccounts(provider: AccountProvider) {
         accounts?.load(provider)
     }
@@ -325,7 +328,7 @@ interface HostWorkspace {
 
     /** Puts [chatId] on [to], one of the [ChatLimit.alternatives] of [limit], and has its agent go on. */
     suspend fun goOn(chatId: SessionId, limit: ChatLimit, to: AccountId): MoveResult =
-        accountMoves?.goOn(chatId, limit, to) ?: MoveResult.Failed(null)
+        accountMoves?.goOn(chatId, limit, to) ?: MoveResult.Failed(null, started = false)
 
     /** Installs agents and signs them in; null in a fake that has none. */
     val agentSetup: AgentSetup? get() = null
@@ -378,6 +381,7 @@ class DomainWorkspace(
     override suspend fun refreshAgents() = domain.picker.refresh()
 
     override fun limit(chatId: SessionId): Flow<ChatLimit?> = domain.limits.of(chatId)
+    override fun accountOn(chatId: SessionId): Flow<AccountId?> = domain.agents.accountOn(chatId)
 
     override val worktrees: WorktreeApi = WorktreeApi(http)
     override val agentCatalogs: StateFlow<Map<String, SessionControls>> get() = domain.catalogs.catalogs

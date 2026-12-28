@@ -94,7 +94,7 @@ private fun ModelPage(picker: ModelPickerState, context: ContextMeter?, onEvent:
     AgentRail(picker, ready, more, onEvent)
     val armed = picker.agents.firstOrNull { it.id == picker.armedId }
     if (armed != null) {
-        RowNote("${armed.name} takes over with your next message and starts on its own model. Tap ${picker.agentName} to stay with it.")
+        RowNote("${armed.name} takes over with your next message and starts with its own model and mode. Tap ${picker.agentName} to stay with it.")
         return
     }
     val hint = picker.agent?.let(::agentHint)

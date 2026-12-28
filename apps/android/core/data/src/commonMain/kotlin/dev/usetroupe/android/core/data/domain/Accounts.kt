@@ -82,6 +82,8 @@ data class Account(
     val checkedAt: Long?,
     /** Why there are no windows, or what the agent added to them. */
     val message: String?,
+    /** [windows] are from an earlier read; the last one did not arrive. */
+    val usageIsOld: Boolean = false,
 ) {
     /** The fullest window that has not started again. */
     fun fullest(nowMs: Long): UsageWindow? = windows.filter { it.openAt(nowMs) }.maxByOrNull { it.percentUsed }
@@ -168,6 +170,7 @@ data class ProviderAccounts(
             usage = read?.status ?: if (usageUnread) AccountUsageStatus.Error else AccountUsageStatus.NotChecked,
             checkedAt = read?.checkedAt?.takeIf { it > 0 },
             message = read?.message,
+            usageIsOld = read != null && usageUnread,
         )
     }
 }

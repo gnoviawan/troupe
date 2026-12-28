@@ -4,11 +4,13 @@ import dev.usetroupe.android.core.data.domain.Account
 import dev.usetroupe.android.core.data.domain.AccountsState
 import dev.usetroupe.android.core.data.domain.ChatLimit
 import dev.usetroupe.android.core.data.domain.MoveResult
+import dev.usetroupe.android.core.data.domain.ProviderAccounts
 import dev.usetroupe.android.core.data.domain.SignInState
 import dev.usetroupe.android.core.data.domain.TranscriptError
 import dev.usetroupe.android.core.data.domain.UsageLevel
 import dev.usetroupe.android.core.data.domain.UsageWindow
 import dev.usetroupe.android.core.data.domain.isUsageLimit
+import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AccountUsageStatus
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
@@ -42,11 +44,20 @@ internal class UsageWords(
     private val zone: ZoneId = ZoneId.systemDefault(),
     private val locale: Locale = Locale.getDefault(),
 ) {
-    /** The account row of the model sheet for a chat or, with [chat] null, for the next one in [project]. */
-    fun use(state: AccountsState?, project: ProjectId?, chat: SessionId? = null): AccountUse? = when (state) {
+    /**
+     * The account row of the model sheet for a chat or, with [chat] null, for the next one in [project].
+     * A chat uses the account its agent [runsOn] until it is opened again, whatever was chosen since.
+     */
+    fun use(state: AccountsState?, project: ProjectId?, chat: SessionId? = null, runsOn: AccountId? = null): AccountUse? = when (state) {
         AccountsState.NotLoaded -> AccountUse("Account", "Reading how much is left…")
-        is AccountsState.Loaded -> state.value.takeIf { it.inUse }?.accountFor(project, chat)?.let(::use)
+        is AccountsState.Loaded -> state.value.takeIf { it.inUse }?.let { use(it, project, chat, runsOn) }
         is AccountsState.Failed, AccountsState.Unsupported, null -> null
+    }
+
+    private fun use(accounts: ProviderAccounts, project: ProjectId?, chat: SessionId?, runsOn: AccountId?): AccountUse? {
+        accounts.find(runsOn)?.let { return use(it) }
+        val next = accounts.accountFor(project, chat)?.let(::use) ?: return null
+        return if (chat == null || accounts.accounts.size == 1) next else next.copy(words = "For this chat's next start. ${next.words}")
     }
 
     fun use(account: Account): AccountUse {
@@ -54,16 +65,16 @@ internal class UsageWords(
         val name = account.name.let { if ('@' in it || it.endsWith("account", ignoreCase = true)) it else "$it account" }
         return when {
             account.signIn == SignInState.SignedOut || account.signIn == SignInState.Expired -> AccountUse(name, "Signed out. Sign in again.")
-            window != null -> AccountUse(name, use(window), (window.percentUsed / 100).toFloat(), near = window.level != UsageLevel.Normal)
-            account.windows.isNotEmpty() -> AccountUse(name, "Started again. Nothing is used yet.")
+            window != null -> AccountUse(name, use(window, account.usageIsOld), (window.percentUsed / 100).toFloat(), near = window.level != UsageLevel.Normal)
+            account.windows.isNotEmpty() && !account.usageIsOld -> AccountUse(name, "Started again. Nothing is used yet.")
             account.usage == AccountUsageStatus.Unavailable -> AccountUse(name, "This login has no limit to show.")
-            account.usage == AccountUsageStatus.Error -> AccountUse(name, "How much is left could not be read.")
+            account.usage == AccountUsageStatus.Error || account.usageIsOld -> AccountUse(name, "How much is left could not be read.")
             else -> AccountUse(name, "How much is left is not known yet.")
         }
     }
 
-    private fun use(window: UsageWindow): String =
-        "${window.title}, ${window.percentUsed.roundToInt()}% used" + window.resetsAt?.let { ", resets ${short(it)}" }.orEmpty()
+    private fun use(window: UsageWindow, old: Boolean): String =
+        "${window.title}, ${window.percentUsed.roundToInt()}% used${if (old) " when last read" else ""}" + window.resetsAt?.let { ", resets ${short(it)}" }.orEmpty()
 
     /**
      * The card of a chat that stands at [limit]. Without one, but with the [error] of a limit, the
@@ -76,11 +87,16 @@ internal class UsageWords(
         val said = answer?.takeIf { it.prompt == limit.prompt }
         return ComposerNotice.Limit(
             title = "${limit.provider?.label ?: agentName} limit reached",
-            text = said?.text ?: sentence(limit),
+            text = said?.text ?: ownWords(limit, error) ?: sentence(limit),
             way = movingTo?.let(LimitWay::Moving) ?: said?.way ?: wayOn(limit, tried = said != null) ?: said?.otherwise,
             busy = busy,
         )
     }
+
+    /** Without an account and a reset, what the agent said is all there is: it may name the time. */
+    private fun ownWords(limit: ChatLimit, error: TranscriptError?): String? =
+        error?.takeIf { isUsageLimit(it) && limit.account == null && limit.resetsAt == null && limit.resumeAt == null && !limit.over(nowMs) }
+            ?.message?.ifBlank { null }
 
     /** A move that stopped half way goes on where it was, also when the first account has room again. */
     private fun wayOn(limit: ChatLimit, tried: Boolean): LimitWay? {
@@ -109,7 +125,10 @@ internal class UsageWords(
             LimitAnswer(limit.prompt, "This chat is on ${result.account?.name ?: "another account"} already. Open it again there to go on.", LimitWay.Reopen)
         MoveResult.ViewOnly -> LimitAnswer(limit.prompt, "This phone may only look, so it cannot move the chat.")
         is MoveResult.SignedOut -> LimitAnswer(limit.prompt, "${to.name} was signed out. Sign in to it, then go on.", otherwise = LimitWay.SignIn)
-        is MoveResult.Failed -> LimitAnswer(limit.prompt, "The move to ${to.name} stopped half way. ${result.message ?: "You can try again."}")
+        is MoveResult.Failed -> {
+            val what = if (result.started) "The move to ${to.name} stopped half way." else "The chat did not move to ${to.name}."
+            LimitAnswer(limit.prompt, "$what ${result.message ?: "You can try again."}")
+        }
     }
 
     /** "18:40", "tomorrow 02:10", "Thu 09:00", "Jan 4". */
