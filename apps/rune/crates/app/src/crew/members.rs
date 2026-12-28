@@ -4,13 +4,13 @@ use crate::{
     sync::{CLOSED, Pending},
 };
 use model::crew::{CrewPage, MemberChat};
-use model::crew_requests::APPROVE_NOT_ALLOWED;
 use rune::TextEdit;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
 pub use super::hire_form::Editor;
 use super::hire_form::{MAX_NAME, NO_NAME};
+use super::refusals::lasting;
 
 pub(super) const UNFINISHED: &str = "The change may not have finished";
 pub(super) const UNFINISHED_DETAIL: &str = "It will show when the crew reloads.";
@@ -750,23 +750,19 @@ impl State {
                 }
             }
             Err(e) => {
-                log::warn!("[crew] member change refused: {}", e.code);
+                log::warn!("[crew] member change refused: {}: {}", e.code, e.message);
                 let Some(editor) = self.crew_ui.editor.as_mut().filter(|_| form) else {
-                    self.crew_change_refused(&call, hired);
+                    self.crew_change_refused(&call, hired, &e);
                     self.flush_queued_about_role();
                     return;
                 };
                 editor.saving = false;
                 editor.sent = None;
                 let name = editor.name.text.trim().to_owned();
-                let refused = (e.code == APPROVE_NOT_ALLOWED).then(|| editor.hire_refused()).flatten();
-                editor.error = Some(match refused {
-                    Some(words) => words.to_owned(),
-                    None if editor.id.is_none() => format!("{name} couldn't be hired. Try again."),
-                    None => format!("{name} wasn't changed. Try again."),
-                });
+                editor.error = Some(editor.refusal(&e));
                 if behind {
-                    self.toast_error(&format!("{name} couldn't be hired"), "Open Hire someone to try again.");
+                    let next = lasting(&e, "hire", &name).unwrap_or_else(|| "Open Hire someone to try again.".to_owned());
+                    self.toast_error(&format!("{name} couldn't be hired"), &next);
                 }
             }
         }
@@ -775,10 +771,15 @@ impl State {
 
     /// A change that no form is open for was refused: a toast names who it was about. `hired` is
     /// the name on a hire whose page was left.
-    fn crew_change_refused(&mut self, call: &Call, hired: Option<String>) {
+    fn crew_change_refused(&mut self, call: &Call, hired: Option<String>, refused: &WsError) {
         let name = |id: &str| {
             let member = self.crew.members.iter().find(|m| m.id == id);
             member.map_or_else(|| "Your teammate".to_owned(), |m| m.name.clone())
+        };
+        let next = match (call, &hired) {
+            (Call::Save { .. }, Some(name)) => lasting(refused, "hire", name),
+            (Call::Save { id, .. }, None) => lasting(refused, "change", &name(id)),
+            _ => None,
         };
         let title = match call {
             Call::Pause(true) => PAUSE_REFUSED.to_owned(),
@@ -790,6 +791,6 @@ impl State {
             Call::LetGo(id) => format!("{} wasn't let go", name(id)),
             _ => "That didn't work".to_owned(),
         };
-        self.toast_error(&title, "Try again.");
+        self.toast_error(&title, next.as_deref().unwrap_or("Try again."));
     }
 }

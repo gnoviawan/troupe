@@ -91,8 +91,8 @@ mod first_run_ai;
 mod first_run_apps;
 mod first_run_scenes;
 pub use first_run_scenes::{
-    ai_failed_scene, ai_installing_scene, ai_other_scene, ai_ready_scene, first_apps_empty_scene, apps_step_scene, hiring_scene, meet_scene,
-    refused_scene, suggested_scene, unavailable_scene, welcome_code_scene, welcome_off_scene, welcome_scene, zero_scene,
+    ai_failed_scene, ai_installing_scene, ai_other_scene, ai_ready_scene, ai_why_scene, first_apps_empty_scene, apps_step_scene, hiring_scene,
+    meet_scene, refused_all_scene, refused_scene, suggested_scene, unavailable_scene, welcome_code_scene, welcome_off_scene, welcome_scene, zero_scene,
 };
 pub(crate) mod first_run_view;
 mod group_composer;
@@ -169,6 +169,7 @@ mod rail_scenes;
 pub use rail_scenes::{
     code_rail_folded_scene, code_rail_scene, rail_folded_scene, rail_phone_scene, rail_scene,
 };
+mod refusals;
 mod room_scenes;
 pub use room_scenes::{
     activity_hand_offs_scene, chat_group_gone_scene, chat_hand_offs_detailed_scene, chat_hand_offs_phone_scene,

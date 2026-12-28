@@ -1,10 +1,12 @@
 //! What the hire and edit form holds until it is saved.
 
 use model::crew::suggested_id;
+use model::crew_requests::APPROVE_NOT_ALLOWED;
 use rune::TextEdit;
 use troupe_protocol::ws::WsError;
 
 use super::members::{UNFINISHED, UNFINISHED_DETAIL};
+use super::refusals::lasting;
 use crate::State;
 
 /// What the host takes for a name or a job.
@@ -71,17 +73,15 @@ impl Editor {
         self.thinking = None;
     }
 
-    /// Why a device that may not approve cannot hire them. A copied mode is never why: only one
-    /// known to ask first is copied.
-    pub(super) fn hire_refused(&self) -> Option<&'static str> {
-        if self.id.is_some() {
-            return None;
+    /// What a refused save says. One that no second try can cure does not offer one.
+    pub(super) fn refusal(&self, refused: &WsError) -> String {
+        let name = self.name.text.trim();
+        let (verb, not) = if self.id.is_none() { ("hire", "couldn't be hired") } else { ("change", "wasn't changed") };
+        // This one the form can cure.
+        if self.id.is_none() && self.allow && refused.code == APPROVE_NOT_ALLOWED {
+            return format!("This device can't approve, so pick Ask me first, or hire {name} from one that can.");
         }
-        Some(if self.allow {
-            "This device cannot let a teammate act without asking. Pick Ask me first, or hire from a device that can approve."
-        } else {
-            "This device cannot approve, so it cannot hire a teammate who might act without asking you. Hire from a device that can approve."
-        })
+        lasting(refused, verb, name).unwrap_or_else(|| format!("{name} {not}. Try again."))
     }
 
     /// The link closed under the form. A save on its way may have landed.

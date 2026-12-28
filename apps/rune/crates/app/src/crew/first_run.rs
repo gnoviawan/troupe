@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
 use super::members::{Call, recommended_agent};
+use super::refusals::lasting;
 use crate::State;
 use crate::composer::AgentConfig;
 use crate::settings_troupe_connect::ConnectFetch;
@@ -63,6 +64,8 @@ pub enum Hire {
     Hired,
     /// With the line their row shows.
     Failed(String),
+    /// Not hired, and trying again would end the same way. With the line their row shows.
+    Refused(String),
 }
 
 /// One person on the Meet screen.
@@ -158,8 +161,14 @@ impl CrewRun {
         self.people.iter().filter(|p| p.hire == Hire::Hired).count()
     }
 
-    pub fn refused(&self) -> usize {
+    /// The people whose hire can be tried again.
+    pub fn failed(&self) -> usize {
         self.people.iter().filter(|p| matches!(p.hire, Hire::Failed(_))).count()
+    }
+
+    /// Everybody who was not hired.
+    pub fn refused(&self) -> usize {
+        self.people.iter().filter(|p| matches!(p.hire, Hire::Failed(_) | Hire::Refused(_))).count()
     }
 
     /// Someone picked has no name yet.
@@ -178,12 +187,15 @@ impl CrewRun {
     }
 }
 
-/// What a refused hire says. The code is in the log.
-fn refusal(name: &str, code: &str) -> String {
-    match code {
+/// Where a refused hire stands, with what its row says. The code is in the log.
+pub(super) fn refusal(name: &str, refused: &WsError) -> Hire {
+    if let Some(why) = lasting(refused, "hire", name) {
+        return Hire::Refused(why);
+    }
+    Hire::Failed(match refused.code.as_str() {
         "CONFLICT" | "REVISION_CONFLICT" => "Someone else changed your crew. Look again.".to_owned(),
         _ => format!("{name} could not join. Try again."),
-    }
+    })
 }
 
 impl State {
@@ -290,8 +302,12 @@ impl State {
         let mut taken = self.faces_in_use();
         let run = &mut self.first_run.crew;
         // Someone the user added by hand stays when they change the answer.
-        let by_hand: Vec<Candidate> =
+        let mut by_hand: Vec<Candidate> =
             std::mem::take(&mut run.people).into_iter().filter(|p| p.person.is_none()).collect();
+        // The reason they were refused for may be gone.
+        for p in by_hand.iter_mut().filter(|p| matches!(p.hire, Hire::Refused(_))) {
+            p.hire = Hire::Idle;
+        }
         taken.extend(by_hand.iter().map(|p| p.face));
         run.people = people
             .map(|person| {
@@ -529,11 +545,11 @@ impl State {
                 return;
             }
             Err(e) => {
-                log::warn!("[crew] a hire was refused: {}", e.code);
+                log::warn!("[crew] a hire was refused: {}: {}", e.code, e.message);
                 if let Some(at) = at {
                     let p = &mut self.first_run.crew.people[at];
                     let other = (e.code == "VALIDATION_ERROR" && !p.suggested).then(|| suggested_id(&e.message)).flatten();
-                    p.hire = if other.is_some() { Hire::Waiting } else { Hire::Failed(refusal(p.name.text.trim(), &e.code)) };
+                    p.hire = if other.is_some() { Hire::Waiting } else { refusal(p.name.text.trim(), &e) };
                     p.suggested |= other.is_some();
                     // Refused is not hired, so a retry may take another id.
                     p.id = other;
