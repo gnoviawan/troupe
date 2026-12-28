@@ -1171,7 +1171,6 @@ class ChatViewModel(
             }
             ComposerEvent.SendHeld -> viewModelScope.launch { sendHeld(ws, id, answered(ws, id)) }
             is ComposerEvent.RemoveQueued -> unqueue(ws, id, event.id)
-            ComposerEvent.ClearQueue -> current.queue.filterNot { it.asking }.forEach { unqueue(ws, id, it.id) }
             is ComposerEvent.RespondPermission -> if (event.requestId !in local.value.permissionsSent) onPermission(ws, id, event)
             is ComposerEvent.Question -> onQuestion(ws, id, next.question ?: return, event.event)
             is ComposerEvent.Elicitation -> onElicitation(ws, id, next.elicitation ?: return, event.event)
