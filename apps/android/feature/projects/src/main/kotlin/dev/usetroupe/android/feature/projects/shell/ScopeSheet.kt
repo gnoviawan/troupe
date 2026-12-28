@@ -277,7 +277,7 @@ private fun ChatCounts.words(): AnnotatedString {
 }
 
 @Composable
-private fun DiffStat.words(): AnnotatedString {
+internal fun DiffStat.words(): AnnotatedString {
     val colors = TroupeTheme.colors
     return buildAnnotatedString {
         withStyle(SpanStyle(color = colors.diffAddedForeground, fontFeatureSettings = "tnum")) { append("+$added") }

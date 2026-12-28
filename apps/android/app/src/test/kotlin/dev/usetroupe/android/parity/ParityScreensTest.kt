@@ -21,6 +21,7 @@ import dev.usetroupe.android.nav.LastPlace
 import dev.usetroupe.android.nav.TroupeApp
 import dev.usetroupe.android.ui.AboutThisPhone
 import dev.usetroupe.android.ui.ChatViewModel
+import dev.usetroupe.android.ui.ConnectorsViewModel
 import dev.usetroupe.android.ui.FilesViewModel
 import dev.usetroupe.android.ui.GithubViewModel
 import dev.usetroupe.android.ui.HomeViewModel
@@ -36,6 +37,8 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import dev.usetroupe.android.terminal.InMemoryTerminalNotes
 import dev.usetroupe.android.terminal.TerminalPort
+import dev.usetroupe.android.notifications.Notifications
+import dev.usetroupe.android.ui.NotificationsViewModel
 import dev.usetroupe.android.ui.TerminalViewModel
 import org.junit.Rule
 import org.junit.Test
@@ -67,9 +70,10 @@ class ParityScreensTest {
         val vms = AppViewModels(
             hosts = HostsViewModel(hosts, sessions, FakeSignIn(), places, clock = { fixture.now }),
             shell = shell,
-            home = HomeViewModel(sessions, shell.state, shell.failures, clock = { fixture.now }, compute = Dispatchers.Main.immediate),
+            home = HomeViewModel(sessions, shell.state, shell.projectChanges, shell.failures, clock = { fixture.now }, compute = Dispatchers.Main.immediate),
             chat = ChatViewModel(sessions, places, clock = { fixture.now }, compute = Dispatchers.Main.immediate),
             launcher = LauncherViewModel(sessions),
+            connectors = ConnectorsViewModel(sessions),
             settings = SettingsViewModel(
                 InMemoryConnectionSettings(),
                 hosts,
@@ -80,6 +84,7 @@ class ParityScreensTest {
             files = FilesViewModel(sessions, clock = { fixture.now }),
             github = GithubViewModel(sessions, clock = { fixture.now }),
             terminal = TerminalViewModel(sessions, TerminalPort.None, InMemoryTerminalNotes(), shell.state, clock = { fixture.now }),
+            notifications = NotificationsViewModel(Notifications.None, hosts, canAskToUnlock = true),
         )
     }
 

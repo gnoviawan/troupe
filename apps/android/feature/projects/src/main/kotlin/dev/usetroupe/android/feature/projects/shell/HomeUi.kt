@@ -22,7 +22,27 @@ sealed interface HomeBody {
 
     /** [filter] tells one list from another: a change of it replaces the list, a change of a chat moves a row. */
     data class Inbox(val filter: ChatFilter, val groups: List<HomeGroup>) : HomeBody
+
+    data class Projects(val groups: List<ProjectGroup>) : HomeBody
+
+    /** [cards] wait or work, side by side. [groups] rest. */
+    data class Focus(val filter: ChatFilter, val cards: List<HomeChatUi>, val groups: List<HomeGroup>) : HomeBody
 }
+
+/** A project's chats: who waits, who works, then the others with the unread ones first. */
+@Immutable
+data class ProjectGroup(
+    /** Tells it from the others, also from one with the same name. */
+    val key: String,
+    val name: String,
+    /** Shows only these chats. Null when the header cannot pick them: the project is archived or gone. */
+    val filter: ChatFilter?,
+    val chats: List<ChatRowUi>,
+    /** Uncommitted lines, when there are some. */
+    val changes: DiffStat? = null,
+    /** A new chat can start in it. */
+    val takesTasks: Boolean = false,
+)
 
 /** Home's groups, in order. Chats that rest are split by the day of their last activity. */
 enum class HomeGroupKind(val label: String) {
@@ -106,6 +126,9 @@ data class HomeInput(
     val projects: List<ProjectEntry>,
     val nowMs: Long,
     val filter: ChatFilter = ChatFilter.All,
+    val view: HomeView = HomeView.Inbox,
+    /** By project id; only projects that have some. */
+    val changes: Map<String, DiffStat> = emptyMap(),
     /** [chats] is known; empty then means there are none. */
     val loaded: Boolean = true,
     val computer: String? = null,

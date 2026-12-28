@@ -55,6 +55,7 @@ appId: ${APP_ID}
     direction: DOWN
 - takeScreenshot: states-markdown-2
 
+- tapOn: "Message"
 - tapOn: "Opus 5\\.5\\. .*"
 # The sheet's root lists agents; the current agent's row opens its models.
 - tapOn:

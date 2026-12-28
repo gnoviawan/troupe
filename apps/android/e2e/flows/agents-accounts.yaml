@@ -1,0 +1,99 @@
+# V32: the Settings pages for agents, accounts and subagents. Pass: Agents lists the fake agents as
+# ready (agents-list), Accounts and usage opens and asks for a name before anything is added
+# (agents-accounts, agents-add-account), and Subagents changes how many work at once and turns them
+# off (subagents-five, subagents-off). After each change the server itself is asked. No sign-in
+# starts and no account is made. The settings end as they began.
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runFlow: common/open-settings.yaml
+
+- tapOn: "Agents"
+- extendedWaitUntil:
+    visible: "Fake Longrun"
+    timeout: 15000
+- assertVisible:
+    text: "Ready"
+    below: "Fake Longrun"
+- assertVisible: "(?s).*Programs that do the work\\..*"
+- waitForAnimationToEnd
+- takeScreenshot: agents-list
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "This phone"
+    timeout: 10000
+
+- tapOn: "Accounts and usage"
+- extendedWaitUntil:
+    visible: "Add an account"
+    timeout: 15000
+- waitForAnimationToEnd
+- takeScreenshot: agents-accounts
+- tapOn: "Add an account"
+- extendedWaitUntil:
+    visible: "Give it a short name.*"
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: agents-add-account
+- back
+- extendedWaitUntil:
+    notVisible: "Give it a short name.*"
+    timeout: 5000
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "This phone"
+    timeout: 10000
+
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /subagents
+      OUTPUT: before
+- assertTrue: ${output.before.enabled && output.before.maxRunning == 4}
+- extendedWaitUntil:
+    visible: "Up to 4"
+    timeout: 10000
+- tapOn: "Subagents"
+- extendedWaitUntil:
+    visible: "Working at once: 4"
+    timeout: 15000
+- waitForAnimationToEnd
+- takeScreenshot: subagents
+- tapOn: "More: Working at once"
+- extendedWaitUntil:
+    visible: "Working at once: 5"
+    timeout: 10000
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /subagents?maxRunning=5
+      OUTPUT: more
+- assertTrue: ${output.more.maxRunning == 5 && output.more.maxDepth == output.before.maxDepth}
+- takeScreenshot: subagents-five
+
+- tapOn: "Agents can start subagents"
+- waitForAnimationToEnd
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /subagents?enabled=0
+      OUTPUT: off
+- assertTrue: ${!output.off.enabled && output.off.maxRunning == 5}
+- takeScreenshot: subagents-off
+- tapOn: "Agents can start subagents"
+- waitForAnimationToEnd
+- tapOn: "Fewer: Working at once"
+- extendedWaitUntil:
+    visible: "Working at once: 4"
+    timeout: 10000
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /subagents?enabled=1&maxRunning=4
+      OUTPUT: after
+- assertTrue: ${output.after.enabled && output.after.maxRunning == 4}
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Up to 4"
+    timeout: 10000
+- takeScreenshot: subagents-row

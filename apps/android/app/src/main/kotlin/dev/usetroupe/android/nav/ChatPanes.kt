@@ -28,6 +28,8 @@ import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.composer.ChatComposer
 import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
+import dev.usetroupe.android.feature.chat.composer.closesComposer
+import dev.usetroupe.android.feature.chat.composer.rememberComposerOpening
 import dev.usetroupe.android.feature.chat.transcript.ChatOfflineState
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
 import dev.usetroupe.android.feature.chat.transcript.OFFLINE_PLACEHOLDER
@@ -52,13 +54,14 @@ import dev.usetroupe.android.feature.projects.shell.ChatHeaderBar
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
 import dev.usetroupe.android.feature.projects.shell.ChatRow
 import dev.usetroupe.android.feature.projects.shell.ChatTopBar
+import dev.usetroupe.android.feature.projects.shell.toastFloor
 import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.HostCover
 import dev.usetroupe.android.ui.SubagentRows
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
-/** A chat full screen: its top bar (back, title, `logo · project · branch · status`, ⋮) over the chat. */
+/** A chat full screen: its top bar (back, who else waits, title, `logo · project · branch · status`, the menu) over the chat. */
 @Composable
 internal fun ChatScreenPane(app: NavScope) {
     val shell by app.vms.shell.state.collectAsStateWithLifecycle()
@@ -95,7 +98,7 @@ private fun OfflineChatPane(chat: ChatViewModel, hostName: String, onRetry: () -
     val composer by chat.composer.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         ChatOfflineState(hostName, onRetry, Modifier.weight(1f))
-        ChatComposer(composer.copy(enabled = false, disabledPlaceholder = OFFLINE_PLACEHOLDER), onEvent = {})
+        ChatComposer(composer.copy(enabled = false, disabledPlaceholder = OFFLINE_PLACEHOLDER), onEvent = {}, modifier = Modifier.toastFloor())
     }
 }
 
@@ -126,6 +129,7 @@ private fun ChatPane(chat: ChatViewModel, offline: Boolean) {
     val composer by chat.composer.collectAsStateWithLifecycle()
     val work by chat.work.collectAsStateWithLifecycle()
     val cards by chat.cards.collectAsStateWithLifecycle()
+    val opening = rememberComposerOpening()
     // The strip steps aside while the keyboard is up or the link is reconnecting (`ChatStatusChips.tsx`).
     // The header says why.
     val stripHidden = WindowInsets.isImeVisible || drop != null
@@ -142,11 +146,11 @@ private fun ChatPane(chat: ChatViewModel, offline: Boolean) {
                 ChatTranscriptScreen(
                     state = transcript,
                     onEvent = chat::onTranscript,
-                    modifier = Modifier.consumeWindowInsets(WindowInsets.ime),
+                    modifier = Modifier.consumeWindowInsets(WindowInsets.ime).closesComposer(opening, take = false),
                     agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
                     composer = {
                         val field = if (offline) composer.copy(enabled = false, disabledPlaceholder = OFFLINE_PLACEHOLDER) else composer
-                        ChatComposer(field, chat::onComposer, dock = strip)
+                        ChatComposer(field, chat::onComposer, modifier = Modifier.toastFloor(), opening = opening, dock = strip)
                     },
                 )
                 }

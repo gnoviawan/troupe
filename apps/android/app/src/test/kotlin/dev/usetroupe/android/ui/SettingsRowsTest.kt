@@ -21,6 +21,8 @@ import dev.usetroupe.android.feature.settings.SettingsLink
 import dev.usetroupe.android.feature.settings.SettingsRow
 import dev.usetroupe.android.nav.computerRows
 import dev.usetroupe.android.nav.linkedPages
+import dev.usetroupe.android.nav.phoneRows
+import dev.usetroupe.android.notifications.NotificationsState
 import dev.usetroupe.android.session.LinkState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -60,8 +62,11 @@ class SettingsRowsTest {
     private fun skill(name: String, scope: String = "global") = AgentSkill(name, "", scope, "/skills/$name/SKILL.md")
 
     @Test
-    fun aRowOfTheComputerHasASourceAndARowOfThePhoneHasNone() {
+    fun everyRowHasASourceForWhatItSays() {
         linkedPages.forEach { (link, page) -> assertEquals(link.name, link.onThisPhone, page.row == null) }
+        val ofThisPhone = linkedPages.filterValues { it.row == null }.keys
+        assertEquals(setOf(SettingsLink.Notifications), ofThisPhone)
+        assertEquals(ofThisPhone, phoneRows(flowOf(NotificationsState())).keys)
     }
 
     @Test
@@ -75,10 +80,10 @@ class SettingsRowsTest {
     fun nothingIsSaidBeforeTheComputerHasAnswered() = runTest(main.dispatcher) {
         val computer = FakeWorkspace(projects = ProjectsState())
         val rows = shown(FakeSessions(computer))
-        assertEquals(mapOf(SettingsLink.Skills to SettingsRow(), SettingsLink.Projects to SettingsRow()), rows())
+        assertEquals(mapOf(SettingsLink.Agents to SettingsRow(), SettingsLink.Skills to SettingsRow(), SettingsLink.Projects to SettingsRow()), rows())
 
         computer.projects.value = ProjectsState(loaded = true)
-        assertEquals(mapOf(SettingsLink.Skills to SettingsRow("None"), SettingsLink.Projects to SettingsRow("0")), rows())
+        assertEquals(mapOf(SettingsLink.Agents to SettingsRow(), SettingsLink.Skills to SettingsRow("None"), SettingsLink.Projects to SettingsRow("0")), rows())
     }
 
     @Test

@@ -18,6 +18,8 @@ mlkitBarcode = "17.3.0"
 # Draws the QR code of a pairing link; ML Kit only reads them.
 zxing = "3.5.3"
 datastore = "1.3.0"
+unifiedpushConnector = "3.3.6"
+unifiedpushEmbeddedFcm = "3.1.0"
 room = "2.8.5"
 # Room 2.8.5 is built against androidx.sqlite 2.6.2; iOS bundles that SQLite.
 sqlite = "2.6.2"
@@ -67,6 +69,10 @@ androidx-camera-core = { module = "androidx.camera:camera-core", version.ref = "
 androidx-camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }
 androidx-camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
 androidx-camera-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
+# Push messages from a computer (Web Push). The second one receives through Google Play services
+# with the computer's own VAPID key: no Firebase project and no proprietary library.
+unifiedpush-connector = { module = "org.unifiedpush.android:connector", version.ref = "unifiedpushConnector" }
+unifiedpush-embedded-fcm-distributor = { module = "org.unifiedpush.android:embedded-fcm-distributor", version.ref = "unifiedpushEmbeddedFcm" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 mlkit-barcode-scanning = { module = "com.google.mlkit:barcode-scanning", version.ref = "mlkitBarcode" }
 

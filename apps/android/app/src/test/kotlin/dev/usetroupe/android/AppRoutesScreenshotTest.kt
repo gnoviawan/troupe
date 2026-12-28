@@ -12,6 +12,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -40,18 +41,24 @@ import dev.usetroupe.android.fakes.WorkFixtures
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
+import dev.usetroupe.android.feature.chat.work.WorkEvent
 import dev.usetroupe.android.feature.hosts.ComputersCopy
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.settings.SettingsCopy
+import dev.usetroupe.android.feature.settings.notifications.NotificationsCopy
 import dev.usetroupe.android.nav.AppViewModels
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.nav.LastPlace
 import dev.usetroupe.android.nav.TroupeApp
 import dev.usetroupe.android.nav.computerRows
+import dev.usetroupe.android.nav.phoneRows
 import dev.usetroupe.android.session.LinkState
+import dev.usetroupe.android.terminal.InMemoryTerminalNotes
+import dev.usetroupe.android.terminal.TerminalPort
 import dev.usetroupe.android.ui.AboutThisPhone
 import dev.usetroupe.android.ui.ChatViewModel
+import dev.usetroupe.android.ui.ConnectorsViewModel
 import dev.usetroupe.android.ui.FilesViewModel
 import dev.usetroupe.android.ui.GithubViewModel
 import dev.usetroupe.android.ui.HomeViewModel
@@ -60,16 +67,15 @@ import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellMapping
 import dev.usetroupe.android.ui.ShellViewModel
+import dev.usetroupe.android.ui.TerminalViewModel
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import dev.usetroupe.android.terminal.InMemoryTerminalNotes
-import dev.usetroupe.android.terminal.TerminalPort
-import dev.usetroupe.android.ui.TerminalViewModel
+import dev.usetroupe.android.notifications.Notifications
+import dev.usetroupe.android.ui.NotificationsViewModel
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
-import dev.usetroupe.android.feature.chat.work.WorkEvent
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -103,9 +109,10 @@ class AppRoutesScreenshotTest {
         val vms = AppViewModels(
             hosts = hostsVm,
             shell = shell,
-            home = HomeViewModel(sessions, shell.state, shell.failures, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate),
+            home = HomeViewModel(sessions, shell.state, shell.projectChanges, shell.failures, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate),
             chat = ChatViewModel(sessions, places, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate, starts = launcher.starts),
             launcher = launcher,
+            connectors = ConnectorsViewModel(sessions),
             settings = SettingsViewModel(
                 InMemoryConnectionSettings(),
                 hosts,
@@ -114,10 +121,12 @@ class AppRoutesScreenshotTest {
                 AboutThisPhone("Pixel 9", "0.1.0-staging", build = "1042"),
                 computers = hostsVm.picker.map { picker -> picker.hosts.map(ShellMapping::settingsComputer) },
                 rows = computerRows,
+                phoneRows = phoneRows(Notifications.None.state),
             ) { "" },
             files = FilesViewModel(sessions, clock = { Fixtures.NOW }),
             github = GithubViewModel(sessions, clock = { Fixtures.NOW }),
             terminal = TerminalViewModel(sessions, TerminalPort.None, InMemoryTerminalNotes(), shell.state, clock = { Fixtures.NOW }),
+            notifications = NotificationsViewModel(Notifications.None, hosts, canAskToUnlock = true),
         )
     }
 
@@ -187,6 +196,19 @@ class AppRoutesScreenshotTest {
         composeRule.onNodeWithContentDescription("Back").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Projects").assertExists()
+    }
+
+    @Test
+    fun settingsSaysWhatThisPhoneNotifiesAboutAndOpensThePage() {
+        val (hosts, sessions) = connected()
+        val app = App(hosts, sessions)
+        show(app, "08c_settings_dark") { app.vms.shell.onEvent(ShellEvent.OpenSettings) }
+        composeRule.onNode(hasText("Notifications") and hasText(NotificationsCopy.OFF)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(NotificationsCopy.LEAD).assertExists()
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Appearance").assertExists()
     }
 
     @Test
@@ -388,6 +410,8 @@ class AppRoutesScreenshotTest {
 
     /** Captures idle, typing, the `/` menu and a picked skill, and returns each control's left, top, right and bottom, from the input down. */
     private fun composerStates(screen: String, type: (String) -> Unit): Map<String, List<Int>> {
+        composeRule.onNode(hasSetTextAction()).performClick()
+        composeRule.waitForIdle()
         listOf("idle" to "", "typing" to "Fix the flaky login test", "slash" to "/").forEach { (name, text) ->
             type(text)
             composeRule.waitForIdle()

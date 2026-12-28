@@ -1,7 +1,6 @@
 package dev.usetroupe.android.feature.chat.composer
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -124,13 +123,9 @@ class PickerSectionsTest {
     }
 
     @Test
-    fun thePillShowsEffortOnlyWithAModelAndTheModeOnlyPastAskFirst() {
+    fun theChipShowsTheEffortOnlyWithAModel() {
         assertEquals("High", pillEffort(picker))
         assertNull(pillEffort(picker.copy(models = ModelListState.NoChoice)))
-        assertFalse(pillShowsMode("default"))
-        assertFalse(pillShowsMode(null))
-        assertTrue(pillShowsMode("plan"))
-        assertTrue(pillShowsMode("bypassPermissions"))
         assertTrue(isRiskyMode("acp-registry:claude-acp", "bypassPermissions"))
     }
 
@@ -154,7 +149,8 @@ class PickerSectionsTest {
             agentId = "acp-registry:somebody",
             options = listOf(AgentOption.Choice("mode", "Mode", "turbo", listOf(OptionChoice("turbo", "Turbo")), isMode = true)),
         )
-        assertEquals("Sonnet 4.5. High. Turbo mode. May not ask first. Claude Code", pillDescription(picker))
+        assertEquals("Sonnet 4.5. High. Claude Code", pillDescription(picker))
+        assertEquals("May not ask first", modeWarning(picker.agentId, "turbo"))
         assertTrue(picker.launcherModes.single().unknown)
     }
 
@@ -179,10 +175,8 @@ class PickerSectionsTest {
     @Test
     fun theContextRowNamesTheWorkspaceAndBranch() {
         val ws = LauncherWorkspace(branch = "main")
-        assertEquals("This folder", contextDetail(ws))
         assertEquals("main", ws.label)
         assertEquals("New worktree", ws.copy(mode = WorkspaceMode.New, baseBranch = "dev").label)
-        assertNull(contextDetail(null))
         assertEquals("Recent in troupe-web", PickerFakes.newChat.recentTitle)
         assertEquals("Recent quick chats", PickerFakes.newChat.copy(projectName = null).recentTitle)
     }

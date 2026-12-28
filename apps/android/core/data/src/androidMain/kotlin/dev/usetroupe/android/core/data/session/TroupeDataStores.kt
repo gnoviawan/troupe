@@ -26,6 +26,9 @@ object TroupeDataStores {
     /** User settings (`ConnectionSettings`). Not secret. */
     const val SETTINGS = "settings"
 
+    /** What the phone notifies about, and its registration for each computer (`PushSettings`). */
+    const val PUSH = "push"
+
     private val lock = Any()
     private val stores = mutableMapOf<String, DataStore<Preferences>>()
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())

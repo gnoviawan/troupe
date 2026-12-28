@@ -19,6 +19,8 @@ import dev.usetroupe.android.core.data.composer.skillItems
 import dev.usetroupe.android.core.data.composer.toolItems
 import dev.usetroupe.android.core.data.workspace.AgentSkill
 import dev.usetroupe.android.core.model.AvailableCommand
+import dev.usetroupe.android.feature.chat.connectors.ConnectorEvent
+import dev.usetroupe.android.feature.chat.connectors.ConnectorsUiState
 
 /** The `/search/file-names` answer behind the `@` menu and the sheet's Files and chats, for one query. */
 @Immutable
@@ -49,6 +51,7 @@ enum class AssistFailure {
 /** A page of the `+` sheet, behind the row of its name. */
 enum class AddPage(val title: String) {
     Mention("Files and chats"),
+    Connectors("Connectors"),
     Skills("Skills and commands"),
     Tools("Troupe tools"),
 }
@@ -64,11 +67,13 @@ data class AssistLocal(
     val dismissedAt: Int? = null,
     /** Why the last pick was not attached, shown over the editor until the next edit. */
     val notice: String? = null,
+    /** How many picks were refused: the same words can come twice, and are said twice. */
+    val refusals: Int = 0,
     /** The id of the attachment open in its preview. */
     val openAttachment: String? = null,
     /**
      * The draft came by itself (a kept draft, a message that did not go out), so its `@` or `/` opens
-     * no menu until the user types in the field or moves the caret.
+     * no menu, and its files do not open the composer, until the user edits it or moves the caret.
      */
     val untouched: Boolean = false,
 )
@@ -99,6 +104,8 @@ data class ComposerAssist(
     val chats: List<ChatMention> = emptyList(),
     /** Whose files and chats these are; null while unknown. */
     val computerName: String? = null,
+    /** The computer's connectors for the next chat, or for the open one; null hides their row. */
+    val connectors: ConnectorsUiState? = null,
     val local: AssistLocal = AssistLocal(),
 ) {
     /** The sheet's skills and commands for its search field. */
@@ -282,6 +289,9 @@ sealed interface AssistEvent {
     /** A row of the sheet opens its page; null goes back to the first view. */
     data class OpenPage(val page: AddPage?) : AssistEvent
 
+    /** A switch or a button of the Connectors page; the view model runs it. */
+    data class Connectors(val event: ConnectorEvent) : AssistEvent
+
     /** Back over an open menu. */
     data object DismissMenu : AssistEvent
 
@@ -300,12 +310,12 @@ sealed interface AssistEvent {
 data class AssistResult(val draft: ComposerDraft, val local: AssistLocal)
 
 fun ComposerAssist.reduce(draft: ComposerDraft, event: AssistEvent): AssistResult = after(draft, event).let {
-    if (event.closesSheet || event == AssistEvent.PickProject) it.copy(local = it.local.copy(page = null, sheetQuery = "")) else it
+    if (event.closesSheet || event == AssistEvent.PickProject) it.copy(local = it.local.copy(page = null, sheetQuery = "", untouched = false)) else it
 }
 
 private fun ComposerAssist.after(draft: ComposerDraft, event: AssistEvent): AssistResult = when (event) {
-    is AssistEvent.Attach -> AssistResult(draft.copy(attachments = draft.attachments + event.attachment), local.copy(notice = null))
-    is AssistEvent.Refused -> AssistResult(draft, local.copy(notice = event.message))
+    is AssistEvent.Attach -> AssistResult(draft.copy(attachments = draft.attachments + event.attachment), local.copy(notice = null, untouched = false))
+    is AssistEvent.Refused -> AssistResult(draft, local.copy(notice = event.message, refusals = local.refusals + 1))
     is AssistEvent.RemoveAttachment ->
         AssistResult(draft.copy(attachments = draft.attachments.filterNot { it.id == event.id }), local.copy(notice = null))
     is AssistEvent.OpenAttachment -> AssistResult(draft, local.copy(openAttachment = event.id))
@@ -327,7 +337,7 @@ private fun ComposerAssist.after(draft: ComposerDraft, event: AssistEvent): Assi
         } ?: local.dismissedAt
         AssistResult(draft, local.copy(dismissedAt = at))
     }
-    AssistEvent.PickProject, AssistEvent.RetrySkills, AssistEvent.RetrySearch -> AssistResult(draft, local)
+    AssistEvent.PickProject, AssistEvent.RetrySkills, AssistEvent.RetrySearch, is AssistEvent.Connectors -> AssistResult(draft, local)
 }
 
 /** [token] in place of the `@` word at the caret, or at the caret when there is none. */
@@ -354,7 +364,7 @@ private fun ComposerDraft.pickAtCaret(token: PromptToken): ComposerDraft {
  */
 private fun ComposerAssist.pickSlash(draft: ComposerDraft, item: SlashItem, trigger: SlashTrigger?): AssistResult {
     if (item is SlashItem.Command && draft.hasCommand) {
-        return AssistResult(draft, local.copy(dismissedAt = trigger?.start ?: local.dismissedAt, notice = ONE_COMMAND))
+        return AssistResult(draft, local.copy(dismissedAt = trigger?.start ?: local.dismissedAt, notice = ONE_COMMAND, refusals = local.refusals + 1))
     }
     val token = when (item) {
         is SlashItem.Skill -> PromptToken.Skill(item.name)

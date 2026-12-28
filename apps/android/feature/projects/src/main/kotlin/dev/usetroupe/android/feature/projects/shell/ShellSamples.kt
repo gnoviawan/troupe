@@ -107,6 +107,7 @@ object ShellSamples {
         loaded = true,
         composerTarget = ComposerTarget(projectId = troupeWeb.id, projectName = troupeWeb.name),
         nowMs = now,
+        canPlace = true,
     )
 
     /** Needs you, Working and Today across both projects and the quick chat. */
@@ -119,13 +120,10 @@ object ShellSamples {
     fun search(query: String = "claude", filter: SearchFilter? = null): SearchUi =
         SearchUi(query, filter, SearchModel.build(chats, query, filter, now, zone, locale), loaded = true)
 
-    /** `b-chat-actions.png`: the long-press actions of the working chat. */
-    fun chatActions(): ShellUiState = ShellReducer.reduce(home(), ShellEvent.OpenChatActions("c-flaky"))
-
-    /** v2 `J1`: the chat on screen's header menu. */
-    fun chatMenu(): ShellUiState {
-        val onScreen = home().let { it.copy(chatOnScreen = "c-flaky", title = it.chats.first { c -> c.id == "c-flaky" }.titleOrFallback) }
-        return ShellReducer.reduce(onScreen, ShellEvent.OpenChatMenu)
+    /** `home-hold`: a chat held on Home. */
+    fun chatMenu(chatId: String = "c-dark", more: Boolean = false): ShellUiState {
+        val opened = ShellReducer.reduce(home(), ShellEvent.OpenChatMenu(chatId))
+        return if (more) ShellReducer.reduce(opened, ShellEvent.MoreOfChatMenu) else opened
     }
 
     /** v2 `J2`: the delete confirm sheet, from the menu. */

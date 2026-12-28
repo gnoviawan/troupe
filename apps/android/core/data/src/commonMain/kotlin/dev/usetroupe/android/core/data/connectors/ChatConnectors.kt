@@ -7,6 +7,7 @@ import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.HostLink
 import dev.usetroupe.android.core.data.domain.LiveAgent
 import dev.usetroupe.android.core.data.domain.PickerRepository
+import dev.usetroupe.android.core.data.domain.PromptRoute
 import dev.usetroupe.android.core.data.domain.ReopenMethod
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SwitchGateInputs
@@ -51,6 +52,7 @@ enum class RestartBlock(val reason: String) {
     /** No agent holds it. Opening it again gives it the connectors of now. */
     NotOpen("This chat is not open."),
     Restarting("This chat is reloading."),
+    Moving("This chat is moving to another account."),
     BackgroundAgents("Background agents are still running. Wait until they finish, or stop the reply."),
     Busy("Wait until this reply finishes."),
     CannotReopen("This agent cannot reload a chat. Open a new chat to use the new settings."),
@@ -96,12 +98,14 @@ class ChatConnectors(
     /**
      * Compares the ids the host holds for [chatId] (`get_chat_mcp_servers`) with the ones it would
      * get now. The host knows ids only, so a connector whose address changed still reads as current.
+     * A computer without that request, like v0.7.0, cannot say; then it is what this phone gave the chat.
      */
     suspend fun listOf(chatId: SessionId): ChatConnectorList {
         val agent = agents.agentFor(chatId) ?: return ChatConnectorList.Unknown
         val now = connectors.forLaunch(agent.capabilities)
         if (now.listUnread) return ChatConnectorList.Unknown
         val held = link.request(WsMethods.GetChatMcpServers, SessionIdPayload(chatId)).okOrNull()?.serverIds
+            ?: connectors.givenTo(chatId, agent.id)
             ?: return ChatConnectorList.Unknown
         return if (held.toSet() == now.ids.toSet()) ChatConnectorList.Current else ChatConnectorList.Previous
     }
@@ -129,7 +133,8 @@ class ChatConnectors(
      * Gives [chat] the connectors of now: ends it on its agent and opens it on a fresh one, with
      * its messages (`reloadAgentChat`). An agent that holds no other chat ends too. It runs in the
      * host's scope, so leaving the screen halfway does not leave the chat closed. While something else
-     * decides which agent the chat runs on, like a move to another account, it waits.
+     * decides which agent the chat runs on, like a move to another account, it waits. What is typed
+     * until it is over stays in the queue and goes to the agent the chat has then.
      */
     suspend fun restart(chat: ChatSummary, gate: SwitchGateInputs): RestartResult =
         scope.async { restartInTurn(chat, gate) }.awaitOrNull() ?: noAnswer(chat.id)
@@ -138,20 +143,36 @@ class ChatConnectors(
         (check(chat, gate) as? RestartCheck.Blocked)?.let { return RestartResult.Blocked(it.block) }
         val asked = agents.agentFor(chat.id) ?: return RestartResult.Blocked(RestartBlock.NotOpen)
         _restarting.update { it + chat.id }
+        actions.hold(chat.id)
         try {
             return actions.decideAgent(chat) { start ->
-                val agent = agents.agentFor(chat.id)
-                when {
-                    agent == null -> RestartResult.Blocked(RestartBlock.NotOpen)
-                    // It came while this waited, and started with the connectors of now.
-                    agent.id != asked.id -> RestartResult.Restarted(agent.id, connectors.forLaunch(agent.capabilities))
-                    actions.prompt(chat.id).value.running -> RestartResult.Blocked(RestartBlock.Busy)
-                    else -> restartNow(agent, chat.id, start)
+                try {
+                    decided(chat.id, asked.id, start)
+                } finally {
+                    // The next one in line may send at once, so the queue has to know by then.
+                    actions.release(chat.id)
                 }
             } ?: noAnswer(chat.id)
         } finally {
             _restarting.update { it - chat.id }
         }
+    }
+
+    /** The restart itself, once nobody else decides which agent [chatId] runs on. */
+    private suspend fun decided(chatId: SessionId, asked: AgentId, start: suspend () -> ReopenResult): RestartResult {
+        val prompt = actions.prompt(chatId).value
+        // Paused with something in it: whoever had the chat before got stuck, and that queue waits for them.
+        if (prompt.running || (prompt.route == PromptRoute.Paused && prompt.queued.isNotEmpty())) return RestartResult.Blocked(RestartBlock.Busy)
+        // Again: the one before let the queue go.
+        actions.hold(chatId)
+        // Read right before the agent ends: a new chat can join it at any time, and no watch tells.
+        agents.refresh() ?: return noAnswer(chatId)
+        val agent = agents.agentFor(chatId) ?: return RestartResult.Blocked(RestartBlock.NotOpen)
+        // It came while this waited, and started with the connectors of now.
+        if (agent.id != asked) return RestartResult.Restarted(agent.id, connectors.forLaunch(agent.capabilities))
+        // The answer can take as long as a lost connection, and anyone can start a turn meanwhile.
+        if (actions.busy(chatId) || chatId in agent.workingSessions) return RestartResult.Blocked(RestartBlock.Busy)
+        return restartNow(agent, chatId, start)
     }
 
     private suspend fun restartNow(agent: LiveAgent, chatId: SessionId, start: suspend () -> ReopenResult): RestartResult {

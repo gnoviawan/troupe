@@ -58,7 +58,7 @@ class TokenComposerTest {
             TroupeTheme(dark = dark, reducedMotion = true) {
                 Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) {
                     Box(Modifier.weight(1f)) { if (rows.isNotEmpty()) ChatTranscriptScreen(ChatTranscriptUiState(rows = rows), onEvent = {}) }
-                    ChatComposer(state, onEvent = { state = state.reduce(it) })
+                    ChatComposer(state, onEvent = { state = state.reduce(it) }, opening = rememberComposerOpening(open = true))
                 }
             }
         }
