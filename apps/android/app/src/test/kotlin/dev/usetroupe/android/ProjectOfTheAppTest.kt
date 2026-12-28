@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -69,7 +70,7 @@ class ProjectOfTheAppTest {
         composeRule.waitForIdle()
         header("billing-api").assertIsDisplayed()
         composeRule.onAllNodesWithTag("file-search").assertCountEquals(0)
-        composeRule.onNode(hasContentDescription("Changes", substring = true) and isSelected()).assertDoesNotExist()
+        composeRule.onNode(hasText("All files") and isSelected()).assertIsDisplayed()
     }
 
     @Test
@@ -79,7 +80,7 @@ class ProjectOfTheAppTest {
         app.vms.chat.onWork(WorkEvent.OpenGit)
         composeRule.waitForIdle()
         header("billing-api").assertIsDisplayed()
-        composeRule.onNode(hasContentDescription("Changes", substring = true) and isSelected()).assertIsDisplayed()
+        composeRule.onNode(hasText("Changes", substring = true) and isSelected()).assertIsDisplayed()
     }
 
     private fun openAPullRequestOf(project: String) {
