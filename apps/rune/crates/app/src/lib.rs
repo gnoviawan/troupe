@@ -824,7 +824,7 @@ pub struct State {
     /// Crew Settings → Apps. Not in `crew_ui`, which a new link rebuilds.
     pub(crate) crew_apps: crew::apps::Ui,
     /// Where the browser is on its way through Crew's pages.
-    pub(crate) crew_address: crew::places::Address,
+    pub(crate) crew_address: crew::address::Address,
     pub new_project: new_project::NewProjectUi,
     pub picker: theme_picker::Picker,
     pub palette: palette::PaletteUi,
@@ -1009,7 +1009,7 @@ impl Default for State {
             crew: model::crew::State::default(),
             crew_ui: crew::members::Ui::default(),
             crew_apps: crew::apps::Ui::default(),
-            crew_address: crew::places::Address::default(),
+            crew_address: crew::address::Address::default(),
             new_project: new_project::NewProjectUi::default(),
             picker: theme_picker::Picker::default(),
             palette: palette::PaletteUi::default(),

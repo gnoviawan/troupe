@@ -15,7 +15,7 @@
 //! - The app's route changes are written once per poll, at its end
 //!   ([`State::chat_route_sync`]), after the store effects ran, so a chat route and the route
 //!   it leaves never write two entries.
-//! - The pages of the Crew workspace have addresses of their own (`#/crew/…`, `crew::places`).
+//! - The pages of the Crew workspace have addresses of their own (`#/crew/…`, `crew::address`).
 //!   While one is on screen, only that page decides the URL.
 
 use std::cell::RefCell;

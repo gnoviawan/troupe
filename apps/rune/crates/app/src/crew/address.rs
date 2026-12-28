@@ -314,5 +314,5 @@ impl State {
 }
 
 #[cfg(test)]
-#[path = "places_tests.rs"]
+#[path = "address_tests.rs"]
 mod tests;
