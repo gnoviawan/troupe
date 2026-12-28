@@ -10,7 +10,7 @@ use ui::overlay::{Menu, MenuItem};
 
 use super::code_hire::{Profiles, Start};
 use super::code_tabs::Shown;
-use super::{code_chat, code_hire_brain, editor, look_dialog, routine_panel};
+use super::{code_chat, code_hire_brain, code_home_parts, editor, look_dialog, routine_panel};
 use crate::new_chat::QuickView;
 use crate::{Route, State};
 
@@ -127,6 +127,9 @@ pub fn code_layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, laye
     }
     if hire {
         code_hire_brain::ask_menu(s, t, phone.is_some(), layer);
+    }
+    if home {
+        code_home_parts::more_menu(s, t, phone.is_some(), layer);
     }
     if home || about || on(|page| *page == CrewTab::Activity) {
         routine_panel::layer(s, t, phone, layer);

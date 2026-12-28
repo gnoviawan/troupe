@@ -1,0 +1,59 @@
+//! Snapshot scenes for Crew's pages as tabs in Code, and what the folded section still says.
+
+use model::crew::{CrewPage, WorkspaceMode};
+use model::workspace::CrewTab;
+
+use super::code_rail::FromCode;
+use super::code_scenes::with_project;
+use super::{approval_scenes, scenes, schedule_scenes};
+use crate::State;
+
+/// `crew` in Code, with the rail's section open.
+fn in_code(s: &mut State, crew: fn(&mut State)) {
+    with_project(s);
+    crew(s);
+    s.crew.mode = WorkspaceMode::Code;
+    s.crew.code_rail_collapsed = false;
+    s.crew_ui.place_loaded = true;
+}
+
+/// `--scene code-crew-about`: what there is to know about Mia, beside her chat.
+pub fn code_about_scene(s: &mut State) {
+    in_code(s, scenes::simple_scene);
+    s.show_home_chat_in_code("crew-mia");
+    s.open_about_here("mia");
+}
+
+/// `--scene code-crew-activity`: what the crew did, in a tab beside Crew's page.
+pub fn code_activity_scene(s: &mut State) {
+    in_code(s, schedule_scenes::activity_scene);
+    s.open_crew_home();
+    s.open_code_page(CrewTab::Activity);
+}
+
+/// `--scene code-crew-folded`: the section is closed and says how many things need the user.
+pub fn code_folded_scene(s: &mut State) {
+    in_code(s, approval_scenes::today_waiting_scene);
+    s.crew.code_rail_collapsed = true;
+}
+
+/// `--scene code-crew-working`: Mia at work in her chat, in Code.
+pub fn code_working_scene(s: &mut State) {
+    in_code(s, scenes::working_scene);
+    s.show_home_chat_in_code("crew-mia");
+}
+
+/// `--scene code-crew-palette`: the palette finds a teammate and a group over the commands.
+pub fn code_palette_scene(s: &mut State) {
+    super::code_scenes::code_home_scene(s);
+    s.open_palette(false);
+    s.palette.query = rune::TextEdit::new("o");
+}
+
+/// `--scene code-crew-settings`: Crew's settings opened from Code, with the way back to it.
+pub fn code_settings_scene(s: &mut State) {
+    scenes::approval_settings_scene(s);
+    s.crew_ui.from_code = Some(FromCode {
+        page: CrewPage::Settings,
+    });
+}

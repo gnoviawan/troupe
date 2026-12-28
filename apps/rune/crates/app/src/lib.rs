@@ -222,6 +222,8 @@ mod crew_code_rail_tests;
 #[cfg(test)]
 mod crew_code_home_tests;
 #[cfg(test)]
+mod crew_code_tabs_tests;
+#[cfg(test)]
 mod crew_approval_settings_tests;
 #[cfg(test)]
 mod crew_fidelity_tests;
@@ -1826,6 +1828,12 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-group", crew::code_group_scene),
             ("code-crew-group-settings", crew::code_group_settings_scene),
             ("code-crew-new-group", crew::code_new_group_scene),
+            ("code-crew-about", crew::code_about_scene),
+            ("code-crew-activity", crew::code_activity_scene),
+            ("code-crew-folded", crew::code_folded_scene),
+            ("code-crew-palette", crew::code_palette_scene),
+            ("code-crew-settings", crew::code_settings_scene),
+            ("code-crew-working", crew::code_working_scene),
         ],
         min_size: Some((360.0, 400.0)),
         ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, view)

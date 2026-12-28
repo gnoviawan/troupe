@@ -1,5 +1,6 @@
 //! What Crew's page in Code draws: how to start a crew (mockup 46), or who is on it, what needs
-//! the user and what runs next (mockup 47). The live parts are Today's own.
+//! the user and what runs next (mockup 47). The live parts are Today's own. The groups, the latest of
+//! Activity and the ⋯ are in `code_home_parts`.
 
 use model::crew::CrewMemberView;
 use model::crew_asks::Level;
@@ -16,24 +17,26 @@ use ui::{Button, ButtonSize, ButtonVariant};
 use super::code_hire::{Profiles, Start};
 use super::code_home::crew_shortcut;
 use super::routines::RunsOf;
-use super::{approval_card, local_time, member_view, rail, today, today_routines};
+use super::{approval_card, code_home_parts, member_view, rail, today, today_routines};
 use crate::State;
 use crate::ids::now_ms;
 
 /// From here "Coming up" stands beside the members.
 const SPLIT: f32 = 860.0;
-/// Under this the table keeps only the name and the status.
-const WIDE_ROWS: f32 = 620.0;
-const RUNS_ON: f32 = 150.0;
-const TODAY: f32 = 70.0;
-const STATUS: f32 = 110.0;
+const NEXT: f32 = 300.0;
+const GAP: f32 = 20.0;
+const SIDE: f32 = 40.0;
+/// Under this the table keeps only the name, and the status while there is one.
+const WIDE_ROWS: f32 = 600.0;
+const RUNS_ON: f32 = 110.0;
+const TODAY: f32 = 60.0;
 
 pub(super) fn page(s: &State, t: &'static Tokens, phone: bool) -> El {
     let width = s.crew_ui.pane_width.get();
     let (side, top, max) = match (phone, s.crew.members.is_empty()) {
         (true, _) => (16.0, 8.0, f32::MAX),
-        (false, true) => (40.0, 56.0, 960.0),
-        (false, false) => (40.0, 28.0, 1120.0),
+        (false, true) => (SIDE, 56.0, 960.0),
+        (false, false) => (SIDE, 28.0, 1120.0),
     };
     let body = if let Some(reason) = &s.crew.unavailable {
         member_view::unavailable(t, reason, phone)
@@ -68,7 +71,7 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool) -> El {
         )
 }
 
-fn small(phone: bool) -> f32 {
+pub(super) fn small(phone: bool) -> f32 {
     if phone { 15.0 } else { 12.0 }
 }
 
@@ -83,9 +86,9 @@ fn heading(t: &Tokens, about: String, phone: bool) -> El {
         .child(quiet(t, about, phone).key("code-crew-home-about"))
 }
 
-fn workspace_button(s: &State, t: &'static Tokens, phone: bool) -> El {
-    let mut button = Button::new("Open Crew workspace")
-        .variant(ButtonVariant::Secondary)
+fn workspace_button(s: &State, t: &'static Tokens, words: &'static str, variant: ButtonVariant, phone: bool) -> El {
+    let mut button = Button::new(words)
+        .variant(variant)
         .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm });
     if !phone {
         button = button.trailing(
@@ -94,7 +97,7 @@ fn workspace_button(s: &State, t: &'static Tokens, phone: bool) -> El {
     }
     button
         .build(t)
-        .label("Open Crew workspace")
+        .label(words)
         .key("code-crew-open-workspace")
         .on_press(|s: &mut State| s.switch_workspace(model::crew::WorkspaceMode::Crew))
 }
@@ -162,7 +165,7 @@ fn first_run(s: &State, t: &'static Tokens, pick: Start, stacked: bool, phone: b
         t,
         Start::Blank,
         pick,
-        chip(glyph(&i::FILE_TEXT), "ROLE.md".to_owned()),
+        row().h(32.0).items_center().child(icon(&i::EDIT, 20.0).color(c.muted_foreground).a11y_hidden()),
         "Blank",
         "Name it and write the role yourself.".to_owned(),
         phone,
@@ -173,7 +176,7 @@ fn first_run(s: &State, t: &'static Tokens, pick: Start, stacked: bool, phone: b
         row().gap(12.0).items_stretch().children(cards.into_iter().map(|card| card.grow(1.0).flex_basis(0.0).min_w(0.0)))
     };
     let blocked = s.crew.hire_blocked();
-    let go = Button::new("Continue")
+    let go = Button::new("Hire someone")
         .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
         .disabled(blocked.is_some() || s.crew_ui.mutation_pending)
         .build(t)
@@ -187,7 +190,7 @@ fn first_run(s: &State, t: &'static Tokens, pick: Start, stacked: bool, phone: b
         .key("code-crew-first-run")
         .w_full()
         .gap(20.0)
-        .child(heading(t, "Named helpers with a role, their own apps, memory and routines.".to_owned(), phone))
+        .child(heading(t, "Teammates with a role, their own apps, memory and routines.".to_owned(), phone))
         .child(cards.key("code-crew-starts").w_full())
         .child(
             row()
@@ -195,14 +198,8 @@ fn first_run(s: &State, t: &'static Tokens, pick: Start, stacked: bool, phone: b
                 .gap(12.0)
                 .flex_wrap()
                 .items_center()
-                .child(
-                    quiet(t, "Your crew has a workspace of its own, in plain words.", phone)
-                        .grow(1.0)
-                        .flex_basis(0.0)
-                        .min_w(200.0),
-                )
-                .child(workspace_button(s, t, phone))
-                .child(go),
+                .child(go)
+                .child(workspace_button(s, t, "Have a look at the Crew workspace", ButtonVariant::Ghost, phone)),
         )
 }
 
@@ -249,7 +246,7 @@ enum Doing {
     Paused,
     NeedsYou,
     Working,
-    Idle,
+    Free,
 }
 
 fn doing(s: &State, m: &CrewMemberView) -> Doing {
@@ -261,7 +258,7 @@ fn doing(s: &State, m: &CrewMemberView) -> Doing {
     } else if busy {
         Doing::Working
     } else {
-        Doing::Idle
+        Doing::Free
     }
 }
 
@@ -269,7 +266,7 @@ fn members(s: &State, t: &'static Tokens, width: f32, phone: bool) -> El {
     let working = s.crew.members.iter().filter(|m| doing(s, m) == Doing::Working).count();
     let waiting = today::things_waiting(s);
     let count = s.crew.members.len();
-    let mut words = vec![format!("{count} member{}", if count == 1 { "" } else { "s" })];
+    let mut words = vec![format!("{count} teammate{}", if count == 1 { "" } else { "s" })];
     if waiting > 0 {
         words.push(format!("{waiting} need{} you", if waiting == 1 { "s" } else { "" }));
     }
@@ -282,7 +279,10 @@ fn members(s: &State, t: &'static Tokens, width: f32, phone: bool) -> El {
         .flex_wrap()
         .items_center()
         .child(heading(t, words.join(" · "), phone).grow(1.0).flex_basis(0.0).min_w(180.0))
-        .child(workspace_button(s, t, phone));
+        .child(workspace_button(s, t, "Open Crew workspace", ButtonVariant::Secondary, phone))
+        .child(code_home_parts::more_button(s, t, phone));
+    let split = !phone && width >= SPLIT;
+    let room = width.min(1120.0) - 2.0 * SIDE - if split { NEXT + GAP } else { 0.0 };
     let asks = approval_card::today_group(s, t, phone);
     let nothing = asks.is_none();
     let left = col()
@@ -291,26 +291,27 @@ fn members(s: &State, t: &'static Tokens, width: f32, phone: bool) -> El {
         .children(if phone { super::code_rail::opening(s, t, true) } else { Vec::new() })
         .children(asks)
         .children(nothing.then(|| quiet(t, "Nothing needs you right now.", phone)))
-        .child(table(s, t, !phone && width >= WIDE_ROWS, phone))
-        .children(groups(s, t, phone));
+        .child(table(s, t, !phone && room >= WIDE_ROWS, phone))
+        .children(code_home_parts::groups(s, t, phone))
+        .children(code_home_parts::latest(s, t, phone));
     let next = boxed(t, "code-crew-coming-up").child(card_title(t, "Coming up", phone)).children(
         today_routines::coming_up_rows(s, t, phone)
             .into_iter()
             .map(|line| row().w_full().px(16.0).py(4.0).border_sides([1.0, 0.0, 0.0, 0.0], t.colors.border).child(line.grow(1.0).min_w(0.0))),
     );
-    let columns = if !phone && width >= SPLIT {
-        row().gap(20.0).items_start().child(left.grow(1.0)).child(next.w(300.0))
+    let columns = if split {
+        row().gap(GAP).items_start().child(left.grow(1.0)).child(next.w(NEXT))
     } else {
-        col().gap(20.0).child(left.w_full()).child(next.w_full())
+        col().gap(GAP).child(left.w_full()).child(next.w_full())
     };
     col().key("code-crew-members").w_full().gap(20.0).child(head).child(columns.w_full())
 }
 
-fn boxed(t: &Tokens, key: &str) -> El {
+pub(super) fn boxed(t: &Tokens, key: &str) -> El {
     col().key(key.to_owned()).radius(12.0).fill(t.colors.card).border(1.0, t.colors.border)
 }
 
-fn card_title(t: &Tokens, title: &str, phone: bool) -> El {
+pub(super) fn card_title(t: &Tokens, title: &str, phone: bool) -> El {
     row().w_full().h(44.0).px(16.0).items_center().child(
         text(title.to_owned())
             .font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0))
@@ -340,7 +341,7 @@ fn runs_today(s: &State, member: &str) -> Option<String> {
 fn table(s: &State, t: &'static Tokens, wide: bool, phone: bool) -> El {
     let c = &t.colors;
     let rule = |e: El| e.border_sides([1.0, 0.0, 0.0, 0.0], c.border);
-    let title = card_title(t, "Members", phone).child(
+    let title = card_title(t, "Teammates", phone).child(
         Button::new("Settings in Crew")
             .variant(ButtonVariant::Ghost)
             .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
@@ -356,7 +357,7 @@ fn table(s: &State, t: &'static Tokens, wide: bool, phone: bool) -> El {
             .child(word("Name").grow(1.0).flex_basis(0.0))
             .child(word("Runs on").w(RUNS_ON))
             .child(word("Today").w(TODAY).align(rune::Align::End))
-            .child(word("Status").w(STATUS).align(rune::Align::End))
+            .child(word("Status").grow(1.2).flex_basis(0.0))
     });
     // The column names stand on the first row with no rule between.
     let rows = s.crew.members.iter().enumerate().map(|(n, m)| {
@@ -366,48 +367,6 @@ fn table(s: &State, t: &'static Tokens, wide: bool, phone: bool) -> El {
     boxed(t, "code-crew-table").w_full().clip_rounded(12.0).child(title).children(head).children(rows)
 }
 
-/// The crew's groups. None before the first one.
-fn groups(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
-    let c = &t.colors;
-    let groups = super::group_rail::listed(s);
-    if groups.is_empty() {
-        return None;
-    }
-    let line = |words: String, weight: f32, ink: rune::Color| {
-        text(words).font(sans(small(phone), weight, if phone { 20.0 } else { 16.0 })).color(ink).single_line().truncate()
-    };
-    let rows = groups.into_iter().map(|group| {
-        let about = group.summary(&s.crew.members);
-        let working = s.crew_ui.rooms.running(&group.id) > 0;
-        let id = group.id.clone();
-        row()
-            .key(format!("code-crew-group-{}", group.id))
-            .role("button")
-            .label(format!("Open {}. {about}", group.name))
-            .w_full()
-            .min_h(if phone { 60.0 } else { 48.0 })
-            .px(16.0)
-            .py(4.0)
-            .gap(10.0)
-            .items_center()
-            .border_sides([1.0, 0.0, 0.0, 0.0], c.border)
-            .focusable(true)
-            .focus_ring(2.0, -2.0, c.focus_ring)
-            .hover(c.row_hover)
-            .child(super::group_faces::faces(s, &group, if phone { 32.0 } else { 24.0 }, c.card))
-            .child(
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .child(line(group.name.clone(), 500.0, c.foreground))
-                    .child(line(about, 400.0, c.muted_foreground)),
-            )
-            .children(working.then(|| line("Working".to_owned(), 400.0, c.muted_foreground)))
-            .on_press(move |s: &mut State| s.open_group_here(&id))
-    });
-    Some(boxed(t, "code-crew-groups").w_full().clip_rounded(12.0).child(card_title(t, "Groups", phone)).children(rows))
-}
-
 fn member_row(s: &State, t: &'static Tokens, m: &CrewMemberView, wide: bool, phone: bool) -> El {
     let c = &t.colors;
     let line = |words: String, weight: f32, ink: rune::Color| {
@@ -415,12 +374,19 @@ fn member_row(s: &State, t: &'static Tokens, m: &CrewMemberView, wide: bool, pho
     };
     let doing = doing(s, m);
     let now = happening(s, m, doing);
+    // A narrow row has no column for what a free teammate did, so it stands under the name.
+    let under = if wide || doing != Doing::Free { m.job.clone() } else { now.clone() };
     let name = col()
         .grow(1.0)
         .flex_basis(0.0)
         .min_w(0.0)
         .child(line(m.name.clone(), 500.0, c.foreground))
-        .children((!m.job.is_empty()).then(|| line(m.job.clone(), 400.0, c.muted_foreground)));
+        .children((!under.is_empty()).then(|| line(under, 400.0, c.muted_foreground)));
+    let state = match status(t, m, doing, phone) {
+        Some(state) if wide => Some(row().grow(1.2).flex_basis(0.0).min_w(0.0).child(state)),
+        Some(state) => Some(state.shrink_by(0.0)),
+        None => wide.then(|| line(now.clone(), 400.0, c.muted_foreground).grow(1.2).flex_basis(0.0).min_w(0.0)),
+    };
     let id = m.id.clone();
     row()
         .key(format!("code-crew-row-{}", m.id))
@@ -437,16 +403,36 @@ fn member_row(s: &State, t: &'static Tokens, m: &CrewMemberView, wide: bool, pho
         .hover(c.row_hover)
         .child(member_view::avatar(s, m, if phone { 32.0 } else { 24.0 }, Motion::Ambient))
         .child(name)
-        .children(wide.then(|| row().w(RUNS_ON).child(super::code_chat::member_runs(s, t, m, false).fill(c.card).px(0.0))))
+        .children(wide.then(|| {
+            line(runs_on(s, m), 400.0, c.muted_foreground).w(RUNS_ON).key(format!("code-crew-ai-{}", m.id))
+        }))
         .children(wide.then(|| {
             let runs = runs_today(s, &m.id).unwrap_or_default();
             line(runs, 400.0, c.muted_foreground).w(TODAY).align(rune::Align::End).key(format!("code-crew-runs-{}", m.id))
         }))
-        .child(row().w(STATUS).justify_end().child(status(t, m, doing, phone)))
+        .children(state)
         .on_press(move |s: &mut State| s.open_code_crew_member(&id))
 }
 
-/// One line on what happens now: what they ask, that they are at work, or what runs next.
+/// The name of the AI a teammate thinks with, as its user knows it. Nothing for one this device has
+/// no name for.
+fn runs_on(s: &State, m: &CrewMemberView) -> String {
+    let brain = m.rest.get("brain").and_then(|brain| brain.get("agentId"));
+    let agent = brain.and_then(serde_json::Value::as_str).unwrap_or_default();
+    let name = s.session.composer.agents.iter().find(|a| a.id == agent).map_or("", |a| a.name.as_str());
+    model::setup::agents::crew_name(agent, name)
+}
+
+/// The last routine they finished this week: "Finished Weekly report, 2 h ago".
+fn finished(s: &State, member: &str) -> Option<String> {
+    let runs = s.crew_ui.routines.runs(&RunsOf::Week)?;
+    let done = runs.rows.iter().filter(|run| run.member_id == member && run.status == RunStatus::Succeeded);
+    let last = done.max_by_key(|run| run.at()).filter(|run| !run.routine_name.is_empty())?;
+    let age = model::crew_requests::age(last.at().max(0) as u64, now_ms() as u64);
+    Some(format!("Finished {}, {age}", last.routine_name))
+}
+
+/// One line on what happens now: what they ask, that they are at work, or what they did last.
 fn happening(s: &State, m: &CrewMemberView, doing: Doing) -> String {
     match doing {
         Doing::Paused => "Starts nothing while paused".to_owned(),
@@ -457,26 +443,20 @@ fn happening(s: &State, m: &CrewMemberView, doing: Doing) -> String {
             .pending()
             .find(|r| s.crew_approval_member(r).is_some_and(|x| x.id == m.id))
             .map_or_else(|| "Waiting for your answer".to_owned(), |r| r.title.clone()),
-        Doing::Idle => {
-            let now = now_ms() as i64;
-            let next = s.crew_ui.routines.list.coming_up(now, 1, |id, at| id != m.id || super::routine_parts::held(s, id, at));
-            match next.first() {
-                Some((at, routine)) => format!("{}, {}", routine.name, local_time::slot(*at, now)),
-                None if model::crew_intro::is_new(m, &s.rail.live.activity, now_ms() as u64) => "Just hired".to_owned(),
-                None => "Nothing right now".to_owned(),
-            }
-        }
+        Doing::Free if model::crew_intro::is_new(m, &s.rail.live.activity, now_ms() as u64) => "Just joined".to_owned(),
+        Doing::Free => finished(s, &m.id).unwrap_or_else(|| "Free".to_owned()),
     }
 }
 
-fn status(t: &Tokens, m: &CrewMemberView, doing: Doing, phone: bool) -> El {
+/// None while they are free: [`happening`] has words for that.
+fn status(t: &Tokens, m: &CrewMemberView, doing: Doing, phone: bool) -> Option<El> {
     let c = &t.colors;
     let word = |words: &str, ink: rune::Color, weight: f32| {
         text(words.to_owned()).font(sans(small(phone), weight, 16.0)).color(ink).single_line()
     };
-    match doing {
+    Some(match doing {
+        Doing::Free => return None,
         Doing::Paused => word("Paused", c.muted_foreground, 400.0),
-        Doing::Idle => word("Idle", c.muted_foreground, 400.0),
         Doing::Working => row()
             .gap(6.0)
             .items_center()
@@ -496,5 +476,5 @@ fn status(t: &Tokens, m: &CrewMemberView, doing: Doing, phone: bool) -> El {
             .fill(c.warning.alpha(0.10))
             .child(el().size(6.0, 6.0).radius(3.0).fill(c.warning))
             .child(word("Needs you", c.warning, 500.0)),
-    }
+    })
 }
