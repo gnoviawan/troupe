@@ -134,10 +134,11 @@ impl State {
 
 /// What the turn with the chat's own id `turn` left behind, for under its answer: the job it goes on
 /// with, a routine it suggested, then what it left in the notes. None when it left nothing. One
-/// question at a time: a routine waits until the job is over.
-fn under(s: &State, look: Look, chat: &str, turn: &str, placed: impl Fn(&str) -> bool) -> Option<El> {
+/// question at a time: a routine waits until the job is over. `folds` is whether the page folds the
+/// earlier rounds of a job away.
+fn under(s: &State, look: Look, chat: &str, turn: &str, folds: bool, placed: impl Fn(&str) -> bool) -> Option<El> {
     let noted = in_notes(s, look, chat, turn, &placed);
-    let works = super::works_card::under(s, look, chat, turn);
+    let works = super::works_card::under(s, look, chat, turn, folds);
     let suggested = if s.crew_ui.works.stands_open(chat, turn) { None } else { super::suggested::under(s, look, chat, turn, placed) };
     let mut left: Vec<El> = [works, suggested, noted].into_iter().flatten().collect();
     if left.len() < 2 {
@@ -295,7 +296,8 @@ impl<'a> Told<'a> {
     }
 
     fn line(&self, turn: &str) -> Option<El> {
-        let line = under(self.s, self.look, self.chat, turn, |id| has_turn(self.messages, id))?;
+        let folds = !self.s.crew.detailed && !self.s.crew.only_to_read(self.chat);
+        let line = under(self.s, self.look, self.chat, turn, folds, |id| has_turn(self.messages, id))?;
         Some(line.pl(if self.look.phone { 0.0 } else { super::transcript::FACE + 12.0 }))
     }
 }
@@ -308,7 +310,7 @@ fn entry(turn: &str) -> Option<&str> {
 /// The line under a teammate's answer in a group.
 pub(super) fn in_group(p: &Page, turn: &Turn) -> Option<El> {
     let (chat, own) = turn.chat_id.as_deref().zip(turn.chat_turn_id.as_deref())?;
-    under(p.s, p.look(), chat, own, |id| entry(id).is_some_and(|id| p.room.room.turn(id).is_some()))
+    under(p.s, p.look(), chat, own, !p.detailed(), |id| entry(id).is_some_and(|id| p.room.room.turn(id).is_some()))
 }
 
 impl State {
@@ -326,7 +328,7 @@ pub(crate) fn member_noted(s: &State, session: Option<&str>) -> Option<Noted<Sta
     s.crew_chat_member(&session)?;
     Some(std::rc::Rc::new(move |s: &State, t: &'static theme::Tokens, asked: &str, phone: bool| {
         let messages = s.session.chat.acp.messages.get(&session).map_or(&[][..], Vec::as_slice);
-        under(s, Look { t, phone }, &session, &turn_id(asked)?, |id| has_turn(messages, id))
+        under(s, Look { t, phone }, &session, &turn_id(asked)?, !s.crew.only_to_read(&session), |id| has_turn(messages, id))
     }))
 }
 
