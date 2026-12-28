@@ -19,7 +19,7 @@ const UPSERT: &str = "crew_group_upsert";
 const DELETE: &str = "crew_group_delete";
 const OLDER: &str = "Your computer has an older Troupe, so teammates in a group may not ask you first.";
 
-fn live(scene: fn(&mut State)) -> State {
+pub(crate) fn live(scene: fn(&mut State)) -> State {
     let mut s = State::default();
     scene(&mut s);
     s.session.status = client::link::Status::Live;
@@ -27,17 +27,17 @@ fn live(scene: fn(&mut State)) -> State {
 }
 
 /// The host's whole view with these groups, as every group command answers.
-fn view(s: &State, groups: &Value) -> Value {
+pub(crate) fn view(s: &State, groups: &Value) -> Value {
     json!({ "members": s.crew.members, "groups": groups })
 }
 
-fn frame(s: &mut State, groups: &Value) {
+pub(crate) fn frame(s: &mut State, groups: &Value) {
     let delta = view(s, groups);
     s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: String::new(), delta });
 }
 
 /// Shop team as the scene has it, with some fields changed.
-fn shop(changes: Value) -> Value {
+pub(crate) fn shop(changes: Value) -> Value {
     let mut group = json!({
         "id": "shop-team", "name": "Shop team", "members": ["nina", "raka", "mia", "bima"], "lead": "nina",
         "brief": "We roast on Tuesday.", "hopCap": 3, "approvals": "ask", "archived": false,
@@ -49,14 +49,14 @@ fn shop(changes: Value) -> Value {
 }
 
 /// About Shop team, on a live link.
-fn about() -> State {
+pub(crate) fn about() -> State {
     let mut s = live(crew::group_about_scene);
     frame(&mut s, &json!([shop(json!({}))]));
     s
 }
 
 /// The form with a name and two members.
-fn filled() -> State {
+pub(crate) fn filled() -> State {
     let mut s = live(crew::group_empty_rail_scene);
     s.new_group();
     let draft = s.crew_ui.groups.draft.as_mut().expect("the form");
@@ -66,23 +66,23 @@ fn filled() -> State {
     s
 }
 
-fn page(s: &State) -> Option<&str> {
+pub(crate) fn page(s: &State) -> Option<&str> {
     match &s.crew.crew_page {
         CrewPage::Group { id } => Some(id),
         _ => None,
     }
 }
 
-fn says(rt: &Runtime<State>, words: &str) -> bool {
+pub(crate) fn says(rt: &Runtime<State>, words: &str) -> bool {
     rt.elements().iter().any(|e| e.text.as_deref() == Some(words) && !e.exiting)
 }
 
 /// Some text on screen has these words in it.
-fn tells(rt: &Runtime<State>, words: &str) -> bool {
+pub(crate) fn tells(rt: &Runtime<State>, words: &str) -> bool {
     rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains(words)) && !e.exiting)
 }
 
-fn disabled(rt: &Runtime<State>, key: &str) -> bool {
+pub(crate) fn disabled(rt: &Runtime<State>, key: &str) -> bool {
     rt.elements()
         .iter()
         .find(|e| e.key.as_deref() == Some(key) && !e.exiting)
@@ -90,7 +90,7 @@ fn disabled(rt: &Runtime<State>, key: &str) -> bool {
         .disabled
 }
 
-fn update(rt: &mut Runtime<State>, change: impl FnOnce(&mut State)) {
+pub(crate) fn update(rt: &mut Runtime<State>, change: impl FnOnce(&mut State)) {
     rt.update_if(|s, _| {
         change(s);
         true
@@ -339,14 +339,17 @@ fn a_group_is_renamed_from_its_page() {
     tap(&mut rt, "crew-group-rename");
     rt.key(KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
     rt.frame(0.048);
-    let typed = rt.state.crew_ui.groups.name.as_ref().map(|edit| edit.text.clone());
+    let typed = rt.state.crew_ui.groups.name.as_ref().map(|name| name.edit.text.clone());
     assert_ne!(typed.as_deref(), Some("Shop team"), "the name takes the keyboard when it opens");
-    update(&mut rt, |s| s.crew_ui.groups.name = Some(TextEdit::new("   ")));
+    let write = |s: &mut State, words: &str| s.crew_ui.groups.name.as_mut().expect("the field").edit = TextEdit::new(words);
+    update(&mut rt, |s| write(s, "   "));
     assert!(disabled(&rt, "crew-group-rename-save"), "a group has a name");
-    update(&mut rt, |s| s.crew_ui.groups.name = Some(TextEdit::new(" Front shop ")));
+    update(&mut rt, |s| write(s, " Front shop "));
     tap(&mut rt, "crew-group-rename-save");
     let group = &calls(&rt.state, UPSERT)[0].1["group"];
     assert_eq!((group["id"].as_str(), group["name"].as_str()), (Some("shop-team"), Some("Front shop")));
+    let saved = view(&rt.state, &json!([shop(json!({"name": "Front shop"}))]));
+    update(&mut rt, |s| answer(s, UPSERT, Ok(saved)));
     assert!(says(&rt, "About Front shop"));
 }
 
@@ -354,7 +357,7 @@ fn a_group_is_renamed_from_its_page() {
 fn deleting_a_group_asks_first_and_goes_to_today() {
     let mut rt = runtime_with(about(), DESKTOP);
     tap_settled(&mut rt, "crew-group-delete");
-    assert!(says(&rt, "Its conversation is deleted. What teammates did in other chats stays."));
+    assert!(says(&rt, "Work under way here stops. Its conversation is deleted. What teammates did in other chats stays."));
     assert!(calls(&rt.state, DELETE).is_empty());
     tap(&mut rt, "confirm");
     let sent = calls(&rt.state, DELETE);

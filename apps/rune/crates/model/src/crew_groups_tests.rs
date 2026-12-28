@@ -141,6 +141,22 @@ fn a_member_is_added_once() {
 }
 
 #[test]
+fn a_member_who_comes_back_stands_and_leads_as_before() {
+    let back = |id: &str, at, led| Change::PutBack { id: id.into(), at, led };
+    let mut g = shop();
+    g.apply(&Change::Remove("nina".into()));
+    assert_eq!(g.lead, None);
+    g.apply(&back("nina", 0, true));
+    assert_eq!(g, shop());
+    g.apply(&back("nina", 2, false));
+    assert_eq!(g, shop(), "nothing to bring back");
+    g.apply(&Change::Remove("nina".into()));
+    g.apply(&Change::Lead(Some("mia".into())));
+    g.apply(&back("nina", 9, true));
+    assert_eq!((g.members.last().map(String::as_str), g.lead.as_deref()), (Some("nina"), Some("mia")), "Mia leads by now");
+}
+
+#[test]
 fn archived_groups_are_kept_apart() {
     let mut old = shop();
     old.id = "month-end".into();

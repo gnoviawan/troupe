@@ -238,6 +238,8 @@ mod crew_group_page_tests;
 #[cfg(test)]
 mod crew_group_tab_tests;
 #[cfg(test)]
+mod crew_group_undo_tests;
+#[cfg(test)]
 mod crew_handoffs_tests;
 #[cfg(test)]
 mod crew_rooms_tests;
@@ -1797,6 +1799,13 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-about-phone", crew::group_about_phone_scene),
             ("crew-group-about-asks", crew::group_about_asks_scene),
             ("crew-group-empty-rail", crew::group_empty_rail_scene),
+            ("crew-group-archive-undo", crew::group_archive_undo_scene),
+            ("crew-group-archived", crew::group_archived_scene),
+            ("crew-group-changed", crew::group_changed_scene),
+            ("crew-group-delete-working", crew::group_delete_working_scene),
+            ("crew-group-lead-removed", crew::group_lead_removed_scene),
+            ("crew-group-new-at-once", crew::group_new_at_once_scene),
+            ("crew-group-throw-away", crew::group_throw_away_scene),
             ("crew-group", crew::group_chat_scene),
             ("crew-group-phone", crew::group_chat_phone_scene),
             ("crew-group-window-buttons", crew::group_window_buttons_scene),
