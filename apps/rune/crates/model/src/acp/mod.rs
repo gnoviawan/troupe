@@ -861,7 +861,8 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
                 display_blocks: Some(options.display_blocks.clone().unwrap_or(blocks.clone())),
                 account_chat_id: None,
             };
-            if !state.send_into_armed_switch(&session_id, pending, &mut fx) {
+            // A launch's first prompt was written for the agent that the chat started with.
+            if options.leads_queue || !state.send_into_armed_switch(&session_id, pending, &mut fx) {
                 state.send_prompt(&session_id, blocks, options, env, &mut fx);
             }
         }
