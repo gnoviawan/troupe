@@ -523,9 +523,13 @@ class ConnectorPagesTest {
 
     @Test
     fun aKeyInAReviewedAddressIsUnderDotsUntilItIsTapped() {
-        val facts = listOf(InstallFact("Connects to", "https://mcp.example.com/mcp?key=abc", code = true))
+        val facts = listOf(
+            InstallFact("Connects to", "https://mcp.example.com/mcp?key=abc", code = true),
+            InstallFact("Reads", "HTTPS://docs.example.com/?key=def", code = true),
+        )
         link(ConnectorForm(review = ReviewUi("Add Example?", facts, emptyList())))
         composeRule.onNodeWithText("https://mcp.example.com/mcp?key=abc").assertDoesNotExist()
+        composeRule.onNodeWithText("HTTPS://docs.example.com/?•••••••").assertIsDisplayed()
         composeRule.onNodeWithText("https://mcp.example.com/mcp?•••••••").performClick()
         composeRule.onNodeWithText("https://mcp.example.com/mcp?key=abc").assertIsDisplayed()
     }

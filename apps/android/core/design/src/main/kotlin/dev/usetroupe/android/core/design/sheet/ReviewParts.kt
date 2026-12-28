@@ -47,7 +47,7 @@ fun ReviewFact(label: String, value: String, modifier: Modifier = Modifier, code
 @Composable
 fun CoveredFact(label: String, value: String, code: Boolean = false) {
     val whole = visible(value)
-    val covered = if (value.startsWith("http")) keyCovered(whole) else whole
+    val covered = if (value.startsWith("http", ignoreCase = true)) keyCovered(whole) else whole
     var open by remember(whole) { mutableStateOf(false) }
     if (open || covered == whole) {
         ReviewFact(label, whole, code = code)

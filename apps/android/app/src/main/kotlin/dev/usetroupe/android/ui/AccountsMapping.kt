@@ -270,7 +270,7 @@ object AccountsMapping {
             levels = settings.maxDepth,
             profiles = settings.profiles.map(::subagentKind),
             // `asks_less` (`src-tauri/src/web/ws/subagents.rs`) reads the saved kinds only.
-            asksLess = settings.profiles.any { it.enabled && !it.implicit && !it.asksFirst },
+            asksLess = settings.profiles.any { !it.implicit && ApprovalReach.asksLess(it) },
         )
 
     private fun subagentKind(profile: SubagentProfile): SubagentKind {

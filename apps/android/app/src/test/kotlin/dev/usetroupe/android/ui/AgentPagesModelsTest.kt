@@ -269,6 +269,16 @@ class AgentPagesModelsTest {
     }
 
     @Test
+    fun aSavedKindWhoseModeAsksLessCountsAlsoWhenItsRequestsAreAsked() = runTest(main.dispatcher) {
+        val host = AccountFrames.studio()
+        host.answer("subagent_settings_get", AccountFrames.subagents(enabled = false).replace("\"allowAll\"", "\"ask\""))
+        assertFalse(subagents(host).rules.asksLess)
+        val further = AccountFrames.subagents(enabled = false).replace("\"allowAll\"", "\"ask\"").replace("\"mode\":null", "\"mode\":\"agent-full-access\"")
+        host.answer("subagent_settings_get", further)
+        assertTrue(subagents(host).rules.asksLess)
+    }
+
+    @Test
     fun aPhoneThatMayNotApprovePutsTheSwitchBackAndSaysWhy() = runTest(main.dispatcher) {
         val host = AccountFrames.studio().apply { answer("subagent_settings_get", AccountFrames.subagents(enabled = false)) }
         val vm = subagents(host)
