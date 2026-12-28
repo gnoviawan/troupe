@@ -39,7 +39,7 @@ import kotlinx.coroutines.delay
 internal const val COPIED_TICK_MS = 1500L
 
 /**
- * `IconActionButton` (`components/ui/icon-action-button.tsx:48-63`): a [size] visual slot with a
+ * `IconActionButton` (`components/ui/icon-action-button.tsx:48-63`): a [size] wide and [height] high visual slot with a
  * [glyph] icon, `muted-foreground`, pressed `foreground` on `row-hover`; disabled
  * `disabled-foreground`. Compose widens a small pointer target to the 48dp touch minimum by
  * itself, which stands in for the web's 44px `::after` hit ring.
@@ -52,6 +52,7 @@ internal fun IconAction(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     size: Dp = 24.dp,
+    height: Dp = size,
     glyph: Dp = 14.dp,
     tint: androidx.compose.ui.graphics.Color? = null,
 ) {
@@ -66,7 +67,7 @@ internal fun IconAction(
     }
     Box(
         modifier
-            .size(size)
+            .size(width = size, height = height)
             .clip(TroupeRadii.MdShape)
             .background(if (pressed && enabled) colors.foreground.copy(alpha = 0.06f) else androidx.compose.ui.graphics.Color.Transparent)
             .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
@@ -87,6 +88,7 @@ internal fun CopyAction(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     size: Dp = 24.dp,
+    height: Dp = size,
     glyph: Dp = 14.dp,
     label: String = "Copy",
 ) {
@@ -121,6 +123,7 @@ internal fun CopyAction(
             },
             enabled = enabled,
             size = size,
+            height = height,
             glyph = glyph,
             tint = if (isCopied) success else null,
         )

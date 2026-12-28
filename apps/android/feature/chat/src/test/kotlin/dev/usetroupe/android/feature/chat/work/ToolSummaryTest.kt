@@ -147,6 +147,22 @@ class ToolSummaryTest {
     }
 
     @Test
+    fun theShortWordsHaveOneSumForTheFilesThatChanged() {
+        fun edit(path: String, created: Boolean = false) =
+            call(ToolKind.Edit, content = listOf(ToolCallContent.Diff(path = path, oldText = if (created) null else "1\n", newText = "2\n")))
+        val changes = listOf(edit("a"), edit("b"), edit("c"), edit("d", created = true), edit("e", created = true), call(ToolKind.Delete, input = mapOf("path" to "f")))
+        val summary = summarizeToolActivity(changes)!!
+        assertEquals("Edited 3 files, created 2 files, deleted 1 file", summary.label)
+        assertEquals(listOf("Edited 6 files"), summary.shorter)
+        assertEquals("a file made and then changed is one", listOf("Edited 6 files"), summarizeToolActivity(changes + edit("d"))!!.shorter)
+        assertEquals(listOf("Edited 6 files, ran 1 command", "Edited 6 files"), summarizeToolActivity(changes + call(ToolKind.Execute))!!.shorter)
+        val oneKind = summarizeToolActivity(listOf(edit("a"), edit("b"), call(ToolKind.Execute)))!!
+        assertEquals("Edited 2 files, ran 1 command", oneKind.label)
+        assertEquals(listOf("Edited 2 files"), oneKind.shorter)
+        assertEquals("nothing changed", emptyList<String>(), summarizeToolActivity(List(3) { call(ToolKind.Execute) })!!.shorter)
+    }
+
+    @Test
     fun callsThatStillRunCountApart() {
         val calls = listOf(call(ToolKind.Execute), call(ToolKind.Read), call(ToolKind.Execute), call(ToolKind.Execute), call(ToolKind.SwitchMode))
         val running = setOf(calls[3], calls[4])

@@ -10,6 +10,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -115,6 +118,26 @@ class WorkLineTest {
         state = state.copy(plan = steps, status = StripStatus.Working("Editing"))
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("work-plan-page").assertDoesNotExist()
+    }
+
+    @Test
+    fun aTurnThatStartsWhileDiscardIsAskedTurnsItOffAndSaysWhy() {
+        val events = mutableListOf<WorkEvent>()
+        val changes = ChangesUiState(listOf(ChangedFile("a.ts", "", added = 12, removed = 1)), source = ChangesSource.Git, canDiscard = true)
+        var state by mutableStateOf(ChatWorkUiState(changes = changes))
+        composeRule.setContent {
+            TroupeTheme(dark = true, reducedMotion = true) { ChatWorkScreen(state, onEvent = { events += it }, initialSheet = WorkTab.Changes) {} }
+        }
+        composeRule.onNodeWithTag("discard-all").performClick()
+        composeRule.onNodeWithTag("discard-confirm").assertIsEnabled()
+        state = state.copy(changes = changes.copy(turnActive = true))
+        composeRule.onNodeWithTag("discard-confirm").assertIsNotEnabled().performClick()
+        composeRule.onNodeWithText("Discard changes in 1 file?").assertExists()
+        composeRule.onNodeWithText("Stop the turn to discard.").assertIsDisplayed()
+        assertEquals(emptyList<WorkEvent>(), events)
+        state = state.copy(changes = changes)
+        composeRule.onNodeWithTag("discard-confirm").performClick()
+        assertEquals(listOf<WorkEvent>(WorkEvent.DiscardAll), events)
     }
 
     @Test

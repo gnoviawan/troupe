@@ -58,7 +58,8 @@ fun ChatWorkScreen(
     val environment = remember(clockless, handle) { clockless.environment(clock, handle) }
     // The same instance from one second to the next, so the content around it skips every tick.
     val line = state.workLine().takeUnless { state.stripHidden }
-    val dock = remember(line, tabs) { line?.let { WorkDock(it, onOpen = { sheet = sheet.openOn(it.tab, tabs) }) } }
+    val rest = state.restLine()
+    val dock = remember(line, rest, tabs) { line?.let { WorkDock(it, rest, onOpen = { tab -> sheet = sheet.openOn(tab, tabs) }) } }
 
     CompositionLocalProvider(LocalWorkEnvironment provides environment) {
         Box(modifier.fillMaxSize()) {

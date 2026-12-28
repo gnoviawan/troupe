@@ -131,7 +131,7 @@ fun SheetRow(
  * words with On or Off. [reason] says why it does not move ("This phone can only watch").
  *
  * @param dimmed what it switches does nothing here; [subtitle] says why, and the switch still moves
- * @param action a small button that repairs what is wrong ("Sign in"): before the switch, or under the words when the text is large
+ * @param action a small button that repairs what is wrong ("Sign in"): before the switch, or under the words when the text is large or the phone narrow
  */
 @Composable
 fun SheetSwitchRow(
@@ -214,6 +214,7 @@ private fun RowBody(
             .then(touch),
         contentAlignment = Alignment.CenterStart,
     ) {
+        val actionUnder = under || maxWidth < NARROW
         val valueMax = maxWidth * 0.45f
         val valueUnder = value != null && (under || !fitsBeside(title, nameStyle, value, second, valueMax, maxWidth, leading != null || icon != null, chevron))
         Row(
@@ -233,7 +234,7 @@ private fun RowBody(
                 NameLine(title, nameStyle, ink)
                 if (subtitle != null) Text(subtitle.annotated(), style = second, color = colors.mutedForeground)
                 if (valueUnder && value != null) Text(value.annotated(), style = second, color = colors.mutedForeground)
-                if (under && action != null) Box(Modifier.padding(top = 8.dp)) { action() }
+                if (actionUnder && action != null) Box(Modifier.padding(top = 8.dp)) { action() }
             }
             if (value != null && !valueUnder) {
                 Text(
@@ -245,7 +246,7 @@ private fun RowBody(
                     modifier = Modifier.widthIn(max = valueMax),
                 )
             }
-            if (!under) action?.invoke()
+            if (!actionUnder) action?.invoke()
             end?.invoke()
             if (chevron) {
                 Icon(
@@ -258,6 +259,9 @@ private fun RowBody(
         }
     }
 }
+
+/** Less than this, and a button beside the words breaks them in the middle. */
+private val NARROW = 360.dp
 
 /** A row is known by its title, so on a narrow phone the value makes room for it. */
 @Composable

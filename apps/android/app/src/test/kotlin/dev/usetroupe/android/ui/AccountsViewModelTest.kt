@@ -82,6 +82,19 @@ class AccountsViewModelTest {
     }
 
     @Test
+    fun aComputerWithoutTheAgentSaysWhatToInstall() = runTest(main.dispatcher) {
+        val host = AccountFrames.studio()
+        host.answer(
+            claude.methods.listUsage.type.value,
+            """{"usage":[{"accountId":"default","status":"error","windows":[],"checkedAt":1798383500000,"message":"Install Claude Agent ACP to read usage"}]}""",
+        )
+        assertEquals(
+            "Claude Code is not installed on this computer. Install it under Agents to see how much is used.",
+            open(host).providers.first().accounts.first().note,
+        )
+    }
+
+    @Test
     fun aWindowThatIsOverCountsNothing() = runTest(main.dispatcher) {
         val host = AccountFrames.studio()
         host.answer(claude.methods.listUsage.type.value, """{"usage":[${AccountFrames.claudeUsage("default", "max", 88.0, "2026-12-27T14:00:00Z", 34.0, "2026-12-31T09:00:00Z")}]}""")

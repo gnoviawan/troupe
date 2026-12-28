@@ -130,9 +130,10 @@ class ConnectorCatalogViewModel(
 
     private fun Found.shown(now: SettingsComputer?, have: Set<String>, logos: Map<Pair<String, String>, String>): CatalogListUi {
         val name = now?.name ?: "the computer"
+        val titles = (this as? Found.Ready)?.let { titles(it.popular + it.items) }.orEmpty()
         fun row(item: CatalogItem) = CatalogRow(
             id = item.name,
-            title = item.label,
+            title = titles.getValue(item.name),
             description = item.description,
             logo = now?.let { logos[it.id to item.name] }?.takeIf { it.isNotEmpty() },
             added = item.name in have,
@@ -144,6 +145,18 @@ class ConnectorCatalogViewModel(
             is Found.Ready -> CatalogListUi.Ready(popular.map(::row), items.map(::row), more = next != null && !loadingMore, loadingMore = loadingMore)
         }
     }
+
+    /** What each row is called. Of two with one name, each also says whose it is. */
+    private fun titles(items: List<CatalogItem>): Map<String, String> = items.distinctBy { it.name }.groupBy { it.label }.flatMap { (label, same) ->
+        val owners = same.map { it.name.substringBefore('/') }
+        same.mapIndexed { i, item ->
+            item.name to when {
+                same.size == 1 -> label
+                owners.distinct().size == same.size -> "$label (${owners[i]})"
+                else -> "$label (${item.name})"
+            }
+        }
+    }.toMap()
 
     fun onEvent(event: CatalogEvent) {
         val install = adding.value?.install
