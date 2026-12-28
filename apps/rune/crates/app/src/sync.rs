@@ -1301,7 +1301,8 @@ impl State {
                         model::crew_initiative::SCOPE => self.crew_initiative_refused(&error),
                         crate::crew::approvals::SCOPE => self.crew_requests_refused(&error),
                         // An older host has none of this, and nothing is shown.
-                        model::crew_remembered::SCOPE | model::crew_works::SCOPE => {}
+                        model::crew_remembered::SCOPE => {}
+                        model::crew_works::SCOPE => self.crew_works_refused(&error),
                         // Only the crew's own watch says that there is no crew.
                         scope if scope == crew_rooms::GROUPS_SCOPE || crew_rooms::scope_group(scope).is_some() => {
                             self.crew_room_refused(scope, &error);

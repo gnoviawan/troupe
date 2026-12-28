@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use model::crew_requests::Heard;
 use model::crew_rooms::Turn;
 use model::crew_works::{self as works, Press, Works};
 use rune::El;
@@ -36,6 +37,8 @@ enum Trouble {
 #[derive(Default)]
 pub(crate) struct WorksUi {
     pub list: Works,
+    /// What the computer has answered so far, for a page that says that nobody needs the person.
+    pub heard: Heard,
     /// This link was asked for the scope.
     watched: bool,
     /// The presses the computer has not answered, by job.
@@ -52,6 +55,7 @@ impl WorksUi {
     /// The link was replaced: watch again. The presses it still owes an answer end as `closed`.
     pub fn relink(&mut self) {
         self.watched = false;
+        self.heard.link_back();
     }
 
     /// The press on this job that waits for its answer.
@@ -113,8 +117,11 @@ impl State {
         let ui = &mut self.crew_ui.works;
         if delta {
             ui.list.change(value);
-        } else if !ui.list.replace(value) {
+        } else if ui.list.replace(value) {
+            ui.heard = Heard::Answer;
+        } else {
             log::info!("[crew.works] this host does not tell of work that goes on");
+            ui.heard = Heard::HasNone;
         }
         let WorksUi { list, trouble, picked, .. } = ui;
         trouble.retain(|id, (rev, _)| list.get(id).is_some_and(|work| work.rev == *rev));
@@ -125,6 +132,13 @@ impl State {
     pub(super) fn turn_has_work(&self, turn: &Turn) -> bool {
         let chat = turn.chat_id.as_deref().zip(turn.chat_turn_id.as_deref());
         chat.is_some_and(|(chat, own)| self.crew_ui.works.list.under(chat, own).next().is_some())
+    }
+
+    /// The host has no jobs to tell of, or it refused for now.
+    pub(crate) fn crew_works_refused(&mut self, error: &WsError) {
+        log::info!("[crew.works] the watch was refused: {}", error.code);
+        let heard = &mut self.crew_ui.works.heard;
+        if super::rooms::unknown(error) { *heard = Heard::HasNone } else { heard.refuse() }
     }
 
     /// Whether this device may only look.

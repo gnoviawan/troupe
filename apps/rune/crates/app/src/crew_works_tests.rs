@@ -2,7 +2,8 @@
 //! chat, what its buttons ask of the computer, and that it says nothing the computer did not.
 
 use client::ws::{Command, Output};
-use model::crew::{CrewPage, WorkspaceMode};
+use model::crew::WorkspaceMode;
+use model::crew_requests::Heard;
 use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{DeviceAccess, WsError, WsRequestType, WsWatchName};
@@ -344,11 +345,23 @@ fn only_a_talk_on_screen_watches_and_only_once() {
         rt.state.crew_works_tick();
         assert_eq!(watches(&rt.state), 1);
     }
-    let mut s = live(offer);
-    s.crew.enter(CrewPage::Today);
-    let mut rt = runtime_with(s, DESKTOP);
+    let mut rt = runtime_with(live(|_| {}), DESKTOP);
     rt.state.crew_works_tick();
-    assert_eq!(watches(&rt.state), 0);
+    assert_eq!(watches(&rt.state), 0, "nobody sees a card before there is a crew");
+}
+
+#[test]
+fn it_is_known_whether_the_computer_told_of_the_jobs_or_has_none() {
+    let mut s = live(offer);
+    assert_eq!(s.crew_ui.works.heard, Heard::Answer);
+    s.crew_works_watched(&json!({"members": [], "groups": []}), false);
+    assert_eq!(s.crew_ui.works.heard, Heard::HasNone);
+    let mut s = State::default();
+    assert!(!s.crew_ui.works.heard.known(), "not read yet is not none");
+    s.crew_works_refused(&WsError { code: "BUSY".into(), message: String::new(), details: None });
+    assert!(!s.crew_ui.works.heard.known());
+    s.crew_works_refused(&WsError { code: "unsupported".into(), message: String::new(), details: None });
+    assert_eq!(s.crew_ui.works.heard, Heard::HasNone);
 }
 
 #[test]
