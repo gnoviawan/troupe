@@ -273,6 +273,30 @@ fn nothing_is_under_buttons_at_the_left_whatever_the_rail() {
     assert!(found.is_empty(), "{} under the window's buttons:\n{}", found.len(), found.join("\n"));
 }
 
+/// The row over the frame, which a narrow rail needs, comes and goes once: when the drag ends.
+#[test]
+fn a_rail_that_is_dragged_does_not_move_the_frame_up_and_down() {
+    let has_row = |rt: &Runtime<State>| present(rt, "titlebar-band");
+    for (from, by) in [(248.0, -88.0), (180.0, 88.0)] {
+        let mut rt = with_buttons_at_the_left(crate::rail_archive::archived_scene, Some(from));
+        let before = has_row(&rt);
+        assert_eq!(before, by > 0.0, "{from}");
+        let [x, y, w, h] = shown(&rt, "rail-resize").rect;
+        let (x, y) = (x + w / 2.0, y + h / 2.0);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        for step in 1..=8 {
+            rt.pointer_move(x + by * step as f32 / 8.0, y);
+            rt.frame(0.016);
+            assert_eq!(has_row(&rt), before, "{from} by {by}, step {step}");
+        }
+        assert!(rt.state.drag_width.is_some(), "the rail follows the pointer");
+        rt.pointer_up(x + by, y);
+        land(&mut rt);
+        assert_eq!(has_row(&rt), !before, "{from} by {by}");
+    }
+}
+
 #[test]
 fn a_folded_rail_beside_the_buttons_opens_again() {
     for (name, scene, toggle) in RAILS {

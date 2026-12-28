@@ -105,7 +105,7 @@ fn a_waiting_turn_says_what_for() {
     assert_eq!(words(None), "Raka is next.");
     assert_eq!(said(&queued(Some(Waiting::Paused)), true).words, "Waiting, Raka is paused.");
     // An older host says no more than that they are busy, or that the computer is.
-    assert_eq!(words(Some(Waiting::Busy)), "Raka is with another task. Starts after that.");
+    assert_eq!(words(Some(Waiting::Busy)), "Raka is on another job. Starts after that.");
     let host = |working| said(&Turn { waits_for: Some(WaitsFor::Host), working, ..queued(Some(Waiting::Busy)) }, false).words;
     assert_eq!(host(Some(6)), "Waiting, 6 jobs run already. Starts when one is done.");
     assert_eq!(host(Some(1)), "Waiting, 1 job runs already. Starts when it is done.");

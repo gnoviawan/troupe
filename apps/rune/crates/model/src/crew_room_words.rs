@@ -69,8 +69,9 @@ pub fn waiting_words<'a>(turn: &Turn, group: impl Fn(&str) -> Option<&'a str>, m
         (Some(Waiting::Paused), _) => "Waiting, the crew is paused.".to_owned().into(),
         (_, Some(WaitsFor::Host)) => full_words(turn.working).into(),
         (_, Some(WaitsFor::Place(place))) => busy_words(turn, place.as_ref(), group, member.needs_you),
-        // An older host does not say where.
-        (Some(Waiting::Busy), None) => format!("{name} is with another task. Starts after that.").into(),
+        // An older host does not say where. A newer one says nothing more when the member's chat for
+        // this very place can't take a turn yet.
+        (Some(Waiting::Busy), None) => format!("{name} is on another job. Starts after that.").into(),
         (Some(Waiting::Other) | None, None) => format!("{name} is next.").into(),
     }
 }

@@ -92,7 +92,8 @@ fn framed(s: &State, root: El, caption: Caption, parts: impl FnOnce(Caption) -> 
     if !caption.titlebar || caption.lights <= 0.0 {
         return root.children(parts(caption));
     }
-    let rail = if s.layout.record.rail_expanded { s.width(Edge::Rail) as f32 } else { COLLAPSED_RAIL };
+    // While the rail is dragged the frame stays where it is: only the width it ends with counts.
+    let rail = if s.layout.record.rail_expanded { s.layout.record.rail_width as f32 } else { COLLAPSED_RAIL };
     let above = caption.above(rail);
     let lights = if above { 0.0 } else { caption.lights };
     let frame = row().key("window-frame").w_full().grow(1.0).min_h(0.0).children(parts(Caption { lights, ..caption }));
