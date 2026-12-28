@@ -29,6 +29,7 @@ import dev.usetroupe.android.core.data.github.GithubStateAction
 import dev.usetroupe.android.core.data.github.GithubStateFilter
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import java.time.Instant
+import kotlinx.coroutines.CompletableDeferred
 
 /**
  * The computer's `gh` for one repository, in memory: the mockup's PRs and issues (`g-home`,
@@ -42,8 +43,20 @@ class FakeGithubApi(private val now: Long = Fixtures.NOW) : GithubApi {
     /** Set to fail every list read with this code. */
     var failLists: String? = null
 
+    /** Set to fail the first question, whether the computer has GitHub here, with this code. */
+    var failContext: String? = null
+
     /** Set to refuse every write with this code. */
     var refuseWrites: String? = null
+
+    /** Set to hold the answer to a comment until it completes. */
+    var holdComment: CompletableDeferred<Unit>? = null
+
+    /** Set to hold the answer to a merge and to a close or reopen until it completes. */
+    var holdWrites: CompletableDeferred<Unit>? = null
+
+    /** The computer does what it was asked, and its answers get lost on the way. */
+    var loseAnswers = false
     val calls = mutableListOf<String>()
     val filters = mutableListOf<GithubListFilter>()
     val merges = mutableListOf<GithubMergeAction>()
@@ -102,6 +115,7 @@ class FakeGithubApi(private val now: Long = Fixtures.NOW) : GithubApi {
 
     override suspend fun context(cwd: String): WorkspaceResult<GithubContext> {
         calls += "context"
+        failContext?.let { return WorkspaceResult.Failed(it, "context failed: $it") }
         return WorkspaceResult.Ok(GithubContext(auth, resolution))
     }
 
@@ -180,6 +194,7 @@ class FakeGithubApi(private val now: Long = Fixtures.NOW) : GithubApi {
 
     override suspend fun merge(cwd: String, number: Long, action: GithubMergeAction): WorkspaceResult<Unit> {
         calls += "merge:$number"
+        holdWrites?.await()
         refused()?.let { return it }
         merges += action
         when (action) {
@@ -187,11 +202,13 @@ class FakeGithubApi(private val now: Long = Fixtures.NOW) : GithubApi {
             is GithubMergeAction.EnableAutoMerge -> autoMerge = true
             GithubMergeAction.DisableAutoMerge -> autoMerge = false
         }
+        if (loseAnswers) return WorkspaceResult.Failed("UNREACHABLE", "The computer did not answer")
         return WorkspaceResult.Ok(Unit)
     }
 
     override suspend fun comment(cwd: String, kind: GithubItemKind, number: Long, body: String): WorkspaceResult<GithubComment> {
         calls += "comment:$number"
+        holdComment?.await()
         refused()?.let { return it }
         val comment = GithubComment("new-${comments[number]?.size ?: 0}", "gn", false, body, ago(0), "")
         comments.getOrPut(number) { mutableListOf() } += comment
@@ -200,6 +217,7 @@ class FakeGithubApi(private val now: Long = Fixtures.NOW) : GithubApi {
 
     override suspend fun setState(cwd: String, kind: GithubItemKind, number: Long, action: GithubStateAction): WorkspaceResult<Unit> {
         calls += "state:$number"
+        holdWrites?.await()
         refused()?.let { return it }
         states += action
         replace(number) {

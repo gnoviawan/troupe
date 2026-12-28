@@ -13,9 +13,8 @@ import dev.usetroupe.android.core.data.github.GithubRepo
 import dev.usetroupe.android.core.data.github.GithubRepoMeta
 import dev.usetroupe.android.core.data.github.GithubStateAction
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
+import dev.usetroupe.android.core.design.ToastMessage
 import dev.usetroupe.android.feature.chat.github.GithubComposerUi
-import dev.usetroupe.android.feature.chat.github.GithubToastUi
-import dev.usetroupe.android.feature.projects.github.GithubFilterKind
 import dev.usetroupe.android.feature.projects.github.GithubSegment
 
 /** Where the GitHub tab sends the app. */
@@ -31,6 +30,9 @@ sealed interface GithubNav {
     data class Copy(val text: String) : GithubNav
 
     data class OpenUrl(val url: String) : GithubNav
+
+    /** The sign-in happens in a terminal on the computer: open one and type [command]. */
+    data class SignIn(val command: String) : GithubNav
 
     /** A new chat in the project with [draft] as its editable first message. */
     data class HandOff(val projectId: String, val draft: String) : GithubNav
@@ -49,8 +51,8 @@ internal data class ItemDoc(
     val composer: GithubComposerUi? = null,
     val handOffs: Boolean = false,
     val stateBusy: Boolean = false,
-    val toast: GithubToastUi? = null,
-    /** What Undo sends: the opposite of the last close. */
+    val toast: ToastMessage? = null,
+    /** What Undo sends: the opposite of the last close. It outlives [toast], which is gone before its action comes. */
     val undo: GithubStateAction? = null,
 )
 
@@ -74,12 +76,12 @@ internal data class GithubModel(
     val segment: GithubSegment = GithubSegment.Pulls,
     val chips: GithubChips = GithubChips(),
     val searchOpen: Boolean = false,
+    /** What is typed; the lists follow [GithubChips.search] a moment later. */
+    val search: String = "",
     val lists: Map<GithubListFilter, ListDoc> = emptyMap(),
     val refreshing: Boolean = false,
-    val sheet: GithubFilterKind? = null,
     val meta: GithubRepoMeta? = null,
     val metaError: String? = null,
-    val copiedCommand: Boolean = false,
     val items: Map<ItemKey, ItemDoc> = emptyMap(),
     val checks: Map<Long, ChecksDoc> = emptyMap(),
     val method: GithubMergeMethod = GithubMergeMethod.Squash,

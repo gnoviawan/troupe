@@ -14,6 +14,7 @@ import dev.usetroupe.android.terminal.OpenTerminal
 import dev.usetroupe.android.terminal.TerminalHandle
 import dev.usetroupe.android.terminal.TerminalHub
 import dev.usetroupe.android.terminal.TerminalPort
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
@@ -33,6 +34,7 @@ fun screen(
     cwd: String? = "/work/alpha-app",
     shell: String? = "/bin/zsh",
     height: Int = 4,
+    lastOutputAtMs: Long? = null,
 ): TerminalScreen {
     val padded = (rows + List((height - rows.size).coerceAtLeast(0)) { "" }).take(height)
     return TerminalScreen(
@@ -51,6 +53,7 @@ fun screen(
         readOnly = readOnly,
         droppedLines = dropped,
         shell = shell,
+        lastOutputAtMs = lastOutputAtMs,
     )
 }
 
@@ -112,10 +115,14 @@ class FakeTerminalHub : TerminalHub {
     var nextId = 1
     var refuse: String? = null
 
+    /** Every spawn and join waits for it: the moment in which the person can go elsewhere. */
+    var hold: CompletableDeferred<Unit>? = null
+
     override fun terminals(projectId: String): Flow<List<TerminalSetEntry>> =
         sets.filterNotNull().map { it[projectId].orEmpty() }
 
     override suspend fun spawn(projectId: String, cols: Int, rows: Int, cwd: String?, preface: String?): OpenResult {
+        hold?.await()
         refuse?.let { return OpenResult.Failed(it) }
         val id = "terminal-${nextId++}"
         spawned += Triple(id, cwd, preface)
@@ -127,6 +134,7 @@ class FakeTerminalHub : TerminalHub {
 
     override suspend fun join(projectId: String, terminalId: String, cols: Int, rows: Int): OpenResult {
         open.value[terminalId]?.let { return OpenResult.Opened(it) }
+        hold?.await()
         val terminal = OpenTerminal(terminalId, projectId, FakeHandle(screen(terminalId)))
         open.update { it + (terminalId to terminal) }
         return OpenResult.Opened(terminal)

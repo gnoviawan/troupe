@@ -97,50 +97,63 @@ object TerminalSamples {
         return Screen(lines, term.cursor)
     }
 
-    /** One line of output as a list preview row, wide enough that it never wraps. */
-    private fun preview(line: String): ScreenLine = screen(listOf(line), rows = 1, cols = 160).lines.first()
-
+    /** The mockup's list. */
     fun rows(): List<TerminalRowUi> = listOf(
-        TerminalRowUi(
-            id = "t-dev",
-            name = "dev server",
-            shell = "zsh",
-            folder = PROJECT,
-            status = TerminalStatusUi.Live,
-            preview = preview(vite("9:40:57", "hmr update /src/routes/login.tsx")),
-        ),
-        TerminalRowUi(
-            id = "t-tests",
-            name = "tests",
-            shell = "zsh",
-            folder = PROJECT,
-            status = TerminalStatusUi.Exited(code = 0, signal = null),
-            preview = preview("Ran 214 tests across 31 files. ${grey("[3.12s]")}"),
-        ),
-        TerminalRowUi(
-            id = "t-migrate",
-            name = "migrate",
-            shell = "zsh",
-            folder = PROJECT,
-            status = TerminalStatusUi.Exited(code = 1, signal = null),
-            preview = preview(red("error: relation \"uploads\" already exists")),
-        ),
+        TerminalRowUi("t-dev", "bun run dev", null, TerminalStatusUi.Live, "Listening on http://localhost:3000", "now"),
+        TerminalRowUi("t-claude", "claude", null, TerminalStatusUi.Live, "Waiting for input", "4m"),
+        TerminalRowUi("t-log", "git log", null, TerminalStatusUi.Exited(code = 0, signal = null), "8f58b0c Fix the upload limit", "1h"),
+        TerminalRowUi("t-bash", "bash", null, TerminalStatusUi.Live, "octo@studio troupe-web $", "3h"),
     )
 
-    /** `e-terminals`. */
     fun list(): TerminalListUiState = TerminalListUiState(
         project = project,
         computerName = COMPUTER,
         phase = TerminalListPhase.Ready,
         rows = rows(),
-        snapshotCount = 3,
+        saved = listOf(
+            SavedScreenUi("s-merge", "Test run before the merge", "Yesterday"),
+            SavedScreenUi("s-memory", "Memory check", "Tue"),
+        ),
+        savedCount = 3,
     )
 
-    fun listEmpty(): TerminalListUiState = list().copy(rows = emptyList(), snapshotCount = 0)
+    fun listEmpty(): TerminalListUiState = list().copy(rows = emptyList(), saved = emptyList(), savedCount = 0)
+
+    /** The computer went away with the list on the phone. */
+    fun listAway(): TerminalListUiState = list().copy(
+        rows = rows().map { if (it.status == TerminalStatusUi.Live) it.copy(status = TerminalStatusUi.Connecting) else it },
+        away = "This is what the phone read before $COMPUTER went offline.",
+    )
 
     fun listUnavailable(): TerminalListUiState = list().copy(
         rows = emptyList(),
-        phase = TerminalListPhase.Unavailable("$COMPUTER is offline. Its terminals come back when it reconnects."),
+        saved = emptyList(),
+        savedCount = 0,
+        phase = TerminalListPhase.Unavailable("Terminals show here once $COMPUTER is connected."),
+    )
+
+    fun listNoProject(): TerminalListUiState = listUnavailable().copy(project = null, phase = TerminalListPhase.NoProject)
+
+    /** What a row can say besides the mockup's: every way to end, one that is elsewhere, and words that never stop. */
+    fun listStates(): TerminalListUiState = list().copy(
+        rows = listOf(
+            TerminalRowUi("s-1", "Terminal 1", null, TerminalStatusUi.Live),
+            TerminalRowUi("s-2", "migrate", "database", TerminalStatusUi.Exited(1, null), "error: relation \"uploads\" already exists", "9:38 AM"),
+            TerminalRowUi("s-3", "tests", null, TerminalStatusUi.Exited(0, null), "Ran 214 tests across 31 files. [3.12s]", "9:12 AM"),
+            TerminalRowUi("s-4", "Terminal 4", PROJECT, TerminalStatusUi.NotOpen(elsewhere = true)),
+            TerminalRowUi("s-5", "Terminal 5", PROJECT, TerminalStatusUi.NotOpen(elsewhere = false)),
+            TerminalRowUi("s-6", "watcher", null, TerminalStatusUi.Ended("claim revoked"), "watching 1,204 files", "Yesterday"),
+            TerminalRowUi(
+                "s-7",
+                "bun run build --filter=./packages/a-very-long-package-name --watch",
+                "a-very-long-package-name-in-a-folder",
+                TerminalStatusUi.Live,
+                "transforming (1204) node_modules/some-package/dist/chunks/index.production.min.js",
+                "now",
+            ),
+        ),
+        saved = emptyList(),
+        savedCount = 0,
     )
 
     /** `e-new`: the shell picked, three commands typed here before. */
@@ -230,7 +243,7 @@ object TerminalSamples {
         )
     }
 
-    /** `e-snapshots`: three saved here, the first open over three open terminals. */
+    /** Three saved here, the first open over three open terminals. */
     fun snapshots(): SnapshotsUiState = SnapshotsUiState(
         projectName = PROJECT,
         snapshots = listOf(
@@ -243,6 +256,8 @@ object TerminalSamples {
         runningNames = listOf("dev server"),
         saveFirst = true,
     )
+
+    fun snapshotsAway(): SnapshotsUiState = snapshots().copy(away = "This is what the phone read before $COMPUTER went offline.")
 
     fun snapshotsEmpty(): SnapshotsUiState = SnapshotsUiState(projectName = PROJECT)
 }
