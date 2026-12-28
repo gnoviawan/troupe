@@ -32,12 +32,16 @@ import dev.usetroupe.android.session.ComposerConnectors
 import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -56,7 +60,11 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
+
+/** A sign-in on its way: the computer makes the page, then it is [inBrowser]. */
+internal data class SignInNow(val hostId: String, val connectorId: String, val inBrowser: Boolean = false)
 
 /** Which composer the connectors are for. */
 internal data class ConnectorPlace(
@@ -82,14 +90,23 @@ class ConnectorsViewModel internal constructor(
 ) : ViewModel() {
     constructor(sessions: SessionPort) : this(sessions, LoopbackCallback())
 
-    private val dark = MutableStateFlow(false)
+    private val _dark = MutableStateFlow(false)
+    internal val dark: StateFlow<Boolean> = _dark.asStateFlow()
 
-    /** The connector whose sign-in is on its way, and its computer. */
-    private val opening = MutableStateFlow<Pair<String, String>?>(null)
+    private val _signIn = MutableStateFlow<SignInNow?>(null)
+
+    /** The sign-in that is on its way. */
+    internal val signIn: StateFlow<SignInNow?> = _signIn.asStateFlow()
+
+    /** Addresses put in by hand for that sign-in. */
+    private val pasted = Channel<String>(capacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private var signingIn: Job? = null
 
     /** The computers whose connectors page is on the screen, once for each composer that shows it. */
     private val pagesOf = ArrayList<String>()
+
+    /** The pages of Settings among them: there a sign-in can end with an address that is pasted. */
+    private val settingsOf = ArrayList<String>()
 
     /** What each chat ran with when somebody last looked: its page opens on that and not on nothing. */
     private val seen = HashMap<String, ChatConnectorList>()
@@ -105,6 +122,11 @@ class ConnectorsViewModel internal constructor(
     /** Sign-in pages to open in the browser. */
     val signInPages: Flow<String> = _signInPages.receiveAsFlow()
 
+    private val _pages = Channel<ConnectorEvent>(capacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** The composer asks for a page in Settings: [ConnectorEvent.Manage] or [ConnectorEvent.Add]. */
+    internal val pages: Flow<ConnectorEvent> = _pages.receiveAsFlow()
+
     private val _signedIn = Channel<Unit>(capacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /** The browser is done: the app can come back in front of it. */
@@ -119,9 +141,34 @@ class ConnectorsViewModel internal constructor(
         _toast.value = null
     }
 
+    /** What the toast's action does. It outlives the toast, which is gone before its action comes. */
+    private var action: (() -> Unit)? = null
+
+    fun toastAction() {
+        action?.invoke()
+        action = null
+    }
+
+    /** Holds [hostId]'s connector pages in Settings as shown until it is cancelled. */
+    internal suspend fun shownInSettings(hostId: String): Nothing {
+        pagesOf += hostId
+        settingsOf += hostId
+        try {
+            awaitCancellation()
+        } finally {
+            pagesOf -= hostId
+            settingsOf -= hostId
+        }
+    }
+
+    /** The address the browser ended at, for a sign-in this phone did not hear come back. */
+    internal fun paste(address: String) {
+        pasted.trySend(address)
+    }
+
     /** The logos are drawn for one theme. */
     fun follow(dark: Boolean) {
-        this.dark.value = dark
+        _dark.value = dark
     }
 
     internal fun at(places: Flow<ConnectorPlace>): Flow<ConnectorsUiState?> = places.distinctUntilChanged().flatMapLatest { place ->
@@ -134,8 +181,8 @@ class ConnectorsViewModel internal constructor(
             if (all.isEmpty() || access == null) return@onEach
             if (place.open) connectors.look(all, dark) else viewModelScope.launch { connectors.loadLogos(all, dark) }
         }
-        val known = combine(connectors.statuses, connectors.logos, connectors.capabilities(place.chatId?.let(::SessionId), place.configId), opening) { statuses, logos, capabilities, opening ->
-            Known(statuses, logos, capabilities, opening?.takeIf { it.first == host.hostId }?.second)
+        val known = combine(connectors.statuses, connectors.logos, connectors.capabilities(place.chatId?.let(::SessionId), place.configId), signIn) { statuses, logos, capabilities, signIn ->
+            Known(statuses, logos, capabilities, signIn?.takeIf { it.hostId == host.hostId && !it.inBrowser }?.connectorId)
         }
         val shown = combine(list, known, chatOf(connectors, place), watching(host)) { (state, _, _), facts, chat, viewOnly ->
             ConnectorsUiState(state.shown(facts, place.agentName), chat, viewOnly)
@@ -218,6 +265,7 @@ class ConnectorsViewModel internal constructor(
             is ConnectorEvent.TryAgain -> connector(event.id)?.let(connectors::tryAgain)
             is ConnectorEvent.SignIn -> connector(event.id)?.let { signIn(host, connectors, it) }
             ConnectorEvent.AskForAccess -> sessions.askToMakeChanges(host.hostId)
+            ConnectorEvent.Manage, ConnectorEvent.Add -> _pages.trySend(event)
             // Only the model of the chat knows what the chat is doing.
             ConnectorEvent.RestartChat -> Unit
         }
@@ -244,11 +292,12 @@ class ConnectorsViewModel internal constructor(
         signingIn = viewModelScope.launch {
             // It may listen where this one is about to.
             before?.cancelAndJoin()
-            opening.value = host.hostId to connector.id
+            val now = SignInNow(host.hostId, connector.id)
+            _signIn.value = now
             val begun = try {
                 connectors.startSignIn(url)
             } finally {
-                opening.value = null
+                _signIn.value = null
             }
             // The person went on to something else before there was a page to open.
             if (!shows(host) || (fromPage && host.hostId !in pagesOf)) return@launch
@@ -261,16 +310,20 @@ class ConnectorsViewModel internal constructor(
             val state = page.authUrl.takeIf { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) }
                 ?.let { queryOf(it.substringAfter('?', "").substringBefore('#'), "state") }
             var opened = false
-            val address = state?.let {
-                callback.receive(page.redirectUri, it) {
-                    opened = true
-                    _signInPages.trySend(page.authUrl)
-                }
+            val open = {
+                opened = true
+                _signIn.value = now.copy(inBrowser = true)
+                _signInPages.trySend(page.authUrl)
+                Unit
+            }
+            val address = try {
+                state?.let { comesBack(host, page, it, open) }
+            } finally {
+                _signIn.value = null
             }
             if (!opened) return@launch say(host, "Couldn't start the sign-in to ${connector.name}. Try again.", error = true)
             // Closed or forgotten in the browser: the row still offers Sign in.
             if (address == null) return@launch
-            _signedIn.trySend(Unit)
             if (finish(host, connectors, url, page, address)) {
                 connectors.tryAgain(connector)
             } else {
@@ -278,6 +331,47 @@ class ConnectorsViewModel internal constructor(
             }
         }
     }
+
+    /** The address the browser came to: this phone hears it, or somebody pastes it. Null when neither came. */
+    private suspend fun comesBack(host: HostWorkspace, page: ConnectorSignIn, state: String, open: () -> Unit): String? = coroutineScope {
+        while (pasted.tryReceive().isSuccess) Unit
+        val byHand = async {
+            var address = pasted.receive().trim()
+            while (!address.endsSignIn(page, state)) {
+                say(host, "That is not where this sign-in ended. Copy the whole address of the page.", error = true)
+                address = pasted.receive().trim()
+            }
+            address
+        }
+        val heard = async {
+            var opened = false
+            val address = callback.receive(page.redirectUri, state) {
+                opened = true
+                open()
+            }
+            when {
+                address != null -> address.also { _signedIn.trySend(Unit) }
+                // Another app holds the port. The page still works, and its address can be pasted.
+                !opened && host.hostId in settingsOf -> {
+                    open()
+                    withTimeoutOrNull(SIGN_IN_LIFE) { byHand.await() }
+                }
+                else -> null
+            }
+        }
+        try {
+            select {
+                heard.onAwait { it }
+                byHand.onAwait { it }
+            }
+        } finally {
+            heard.cancel()
+            byHand.cancel()
+        }
+    }
+
+    private fun String.endsSignIn(page: ConnectorSignIn, state: String): Boolean =
+        substringBefore('?') == page.redirectUri && queryOf(substringAfter('?', "").substringBefore('#'), "state") == state
 
     /** The phone can lose the computer while the browser is in front, and an address works once: ask before it is sent again. */
     private suspend fun finish(host: HostWorkspace, connectors: ComposerConnectors, url: String, started: ConnectorSignIn, address: String): Boolean {
@@ -321,14 +415,19 @@ class ConnectorsViewModel internal constructor(
 
     private fun shows(host: HostWorkspace) = sessions.workspace.value?.hostId == host.hostId
 
-    /** Says [text] about [host], unless the person is on another computer by now. */
-    private fun say(host: HostWorkspace, text: String, error: Boolean = false) {
-        if (shows(host)) _toast.value = ToastMessage(++toasts, text, error = error)
+    /** Says [text] about [host], unless the person is on another computer by now. With [undo] it can be taken back. */
+    internal fun say(host: HostWorkspace, text: String, error: Boolean = false, undo: (() -> Unit)? = null) {
+        if (!shows(host)) return
+        action = undo
+        _toast.value = ToastMessage(++toasts, text, action = "Undo".takeIf { undo != null }, error = error)
     }
 
     private companion object {
         const val THE_COMPUTER = "the computer"
         val RECONNECT_WAIT = 30.seconds
+
+        /** `src-tauri/src/web/mcp_oauth_api.rs` keeps a sign-in as long. */
+        val SIGN_IN_LIFE = 5.minutes
     }
 }
 

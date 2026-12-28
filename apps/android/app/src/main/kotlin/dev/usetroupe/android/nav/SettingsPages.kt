@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.usetroupe.android.feature.chat.composer.DictationLanguageSetting
+import dev.usetroupe.android.feature.chat.connectors.ConnectorEvent
 import dev.usetroupe.android.feature.settings.AboutScreen
 import dev.usetroupe.android.feature.settings.AccountScreen
 import dev.usetroupe.android.feature.settings.SettingsEvent
@@ -19,6 +20,7 @@ import dev.usetroupe.android.feature.settings.projects.ProjectScreen
 import dev.usetroupe.android.feature.settings.projects.ProjectsScreen
 import dev.usetroupe.android.feature.settings.skills.SkillsScreen
 import dev.usetroupe.android.ui.ComputerRowSource
+import dev.usetroupe.android.ui.ConnectorsMapping
 import dev.usetroupe.android.ui.DevicesMapping
 import dev.usetroupe.android.ui.ProjectsViewModel
 import dev.usetroupe.android.ui.SettingsMapping
@@ -45,6 +47,17 @@ sealed interface SettingsRoute : Route {
     data object Projects : SettingsRoute
 
     data class Project(val id: String) : SettingsRoute
+
+    data object Connectors : SettingsRoute
+
+    data class Connector(val id: String) : SettingsRoute
+
+    /** "Address and keys" of a connector. */
+    data class ConnectorAddress(val id: String) : SettingsRoute
+
+    data object ConnectorCatalog : SettingsRoute
+
+    data object ConnectorLink : SettingsRoute
 }
 
 internal val settingsScreens = listOf(
@@ -54,6 +67,11 @@ internal val settingsScreens = listOf(
     screen("settings-skills", SettingsRoute.Skills),
     screen("settings-projects", SettingsRoute.Projects),
     screen<SettingsRoute.Project>("settings-project", { it.id }) { id -> id.takeIf { it.isNotEmpty() }?.let(SettingsRoute::Project) },
+    screen("settings-connectors", SettingsRoute.Connectors),
+    screen<SettingsRoute.Connector>("settings-connector", { it.id }) { id -> id.takeIf { it.isNotEmpty() }?.let(SettingsRoute::Connector) },
+    screen<SettingsRoute.ConnectorAddress>("settings-connector-address", { it.id }) { id -> id.takeIf { it.isNotEmpty() }?.let(SettingsRoute::ConnectorAddress) },
+    screen("settings-connector-catalog", SettingsRoute.ConnectorCatalog),
+    screen("settings-connector-link", SettingsRoute.ConnectorLink),
 )
 
 /**
@@ -65,6 +83,7 @@ internal val settingsScreens = listOf(
 internal class LinkedPage(val route: Route, val row: ComputerRowSource? = null)
 
 internal val linkedPages: Map<SettingsLink, LinkedPage> = mapOf(
+    SettingsLink.Connectors to LinkedPage(SettingsRoute.Connectors, ConnectorsMapping.settingsRow),
     SettingsLink.Skills to LinkedPage(SettingsRoute.Skills, SettingsMapping.skillsRow),
     SettingsLink.Projects to LinkedPage(SettingsRoute.Projects, SettingsMapping.projectsRow),
     SettingsLink.Devices to LinkedPage(HostsRoute.Devices, DevicesMapping.settingsRow),
@@ -105,6 +124,11 @@ internal fun SettingsPage(app: NavScope, route: SettingsRoute) {
             )
         }
         is SettingsRoute.Project -> ProjectPage(app, route.id)
+        SettingsRoute.Connectors -> ConnectorsPage(app)
+        is SettingsRoute.Connector -> ConnectorPage(app, route.id)
+        is SettingsRoute.ConnectorAddress -> ConnectorAddressPage(app, route.id)
+        SettingsRoute.ConnectorCatalog -> ConnectorCatalogPage(app)
+        SettingsRoute.ConnectorLink -> ConnectorLinkPage(app)
     }
 }
 
@@ -124,6 +148,7 @@ internal fun CoroutineScope.collectSettings(app: NavScope) {
         }
     }
     launch { app.vms.settings.clipboard.collect { app.copy(it) } }
+    launch { app.vms.connectors.pages.collect { app.nav.push(if (it == ConnectorEvent.Add) SettingsRoute.ConnectorCatalog else SettingsRoute.Connectors) } }
 }
 
 @Composable
@@ -159,4 +184,4 @@ private fun ProjectPage(app: NavScope, id: String) {
     }
 }
 
-private fun askForAccess(app: NavScope) = app.vms.settings.onEvent(SettingsEvent.AskForAccess)
+internal fun askForAccess(app: NavScope) = app.vms.settings.onEvent(SettingsEvent.AskForAccess)

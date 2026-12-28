@@ -47,6 +47,11 @@ class ConnectorHealth(
     /** The logos by connector id. One without a logo is not in it. */
     val logos: StateFlow<Map<String, ConnectorIcon>> = _logos.asStateFlow()
 
+    private val _tells = MutableStateFlow<Boolean?>(null)
+
+    /** Whether the computer serves status and logos to this phone; null until it was asked. */
+    val tells: StateFlow<Boolean?> = _tells.asStateFlow()
+
     private val tried = mutableMapOf<String, Tried>()
     private val atOnce = Semaphore(AT_ONCE)
     private var logosFor: Pair<Set<String>, Boolean>? = null
@@ -73,6 +78,10 @@ class ConnectorHealth(
     suspend fun loadLogos(connectors: List<Connector>, dark: Boolean): Boolean {
         val wanted = connectors.mapTo(mutableSetOf()) { it.id } to dark
         if (connectors.isEmpty() || (served && wanted == logosFor)) return served
+        return readLogos(connectors, dark, wanted).also { _tells.value = it }
+    }
+
+    private suspend fun readLogos(connectors: List<Connector>, dark: Boolean, wanted: Pair<Set<String>, Boolean>): Boolean {
         when (val answer = services.icons(connectors, dark)) {
             is ConnectorAnswer.Ok -> {
                 served = true

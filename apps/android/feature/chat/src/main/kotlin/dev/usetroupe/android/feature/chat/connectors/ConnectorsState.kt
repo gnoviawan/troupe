@@ -90,6 +90,12 @@ sealed interface ConnectorEvent {
     /** Give the open chat the connectors of now. */
     data object RestartChat : ConnectorEvent
 
+    /** The connectors' own page in Settings. */
+    data object Manage : ConnectorEvent
+
+    /** The page that adds one. */
+    data object Add : ConnectorEvent
+
     /** "Ask for access" on a phone that can only watch. */
     data object AskForAccess : ConnectorEvent
 }

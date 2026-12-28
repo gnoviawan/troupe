@@ -85,8 +85,11 @@ internal fun ConnectorsPage(state: ConnectorsUiState, computer: String, enabled:
         ConnectorListUi.Unreadable -> return RowNote("This app cannot read the connector list of $computer. Update the app, or change it on $computer.")
         is ConnectorListUi.Ready -> Unit
     }
-    if (state.rows.isEmpty()) RowNote("No connectors yet. Add one on $computer and every agent there can use it.")
+    if (state.rows.isEmpty()) RowNote("No connectors yet. Add one and every agent on $computer can use it.")
     state.rows.forEach { row -> key(row.id) { ConnectorRow(row, movable, state.viewOnly == null, onEvent) } }
+    if (state.viewOnly == null) {
+        SheetRow("Add a connector", icon = TroupeIcons.Plus, enabled = movable, onClick = { onEvent(ConnectorEvent.Add) }, modifier = Modifier.testTag("connectors-add"))
+    }
     when {
         state.viewOnly != null -> WatchingNote(state.viewOnly, computer, onEvent)
         state.chat is ChatConnectorsUi.Previous || state.rows.isEmpty() -> Unit
