@@ -270,7 +270,10 @@ class PushNotificationsTest {
         w.reach.connected.value = setOf(HOST_A)
         runCurrent()
 
-        w.push.forget(HOST_A)
+        // On its own: after a suspended call the test runs inside a dispatch, and what the app does next waits for its end.
+        backgroundScope.launch { w.push.forget(HOST_A) }
+        runCurrent()
+        assertEquals(listOf(HOST_A), w.transport.ended)
         w.push.setChoices(needsYou.copy(finished = true))
         runCurrent()
         w.reach.connected.value = emptySet()
