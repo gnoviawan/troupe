@@ -775,7 +775,11 @@ async function run() {
     const feed = await snapSettled('activity-feed')
     // The row opens Ana's chat at that run.
     await clickElement(
-      await poll('the row of the run', { keyPrefix: 'crew-activity-open-', contains: 'Say good morning' }, 10_000)
+      await poll(
+        'the row of the run',
+        { keyPrefix: 'crew-activity-open-', contains: 'Say good morning' },
+        10_000
+      )
     )
     await poll('the run in the chat', { keyPrefix: 'crew-routine-marker-' }, 15_000)
     await waitForComposerReady()
