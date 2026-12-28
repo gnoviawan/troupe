@@ -214,7 +214,9 @@ wire_enum! {
         // Crew (host-owned members and groups, `src-tauri/src/crew`): `list`
         // `{}` reads the Crew view `{ version, members, groups, pausedUntil,
         // roles, readOnly }`; every change answers the new view and sends it
-        // to each `crew` watcher. `member_upsert` `{ member, role? }` (role
+        // to each `crew` watcher. A member's `chats` ([`super::CrewMemberChat`])
+        // and `retainedChats` ([`super::CrewRetainedChat`]) say whose chat a
+        // session is and what for. `member_upsert` `{ member, role? }` (role
         // writes the member's ROLE.md), `member_let_go` `{ memberId }`,
         // `group_upsert` `{ group }`, `group_delete` `{ groupId }`,
         // `set_paused` `{ pausedUntil | null }`. A refused change is

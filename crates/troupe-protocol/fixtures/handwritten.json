@@ -2160,6 +2160,131 @@
   },
   {
     "file": "ws-reply.json",
+    "name": "crew_list.chats",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew-1",
+      "ok": true,
+      "payload": {
+        "version": 1,
+        "members": [
+          {
+            "id": "ana",
+            "name": "Ana",
+            "avatar": "avatar-07",
+            "title": "Customer care",
+            "brain": {
+              "agentId": "claude-acp",
+              "model": null,
+              "mode": null,
+              "configOptions": {}
+            },
+            "approvals": "ask",
+            "fromProfile": null,
+            "worksIn": ["fixture-proj-a"],
+            "mcpServers": [],
+            "canAsk": [],
+            "notify": "needsMe",
+            "initiative": "suggest",
+            "paused": false,
+            "chatId": "sess-crew-ana",
+            "createdAt": 1766102400000,
+            "chats": [
+              { "chatId": "sess-crew-ana", "place": { "kind": "personal" }, "ended": false },
+              {
+                "chatId": "sess-crew-ana-front-desk",
+                "place": { "kind": "group", "id": "front-desk" },
+                "ended": false
+              },
+              {
+                "chatId": "sess-crew-ana-teammates",
+                "place": { "kind": "teammates" },
+                "ended": false
+              },
+              {
+                "chatId": "sess-crew-ana-initiative",
+                "place": { "kind": "initiative" },
+                "ended": false
+              },
+              {
+                "chatId": "sess-crew-ana-night-desk",
+                "place": { "kind": "group", "id": "night-desk" },
+                "ended": true
+              }
+            ]
+          },
+          {
+            "id": "ben",
+            "name": "Ben",
+            "avatar": null,
+            "title": "Bookkeeper",
+            "brain": {
+              "agentId": "claude-acp",
+              "model": null,
+              "mode": null,
+              "configOptions": {}
+            },
+            "approvals": "ask",
+            "fromProfile": null,
+            "worksIn": [],
+            "mcpServers": [],
+            "canAsk": ["ana"],
+            "notify": "all",
+            "initiative": "suggest",
+            "paused": false,
+            "chatId": null,
+            "createdAt": 1766102460000,
+            "chats": []
+          }
+        ],
+        "groups": [
+          {
+            "id": "front-desk",
+            "name": "Front desk",
+            "members": ["ana", "ben"],
+            "lead": "ana",
+            "brief": "Answer customers within a day.",
+            "hopCap": 3
+          }
+        ],
+        "pausedUntil": null,
+        "retainedChats": [
+          {
+            "chatId": "sess-crew-cleo",
+            "memberId": "cleo",
+            "home": "cleo-1766102340000",
+            "place": { "kind": "personal" },
+            "name": "Cleo",
+            "avatar": "avatar-03",
+            "leftAt": 1766102340000
+          },
+          {
+            "chatId": "sess-crew-cleo-front-desk",
+            "memberId": "cleo",
+            "home": "cleo-1766102340000",
+            "place": { "kind": "group", "id": "front-desk" },
+            "name": "Cleo",
+            "avatar": "avatar-03",
+            "leftAt": 1766102340000
+          },
+          {
+            "chatId": "sess-crew-dina",
+            "memberId": "dina",
+            "home": null,
+            "place": { "kind": "personal" }
+          }
+        ],
+        "roles": {
+          "ana": "You answer customer email kindly.\n",
+          "ben": ""
+        },
+        "readOnly": false
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
     "name": "crew_member_upsert",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew.rs",
