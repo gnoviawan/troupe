@@ -265,7 +265,8 @@ impl CrewStore {
             let raw: Vec<&str> = lines.filter(|line| !line.trim().is_empty()).collect();
             let origins = self.remembered.origins(&hire, &raw);
             let only_in = self.only_in(&hire, &contents.text, &raw);
-            for (note, (from, only_in)) in view.notes.iter_mut().zip(origins.into_iter().zip(only_in)) {
+            let told = origins.into_iter().zip(only_in);
+            for (note, (from, only_in)) in view.notes.iter_mut().zip(told) {
                 note.from = from;
                 note.only_in = only_in;
             }

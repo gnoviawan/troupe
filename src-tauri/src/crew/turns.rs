@@ -236,7 +236,10 @@ impl CrewStore {
             Notes {
                 text: text.to_string(),
                 truncated: memory.truncated || is_cut,
-                left_out: left_out.iter().map(|line| escape_troupe_tags(line)).collect(),
+                left_out: left_out
+                    .iter()
+                    .map(|line| escape_troupe_tags(line))
+                    .collect(),
             }
         });
         let place = seat.place.group().and_then(|id| {

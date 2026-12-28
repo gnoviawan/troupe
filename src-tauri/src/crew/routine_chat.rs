@@ -254,7 +254,8 @@ impl MemberChats for HostMemberChats {
         });
         // A look is no chat, so it is told what every place is told.
         let memory = memory.ok().zip(store.hire_of(member));
-        let memory = memory.map(|(memory, hire)| store.tellable(&hire, &Place::Initiative, &memory).0);
+        let memory =
+            memory.map(|(memory, hire)| store.tellable(&hire, &Place::Initiative, &memory).0);
         Notes {
             role: store.homes().read_role(member).text,
             memory: memory.unwrap_or_default(),

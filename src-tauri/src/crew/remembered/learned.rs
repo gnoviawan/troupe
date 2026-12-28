@@ -42,8 +42,13 @@ impl Learned {
         for row in changes {
             let hire = (row.member_id.clone(), row.hire);
             let known = all.iter().find(|learned| learned.is_of(&hire));
-            let before = row.before.as_ref().filter(|_| row.from.by != CrewNoteBy::User);
-            let before = before.zip(known).and_then(|(line, known)| known.lines.get(&line.digest));
+            let before = row
+                .before
+                .as_ref()
+                .filter(|_| row.from.by != CrewNoteBy::User);
+            let before = before
+                .zip(known)
+                .and_then(|(line, known)| known.lines.get(&line.digest));
             let mut learned_in = before.cloned().unwrap_or_default();
             learned_in.extend(group_of(&row.from));
             if let Some(line) = row.after.as_ref().filter(|_| !learned_in.is_empty()) {
@@ -156,9 +161,12 @@ impl Held {
     /// `row` as a client gets it now.
     pub(super) fn view(&self, row: &Row) -> CrewRemembered {
         let mut all = self.saved.learned.iter().flatten();
-        let known = all.find(|learned| learned.member_id == row.member_id && learned.hire == row.hire);
+        let known =
+            all.find(|learned| learned.member_id == row.member_id && learned.hire == row.hire);
         let (there, _) = row.swap();
-        let learned_in = there.zip(known).and_then(|(line, known)| known.lines.get(&line.digest));
+        let learned_in = there
+            .zip(known)
+            .and_then(|(line, known)| known.lines.get(&line.digest));
         CrewRemembered {
             only_in: learned_in.map_or_else(Vec::new, |ids| self.saved.groups.keeping(ids)),
             ..row.view()
@@ -276,7 +284,3 @@ impl CrewStore {
         self.remembered.publish(&anew);
     }
 }
-
-#[cfg(test)]
-#[path = "learned_tests.rs"]
-mod tests;

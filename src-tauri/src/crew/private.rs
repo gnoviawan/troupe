@@ -63,9 +63,7 @@ impl Groups {
     /// and what comes from two that keep to themselves nowhere.
     pub(super) fn may_tell(&self, learned_in: &[String], place: &Place) -> bool {
         let keeping = self.keeping(learned_in);
-        keeping
-            .iter()
-            .all(|id| place.group() == Some(id.as_str()))
+        keeping.iter().all(|id| place.group() == Some(id.as_str()))
     }
 }
 

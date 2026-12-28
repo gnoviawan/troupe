@@ -5,6 +5,9 @@ use crate::crew::memory::MemoryChange;
 use crate::crew::test_member;
 use troupe_protocol::ws::CrewRememberedKind;
 
+#[path = "remembered/learned_tests.rs"]
+mod learned_tests;
+
 const FRIDAY: &str = "- Invoices go out on Fridays <!-- crew-note:inv added:1 -->\n";
 const MONDAY: &str = "- Invoices go out on Mondays <!-- crew-note:inv added:2 -->\n";
 const TAXES: &str = "- Taxes are due in March <!-- crew-note:tax added:3 -->\n";
