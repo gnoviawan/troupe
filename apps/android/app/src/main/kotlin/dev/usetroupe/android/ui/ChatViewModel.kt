@@ -1232,7 +1232,7 @@ class ChatViewModel(
             ComposerEvent.ResumeChat -> resume(ws, id)
             ComposerEvent.GoOn -> viewModelScope.launch { goOn(ws, id) }
             ComposerEvent.NewChat -> _nav.tryEmit(ChatNav.NewChat())
-            is ComposerEvent.Picker -> onPicker(ws, id, event.event)
+            is ComposerEvent.Picker -> onPicker(ws, id, event.event, opens = next.picker.sheetOpen && !current.picker.sheetOpen)
             else -> Unit
         }
     }
@@ -1453,13 +1453,16 @@ class ChatViewModel(
         if (chatId.value == id.value) local.update { it.copy(limitAnswer = answer) }
     }
 
-    private fun onPicker(ws: HostWorkspace, id: SessionId, event: ModelPickerEvent) {
+    /** [opens] is true for the tap that opened the sheet, on whichever of its pages. */
+    private fun onPicker(ws: HostWorkspace, id: SessionId, event: ModelPickerEvent, opens: Boolean) {
         if (event is ModelPickerEvent.PickAgent) return onPickAgent(event.agentId)
         val config = chatOf(ws, id)?.agentConfigId?.let { key -> ws.agentEntries.value.firstOrNull { it.configId == key || it.id == key }?.configId ?: key }
-        if (event == ModelPickerEvent.Open) {
+        if (opens) {
             AccountProvider.forConfig(config)?.let { viewModelScope.launch { ws.loadAccounts(it) } }
-            if (config != null) viewModelScope.launch { ws.loadCatalog(config) }
-            return
+            viewModelScope.launch {
+                if (config != null) ws.loadCatalog(config)
+                askSettings(ws, id)
+            }
         }
         if (event == ModelPickerEvent.AskSettings) {
             viewModelScope.launch { askSettings(ws, id) }
@@ -1947,6 +1950,8 @@ class ChatViewModel(
             emptyChat = emptyChat,
             catalog = i.workspace?.agentCatalogs?.value?.get(agentKey),
             uses = modelUses.uses.value.filter { use -> use.hostId == i.workspace?.hostId && use.agentId == agentKey && i.controls.modelChoices.any { it.first == use.modelId } },
+            // The agent of the chat says it when it is put on a model; without one a session in the project's folder does.
+            canAsk = !viewOnly && (i.id?.let { i.workspace?.agentFor(SessionId(it)) } != null || i.workspace?.projects?.value?.projects?.any { it.id == chat?.projectId && it.path != null } == true),
         )
             // An agent that has the chat is on its way to the model, and then says it itself.
             .askingSettings(asked ?: Ask.Asking.takeIf { i.id != null && i.workspace?.agentFor(SessionId(i.id)) != null })

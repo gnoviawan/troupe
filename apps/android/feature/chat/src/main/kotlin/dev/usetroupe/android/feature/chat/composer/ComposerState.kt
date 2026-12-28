@@ -37,6 +37,8 @@ data class ModelChoice(
     val group: String? = null,
     /** The name of the effort it last ran with; null when nothing is remembered. */
     val lastEffort: String? = null,
+    /** Whether there is something to set on it; null while nobody asked the agent and it can be asked. */
+    val hasSettings: Boolean? = null,
 )
 
 /** A choice between values (Effort, Mode, Speed, ...), or a switch: a boolean option, or a choice between On and Off. */

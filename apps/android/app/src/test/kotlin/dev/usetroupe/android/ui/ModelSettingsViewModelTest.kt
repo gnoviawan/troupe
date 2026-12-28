@@ -262,6 +262,26 @@ class ModelSettingsViewModelTest {
     }
 
     @Test
+    fun theListSaysWhichModelsHaveSomethingToSet() = runTest(main.dispatcher) {
+        fun ModelPickerState.has() = (models as ModelListState.Loaded).models.map { it.hasSettings }
+        ws.agentCatalogs.value = mapOf(agent to AgentCatalog().startedWith(on("swe"), now))
+        val vm = launcher()
+        assertEquals("only the first was asked", listOf(true, null, null), vm.state.value.picker.has())
+        assertEquals(listOf(true, null, false), on(vm, ModelPickerEvent.SelectModel("auto")).has())
+        assertEquals("a quick chat asks nobody", listOf(true, false, false), launcher(projectId = null).state.value.picker.has())
+        val looks = launcher(FakeSessions(ws, link = LinkState.Connected(write = false)))
+        assertEquals(listOf(true, false, false), looks.state.value.picker.has())
+    }
+
+    @Test
+    fun aSheetThatOpensOnAnotherPageAsksToo() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = on("swe").copy(modes = Fixtures.controls.modes)
+        on(launcher(), ModelPickerEvent.OpenMode)
+        assertEquals(listOf(agent to "swe"), ws.asked)
+        assertEquals(listOf(true), ws.keptAsking)
+    }
+
+    @Test
     fun aProjectKeepsTheEffortAModelHadThere() = runTest(main.dispatcher) {
         ws.historyControls["c1"] = on("swe")
         val web = launcher()
