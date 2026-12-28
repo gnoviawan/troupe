@@ -256,3 +256,19 @@ pub fn approval_settings_scene(s: &mut State) {
     ui.devices_asked = true;
     s.crew.open_page(CrewPage::Settings);
 }
+
+/// Nobody acts without asking, and the page is open in one of the devices of the list.
+pub fn approval_settings_empty_scene(s: &mut State) {
+    approval_settings_scene(s);
+    s.crew_ui.approval_settings.rules.clear();
+    let devices = &mut s.device_trust.list.devices;
+    devices[1].name = "Rune on Linux".into();
+    devices[1].platform = "Linux".into();
+    s.device_trust.list.current_device_id = Some("kasir".into());
+}
+
+/// The sheet of one rule.
+pub fn approval_rule_scene(s: &mut State) {
+    approval_settings_scene(s);
+    s.crew_ui.approval_settings.sheet = Some("r-mia".into());
+}

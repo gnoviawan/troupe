@@ -194,7 +194,9 @@ fn settings_opens_on_approvals_again_after_the_apps_page() {
 fn an_app_added_for_a_member_is_switched_on_for_that_member_only() {
     let mut rt = at_consent(page(Some("mia")));
     assert!(shows(&rt, "Connect Notes for Mia"));
-    assert!(present(&rt, "crew-app-facts") && present(&rt, "consent-review"), "the words sit over the whole review");
+    assert!(present(&rt, "crew-app-facts") && !present(&rt, "consent-review"), "the words come first");
+    tap_settled(&mut rt, "crew-app-details");
+    assert!(present(&rt, "consent-review"), "the whole review is one press away");
     let id = installed(&mut rt);
     let sent = upserts(&rt.state);
     assert_eq!(sent.len(), 1, "one member changes");
@@ -323,7 +325,7 @@ fn an_install_opened_in_crew_stays_on_screen_in_code() {
 fn an_installed_app_keeps_its_catalog_title_until_someone_renames_it() {
     let mut rt = at_consent(page(None));
     installed(&mut rt);
-    assert!(shows(&rt, "Installed Notes"));
+    assert!(shows(&rt, "Checking Notes"));
     let saved = rt.state.mcp_servers()[0].clone();
     assert_eq!((&saved["name"], &saved["catalog"]["title"]), (&json!("notes"), &json!("Notes")));
     rt.state.mcp_ui.catalog.listed.clear();
@@ -344,13 +346,19 @@ fn an_installed_app_keeps_its_catalog_title_until_someone_renames_it() {
 }
 
 #[test]
-fn the_apps_page_asks_who_can_use_a_new_app_and_switches_nobody_on() {
+fn the_apps_page_asks_who_can_use_a_new_app_and_done_switches_it_on_for_them() {
     let mut rt = at_consent(page(None));
     assert!(shows(&rt, "Connect Notes"));
     let id = installed(&mut rt);
     assert!(shows(&rt, "Who can use it?"));
-    assert!(upserts(&rt.state).is_empty(), "nobody gets it unasked");
+    assert!(is_disabled(&rt, "done") && shows(&rt, "Pick at least one, or do it later."));
+    tap(&mut rt, "done");
+    assert!(present(&rt, "crew-app-who"), "Done waits for a name");
     tap(&mut rt, "crew-app-member-leo-switch");
+    assert!(upserts(&rt.state).is_empty(), "nobody gets it before Done");
+    assert!(!is_disabled(&rt, "done") && !shows(&rt, "Pick at least one, or do it later."));
+    tap(&mut rt, "done");
+    assert_eq!(rt.state.mcp_ui.install.flow, Flow::Idle);
     let sent = upserts(&rt.state);
     assert_eq!((&sent[0].1["member"]["id"], &sent[0].1["member"]["mcpServers"]), (&json!("leo"), &json!([id])));
 }
@@ -428,10 +436,18 @@ fn a_sign_in_without_a_project_waits_on_the_browser_then_says_why_it_failed() {
     };
     let refused = HttpError::Refused { status: 502, code: "UPSTREAM".into(), message: "The sign-in page did not answer.".into() };
     edit(&mut rt, move |s| s.mcp_fetched(start, Err(refused)));
-    assert!(shows(&rt, "The sign-in page did not answer.") && shows(&rt, "Try again"));
+    assert!(shows(&rt, "Sign-in didn't finish.") && shows(&rt, "Try again"));
+    assert!(!shows(&rt, "The sign-in page did not answer."), "the card keeps the server's words out");
+    tap_settled(&mut rt, "crew-app-whatsapp");
+    assert!(shows(&rt, "WhatsApp Business did not let us in. Sign in again."));
+    assert!(!shows(&rt, "The sign-in page did not answer."));
+    tap_settled(&mut rt, "crew-app-details");
+    assert!(shows(&rt, "The sign-in page did not answer."), "one press away");
+    edit(&mut rt, |s| s.crew_apps.sheet = None);
+    rt.settle_all();
     tap(&mut rt, "sign-in");
     assert_eq!(posted(&rt.state, "/mcp-servers/oauth/start").len(), 2);
-    assert!(!shows(&rt, "The sign-in page did not answer."));
+    assert!(!shows(&rt, "Sign-in didn't finish."));
 }
 
 #[test]
@@ -482,7 +498,7 @@ fn the_way_to_add_one_by_link_fits_a_phone() {
     for width in [320.0, PHONE.0] {
         let rt = runtime_with(scene(crew::apps_scene), (width, 844.0));
         let all = rt.elements();
-        for words in ["Add one by link or JSON", "For apps not in the catalog"] {
+        for words in ["Add one by link", "For an app that is not in the list"] {
             let line = all.iter().find(|e| e.text.as_deref() == Some(words)).expect(words);
             let [x, _, w, _] = line.rect;
             assert!(x >= 16.0 && x + w <= width - 16.0, "{words} at {width}: at {x} and {w} wide");
@@ -494,14 +510,14 @@ fn the_way_to_add_one_by_link_fits_a_phone() {
 #[test]
 fn adding_needs_no_project() {
     let rt = runtime_with(scene(crew::apps_all_scene), DESKTOP);
-    assert!(!is_disabled(&rt, "crew-app-add-com.example/notion"));
+    assert!(!is_disabled(&rt, "crew-app-add-com.example/xendit"));
 }
 
 #[test]
 fn every_state_draws_on_a_desktop_and_a_phone() {
-    let states: [(fn(&mut State), &str); 9] = [
+    let states: [(fn(&mut State), &str); 15] = [
         (crew::apps_scene, "crew-app-gmail"),
-        (crew::apps_all_scene, "crew-app-catalog-com.example/notion"),
+        (crew::apps_all_scene, "crew-app-catalog-com.example/xendit"),
         (crew::apps_searching_scene, "crew-apps-searching"),
         (crew::apps_empty_scene, "crew-apps-empty"),
         (crew::apps_failed_scene, "crew-apps-catalog-failed"),
@@ -509,6 +525,12 @@ fn every_state_draws_on_a_desktop_and_a_phone() {
         (crew::apps_connect_scene, "crew-app-always-asks"),
         (crew::apps_who_scene, "crew-app-who"),
         (crew::apps_sign_in_scene, "sign-in-error"),
+        (crew::apps_found_scene, "crew-app-add-com.zapier/mcp"),
+        (crew::apps_hidden_scene, "crew-apps-hidden"),
+        (crew::apps_nothing_scene, "crew-apps-nothing-link"),
+        (crew::apps_connect_details_scene, "consent-review"),
+        (crew::apps_who_nobody_scene, "crew-app-pick-one"),
+        (crew::apps_sheet_refused_scene, "crew-app-raw"),
     ];
     for size in [DESKTOP, PHONE] {
         for (build, key) in states {

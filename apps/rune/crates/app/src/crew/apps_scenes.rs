@@ -2,6 +2,7 @@
 //! is read from a host.
 
 use model::crew::CrewPage;
+use model::crew_apps::SHELF;
 use model::settings::mcp::Object;
 use model::settings::mcp_catalog::{More, Results, Row, Search, saved_name};
 use model::settings::mcp_install::{Filling, Flow, Probe, Target};
@@ -11,6 +12,8 @@ use serde_json::{Value, json};
 use super::apps::{SettingsPage, Tab};
 use crate::State;
 use crate::mcp_install::{For, INSTALL};
+
+const UPDATED: &str = "2026-12-22T08:00:00Z";
 
 fn object(value: Value) -> Object {
     value.as_object().cloned().expect("a server object")
@@ -31,8 +34,18 @@ fn row(id: &str, title: &str, description: &str) -> Row {
     .expect("scene row")
 }
 
+/// An app that needs a program this computer does not have.
+fn not_here(id: &str, title: &str, description: &str) -> Row {
+    Row { state: "needs-runtime".into(), ..row(id, title, description) }
+}
+
 fn results(query: &str, rows: Vec<Row>, total: u64) -> Results {
-    Results { query: query.into(), rows, total, next_cursor: None, updated_at: Some("2026-12-22T08:00:00Z".into()), sample: false }
+    Results { query: query.into(), rows, total, next_cursor: None, updated_at: Some(UPDATED.into()), sample: false }
+}
+
+/// An app of the shelf as the catalog lists it, under its maker's own name.
+fn shelf_row(listing: &str, title: &str, line: &str) -> Row {
+    Row { name: listing.into(), ..row("", &format!("{title} MCP"), line) }
 }
 
 fn catalog() -> Vec<Row> {
@@ -43,7 +56,7 @@ fn catalog() -> Vec<Row> {
         row("instagram", "Instagram", "Posts, stories, comments"),
         row("shopee", "Shopee Seller", "Orders, stock, chats"),
         row("xendit", "Xendit", "Invoices and payment links"),
-        row("notion", "Notion", "Pages and databases"),
+        row("mailchimp", "Mailchimp", "Newsletters and audiences"),
         row("calendar", "Google Calendar", "Events and reminders"),
         row("gobiz", "GoBiz", "GoFood orders and menu"),
     ]
@@ -80,11 +93,37 @@ pub fn installed_scene(s: &mut State) {
     s.mcp_ui.probed = Some("gmail|whatsapp|sheets|instagram|calendar".into());
     s.mcp_ui.catalog.listed = catalog().into_iter().map(|r| (r.name.clone(), r)).collect();
     s.mcp_ui.catalog.search = Search::Ready { results: results("", catalog(), 1240), more: More::Idle };
+    let shelf = &mut s.crew_apps.shelf;
+    shelf.rows = SHELF.iter().map(|app| (app.listing.to_owned(), shelf_row(app.listing, app.title, app.line))).collect();
+    shelf.asked = Some(UPDATED.into());
 }
 
 pub fn all_scene(s: &mut State) {
     installed_scene(s);
     s.crew_apps.tab = Tab::All;
+}
+
+/// The end of the list: what does not run here is one line.
+pub fn hidden_scene(s: &mut State) {
+    all_scene(s);
+    let mut rows = catalog();
+    rows.push(not_here("odoo", "Odoo", "Stock, invoices and orders"));
+    s.mcp_ui.catalog.search = Search::Ready { results: results("", rows, 21), more: More::Idle };
+}
+
+/// A search that finds the app that reaches Gmail, and the one named like it.
+pub fn found_scene(s: &mut State) {
+    all_scene(s);
+    s.session.chat.acp.mcp_servers.clear();
+    s.mcp_ui.catalog.query = TextEdit::new("gmail");
+    let rows = vec![row("gmail", "Gmail MCP Server", "Read, label and send email"), not_here("gmail-files", "Gmail Files", "Save attachments to a folder")];
+    s.mcp_ui.catalog.search = Search::Ready { results: results("gmail", rows, 2), more: More::Idle };
+}
+
+pub fn nothing_scene(s: &mut State) {
+    all_scene(s);
+    s.mcp_ui.catalog.query = TextEdit::new("kasir pintar");
+    s.mcp_ui.catalog.search = Search::Ready { results: results("kasir pintar", Vec::new(), 0), more: More::Idle };
 }
 
 pub fn searching_scene(s: &mut State) {
@@ -106,6 +145,13 @@ pub fn failed_scene(s: &mut State) {
 pub fn sheet_scene(s: &mut State) {
     installed_scene(s);
     s.crew_apps.sheet = Some("gmail".into());
+}
+
+/// A sign-in that did not work, with the technical reason open under Details.
+pub fn sheet_refused_scene(s: &mut State) {
+    sign_in_scene(s);
+    s.crew_apps.sheet = Some("calendar".into());
+    s.set_details("problem calendar", true);
 }
 
 fn target() -> Target {
@@ -130,14 +176,30 @@ pub fn connect_scene(s: &mut State) {
     s.overlays.open(INSTALL);
 }
 
-/// The last step from the Apps page: who can use it, nobody yet.
+/// The same with the whole review open.
+pub fn connect_details_scene(s: &mut State) {
+    connect_scene(s);
+    s.set_details("plan plan-1", true);
+}
+
+/// The last step from the Apps page: who can use it. Bima does the books, so he is on.
 pub fn who_scene(s: &mut State) {
     all_scene(s);
-    let app = server("xendit", "Xendit", true);
+    let listing = "com.stripe/mcp";
+    let mut app = server("stripe", "Stripe", true);
+    app.insert("catalog".into(), json!({"source": "mcp-registry", "name": listing, "title": "Stripe"}));
     s.session.chat.acp.mcp_servers.push(app.clone());
+    let mut target = Target::of(&shelf_row(listing, "Stripe", "")).expect("an installable row");
+    target.title = "Stripe".into();
     s.mcp_ui.install.who = For::Crew;
-    s.mcp_ui.install.flow = Flow::Done { target: target(), server: Value::Object(app), probe: Probe::Connected(6) };
+    s.mcp_ui.install.flow = Flow::Done { target, server: Value::Object(app), probe: Probe::Connected(6) };
     s.overlays.open(INSTALL);
+}
+
+/// The same with nobody on: Done waits, and "Do it later" does not.
+pub fn who_nobody_scene(s: &mut State) {
+    who_scene(s);
+    s.crew_apps.picks = Some(Default::default());
 }
 
 /// One app waits on the browser, another says why its sign-in failed.
