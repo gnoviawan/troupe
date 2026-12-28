@@ -15,6 +15,7 @@ import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.MultiContentMeasurePolicy
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -50,7 +51,13 @@ internal fun LimitTray(limit: ComposerNotice.Limit, onEvent: (ComposerEvent) -> 
             {
                 DecisionButtons {
                     limit.way?.let { way ->
-                        TroupeButton(way.label, onClick = { onEvent(way.event) }, size = TroupeButtonSize.Phone, enabled = !limit.busy && way !is LimitWay.Moving)
+                        TroupeButton(
+                            way.label(String::shortened),
+                            onClick = { onEvent(way.event) },
+                            size = TroupeButtonSize.Phone,
+                            enabled = !limit.busy && way !is LimitWay.Moving,
+                            modifier = Modifier.semantics { contentDescription = way.label { it } },
+                        )
                     }
                     TroupeButton(
                         "Other agent",
@@ -95,13 +102,15 @@ private data class LimitPolicy(private val words: TextStyle) : MultiContentMeasu
         measurables.last().single().minIntrinsicHeight(width)
 }
 
-private val LimitWay.label: String
-    get() = when (this) {
-        is LimitWay.Account -> "Go on with $name"
-        is LimitWay.Moving -> "Moving to $name…"
-        LimitWay.Retry -> "Try again"
-        LimitWay.Reopen -> "Open again"
-    }
+private fun LimitWay.label(name: (String) -> String): String = when (this) {
+    is LimitWay.Account -> "Go on with ${name(this.name)}"
+    is LimitWay.Moving -> "Moving to ${name(this.name)}…"
+    LimitWay.Retry -> "Try again"
+    LimitWay.Reopen -> "Open again"
+}
+
+/** An account can be named by a long email: its start and its domain tell it apart, in two lines at most. */
+internal fun String.shortened(): String = if (length <= 28) this else "${take(13)}…${takeLast(14)}"
 
 private val LimitWay.event: ComposerEvent
     get() = when (this) {

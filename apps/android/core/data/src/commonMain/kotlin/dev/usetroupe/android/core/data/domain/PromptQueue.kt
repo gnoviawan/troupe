@@ -23,6 +23,7 @@ import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -151,8 +152,8 @@ internal class PromptQueue(
     private val idFactory: () -> String,
     turnEnds: Flow<TurnEnded>?,
     private val hostBusy: (SessionId) -> Boolean,
-    /** Whether the host recorded this steer as part of the chat. */
-    private val steerLanded: suspend (chatId: SessionId, steerId: String) -> Boolean,
+    /** Whether the host recorded this steer as part of the chat; null when it could not be asked. */
+    private val steerLanded: suspend (chatId: SessionId, steerId: String) -> Boolean?,
 ) {
     private val chats = ConcurrentMap<String, Chat>()
 
@@ -449,7 +450,7 @@ internal class PromptQueue(
                     if (stop(id) == StopResult.Idle || !busy) flush()
                 }
                 error == null || error.code.value in UNCERTAIN -> settle(item.id, SteerStage.Unconfirmed)
-                steerLanded(id, item.id) -> settle(item.id, null)
+                steerLanded(id, item.id) == true -> settle(item.id, null)
                 else -> refuse(item, PromptError(error.code.value, error.message))
             }
         }
@@ -473,7 +474,7 @@ internal class PromptQueue(
 
         /** The turn is over, so a steer without an answer is in the chat now or never went in. */
         private suspend fun settleLost(lost: List<SteeringPrompt>) {
-            val landed = lost.filter { steerLanded(id, it.prompt.id) }.map { it.prompt.id }
+            val landed = lost.map { it.prompt.id }.filter { landed(it) }
             val unsettled = lost.map { it.prompt.id }
             val current = state.value
             state.value = current.copy(
@@ -486,6 +487,15 @@ internal class PromptQueue(
                 },
             )
             release()
+        }
+
+        /** Asks until the host answers: a steer that is taken for lost by mistake would reach the agent twice. */
+        private suspend fun landed(steerId: String): Boolean {
+            while (steers(steerId)) {
+                steerLanded(id, steerId)?.let { return it }
+                delay(ASK_AGAIN_MS)
+            }
+            return false
         }
 
         /** The host refused the steer: the message waits first in the queue, and nothing goes out by itself. */
@@ -512,6 +522,8 @@ internal class PromptQueue(
         const val ACP_TURN_IN_PROGRESS = "ACP_TURN_IN_PROGRESS"
 
         const val UNSUPPORTED = "unsupported"
+
+        const val ASK_AGAIN_MS = 3_000L
 
         /** Answers after which the steer may still be in the turn (`isOutcomeUncertainError`, `lib/acp-transport/types.ts`). */
         val UNCERTAIN = setOf("timeout", "closed", "agent_crashed", "unauthorized", "outcome_unknown", "command_in_progress")

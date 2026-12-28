@@ -403,7 +403,7 @@ class ComposerMenusViewModelTest {
     }
 
     @Test
-    fun aMentionFromAnotherProjectKeepsTheDraftAndBothLinksWork() = runTest(main.dispatcher) {
+    fun aMentionAfterAnotherProjectWasPickedKeepsBothLinks() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
         val vm = LauncherViewModel(FakeSessions(ws))
         backgroundScope.launch { vm.state.collect {} }
@@ -411,6 +411,7 @@ class ComposerMenusViewModelTest {
         runCurrent()
         vm.onEvent(LauncherEvent.DraftChanged(vm.state.value.draft.withText("guide.md should match")))
         runCurrent()
+        vm.onEvent(LauncherEvent.PickProject("p-api"))
         vm.mention("p-api", FileMention("README.md", "/src/billing-api/README.md"))
         runCurrent()
         assertEquals("p-api", vm.state.value.projectId)

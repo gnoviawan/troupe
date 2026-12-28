@@ -8,11 +8,13 @@ import dev.usetroupe.android.core.data.domain.CONFIG_NAMESPACE_PREFIX
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.Project
+import dev.usetroupe.android.core.data.domain.PromptBlocks
 import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.model.PersistedSessionStatus
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.SteerPromptPayload
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
@@ -108,6 +110,10 @@ fun ComposerDraft.backBefore(typed: ComposerDraft): ComposerDraft =
 /** This draft with what [prompt] carried besides its words, so an edit or a refused retry loses nothing. */
 fun ComposerDraft.with(prompt: TranscriptItem.UserMessage): ComposerDraft =
     copy(attachments = editableAttachments(prompt.key, prompt.blocks), skillPaths = prompt.skillPaths)
+
+/** A steer that found no turn any more, back in the composer. */
+fun SteerPromptPayload.draft(): ComposerDraft =
+    QueuedPrompt(steerId.orEmpty(), text.orEmpty(), createdAt = 0, blocks = content?.let { PromptBlocks(it) }).draft()
 
 /** A queued prompt back in the composer. */
 fun QueuedPrompt.draft(): ComposerDraft =

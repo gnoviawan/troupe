@@ -223,7 +223,7 @@ class ChatActions(
     /** The host's busy flag for a chat (`chat_activity.busy`); a busy chat queues instead of sending. */
     hostBusy: (SessionId) -> Boolean = { false },
     /** Whether the host recorded a steer as part of the chat ([PromptQueue]). */
-    steerLanded: suspend (chatId: SessionId, steerId: String) -> Boolean = { _, _ -> false },
+    steerLanded: suspend (chatId: SessionId, steerId: String) -> Boolean? = { _, _ -> false },
     /** The chat list a rename or delete shows at once; null leaves the list to the host's watch. */
     private val chats: ChatsRepository? = null,
     /** Takes an answered question off the transcript that shows it ([TranscriptRepository.settleQuestion]). */

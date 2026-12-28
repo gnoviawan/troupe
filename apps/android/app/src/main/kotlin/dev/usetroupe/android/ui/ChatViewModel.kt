@@ -40,10 +40,8 @@ import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.BackgroundCommandState
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TurnId
-import dev.usetroupe.android.drafts.ChatField
 import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.drafts.DraftKey
-import dev.usetroupe.android.drafts.keep
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
 import dev.usetroupe.android.feature.chat.composer.AgentQuestion
 import dev.usetroupe.android.feature.chat.composer.AssistLocal
@@ -193,16 +191,31 @@ private data class ComposerLocal(
     /** The open elicitation's answers so far and its submit state. */
     val elicitation: ElicitationForm? = null,
     val assist: AssistLocal = AssistLocal(),
-    /** A sent message is back in the draft for Edit and resend (v2 G2). */
-    val editing: Boolean = false,
     /** What came of going on with another account. */
     val limitAnswer: LimitAnswer? = null,
-    /** Whose [draft] this is on disk; null until that one has been read. */
+    /** The chat's own draft while a sent message is back in [draft] for Edit and resend (v2 G2). */
+    val setAside: ComposerDraft? = null,
+    /** Whose draft [own] is on disk; null until that one has been read. */
     val draftOf: DraftKey? = null,
 ) {
+    val editing: Boolean get() = setAside != null
+
+    /** What this chat's draft is, whatever the field holds. */
+    val own: ComposerDraft get() = setAside ?: draft
+
+    /** The field holds [draft], which nobody typed there just now. */
+    fun showing(draft: ComposerDraft): ComposerLocal = copy(draft = draft, assist = assist.copy(untouched = true))
+
+    fun withOwn(own: ComposerDraft): ComposerLocal = if (editing) copy(setAside = own) else showing(own)
+
+    fun edit(sent: ComposerDraft): ComposerLocal = showing(sent).copy(setAside = own)
+
+    /** The chat's own draft is back, ahead of what the edit left in the field. */
+    fun editEnded(): ComposerLocal = setAside?.let { showing(it.backBefore(draft)).copy(setAside = null) } ?: this
+
     /** A message that did not go out is back, ahead of what was typed since. */
     fun with(back: Returned): ComposerLocal =
-        copy(draft = back.draft?.backBefore(draft) ?: draft, localError = back.message, localErrorTitle = back.title)
+        (back.draft?.let { showing(it.backBefore(draft)) } ?: this).copy(localError = back.message, localErrorTitle = back.title)
 }
 
 /** The work surface state this device owns: which diffs the user opened, stops in flight. */
@@ -453,7 +466,7 @@ class ChatViewModel(
         if (id == out.chatId) ChatMapping.sending(state, out.pending, linked, out.startKey).withSteering(out.steering) else null
     }.filterNotNull().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatTranscriptUiState(phase = ChatPhase.Restoring))
 
-    private val assistSource = ComposerAssistSource(viewModelScope, inputs.map(::assistTarget), local.map { it.draft })
+    private val assistSource = ComposerAssistSource(viewModelScope, inputs.map(::assistTarget), local.map { if (it.assist.untouched) ComposerDraft() else it.draft })
 
     val composer: StateFlow<ComposerUiState> = combine(inputs, local, linkView, assistSource.skills, assistSource.files) { i, l, view, skills, files ->
         composerOf(i, l, view, skills, files)
@@ -616,8 +629,12 @@ class ChatViewModel(
     init {
         if (drafts != null) {
             viewModelScope.launch {
-                drafts.keep(local.map { ChatField(it.draftOf, it.draft, it.editing) }.distinctUntilChanged()) { key, own ->
-                    local.update { if (it.draftOf == key && !it.editing) it.copy(draft = own.backBefore(it.draft)) else it }
+                local.map { it.draftOf to it.own }.distinctUntilChanged().collect { (key, own) -> if (key != null) drafts.changed(key, own) }
+            }
+            viewModelScope.launch {
+                drafts.rewritten.collect { key ->
+                    val own = drafts.load(key) ?: ComposerDraft()
+                    local.update { if (it.draftOf == key) it.withOwn(own) else it }
                 }
             }
         }
@@ -767,7 +784,7 @@ class ChatViewModel(
                 launch {
                     val key = DraftKey.Chat(ws.hostId, id)
                     val own = drafts.load(key)
-                    local.update { it.copy(draft = own?.backBefore(it.draft) ?: it.draft, draftOf = key) }
+                    local.update { (if (own == null) it else it.withOwn(own.backBefore(it.own))).copy(draftOf = key) }
                 }
             }
             // Beside the open, not before it: a chat closed lately opens without waiting for the disk.
@@ -822,7 +839,7 @@ class ChatViewModel(
             is TranscriptEvent.Edit -> {
                 val prompt = prompts().lastOrNull { (it.turnId?.value ?: it.key) == event.messageId }
                 val draft = ComposerDraft.fromDisplay(event.text)
-                local.update { it.copy(draft = if (prompt == null) draft else draft.with(prompt), editing = true) }
+                local.update { it.edit(if (prompt == null) draft else draft.with(prompt)) }
             }
             is TranscriptEvent.Retry -> retryLastTurn()
             TranscriptEvent.LoadOlder -> loadOlder()
@@ -955,8 +972,7 @@ class ChatViewModel(
                 question = next.question ?: l.question,
                 elicitation = next.elicitation ?: l.elicitation,
                 assist = next.assist.local,
-                editing = next.editing,
-            )
+            ).let { if (event == ComposerEvent.CancelEdit) it.editEnded() else it }
         }
         val ws = sessions.workspace.value ?: return
         val id = chatId.value?.let(::SessionId) ?: return
@@ -1197,11 +1213,10 @@ class ChatViewModel(
         it.copy(
             // A resend leaves the draft being typed alone.
             draft = if (it.draft == sent) ComposerDraft() else it.draft,
-            editing = false,
             localError = null,
             dismissedError = null,
             localErrorTitle = SEND_FAILED,
-        )
+        ).editEnded()
     }
 
     /**

@@ -112,6 +112,12 @@ class ComposerLogicTest {
     }
 
     @Test
+    fun aLongAccountNameKeepsItsStartAndItsDomainOnTheButton() {
+        assertEquals("a.very.long.a…rk@example.com", "a.very.long.address.for.work@example.com".shortened())
+        assertEquals("me@example.com", "me@example.com".shortened())
+    }
+
+    @Test
     fun modeLabelsAndPillDescription() {
         assertEquals("Ask first", modeChipLabel("default", "Default"))
         assertEquals("Plan", modeChipLabel("plan", "Plan"))
