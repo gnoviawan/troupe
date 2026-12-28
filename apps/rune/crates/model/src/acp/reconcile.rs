@@ -361,11 +361,11 @@ impl State {
         }
     }
 
-    /// Puts them back into the transcript the snapshot brought: each before the first message
-    /// that came after it, else at the end. The turn that waits stays open. A refused prompt that is
-    /// still the last message keeps its error, and with it Retry.
-    pub fn keep_unheard_prompts(&mut self, session_id: &str, prompts: UnheardPrompts) {
-        for (mut message, after) in prompts.messages.into_iter().rev() {
+    /// Puts their messages back into the transcript the snapshot brought: each before the first
+    /// one that came after it, else at the end. Before the queue moves on, as what it sends then
+    /// comes after them.
+    pub fn keep_unheard_messages(&mut self, session_id: &str, prompts: &mut UnheardPrompts) {
+        for (mut message, after) in std::mem::take(&mut prompts.messages).into_iter().rev() {
             let last = self.book.next_seq();
             let messages = self.messages.entry(session_id.to_owned()).or_default();
             let at = messages.iter().position(|other| after.contains(&other.id)).unwrap_or(messages.len());
@@ -379,6 +379,11 @@ impl State {
             });
             messages.insert(at, message);
         }
+    }
+
+    /// The turn that waits stays open. A refused prompt that is still the last message keeps its
+    /// error, and with it Retry.
+    pub fn keep_unheard_turn(&mut self, session_id: &str, prompts: UnheardPrompts) {
         let last = self.messages.get(session_id).and_then(|messages| messages.last());
         let last_refused = last.and_then(|message| message.id.strip_prefix("turn:")).is_some_and(|turn_id| self.book.reconcile.refused.contains(turn_id));
         if last_refused
