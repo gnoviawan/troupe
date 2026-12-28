@@ -26,8 +26,8 @@ fn view(s: &S, _: &mut rune::Cx<S>) -> rune::El {
         "stopped" => stopped_notice(t, Stopped { key: "n".into(), reason: None, action: "Resume chat", new_chat: true, phone: s.phone }, |_: &mut S| {}, |_: &mut S| {}),
         "error" | "final" => error_notice(
             t,
-            Spec { key: "n".into(), title: "The last turn did not finish.", message: "Internal error".into(), code: (s.kind == "error").then_some(-32603.0), data: None, details_open: false, retry: (s.kind == "error").then_some("Retry"), phone: s.phone },
-            Actions { details: Box::new(|_: &mut S| {}), retry: Box::new(|_: &mut S| {}), dismiss: Box::new(|_: &mut S| {}) },
+            Spec { key: "n".into(), title: "The last turn did not finish.", message: "Internal error".into(), code: (s.kind == "error").then_some(-32603.0), data: None, raw: None, details_open: false, retry: (s.kind == "error").then_some("Retry"), phone: s.phone },
+            Actions { details: Box::new(|_: &mut S| {}), retry: Box::new(|_: &mut S| {}), dismiss: Box::new(|_: &mut S| {}), fix: None },
         ),
         "no room" => limit(Next::NoRoom { add_account: true, resume: true }),
         _ => limit(Next::Switch {

@@ -52,6 +52,7 @@ pub mod crew_routine_when;
 pub mod crew_routines;
 pub mod crew_rules;
 pub mod crew_schedule;
+pub mod crew_trouble;
 pub mod device_changes;
 pub mod device_groups;
 pub mod device_trust;

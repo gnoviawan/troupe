@@ -75,6 +75,11 @@ fn provider_of(agent_id: &str) -> Option<Provider> {
     }
 }
 
+/// Whether Settings has the sign-in of this AI.
+pub(crate) fn has_accounts(agent_id: &str) -> bool {
+    provider_of(agent_id).is_some()
+}
+
 impl State {
     /// The step opened: a fresh catalog and every account list.
     pub(crate) fn onboarding_agents_opened(&mut self) {

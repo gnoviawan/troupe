@@ -13,7 +13,7 @@ use super::types::{Object, SessionStatus, Usage};
 use super::{Effect, Env, State, js};
 
 /// JSON-RPC `code` of an agent that wants the user to sign in.
-const AUTH_REQUIRED_RPC_CODE: f64 = -32000.0;
+pub(crate) const AUTH_REQUIRED_RPC_CODE: f64 = -32000.0;
 /// The early browser-open buffer holds this many agents.
 const MAX_EARLY_BROWSER_OPENS: usize = 32;
 

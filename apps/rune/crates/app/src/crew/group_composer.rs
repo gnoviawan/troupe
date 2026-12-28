@@ -14,7 +14,7 @@ use ui::ThinBar as _;
 use ui::base::bubble::BUBBLE_TEXT;
 use ui::composer::field::{Trigger, TriggerKind, trigger};
 use ui::composer::talk::{MessageBox, Strip, message_box};
-use ui::composer::view::{STOP, history_hint, phone_newline};
+use ui::composer::view::{history_hint, phone_newline};
 use ui::overlay::FieldMenu;
 use ui::overlay::menu::{MENU_HIGHLIGHT, PANEL_PAD, PANEL_ROW_PX, PANEL_ROW_RADIUS, panel_label};
 use ui::pointer::TOUCH_TARGET;
@@ -22,7 +22,8 @@ use ui::type_::{TEXT_BASE, TEXT_TOUCH, TEXT_XS};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::group_transcript::{column, portrait};
-use super::rooms::{Act, GroupRoom};
+use super::rooms::GroupRoom;
+use super::take_back::{self, LastMessage};
 use crate::State;
 
 /// The @ menu at the caret.
@@ -130,9 +131,9 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
             key: "crew-group-composer".to_owned(),
             field_key: s.group_field(&group.id),
             phone,
-            one_row: phone && room.draft.text.is_empty(),
-            busy: s.running_group_request(&group.id).is_some() && room.room.unread_request().is_none(),
-            above: room.history_position().map(|at| history_hint(t, "crew-group", at)),
+            one_row: phone && room.draft.text.is_empty() && room.back.is_none(),
+            busy: room.last_message() == Some(LastMessage::Stop),
+            above: above(t, group, room, phone),
             field: field(s, t, group, room, phone),
             start: Some(add(t, group, phone)),
             end: buttons(s, t, group, room, blocked.as_deref(), phone),
@@ -149,6 +150,12 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         .child(col().w_full().max_w(column(s)).children(menu(s, group, room).map(|menu| mention_menu(s, t, group, room, menu, phone))).child(boxed))
 }
 
+/// Which earlier message shows, or else the words that are offered.
+fn above(t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, phone: bool) -> Option<El> {
+    let earlier = room.history_position().map(|at| history_hint(t, "crew-group", at));
+    earlier.or_else(|| room.back.as_deref().map(|words| take_back::offered(t, &group.id, words, phone)))
+}
+
 /// Who gets the draft as it is now, or what keeps it from going.
 fn strip(s: &State, group: &CrewGroupView, room: &GroupRoom, message: &str, mentions: &[String], blocked: Option<String>) -> Strip {
     let line = |words: String, failed: bool| Strip { key: "crew-group-foot".to_owned(), faces: Vec::new(), words, failed };
@@ -161,6 +168,9 @@ fn strip(s: &State, group: &CrewGroupView, room: &GroupRoom, message: &str, ment
     }
     if room.only_words {
         return line(words::ONLY_WORDS.to_owned(), false);
+    }
+    if let Some(LastMessage::StopAndEdit(stays)) = room.last_message() {
+        return line(stays, false);
     }
     let named: Vec<&CrewMemberView> = mentions.iter().filter_map(|id| s.crew.members.iter().find(|m| m.id == *id)).collect();
     let lead = s.group_lead(group);
@@ -254,31 +264,12 @@ fn field(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom,
         .on_press(move |_: &mut State, tx: &mut rune::Tx| tx.focus(focus.clone(), false))
 }
 
-/// Stop while the last message is worked on, or a way to take it back while nobody has read it,
-/// and Send. With nothing written, Stop is alone.
+/// What can be done with the last message while it waits or is worked on, and Send. With nothing
+/// written, the first is alone.
 fn buttons(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, blocked: Option<&str>, phone: bool) -> El {
     let (side, reach) = if phone { (36.0, TOUCH_TARGET) } else { (32.0, 32.0) };
-    let running = s.running_group_request(&group.id);
     let nothing = room.draft.text.trim().is_empty();
-    let waits = room.room.unread_request().is_some();
-    let stop = running.as_ref().map(|request| {
-        let id = group.id.clone();
-        let button = if waits {
-            Button::new("Take it back").variant(ButtonVariant::Ghost).size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
-        } else {
-            Button::icon_only(&STOP, "Stop what they are doing", ButtonSize::IconSm)
-                .variant(if nothing { ButtonVariant::Composer } else { ButtonVariant::Secondary })
-                .side(side)
-                .reach(reach)
-                .glyph(12.0)
-        };
-        let act = if waits { Act::TakeBack } else { Act::Stop };
-        button
-            .disabled(s.stopping_group_request(request))
-            .build(t)
-            .key("crew-group-stop-all")
-            .on_press(move |s: &mut State| s.stop_group_request(&id, act))
-    });
+    let stop = room.last_message().map(|does| take_back::button(s, t, &group.id, does, nothing, phone));
     let send_it = (stop.is_none() || !nothing).then(|| {
         let id = group.id.clone();
         let button = Button::icon_only(&i::ARROW_UP, "Send message", ButtonSize::IconSm)

@@ -158,7 +158,7 @@ pub(super) fn act(p: &Page, turn: &Turn, act: Act, label: String, variant: Butto
     let (group, id) = (p.group.id.clone(), turn.id.clone());
     let kind = match act {
         Act::Stop => "stop",
-        Act::TakeBack => "take-back",
+        Act::StopAndEdit => "stop-and-edit",
         Act::Retry => "retry",
         Act::Continue => "continue",
     };

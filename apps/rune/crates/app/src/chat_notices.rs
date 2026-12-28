@@ -5,13 +5,15 @@ use rune::{El, col, row};
 use theme::Tokens;
 
 use crate::State;
+use crate::crew::failures::Failure;
 
 /// The error the chat shows (`activeError`): its last error, unless dismissed or the
-/// signed-out Codex note the stopped dock words itself.
+/// signed-out Codex note the stopped dock words itself. A teammate's chat has no such dock.
 fn active_error(s: &State, session_id: &str) -> Option<String> {
     let session = s.session.chat.acp.sessions.get(session_id)?;
     let raw = session.last_error.clone().flatten().filter(|e| !e.is_empty())?;
-    (raw != crate::chat_lifecycle::CODEX_SIGNED_OUT && s.session.chat.reader.dismissed_error.get(session_id) != Some(&raw)).then_some(raw)
+    let docked = raw == crate::chat_lifecycle::CODEX_SIGNED_OUT && s.crew_member_for_chat(session_id).is_none();
+    (!docked && s.session.chat.reader.dismissed_error.get(session_id) != Some(&raw)).then_some(raw)
 }
 
 /// `StoppedChatDock`: a stopped chat that is not reopening says why and offers Resume chat
@@ -24,7 +26,8 @@ pub(crate) fn stopped_dock(s: &State, t: &'static Tokens, session_id: &str, phon
     }
     let codex = session.last_error.as_ref().and_then(Option::as_deref) == Some(crate::chat_lifecycle::CODEX_SIGNED_OUT);
     // A teammate's box stays open and says what a closed chat does with the words (`message_box`).
-    if !codex && s.crew_member_for_chat(session_id).is_some() {
+    // Signing in is on their failure notice.
+    if s.crew_member_for_chat(session_id).is_some() {
         return None;
     }
     let reason = if codex {
@@ -86,16 +89,20 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
     };
     let (details, retried, dismissed) = (session_id.to_owned(), session_id.to_owned(), session_id.to_owned());
     let error = raw.clone();
+    let code = session.last_error_code.flatten();
+    let data = session.last_error_data.as_ref().and_then(Option::as_ref);
+    let failure = member.map(|m| s.member_failure(m, &raw, code, data));
     let spec = ui::chat::notice::Spec {
         key: format!("chat-error-{session_id}"),
         title: &title,
         message: match member {
-            Some(m) => member_error(&m.name, &raw, closed, retry.is_some()),
+            Some(m) => failure.unwrap_or(Failure::Other).words(&m.name, closed, retry.is_some()),
             None => ui::chat::notice::format_agent_error(&raw),
         },
-        // A teammate's failure is told in words, not in codes.
-        code: session.last_error_code.flatten().filter(|_| member.is_none()),
-        data: session.last_error_data.as_ref().and_then(Option::as_ref).filter(|_| member.is_none()),
+        code,
+        data,
+        // A teammate's failure is told in words. What a developer needs is under Details.
+        raw: member.map(|_| raw.as_str()),
         details_open: s.session.chat.reader.error_details.contains(session_id),
         retry,
         phone,
@@ -119,20 +126,12 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
         dismiss: Box::new(move |s: &mut State| {
             s.session.chat.reader.dismissed_error.insert(dismissed.clone(), error.clone());
         }),
+        fix: failure.and_then(Failure::fix).zip(member).map(|(label, m)| {
+            let (failure, id) = (failure.unwrap_or(Failure::Other), m.id.clone());
+            (label, Box::new(move |s: &mut State| s.fix_member_failure(&id, failure)) as Box<dyn Fn(&mut State)>)
+        }),
     };
     Some(ui::chat::notice::error_notice(t, spec, actions))
-}
-
-/// Why a teammate's chat didn't open or their answer didn't come, and what to do. It only names a
-/// button the notice has.
-fn member_error(name: &str, raw: &str, closed: bool, retry: bool) -> String {
-    let next = if retry { "Try again" } else { "Write to go on" };
-    match ui::chat::notice::format_agent_error(raw).as_str() {
-        ui::chat::notice::RATE_LIMIT_MESSAGE => format!("{name}'s AI is getting too many messages. Wait a moment. {next}."),
-        ui::chat::notice::STREAM_INTERRUPT_MESSAGE => format!("The connection to {name}'s AI dropped. {next}."),
-        _ if closed => format!("Everything you two wrote is still here. {next}."),
-        _ => format!("Something went wrong while {name} was working. {next}."),
-    }
 }
 
 /// `PendingRestartBanner` over the transcript.

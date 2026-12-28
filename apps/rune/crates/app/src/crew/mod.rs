@@ -55,8 +55,9 @@ pub(crate) mod approval_settings;
 mod approval_settings_view;
 mod box_scenes;
 pub use box_scenes::{
-    group_draft_scene, group_nobody_scene, group_only_words_scene, group_send_failed_scene, group_take_back_scene,
-    member_queued_scene, stopped_failed_scene, stopped_scene,
+    group_draft_scene, group_nobody_scene, group_only_words_scene, group_read_already_scene, group_send_failed_scene,
+    group_take_back_scene, group_words_back_scene, member_queued_scene, stopped_details_scene, stopped_failed_scene,
+    stopped_model_gone_scene, stopped_scene, stopped_signed_out_scene,
 };
 mod chat_wait;
 pub(crate) use chat_wait::instead_of_chat;
@@ -85,6 +86,7 @@ pub(crate) mod done_alone;
 mod done_alone_view;
 mod editor;
 mod face_picker;
+pub(crate) mod failures;
 mod form_rows;
 pub(crate) mod first_run;
 mod first_run_ai;
@@ -220,6 +222,7 @@ pub use scenes::{
 mod rule_sheet;
 mod settings_rail;
 mod shell;
+mod take_back;
 mod talk;
 mod talk_scenes;
 pub use talk_scenes::{
@@ -236,6 +239,7 @@ mod today_scenes;
 pub use today_scenes::{today_busy_scene, today_menu_scene, today_paused_scene, today_quiet_scene};
 mod transcript;
 mod transcript_hand_offs;
+mod turn_asks;
 mod work_scenes;
 pub use work_scenes::{code_work_scene, group_stray_scene, work_scene, work_waiting_scene};
 mod work_view;

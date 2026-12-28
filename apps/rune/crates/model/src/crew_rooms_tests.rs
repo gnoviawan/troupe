@@ -360,3 +360,48 @@ fn a_message_is_unread_only_while_everybody_it_goes_to_still_waits() {
     // The host sends a page, which may begin after the message.
     assert_eq!(unread(&[waits("t1", 2)]), None);
 }
+
+#[test]
+fn a_message_that_was_taken_back_is_gone_and_stays_gone() {
+    let entries = [message("m1", 1), message("m2", 2), turn("t2", 3, json!({"requestId": "m2", "state": "queued"}))];
+    let mut room = room(&entries);
+    // The turns come along as stopped, for an app that does not know what `removed` is.
+    let stopped = turn("t2", 3, json!({"requestId": "m2", "rev": 9, "state": "stopped"}));
+    let gone = room.changed(&json!({"entries": [stopped], "removed": ["m2", "t2"]}));
+    assert_eq!(gone.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["m2"]);
+    assert_eq!(shown(&simple(&room)), ["m:m1"]);
+    // The reply to the send comes late, or comes again.
+    room.changed(&json!({"entries": entries}));
+    assert_eq!(shown(&simple(&room)), ["m:m1"]);
+    assert_eq!(room.taken_back("m2"), None, "known already");
+}
+
+#[test]
+fn the_answer_takes_the_waiting_turns_along() {
+    let waits = |id: &str, seq: i64| turn(id, seq, json!({"requestId": "m1", "state": "queued", "startedAt": null}));
+    let mut room = room(&[message("m1", 1), waits("t1", 2), waits("t2", 3)]);
+    assert_eq!(room.taken_back("m1").map(|m| m.id).as_deref(), Some("m1"));
+    assert!(room.is_empty());
+}
+
+#[test]
+fn what_was_taken_back_while_nobody_told_is_missing_in_the_next_page() {
+    let mut room = Room::default();
+    room.newest(&json!({"entries": [message("m1", 1), message("m2", 2), message("m3", 3)], "hasMore": false}));
+    let gone = room.newest(&json!({"entries": [message("m2", 2), message("m3", 3)], "hasMore": false}));
+    assert_eq!(gone.len(), 1, "the first one of all");
+    let gone = room.newest(&json!({"entries": [message("m3", 3)], "hasMore": true}));
+    assert!(gone.is_empty(), "m2 is on an older page");
+    let gone = room.newest(&json!({"entries": [message("m2", 2), message("m4", 4)], "hasMore": true}));
+    assert_eq!(gone.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["m3"]);
+}
+
+#[test]
+fn only_a_host_that_says_so_takes_messages_back() {
+    let mut room = Room::default();
+    room.newest(&json!({"entries": [], "hasMore": false, "canTakeBack": true}));
+    assert!(room.can_take_back);
+    // The computer went back to an older version.
+    room.newest(&json!({"entries": [], "hasMore": false}));
+    assert!(!room.can_take_back);
+}
