@@ -115,7 +115,7 @@ class ComputerPagesModelsTest {
         runCurrent()
         assertEquals("second", vm.state.value.rename?.value)
         assertNull(vm.state.value.rename?.error)
-        assertEquals("said on the page", "project not found", vm.state.value.defaultError)
+        assertEquals("said on the page", "project not found", vm.state.value.notSaved)
     }
 
     @Test
@@ -127,10 +127,10 @@ class ComputerPagesModelsTest {
         runCurrent()
         ws.defaults.send(SetDefaultResult.Failed("not_found", null))
         runCurrent()
-        assertEquals("The computer did not save this. Try again.", vm.state.value.defaultError)
+        assertEquals("The computer did not save this. Try again.", vm.state.value.notSaved)
         ws.defaults.send(SetDefaultResult.Set)
         runCurrent()
-        assertNull(vm.state.value.defaultError)
+        assertNull(vm.state.value.notSaved)
     }
 
     @Test
@@ -144,7 +144,7 @@ class ComputerPagesModelsTest {
         vm.onOpened()
         ws.defaults.send(SetDefaultResult.Failed("not_found", null))
         runCurrent()
-        assertNull("another project's page", vm.state.value.defaultError)
+        assertNull("another project's page", vm.state.value.notSaved)
 
         vm.onEvent(ProjectsEvent.MakeDefault("p-api"))
         runCurrent()
@@ -152,7 +152,7 @@ class ComputerPagesModelsTest {
         runCurrent()
         workspace.value = FakeWorkspace(hostId = Fixtures.HOST_B)
         runCurrent()
-        assertNull("another computer", vm.state.value.defaultError)
+        assertNull("another computer", vm.state.value.notSaved)
     }
 
     @Test
@@ -181,11 +181,11 @@ class ComputerPagesModelsTest {
         val vm = ProjectsViewModel(MutableStateFlow(ws), studio)
         vm.onEvent(ProjectsEvent.MakeDefault("p-api"))
         runCurrent()
-        assertEquals("The computer did not save this. Try again.", vm.state.value.defaultError)
+        assertEquals("The computer did not save this. Try again.", vm.state.value.notSaved)
         assertEquals(listOf("p-api"), ws.defaults)
         vm.onOpened()
         runCurrent()
-        assertNull(vm.state.value.defaultError)
+        assertNull(vm.state.value.notSaved)
     }
 
     @Test

@@ -171,12 +171,12 @@ class SettingsViewModel(
                 local.update { it.copy(logCopied = true) }
             }
             SettingsEvent.SignOut -> signOut()
-            SettingsEvent.OpenBugReport -> local.update { it.copy(bugReport = BugReportUi()) }
+            SettingsEvent.OpenBugReport -> local.update { it.copy(bugReport = it.unsentReport ?: BugReportUi(), unsentReport = null) }
             is SettingsEvent.BugTitleChange -> editReport { it.copy(title = event.value, error = null) }
             is SettingsEvent.BugDescriptionChange -> editReport { it.copy(description = event.value) }
             SettingsEvent.SubmitBugReport -> submitReport()
             SettingsEvent.OpenFiledIssue -> (local.value.bugReport?.stage as? BugReportStage.Filed)?.let { _nav.tryEmit(SettingsNav.OpenUrl(it.issueUrl)) }
-            SettingsEvent.CloseBugReport -> if (local.value.bugReport?.stage != BugReportStage.Sending) local.update { it.copy(bugReport = null) }
+            SettingsEvent.CloseBugReport -> closeReport()
         }
     }
 
@@ -200,12 +200,27 @@ class SettingsViewModel(
         local.update { it.copy(cardsNotSavedOn = null) }
         viewModelScope.launch {
             val saved = ws.setCards(on)
-            if (!saved) local.update { it.copy(cardsNotSavedOn = ws.hostId) }
+            local.update {
+                when {
+                    !saved -> it.copy(cardsNotSavedOn = ws.hostId)
+                    it.cardsNotSavedOn == ws.hostId -> it.copy(cardsNotSavedOn = null)
+                    else -> it
+                }
+            }
         }
     }
 
     private fun editReport(change: (BugReportUi) -> BugReportUi) {
         local.update { l -> l.copy(bugReport = l.bugReport?.takeIf { it.stage == BugReportStage.Editing }?.let(change) ?: l.bugReport) }
+    }
+
+    private fun closeReport() = local.update { l ->
+        val report = l.bugReport ?: return@update l
+        when (report.stage) {
+            BugReportStage.Sending -> l
+            BugReportStage.Editing -> l.copy(bugReport = null, unsentReport = report.copy(error = null))
+            is BugReportStage.Filed, is BugReportStage.CopiedInstead -> l.copy(bugReport = null)
+        }
     }
 
     /**
@@ -245,6 +260,8 @@ class SettingsViewModel(
         /** The computer that refused the last change of the cards setting. */
         val cardsNotSavedOn: String? = null,
         val bugReport: BugReportUi? = null,
+        /** What was typed in a report that was closed and not sent, for the next time. */
+        val unsentReport: BugReportUi? = null,
     )
 
     private companion object {

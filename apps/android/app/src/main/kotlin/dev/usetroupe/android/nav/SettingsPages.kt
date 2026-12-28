@@ -14,6 +14,7 @@ import dev.usetroupe.android.feature.settings.AccountScreen
 import dev.usetroupe.android.feature.settings.SettingsEvent
 import dev.usetroupe.android.feature.settings.SettingsLink
 import dev.usetroupe.android.feature.settings.SettingsScreen
+import dev.usetroupe.android.feature.settings.projects.ProjectNotThereYetScreen
 import dev.usetroupe.android.feature.settings.projects.ProjectScreen
 import dev.usetroupe.android.feature.settings.projects.ProjectsScreen
 import dev.usetroupe.android.feature.settings.skills.SkillsScreen
@@ -146,9 +147,11 @@ private fun ProjectPage(app: NavScope, id: String) {
     val projects = projectsModel(app)
     val state by projects.state.collectAsStateWithLifecycle()
     val project = state.projects?.firstOrNull { it.id == id }
-    if (project != null) {
+    if (state.projects == null) {
+        ProjectNotThereYetScreen(state, onBack = app.nav::pop)
+    } else if (project != null) {
         ProjectScreen(state, project, onBack = app.nav::pop, onAskForAccess = { askForAccess(app) }, onEvent = projects::onEvent)
-    } else if (state.projects != null) {
+    } else {
         // Archived or removed on the computer, or another computer is in use now.
         LaunchedEffect(Unit) { app.nav.pop() }
     }

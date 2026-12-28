@@ -42,7 +42,8 @@ fun SettingsScreen(state: SettingsUiState, rows: Map<SettingsLink, SettingsRow>,
                     computer.name,
                     { onEvent(SettingsEvent.OpenComputers) },
                     lamp = lampColor(computer.status),
-                    state = computer.status.word.takeIf { computer.status != ComputerStatus.Online },
+                    state = computer.status.word,
+                    showState = computer.status != ComputerStatus.Online,
                     action = SettingsCopy.MANAGE_COMPUTERS,
                 )
                 WatchOnlyCard(computer.watch) { onEvent(SettingsEvent.AskForAccess) }

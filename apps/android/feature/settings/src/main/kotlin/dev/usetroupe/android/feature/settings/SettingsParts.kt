@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -207,12 +208,22 @@ internal fun PersonMark(initials: String) {
     }
 }
 
-/** Letters that stand for a name beside them: they grow with the text only as far as their mark holds them. */
+/**
+ * Letters that stand for a name beside them. They grow with the text only as far as their mark
+ * holds them, and a screen reader skips them.
+ */
 @Composable
 internal fun MarkText(letters: String, style: TextStyle, color: Color) {
     val density = LocalDensity.current
     CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.2f))) {
-        Text(letters, style = style.copy(fontWeight = FontWeight.SemiBold), color = color, maxLines = 1, softWrap = false)
+        Text(
+            letters,
+            style = style.copy(fontWeight = FontWeight.SemiBold),
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.clearAndSetSemantics {},
+        )
     }
 }
 

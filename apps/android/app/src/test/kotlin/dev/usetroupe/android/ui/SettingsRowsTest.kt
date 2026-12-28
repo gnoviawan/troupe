@@ -122,6 +122,8 @@ class SettingsRowsTest {
         assertFalse("away", SettingsLink.Agents in rows())
         sessions.setLink(LinkState.Connected(write = true))
         assertFalse("asked again, no answer yet", SettingsLink.Agents in rows())
+        answers.emit(SettingsRow())
+        assertFalse("the read failed", SettingsLink.Agents in rows())
 
         answers.emit(SettingsRow("3"))
         assertEquals("the computer was updated", SettingsRow("3"), rows()[SettingsLink.Agents])

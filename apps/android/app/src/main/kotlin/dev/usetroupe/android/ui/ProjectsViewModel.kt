@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -34,16 +36,21 @@ class ProjectsViewModel(private val workspace: StateFlow<HostWorkspace?>, comput
         workspace.flatMapLatest { ws -> ws?.projects?.map(SettingsMapping::projects) ?: flowOf(null) }
 
     val state: StateFlow<ProjectsUiState> = combine(computer, projects, local) { shown, list, l ->
-        ProjectsUiState(shown, list, l.rename, l.defaultError)
+        ProjectsUiState(shown, list, l.rename, l.notSaved)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, ProjectsUiState())
 
-    /** Another project's page: nothing of the last one stays on it. */
-    fun onOpened() = local.update { Local() }
+    init {
+        // What was open and refused on one computer has nothing to say about the next.
+        viewModelScope.launch { workspace.map { it?.hostId }.distinctUntilChanged().drop(1).collect { onOpened() } }
+    }
+
+    /** Another project's page: nothing of the last one stays on it, also not an answer that comes later. */
+    fun onOpened() = local.update { Local(visit = it.visit + 1) }
 
     fun onEvent(event: ProjectsEvent) {
         when (event) {
             is ProjectsEvent.StartRename -> state.value.projects?.firstOrNull { it.id == event.projectId }?.let { project ->
-                local.update { it.copy(rename = ProjectRename(project.id, project.name)) }
+                local.update { it.copy(editor = it.editor + 1, rename = ProjectRename(project.id, project.name), notSaved = null) }
             }
             is ProjectsEvent.NameChange -> editRename { it.copy(value = event.value, error = null) }
             ProjectsEvent.SaveRename -> saveRename()
@@ -53,30 +60,45 @@ class ProjectsViewModel(private val workspace: StateFlow<HostWorkspace?>, comput
     }
 
     private fun saveRename() {
-        val rename = local.value.rename ?: return
+        val (visit, editor, open) = local.value
+        val rename = open ?: return
         if (rename.saving) return
         val name = rename.value.trim()
         if (name.isEmpty()) return editRename { it.copy(error = ProjectsCopy.NAME_EMPTY) }
         val ws = workspace.value ?: return
         editRename { it.copy(saving = true, error = null) }
         viewModelScope.launch {
-            when (val result = ws.renameProject(ProjectId(rename.projectId), name)) {
-                RenameProjectResult.Renamed -> local.update { it.copy(rename = null) }
-                is RenameProjectResult.Failed -> editRename { it.copy(saving = false, error = result.message ?: ProjectsCopy.NOT_SAVED) }
+            val result = ws.renameProject(ProjectId(rename.projectId), name)
+            val refusal = (result as? RenameProjectResult.Failed)?.let { it.message ?: ProjectsCopy.NOT_SAVED }
+            answer(visit) { l ->
+                when {
+                    l.editor == editor && l.rename != null -> l.copy(rename = refusal?.let { l.rename.copy(saving = false, error = it) })
+                    // The sheet was closed before the answer: a refusal is said on the page.
+                    refusal != null -> l.copy(notSaved = refusal)
+                    else -> l
+                }
             }
         }
     }
 
     private fun makeDefault(projectId: String) {
         val ws = workspace.value ?: return
-        local.update { it.copy(defaultError = null) }
+        val visit = local.value.visit
+        local.update { it.copy(notSaved = null) }
         viewModelScope.launch {
             val result = ws.setDefaultProject(ProjectId(projectId))
-            if (result is SetDefaultResult.Failed) local.update { it.copy(defaultError = result.message ?: ProjectsCopy.NOT_SAVED) }
+            answer(visit) { it.copy(notSaved = (result as? SetDefaultResult.Failed)?.let { no -> no.message ?: ProjectsCopy.NOT_SAVED }) }
         }
     }
 
+    /** Shows an answer only on the page that asked. */
+    private fun answer(visit: Int, change: (Local) -> Local) = local.update { if (it.visit == visit) change(it) else it }
+
     private fun editRename(change: (ProjectRename) -> ProjectRename) = local.update { it.copy(rename = it.rename?.let(change)) }
 
-    private data class Local(val rename: ProjectRename? = null, val defaultError: String? = null)
+    /**
+     * @param visit counts the pages opened, and [editor] the rename sheets on this one, so a late
+     *   answer finds out whether the one that asked is still there
+     */
+    private data class Local(val visit: Int = 0, val editor: Int = 0, val rename: ProjectRename? = null, val notSaved: String? = null)
 }

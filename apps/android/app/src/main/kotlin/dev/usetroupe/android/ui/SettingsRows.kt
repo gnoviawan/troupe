@@ -26,26 +26,49 @@ typealias ComputerRowSource = (HostWorkspace) -> Flow<SettingsRow?>
 
 /**
  * The rows of the computer in use. Every source is read again after a reconnect; until it answers,
- * and while the computer is away, a row shows what that computer said last.
+ * and while the computer is away, a row shows what that computer said last, or stays away when it
+ * said it cannot do it. A row that is [SettingsLink.ofProject] too is asked and remembered per project.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class ComputerRows(sessions: SessionPort, private val sources: Map<SettingsLink, ComputerRowSource>) {
-    private val said = mutableMapOf<Pair<String, SettingsLink>, SettingsRow?>()
+    private val said = mutableMapOf<Triple<String, SettingsLink, String?>, SettingsRow>()
+    private val cannot = mutableSetOf<Pair<String, SettingsLink>>()
 
     val values: Flow<Map<SettingsLink, SettingsRow>> =
         combine(sessions.workspace, sessions.links) { ws, links -> ws to (links[ws?.hostId] is LinkState.Connected) }
             .distinctUntilChanged()
             .flatMapLatest { (ws, connected) ->
-                if (ws == null) flowOf(emptyMap()) else together(sources.mapValues { (link, source) -> row(ws, link, source, connected) })
+                if (ws == null) return@flatMapLatest flowOf(emptyMap())
+                together(
+                    sources.mapValues { (link, source) ->
+                        if (!link.ofProject) {
+                            row(ws, link, null, source.takeIf { connected })
+                        } else {
+                            ws.projects.map { it.loaded to it.activeProject?.path }.distinctUntilChanged()
+                                .flatMapLatest { (loaded, folder) -> row(ws, link, folder, source.takeIf { connected && loaded }) }
+                        }
+                    },
+                )
             }
 
-    private fun row(ws: HostWorkspace, link: SettingsLink, source: ComputerRowSource, connected: Boolean): Flow<SettingsRow?> {
-        val key = ws.hostId to link
-        val last = said.getOrElse(key) { SettingsRow() }
-        if (!connected) return flowOf(last)
+    /** @param source null while there is nobody to ask */
+    private fun row(ws: HostWorkspace, link: SettingsLink, folder: String?, source: ComputerRowSource?): Flow<SettingsRow?> {
+        val row = ws.hostId to link
+        val about = Triple(ws.hostId, link, folder)
+        val last = if (row in cannot) null else said[about] ?: SettingsRow()
+        if (source == null) return flowOf(last)
         return flow { emitAll(source(ws)) }
             .catch { emit(SettingsRow()) }
-            .onEach { said[key] = it }
+            // "Not known" is no news about a row this computer cannot do.
+            .map { if (it == SettingsRow() && row in cannot) null else it }
+            .onEach { answer ->
+                if (answer == null) {
+                    cannot += row
+                } else {
+                    cannot -= row
+                    said[about] = answer
+                }
+            }
             .onStart { emit(last) }
     }
 }
