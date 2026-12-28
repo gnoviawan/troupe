@@ -22,6 +22,8 @@ use super::Hooks;
 #[derive(Clone, Debug, PartialEq)]
 enum Query {
     Image(String),
+    /// Whether the read of a message's picture failed.
+    Failed(String),
     Chip(String, bool),
     Copied(String),
     Skill(String),
@@ -170,6 +172,14 @@ pub(crate) fn recording<S: 'static>(hooks: &Hooks<S>) -> Hooks<S> {
             face
         });
     }
+    if let Some(again) = out.chat_media.as_mut().and_then(|media| media.again.as_mut()) {
+        let failed = again.failed.clone();
+        again.failed = Rc::new(move |src: &str| {
+            let is = failed(src);
+            record(|| Query::Failed(src.to_owned()), u64::from(is));
+            is
+        });
+    }
     if let Some(clips) = out.chat_media.as_mut().and_then(|media| media.clips.as_mut()) {
         let face = clips.face.clone();
         clips.face = Rc::new(move |clip: &model::chat_media::ChatClip, message: &str| {
@@ -193,6 +203,9 @@ pub(super) fn with_formulas<R>(key: &str, build: impl FnOnce() -> R) -> R {
 fn answer<S>(hooks: &Hooks<S>, query: &Query) -> Option<u64> {
     match query {
         Query::Image(src) => Some(image_answer((hooks.images)(src.as_str()).as_ref())),
+        Query::Failed(src) => {
+            hooks.chat_media.as_ref().and_then(|media| media.again.as_ref()).map(|again| u64::from((again.failed)(src.as_str())))
+        }
         Query::Chip(url, resolve) => hooks.link_chips.as_ref().map(|chips| chip_answer(chips(url.as_str(), *resolve).as_ref())),
         Query::Copied(key) => hooks.copied.as_ref().map(|copied| u64::from(copied(key.as_str()))),
         Query::Skill(name) => hooks.chips.as_ref().map(|chips| hash_of(&(chips.skill_file)(name.as_str()))),
@@ -211,7 +224,7 @@ fn answer<S>(hooks: &Hooks<S>, query: &Query) -> Option<u64> {
 /// against a reused handler naming an old pane.
 fn hooks_inputs<S>(hooks: &Hooks<S>) -> u64 {
     let media = hooks.chat_media.as_ref().map(|m| {
-        (&m.cwd, &m.workspace, &m.message_id, m.clips.is_some(), m.mark.as_ref().map(|i| (i.id(), i.is_ready())))
+        (&m.cwd, &m.workspace, &m.message_id, m.again.is_some(), m.clips.is_some(), m.mark.as_ref().map(|i| (i.id(), i.is_ready())))
     });
     let set = [
         hooks.on_link_secondary.is_some(),

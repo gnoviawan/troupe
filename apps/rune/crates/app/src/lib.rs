@@ -1383,6 +1383,9 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.selector_setup_tick();
     changed |= state.selector_search_tick();
     changed |= state.drain_attachments();
+    if let Some((row, tile)) = state.take_added_tile() {
+        tx.scroll_into_view_in(row, tile);
+    }
     // A web picker answered this poll: the prompt takes focus back now that the browser has
     // closed it, as React's add menu does when it closes.
     if let Some(host) = state.take_pick_refocus() {
@@ -1504,6 +1507,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_initiative_poll(tx);
     state.about_tab_poll(tx);
     changed |= state.crew_rooms_tick();
+    let (files_changed, next_file_line) = state.crew_outbox_tick(now);
+    changed |= files_changed;
     state.crew_remembered_tick();
     let (talk_changed, next_talk) = state.crew_talk_tick(now);
     changed |= talk_changed;
@@ -1526,6 +1531,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_hold,
         next_read,
         next_talk,
+        next_file_line,
         next_group_read,
         next_html_preview,
         next_worktrees,
@@ -1882,11 +1888,25 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-send-failed", crew::group_send_failed_scene),
             ("crew-group-files", crew::group_files_scene),
             ("crew-group-files-box", crew::group_files_box_scene),
+            ("crew-group-files-box-many", crew::group_files_box_many_scene),
             ("crew-group-files-missing", crew::group_files_missing_scene),
             ("crew-group-files-sending", crew::group_files_sending_scene),
+            ("crew-group-picture", crew::group_picture_scene),
+            ("crew-group-picture-words", crew::group_picture_words_scene),
+            ("crew-group-picture-words-light", crew::group_picture_words_light_scene),
+            ("crew-group-pictures", crew::group_pictures_scene),
+            ("crew-group-pictures-coming", crew::group_pictures_coming_scene),
+            ("crew-group-pictures-coming-light", crew::group_pictures_coming_light_scene),
+            ("crew-group-pictures-missing", crew::group_pictures_missing_scene),
+            ("crew-group-pictures-missing-light", crew::group_pictures_missing_light_scene),
+            ("crew-group-pictures-mixed", crew::group_pictures_mixed_scene),
+            ("crew-group-pictures-mixed-light", crew::group_pictures_mixed_light_scene),
+            ("crew-group-pictures-shapes", crew::group_pictures_shapes_scene),
+            ("crew-chat-pictures", crew::chat_pictures_scene),
             ("crew-group-take-back", crew::group_take_back_scene),
             ("crew-group-read-already", crew::group_read_already_scene),
             ("crew-group-words-back", crew::group_words_back_scene),
+            ("crew-group-files-back", crew::group_files_back_scene),
             ("crew-group-limit", crew::group_limit_scene),
             ("crew-group-limit-phone", crew::group_limit_phone_scene),
             ("crew-group-approval", crew::group_approval_scene),
@@ -1936,6 +1956,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-routine", crew::group_routine_scene),
             ("crew-today-routine-offer", crew::today_routine_offer_scene),
             ("crew-about-memory-from", crew::memory_from_scene),
+            ("crew-about-memory-alike", crew::memory_alike_scene),
             ("crew-group-kept", crew::group_kept_scene),
             ("crew-group-looked", crew::group_looked_scene),
             ("crew-chat-handoff", crew::chat_hand_offs_scene),

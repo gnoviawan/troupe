@@ -8,7 +8,7 @@ use super::Attachment;
 use super::view::{AttachAct, OnAttachment};
 use crate::base::diff_stat_counts::tabular;
 use crate::overlay::{HoverCard, Placement};
-use crate::paint::PILL;
+use crate::paint::{PILL, hairline};
 use crate::pointer::{self, TOUCH_TARGET};
 use crate::type_::{TEXT_SM_MEDIUM, TEXT_TOUCH, TEXT_XS};
 
@@ -40,7 +40,8 @@ pub struct Chips<'a> {
 
 /// `AttachmentPreviewGroup`: a tile per staged attachment, over the prompt. A picture shows
 /// itself; it opens in a hover card on the desktop and in the full-screen viewer on a phone tap.
-/// Any other file shows its name and size.
+/// Any other file shows its name and size. On a phone the tiles are one row to swipe: under each
+/// other, a few long names would cover the talk while the keyboard is open.
 pub fn attachments<S: 'static>(t: &'static Tokens, chips: &Chips<'_>, act: &OnAttachment<S>, layer: &mut Vec<El>) -> Option<El> {
     if chips.attachments.is_empty() {
         return None;
@@ -51,12 +52,27 @@ pub fn attachments<S: 'static>(t: &'static Tokens, chips: &Chips<'_>, act: &OnAt
         .enumerate()
         .map(|(n, a)| if a.has_preview() { image_tile(t, chips, act, n, a, layer) } else { file_tile(t, chips, act, n, a) })
         .collect();
-    Some(row().key(format!("{}-attachments", chips.key)).w_full().gap(8.0).pt(8.0).px(8.0).flex_wrap().children(tiles))
+    let line = row().key(row_key(chips.key)).w_full().gap(8.0).pt(8.0).px(8.0);
+    if !chips.phone {
+        return Some(line.flex_wrap().children(tiles));
+    }
+    // The point under the tiles keeps their edge inside what the scroller cuts.
+    Some(line.min_w(0.0).pb(1.0).scroll_x().scroll_x_wheel(true).scroll_edge_fade(16.0).children(tiles.into_iter().map(|tile| tile.shrink_by(0.0))))
+}
+
+/// The key of the row of tiles in the box `key`.
+pub fn row_key(key: &str) -> String {
+    format!("{key}-attachments")
+}
+
+/// The key of the tile `n` in the box `key`.
+pub fn tile_key(key: &str, n: usize) -> String {
+    format!("{key}-attachment-{n}")
 }
 
 fn tile(t: &Tokens, chips: &Chips<'_>, n: usize, a: &Attachment) -> El {
     row()
-        .key(format!("{}-attachment-{n}", chips.key))
+        .key(tile_key(chips.key, n))
         .h(TILE)
         .radius(8.0)
         .fill(t.colors.muted)
@@ -92,8 +108,7 @@ fn image_tile<S: 'static>(t: &'static Tokens, chips: &Chips<'_>, act: &OnAttachm
     if let Some(thumb) = thumb.as_ref().filter(|i| i.is_ready()) {
         image = image.child(el().size(TILE, TILE).pixels_fit(thumb.pixels(), SurfaceFit::Fill));
     }
-    // A hairline keeps a picture apart from the tile whatever its colours.
-    let image = image.child(el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(8.0).border(1.0, c.foreground.alpha(0.1)));
+    let image = image.child(hairline(t, 8.0));
     let image = if chips.phone {
         let open = act.clone();
         image.on_press(move |s: &mut S| open(s, AttachAct::View(n)))

@@ -82,7 +82,7 @@ mod approval_talk;
 pub(crate) use approval_talk::Ask;
 mod box_scenes;
 pub use box_scenes::{
-    group_draft_scene, group_nobody_scene, group_only_words_scene, group_read_already_scene, group_send_failed_scene,
+    group_draft_scene, group_files_back_scene, group_nobody_scene, group_only_words_scene, group_read_already_scene, group_send_failed_scene,
     group_take_back_scene, group_words_back_scene, member_queued_scene, stopped_details_scene, stopped_failed_scene,
     stopped_model_gone_scene, stopped_scene, stopped_signed_out_scene,
 };
@@ -135,13 +135,21 @@ mod group_composer;
 mod group_drafts;
 mod group_faces;
 mod group_file_scenes;
-pub use group_file_scenes::{group_files_box_scene, group_files_missing_scene, group_files_scene, group_files_sending_scene};
+pub use group_file_scenes::{group_files_box_many_scene, group_files_box_scene, group_files_missing_scene, group_files_scene, group_files_sending_scene};
 mod group_file_view;
 mod group_files;
 mod group_history;
 mod group_new;
+mod group_outbox;
 mod group_page;
 mod group_parts;
+mod group_picture_scenes;
+pub use group_picture_scenes::{
+    chat_pictures_scene, group_picture_scene, group_picture_words_light_scene, group_picture_words_scene,
+    group_pictures_coming_light_scene, group_pictures_coming_scene, group_pictures_missing_light_scene,
+    group_pictures_missing_scene, group_pictures_mixed_light_scene, group_pictures_mixed_scene, group_pictures_scene,
+    group_pictures_shapes_scene,
+};
 mod group_plan;
 mod group_rail;
 mod group_read;
@@ -230,7 +238,7 @@ mod refusals;
 mod remembered;
 mod remembered_scenes;
 pub use remembered_scenes::{
-    chat_remembered_scene, chat_remembered_undone_scene, code_chat_remembered_scene, group_remembered_scene, memory_from_scene,
+    chat_remembered_scene, chat_remembered_undone_scene, code_chat_remembered_scene, group_remembered_scene, memory_alike_scene, memory_from_scene,
     work_remembered_scene,
 };
 #[cfg(test)]

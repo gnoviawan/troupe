@@ -13,6 +13,8 @@ use std::collections::BTreeMap;
 use theme::Tokens;
 use theme::icons as i;
 use ui::ThinBar as _;
+use ui::chat::attachments::Stands;
+use ui::chat::picture::Pictures;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 /// The face beside what a teammate said.
@@ -177,21 +179,22 @@ pub fn view(
             t,
             &format!("media-{}", message.id),
             &items,
-            Some(&hooks.images),
-            hooks.chat_media.as_ref().map(|m| &m.open),
-            hooks.chat_media.as_ref().and_then(|m| m.clips.as_ref()),
+            Pictures::of(&hooks, phone),
+            if message.role == Role::User { Stands::Own } else { Stands::Reply },
         );
-        let prose = col().w_full().child(prose).children(media);
         let key = format!("crew-message-{}", message.id);
         let own = Said { session, id: &message.id, words: &words };
         let can_copy = !message.streaming && !words.trim().is_empty();
         let copy = (can_copy && !phone).then(|| talk::copy(s, look, own));
         if message.role == Role::User {
-            content = content.child(talk::held(look, talk::bubble(look, COLUMN, copy, prose).key(key), own, false)).children(knows);
+            let body = (media.is_none() || !words.trim().is_empty()).then(|| col().w_full().child(prose));
+            let written = talk::written(look, COLUMN, media, copy, body);
+            content = content.child(talk::held(look, written.key(key), own, false)).children(knows);
             continue;
         }
         let took = with.first().map(|first| (message.timestamp - tool_at(first)) as i64);
         let under = (can_copy && last == Some(n)).then(|| talk::copy(s, look, own));
+        let prose = col().w_full().child(prose).children(media);
         let words = talk::held(look, prose.key(key), own, true);
         let parts = tool_steps(s, look, session, &with, took).into_iter().chain(handed_off).chain([words]).chain(under);
         // The steps are here before the words: the row keeps its name when they come.
@@ -261,6 +264,8 @@ pub fn view(
         .items_center()
         .px(if phone { 16.0 } else { 24.0 })
         .scroll(rune::ScrollSpec { stick_bottom: true })
+        // What is read stays put when something above it grows or arrives.
+        .scroll_anchor()
         .on_at_bottom_if(move |s: &mut State, at_end| s.session.chat.reader.set_at_end(&id, at_end))
         .child(super::question::after(s, t, member, session, phone, content))
         .thin_bar(t);

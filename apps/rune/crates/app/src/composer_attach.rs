@@ -16,6 +16,7 @@ use rune::{El, Tx};
 use theme::Tokens;
 use ui::composer::Attachment;
 use ui::composer::attach::{self, Caps, Incoming, PathPlan, Plan};
+use ui::composer::attachments::{row_key, tile_key};
 use ui::composer::view::AttachAct;
 use ui::composer::viewer::{VIEWER, ViewerItem};
 
@@ -116,6 +117,9 @@ pub struct AttachUi {
     pub inbox: Rc<RefCell<Vec<Arrival>>>,
     /// A picker answered: the prompt takes focus on the next poll (`refocus_field`).
     pub pick_refocus: Option<Host>,
+    /// The box that just got something: the next poll brings it into view, for a phone's row that
+    /// scrolls.
+    pub added: Option<Host>,
     /// Desktop drops read off the UI thread land here. The next poll stages them.
     reads: Arc<Mutex<Vec<DroppedRead>>>,
 }
@@ -189,6 +193,9 @@ impl State {
         };
         log::info!("[composer] staged {} attachment(s) in {}", staged.len(), host.key());
         self.session.composer.attach.last_host = Some(host.clone());
+        if !staged.is_empty() {
+            self.session.composer.attach.added = Some(host.clone());
+        }
         self.draft_mut(host).attachments.extend(staged);
     }
 
@@ -534,6 +541,14 @@ impl State {
         self.session.composer.attach.pick_refocus.take()
     }
 
+    /// The row of tiles that just got one, and the tile at its end.
+    pub(crate) fn take_added_tile(&mut self) -> Option<(String, String)> {
+        let host = self.session.composer.attach.added.take()?;
+        let last = self.draft(&host)?.attachments.len().checked_sub(1)?;
+        let key = host.key();
+        Some((row_key(&key), tile_key(&key, last)))
+    }
+
     /// Files pasted on the web go to the composer whose field had focus when the paste fired
     /// (`arrival.host`, captured before async `File.array_buffer()` reads); a paste into any
     /// other field attaches nothing, and a target that unmounted before the read settled is ignored.
@@ -694,14 +709,19 @@ impl State {
 
     /// Attachments that went out return to a draft, with their pictures.
     pub(crate) fn restage(&mut self, host: &Host, attachments: Vec<Attachment>) {
-        for attachment in &attachments {
+        self.keep_thumbs(&attachments);
+        self.push_attachments(host, attachments);
+    }
+
+    /// The pictures of these files, decoded again.
+    pub(crate) fn keep_thumbs(&mut self, attachments: &[Attachment]) {
+        for attachment in attachments {
             if let Attachment::Image { id, base64, .. } = attachment
                 && let Some(bytes) = ui::composer::base64_decode(base64)
             {
                 self.keep_thumb(id, &bytes);
             }
         }
-        self.push_attachments(host, attachments);
     }
 
     /// Drops the pictures of attachments no draft holds any more.
@@ -854,7 +874,7 @@ pub fn layer(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<
         position: n + 1,
         count: draft.attachments.len(),
     };
-    let locked = s.composer_locked(&host);
+    let locked = s.composer_locked(&host) || s.group_file_goes_out(&host, n);
     ui::composer::viewer::viewer(
         t,
         &item,

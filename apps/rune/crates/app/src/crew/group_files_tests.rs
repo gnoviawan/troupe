@@ -1,16 +1,17 @@
 use client::ws::Output;
+use model::crew_group_files::ADD_AGAIN;
 use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsWatchName;
 use ui::composer::view::AttachAct;
 
 use super::*;
+use crate::crew::rooms::GroupRoom;
 use crate::composer_attach::ReadFile;
 use crate::crew;
 use crate::crew::take_back::LastMessage;
 use crate::crew_rooms_tests::{rect, says, update};
 use crate::crew_routines_tests::{answer, calls};
-use crate::sync::CLOSED;
 use crate::tests::{present, runtime_with, tap};
 
 const DESKTOP: (f32, f32) = (1440.0, 900.0);
@@ -20,12 +21,12 @@ const FILE: &str = "crew_group_file";
 const SEND: &str = "crew_group_send";
 const TAKE_BACK: &str = "crew_message_take_back";
 
-fn page(entries: &Value, takes_files: bool) -> Value {
+pub(in crate::crew) fn page(entries: &Value, takes_files: bool) -> Value {
     json!({"groupId": GROUP, "entries": entries, "hasMore": false, "canTakeBack": true, "takesFiles": takes_files})
 }
 
 /// Shop team's page, on a computer that takes files.
-fn open() -> State {
+pub(in crate::crew) fn open() -> State {
     let mut s = State::default();
     crew::group_empty_scene(&mut s);
     s.crew_room_watched("group:shop-team", &page(&json!([]), true), false);
@@ -37,39 +38,39 @@ fn open() -> State {
     s
 }
 
-fn host() -> Host {
+pub(in crate::crew) fn host() -> Host {
     Host::Group(GROUP.into())
 }
 
-fn picture(name: &str) -> ReadFile {
+pub(in crate::crew) fn picture(name: &str) -> ReadFile {
     let bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01".to_vec();
     ReadFile { name: name.into(), mime: Some("image/png".into()), size: bytes.len(), bytes }
 }
 
-fn sheet(name: &str) -> ReadFile {
+pub(in crate::crew) fn sheet(name: &str) -> ReadFile {
     ReadFile { name: name.into(), mime: Some("text/csv".into()), size: 3, bytes: b"a,b".to_vec() }
 }
 
-fn room(s: &State) -> &GroupRoom {
+pub(in crate::crew) fn room(s: &State) -> &GroupRoom {
     s.crew_ui.rooms.group(GROUP).expect("the room")
 }
 
-fn staged(s: &State) -> Vec<&str> {
+pub(in crate::crew) fn staged(s: &State) -> Vec<&str> {
     s.group_attachments(GROUP).iter().map(Attachment::name).collect()
 }
 
 /// The host's ids of the files it was given, in order.
-fn given(s: &State) -> Vec<String> {
+pub(in crate::crew) fn given(s: &State) -> Vec<String> {
     let id = |(_, payload, _): (u64, Value, Option<String>)| payload["fileId"].as_str().expect("an id").to_owned();
     calls(s, FILE).into_iter().map(id).collect()
 }
 
-fn took(s: &mut State) {
+pub(in crate::crew) fn took(s: &mut State) {
     answer(s, FILE, Ok(json!({"file": {}})));
 }
 
 /// The group's last message as the host has it, waiting for Bima.
-fn posted(files: &[String]) -> Value {
+pub(in crate::crew) fn posted(files: &[String]) -> Value {
     let files: Vec<Value> = files.iter().map(|id| json!({"id": id, "name": "a.png", "mimeType": "image/png", "size": 9})).collect();
     json!([
         {"kind": "message", "id": "m9", "seq": 40, "rev": 40, "at": 2, "text": "1 picture", "onlyFiles": true, "mentions": [], "files": files},
@@ -97,7 +98,6 @@ fn a_picture_alone_goes_ahead_of_its_message_and_leaves_the_box() {
     let file = calls(&s, FILE)[0].1.clone();
     assert_eq!((&file["groupId"], &file["name"], &file["mimeType"]), (&json!(GROUP), &json!("a.png"), &json!("image/png")));
     assert!(calls(&s, SEND).is_empty(), "not before the computer has the file");
-    assert_eq!(room(&s).sending_files().as_deref(), Some("Sending your file"));
 
     took(&mut s);
     let message = calls(&s, SEND)[0].1.clone();
@@ -105,7 +105,7 @@ fn a_picture_alone_goes_ahead_of_its_message_and_leaves_the_box() {
     assert_eq!(staged(&s), ["a.png"], "it stays until the group has it");
     let entries = posted(&given(&s));
     answer(&mut s, SEND, Ok(json!({"entries": entries})));
-    assert!(staged(&s).is_empty() && room(&s).sending_files().is_none());
+    assert!(staged(&s).is_empty() && !room(&s).is_sending());
 }
 
 #[test]
@@ -120,7 +120,6 @@ fn the_files_go_one_after_the_other_and_what_is_added_meanwhile_stays() {
     assert_eq!(staged(&s), ["a.png", "orders.csv", "late.png"], "what is on its way is not taken out");
     took(&mut s);
     assert_eq!(calls(&s, FILE)[1].1["data"], json!("YSxi"));
-    assert_eq!(room(&s).sending_files().as_deref(), Some("Sending file 2 of 2"));
     took(&mut s);
     let message = calls(&s, SEND)[0].1.clone();
     assert_eq!((&message["text"], &message["files"]), (&json!("For today"), &json!(given(&s))));
@@ -128,49 +127,6 @@ fn the_files_go_one_after_the_other_and_what_is_added_meanwhile_stays() {
     assert_eq!(staged(&s), ["late.png"]);
     s.composer_attachment(&host(), AttachAct::Remove(0));
     assert!(staged(&s).is_empty());
-}
-
-#[test]
-fn a_message_that_was_not_answered_goes_again_and_its_file_does_not() {
-    let mut s = open();
-    s.attach_files(&host(), vec![picture("a.png")]);
-    s.send_group_message(GROUP);
-    took(&mut s);
-    answer(&mut s, SEND, Err((CLOSED, "")));
-    assert_eq!(staged(&s), ["a.png"]);
-    assert!(room(&s).error.is_some() && !room(&s).is_sending());
-
-    assert!(s.send_group_message(GROUP));
-    assert_eq!(calls(&s, FILE).len(), 1, "the computer has it");
-    let sent = calls(&s, SEND);
-    assert_eq!((&sent[0].1, &sent[0].2), (&sent[1].1, &sent[1].2), "the same command");
-
-    // The computer lost the file meanwhile: it goes again, as a new one.
-    answer(&mut s, SEND, Err(("CREW_FILE_NOT_FOUND", "")));
-    assert_eq!(staged(&s), ["a.png"]);
-    assert!(s.send_group_message(GROUP));
-    let ids = given(&s);
-    assert!(ids.len() == 2 && ids[0] != ids[1]);
-}
-
-#[test]
-fn a_file_that_was_refused_or_lost_keeps_the_box_as_it_was() {
-    let mut s = open();
-    s.attach_files(&host(), vec![picture("a.png")]);
-    s.crew_ui.rooms.group_mut(GROUP).draft.insert("Look");
-    s.send_group_message(GROUP);
-    answer(&mut s, FILE, Err(("CREW_WRITE_FAILED", "disk")));
-    assert_eq!(room(&s).error.as_deref(), Some("Your computer couldn't save it. Its disk may be full."));
-
-    s.send_group_message(GROUP);
-    s.crew_ui.rooms.relink();
-    assert_eq!(room(&s).error.as_deref(), Some(NOT_ANSWERED), "the old link never answers");
-    assert!(!room(&s).is_sending());
-    assert_eq!((staged(&s), room(&s).draft.text.as_str()), (vec!["a.png"], "Look"));
-    s.send_group_message(GROUP);
-    let ids = given(&s);
-    assert!(ids.len() == 3 && ids.iter().all(|id| *id == ids[0]), "one file, however often it goes");
-    assert!(calls(&s, SEND).is_empty());
 }
 
 #[test]
@@ -184,6 +140,23 @@ fn eight_files_go_with_a_message_and_the_ninth_is_told() {
     let mut s = rt.state;
     s.composer_attachment(&host(), AttachAct::Remove(0));
     assert_eq!(room(&s).note, None);
+}
+
+#[test]
+fn on_a_phone_the_file_that_was_just_added_is_in_view() {
+    let mut s = open();
+    let sheets = (0..6).map(|n| sheet(&format!("wholesale-orders-of-september-{n}.csv"))).collect();
+    s.attach_files(&host(), sheets);
+    let mut rt = runtime_with(s, PHONE);
+    rt.update(|s, tx| {
+        let (row, tile) = s.take_added_tile().expect("something was added");
+        tx.scroll_into_view_in(row, tile);
+    });
+    rt.settle_all();
+    rt.frame(0.1);
+    let [x, _, w, _] = rect(&rt, "crew-group-box-shop-team-attachment-5");
+    assert!(x > 0.0 && x + w <= PHONE.0, "{x} {w}");
+    assert_eq!(rt.state.take_added_tile(), None, "once");
 }
 
 #[test]
@@ -212,6 +185,105 @@ fn a_message_that_is_taken_back_brings_its_files_back() {
     assert!(s.send_group_message(GROUP));
     let ids = given(&s);
     assert_ne!(ids[0], ids[1], "the first one was deleted with its message");
+}
+
+/// `sent_a_picture`, taken back while the box has something else in it.
+fn taken_back_over(others: Vec<ReadFile>, words: &str) -> State {
+    let mut s = sent_a_picture();
+    s.attach_files(&host(), others);
+    s.crew_ui.rooms.group_mut(GROUP).draft.insert(words);
+    s.press_last_message(GROUP, &LastMessage::TakeBack);
+    answer(&mut s, TAKE_BACK, Ok(json!({"takenBack": true, "readBy": []})));
+    s
+}
+
+#[test]
+fn a_message_that_is_back_over_another_one_does_not_give_it_its_files() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = runtime_with(taken_back_over(Vec::new(), "Something else"), size);
+        assert!(staged(&rt.state).is_empty(), "they are not of what is being written");
+        assert!(says(&rt, "1 file"));
+        assert!(rt.state.group_files_wait(), "leaving the computer would lose them");
+        tap(&mut rt, "crew-group-back-add");
+        assert_eq!((staged(&rt.state), room(&rt.state).draft.text.as_str()), (vec!["a.png"], "Something else"));
+        assert!(!room(&rt.state).has_offer());
+
+        let mut rt = runtime_with(taken_back_over(vec![sheet("b.csv")], ""), size);
+        assert_eq!(staged(&rt.state), ["b.csv"], "a file that waits is another message too");
+        tap(&mut rt, "crew-group-back-leave");
+        assert_eq!((staged(&rt.state), room(&rt.state).has_offer()), (vec!["b.csv"], false));
+    }
+}
+
+#[test]
+fn files_that_are_back_beside_eight_others_are_not_lost() {
+    let eight = (0..MAX_FILES).map(|n| sheet(&format!("{n}.csv"))).collect();
+    let mut s = taken_back_over(eight, "Look");
+    s.add_words_back(GROUP);
+    assert_eq!(staged(&s).len(), MAX_FILES + 1);
+    assert!(!s.send_group_message(GROUP));
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "Up to 8 files can go with one message. Take 1 out to send it."));
+    rt.state.composer_attachment(&host(), AttachAct::Remove(0));
+    assert!(rt.state.send_group_message(GROUP));
+}
+
+#[test]
+fn files_for_the_next_message_fit_while_eight_are_on_their_way() {
+    let mut s = open();
+    s.attach_files(&host(), (0..MAX_FILES).map(|n| sheet(&format!("{n}.csv"))).collect());
+    assert!(s.send_group_message(GROUP));
+    s.attach_files(&host(), vec![sheet("next.csv")]);
+    assert_eq!((staged(&s).len(), room(&s).note), (MAX_FILES + 1, None));
+    for _ in 0..MAX_FILES {
+        took(&mut s);
+    }
+    answer(&mut s, SEND, Ok(json!({"entries": []})));
+    assert_eq!(staged(&s), ["next.csv"]);
+}
+
+#[test]
+fn the_viewer_takes_nothing_out_of_a_message_on_its_way() {
+    let mut s = open();
+    s.attach_files(&host(), vec![picture("a.png")]);
+    assert!(s.send_group_message(GROUP));
+    s.composer_attachment(&host(), AttachAct::View(0));
+    let mut rt = runtime_with(s, PHONE);
+    rt.settle_all();
+    tap(&mut rt, "viewer-remove");
+    assert!(present(&rt, "viewer-remove"), "it does not close as if it had");
+    assert_eq!(staged(&rt.state), ["a.png"]);
+}
+
+#[test]
+fn a_message_that_still_waits_keeps_its_files_while_a_newer_one_is_worked_on() {
+    let mut s = sent_a_picture();
+    let newer = json!([
+        {"kind": "message", "id": "m10", "seq": 50, "rev": 50, "at": 3, "text": "And this", "mentions": []},
+        {"kind": "turn", "id": "t10", "seq": 51, "rev": 51, "requestId": "m10", "memberId": "raka", "memberName": "Raka",
+         "cause": "message", "state": "running", "createdAt": 3, "startedAt": 3},
+    ]);
+    s.crew_room_watched("group:shop-team", &json!({"groupId": GROUP, "entries": newer}), true);
+    assert!(room(&s).outbox.last.is_some());
+}
+
+/// Some file managers put a picture on the clipboard with its name beside it.
+#[test]
+fn a_copied_picture_is_a_file_unless_it_comes_with_words() {
+    let png = || rune::ClipboardImage::from_png(include_bytes!("scene-label.png").to_vec()).expect("a PNG");
+    let paste = |words: &str| {
+        let mut rt = runtime_with(open(), DESKTOP);
+        tap(&mut rt, "crew-group-words");
+        rt.paste_content(rune::ClipboardContent::new(words).with_image(png()));
+        rt.frame(0.1);
+        (staged(&rt.state).len(), room(&rt.state).draft.text.clone())
+    };
+    for name in ["", "label front.png", "/home/mia/Pictures/label.jpg"] {
+        assert_eq!(paste(name), (1, String::new()), "{name}");
+    }
+    for words in ["Bags 12", "See label.png\nand the price"] {
+        assert_eq!(paste(words), (0, words.to_owned()));
+    }
 }
 
 #[test]
@@ -266,15 +338,78 @@ fn drawn(of: fn(&mut State), size: (f32, f32)) -> Runtime<State> {
 #[test]
 fn a_picture_has_its_place_before_it_is_here_and_when_it_never_comes() {
     for size in [DESKTOP, PHONE] {
-        let (here, never) = (drawn(crew::group_files_scene, size), drawn(crew::group_files_missing_scene, size));
+        let (mut here, never) = (drawn(crew::group_files_scene, size), drawn(crew::group_files_missing_scene, size));
         for id in ["label-front", "label-back"] {
             let key = format!("crew-file-{id}");
             assert_eq!(rect(&here, &key)[2..], [96.0, 96.0], "{size:?}");
             assert_eq!(rect(&never, &key)[2..], [96.0, 96.0], "{size:?}");
         }
+        assert_eq!((rect(&here, "crew-file-shelf")[3], rect(&never, "crew-file-shelf")[3]), (168.0, 168.0), "alone it is larger");
         assert!(!says(&here, "1 picture"), "a picture alone needs no words");
         assert!(says(&here, "orders-this-week.csv") && says(&here, "Pak Budi,4,Gayo Wine"));
-        assert!(says(&never, files::NOT_READ));
+        assert!(says(&never, files::NOT_READ) && says(&never, ui::chat::picture::NOT_READ));
+        assert!(labelled(&never, "label-front.png. This picture can't be read right now. Try again").is_some());
+
+        let at = decoded(&mut here, "Open image: label-back.png");
+        press(&mut here, at);
+        let viewer = here.state.session.chat.lightbox.as_ref().expect("the viewer opens");
+        assert_eq!((viewer.index(), viewer.images.len()), (1, 2), "on the pressed one of its message");
+    }
+}
+
+fn labelled(rt: &Runtime<State>, label: &str) -> Option<[f32; 4]> {
+    rt.elements().iter().find(|e| e.label.as_deref() == Some(label) && !e.exiting).map(|e| e.rect)
+}
+
+/// Where the picture with this label is, once the decoder is done with it.
+fn decoded(rt: &mut Runtime<State>, label: &str) -> [f32; 4] {
+    for _ in 0..200 {
+        update(rt, |_| {});
+        if let Some(at) = labelled(rt, label) {
+            return at;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    panic!("{label} is not there")
+}
+
+fn press(rt: &mut Runtime<State>, [x, y, w, h]: [f32; 4]) {
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+}
+
+/// As in a chat: the pictures stand on the talk itself, and the words under them in their bubble.
+#[test]
+fn pictures_stand_over_the_words_and_at_the_right() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = drawn(crew::group_pictures_scene, size);
+        let _ = decoded(&mut rt, "Open image: eight.png");
+        let words = rt.elements().iter().find(|e| e.text.as_deref() == Some("All of today's.")).expect("the words").rect;
+        let of = |id: &str| rect(&rt, &format!("crew-file-{id}"));
+        assert!(of("eight")[1] + of("eight")[3] < words[1], "{size:?}");
+        let right = |[x, _, w, _]: [f32; 4]| x + w;
+        let first_line = if size == PHONE { "three" } else { "four" };
+        assert!((right(of(first_line)) - right(of("eight"))).abs() < 1.0, "each line ends at the right");
+        let across = if size == PHONE { 3 } else { 4 };
+        let ids = ["one", "two", "three", "four", "five", "six", "seven", "eight"];
+        assert_eq!(ids.iter().filter(|id| of(id)[1] == of("one")[1]).count(), across, "{size:?}");
+    }
+}
+
+#[test]
+fn a_press_on_a_picture_that_cannot_be_read_asks_the_computer_again() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = drawn(crew::group_pictures_missing_scene, size);
+        let store = rt.state.session.chat.images.clone().expect("the pictures");
+        let _ = store.take_wanted();
+        let at = labelled(&rt, "alone.png. This picture can't be read right now. Try again").expect("it says so");
+        press(&mut rt, at);
+        update(&mut rt, |_| {});
+        assert_eq!(store.take_wanted().files, [files::key(GROUP, "alone")]);
+        assert!(labelled(&rt, "alone.png").is_some(), "on its way again");
+        assert_eq!(rect(&rt, "crew-file-alone")[2..], at[2..], "in the same place");
     }
 }
 

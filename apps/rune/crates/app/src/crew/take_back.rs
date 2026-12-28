@@ -8,12 +8,14 @@
 //! time it is open: the words of a message that is gone are offered.
 
 use model::crew_box_words as words;
+use model::crew_group_files::{self as files, ADD_AGAIN};
 use model::crew_rooms::Message;
 use rune::{row, text, El};
 use serde_json::{json, Value};
 use theme::icons as i;
 use theme::Tokens;
 use troupe_protocol::ws::WsError;
+use ui::composer::Attachment;
 use ui::pointer::TOUCH_TARGET;
 use ui::type_::{TEXT_TOUCH, TEXT_XS};
 use ui::{Button, ButtonSize, ButtonVariant};
@@ -34,7 +36,7 @@ pub(super) struct Taking {
     pub(super) id: String,
     pub(super) words: String,
     /// It has files, which the host deletes with it.
-    files: bool,
+    pub(super) files: bool,
     answer: Answer,
 }
 
@@ -77,6 +79,18 @@ impl GroupRoom {
         }
         let before = self.back.take().map(|before| before + "\n");
         self.back = Some(before.unwrap_or_default() + words);
+    }
+
+    /// A message is back that is not in the field.
+    pub(super) fn has_offer(&self) -> bool {
+        self.back.is_some() || !self.back_files.is_empty()
+    }
+
+    /// The offered message is not wanted.
+    fn leave_out(&mut self) {
+        self.back = None;
+        self.back_files.clear();
+        self.note = self.note.filter(|note| *note != ADD_AGAIN);
     }
 
     /// The link was replaced under a press that waits for the saved draft. The person presses
@@ -286,7 +300,9 @@ impl State {
             );
             self.crew_ui.rooms.commands.remove(&sent);
             let room = self.crew_ui.rooms.group_mut(id);
-            room.outbox.forget(&files);
+            if room.outbox.forget(&files) {
+                room.stop_sending(words::TAKEN_ELSEWHERE.to_owned());
+            }
             if let Some(taking) = room.taking.take_if(|taking| taking.id == message.id) {
                 self.put_group_message_back(id, &taking);
             }
@@ -305,29 +321,29 @@ impl State {
             return;
         };
         if room.room.message(&taking.id).is_none() {
-            room.offer(&taking.words);
-            if taking.files {
-                self.put_group_files_back(id, &taking.id);
-            }
+            self.offer_message(id, &taking);
         } else if taking.answer == Answer::Lost {
             self.toast_error(REFUSED, NOT_ANSWERED);
         }
     }
 
     /// The saved draft has the words of `message`, which was asked back when the app ended.
-    pub(super) fn take_back_missed(&mut self, id: &str, message: String, words: String) {
+    pub(super) fn take_back_missed(&mut self, id: &str, message: String, words: String, has_files: bool) {
         let room = self.crew_ui.rooms.group_mut(id);
         if let Some(taking) = &room.taking {
             // Another message was asked back since. The older words have no other place.
             if taking.id != message && room.room.message(&message).is_none() {
                 room.offer(&words);
+                if has_files {
+                    room.note = Some(ADD_AGAIN);
+                }
             }
             return;
         }
         room.taking = Some(Taking {
             id: message,
             words,
-            files: false,
+            files: has_files,
             answer: Answer::Missed,
         });
         if room.fresh {
@@ -352,44 +368,63 @@ impl State {
         ))
     }
 
-    /// What a message had is back in the box.
+    /// The words and files of the last message return to an empty box. Over another message that
+    /// is being made they are offered, and so they are while nobody knows what is saved for the
+    /// field.
     fn put_group_message_back(&mut self, id: &str, taking: &Taking) {
-        self.put_group_words_back(id, &taking.words);
-        if taking.files {
-            self.put_group_files_back(id, &taking.id);
-        }
-    }
-
-    /// The words of the last message return to an empty field. Over something else that is being
-    /// written they are offered, and so they are while nobody knows what is saved for the field.
-    fn put_group_words_back(&mut self, id: &str, words: &str) {
-        let Some((text, names)) = self.with_names(id, words) else {
+        let Some((text, names)) = self.with_names(id, &taking.words) else {
             return;
         };
+        let has_files = !self.group_attachments(id).is_empty();
         let room = self.crew_ui.rooms.group_mut(id);
-        if room.draft.text.trim().is_empty() && room.draft_is_read() {
-            fill(&mut room.draft, &text, &names);
-            self.group_draft_changed(id);
-        } else {
-            room.offer(words);
+        if has_files || !room.draft.text.trim().is_empty() || !room.draft_is_read() {
+            self.offer_message(id, taking);
+            return;
         }
+        fill(&mut room.draft, &text, &names);
+        self.group_draft_changed(id);
+        let files = self.files_of_taken(id, taking);
+        self.put_group_files_back(id, files);
     }
 
-    /// Put the offered words under what is written.
+    /// Offer a message over the field, its files with its words.
+    fn offer_message(&mut self, id: &str, taking: &Taking) {
+        let files = self.files_of_taken(id, taking);
+        let room = self.crew_ui.rooms.group_mut(id);
+        room.offer(&taking.words);
+        room.back_files.extend(files);
+    }
+
+    /// The files of a message that is back. The line under the box asks for them again when they
+    /// are not on this device.
+    fn files_of_taken(&mut self, id: &str, taking: &Taking) -> Vec<Attachment> {
+        if !taking.files {
+            return Vec::new();
+        }
+        let room = self.crew_ui.rooms.group_mut(id);
+        let last = room.outbox.last.take_if(|last| last.0 == taking.id);
+        if last.is_none() {
+            room.note = Some(ADD_AGAIN);
+        }
+        last.map(|(_, files)| files).unwrap_or_default()
+    }
+
+    /// Put the offered words under what is written, and the offered files into the box.
     pub(super) fn add_words_back(&mut self, id: &str) {
-        let Some(words) = self.crew_ui.rooms.group_mut(id).back.take() else {
-            return;
-        };
-        let Some((text, names)) = self.with_names(id, &words) else {
-            return;
-        };
-        let draft = &mut self.crew_ui.rooms.group_mut(id).draft;
-        if draft.text.trim().is_empty() {
-            fill(draft, &text, &names);
-        } else {
-            append(draft, &text, &names);
+        let room = self.crew_ui.rooms.group_mut(id);
+        let (words, files) = (room.back.take(), std::mem::take(&mut room.back_files));
+        let asks = room.note.filter(|note| *note == ADD_AGAIN);
+        if let Some((text, names)) = words.and_then(|words| self.with_names(id, &words)) {
+            let draft = &mut self.crew_ui.rooms.group_mut(id).draft;
+            if draft.text.trim().is_empty() {
+                fill(draft, &text, &names);
+            } else {
+                append(draft, &text, &names);
+            }
         }
         self.group_draft_changed(id);
+        self.crew_ui.rooms.group_mut(id).note = asks;
+        self.put_group_files_back(id, files);
     }
 }
 
@@ -445,11 +480,13 @@ pub(super) fn button(
         .on_press(move |s: &mut State| s.press_last_message(&id, &does))
 }
 
-/// The words of a message that is back, over a field that has others in it.
-pub(super) fn offered(t: &'static Tokens, id: &str, words: &str, phone: bool) -> El {
+/// A message that is back, over a field that has another in it: its words, and how many files it has.
+pub(super) fn offered(t: &'static Tokens, id: &str, room: &GroupRoom, phone: bool) -> El {
     let c = &t.colors;
     let font = if phone { TEXT_TOUCH } else { TEXT_XS };
     let (add, leave) = (id.to_owned(), id.to_owned());
+    let words = room.back.as_deref().unwrap_or_default();
+    let count = files::count(room.back_files.len());
     row()
         .key("crew-group-offered")
         .w_full()
@@ -468,6 +505,7 @@ pub(super) fn offered(t: &'static Tokens, id: &str, words: &str, phone: bool) ->
                 .grow(1.0)
                 .min_w(0.0),
         )
+        .children(count.map(|count| text(count).font(font).color(c.muted_foreground).single_line().shrink_by(0.0)))
         .child(
             Button::new(words::ADD_BACK)
                 .variant(ButtonVariant::Ghost)
@@ -492,6 +530,6 @@ pub(super) fn offered(t: &'static Tokens, id: &str, words: &str, phone: bool) ->
                 .rest_ink(c.muted_foreground)
                 .build(t)
                 .key("crew-group-back-leave")
-                .on_press(move |s: &mut State| s.crew_ui.rooms.group_mut(&leave).back = None),
+                .on_press(move |s: &mut State| s.crew_ui.rooms.group_mut(&leave).leave_out()),
         )
 }

@@ -159,10 +159,10 @@ pub fn several_words(changes: &[&CrewRemembered]) -> String {
     out
 }
 
-/// Where a note was learned: "From Shop team, Tuesday". `group` is what the group is called now.
-/// None when only the time is known.
+/// Where a note of the teammate `name` was learned: "From Shop team, Tuesday". `group` is what the
+/// group is called now. None when only the time is known.
 #[must_use]
-pub fn origin_words(from: &CrewNoteFrom, group: Option<&str>, when: &str) -> Option<String> {
+pub fn origin_words(from: &CrewNoteFrom, name: &str, group: Option<&str>, when: &str) -> Option<String> {
     let place = match (from.by, &from.place) {
         (CrewNoteBy::User, _) => "Added by you".to_owned(),
         (CrewNoteBy::Unclear, _) | (_, None) => return None,
@@ -170,10 +170,20 @@ pub fn origin_words(from: &CrewNoteFrom, group: Option<&str>, when: &str) -> Opt
             CrewPlace::Personal => "From your chat".to_owned(),
             CrewPlace::Group { .. } => format!("From {}", group.unwrap_or("a group that is gone")),
             CrewPlace::Teammates => "From work for a teammate".to_owned(),
-            CrewPlace::Initiative => "From their own ideas".to_owned(),
+            CrewPlace::Initiative => format!("From {name}'s own ideas"),
         },
     };
     Some(format!("{place}, {when}"))
+}
+
+/// [`origin_words`] once for `notes` notes that follow each other: "3 notes from Shop team, Tuesday".
+#[must_use]
+pub fn origin_of_several(words: &str, notes: usize) -> String {
+    let mut letters = words.chars();
+    match letters.next().filter(|_| notes > 1) {
+        Some(first) => format!("{notes} notes {}{}", first.to_lowercase(), letters.as_str()),
+        None => words.to_owned(),
+    }
 }
 
 #[cfg(test)]

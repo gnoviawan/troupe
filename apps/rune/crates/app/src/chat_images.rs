@@ -221,6 +221,23 @@ impl ChatImages {
         self.seen.borrow_mut().retain(|key, image| image.is_some() || of_key(key).is_none());
     }
 
+    /// Whether the read of `key` failed. One that is on its way did not.
+    pub fn has_failed(&self, key: &str) -> bool {
+        matches!(self.seen.borrow().get(key), Some(None))
+    }
+
+    /// Somebody wants the picture for `key` that could not be read or decoded: it is asked for
+    /// when it is drawn next.
+    pub fn ask_again(&self, key: &str) {
+        let is_here = |image: &Option<Image>| image.as_ref().is_some_and(|image| image.error().is_none());
+        if self.seen.borrow().get(key).is_none_or(is_here) {
+            return;
+        }
+        log::info!("[chat] a picture is asked for again");
+        self.seen.borrow_mut().remove(key);
+        self.bytes.borrow_mut().remove(key);
+    }
+
     /// Whether a read or fetch of `key` is on its way.
     pub fn is_reading(&self, key: &str) -> bool {
         self.reading.borrow().contains(key)

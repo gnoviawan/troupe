@@ -1,6 +1,7 @@
 //! Message box scenes for the snapshot runner: what the line under the words says in each case.
 
 use serde_json::{json, Value};
+use ui::composer::Attachment;
 
 use super::room_scenes::{group_chat_scene, group_waiting_scene};
 use super::rooms::RoomCall;
@@ -104,6 +105,19 @@ pub fn group_words_back_scene(s: &mut State) {
     write(s, "Can somebody count the bags on the shelf?");
     s.crew_ui.rooms.group_mut(GROUP).back =
         Some("@Bima order 20 kg of green beans for Tuesday.".into());
+}
+
+/// `--scene crew-group-files-back`: the same with a message that had two files.
+pub fn group_files_back_scene(s: &mut State) {
+    group_words_back_scene(s);
+    let sheet = |name: &str| Attachment::FileEmbed {
+        id: name.to_owned(),
+        name: name.to_owned(),
+        mime_type: "text/csv".into(),
+        text: "customer,bags".into(),
+        size: 13,
+    };
+    s.crew_ui.rooms.group_mut(GROUP).back_files = vec![sheet("orders.csv"), sheet("stock.csv")];
 }
 
 /// `--scene crew-member-queued`: two messages wait until Mia is done.

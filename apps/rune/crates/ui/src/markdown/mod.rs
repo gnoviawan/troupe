@@ -222,6 +222,8 @@ pub type Noted<S> = Rc<dyn Fn(&S, &'static Tokens, &str, bool) -> Option<El>>;
 pub struct ChatMedia<S> {
     /// Opens the image viewer (`ImageLightbox`).
     pub open: crate::chat::attachments::OnImageOpen<S>,
+    /// What a press on a message's picture that could not be read does.
+    pub again: Option<crate::chat::picture::Again<S>>,
     /// The chat's folder: a relative image path reads from it.
     pub cwd: Option<String>,
     /// A subagent's own checkout, while its panel shows: its file links resolve there
@@ -240,6 +242,7 @@ impl<S> Clone for ChatMedia<S> {
     fn clone(&self) -> Self {
         ChatMedia {
             open: self.open.clone(),
+            again: self.again.clone(),
             cwd: self.cwd.clone(),
             workspace: self.workspace.clone(),
             clips: self.clips.clone(),

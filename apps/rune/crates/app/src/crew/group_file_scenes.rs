@@ -13,15 +13,15 @@ use crate::State;
 use crate::chat_images::ChatImages;
 use crate::composer::Host;
 
-const GROUP: &str = "shop-team";
+pub(super) const GROUP: &str = "shop-team";
 const LABEL: &[u8] = include_bytes!("scene-label.png");
 const ORDERS: &str = "customer,bags,roast\nPak Budi,4,Gayo Wine\nKopi Senja,12,Toraja\nRuang Seduh,6,Gayo Wine\n";
 
-fn file(id: &str, name: &str, mime: &str, size: usize) -> Value {
+pub(super) fn file(id: &str, name: &str, mime: &str, size: usize) -> Value {
     json!({"id": id, "name": name, "mimeType": mime, "size": size})
 }
 
-fn with_files(mut message: Value, id: &str, seq: i64, files: &Value) -> Value {
+pub(super) fn with_files(mut message: Value, id: &str, seq: i64, files: &Value) -> Value {
     message["id"] = json!(id);
     message["seq"] = json!(seq);
     message["rev"] = json!(seq);
@@ -51,7 +51,7 @@ fn conversation(s: &mut State) {
 }
 
 /// What the computer sent for a picture; None when it could not be read.
-fn picture(s: &mut State, file: &str, bytes: Option<&[u8]>) {
+pub(super) fn picture(s: &mut State, file: &str, bytes: Option<&[u8]>) {
     let wake = s.waker.clone().unwrap_or_else(|| Arc::new(|| {}));
     let images = s.session.chat.images.get_or_insert_with(|| ChatImages::new(wake)).clone();
     let key = files::key(GROUP, file);
@@ -107,8 +107,27 @@ pub fn group_files_box_scene(s: &mut State) {
     s.crew_ui.rooms.group_mut(GROUP).draft = TextEdit::new("These go to the printer today.").rich();
 }
 
-/// `--scene crew-group-files-sending`: Send was pressed, and the first file is on its way.
+/// `--scene crew-group-files-box-many`: eight files with long names, one row on a phone.
+pub fn group_files_box_many_scene(s: &mut State) {
+    conversation(s);
+    let names = ["september-wholesale-orders.csv", "price-list-for-cafes-2026.csv", "delivery-route-monday-morning.csv", "stock-count-of-the-warehouse.csv"];
+    let sheet = |n: usize| Attachment::FileEmbed {
+        id: format!("scene-{n}"),
+        name: names[n % names.len()].into(),
+        mime_type: "text/csv".into(),
+        text: ORDERS.into(),
+        size: ORDERS.len() * (n + 1),
+    };
+    s.restage(&Host::Group(GROUP.into()), (0..files::MAX_FILES).map(sheet).collect());
+    s.crew_ui.rooms.group_mut(GROUP).draft = TextEdit::new("Please check these.").rich();
+}
+
+/// `--scene crew-group-files-sending`: Send was pressed a moment ago. The first file is there and
+/// the second is on its way.
 pub fn group_files_sending_scene(s: &mut State) {
     group_files_box_scene(s);
     s.send_group_message(GROUP);
+    s.group_part_sent(GROUP, "scene-1", 1, Ok(Some(json!({"file": {}}))));
+    let later = s.now + 1.0;
+    let _ = s.crew_outbox_tick(later);
 }

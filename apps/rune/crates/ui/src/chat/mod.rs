@@ -17,6 +17,7 @@ pub mod approvals;
 pub mod attachments;
 pub mod audio;
 pub mod page;
+pub mod picture;
 pub mod playable;
 pub mod prompt_card;
 pub mod question;

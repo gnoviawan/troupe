@@ -108,6 +108,16 @@ pub fn memory_from_scene(s: &mut State) {
     }
 }
 
+/// `--scene crew-about-memory-alike`: three notes from the same group and day.
+pub fn memory_alike_scene(s: &mut State) {
+    memory_from_scene(s);
+    let MemoryStatus::Ready(view) = &mut s.crew_ui.memory.status else { return };
+    let first = view.notes[0].from.clone();
+    for note in &mut view.notes {
+        note.from.clone_from(&first);
+    }
+}
+
 /// Nina asked Raka, who did it without a word.
 #[cfg(test)]
 pub(crate) fn group_silent_scene(s: &mut State) {

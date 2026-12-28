@@ -10,7 +10,8 @@ use rune::{El, Tx, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::ButtonVariant;
-use ui::chat::attachments::{image_tile, resource_text};
+use ui::chat::attachments::{Stands, resource_text, tiles};
+use ui::chat::picture::{Pictures, picture};
 use ui::composer::attach::format_size;
 use ui::composer::attachments::{Chips, attachments, drop_overlay};
 use ui::composer::talk::RADIUS;
@@ -39,8 +40,9 @@ pub(super) fn staged(s: &State, t: &'static Tokens, room: &GroupRoom, host: &Hos
         disabled: room.is_sending(),
     };
     let chips = attachments(t, &chips, &act, &mut layer);
-    // On their way they stay, and cannot be taken out.
-    (chips.map(|chips| if room.is_sending() { chips.opacity(0.6) } else { chips }), layer)
+    // On their way they stay, and cannot be taken out. They dim with the line that says so.
+    let dims = room.sending_files().is_some();
+    (chips.map(|chips| if dims { chips.opacity(0.6) } else { chips }), layer)
 }
 
 /// The box as a place to drop files on.
@@ -57,23 +59,25 @@ pub(super) fn drop_target(s: &State, t: &'static Tokens, room: &GroupRoom, host:
     layer.into_iter().fold(target, |target, card| target.portal(PANELS, card))
 }
 
-/// The files of a message: pictures as tiles, then the others, each with its words under it while
-/// it is open. None for a message without any.
+/// The files of a message: its pictures as in a chat, then the others, each with its words under it
+/// while it is open. None for a message without any.
 pub(super) fn files(p: &Page, message: &Message) -> Option<El> {
     if message.files.is_empty() {
         return None;
     }
     let (pictures, others): (Vec<&GroupFile>, Vec<&GroupFile>) = message.files.iter().partition(|file| file.is_picture());
     let set: Rc<[ChatImage]> = pictures.iter().map(|file| file.image(&p.group.id)).collect();
-    let open = crate::chat_lightbox::opener();
-    let tiles = pictures.iter().enumerate().map(|(n, file)| {
+    let (open, again) = (crate::chat_lightbox::opener(), crate::chat_lightbox::again(p.s));
+    let alone = pictures.len() == 1;
+    let shown = pictures.iter().enumerate().map(|(n, file)| {
         let key = format!("crew-file-{}", file.id);
         let near = is_near(&key).then(|| pictures_of(p.s)).flatten();
-        image_tile(p.t, &key, &set, n, near.as_ref(), Some(&open))
+        let from = Pictures { images: near.as_ref(), open: Some(&open), again: again.as_ref(), clips: None, phone: p.phone };
+        picture(p.t, &key, &set, n, from, alone)
     });
-    let tiles = (!pictures.is_empty()).then(|| row().flex_wrap().gap(8.0).py(2.0).children(tiles));
+    let shown = (!pictures.is_empty()).then(|| tiles(shown.collect(), Stands::Own));
     let others = others.into_iter().map(|file| other(p, file));
-    Some(col().key(format!("crew-files-{}", message.id)).min_w(0.0).gap(8.0).children(tiles).children(others))
+    Some(col().key(format!("crew-files-{}", message.id)).min_w(0.0).gap(8.0).items_end().children(shown).children(others))
 }
 
 /// A picture is asked for when it is on screen or less than a window away from it. Its place is as
@@ -97,7 +101,7 @@ fn other(p: &Page, file: &GroupFile) -> El {
         Some(Opened::Failed) => Some(quiet(p, files::NOT_READ)),
         Some(Opened::Here(bytes)) => Some(content(p, file, bytes)),
     };
-    col().key(format!("crew-file-{}-all", file.id)).min_w(0.0).gap(6.0).child(chip(p, file, opened)).children(under)
+    col().key(format!("crew-file-{}-all", file.id)).min_w(0.0).gap(6.0).items_end().child(chip(p, file, opened)).children(under)
 }
 
 fn chip(p: &Page, file: &GroupFile, opened: Option<&Opened>) -> El {
@@ -138,8 +142,8 @@ fn chip(p: &Page, file: &GroupFile, opened: Option<&Opened>) -> El {
 /// What an opened file says, and the way to keep a copy.
 fn content(p: &Page, file: &GroupFile, bytes: &[u8]) -> El {
     let shown = match files::words(bytes) {
-        Some(words) => resource_text(p.t, &format!("crew-file-{}-text", file.id), &file.name, words),
-        None => quiet(p, files::NOT_SHOWN),
+        Ok(words) => resource_text(p.t, &format!("crew-file-{}-text", file.id), &file.name, words),
+        Err(why) => quiet(p, why),
     };
     let (group, saved) = (p.group.id.clone(), file.clone());
     let save = p
