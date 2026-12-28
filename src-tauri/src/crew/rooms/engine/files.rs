@@ -182,7 +182,8 @@ impl RoomsEngine {
             let copied = self.store.files().read(&file.id).and_then(|bytes| {
                 read(file, &bytes);
                 let id = MemberId::parse(member).map_err(std::io::Error::other)?;
-                let home = self.crew.homes().checked_home(&id)?;
+                // Who was let go meanwhile gets no new folder for it.
+                let home = self.crew.homes().removable_home(&id)?;
                 self.store
                     .note_copy(&file.id, member, chat)
                     .map_err(std::io::Error::other)?;

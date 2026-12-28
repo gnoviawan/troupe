@@ -393,3 +393,21 @@ async fn a_let_go_member_leaves_no_copy_behind_and_the_group_keeps_the_file() {
     assert!(copy_of(&host, "ana", &photo).exists());
     assert!(has_bytes(&host, &photo));
 }
+
+#[tokio::test]
+async fn who_was_let_go_meanwhile_gets_no_file_and_no_new_folder() {
+    let host = host(&["ana", "ben"], Some("ana"));
+    host.agent("ana", vec![]);
+    let photo = file(&host, "photo.png", PNG);
+    let (message, _) = send(&host, "Go", &[&photo], &["ana"]);
+    host.crew.let_go("ben").unwrap();
+    // A turn of ben that had its text before that.
+    let told = host
+        .engine
+        .files_of_piece("ben", &group_chat_of("ben"), GROUP, message.seq)
+        .unwrap();
+    assert!(told.contains("photo.png") && told.contains("could not be put in your folder"));
+    let ben = MemberId::parse("ben").unwrap();
+    assert!(!host.crew.homes().home_dir(&ben).exists());
+    assert!(host.engine.store.copies_for("ben").unwrap().is_empty());
+}
