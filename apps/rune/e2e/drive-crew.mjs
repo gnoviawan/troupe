@@ -938,6 +938,33 @@ async function run() {
     return shot
   })
 
+  await step(
+    'leave the group while Ana works, and see her answer unread until it is looked at',
+    async () => {
+      const row = 'crew-rail-group-shop-team'
+      await typeInto('crew-group-field', '[DURATION:4] who takes the stall?')
+      await clickKey('crew-group-send')
+      await poll('Ana at work', { contains: '· writing…' }, 60_000)
+      await clickKey('crew-nav-Today')
+      await poll('the unread group', { key: row, text: 'Shop team, unread' }, 60_000)
+      await poll('its dot', { key: `${row}-unread` }, 5_000)
+      const unread = await snapSettled('group-unread')
+      await clickKey(row)
+      await poll('where the new begins', { key: 'crew-talk-new' }, 15_000)
+      // The host hears it once the end of the talk was in view for a moment.
+      await sleep(2_000)
+      const opened = await snapSettled('group-new-line')
+      await clickKey('crew-nav-Today')
+      await poll('the group, read', { key: row, text: 'Shop team' }, 15_000)
+      await clickKey(row)
+      await poll('the conversation again', { keyPrefix: 'crew-group-turn-' }, 15_000)
+      await sleep(1_000)
+      if (findElement(await tree(), { key: 'crew-talk-new' }))
+        throw new Error('a talk that was read still has the line')
+      return `${unread}, ${opened}`
+    }
+  )
+
   // The fake agent calls the hand-off tool without asking for a permission first. These steps show
   // what the host and the app do with a hand-off, not that a real agent makes one without a card.
   await step('see Ana hand work to Bo in the group and answer when he is done', async () => {

@@ -252,7 +252,7 @@ pub(super) fn glyph(s: &State, t: &'static Tokens, tab: &Tab) -> Option<El> {
     ))
 }
 
-/// Whether somebody works in the group or it needs the user.
+/// Whether the group needs the user, somebody works in it, or something in it is unread.
 pub(crate) fn marks(s: &State, tab: &Tab) -> ChatTab {
     let Some(id) = group_of(tab) else {
         return ChatTab::default();
@@ -262,6 +262,8 @@ pub(crate) fn marks(s: &State, tab: &Tab) -> ChatTab {
         ChatTabStatus::NeedsYou
     } else if busy {
         ChatTabStatus::Working
+    } else if s.group_unread(id) {
+        ChatTabStatus::NewActivity
     } else {
         ChatTabStatus::Idle
     };

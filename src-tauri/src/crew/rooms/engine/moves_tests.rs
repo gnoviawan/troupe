@@ -17,6 +17,8 @@ mod live_tests;
 mod moved_work_tests;
 #[path = "outside_tests.rs"]
 mod outside_tests;
+#[path = "read_mark_tests.rs"]
+mod read_mark_tests;
 
 impl Host {
     /// The host goes on with what the member did last, in the turn `id`.

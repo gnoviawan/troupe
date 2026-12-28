@@ -89,7 +89,8 @@ impl State {
     }
 
     /// Whether the chat notifier says nothing of this. A teammate's work for a group ends in the
-    /// group, which is never unread, and what it asks there needs no ping while it is on screen.
+    /// group, whose row says that it is unread, and what it asks there needs no ping while it is on
+    /// screen.
     /// The same holds for a turn in a group that ran in the teammate's own chat.
     pub(crate) fn crew_keeps_quiet(&self, event: &ChatEvent) -> bool {
         let chat = event.session_id();

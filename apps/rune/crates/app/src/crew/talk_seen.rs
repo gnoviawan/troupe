@@ -1,5 +1,6 @@
 //! What a talk remembers while it is on screen: how far it was read, for the line where the new
-//! begins, and that somebody works, so that the time beside it goes on.
+//! begins, and that somebody works, so that the time beside it goes on. For a group the host says
+//! where the new begins (`group_read`), and only an older one leaves that to this window.
 
 use std::collections::BTreeMap;
 
@@ -139,6 +140,15 @@ impl Marks {
     /// What stands before a row from `at` (ms). `said` is when somebody other than the person
     /// said it, for a row that has words of theirs.
     pub fn before(&mut self, at: f64, said: Option<f64>) -> Vec<El> {
+        let is_new = said.zip(self.after).is_some_and(|(said, after)| said > after);
+        if is_new {
+            self.after = None;
+        }
+        self.lines(at, is_new)
+    }
+
+    /// The same where the caller knows that the new begins at this row.
+    pub fn lines(&mut self, at: f64, is_new: bool) -> Vec<El> {
         let mut out = Vec::new();
         // The first days of 1970 are a clock nobody set.
         if at >= DAY_MS {
@@ -150,8 +160,7 @@ impl Marks {
             }
             self.day = Some(self.day.map_or(day, |last| last.max(day)));
         }
-        if said.zip(self.after).is_some_and(|(said, after)| said > after) {
-            self.after = None;
+        if is_new {
             out.push(new_line(self.look));
         }
         out

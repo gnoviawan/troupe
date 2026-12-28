@@ -32,8 +32,9 @@ pub fn scope_group(scope: &str) -> Option<&str> {
 }
 
 /// The state and every delta of the `groups` scope. A group nobody wrote in
-/// has `lastAt` 0 and no `last`. `handoffsRev` changes when a hand-off is
-/// stored or ends.
+/// has `lastAt` 0 and no `last`. `unread`, `readRev` and `saidRev` are how far
+/// it was read, and are left out when that is not known. `handoffsRev` changes
+/// when a hand-off is stored or ends.
 #[must_use]
 pub fn groups_value(crew: &CrewStore, store: &RoomStore) -> Value {
     let groups: Vec<Value> = crew
@@ -55,6 +56,19 @@ pub fn groups_value(crew: &CrewStore, store: &RoomStore) -> Value {
                     "memberId": last.member.map(|by| by.id),
                     "line": summary_line(&last.text).unwrap_or_default(),
                 });
+            }
+            match store.read_mark(&group.id) {
+                Ok(mark) => {
+                    value["unread"] = json!(mark.is_unread());
+                    value["readRev"] = json!(mark.read_rev);
+                    value["saidRev"] = json!(mark.said_rev);
+                }
+                Err(error) => {
+                    log::warn!(
+                        "[crew-rooms] how far {} was read is not known: {error}",
+                        group.id
+                    );
+                }
             }
             value
         })

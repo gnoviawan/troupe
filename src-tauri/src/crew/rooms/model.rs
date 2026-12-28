@@ -269,6 +269,10 @@ pub struct Turn {
     /// Clients say so, and no agent reads it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub looked_in: Vec<Place>,
+    /// Set once there is something of it to read: an answer, or that it failed.
+    /// A person has read it when the group is read up to here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub said_rev: Option<i64>,
     pub chat_id: Option<String>,
     /// Set once the member's chat took the turn.
     pub chat_turn_id: Option<String>,

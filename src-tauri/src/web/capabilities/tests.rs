@@ -283,6 +283,7 @@ fn view_only_may_read_but_not_mutate() {
         "get_chat_mcp_servers",
         "store_read",
         "mark_chat_read",
+        "crew_group_mark_read",
     ] {
         assert!(
             ws_request_permitted(read, &json!({}), VIEW_ONLY, Some(&id)),
