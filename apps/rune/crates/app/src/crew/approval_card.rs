@@ -516,11 +516,7 @@ fn result_line(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, 
     let failure = s.crew_ui.approvals.failure(r, &name);
     let failed = failure.is_some();
     let went = !failed && (r.allowed() || r.state == RequestState::AutoAllowed);
-    let line = failure.unwrap_or_else(|| {
-        // The computer's own window is no paired device: it signs in under its own id.
-        let own = s.device_trust.list.current_device_id.as_deref().unwrap_or(&s.session.device_id);
-        r.outcome(&name, Some(own))
-    });
+    let line = failure.unwrap_or_else(|| r.outcome(&name, Some(s.crew_own_device())));
     // Whose version was still being written finds the words again.
     let line = if s.crew_ui.approval.kept.contains(&id) {
         format!("{line}. {}", kept_words(s, r, &name, place))

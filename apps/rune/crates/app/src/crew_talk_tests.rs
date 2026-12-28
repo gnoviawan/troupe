@@ -48,6 +48,8 @@ fn a_phone_shows_copy_only_under_the_last_answer() {
     let rt = runtime_with(scene(crew::simple_scene), PHONE);
     let copy = rect(&rt, "crew-copy-a2");
     assert!(copy[2] >= 44.0 && copy[3] >= 44.0, "a finger hits it: {copy:?}");
+    let (glyph, words) = (copy[0] + (copy[2] - 14.0) / 2.0, rect(&rt, "crew-message-a2"));
+    assert!((glyph - words[0]).abs() < 0.5, "it starts where the words do: {glyph} under {words:?}");
     for other in ["crew-copy-u", "crew-copy-a", "crew-copy-u2"] {
         assert!(!present(&rt, other), "{other}");
     }

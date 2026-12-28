@@ -5,6 +5,7 @@ use model::crew::CrewMemberView;
 use model::crew_activity::{self as activity, Line, PAST, Row, What};
 use model::crew_handoffs::placed;
 use model::crew_offers::plain_label;
+use model::crew_request_words::answered_on;
 use model::crew_requests::ApprovalRequest;
 use model::crew_room_words;
 use model::crew_rooms::Turn;
@@ -373,7 +374,8 @@ fn detail(s: &State, entry: &Row, name: &str) -> (String, bool) {
             if let Some(why) = approvals.failure(r, name) {
                 return (why, true);
             }
-            let device = r.answer.as_ref().and_then(|a| a.device_name.as_deref()).filter(|d| !d.is_empty());
+            let own = Some(s.crew_own_device());
+            let device = r.answer.as_ref().and_then(|a| answered_on(a.device_id.as_deref(), a.device_name.as_deref(), own));
             let from = device.map(|device| format!("from {device}"));
             (r.source().into_iter().chain(from).collect::<Vec<_>>().join(" · "), false)
         }

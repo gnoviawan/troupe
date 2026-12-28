@@ -102,6 +102,9 @@ pub(super) struct Said<'a> {
     pub words: &'a str,
 }
 
+/// The icon of Copy, across.
+const GLYPH: f32 = 14.0;
+
 /// A quiet icon that shows with the pointer on the message or the focus on itself. On a phone it is
 /// always there, so only the last answer has one.
 pub(super) fn copy(s: &State, look: Look, said: Said<'_>) -> El {
@@ -124,13 +127,15 @@ pub(super) fn copy(s: &State, look: Look, said: Said<'_>) -> El {
         .justify_center()
         .radius(6.0)
         .hover(c.row_hover)
-        .child(icon_swap(glyph, state, 14.0, ink).a11y_hidden())
+        .child(icon_swap(glyph, state, GLYPH, ink).a11y_hidden())
         .on_press(move |s: &mut State, tx: &mut rune::Tx| {
             let copy = crate::chat_view::on_copy();
             copy(s, &key, words.clone(), tx);
         });
     let rest = if copied || look.phone { 1.0 } else { 0.0 };
-    row().shrink_by(0.0).group_opacity(rest, 1.0).child(button)
+    let out = row().shrink_by(0.0).group_opacity(rest, 1.0).child(button);
+    // On a phone it stands under the words: its glyph starts where they do, not its box.
+    if look.phone { out.ml((GLYPH - side) / 2.0) } else { out }
 }
 
 /// On a phone a long press opens the sheet with Copy.

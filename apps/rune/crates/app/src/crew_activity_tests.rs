@@ -44,6 +44,23 @@ fn the_rows_stand_under_their_days_newest_first() {
 }
 
 #[test]
+fn an_answer_says_where_it_came_from_when_that_was_another_device() {
+    let said = |device: &str| {
+        let mut s = State::default();
+        crew::activity_scene(&mut s);
+        s.session.device_id = "me".into();
+        let asked = s.crew_ui.approvals.requests.iter_mut().find(|r| r.request_id == "yes-bima").expect("Bima's");
+        let answer = asked.answer.as_mut().expect("an answer");
+        (answer.device_id, answer.device_name) = (Some(device.into()), Some("Rune on Linux".into()));
+        let row = "crew-activity-detail-yes-bima";
+        let all = runtime_with(s, DESKTOP).elements();
+        all.into_iter().find(|e| e.key.as_deref() == Some(row)).and_then(|e| e.text).unwrap_or_default().to_string()
+    };
+    assert!(said("other").ends_with("from Troupe on Linux"), "{}", said("other"));
+    assert!(!said("me").contains("from"), "{}", said("me"));
+}
+
+#[test]
 fn a_search_looks_through_names_titles_and_details_and_ends_in_one_press() {
     let words = |words: &str| {
         let mut s = State::default();

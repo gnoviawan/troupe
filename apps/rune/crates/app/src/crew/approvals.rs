@@ -203,6 +203,12 @@ impl State {
         self.crew_approval_member(r).map(|m| m.name.as_str()).or_else(left).unwrap_or("Your crew").to_owned()
     }
 
+    /// The id this device answers under. The computer's own window is no paired device: it signs in
+    /// under its own.
+    pub(super) fn crew_own_device(&self) -> &str {
+        self.device_trust.list.current_device_id.as_deref().unwrap_or(&self.session.device_id)
+    }
+
     pub(crate) fn crew_approval_member(&self, r: &ApprovalRequest) -> Option<&model::crew::CrewMemberView> {
         let members = &self.crew.members;
         members

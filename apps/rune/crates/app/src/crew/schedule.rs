@@ -34,6 +34,8 @@ const EXAMPLES: [&str; 3] = [
 ];
 /// The design's column and its space from the rail, shared with Activity.
 const COLUMN: f32 = 860.0;
+/// How tall a row is with a pointer.
+const ROW: f32 = 36.0;
 const PAD: f32 = 72.0;
 
 pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Page {
@@ -355,7 +357,9 @@ fn group(t: &Tokens, name: &str, date: Option<String>, rows: Vec<El>, line: bool
     let out = if phone {
         col().gap(4.0).child(row().gap(8.0).items_baseline().child(title).children(date)).child(rows)
     } else {
-        row().gap(16.0).items_start().child(col().w(120.0).child(title).children(date)).child(rows.grow(1.0))
+        // The day reads on one line with its first row.
+        let day = col().w(120.0).pt((ROW - 20.0) / 2.0).child(title).children(date);
+        row().gap(16.0).items_start().child(day).child(rows.grow(1.0))
     };
     out.key(format!("crew-schedule-day-{}", name.to_lowercase().replace(' ', "-")))
         .role("group")
@@ -541,7 +545,7 @@ pub(super) fn line(s: &State, t: &Tokens, m: &CrewMemberView, name: &str, at: St
         return out.min_h(56.0).py(6.0).child(face(24.0)).child(words);
     }
     let words = row().grow(1.0).min_w(0.0).gap(8.0).items_baseline().child(name(14.0)).child(who.shrink_by(0.0));
-    out.min_h(36.0).child(time(t, at, false).w(60.0).min_w(60.0)).child(face(20.0)).child(words)
+    out.min_h(ROW).child(time(t, at, false).w(60.0).min_w(60.0)).child(face(20.0)).child(words)
 }
 
 /// Which days, for a row with no slot of its own.

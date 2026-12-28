@@ -322,6 +322,18 @@ fn a_phone_page_sits_under_the_shells_header_and_the_banner() {
 }
 
 #[test]
+fn a_day_reads_on_one_line_with_its_first_row() {
+    let mut s = State::default();
+    crew::schedule_scene(&mut s);
+    let all = runtime_with(s, DESKTOP).elements();
+    let day = all.iter().find(|e| e.key.as_deref() == Some("crew-schedule-day-today")).expect("today");
+    let middle = |e: &rune::ElementInfo| e.rect[1] + e.rect[3] / 2.0;
+    let within = |role: &str| all.iter().filter(|e| e.path.starts_with(&day.path) && e.role == role).map(middle).min_by(f32::total_cmp);
+    let (name, row) = (within("heading").expect("its name"), within("button").expect("its first row"));
+    assert!((name - row).abs() < 0.5, "{name} beside {row}");
+}
+
+#[test]
 fn the_week_says_how_each_row_stands() {
     let mut s = State::default();
     crew::schedule_scene(&mut s);
