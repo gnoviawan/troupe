@@ -3,6 +3,7 @@
 use troupe_protocol::ws::{work_progress, CrewWorkFound, CrewWorkPart, CrewWorkState, CrewWorkWhy};
 
 use super::{Counts, LastLook, Wish, Work, ROUNDS, WORK_MS};
+use crate::crew::approvals::TOKEN_PREFIXES;
 use crate::crew::secrets::contains_secret;
 
 const MAX_PARTS: usize = 20;
@@ -74,7 +75,9 @@ pub enum WorkRefused {
     Over,
     /// Too many parts, or a text that is too long.
     TooMuch,
-    Secret,
+    /// A text looks like a password or a key: one of the part with this
+    /// number, counted from 1, or another one of the call.
+    Secret { part: Option<usize> },
 }
 
 impl WorkRefused {
@@ -87,14 +90,14 @@ impl WorkRefused {
             Self::NothingOpen => "nothing_open",
             Self::Over => "job_over",
             Self::TooMuch => "too_much",
-            Self::Secret => "looks_like_a_secret",
+            Self::Secret { .. } => "looks_like_a_secret",
         }
     }
 
     /// What the member reads.
     #[must_use]
-    pub const fn advice(self) -> &'static str {
-        match self {
+    pub fn advice(self) -> String {
+        let advice = match self {
             Self::OneAtATime => {
                 "Another job goes on in this chat, and a chat has one at a time. If the user \
                  changed that job, name its goal or its parts as before, with their exact words \
@@ -120,10 +123,18 @@ impl WorkRefused {
                 "Too long. At most 20 parts and a total of 1 to 20; 120 characters for the goal, \
                  200 for a part and for why, 500 for a proof and for user_said."
             }
-            Self::Secret => {
-                "One of the texts looks like a password or a key. Call again without it."
+            Self::Secret { part: Some(part) } => {
+                return format!(
+                    "Part {part} of the list has something that looks like a password or a key, \
+                     in its text or its proof. Call again without that, with all the parts."
+                )
             }
-        }
+            Self::Secret { part: None } => {
+                "The goal, why or user_said has something that looks like a password or a key. \
+                 Call again without that."
+            }
+        };
+        advice.to_string()
     }
 }
 
@@ -136,24 +147,17 @@ impl Told {
     }
 
     fn check(&self) -> Result<(), WorkRefused> {
-        let parts = self.parts.iter();
-        let texts = [(Some(&self.goal), MAX_GOAL), (self.why.as_ref(), MAX_TEXT)]
-            .into_iter()
-            .chain([(self.words(), MAX_PROOF)])
-            .chain(parts.flat_map(|part| {
-                [
-                    (Some(&part.text), MAX_TEXT),
-                    (part.proof.as_ref(), MAX_PROOF),
-                ]
-            }))
-            .filter_map(|(text, max)| Some((text?, max)));
-        for (text, max) in texts {
-            if text.chars().count() > max {
-                return Err(WorkRefused::TooMuch);
-            }
-            if contains_secret(text) {
-                return Err(WorkRefused::Secret);
-            }
+        let check = |text: Option<&String>, max, part| match text {
+            Some(text) if text.chars().count() > max => Err(WorkRefused::TooMuch),
+            Some(text) if holds_secret(text) => Err(WorkRefused::Secret { part }),
+            _ => Ok(()),
+        };
+        check(Some(&self.goal), MAX_GOAL, None)?;
+        check(self.why.as_ref(), MAX_TEXT, None)?;
+        check(self.words(), MAX_PROOF, None)?;
+        for (at, part) in self.parts.iter().enumerate() {
+            check(Some(&part.text), MAX_TEXT, Some(at + 1))?;
+            check(part.proof.as_ref(), MAX_PROOF, Some(at + 1))?;
         }
         let is_countable = |total: u32| (1..=MAX_PARTS).contains(&(total as usize));
         if self.parts.len() > MAX_PARTS || !self.total.is_none_or(is_countable) {
@@ -358,6 +362,50 @@ impl Work {
 pub fn find<'a>(parts: &'a [CrewWorkPart], text: &str) -> Option<&'a CrewWorkPart> {
     let text = key(text);
     parts.iter().find(|part| key(&part.text) == text)
+}
+
+/// Whether `text` holds a secret. The long id of a document in a link is none:
+/// it looks like a key, and the person opens the document by it.
+fn holds_secret(text: &str) -> bool {
+    let mut checked = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        let (before, link) = rest.split_at(at + 3);
+        let ends = |c: char| c.is_whitespace() || matches!(c, '"' | '<' | '>');
+        let (link, after) = link.split_at(link.find(ends).unwrap_or(link.len()));
+        checked.push_str(before);
+        checked.push_str(&without_ids(link));
+        rest = after;
+    }
+    checked.push_str(rest);
+    contains_secret(&checked)
+}
+
+/// `link` without the pieces of its path and the `id` behind it. A piece with
+/// the look of a known key stays, and so does all of a link that lets anyone
+/// who has it post something.
+fn without_ids(link: &str) -> String {
+    if link.starts_with("hooks.") || link.contains("webhook") {
+        return link.to_string();
+    }
+    let (path, query) = link.split_at(link.find(['?', '#']).unwrap_or(link.len()));
+    let is_known = |piece: &str| {
+        let is_key = |prefix: &&str| piece.starts_with(prefix);
+        piece.contains([':', '@']) || TOKEN_PREFIXES.iter().any(is_key)
+    };
+    let pieces = path.split('/').enumerate();
+    let pieces = pieces.map(|(at, piece)| {
+        if at == 0 || is_known(piece) {
+            piece
+        } else {
+            "x"
+        }
+    });
+    let path: Vec<&str> = pieces.collect();
+    let is_id = |field: &str| field.trim_start_matches(['?', '#']).starts_with("id=");
+    let fields = query.split('&');
+    let fields: Vec<&str> = fields.map(|f| if is_id(f) { "?id=" } else { f }).collect();
+    format!("{}{}", path.join("/"), fields.join("&"))
 }
 
 fn key(text: &str) -> String {

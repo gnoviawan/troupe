@@ -150,6 +150,37 @@ fn after_a_press_on_stop_the_same_turn_starts_and_offers_nothing() {
 }
 
 #[test]
+fn a_secret_is_refused_by_the_number_of_its_part_and_the_id_of_a_document_is_none() {
+    let with = |proof: &str| {
+        let mut told = offered("answer");
+        told.parts[1].proof = Some(proof.to_string());
+        call(&mut Vec::new(), told)
+    };
+    let id = "1aB9xK2mQ7pLr4TzV8wYc3NdE6fGh5JkS0uXiO";
+    for proof in [
+        format!("https://docs.example.com/document/d/{id}/edit#heading=h.1"),
+        format!("The table (https://drive.example.com/open?id={id})."),
+    ] {
+        assert!(with(&proof).is_ok(), "{proof}");
+    }
+    let hook = ["https://hooks.example.com/services/T1/B2", id].join("/");
+    for proof in [
+        id.to_string(),
+        "https://ana:hunter22@example.com/list".to_string(),
+        format!("https://example.com/list?token={id}"),
+        format!("https://example.com/list and {id}"),
+        hook,
+    ] {
+        let refused = with(&proof).unwrap_err();
+        assert_eq!(refused, WorkRefused::Secret { part: Some(2) }, "{proof}");
+        assert!(refused.advice().starts_with("Part 2 of the list"));
+    }
+    let mut told = offered("answer");
+    told.why = Some("The password is hunter22".to_string());
+    assert_eq!(refusal(&[], told), WorkRefused::Secret { part: None });
+}
+
+#[test]
 fn a_part_whose_proof_is_missing_is_not_done() {
     let mut told = offered("answer");
     told.parts[0].found = Some(CrewWorkFound::Missing);
@@ -168,9 +199,6 @@ fn a_call_that_makes_no_job_is_refused() {
     let mut many = offered("answer");
     many.parts = (0..21).map(|n| part(&n.to_string(), false)).collect();
     assert_eq!(refusal(&[], many), WorkRefused::TooMuch);
-    let mut secret = offered("answer");
-    secret.parts[0].proof = Some("https://ana:hunter22@example.com/list".to_string());
-    assert_eq!(refusal(&[], secret), WorkRefused::Secret);
     let round = told(CHAT, "round", TurnBy::Round);
     assert_eq!(refusal(&[], round), WorkRefused::Over);
 }
