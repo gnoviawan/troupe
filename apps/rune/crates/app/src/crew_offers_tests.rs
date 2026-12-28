@@ -152,7 +152,7 @@ fn a_device_that_may_not_approve_reads_why_and_has_no_yes() {
     assert!(calls(&s, ANSWER).is_empty());
     let mut rt = open(s, TALL[0]);
     assert!(!present(&rt, "crew-offer-yes-a"));
-    assert_eq!(text_of(&rt, "crew-offer-readonly-a").as_deref(), Some("Waiting for someone who can approve"));
+    assert_eq!(text_of(&rt, "crew-offer-readonly-a").as_deref(), Some(model::crew_requests::READ_ONLY_COPY));
     tap(&mut rt, "crew-offer-keep-a");
     assert_eq!(calls(&rt.state, ANSWER).len(), 1, "keeping things as they are needs no right to approve");
 
@@ -450,11 +450,11 @@ fn keep_asking_and_settings_say_where_a_member_on_just_do_it_still_asks() {
     tap(&mut rt, "crew-offer-keep-a");
     update(&mut rt, |s| answer(s, ANSWER, Ok(json!({}))));
     assert_eq!(outcome(&rt, "a"), "Leo asks only in groups that ask first.");
-    let words = "Leo is on \"Just do it\" and asks only in groups that ask first.";
+    let words = "Leo is set to \"Without asking\" for everything, and asks only in groups that ask first.";
     update(&mut rt, State::open_crew_approvals);
     assert!(says(&rt, words));
     update(&mut rt, |s| s.crew.members.iter_mut().for_each(|m| drop(m.rest.remove("approvals"))));
-    assert!(!says(&rt, words) && says(&rt, "they ask again next time"));
+    assert!(!says(&rt, words) && says(&rt, "that teammate asks again next time"));
 }
 
 #[test]

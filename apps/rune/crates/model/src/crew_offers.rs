@@ -30,7 +30,7 @@ pub struct RuleOffer {
 }
 
 /// The agent's own file tools, and what they do to a file.
-fn file_work(tool: &str) -> Option<&'static str> {
+pub(crate) fn file_work(tool: &str) -> Option<&'static str> {
     match tool {
         "Read" => Some("reading files"),
         "Edit" => Some("changing files"),
@@ -40,7 +40,7 @@ fn file_work(tool: &str) -> Option<&'static str> {
 }
 
 /// The tool without its app: "Label mail" of `mcp__gmail__label_mail`.
-fn plain_tool(tool: &str) -> String {
+pub(crate) fn plain_tool(tool: &str) -> String {
     humanize(tool.rsplit("__").next().unwrap_or(tool))
 }
 
@@ -100,7 +100,7 @@ impl RuleOffer {
     }
 }
 
-fn runs_commands(tool: &str) -> bool {
+pub(crate) fn runs_commands(tool: &str) -> bool {
     matches!(tool.to_lowercase().as_str(), "bash" | "shell" | "terminal" | "powershell" | "exec" | "exec_command")
 }
 

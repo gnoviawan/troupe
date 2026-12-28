@@ -155,6 +155,7 @@ fn a_phone_page_without_a_member_still_has_a_way_back() {
 fn the_phone_hire_page_closes_from_its_header() {
     let mut rt = phone(crew::hire_scene);
     assert!(!present(&rt, "crew-phone-tabs"));
+    tap(&mut rt, "crew-phone-hire-back");
     tap(&mut rt, "crew-phone-hire-close");
     assert!(rt.state.crew_ui.editor.is_none());
     assert!(present(&rt, "crew-phone-tabs"));

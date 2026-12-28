@@ -81,7 +81,7 @@ fn question_on(phone: bool, width: f32, multi: bool) -> Runtime<S> {
     let q = serde_json::from_value(q).expect("a question");
     show(width, Form::default(), move |s, t| {
         let picks = &s.reader.picks;
-        question_card(t, &q, picks.of("q"), picks.other_of("q"), picks.is_minimized("q"), phone, lenses())
+        question_card(t, &q, picks.of("q"), picks.other_of("q"), picks.is_minimized("q"), phone, lenses(), None)
     })
 }
 
@@ -92,7 +92,7 @@ fn request(width: f32, form: Form, request: Value) -> Runtime<S> {
 fn request_on(phone: bool, width: f32, form: Form, request: Value) -> Runtime<S> {
     let p = serde_json::from_value(request).expect("a request");
     let hooks = Hooks { toast: |_: &mut S, _: &str| {}, request_link: |_: &mut S, _: &str| {}, form: |s: &mut S, _: &str| &mut s.form };
-    show(width, form, move |s, t| prompt(t, &p, &s.form, phone, lenses(), hooks, &mut Vec::new()))
+    show(width, form, move |s, t| prompt(t, &p, &s.form, phone, lenses(), hooks, &mut Vec::new(), None))
 }
 
 fn batch() -> Value {

@@ -35,7 +35,7 @@ ui = { path = "../ui" }
 notify-rust = "4"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-rune-notify = { git = "https://github.com/anomalyco/rune.git", rev = "60692252b953373ac66b1322550544fcb3999d4f" }
+rune-notify = { git = "https://github.com/anomalyco/rune.git", rev = "2450d7f3ecf2e6f82a19e0e1683afde4e54f60f0" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }

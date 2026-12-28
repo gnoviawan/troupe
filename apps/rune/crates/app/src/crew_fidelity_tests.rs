@@ -383,24 +383,38 @@ fn the_paused_banner_names_the_deadline_and_resumes() {
 }
 
 #[test]
-fn the_hire_form_has_one_runs_on_control_and_tucks_title_away() {
+fn the_hire_form_shows_the_job_and_no_model_without_a_choice() {
     let mut s = State::default();
     crew::hire_scene(&mut s);
-    // Tall enough that the hire form leaves the disclosure in view without scrolling.
-    let mut rt = runtime_with(s, (1440.0, 1200.0));
+    let rt = runtime_with(s, (1440.0, 900.0));
     assert!(present(&rt, "crew-hire-bar"));
     assert!(present(&rt, "crew-hire-job-bar"));
-    assert!(present(&rt, "crew-runs-on"));
-    assert!(!present(&rt, "crew-hire-model"));
-    assert!(!present(&rt, "crew-hire-title"));
-    rt.try_click("crew-hire-more")
-        .expect("More options in view");
     assert!(present(&rt, "crew-hire-title"));
-    assert!(present(&rt, "crew-hire-model"));
-    assert_eq!(
-        label_of(&rt, "crew-runs-on").as_deref(),
-        Some("Runs on Assistant · Agent default")
-    );
+    assert!(!present(&rt, "crew-hire-model"));
+    assert!(!present(&rt, "crew-hire-role-view"), "Crew has no Preview or Markdown");
+    assert_eq!(label_of(&rt, "crew-runs-on").as_deref(), Some("Thinks with Assistant"));
+}
+
+#[test]
+fn a_pause_lasts_as_long_as_was_picked() {
+    let mut s = State::default();
+    crew::pause_scene(&mut s);
+    let mut rt = runtime_with(s, (1440.0, 900.0));
+    rt.settle_all();
+    rt.frame(0.016);
+    tap(&mut rt, "crew-pause-open");
+    tap(&mut rt, "crew-pause-save");
+    assert!(!rt.state.crew_ui.pause_all);
+    let sent = rt.state.session.sync.sent.iter().rev().find_map(|c| match c {
+        Command::Call { kind: WsRequestType::CrewSetPaused, payload, .. } => Some(payload.clone()),
+        _ => None,
+    });
+    let until = sent.expect("a pause")["pausedUntil"].as_u64().expect("a deadline");
+    assert!(until > crate::ids::now_ms() as u64 + 365 * 86_400_000);
+    // Nobody is told of the year 9999.
+    rt.update(|s, _| s.crew.paused_until = Some(until));
+    rt.frame(0.1);
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Your crew is paused")));
 }
 
 #[test]
@@ -440,7 +454,8 @@ fn leaving_a_hire_that_is_saving_keeps_the_form_for_the_reply() {
     });
     assert_eq!(
         s.crew_ui.editor.as_ref().unwrap().error.as_deref(),
-        Some("CONFLICT: The crew record changed")
+        Some("Sari couldn't be hired. Try again."),
+        "the code goes to the log"
     );
     s.open_crew_page(model::crew::CrewPage::Today);
     assert!(s.crew_ui.editor.is_none(), "an idle form closes");
@@ -511,14 +526,14 @@ fn a_members_failed_turn_only_names_the_button_it_has() {
         s.session.chat.acp.messages.get_mut("crew-mia").expect("the transcript").push(serde_json::from_value(message).expect("a message"));
         runtime_with(s, (1280.0, 800.0))
     };
-    let told = |rt: &Runtime<State>, next: &str| shows_text(rt, &format!("Your teammate couldn’t finish this turn. {next}"));
+    let told = |rt: &Runtime<State>, next: &str| shows_text(rt, &format!("Something went wrong while Mia was working. {next}"));
     let retry = "chat-error-crew-mia-retry";
     // The host's notice after a limit is not the person's to send again, so there is no button.
     let rt = say("turn:claude-limit-1", SessionStatus::Active);
     assert!(present(&rt, "chat-error-crew-mia") && !present(&rt, retry));
-    assert!(told(&rt, "Send them a message to carry on."));
+    assert!(told(&rt, "Write to go on."));
     let rt = say("turn:1", SessionStatus::Active);
-    assert!(present(&rt, retry) && told(&rt, "Try it again."));
+    assert!(present(&rt, retry) && told(&rt, "Try again."));
     let rt = say("turn:claude-limit-1", SessionStatus::Error);
-    assert!(present(&rt, retry) && told(&rt, "Try resuming the conversation."));
+    assert!(present(&rt, retry) && told(&rt, "Try again."));
 }

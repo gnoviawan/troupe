@@ -354,7 +354,7 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
 pub(crate) fn composer_shown(s: &State, session_id: &str) -> bool {
     let Some(session) = s.session.chat.acp.sessions.get(session_id) else { return false };
     (session.status != model::acp::types::SessionStatus::Closed || s.resumable_stop(session_id))
-        && !s.session.chat.acp.pending_elicitations.values().any(|e| e.session_id == session_id)
+        && crate::chat_docks::pending_elicitation(s, session_id).is_none()
         && s.pending_mcp_install(session_id).is_none()
         && crate::chat_docks::pending_question(s, session_id).is_none()
 }
@@ -489,7 +489,7 @@ pub(crate) fn elicitation_prompt(s: &State, t: &'static Tokens, e: &model::acp::
         request_link: |s: &mut State, url: &str| s.request_link_open(url),
         form: |s: &mut State, id: &str| s.session.chat.reader.form(id),
     };
-    ui::chat::elicitation::prompt(t, e, form, phone, lenses(), hooks, layer)
+    ui::chat::elicitation::prompt(t, e, form, phone, lenses(), hooks, layer, crate::chat_docks::asker(s, &e.session_id))
 }
 
 /// The open list of an elicitation form's select, which floats over the window.

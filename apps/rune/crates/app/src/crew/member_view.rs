@@ -33,14 +33,7 @@ pub(super) fn banner_card(s: &State, t: &Tokens, phone: bool) -> Option<El> {
     if !s.crew.paused_at(now) {
         return None;
     }
-    let title = s
-        .crew
-        .paused_until
-        .and_then(|until| until_label(until, now))
-        .map_or_else(
-            || "Your crew is paused".to_owned(),
-            |until| format!("Your crew is paused until {until}"),
-        );
+    let title = paused_words(s, now);
     Some(
         row()
             .key("crew-record-banner")
@@ -81,6 +74,19 @@ pub(super) fn banner_card(s: &State, t: &Tokens, phone: bool) -> Option<El> {
                     .on_press(|s: &mut State| s.set_crew_paused(false)),
             ),
     )
+}
+
+/// "Your crew is paused until 08:00".
+pub(super) fn paused_words(s: &State, now: u64) -> String {
+    s
+        .crew
+        .paused_until
+        .filter(|until| *until < super::pause::OPEN_END)
+        .and_then(|until| until_label(until, now))
+        .map_or_else(
+            || "Your crew is paused".to_owned(),
+            |until| format!("Your crew is paused until {until}"),
+        )
 }
 
 /// "08:00", or "Monday 08:00" when the deadline is not today. None for a time the
@@ -192,6 +198,7 @@ fn header(s: &State, t: &'static Tokens, m: &model::crew::CrewMemberView, phone:
         &["Simple", "Detailed"],
         usize::from(s.crew.detailed),
     )
+    .page(&[])
     .build(t, "crew-mode", false, |s: &mut State, i| {
         s.crew.detailed = i == 1;
         s.persist_crew();
@@ -320,7 +327,7 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Ve
     }
 }
 
-/// The member's face acting out its home chat. A paused member is dimmed and holds still.
+/// The member's face acting out its home chat. A paused member is dimmed and sleeps.
 pub fn avatar(
     s: &State,
     m: &model::crew::CrewMemberView,
@@ -331,18 +338,19 @@ pub fn avatar(
         &m.id,
         m.rest.get("avatar").and_then(serde_json::Value::as_str),
     );
-    let motion = if m.paused {
-        ui::crew_face::Motion::Still
+    let paused = super::rail_marks::is_paused(s, m);
+    let motion = if paused {
+        ui::crew_face::Motion::Asleep
     } else {
         motion
     };
     let state = match motion {
-        ui::crew_face::Motion::Still => model::crew_face::FaceState::Idle,
+        ui::crew_face::Motion::Still | ui::crew_face::Motion::Asleep => model::crew_face::FaceState::Idle,
         _ => s.crew_face_state(m.chat_id.as_deref()),
     };
     s.crew_faces
         .view(face, state, side, motion)
         // Beside a long line on a phone it keeps its size.
         .min_w(side)
-        .opacity(if m.paused { 0.5 } else { 1.0 })
+        .opacity(if paused { 0.5 } else { 1.0 })
 }

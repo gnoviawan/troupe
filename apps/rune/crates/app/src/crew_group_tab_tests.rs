@@ -504,6 +504,14 @@ fn a_phones_group_goes_back_to_where_it_was_opened_in_code() {
             rt.update(|s, _| s.open_drawer());
             rt.settle_all();
             rt.frame(0.016);
+            // The members fill the drawer's band, so the groups start below its edge.
+            let (x, y) = rt.find("code-crew-rows").expect("the drawer lists the crew");
+            for _ in 0..12 {
+                rt.wheel(x, y, -120.0);
+                rt.frame(0.016);
+            }
+            rt.settle_all();
+            rt.frame(0.1);
             tap_settled(&mut rt, "crew-rail-group-shop-team");
         }
         assert_eq!(rt.state.crew.mode, WorkspaceMode::Code);

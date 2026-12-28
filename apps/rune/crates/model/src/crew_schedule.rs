@@ -1,11 +1,15 @@
-//! The Schedule page's week: what each routine does on each of the next days, with what already
-//! ran today in the place of its slot. Local midnights and pauses come from the caller.
+//! The Schedule page's week: first the routines that run every day, one row each, then what else
+//! runs on each of the next days, with what already ran today in the place of its slot. Local
+//! midnights and pauses come from the caller.
 
 use std::collections::BTreeMap;
 
+use crate::automations::Schedule;
+use crate::crew_routine_when::{Repeat, When};
 use crate::crew_routines::{CrewRoutine, RoutineRun, Routines, RunStatus};
 
 const HOUR: i64 = 3_600_000;
+const DAY: u64 = 24 * 3_600_000;
 /// The host lists slots this many days ahead.
 const DAYS_AHEAD: usize = 7;
 /// A routine with more rows than this in one day reads as one row.
@@ -41,8 +45,81 @@ pub struct Day<'a> {
     pub slots: Vec<Slot<'a>>,
 }
 
-/// Today and the seven days after it, without the empty ones. `day_start` answers the local
-/// midnight before a moment.
+/// A routine that runs every day, as the one row it has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Daily<'a> {
+    pub routine: &'a CrewRoutine,
+    /// Its next slot, without one that ran already.
+    pub next: Option<i64>,
+    /// The member or the whole crew is paused at that slot.
+    pub held: bool,
+    /// More than one slot in a day.
+    pub often: bool,
+    /// Today's newest run.
+    pub last: Option<&'a RoutineRun>,
+    /// How many of today's runs started, and how many of those failed.
+    pub ran: usize,
+    pub failed: usize,
+}
+
+/// The routines that are on and run on every day of the week: once a day first, by the time of
+/// day, then those that run more often.
+#[must_use]
+pub fn daily<'a>(
+    routines: &'a Routines,
+    runs: &'a [RoutineRun],
+    now: i64,
+    day_start: impl Fn(i64) -> i64,
+    held: impl Fn(&str, i64) -> bool,
+) -> Vec<Daily<'a>> {
+    let today = day_start(now);
+    let end = day_start(today + 36 * HOUR);
+    let row = |routine: &'a CrewRoutine| {
+        let ahead = |at: &i64| *at > now && !ran_at(runs, &routine.id, *at);
+        let slots: Vec<i64> = routine.upcoming.iter().copied().filter(ahead).collect();
+        let next = slots.iter().copied().min();
+        let of_today = |run: &&RoutineRun| run.routine_id == routine.id && (today..end).contains(&shown_at(run, today));
+        let mine: Vec<&'a RoutineRun> = runs.iter().filter(of_today).collect();
+        Daily {
+            routine,
+            next,
+            held: next.is_some_and(|at| held(&routine.member_id, at)),
+            // Two slots of one time of day are 23 to 25 hours apart.
+            often: next.is_some_and(|first| slots.iter().any(|at| *at > first && *at - first < 20 * HOUR)),
+            last: mine.iter().copied().max_by_key(|run| run.started_at),
+            ran: mine.iter().filter(|run| run.status != RunStatus::Skipped).count(),
+            failed: mine.iter().filter(|run| run.status == RunStatus::Failed).count(),
+        }
+    };
+    let mut out: Vec<Daily<'a>> = routines.all().iter().filter(|r| every_day(r)).map(row).collect();
+    let time = |d: &Daily| d.next.or(d.last.map(|run| run.scheduled_for)).map_or(i64::MAX, |at| at - day_start(at));
+    out.sort_by(|a, b| {
+        a.often.cmp(&b.often).then(time(a).cmp(&time(b))).then_with(|| a.routine.name.cmp(&b.routine.name))
+    });
+    out
+}
+
+/// It is on, and its clock starts it on each day of the week.
+fn every_day(routine: &CrewRoutine) -> bool {
+    if !is_on(routine) || routine.is_event() {
+        return false;
+    }
+    match serde_json::from_value::<Schedule>(routine.when.clone()) {
+        Ok(Schedule::Every { every_ms, .. }) => (1..=DAY).contains(&every_ms),
+        Ok(Schedule::Cron { expr, .. }) => {
+            let days: Vec<&str> = expr.split_whitespace().skip(2).collect();
+            days == ["*"; 3] || When::parse(&routine.when).repeat == Repeat::Day
+        }
+        _ => false,
+    }
+}
+
+fn ran_at(runs: &[RoutineRun], routine: &str, at: i64) -> bool {
+    runs.iter().any(|run| run.routine_id == routine && run.scheduled_for == at)
+}
+
+/// Today and the seven days after it, without the empty ones and without what [`daily`] lists.
+/// `day_start` answers the local midnight before a moment.
 #[must_use]
 pub fn week<'a>(
     routines: &'a Routines,
@@ -51,22 +128,25 @@ pub fn week<'a>(
     day_start: impl Fn(i64) -> i64,
     held: impl Fn(&str, i64) -> bool,
 ) -> Vec<Day<'a>> {
+    let shown_once: Vec<&str> = routines.all().iter().filter(|r| every_day(r)).map(|r| r.id.as_str()).collect();
+    let is_daily = |id: &str| shown_once.contains(&id);
     let mut start = day_start(now);
     let mut out = Vec::new();
     for ahead in 0..=DAYS_AHEAD {
         // A day is 23 to 25 hours long, so 36 hours on is always inside the next one.
         let end = day_start(start + 36 * HOUR);
         let mut slots: Vec<Slot<'a>> = Vec::new();
-        for routine in routines.all().iter().filter(|r| is_on(r) && !r.is_event()) {
+        for routine in routines.all().iter().filter(|r| is_on(r) && !r.is_event() && !is_daily(&r.id)) {
             for at in routine.upcoming.iter().copied().filter(|at| (start..end).contains(at) && *at > now) {
-                if !runs.iter().any(|run| run.routine_id == routine.id && run.scheduled_for == at) {
+                if !ran_at(runs, &routine.id, at) {
                     let went = if held(&routine.member_id, at) { Went::Held } else { Went::Later };
                     slots.push(slot(routine, at, went));
                 }
             }
         }
         if ahead == 0 {
-            slots.extend(runs.iter().filter(|run| (start..end).contains(&shown_at(run, start))).map(|run| Slot {
+            let ran = runs.iter().filter(|run| !is_daily(&run.routine_id) && (start..end).contains(&shown_at(run, start)));
+            slots.extend(ran.map(|run| Slot {
                 at: shown_at(run, start),
                 routine: &run.routine_id,
                 member: &run.member_id,
