@@ -1057,8 +1057,8 @@ The agent of a member's chat keeps what it was told, so the host tells it only w
 
 | Block | Holds | Told again |
 |---|---|---|
-| `<troupe-role member="<id>">` | `ROLE.md`, or that it is empty now | Whole, when it changed |
-| `<troupe-memory>` | `MEMORY.md` and how to save a note | The notes that were added and the ids of those that are gone, when that is shorter and says all of the change. Whole otherwise |
+| `<troupe-role member="<id>">` | `ROLE.md` after what holds for every member: what it always asks about first, and that work that repeats becomes a routine. Or that `ROLE.md` is empty now | Whole, when it changed |
+| `<troupe-memory>` | `MEMORY.md`, how to save a note and what is worth one | The notes that were added and the ids of those that are gone, when that is shorter and says all of the change. Whole otherwise |
 | `<troupe-place name="<group>">` | In a group's chat: the brief, the members, how to answer, the folder for its files | Whole, when it changed |
 
 A group's message still has its own `<troupe-group>` block before it, with what was said meanwhile.
@@ -1369,9 +1369,9 @@ stays `skipped`.
   recorded `skipped` with `missed`.
 - **Proposals:** a member proposes with the host MCP tool `crew_routine_propose`
   (`{name, message, when, missed?}`, returns `{routineId, revision, whenLabel,
-  nextRuns}`). It works only in a member's home chat; any other chat gets
-  `not_a_member_chat`. The routine is `proposed` and never runs until
-  `crew_routine_approve`. Approving raises the `revision`, so a second approval or a
+  nextRuns}`). It works in every chat of a member, and what is proposed runs in the
+  member's home chat; any other chat gets `not_a_member_chat`. The routine is
+  `proposed` and never runs until `crew_routine_approve`. Approving raises the `revision`, so a second approval or a
   delete that still names the proposal's revision is `REVISION_CONFLICT`. Approving
   a revision that is approved already only turns the routine on or off and keeps
   the revision. To try one first, approve with `enabled: false`, then
