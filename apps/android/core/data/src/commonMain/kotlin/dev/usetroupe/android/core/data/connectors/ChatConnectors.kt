@@ -10,6 +10,7 @@ import dev.usetroupe.android.core.data.domain.PickerRepository
 import dev.usetroupe.android.core.data.domain.ReopenMethod
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SwitchGateInputs
+import dev.usetroupe.android.core.data.domain.awaitOrNull
 import dev.usetroupe.android.core.data.domain.errOrNull
 import dev.usetroupe.android.core.data.domain.failureLabel
 import dev.usetroupe.android.core.data.domain.failureText
@@ -127,27 +128,45 @@ class ChatConnectors(
     /**
      * Gives [chat] the connectors of now: ends it on its agent and opens it on a fresh one, with
      * its messages (`reloadAgentChat`). An agent that holds no other chat ends too. It runs in the
-     * host's scope, so leaving the screen halfway does not leave the chat closed.
+     * host's scope, so leaving the screen halfway does not leave the chat closed. While something else
+     * decides which agent the chat runs on, like a move to another account, it waits.
      */
     suspend fun restart(chat: ChatSummary, gate: SwitchGateInputs): RestartResult =
-        scope.async { restartNow(chat, gate) }.await()
+        scope.async { restartInTurn(chat, gate) }.awaitOrNull() ?: noAnswer(chat.id)
 
-    private suspend fun restartNow(chat: ChatSummary, gate: SwitchGateInputs): RestartResult {
+    private suspend fun restartInTurn(chat: ChatSummary, gate: SwitchGateInputs): RestartResult {
         (check(chat, gate) as? RestartCheck.Blocked)?.let { return RestartResult.Blocked(it.block) }
-        val agent = agents.agentFor(chat.id) ?: return RestartResult.Blocked(RestartBlock.NotOpen)
+        val asked = agents.agentFor(chat.id) ?: return RestartResult.Blocked(RestartBlock.NotOpen)
         _restarting.update { it + chat.id }
         try {
-            end(agent, chat.id)?.let { return it }
-            agents.refresh()
-            return when (val opened = actions.openChat(chat, freshAgent = true)) {
-                is ReopenResult.Reopened -> RestartResult.Restarted(opened.agentId, opened.connectors)
-                is ReopenResult.AlreadyLive, is ReopenResult.ReadOnly -> RestartResult.Failed(null, RestartBlock.CannotReopen.reason, closed = true)
-                is ReopenResult.Failed -> RestartResult.Failed(opened.code, opened.message, closed = true)
-            }
+            return actions.decideAgent(chat) { start ->
+                val agent = agents.agentFor(chat.id)
+                when {
+                    agent == null -> RestartResult.Blocked(RestartBlock.NotOpen)
+                    // It came while this waited, and started with the connectors of now.
+                    agent.id != asked.id -> RestartResult.Restarted(agent.id, connectors.forLaunch(agent.capabilities))
+                    actions.prompt(chat.id).value.running -> RestartResult.Blocked(RestartBlock.Busy)
+                    else -> restartNow(agent, chat.id, start)
+                }
+            } ?: noAnswer(chat.id)
         } finally {
             _restarting.update { it - chat.id }
         }
     }
+
+    private suspend fun restartNow(agent: LiveAgent, chatId: SessionId, start: suspend () -> ReopenResult): RestartResult {
+        end(agent, chatId)?.let { return it }
+        agents.refresh()
+        return when (val opened = start()) {
+            is ReopenResult.Reopened -> RestartResult.Restarted(opened.agentId, opened.connectors)
+            is ReopenResult.AlreadyLive, is ReopenResult.ReadOnly -> RestartResult.Failed(null, RestartBlock.CannotReopen.reason, closed = true)
+            is ReopenResult.Failed -> RestartResult.Failed(opened.code, opened.message, closed = true)
+        }
+    }
+
+    /** The computer went away: whether the chat is closed is what its last agent list said. */
+    private fun noAnswer(chatId: SessionId) =
+        RestartResult.Failed(null, "The computer did not answer.", closed = agents.agentFor(chatId) == null)
 
     /** Null once the old agent let go of the chat. A close it refuses is not in the way: the new agent takes the chat over. */
     private suspend fun end(agent: LiveAgent, chatId: SessionId): RestartResult.Failed? {
