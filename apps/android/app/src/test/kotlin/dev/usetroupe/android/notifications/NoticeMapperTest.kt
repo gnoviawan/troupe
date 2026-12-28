@@ -75,7 +75,7 @@ class NoticeMapperTest {
         assertNull(map(ended, everything.copy(finished = false), TurnEnd.Finished))
         assertNull(map(ended, everything.copy(problems = false), TurnEnd.Failed))
         assertNull(map(ended, everything.copy(problems = false), TurnEnd.AtLimit))
-        assertEquals(NoticeChannel.Problems, map(ended, everything.copy(finished = false), end = null)?.channel)
+        assertNull("no word is no failure", map(ended, everything.copy(finished = false), end = null))
         val quiet = everything.copy(needsYou = false)
         assertNull(map(approval(), quiet))
         assertNull(map(message(PushKind.QuestionWaiting, "Question waiting"), quiet))

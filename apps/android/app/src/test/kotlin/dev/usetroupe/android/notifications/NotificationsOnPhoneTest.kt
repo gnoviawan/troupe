@@ -196,6 +196,26 @@ class NotificationsOnPhoneTest {
     }
 
     @Test
+    fun withOnlyFailuresOnAnEndOfAComputerOutOfReachIsSilent() = runTest(main.dispatcher) {
+        val w = world(this, NotificationChoices(problems = true))
+        w.reach.away += HOST_A
+        w.ended()
+        advanceTimeBy(10_000)
+        assertEquals(emptyList<String>(), texts())
+    }
+
+    /** The next turn hides how this one ended, and work in the background counts as busy too. */
+    @Test
+    fun withOnlyFailuresOnAnEndOfAChatThatIsBusyAgainIsSilent() = runTest(main.dispatcher) {
+        val w = world(this, NotificationChoices(problems = true))
+        w.studio.replies["get_session_payload_tail"] = page()
+        w.studio.needing = setOf("c2")
+        w.ended()
+        advanceTimeBy(10_000)
+        assertEquals(emptyList<String>(), texts())
+    }
+
+    @Test
     fun aMessageThatSaysHowItEndedNeedsNoCall() = runTest(main.dispatcher) {
         val w = world(this)
         runCurrent()

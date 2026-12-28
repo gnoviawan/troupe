@@ -262,6 +262,56 @@ class PushNotificationsTest {
         assertEquals(PushUnsubscribePayload("sub-a"), w.studio.payloads("push.unsubscribe").single())
     }
 
+    /** It stays in the list until the removal is over, and its connection closes before that. */
+    @Test
+    fun aComputerThatIsLeavingIsNotRegisteredAgain() = runTest(main.dispatcher) {
+        val w = off(this)
+        w.push.setChoices(needsYou)
+        w.reach.connected.value = setOf(HOST_A)
+        runCurrent()
+
+        w.push.forget(HOST_A)
+        w.push.setChoices(needsYou.copy(finished = true))
+        runCurrent()
+        w.reach.connected.value = emptySet()
+        runCurrent()
+        assertEquals(1, w.transport.registered.size)
+        assertEquals(null, w.settings.registrations.value[HOST_A])
+
+        w.reach.connected.value = setOf(HOST_A)
+        runCurrent()
+        assertEquals("paired again", ComputerPush.On, w.push.state.value.computers[HOST_A])
+    }
+
+    @Test
+    fun aComputerThatIsGoneKeepsNoRegistration() = runTest(main.dispatcher) {
+        val w = off(this, listOf(HOST_A, HOST_B))
+        w.push.setChoices(needsYou)
+        runCurrent()
+        w.hosts.hosts.value = w.hosts.hosts.value?.filter { it.hostId == HOST_A }
+        runCurrent()
+        assertEquals(listOf(HOST_B), w.transport.ended)
+        assertEquals(setOf(HOST_A), w.settings.registrations.value.keys)
+    }
+
+    @Test
+    fun aRegistrationThePushServiceEndedIsMadeAgain() = runTest(main.dispatcher) {
+        val w = off(this)
+        w.push.setChoices(needsYou)
+        runCurrent()
+        w.endpoints = 1
+        w.push.onUnregistered(HOST_A)
+        runCurrent()
+        assertEquals(ComputerPush.Failed, w.push.state.value.computers[HOST_A])
+
+        w.push.retry()
+        runCurrent()
+        assertEquals(listOf(HOST_A to "key-a", HOST_A to "key-a"), w.transport.registered)
+        val sent = w.studio.payloads("push.subscribe").last() as PushSubscribePayload
+        assertEquals("https://push.example/$HOST_A-1", sent.subscription.endpoint)
+        assertEquals(ComputerPush.On, w.push.state.value.computers[HOST_A])
+    }
+
     @Test
     fun signingOutTurnsEverythingOffAndTellsTheComputers() = runTest(main.dispatcher) {
         val w = off(this, listOf(HOST_A, HOST_B))
