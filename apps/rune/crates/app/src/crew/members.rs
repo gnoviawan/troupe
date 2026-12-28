@@ -681,6 +681,10 @@ impl State {
                     self.show_home_chat_in_code(&chat_id);
                 }
             }
+            // A chat the host stopped while its page was off screen has lost its messages here.
+            if let Some(chat) = self.crew_chat_session().filter(|chat| !self.session.chat.acp.messages.contains_key(chat)) {
+                self.open_stopped_chat(&chat);
+            }
             return;
         }
         self.crew_ui.mutation_pending = false;
