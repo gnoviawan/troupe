@@ -33,6 +33,7 @@ import dev.usetroupe.android.core.data.domain.OlderResult
 import dev.usetroupe.android.core.data.domain.PermissionResult
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
+import dev.usetroupe.android.core.data.domain.PromptRoute
 import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.RenameResult
@@ -640,7 +641,7 @@ class FakeWorkspace(
     /** [chatId]'s turn [turnId] is open, as the domain leaves it after a send. */
     private fun run(chatId: String, agentId: AgentId, turnId: TurnId) {
         agents[chatId] = agentId
-        promptFlow(chatId).update { it.copy(running = true, turnId = turnId, agentId = agentId, lastError = null) }
+        promptFlow(chatId).update { it.copy(running = true, turnId = turnId, route = PromptRoute.Open(agentId), lastError = null) }
     }
 
     fun promptFlow(chatId: String): MutableStateFlow<PromptState> = prompts.getOrPut(chatId) { MutableStateFlow(PromptState()) }
