@@ -58,7 +58,9 @@ fun reopenMethod(capabilities: AgentCapabilities?): ReopenMethod = when {
 
 /**
  * The live agents, from the `agents` watch. A delta names one agent fact; for v1 every delta
- * means "refresh `list_agents`" (protocol.md §3.2), which also keeps `ownsSession` honest.
+ * means "refresh `list_agents`" (protocol.md §3.2). No fact says that an agent got a chat, so
+ * `ownsSession` can be behind: [HostDomain] reads the list again when a chat starts to work, and
+ * who needs a chat's agent and finds none calls [refresh] first.
  */
 class AgentsRepository(
     private val link: HostLink,
@@ -136,9 +138,6 @@ class AgentsRepository(
     fun opened(chat: SessionId, agent: AgentId) {
         openedOn[chat] = agent
     }
-
-    /** Whether this phone started or opened [chat] on an agent, which may be gone by now. */
-    internal fun hasOpened(chat: SessionId): Boolean = chat in openedOn
 
     /** The account [agent] runs on, when this phone knows it. It never changes while the agent lives. */
     internal fun accountOf(agent: AgentId): AccountId? = accounts.value[agent]
