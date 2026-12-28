@@ -5329,6 +5329,7 @@ name = "troupe-editor"
 version = "0.0.1"
 dependencies = [
  "proptest",
+ "pulldown-cmark",
  "regress",
  "ropey",
  "rune-highlights",

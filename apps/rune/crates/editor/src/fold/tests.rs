@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use super::{Rope, fold};
+use crate::{Rope, fold};
 
 fn spans(text: &str) -> Vec<fold::Span> {
     fold::spans(&Rope::from_str(text))
@@ -125,4 +125,67 @@ fn a_closed_span_hides_the_lines_after_its_start() {
     assert!(fold::hidden(&found, &closed, 1));
     assert!(fold::hidden(&found, &closed, 2));
     assert!(!fold::hidden(&found, &closed, 3));
+}
+
+fn folds(path: &str, text: &str) -> Vec<(usize, usize)> {
+    lines(&fold::spans_with(&Rope::from_str(text), fold::Lex::for_path(path)))
+}
+
+#[test]
+fn a_regular_expression_hides_no_fold_after_it() {
+    let quote = "const a = x.replace(/[\"'`{/]/g, '')\nfunction f() {\n  a\n}\n";
+    assert_eq!(folds("a.ts", quote), [(1, 4)]);
+    assert_eq!(folds("a.ts", "f(/`/)\nif (a) {\n  b\n}\n"), [(1, 4)]);
+    assert_eq!(folds("a.ts", "return /\\/`/\n{\n}\n"), [(1, 3)], "after a keyword");
+    assert_eq!(folds("a.ts", "a(/[/`]/)\n{\n}\n"), [(1, 3)], "a slash in a class");
+    assert_eq!(folds("a.ts", "a = b / g(`/`)\n{\n}\n"), [(1, 3)], "a division");
+}
+
+#[test]
+fn a_bracket_without_a_mate_hides_no_fold_around_it() {
+    assert_eq!(folds("a.ts", "function f() {\n  g(\n}\nfunction h() {\n}\n"), [(0, 3), (3, 5)]);
+}
+
+#[test]
+fn tags_fold() {
+    let jsx = "return (\n  <Card\n    a={1}\n    b=\"it's >\"\n  >\n    don't {\n      x\n    }\n    <b>y</b>\n    <Row\n      c\n    />\n  </Card>\n)\n";
+    assert_eq!(folds("a.tsx", jsx), [(0, 14), (1, 5), (4, 13), (5, 8), (9, 12)]);
+    assert_eq!(folds("a.tsx", "const f = <T,>(a: T) => {\n  return a < b\n}\n"), [(0, 3)], "type parameters");
+    assert_eq!(folds("a.tsx", "const f = <T,>(a: T) => [\n  a\n]\n"), [(0, 3)], "and what comes after them");
+    assert_eq!(folds("a.html", "<div>\n<p>a\n</div>\n</p>\n"), [(0, 3)], "an element ends with the one around it");
+    assert_eq!(folds("a.tsx", "<>\n  <a href='/' />\n</>\n"), [(0, 3)], "a fragment");
+    let html = "<html>\n<!-- <p>\n -->\n<ul>\n<li>a\n<br>\n</ul>\n<script>\nif (a) {\n}\n</script>\n</html>\n";
+    assert_eq!(folds("a.html", html), [(0, 12), (3, 7), (7, 11), (8, 10)]);
+}
+
+#[test]
+fn strings_and_comments_of_rust_and_python() {
+    let rust = "let a = r#\"{\"\n{\"#;\nlet b = \"\n {\";\n/* /* */ {\n*/\nlet c = '\"';\nfn f() {\n}\n";
+    assert_eq!(folds("a.rs", rust), [(0, 2), (2, 4), (4, 6), (7, 9)]);
+    let python = "def f(\n  a,\n):  # why\n    \"\"\"One\n\nTwo {\n    \"\"\"\n    return {\n'a':\n1}\n\nx = 1\n";
+    assert_eq!(folds("a.py", python), [(0, 3), (2, 10), (3, 7), (7, 10)]);
+    assert_eq!(folds("a.py", "def f():\n    a = \"\"\"\nx\"\"\"\n    b\n"), [(0, 4), (1, 3)], "a string's lines are no code");
+    assert_eq!(folds("a.css", "a { b: url(//c) } [\n]\n"), [(0, 2)]);
+    assert_eq!(folds("a.css", ".a {\n  b: url(https://c);\n}\n"), [(0, 3)]);
+}
+
+#[test]
+fn sections_and_keys_fold() {
+    let markdown = "# A\n\ntext (\nmore\n\n## B\n\n```sh\n# no\n```\n\n# C\n";
+    assert_eq!(folds("a.md", markdown), [(0, 10), (2, 4), (5, 10), (7, 10)]);
+    assert_eq!(folds("a.md", "> # A\n> b\n\nc\n"), [(0, 2)], "a heading in a quote ends with it");
+    assert_eq!(folds("a.yml", "a:\n  [ http://x, [\n    1\n  ]]\n"), [(0, 4), (1, 4)]);
+    let yaml = "on:\n- a/**\n- b\nrun: |\n  if {\n\n # x\nlist:\n  - name: a\n    with: 1\n  # not this\nend: [\n  1\n]\n";
+    assert_eq!(folds("a.yml", yaml), [(0, 3), (3, 7), (7, 10), (8, 10), (11, 14)]);
+}
+
+#[test]
+fn a_long_file_is_read_quickly() {
+    for (path, part) in [("a.tsx", "<A b={'c'}>d / e</A>;\n"), ("a.py", "if a:\n    b\n"), ("a.md", "# A\n\n- b\n"), ("a.html", "<p>\n<br>"), ("a.yml", "a:\n- b: 1\n"), ("a.rs", "'a {\n")] {
+        let text = Rope::from_str(&part.repeat(1_000_000 / part.len()));
+        let started = std::time::Instant::now();
+        fold::spans_with(&text, fold::Lex::for_path(path));
+        let took = started.elapsed().as_secs_f64();
+        assert!(took < 5.0, "{path} took {took} s");
+    }
 }
