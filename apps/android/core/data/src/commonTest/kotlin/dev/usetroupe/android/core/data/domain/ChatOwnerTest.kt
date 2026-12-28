@@ -8,6 +8,7 @@ import dev.usetroupe.android.core.model.ChatActivityState
 import dev.usetroupe.android.core.model.Empty
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WatchUpdate
+import dev.usetroupe.android.core.model.WsEventType
 import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.model.WsWatchName
 import dev.usetroupe.android.core.net.ws.RequestFailure
@@ -81,6 +82,85 @@ class ChatOwnerTest : PlatformTest() {
         runCurrent()
 
         assertEquals(other, phone.owner(chat))
+    }
+
+    @Test
+    fun `a chat that ends and starts again at once brings its agent`() = runTest {
+        val phone = phone()
+        phone.link.respond(WsRequestType.ListAgents, owned(agent))
+        phone.busy(chat)
+        runCurrent()
+
+        phone.link.respond(WsRequestType.ListAgents, owned(other))
+        phone.busy(chat, busy = false)
+        phone.busy(chat)
+        runCurrent()
+
+        assertEquals(other, phone.owner(chat))
+    }
+
+    @Test
+    fun `an agent keeps its chat while a new connection tells of the agents again`() = runTest(UnconfinedTestDispatcher()) {
+        val phone = phone()
+        phone.link.respond(WsRequestType.ListAgents, owned(agent))
+        phone.busy(chat)
+        runCurrent()
+
+        // The watch's list names no chats.
+        val answer = phone.link.hold(WsRequestType.ListAgents)
+        phone.link.watchFlow(WsWatchName.Agents).emit(WatchUpdate.AgentsState(Fixtures.agents(Fixtures.LIST_AGENTS)))
+        runCurrent()
+        assertEquals(agent, phone.owner(chat))
+
+        phone.link.respond(WsRequestType.ListAgents, owned(other))
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals(other, phone.owner(chat))
+    }
+
+    @Test
+    fun `an agent that starts while the phone was away is found with its chats`() = runTest(UnconfinedTestDispatcher()) {
+        val phone = phone()
+        phone.link.respond(WsRequestType.ListAgents, owned(other))
+
+        phone.link.watchFlow(WsWatchName.Agents).emit(WatchUpdate.AgentsState(emptyList()))
+        runCurrent()
+
+        assertEquals(other, phone.owner(chat))
+    }
+
+    @Test
+    fun `an old agent with a copy of a moved chat does not get what is for the new one`() = runTest(UnconfinedTestDispatcher()) {
+        val phone = phone()
+        phone.domain.agents.opened(chat, agent)
+        phone.link.respond(WsRequestType.ListAgents, owned(agent) + owned(other))
+        phone.domain.transcript.open(chat)
+        phone.busy(chat)
+        runCurrent()
+
+        phone.link.stream(chat.value).event(
+            40,
+            Fixtures.typed(
+                WsEventType.UserPrompt,
+                """{"agentId":"${other.value}","sessionId":"${Fixtures.CHAT}","turnId":"turn-elsewhere","content":[{"type":"text","text":"Go on"}]}""",
+            ),
+        )
+        runCurrent()
+
+        assertEquals(other, phone.owner(chat))
+    }
+
+    @Test
+    fun `stop reaches the chat on every agent that lists it`() = runTest(UnconfinedTestDispatcher()) {
+        val phone = phone()
+        phone.domain.agents.opened(chat, agent)
+        phone.link.respond(WsRequestType.ListAgents, owned(agent) + owned(other))
+        phone.busy(chat)
+        runCurrent()
+
+        assertEquals(StopResult.Stopped, phone.domain.actions.stop(chat))
+
+        assertEquals(listOf<Any?>(AgentSessionPayload(agent, chat), AgentSessionPayload(other, chat)), phone.stops)
     }
 
     @Test

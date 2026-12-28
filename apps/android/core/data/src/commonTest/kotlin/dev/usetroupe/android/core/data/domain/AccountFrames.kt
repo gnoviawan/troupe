@@ -101,6 +101,7 @@ class AccountHost(
 fun TestScope.accountHost(
     provider: AccountProvider = AccountProvider.Claude,
     scope: CoroutineScope = backgroundScope,
+    clock: () -> Long = { AccountFrames.NOW },
     configure: FakeHostLink.() -> Unit = {},
 ): AccountHost {
     val link = FakeHostLink()
@@ -136,7 +137,6 @@ fun TestScope.accountHost(
     link.configure()
     var ids = 0
     val idFactory = { "id-${ids++}" }
-    val clock = { AccountFrames.NOW }
     val agents = AgentsRepository(link, scope)
     val picker = PickerRepository(link, scope)
     val chats = ChatsRepository(link, scope)

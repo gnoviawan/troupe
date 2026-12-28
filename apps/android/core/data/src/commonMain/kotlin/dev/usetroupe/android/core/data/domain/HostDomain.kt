@@ -155,7 +155,11 @@ class HostDomain(
 
     init {
         scope.launch {
-            transcript.liveEvents.collect { event -> picker.apply(event.event, event.seq) }
+            transcript.liveEvents.collect { event ->
+                // Another device can have moved the chat. Then the agent this phone opened it on may keep a copy.
+                (event.event as? SessionEvent.UserPrompt)?.let { agents.opened(event.chatId, it.agentId) }
+                picker.apply(event.event, event.seq)
+            }
         }
         scope.launch {
             transcript.liveEvents.filter { it.event is SessionEvent.ConnectorsChanged }.conflate().collect { connectorList.refresh() }
@@ -164,12 +168,11 @@ class HostDomain(
         scope.launch {
             var working = emptySet<String>()
             chats.busyChats.filterNotNull().collect { busy ->
-                // Not waited for: a chat that stops working meanwhile would be missed.
-                if (!working.containsAll(busy)) scope.launch { agents.refresh() }
                 (working - busy).forEach { actions.idle(SessionId(it)) }
                 working = busy
             }
         }
+        scope.launch { chats.workStarts.filter { it > 0 }.collect { agents.refresh() } }
         if (snapshots != null) scope.launch { keepList(hostId, snapshots) }
     }
 

@@ -311,9 +311,11 @@ internal class PromptQueue(
         if (agentId == null) {
             return if (current.running || hostBusy(chatId)) StopResult.Failed(null, "No agent on the computer has this chat.") else StopResult.Idle
         }
-        val reply = link.request(WsMethods.CancelPrompt, AgentSessionPayload(agentId, chatId))
-        if (reply.okOrNull() != null) return StopResult.Stopped
-        return StopResult.Failed(reply.errOrNull()?.code?.value, reply.failureText())
+        // An agent with nothing to stop answers ok too. So when it is not certain which one works, all that list the chat stop.
+        val others = if (current.running) emptyList() else agents.agentsWith(chatId).map { it.id } - agentId
+        val replies = (listOf(agentId) + others).map { link.request(WsMethods.CancelPrompt, AgentSessionPayload(it, chatId)) }
+        val refused = replies.firstOrNull { it.okOrNull() == null } ?: return StopResult.Stopped
+        return StopResult.Failed(refused.errOrNull()?.code?.value, refused.failureText())
     }
 
     /** Drops what waits and what is on its way, because the chat goes on with another agent. */
@@ -473,10 +475,15 @@ internal class PromptQueue(
                 route = current.routeWith(agentId),
                 lastError = null,
             )
-            scope.launch { sendSteer(agentId, item) }
+            scope.launch {
+                // A model or a mode picked just now counts for this message too.
+                val refusal = if (picksPending(id)) pickRefusal(id) else null
+                if (refusal == null) sendSteer(agentId, item) else refuse(item, PromptError(null, refusal))
+            }
         }
 
         private suspend fun sendSteer(agentId: AgentId, item: QueuedPrompt) {
+            if (!steers(item.id)) return
             val payload = SteerPromptPayload(
                 agentId = agentId,
                 sessionId = id,
@@ -497,7 +504,12 @@ internal class PromptQueue(
                 error != null && error.code.value == UNSUPPORTED -> {
                     settle(item.id, SteerStage.Returned)
                     // The move that holds the chat ends the turn itself, and may have started the next one by the time of a stop.
-                    if (state.value.route == PromptRoute.Held || stop(id) == StopResult.Idle || !busy) flush()
+                    val stopped = if (state.value.route == PromptRoute.Held) StopResult.Idle else stop(id)
+                    if (stopped == StopResult.Idle || !busy) {
+                        flush()
+                    } else if (stopped is StopResult.Failed) {
+                        state.update { it.copy(lastError = PromptError(null, "$NOT_STEERED ${stopped.message.orEmpty()}".trim())) }
+                    }
                 }
                 error == null || error.code.value in UNCERTAIN -> settle(item.id, SteerStage.Unconfirmed)
                 TranscriptFold.steerKey(item.id) in steerLanded(id, item.id)?.keys.orEmpty() -> settle(item.id, null)
@@ -582,6 +594,8 @@ internal class PromptQueue(
         const val ACP_TURN_IN_PROGRESS = "ACP_TURN_IN_PROGRESS"
 
         const val UNSUPPORTED = "unsupported"
+
+        const val NOT_STEERED = "This agent takes no message while it works, and it could not be stopped. The message goes out when the agent is done."
 
         const val ASK_AGAIN_MS = 3_000L
 

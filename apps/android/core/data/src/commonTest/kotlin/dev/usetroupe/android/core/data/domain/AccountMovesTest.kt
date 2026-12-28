@@ -268,6 +268,23 @@ class AccountMovesTest : PlatformTest() {
     }
 
     @Test
+    fun `a mode picked while a second call finds the agent there is set before the notice`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped { startsOutsidePlanMode(it) }
+        s.h.link.refuse(WsRequestType.SetMode, "acp_error", "Plan mode is off.")
+        assertIs<MoveResult.Failed>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        s.h.link.respond(WsRequestType.SetMode, Empty)
+        val reads = s.h.link.hold(claude.methods.listAccounts.type)
+
+        val moved = async { s.h.moves.goOn(chat, s.limit, AccountFrames.WORK) }
+        val picked = async { s.h.actions.pick(chat, ControlPick.Mode("plan")) }
+        reads.complete(Unit)
+
+        assertIs<MoveResult.Moved>(moved.await())
+        assertEquals(ControlResult.Ok, picked.await())
+        assertEquals(listOf("set_mode", "set_mode", "send_prompt"), s.h.frames(setOf("set_mode", "send_prompt")))
+    }
+
+    @Test
     fun `an agent other chats run on stays`() = runTest(UnconfinedTestDispatcher()) {
         val s = stopped(others = "sess-other")
 
