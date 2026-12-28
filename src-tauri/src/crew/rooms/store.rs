@@ -726,8 +726,9 @@ fn insert_turn(tx: &Transaction<'_>, turn: &NewTurn, now: i64) -> Result<String>
 
 /// Drops the oldest entries of a group, or of the hand-offs outside one, past
 /// the cap. What belongs to a request with a turn that is not over, with a job
-/// that is not, or with something that is still to be told, stays. A message goes with the last of its turns, which need it to be tried again,
-/// so a few entries more than the cap may be left.
+/// that is not, or with something that is still to be told, stays. A message
+/// goes with the last of its turns, which need it to be tried again, so a few
+/// entries more than the cap may be left.
 fn prune(tx: &Transaction<'_>, group: Option<&str>) -> Result<()> {
     let held: i64 = tx.query_row(
         "SELECT COUNT(*) FROM entry WHERE group_id IS ?1",
