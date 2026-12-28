@@ -11,7 +11,9 @@ import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
 import dev.usetroupe.android.core.net.ws.WsResult
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
@@ -65,6 +67,8 @@ class HostDomain(
     signIns: SignInAgents = SignInAgents(),
     /** This phone's id on the host, once signed in. */
     deviceId: () -> String? = { null },
+    /** Where the transcript folds pages; a test keeps it on its own thread. */
+    compute: CoroutineContext = Dispatchers.Default,
 ) {
     val projects: ProjectsRepository = ProjectsRepository(link, scope)
 
@@ -90,7 +94,7 @@ class HostDomain(
 
     val transcript: TranscriptRepository =
         TranscriptRepository(
-            link, hostId, scope, cache, clock, pageSize,
+            link, hostId, scope, cache, clock, pageSize, compute,
             onHistoryPage = picker::seedFromHistory,
             onReset = { chat, events ->
                 picker.restarted(chat, events)

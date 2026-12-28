@@ -8,6 +8,7 @@ import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SendPromptPayload
 import dev.usetroupe.android.core.model.SessionConfigOption
 import dev.usetroupe.android.core.model.SessionEvent
+import dev.usetroupe.android.core.model.SessionEvents
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.SessionModeState
 import dev.usetroupe.android.core.model.SessionModel
@@ -25,6 +26,7 @@ import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.SessionUpdate
 import dev.usetroupe.android.core.net.ws.WsResult
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -117,7 +119,7 @@ class PicksHost(scope: CoroutineScope, spawn: String = Fixtures.SPAWN_REPLY_RESU
         link.on(WsRequestType.GetSessionPayloadTail) {
             logged?.takeIf { sendsPages }?.let { WsResult.Ok(page(it, seq)) } ?: WsResult.Failed(RequestFailure.NotConnected)
         }
-        domain = HostDomain(link, scope, "host-fixture", idFactory = { "id-${ids++}" })
+        domain = HostDomain(link, scope, "host-fixture", idFactory = { "id-${ids++}" }, compute = EmptyCoroutineContext)
     }
 
     private fun log(on: Running, event: SessionEvent) {
@@ -174,11 +176,21 @@ class PicksHost(scope: CoroutineScope, spawn: String = Fixtures.SPAWN_REPLY_RESU
     /** The phone reads a page of the chat, as it does when it opens it. */
     fun phoneReadsAPage() = picker.seedFromHistory(chat, agent, page(checkNotNull(logged), seq))
 
-    /** The host started its log over, with [events] as its end. */
-    fun reset(vararg events: WsEvent) = SessionUpdate.Reset(
-        SessionSnapshot(chat, watermark = events.maxOf { it.seq }, headSeq = events.maxOf { it.seq }, logEpoch = "epoch-2", events = events.toList()),
-        events.map { it.decode() },
-    )
+    /**
+     * The host starts its log over and the phone hears of it, with [events] as the end of the new log.
+     * The chat came to run on [on] at [CHANGED_AT], a lower number than any of the old log.
+     */
+    suspend fun startsItsLogOver(on: Running, vararg events: WsEvent) {
+        logged = on
+        seq = CHANGED_AT
+        val last = events.maxOf { it.seq }
+        link.stream(chat.value).push(
+            SessionUpdate.Reset(SessionSnapshot(chat, watermark = last, headSeq = last, logEpoch = "epoch-2", events = events.toList()), events.map { it.decode() }),
+        )
+    }
+
+    /** What the new log has at [CHANGED_AT]. */
+    fun changed(event: SessionEvent): WsEvent = SessionEvents.envelope(chat, CHANGED_AT, event)
 
     /** What the chips show. */
     val shown: Running
@@ -206,5 +218,9 @@ class PicksHost(scope: CoroutineScope, spawn: String = Fixtures.SPAWN_REPLY_RESU
             else -> return@also
         }
         actions.submit(chat, ready, text, turnId = TurnId("turn-${ids++}"))
+    }
+
+    private companion object {
+        const val CHANGED_AT = 4L
     }
 }

@@ -1,6 +1,7 @@
 package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.data.testing.PlatformTest
+import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.net.ws.RequestFailure
 import kotlin.test.Test
@@ -153,9 +154,8 @@ class ReopenControlsTest : PlatformTest() {
         val host = bypassHost(backgroundScope)
         host.showed(before)
         host.domain.transcript.open(host.chat)
-        host.recorded(before.copy(mode = "bypassPermissions"))
         host.sendsPages = false
-        host.link.stream(Fixtures.CHAT).push(host.reset(words))
+        host.startsItsLogOver(before.copy(mode = "bypassPermissions"), words)
         runCurrent()
         host.sendsPages = true
 
@@ -164,15 +164,18 @@ class ReopenControlsTest : PlatformTest() {
 
     @Test
     fun `a log that starts over without a word on the mode has the phone ask for it`() = runTest(UnconfinedTestDispatcher()) {
-        val host = bypassHost(backgroundScope)
-        host.showed(before)
-        host.domain.transcript.open(host.chat)
-        host.recorded(before.copy(mode = "bypassPermissions"))
+        val now = Running("sonnet-5-5", "medium", "bypassPermissions")
+        for (namesTheEffort in listOf(false, true)) {
+            val host = bypassHost(backgroundScope)
+            host.showed(before)
+            host.domain.transcript.open(host.chat)
+            val effort = host.changed(SessionEvent.ConfigOptionsUpdated(host.agent, host.chat, host.options(now)))
 
-        host.link.stream(Fixtures.CHAT).push(host.reset(words))
-        runCurrent()
+            host.startsItsLogOver(now, *listOfNotNull(effort.takeIf { namesTheEffort }, words).toTypedArray())
+            runCurrent()
 
-        assertEquals("bypassPermissions", host.shown.mode)
+            assertEquals(now, host.shown, "the log names the effort: $namesTheEffort")
+        }
     }
 
     @Test
@@ -206,10 +209,10 @@ class ReopenControlsTest : PlatformTest() {
         host.showed(before)
         host.domain.transcript.open(host.chat)
 
-        host.link.stream(Fixtures.CHAT).push(
-            host.reset(
-                Fixtures.wire("""{"sid":"${Fixtures.CHAT}","seq":4,"type":"mode_update","payload":{"agentId":"${Fixtures.AGENT}","sessionId":"${Fixtures.CHAT}","currentModeId":"bypassPermissions"}}"""),
-            ),
+        host.sendsPages = false
+        host.startsItsLogOver(
+            before.copy(mode = "bypassPermissions"),
+            host.changed(SessionEvent.ModeUpdated(host.agent, host.chat, "bypassPermissions")),
         )
         runCurrent()
 
