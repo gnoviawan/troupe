@@ -271,7 +271,7 @@ fn a_group_nobody_leads_needs_a_mention() {
     assert!(!s.send_group_message("shop-team"));
     assert!(calls(&s, SEND).is_empty());
     let mut rt = runtime_with(s, DESKTOP);
-    assert!(says(&rt, "@mention who should answer"));
+    assert!(says(&rt, "Nobody gets this yet. Write @ and a name."));
     let send = rt.elements().iter().find(|e| e.key.as_deref() == Some("crew-group-send")).map(|e| e.disabled);
     assert_eq!(send, Some(true));
 
