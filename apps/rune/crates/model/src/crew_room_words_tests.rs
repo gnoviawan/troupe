@@ -65,6 +65,14 @@ fn a_groups_turn_does_not_send_the_user_to_the_members_own_chat() {
 }
 
 #[test]
+fn a_turn_in_a_new_chat_says_why() {
+    let told = Turn { reason: Some("new_chat".into()), state: TurnState::Done, ..turn() };
+    let words = "Raka's earlier chat didn't open any more, so Raka goes on in a new one.";
+    assert_eq!(new_chat_words(&told).as_deref(), Some(words));
+    assert_eq!(new_chat_words(&turn()), None);
+}
+
+#[test]
 fn a_turn_that_could_not_ask_first_was_not_sent() {
     let refused = Turn { reason: Some("cannot_ask_first".into()), ..turn() };
     let words = |member: bool, group: Option<&str>| failure_words(&refused, Some(AskedBy { member, group }));

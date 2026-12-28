@@ -5,18 +5,19 @@
 //!
 //! | # | What | Told | A host that stops here |
 //! |---|------|------|------------------------|
-//! | 1 | Claim: the member is on no other turn and its chat for this place is free | `running`, `started_at`, `start_rev`: up to there it hears what was posted | Fails the turn (`host_stopped`). It is never sent twice; the user tries again |
-//! | 2 | Open the chat for the place, a new one when there is none or its session is gone | The crew record gets the chat before anybody writes in it | The next turn finds the chat, still empty, and opens another |
-//! | 3 | Write the texts. They go by what this very chat holds | - | As 1 |
-//! | 4 | Prompt. The agent takes it | `chat_id`, `chat_turn_id`: from here on the chat has heard what was posted up to `start_rev` | As 1, and Try again says in the same chat that it is a second try |
-//! | 5 | The member works. It hands off, asks, and waits for answers | Hand-offs, `question`; requests in their own ledger | As 1. What it asked is over |
-//! | 6 | The turn ends, also after the host moved the chat to another account | `done` and the last words, or `failed` or `stopped` | The answer is in the chat only; as 1 |
-//! | 7 | The chat goes on: a sub-agent reports, an edited draft goes out | An entry of its own ([`super::late`]), from its first words or question on | Fails that entry. An owed report comes again and gets a new one |
+//! | 1 | Take: the member is on no other turn and its chat for this place is free | `running`, `start_rev`: up to there it hears what was posted | Queues the turn again: no agent got anything of it |
+//! | 2 | Hold a place for the agent of that chat ([`crate::crew::open_agents`]) | `started_at` | Fails the turn (`host_stopped`). It is never sent twice; the user tries again |
+//! | 3 | Open the chat for the place, a new one when there is none or its session is gone | The crew record gets the chat before anybody writes in it | As 2. The next turn finds the chat, still empty, and opens another |
+//! | 4 | Write the texts. They go by what this very chat holds | - | As 2 |
+//! | 5 | Prompt. The agent takes it | `chat_id`, `chat_turn_id`: from here on the chat has heard what was posted up to `start_rev` | As 2, and Try again says in the same chat that it is a second try |
+//! | 6 | The member works. It hands off, asks, and waits for answers | Hand-offs, `question`; requests in their own ledger | As 2. What it asked is over |
+//! | 7 | The turn ends, also after the host moved the chat to another account | `done` and the last words, or `failed` or `stopped` | The answer is in the chat only; as 2 |
+//! | 8 | The chat goes on: a sub-agent reports, an edited draft goes out | An entry of its own ([`super::late`]), from its first words or question on | Fails that entry. An owed report comes again and gets a new one |
 //!
 //! Any number of these run at once for different members, but one per member.
 //! The member's personal chat takes no part in it and answers meanwhile. A
-//! claimed turn whose chat turns out to be busy goes back to the queue, with
-//! everything of 1 undone.
+//! taken turn that finds no place, or whose chat turns out to be busy, goes back
+//! to the queue, with everything of 1 and 2 undone.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -119,12 +120,17 @@ impl RoomsEngine {
         let failed = |reason| Outcome::Ended(End::Failed(reason));
         let member = MemberId::parse(&turn.member_id).map_err(|_| failed("member_gone"))?;
         let refused = |error| self.not_started(error);
+        let place = turn.place();
+        let _place = post::hold_place(&self.acp, &self.crew, &member, &place)
+            .await
+            .map_err(refused)?;
+        self.begin(turn)?;
         // First, because the text depends on what the chat holds.
         let opened = post::open(
             &self.acp,
             &self.crew,
             &member,
-            &turn.place(),
+            &place,
             self.resolve.as_ref(),
             turn.cause.origin(),
         )
@@ -132,6 +138,15 @@ impl RoomsEngine {
         .map_err(refused)?;
         if opened.is_new {
             log::info!("[crew-rooms] turn {} begins a new chat", turn.id);
+        }
+        if opened.replaces_lost {
+            match self.store.began_new_chat(&turn.id) {
+                Ok(changed) => self.send_changes(changed.as_slice()),
+                Err(error) => log::warn!(
+                    "[crew-rooms] that turn {} begins a new chat was not saved: {error}",
+                    turn.id
+                ),
+            }
         }
         let (content, record) = self.texts(turn, &opened.chat.0).map_err(failed)?;
         let request = post::Turn {
@@ -154,6 +169,23 @@ impl RoomsEngine {
         )
         .await
         .map_err(refused)
+    }
+
+    /// Saves that `turn` begins, before any agent starts for it. When that
+    /// cannot be saved it waits: a host that stops then would send it twice.
+    fn begin(&self, turn: &Turn) -> Result<(), Outcome> {
+        match self.store.begin(&turn.id, now()) {
+            Ok(Some(begun)) => {
+                self.send_changes(&[begun]);
+                Ok(())
+            }
+            // Stopped meanwhile, which is saved already.
+            Ok(None) => Err(Outcome::Ended(End::Stopped)),
+            Err(error) => {
+                log::warn!("[crew-rooms] turn {} could not begin: {error}", turn.id);
+                Err(Outcome::Wait(Waiting::Busy.into()))
+            }
+        }
     }
 
     /// What becomes of a turn that did not start.

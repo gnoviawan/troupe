@@ -109,6 +109,31 @@ pub(crate) async fn open_place_chat(
     place: &Place,
     resolve: AgentResolver<'_>,
 ) -> Result<String, OpenMemberChatError> {
+    open_chat(acp, store, member_id, place, resolve, None).await
+}
+
+/// [`open_place_chat`] when the chat the member has there, `lost`, opens no
+/// more. That one takes no new turn once the new one is there, and stays to be
+/// read; when none opens, it stays as it is.
+pub(super) async fn replace_place_chat(
+    acp: &AcpManager,
+    store: &CrewStore,
+    member_id: &str,
+    place: &Place,
+    resolve: AgentResolver<'_>,
+    lost: &SessionId,
+) -> Result<String, OpenMemberChatError> {
+    open_chat(acp, store, member_id, place, resolve, Some(lost)).await
+}
+
+async fn open_chat(
+    acp: &AcpManager,
+    store: &CrewStore,
+    member_id: &str,
+    place: &Place,
+    resolve: AgentResolver<'_>,
+    lost: Option<&SessionId>,
+) -> Result<String, OpenMemberChatError> {
     let unknown = || CrewError::UnknownMember(member_id.to_string());
     let id = MemberId::parse(member_id).map_err(|_| unknown())?;
     let _opening = store.open_alone(&id, place).await;
@@ -129,14 +154,15 @@ pub(crate) async fn open_place_chat(
                 .and_then(|config| config.config_id.as_deref());
             runs_on(acp, chat, wanted).await
         };
-        if is_used && (place.is_personal() || runs_on_its_agent.await) {
+        let is_lost = lost.is_some_and(|lost| lost.0 == chat);
+        if is_used && !is_lost && (place.is_personal() || runs_on_its_agent.await) {
             save_member_apps(acp, &member, chat).await;
             return Ok(chat.to_string());
         }
         if is_used {
             replaced = Replaced::Keep;
         }
-        log::info!("[crew] a chat of {id} is gone or on another agent; opening a new one");
+        log::info!("[crew] a chat of {id} is gone, lost or on another agent; opening a new one");
     }
     let config = resolve(&member.brain.agent_id)
         .ok_or_else(|| OpenMemberChatError::UnknownAgent(member.brain.agent_id.clone()))?;

@@ -327,6 +327,8 @@ impl RequestStore {
         if let Some(dir) = self.path.parent() { drop_old_copies(dir, SystemTime::now()); }
     }
 
+    /// Call `listener` with the new view after every change. The writer stays
+    /// locked meanwhile, so a listener must not change this store.
     pub fn on_change(&self, listener: impl Fn(&Value) + Send + Sync + 'static) {
         self.listeners.lock().push(Box::new(listener));
     }

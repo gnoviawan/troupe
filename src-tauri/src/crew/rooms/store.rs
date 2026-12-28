@@ -143,6 +143,10 @@ ALTER TABLE entry ADD COLUMN waits_for TEXT;
 "#,
 ];
 
+/// The `reason` of a turn that did not fail but began a new chat, see
+/// [`RoomStore::began_new_chat`].
+pub const NEW_CHAT: &str = "new_chat";
+
 type Result<T> = rusqlite::Result<T>;
 
 /// One page of a transcript, oldest first.
@@ -377,15 +381,38 @@ impl RoomStore {
     /// Takes a queued turn to run it: saved before the chat gets it, so a
     /// host that stops in between never sends it twice. `None` when it is no
     /// longer queued. What a turn reports is decided here; a replies turn with
-    /// nothing left to report comes back stopped.
+    /// nothing left to report comes back stopped. It has no `started_at` until
+    /// [`Self::begin`]: first there has to be a place for its member's agent.
+    pub fn take(&self, id: &str, now: i64) -> Result<Option<Turn>> {
+        self.claim_at(id, None, now)
+    }
+
+    /// [`Self::take`] and [`Self::begin`] at once.
+    #[cfg(test)]
     pub fn claim(&self, id: &str, now: i64) -> Result<Option<Turn>> {
+        self.claim_at(id, Some(now), now)
+    }
+
+    fn claim_at(&self, id: &str, started: Option<i64>, now: i64) -> Result<Option<Turn>> {
         self.change_and(
             id,
             "state = 'running', waiting = NULL, waits_for = NULL, started_at = ?3, start_rev = ?2",
             "state = 'queued'",
-            &[&now],
-            hand_offs::begin_report,
+            &[&started],
+            |tx, turn| hand_offs::begin_report(tx, turn, now),
         )
+    }
+
+    /// A taken turn has a place for its member's agent, which is started or
+    /// asked from here on. `None` when the turn is over.
+    pub fn begin(&self, id: &str, now: i64) -> Result<Option<Turn>> {
+        self.change(id, "started_at = ?3", "state = 'running'", &[&now])
+    }
+
+    /// A running turn goes on in a new chat, because the one before it opens no
+    /// more. The turn keeps [`NEW_CHAT`] as its reason unless it fails.
+    pub fn began_new_chat(&self, id: &str) -> Result<Option<Turn>> {
+        self.change(id, "reason = ?3", "state = 'running'", &[&NEW_CHAT])
     }
 
     /// The member's chat took a running turn.
@@ -449,8 +476,9 @@ impl RoomStore {
         let kept = whole.map(|text| cut(text, MAX_REPLY_BYTES));
         self.change_and(
             id,
-            "state = ?3, text = ?4, truncated = ?5, reason = ?6, finished_at = ?7, waiting = NULL,
-             waits_for = NULL, question_json = NULL, posted_rev = CASE ?3 WHEN 'done' THEN ?2 END",
+            "state = ?3, text = ?4, truncated = ?5, reason = COALESCE(?6, reason), finished_at = ?7,
+             waiting = NULL, waits_for = NULL, question_json = NULL,
+             posted_rev = CASE ?3 WHEN 'done' THEN ?2 END",
             "state = ?8",
             &[
                 &wire_name(&state),

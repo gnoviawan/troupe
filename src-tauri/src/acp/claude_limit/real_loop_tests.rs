@@ -88,6 +88,7 @@ impl Host {
     ) -> Option<Self> {
         let Some(python) = find_python() else {
             if std::env::var(SKIP_ENV).as_deref() == Ok("1") {
+                eprintln!("SKIP: no python interpreter for the scripted agent ({SKIP_ENV}=1)");
                 return None;
             }
             panic!("claude_limit real-loop tests need python3 on PATH (or {SKIP_ENV}=1)");

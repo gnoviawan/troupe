@@ -188,20 +188,37 @@ impl RoomsEngine {
         }
     }
 
-    /// Ends the turns a stopped host left running, which opens the queue.
+    /// Ends the turns a stopped host left running, which opens the queue. One
+    /// that only waited for a place waits again: no agent got anything of it.
     /// Nothing starts before that, so none of them is this host's.
     fn open(&self) -> bool {
         if self.is_open() {
             return true;
         }
         let cut_off = self.end_open(Scope::All, |turn| {
-            (turn.state == TurnState::Running).then_some(End::Failed("host_stopped"))
+            let began = turn.state == TurnState::Running && turn.started_at.is_some();
+            began.then_some(End::Failed("host_stopped"))
         });
-        match cut_off {
-            Ok(_) => self.open.store(true, Ordering::Release),
+        match cut_off.and_then(|_| self.queue_again()) {
+            Ok(()) => self.open.store(true, Ordering::Release),
             Err(error) => log::error!("[crew-rooms] the queue stays closed: {error}"),
         }
         self.is_open()
+    }
+
+    /// Puts the turns that are taken and have not begun back in the queue.
+    fn queue_again(&self) -> rusqlite::Result<()> {
+        let mut changed = Vec::new();
+        for turn in self.store.open_turns(Scope::All)? {
+            if turn.state == TurnState::Running && turn.started_at.is_none() {
+                changed.extend(self.store.requeue(&turn.id, Wait::FOR_THE_HOST, now())?);
+            }
+        }
+        for turn in &changed {
+            log_turn("waits", turn);
+        }
+        self.send_changes(&changed);
+        Ok(())
     }
 
     fn is_open(&self) -> bool {
@@ -499,7 +516,7 @@ impl RoomsEngine {
             if seat(&self.crew.state(), turn).is_err() {
                 return Ok(None);
             }
-            let Some(taken) = self.store.claim(&turn.id, now())? else {
+            let Some(taken) = self.store.take(&turn.id, now())? else {
                 return Ok(None);
             };
             if taken.state != TurnState::Running {

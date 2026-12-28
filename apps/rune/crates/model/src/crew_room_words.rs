@@ -53,6 +53,15 @@ pub fn needs_words(turn: &Turn) -> String {
     if turn.state == TurnState::Done { format!("{name}'s chat needs you") } else { format!("{name} needs you") }
 }
 
+/// What a turn says that goes on in a new chat, because the member's earlier one opens no more.
+/// The host keeps this reason only on a turn that did not fail.
+#[must_use]
+pub fn new_chat_words(turn: &Turn) -> Option<String> {
+    let name = &turn.member_name;
+    (turn.reason.as_deref() == Some("new_chat"))
+        .then(|| format!("{name}'s earlier chat didn't open any more, so {name} goes on in a new one."))
+}
+
 /// Whose "Ask me first" is on where a turn ran. Each alone makes the turn ask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AskedBy<'a> {

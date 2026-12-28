@@ -19,6 +19,7 @@ use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
 use tokio::runtime::Handle;
 use tokio::time::Instant;
 
+use super::open_agents::NoRoom;
 use super::requests::{ApprovalRequest, FollowUp, MAX_EDIT_AGE_MS};
 use super::seats::Stand;
 use super::store::now_ms;
@@ -35,7 +36,8 @@ const RETRY: Duration = Duration::from_millis(250);
 const MAX_RETRY: Duration = Duration::from_secs(5);
 /// The same while the agent does not take the mode the turn needs.
 const MAX_MODE_RETRY: Duration = Duration::from_secs(60);
-/// When a chat that did not open is opened again. An agent starts each time.
+/// When a chat that did not open, or refused the edit, is opened again. An
+/// agent starts each time.
 const OPEN_RETRY: Duration = Duration::from_secs(5 * 60);
 /// The same when there was no free place for its agent.
 const PLACE_RETRY: Duration = Duration::from_secs(30);
@@ -104,6 +106,12 @@ fn is_opened_for_edits(store: &CrewStore, session: &str) -> bool {
     store.seat(session).is_some_and(|seat| seat.stand == Stand::Open && !seat.place.is_personal())
 }
 
+/// Gives `chat` an agent again, when there is a free place for it.
+async fn open_for_an_edit(acp: &AcpManager, store: &CrewStore, chat: &SessionId) -> Result<(), RecoverError> {
+    let _room = store.room_of_chat(acp, &chat.0).await.map_err(|NoRoom| RecoverError::NoRoom)?;
+    owner_for_send(acp, chat).await.map(|_| ())
+}
+
 /// Hand the edit to its chat as soon as the chat can take a turn. `None` when
 /// the edit stopped being queued meanwhile. Nothing is decided before the
 /// edit's time is over, so a host that stops leaves it queued.
@@ -124,13 +132,16 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
         let left = deadline.saturating_sub(now_ms());
         if left == 0 { return Some(FollowUp::NotDelivered); }
         if owner.is_none() && open_at <= Instant::now() && is_opened_for_edits(store, &entry.session_id) {
-            match owner_for_send(acp, &session_id).await {
+            match open_for_an_edit(acp, store, &session_id).await {
                 // The next try finds it.
-                Ok(_) => delay = RETRY,
+                Ok(()) => {
+                    delay = RETRY;
+                    if refused { open_at = Instant::now() + OPEN_RETRY; }
+                }
                 // The work the edit belongs to cannot go on.
                 Err(RecoverError::SessionGone) => return Some(FollowUp::NotDelivered),
                 Err(RecoverError::NoRoom) => open_at = Instant::now() + PLACE_RETRY,
-                Err(RecoverError::Failed(_)) => {
+                Err(RecoverError::NotRestored(_) | RecoverError::Failed(_)) => {
                     open_at = Instant::now() + OPEN_RETRY;
                     if !refused {
                         refused = true;
@@ -163,6 +174,7 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
                 Err(PromptTurnError::NotOwned) => {}
                 Err(PromptTurnError::CannotAsk(refusal)) if refusal.may_pass() => {
                     max_delay = MAX_MODE_RETRY;
+                    open_at = Instant::now() + OPEN_RETRY;
                     if !told {
                         told = true;
                         tell(acp, &agent_id, &session_id, refusal.tried_again());
@@ -183,10 +195,13 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
                     log::warn!("[crew-approvals] edited follow-up is not sent ({})", error.kind());
                     return Some(FollowUp::NotDelivered);
                 }
-                Err(error) if refused || crate::acp::chat_turn::is_busy(&error) => {}
+                Err(error) if crate::acp::chat_turn::is_busy(&error) => {}
                 Err(error) => {
-                    refused = true;
-                    let_others_go(acp, store, &entry.session_id, error.kind());
+                    open_at = Instant::now() + OPEN_RETRY;
+                    if !refused {
+                        refused = true;
+                        let_others_go(acp, store, &entry.session_id, error.kind());
+                    }
                 }
             }
         }
