@@ -12,15 +12,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
@@ -29,14 +32,18 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onChild
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
@@ -57,6 +64,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /** The cards over the input when what they hold is long, named after the version 3 screens (`d-long`, `d-review`, ...), at 412x915dp. */
+@OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
@@ -112,6 +120,50 @@ class LongDecisionTest {
         SystemClock.sleep(300)
         composeRule.onNodeWithText("Decline").performClick()
         assertEquals(ComposerEvent.Install(InstallEvent.Decline), events.last())
+    }
+
+    /** The finger was on its way to Queue when the request came. */
+    @Test
+    fun sendWaitsWhileARequestIsNewAndSoDoesTheEnterKey() {
+        val typed = ComposerDraft("Then run the tests")
+        show(ComposerFakes.working.copy(draft = typed))
+        val field = composeRule.onNodeWithContentDescription("Message")
+        SystemClock.sleep(500)
+        composer = ComposerFakes.approval.copy(draft = typed)
+        composeRule.onNodeWithTag("composer-send").performClick()
+        field.performClick().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) } }
+        assertEquals("the tap was not meant for the request", emptyList<ComposerEvent>(), events)
+        SystemClock.sleep(500)
+        composeRule.onNodeWithTag("composer-send").performClick()
+        field.performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) } }
+        assertEquals(listOf<ComposerEvent>(ComposerEvent.Send, ComposerEvent.Send), events)
+    }
+
+    @Test
+    fun charactersThatShowNothingAreSpelledOutAndTheCopyHoldsThem() {
+        val hidden = "rm -rf ~/\u202Efdp.eman"
+        val approval = command(hidden).permission!!
+        show(ComposerFakes.approval.copy(permission = approval.copy(options = approval.options + PermissionChoice("odd", "Allow\u200B it", PermissionKind.Other))))
+        composeRule.onNodeWithTag("decision-command").onChild().assertTextEquals("rm -rf ~/\\u202Efdp.eman")
+        composeRule.onNodeWithText("Allow\\u200B it").assertExists()
+        composer = composer.copy(sheet = ComposerSheet.Command("perm-approval"))
+        composeRule.onNodeWithTag("command-lines").assertTextEquals("rm -rf ~/\\u202Efdp.eman")
+        composeRule.onNodeWithContentDescription("Copy the command").performClick()
+        val clipboard = RuntimeEnvironment.getApplication().getSystemService(ClipboardManager::class.java)
+        assertEquals(hidden, clipboard.primaryClip!!.getItemAt(0).text.toString())
+        composer = composer.reduce(ComposerEvent.AskAlways("perm-approval", "allow-always", "Always allow", hidden))
+        composeRule.onAllNodesWithText("rm -rf ~/\\u202Efdp.eman").onLast().assertIsDisplayed()
+    }
+
+    @Test
+    fun whatAnInstallWarnsOfStandsOverWhatItRuns() {
+        val state = ComposerFakes.installProgram
+        val card = state.install!!.card
+        show(state.copy(install = state.install!!.copy(card = card.copy(title = "Files\u202E")), sheet = ComposerSheet.Install(card.requestId)))
+        composeRule.onNodeWithText("Add Files\\u202E?").assertIsDisplayed()
+        val warning = composeRule.onNodeWithText("That gives it control of Studio.", substring = true).assertIsDisplayed().getUnclippedBoundsInRoot()
+        val runs = composeRule.onNodeWithText("Runs on Studio").getUnclippedBoundsInRoot()
+        assertTrue("$warning is over $runs", warning.bottom <= runs.top)
     }
 
     @Test

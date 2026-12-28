@@ -131,6 +131,108 @@ class AnsweringInTheChatTest {
     }
 
     @Test
+    fun wordsAfterAnAllowOnTheComputerStayInTheField() = runTest(main.dispatcher) {
+        ws.live("c1")
+        running()
+        model { copy(items = items + TranscriptItem.Permission(key = "perm:req-1", seq = 99, card = permission("allow_once" to "yes", "reject_once" to "no"))) }
+        val vm = open()
+        ws.permissionResult = PermissionResult.AlreadyResolved
+        ws.replies = CompletableDeferred()
+        say(vm, "Do something else")
+        model { copy(items = items.filterNot { it is TranscriptItem.Permission }) }
+        ws.replies?.complete(Unit)
+        runCurrent()
+        assertTrue(ws.submitted.isEmpty())
+        assertEquals("Do something else", vm.composer.value.draft.text)
+        val notice = vm.composer.value.notice as ComposerNotice.TurnError
+        assertEquals("Already answered", notice.title)
+        assertEquals("Another device answered it, or the agent stopped waiting for it. Your words were not sent.", notice.message)
+        vm.onComposer(ComposerEvent.Send)
+        runCurrent()
+        assertEquals("now they are a message like any other", listOf("Do something else"), ws.submitted.map { it.third })
+    }
+
+    @Test
+    fun wordsAfterAnInstallAnotherDeviceAnsweredStayInTheField() = runTest(main.dispatcher) {
+        ws.live("c1")
+        running()
+        model { copy(pendingInstalls = listOf(install())) }
+        val vm = open()
+        ws.installResult = InstallAnswerResult.AlreadyAnswered
+        say(vm, "Look in the docs instead")
+        assertTrue(ws.submitted.isEmpty())
+        assertEquals("Look in the docs instead", vm.composer.value.draft.text)
+        assertEquals("Already answered", (vm.composer.value.notice as ComposerNotice.TurnError).title)
+    }
+
+    @Test
+    fun wordsNeverRefuseForGood() = runTest(main.dispatcher) {
+        ws.live("c1")
+        running()
+        val card = permission("allow_once" to "yes", "reject_always" to "never")
+        model { copy(items = items + TranscriptItem.Permission(key = "perm:req-1", seq = 99, card = card)) }
+        val vm = open()
+        say(vm, "Do something else")
+        assertEquals(listOf<Pair<String, String?>>("req-1" to null), ws.answers)
+    }
+
+    /** The host says that a request is gone before it answers the one who ended it. */
+    @Test
+    fun aSecondTapAfterTheRequestLeftSendsTheWordsOnce() = runTest(main.dispatcher) {
+        ws.live("c1")
+        running()
+        model { copy(items = items + TranscriptItem.Permission(key = "perm:req-1", seq = 99, card = permission("reject_once" to "no"))) }
+        val vm = open()
+        ws.replies = CompletableDeferred()
+        say(vm, "Do something else")
+        model { copy(items = items.filterNot { it is TranscriptItem.Permission }) }
+        runCurrent()
+        assertEquals(SendMode.Sending, vm.composer.value.sendMode)
+        vm.onComposer(ComposerEvent.Send)
+        ws.replies?.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("Do something else"), ws.submitted.map { it.third })
+    }
+
+    @Test
+    fun wordsThatWereNotSentComeBackToTheChatThatWasLeft() = runTest(main.dispatcher) {
+        ws.live("c1")
+        running()
+        model { copy(items = items + TranscriptItem.Permission(key = "perm:req-1", seq = 99, card = permission("reject_once" to "no"))) }
+        val vm = open()
+        ws.permissionResult = PermissionResult.Failed(null, "timeout")
+        ws.replies = CompletableDeferred()
+        say(vm, "Do something else")
+        vm.show("c2")
+        runCurrent()
+        ws.replies?.complete(Unit)
+        runCurrent()
+        assertTrue("another chat is on the screen", vm.composer.value.draft.isBlank)
+        vm.show("c1")
+        runCurrent()
+        assertEquals("Do something else", vm.composer.value.draft.text)
+        assertEquals("The answer was not sent.", (vm.composer.value.notice as ComposerNotice.TurnError).message)
+    }
+
+    @Test
+    fun wordsThatWereNotSentComeBackAlsoWhenTheChatIsOpenAgainByThen() = runTest(main.dispatcher) {
+        ws.live("c1")
+        running()
+        model { copy(items = items + TranscriptItem.Permission(key = "perm:req-1", seq = 99, card = permission("reject_once" to "no"))) }
+        val vm = open()
+        ws.permissionResult = PermissionResult.Failed(null, "timeout")
+        ws.replies = CompletableDeferred()
+        say(vm, "Do something else")
+        vm.show("c2")
+        runCurrent()
+        vm.show("c1")
+        runCurrent()
+        ws.replies?.complete(Unit)
+        runCurrent()
+        assertEquals("Do something else", vm.composer.value.draft.text)
+    }
+
+    @Test
     fun wordsUnderAFormDeclineIt() = runTest(main.dispatcher) {
         ws.live("c1")
         running()
@@ -227,6 +329,40 @@ class AnsweringInTheChatTest {
         model { copy(pendingInstalls = emptyList()) }
         runCurrent()
         assertEquals("Already answered", vm.composer.value.installOutcome?.title)
+    }
+
+    /** After an approval the computer asks the address whether it needs a sign-in, for up to 10 s, and only then says how it ended. */
+    @Test
+    fun anInstallWaitsLongerThanTheComputerChecksTheAddress() = runTest(main.dispatcher) {
+        ws.live("c1")
+        model { copy(pendingInstalls = listOf(install())) }
+        val vm = open()
+        vm.onComposer(ComposerEvent.Install(InstallEvent.Install))
+        runCurrent()
+        advanceTimeBy(10_500)
+        runCurrent()
+        assertEquals(InstallStep.Installing, vm.composer.value.install?.step)
+    }
+
+    @Test
+    fun howAnInstallEndedWinsOverAlreadyAnswered() = runTest(main.dispatcher) {
+        ws.live("c1")
+        model { copy(pendingInstalls = listOf(install())) }
+        val vm = open()
+        ws.installResult = InstallAnswerResult.AlreadyAnswered
+        vm.onComposer(ComposerEvent.Install(InstallEvent.Install))
+        model { copy(pendingInstalls = emptyList()) }
+        runCurrent()
+        assertEquals("Already answered", vm.composer.value.installOutcome?.title)
+        vm.onComposer(ComposerEvent.CloseOutcome("mcp-1"))
+        runCurrent()
+        assertNull(vm.composer.value.installOutcome)
+        model { copy(installEnded = InstallEnded("mcp-1", "installed", "Linear", "id-1", emptyList(), signInNeeded = false)) }
+        runCurrent()
+        assertEquals("Linear is added", vm.composer.value.installOutcome?.title)
+        vm.onComposer(ComposerEvent.CloseOutcome("mcp-1"))
+        runCurrent()
+        assertNull("it does not go back to the first words", vm.composer.value.installOutcome)
     }
 
     @Test

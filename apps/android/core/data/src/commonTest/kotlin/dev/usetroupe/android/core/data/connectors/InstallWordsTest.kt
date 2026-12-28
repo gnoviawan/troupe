@@ -12,12 +12,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class InstallWordsTest {
+    /** As the host makes it (`mcp_catalog/plan_tests.rs`): the arguments start with the command itself. */
     private val program = InstallReview(
         transport = "stdio",
         command = "docker",
-        argv = listOf("run", "", "ghcr.io/example/files:latest"),
+        argv = listOf("docker", "run", "-v", "/:/host", "", "ghcr.io/a/b:1.0"),
         env = listOf(InstallReviewValue("ROOT", "/files"), InstallReviewValue("MODE", ""), InstallReviewValue("TOKEN", isSecret = true)),
-        hostMounts = listOf(InstallMount("/home/dev", sensitive = true)),
+        hostMounts = listOf(InstallMount("/srv/data"), InstallMount("/home/a\n/b", sensitive = true)),
         warnings = listOf("runs-local-code", "mounts-sensitive-path", "from-the-future"),
         provenance = InstallProvenanceView(InstallNamespace("github", account = "example"), "https://github.com/example/files", "1.4.0"),
     )
@@ -26,16 +27,16 @@ class InstallWordsTest {
     fun aProgramShowsEveryArgumentFolderAndSettingToTheLetter() {
         assertEquals(
             listOf(
-                InstallFact("Runs on Studio", "docker\nrun\n(empty)\nghcr.io/example/files:latest", code = true),
+                InstallFact("Runs on Studio", "docker\nrun\n-v\n/:/host\n(empty)\nghcr.io/a/b:1.0", code = true),
                 InstallFact("Who can use it", "Every agent on Studio, from the next chat on"),
-                InstallFact("Folders it can change", "/home/dev", code = true),
+                InstallFact("Folders it can change", "/srv/data\n/home/a\\n/b", code = true),
                 InstallFact("Settings it gets", "ROOT: /files\nMODE: (empty)\nTOKEN: secret, not shown", code = true),
                 InstallFact("Published by", "GitHub account example, version 1.4.0"),
                 InstallFact("Source code", "https://github.com/example/files", code = true),
             ),
             program.facts("Studio"),
         )
-        assertEquals("docker run  ghcr.io/example/files:latest", program.target())
+        assertEquals("docker run -v /:/host  ghcr.io/a/b:1.0", program.target())
     }
 
     @Test
@@ -52,6 +53,23 @@ class InstallWordsTest {
         assertEquals("https://mcp.linear.app/mcp", review.target())
         assertEquals(InstallFact("Connects to", "https://mcp.linear.app/mcp", code = true), review.facts("Studio").first())
         assertEquals("This sends data from your chats to another server.", review.warningWords("Studio").single().text)
+    }
+
+    @Test
+    fun theTextAroundASecretIsShown() {
+        val review = InstallReview(
+            transport = "http",
+            url = "https://tre-app.com/api/us/mcp",
+            headers = listOf(
+                InstallReviewValue("Authorization", "Bearer {token}", isSecret = true),
+                InstallReviewValue("X-Key", isSecret = true),
+                InstallReviewValue("X-Client", "termul"),
+            ),
+        )
+        assertEquals(
+            InstallFact("Sent with every request", "Authorization: Bearer {token}\nX-Key: secret, not shown\nX-Client: termul", code = true),
+            review.facts("Studio").last(),
+        )
     }
 
     private fun ended(outcome: String, name: String? = "Linear", steps: List<InstallNextStep> = emptyList()) =

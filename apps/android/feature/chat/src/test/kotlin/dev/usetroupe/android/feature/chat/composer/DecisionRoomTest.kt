@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.chat.composer
 
+import android.os.SystemClock
 import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,10 +24,10 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
@@ -67,7 +68,7 @@ class DecisionRoomTest {
     /**
      * [buttons] must be whole in every room, outside whatever scrolls, by the words a screen reader says, and
      * as tall as a thumb. So must [others], a little lower. The tray also shows what it asks about: a line of
-     * one of the tags in [shows].
+     * one of the tags in [shows], and [question], which says what a yes would be to.
      */
     private data class Ask(
         val name: String,
@@ -77,6 +78,7 @@ class DecisionRoomTest {
         val listening: VoicePhase.Listening? = null,
         val shows: List<String> = emptyList(),
         val others: List<String> = listOf("Cancel turn"),
+        val question: String? = null,
     )
 
     private val rooms = listOf(300, 420, 640, 915).flatMap { height ->
@@ -89,6 +91,7 @@ class DecisionRoomTest {
 
     private var room by mutableStateOf(rooms.first())
     private var ask by mutableStateOf(Ask("nothing", ComposerFakes.working, emptyList()))
+    private val events = mutableListOf<ComposerEvent>()
     private lateinit var view: View
 
     @OptIn(ExperimentalLayoutApi::class)
@@ -107,7 +110,7 @@ class DecisionRoomTest {
                                 composer = {
                                     val listening = ask.listening
                                     if (listening == null) {
-                                        ChatComposer(ask.composer, onEvent = {}, dock = strip)
+                                        ChatComposer(ask.composer, onEvent = { events += it }, dock = strip)
                                     } else {
                                         ChatComposer(ask.composer, onEvent = {}, dock = strip, voice = StaticVoiceInput(listening))
                                     }
@@ -165,7 +168,9 @@ class DecisionRoomTest {
         }
         val seen = nodes.filter { it.config.getOrNull(SemanticsProperties.TestTag) in ask.shows }
         val blind = if (ask.shows.isEmpty() || seen.any { it.boundsInRoot.height >= 18 }) emptyList() else listOf("nothing of ${ask.shows} is seen: ${seen.map { it.boundsInRoot }}")
-        return (wanted + field + others + covered + blind).distinct()
+        val asked = ask.question?.let { question -> nodes.any { question in it.words() && it.boundsInRoot.height >= 18 } } ?: true
+        val mute = if (asked) emptyList() else listOf("\"${ask.question}\" is not on the screen")
+        return (wanted + field + others + covered + blind + mute).distinct()
     }
 
     private fun SemanticsNode.words(): String =
@@ -196,22 +201,22 @@ class DecisionRoomTest {
 
     @Test
     fun aCommandOfAnyLength() = check(
-        *listOf(1, 6, 37, 400).map { Ask("$it lines", command("c$it", lines(it)), answers, shows = oneLine) }.toTypedArray(),
-        Ask("5000 characters", command("wide", "x".repeat(5_000)), answers, shows = oneLine),
-        Ask("words under a command", command("typed", lines(37)).copy(draft = typed), answers + "Show all 37 lines", shows = oneLine, others = send),
+        *listOf(1, 6, 37, 400).map { Ask("$it lines", command("c$it", lines(it)), answers, shows = oneLine, question = RUN) }.toTypedArray(),
+        Ask("5000 characters", command("wide", "x".repeat(5_000)), answers, shows = oneLine, question = RUN),
+        Ask("words under a command", command("typed", lines(37)).copy(draft = typed), answers, shows = oneLine, others = send, question = RUN),
     )
 
     @Test
     fun aBrowser() = check(
-        Ask("a browser", ComposerFakes.browserConsent, listOf("Allow", "Not now")),
-        Ask("words under a browser", ComposerFakes.browserConsent.copy(draft = typed), listOf("Allow", "Not now"), others = send),
+        Ask("a browser", ComposerFakes.browserConsent, listOf("Allow", "Not now"), question = "Open a browser on this computer?"),
+        Ask("words under a browser", ComposerFakes.browserConsent.copy(draft = typed), listOf("Allow", "Not now"), others = send, question = "Open a browser on this computer?"),
     )
 
     @Test
     fun anInstall() = check(
-        Ask("an address", ComposerFakes.install, listOf("Review", "Decline")),
-        Ask("a program and a problem", ComposerFakes.installProgram, listOf("Review", "Decline")),
-        Ask("words under an install", ComposerFakes.installFields.copy(draft = typed), listOf("Review", "Decline"), others = send),
+        Ask("an address", ComposerFakes.install, listOf("Review", "Decline"), question = "Add the Linear connector?"),
+        Ask("a program and a problem", ComposerFakes.installProgram, listOf("Review", "Decline"), question = "Add the Files connector?"),
+        Ask("words under an install", ComposerFakes.installFields.copy(draft = typed), listOf("Review", "Decline"), others = send, question = "Add the Postgres connector?"),
         Ask("an install that ended", ComposerFakes.installDone.copy(busy = true), listOf("Done")),
     )
 
@@ -291,7 +296,8 @@ class DecisionRoomTest {
     @Test
     fun aShortRoomShowsTheFirstLineAndOpensTheRest() {
         room = Room(360, 300, 1f, keyboard = false)
-        ask = Ask("37 lines", command("short", lines(37)), answers + "Show all 37 lines: echo \"line 1 of a script\"", shows = listOf("decision-brief"))
+        val brief = "$RUN Show all 37 lines: echo \"line 1 of a script\""
+        ask = Ask("37 lines", command("short", lines(37)), answers + brief, shows = listOf("decision-brief"), question = RUN)
         chat()
         assertEquals(emptyList<String>(), problems())
     }
@@ -303,12 +309,18 @@ class DecisionRoomTest {
         chat()
         val placed = composeRule.onAllNodes(hasText("Allow once")).fetchSemanticsNodes().filter { it.layoutInfo.isPlaced }
         assertEquals(emptyList<SemanticsNode>(), placed)
+        SystemClock.sleep(500)
         room = Room(412, 420, 1f, keyboard = false)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Allow once").assertIsDisplayed()
+        composeRule.onNodeWithText("Allow once").performClick()
+        assertEquals("it came under a finger that was there already", emptyList<ComposerEvent>(), events)
+        SystemClock.sleep(500)
+        composeRule.onNodeWithText("Allow once").performClick()
+        assertEquals(listOf<ComposerEvent>(ComposerEvent.RespondPermission("low", "allow-once")), events)
     }
 
     private companion object {
+        const val RUN = "Run this command?"
         const val KEYBOARD = 280
     }
 }
