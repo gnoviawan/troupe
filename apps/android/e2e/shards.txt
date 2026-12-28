@@ -58,7 +58,7 @@ reading 6 205
 needs-you-states 7 160
 
 # shard 8 (C6)
-start-menus 8 120
+start-menus 8 210
 
 # shard 9 (S2)
 switch-agent 9 120
@@ -74,10 +74,10 @@ motion 7 240
 duration 6 200
 
 # shard 8 (Q1)
-one-composer 8 120
+one-composer 8 165
 
 # shard 8 (R1)
-send-feedback 8 420
+send-feedback 8 320
 
 # shard 7 (R9)
 cards 7 150
@@ -92,8 +92,8 @@ cards-charts 6 150
 card-tools 9 120
 
 # shard 8 (V08: not after switch-agent, which leaves the seeded chat on another agent)
-drafts 8 120
-steer 8 90
+drafts 8 200
+steer 8 115
 
 # shard 4 (V33)
 devices 4 180
@@ -120,5 +120,5 @@ connector-sign-in 7 60
 # shard 5 (V22)
 swipe-archive 5 110
 
-# shard 8 (V08c)
-never-lost 8 220
+# shard 6 (V08c: shard 8 took 1197 s of its 1200 s)
+never-lost 6 240
