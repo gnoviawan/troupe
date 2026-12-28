@@ -377,6 +377,38 @@ fn a_rule_from_an_offer_covers_a_file_only_in_the_chats_own_folder() {
     }
 }
 
+/// The answer is still on its way. What else the member asks meanwhile goes to
+/// the user, and an answer that does not count leaves nothing behind.
+#[test]
+fn a_rule_lets_nothing_through_before_its_answer_counted() {
+    let (_dir, store) = store(SubagentApprovals::Ask);
+    let is_allowed = |request_id: &str| {
+        let mut entry = request();
+        entry.request_id = request_id.into();
+        let option = store.approve_request(&mut entry, &plain(), &registry(), false);
+        option.unwrap().is_some()
+    };
+    let new = store.save_rule_off(&request(), None, None).unwrap();
+    let new = new.expect("a new rule");
+    assert!(!is_allowed("meanwhile"));
+    store.drop_rule_left_off(&new).unwrap();
+    assert!(store.state().rules.is_empty());
+
+    let new = store.save_rule_off(&request(), None, None).unwrap();
+    let rule = store.rule_from_request(&request(), None, None).unwrap();
+    assert_eq!(new.as_ref(), Some(&rule.id));
+    assert!(is_allowed("afterwards"));
+    // Another device was too late with the same answer.
+    assert_eq!(store.save_rule_off(&request(), None, None).unwrap(), None);
+    store.drop_rule_left_off(&rule.id).unwrap();
+    assert!(is_allowed("still"));
+
+    // One that somebody turned off stays off until the answer counted.
+    store.change_rule(&rule.id, Some(false)).unwrap();
+    assert_eq!(store.save_rule_off(&request(), None, None).unwrap(), None);
+    assert!(!is_allowed("turned off"));
+}
+
 #[test]
 fn a_rule_a_person_makes_again_by_hand_is_no_offer_any_more() {
     let (_dir, store) = store(SubagentApprovals::Ask);
