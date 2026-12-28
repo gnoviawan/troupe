@@ -124,3 +124,22 @@ fn ideas_come_from_the_jobs_once_each_with_the_targets_first() {
     team.members.retain(|m| m.id == "d");
     assert!(ideas(&team).is_empty());
 }
+
+#[test]
+fn todays_headline_names_what_waits_then_the_first_day_then_the_time_of_day() {
+    assert_eq!(headline(3, true, 9), "3 things need you");
+    assert_eq!(headline(0, true, 9), "Your crew is settling in");
+    let greetings = [(4, "Good evening"), (5, "Good morning"), (11, "Good morning"), (12, "Good afternoon"), (18, "Good evening")];
+    for (hour, words) in greetings {
+        assert_eq!(headline(0, false, hour), words, "{hour}");
+    }
+}
+
+#[test]
+fn the_line_under_the_headline_counts_only_what_there_is() {
+    let counts = Counts { working: 2, done: 12, ideas: 1 };
+    assert_eq!(counts.words(0, false), ["2 working", "12 done today", "1 idea"]);
+    assert_eq!(Counts::default().words(0, false), ["nobody needs you"]);
+    assert_eq!(Counts::default().words(0, true), ["first day"]);
+    assert!(Counts::default().words(1, false).is_empty(), "the headline says who does");
+}

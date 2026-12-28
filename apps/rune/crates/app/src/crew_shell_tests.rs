@@ -34,7 +34,7 @@ fn phone(scene: fn(&mut State)) -> Runtime<State> {
 fn the_rail_counts_each_waiting_chat_or_request_once() {
     let mut s = State::default();
     crew::today_waiting_scene(&mut s);
-    // Leo's request also marks his chat; the Code chat has no request.
+    // Leo's request also marks his chat; the Code chat is not the crew's.
     s.rail
         .live
         .activity
@@ -43,12 +43,12 @@ fn the_rail_counts_each_waiting_chat_or_request_once() {
     let rt = runtime_with(s, DESKTOP);
     assert_eq!(
         label(&rt, "crew-nav-Today-count").as_deref(),
-        Some("4 things need you")
+        Some("3 things need you")
     );
     assert!(
         rt.elements()
             .iter()
-            .any(|e| e.role == "heading" && e.text.as_deref() == Some("4 things need you")),
+            .any(|e| e.role == "heading" && e.text.as_deref() == Some("3 things need you")),
         "Today says the same"
     );
     for member in ["leo", "raka", "bima"] {

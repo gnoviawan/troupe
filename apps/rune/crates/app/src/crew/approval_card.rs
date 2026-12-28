@@ -1,4 +1,4 @@
-//! The approval card (mockups 11, 14, 66): Today's "Waiting on you N" group and the card in a
+//! The approval card (mockups 11, 14, 66): Today's "Needs you N" group and the card in a
 //! member chat's transcript. Today opens one request and lists the rest as rows, which stay
 //! rows after it resolves until the user presses Look; the chat adds the "without asking"
 //! switch. An answered request reads as one line.

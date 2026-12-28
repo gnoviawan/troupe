@@ -125,9 +125,13 @@ crew-settings-initiative
 crew-shell
 crew-stopped
 crew-switch
+crew-today-busy 1440x900 390x844 1024x768
 crew-today-first
 crew-today-first-day
 crew-today-ideas 320x844
+crew-today-menu 390x844
+crew-today-paused
+crew-today-quiet
 crew-today-routines
 crew-today-routines-all
 crew-today-waiting

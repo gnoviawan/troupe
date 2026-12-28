@@ -1,0 +1,118 @@
+//! Today as a person reads it: who, what first, where things stand and what a press does.
+
+use rune::Runtime;
+
+use crate::crew_initiative_tests::{rect, text_of};
+use crate::tests::{present, runtime_with, tap, tap_settled};
+use crate::{State, crew};
+use model::crew::CrewPage;
+
+const DESKTOP: (f32, f32) = (1440.0, 900.0);
+const PHONE: (f32, f32) = (390.0, 1400.0);
+
+fn open(scene: fn(&mut State), size: (f32, f32)) -> Runtime<State> {
+    let mut s = State::default();
+    scene(&mut s);
+    runtime_with(s, size)
+}
+
+fn says(rt: &Runtime<State>, words: &str) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(words))
+}
+
+#[test]
+fn each_row_says_who_and_what_and_never_a_chats_title() {
+    for size in [DESKTOP, PHONE] {
+        let rt = open(crew::today_busy_scene, size);
+        for words in [
+            "Sari has a question",
+            "Should the newsletter go out before or after the weekend promo?",
+            "Raka needs your answer in Shop team",
+            "Bima is working on Count what is left of the Gayo beans",
+            "Leo is working",
+            "2 things need you",
+        ] {
+            assert!(says(&rt, words), "{words} at {size:?}");
+        }
+        assert!(!rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.contains("Agent Chat"))));
+        assert!(!present(&rt, "crew-today-row-a-project-chat"));
+        let date = text_of(&rt, "crew-today-date").expect("the date");
+        assert!(date.ends_with(" · 2 working · 6 done today"), "{date}");
+    }
+}
+
+#[test]
+fn answer_opens_the_chat_that_asks() {
+    let mut rt = open(crew::today_busy_scene, DESKTOP);
+    tap(&mut rt, "crew-today-answer-crew-sari");
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Member { id: "sari".into() });
+    let mut rt = open(crew::today_busy_scene, PHONE);
+    tap(&mut rt, "crew-today-row-shop-raka");
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Group { id: "shop-team".into() });
+}
+
+#[test]
+fn a_phone_starts_with_what_needs_you_and_has_no_box() {
+    let rt = open(crew::today_busy_scene, PHONE);
+    let blocks = ["crew-today-headline", "crew-waiting", "crew-today-working-now", "crew-today-coming-up", "crew-today-done"];
+    let tops = blocks.map(|key| rect(&rt, key)[1]);
+    assert!(tops.is_sorted_by(|a, b| a < b), "{tops:?}");
+    assert!(!present(&rt, "crew-today-ask"));
+    let row = rect(&rt, "crew-today-row-crew-bima");
+    assert_eq!(row[0] + 8.0, rect(&rt, "crew-today-working-now")[0], "only the fill under a finger stands out");
+}
+
+#[test]
+fn both_columns_start_level_and_a_narrow_window_has_one() {
+    let rt = open(crew::today_busy_scene, DESKTOP);
+    let (main, side) = (rect(&rt, "crew-today-ask-box"), rect(&rt, "crew-today-routines"));
+    assert_eq!(main[1], side[1]);
+    assert!(side[0] >= main[0] + main[2] + 40.0, "{main:?} {side:?}");
+    let rt = open(crew::today_busy_scene, (1024.0, 900.0));
+    let (main, side) = (rect(&rt, "crew-today-main"), rect(&rt, "crew-today-routines"));
+    assert!(side[1] >= main[1] + main[3], "{main:?} {side:?}");
+}
+
+#[test]
+fn a_paused_crew_is_said_in_the_page_and_not_paused_again() {
+    let rt = open(crew::today_paused_scene, DESKTOP);
+    let (banner, head) = (rect(&rt, "crew-record-banner"), rect(&rt, "crew-today-headline"));
+    assert_eq!(banner[0], head[0], "in line with the page");
+    assert!(banner[2] <= 640.0 && banner[1] < head[1], "{banner:?} {head:?}");
+    assert!(!present(&rt, "crew-pause-all-open"));
+    assert!(!present(&open(crew::today_paused_scene, PHONE), "crew-today-more"));
+    assert!(!present(&open(crew::zero_scene, DESKTOP), "crew-pause-all-open"), "there is nobody to pause");
+}
+
+#[test]
+fn a_phone_pauses_the_crew_from_the_menu_beside_the_headline() {
+    let mut rt = open(crew::today_busy_scene, PHONE);
+    tap_settled(&mut rt, "crew-today-more");
+    tap_settled(&mut rt, "crew-today-menu-item0");
+    assert!(rt.state.crew_ui.pause_all, "the question comes first");
+}
+
+#[test]
+fn a_quiet_day_greets_and_offers_something_to_do() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = open(crew::today_quiet_scene, size);
+        let head = text_of(&rt, "crew-today-headline").expect("the headline");
+        assert!(["Good morning", "Good afternoon", "Good evening"].contains(&head.as_str()), "{head}");
+        assert!(text_of(&rt, "crew-today-date").is_some_and(|date| date.ends_with(" · nobody needs you")));
+        assert!(present(&rt, "crew-today-try-0") && says(&rt, "Nothing scheduled yet."));
+        tap(&mut rt, "crew-today-add-routine");
+        assert!(rt.state.crew_ui.routines.dialog.is_some());
+    }
+}
+
+#[test]
+fn everything_done_and_every_routine_are_one_press_away() {
+    let mut rt = open(crew::today_busy_scene, DESKTOP);
+    assert!(says(&rt, "4 times"), "one line for the same thing");
+    tap(&mut rt, "crew-today-all-routines");
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Schedule);
+    assert!(rt.state.crew_ui.feeds.all_routines);
+    let mut rt = open(crew::today_all_scene, DESKTOP);
+    tap(&mut rt, "crew-today-done-more");
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Activity);
+}

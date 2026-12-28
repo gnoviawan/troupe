@@ -206,6 +206,8 @@ mod crew_apps_tests;
 #[cfg(test)]
 mod crew_tests;
 #[cfg(test)]
+mod crew_today_tests;
+#[cfg(test)]
 mod crew_approvals_tests;
 #[cfg(test)]
 mod crew_intro_tests;
@@ -1639,6 +1641,10 @@ fn window_spec() -> AppSpec<State> {
             ("crew-routine-app-found", crew::event_found_scene),
             ("crew-routine-app-edit", crew::event_edit_scene),
             ("crew-about-routines", crew::about_phone_scene),
+            ("crew-today-busy", crew::today_busy_scene),
+            ("crew-today-menu", crew::today_menu_scene),
+            ("crew-today-paused", crew::today_paused_scene),
+            ("crew-today-quiet", crew::today_quiet_scene),
             ("crew-today-routines", crew::today_columns_scene),
             ("crew-today-routines-all", crew::today_all_scene),
             ("crew-routine-marker-simple", crew::marker_simple_scene),

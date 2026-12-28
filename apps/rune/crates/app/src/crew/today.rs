@@ -17,7 +17,7 @@ use super::page::Page;
 use crate::State;
 
 /// The phone's menu beside the headline.
-const MENU: &str = "crew-today-menu";
+pub(super) const MENU: &str = "crew-today-menu";
 /// The design's columns, and the room between them.
 const MAIN: f32 = 640.0;
 const SIDE: f32 = 260.0;
@@ -129,7 +129,8 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
     let ideas = any.then(|| col().key("crew-today-ideas").w_full().gap(8.0).children(ideas).children(offers));
     let working = super::today_rows::working(s, t, phone);
     let hello = super::intro::hello_list(s, t, phone);
-    let try_these = super::intro::or_try(s, t, phone);
+    let quiet = needs.is_none() && ideas.is_none() && working.is_none();
+    let try_these = super::intro::or_try(s, t, phone, quiet);
     let side = super::today_routines::columns(s, t, phone);
     if phone {
         // A person on a phone writes to someone on that one's page, so there is no box here.
@@ -140,7 +141,7 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
     let main = col()
         .key("crew-today-main")
         .gap(28.0)
-        .child(super::intro::today_ask(s, t, phone))
+        .child(super::intro::today_ask(s, t))
         .children(needs)
         .children(ideas)
         .children(working)

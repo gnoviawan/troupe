@@ -325,14 +325,9 @@ fn a_sheet_opened_from_a_truncated_role_never_sends_the_role() {
 }
 
 #[test]
-fn today_names_an_unavailable_crew_even_with_activity_rows() {
+fn today_names_an_unavailable_crew() {
     let mut s = State::default();
     crate::crew::shell_scene(&mut s);
-    s.rail
-        .live
-        .activity
-        .replace(json!({"sessions":{"chat-1":{"busy":true,"needsYou":true}}}))
-        .unwrap();
     s.apply(Output::WatchRefused {
         watch: WsWatchName::Crew,
         scope: String::new(),
@@ -343,9 +338,5 @@ fn today_names_an_unavailable_crew_even_with_activity_rows() {
         },
     });
     let rt = runtime_with(s, (1280.0, 800.0));
-    assert!(
-        present(&rt, "crew-today-needs-you"),
-        "the activity rows stay"
-    );
-    assert!(present(&rt, "crew-unavailable"), "and the reason shows");
+    assert!(present(&rt, "crew-unavailable"));
 }

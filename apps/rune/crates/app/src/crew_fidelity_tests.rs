@@ -184,7 +184,8 @@ fn badges_count_what_needs_you() {
     let rt = runtime_with(s, (1440.0, 900.0));
     assert_eq!(
         label_of(&rt, "crew-nav-Today-count").as_deref(),
-        Some("2 things need you")
+        Some("1 thing needs you"),
+        "the project's chat is not the crew's"
     );
     assert_eq!(
         label_of(&rt, "crew-member-mia-count").as_deref(),
