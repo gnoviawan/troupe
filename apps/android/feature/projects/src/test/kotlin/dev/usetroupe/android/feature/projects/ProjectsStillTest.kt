@@ -22,9 +22,12 @@ import dev.usetroupe.android.feature.projects.files.ChangesUiState
 import dev.usetroupe.android.feature.projects.files.FilesSamples
 import dev.usetroupe.android.feature.projects.files.FilesScreen
 import dev.usetroupe.android.feature.projects.files.FilesUiState
+import dev.usetroupe.android.feature.projects.github.GithubFilterKind
+import dev.usetroupe.android.feature.projects.github.GithubFilterUi
 import dev.usetroupe.android.feature.projects.github.GithubHomeSamples
 import dev.usetroupe.android.feature.projects.github.GithubHomeScreen
 import dev.usetroupe.android.feature.projects.github.GithubHomeUiState
+import dev.usetroupe.android.feature.projects.github.GithubPick
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
 import dev.usetroupe.android.feature.projects.shell.ChatTopBar
@@ -231,6 +234,15 @@ class ProjectsStillTest {
 
     @Test
     fun pullRequestsArriveUnderTheChoice() = assertEquals(none, github(GithubHomeSamples.loading(), GithubHomeSamples.pulls()))
+
+    @Test
+    fun theLabelsArriveUnderTheirTitle() {
+        fun menu(labels: GithubFilterUi) = GithubHomeSamples.pulls().let { it.copy(filters = it.filters!!.copy(labels = labels)) }
+        val moved = composeRule.shiftsBetween(menu(GithubFilterUi("Any", emptyList(), loading = true)), menu(GithubFilterUi("Any", List(30) { GithubPick("l$it", "label $it", selected = false) }))) {
+            GithubHomeScreen(it, studio, onEvent = {}, tabBar = {}, menuOn = GithubFilterKind.Label)
+        }
+        assertEquals(none, moved)
+    }
 
     private fun terminals(from: TerminalListUiState, to: TerminalListUiState) = composeRule.shiftsBetween(from, to) { TerminalsScreen(it, studio, onEvent = {}, tabBar = {}) }
 

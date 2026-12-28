@@ -4,8 +4,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.performClick
+import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.shiftsBetween
+import dev.usetroupe.android.core.design.shiftsWhen
 import dev.usetroupe.android.feature.chat.composer.AddPage
 import dev.usetroupe.android.feature.chat.composer.AddToChatSheet
 import dev.usetroupe.android.feature.chat.composer.ComposerAssist
@@ -30,6 +35,9 @@ import dev.usetroupe.android.feature.chat.connectors.ConnectorFakes
 import dev.usetroupe.android.feature.chat.connectors.ConnectorListUi
 import dev.usetroupe.android.feature.chat.connectors.ConnectorStatusUi
 import dev.usetroupe.android.feature.chat.connectors.ConnectorsUiState
+import dev.usetroupe.android.feature.chat.work.ChatWorkScreen
+import dev.usetroupe.android.feature.chat.work.WorkFakes
+import dev.usetroupe.android.feature.chat.work.WorkTab
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -146,4 +154,11 @@ class ChatStillTest {
 
     @Test
     fun aQueuedMessageMovesNothingInTheComposer() = assertEquals(none, chat(PickerFakes.working, PickerFakes.working.copy(queue = ComposerFakes.composerQueue.queue)))
+
+    @Test
+    fun anotherTabOfTheWorkSheetLeavesTheTabsUnderTheFinger() {
+        composeRule.setContent { TroupeTheme(reducedMotion = true) { ChatWorkScreen(WorkFakes.chatWorking.state, onEvent = {}, initialSheet = WorkTab.Changes) {} } }
+        assertEquals(none, composeRule.shiftsWhen { composeRule.onNode(hasText("Background", substring = true) and hasClickAction()).performClick() })
+        assertEquals(none, composeRule.shiftsWhen { composeRule.onNode(hasText("Subagents", substring = true) and hasClickAction()).performClick() })
+    }
 }
