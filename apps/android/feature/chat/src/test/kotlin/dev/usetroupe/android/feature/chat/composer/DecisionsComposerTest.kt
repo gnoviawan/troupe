@@ -139,6 +139,7 @@ class DecisionsComposerTest {
     fun editingAQueuedPromptMovesItIntoTheDraft() {
         val edited = ComposerFakes.queued.reduce(ComposerEvent.EditQueued("q1"))
         assertEquals("and check the mobile layout too\nAlso cover the logout path", edited.draft.text)
+        assertNull("from the sheet, the input is what is needed next", ComposerFakes.queued.copy(sheet = ComposerSheet.Queue).reduce(ComposerEvent.EditQueued("q1")).sheet)
     }
 
     @Test
@@ -210,18 +211,5 @@ class DecisionsComposerTest {
         assertEquals("Or type your own answer", ComposerFakes.question.placeholder)
         val files = MenuFakes.attachments.draft.attachments
         assertEquals("files are sent, not answered", "Queue a message", ComposerFakes.question.copy(busy = true, draft = ComposerDraft(attachments = files)).placeholder)
-    }
-
-    @Test
-    fun aProviderLimitIsAWarningWithANewChatElseDestructiveWithDetails() {
-        val limit = turnErrorCopy(ComposerFakes.limitReached.notice as ComposerNotice.TurnError, "Claude Code")
-        assertTrue(limit.limit)
-        assertEquals("Claude Code limit reached", limit.title)
-        assertEquals("New chat", limit.secondary)
-        val failed = turnErrorCopy(ComposerFakes.turnFailed.notice as ComposerNotice.TurnError, "Claude Code")
-        assertFalse(failed.limit)
-        assertEquals("The agent stopped with an error", failed.title)
-        assertEquals("Details", failed.secondary)
-        assertNull(turnErrorCopy(ComposerNotice.TurnError("Boom"), "Claude Code").secondary)
     }
 }

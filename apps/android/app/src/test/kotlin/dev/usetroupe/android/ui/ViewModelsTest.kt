@@ -1145,6 +1145,10 @@ class ViewModelsTest {
         vm.onComposer(ComposerEvent.ToggleErrorDetails)
         runCurrent()
         assertTrue((vm.composer.value.notice as ComposerNotice.TurnError).detailsOpen)
+
+        prompt.value = PromptState(lastError = PromptError("internal", "It broke"))
+        runCurrent()
+        assertFalse("another failure starts closed", (vm.composer.value.notice as ComposerNotice.TurnError).detailsOpen)
     }
 
     @Test
