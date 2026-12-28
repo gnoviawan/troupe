@@ -206,12 +206,7 @@ private suspend fun onLauncherNav(app: NavScope, nav: LauncherNav) {
 }
 
 /** A new chat that got its id goes on as that chat; one that did not start gives way to its composer. */
-private fun settleStarts(app: NavScope) {
-    val starts = app.vms.launcher.starts.value.mapValues { it.value.startedAs?.value }
-    val top = app.nav.tabs.stacks.getValue(Tab.Chats).lastOrNull()
-    if (top is ChatsRoute.Starting && top.startId !in starts) app.vms.launcher.keep(app.vms.chat.takeDraft())
-    app.nav.settleStarts(starts)
-}
+private fun settleStarts(app: NavScope) = app.nav.settleStarts(app.vms.launcher.starts.value.mapValues { it.value.startedAs?.value })
 
 /**
  * Home, with the shared composer on the new-chat launcher's state: the draft, agent and project are

@@ -51,9 +51,27 @@ sealed interface DraftKey {
         }
     }
 
+    /**
+     * A new chat of [projectId], or of none, that has no id of its own yet. It lives only as long as
+     * the app does, so a draft of one from an earlier run is its project's ([target]).
+     */
+    data class Start(override val hostId: String, val startId: String, val projectId: String?) : DraftKey {
+        override val id get() = "$PREFIX$hostId/$startId/${projectId.orEmpty()}"
+        val target: DraftKey get() = of(projectId)
+
+        companion object {
+            const val PREFIX = "start:"
+        }
+    }
+
     companion object {
+        /** Home's and New chat's, set to [projectId] or to none. */
+        fun of(projectId: String?): DraftKey = projectId?.let(::Project) ?: Home
+
         fun parse(id: String): DraftKey? = when {
             id == Home.id -> Home
+            id.startsWith(Start.PREFIX) -> id.removePrefix(Start.PREFIX).split('/', limit = 3)
+                .takeIf { it.size == 3 }?.let { (host, start, project) -> Start(host, start, project.ifEmpty { null }) }
             id.startsWith(Project.PREFIX) -> Project(id.removePrefix(Project.PREFIX))
             id.startsWith(Chat.PREFIX) -> id.removePrefix(Chat.PREFIX).split('/', limit = 2)
                 .takeIf { it.size == 2 }?.let { (host, chat) -> Chat(host, chat) }

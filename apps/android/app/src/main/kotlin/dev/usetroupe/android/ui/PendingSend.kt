@@ -4,18 +4,20 @@ import dev.usetroupe.android.core.data.composer.OutgoingPrompt
 import dev.usetroupe.android.core.data.composer.SentAttachment
 import dev.usetroupe.android.core.data.composer.editableAttachments
 import dev.usetroupe.android.core.data.composer.sentAttachments
+import dev.usetroupe.android.core.data.composer.wireBlocksToDisplay
 import dev.usetroupe.android.core.data.domain.CONFIG_NAMESPACE_PREFIX
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.Project
-import dev.usetroupe.android.core.data.domain.PromptBlocks
 import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.TranscriptItem
+import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.PersistedSessionStatus
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.SteerPromptPayload
 import dev.usetroupe.android.core.model.TurnId
+import dev.usetroupe.android.drafts.DraftKey
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
 import java.util.UUID
@@ -60,16 +62,21 @@ data class ChatStart(
     val send: PendingSend,
     val chat: ChatSummary,
     val controls: SessionControls,
+    /** The computer it starts on. */
+    val hostId: String,
     /** The host's chat, once there is one. */
     val startedAs: SessionId? = null,
 ) {
     val id: String get() = chat.id.value
 
+    /** Where the words typed in it wait until it has started. */
+    val draftKey: DraftKey.Start get() = DraftKey.Start(hostId, id, chat.projectId?.value)
+
     companion object {
         private const val PREFIX = "new:"
         private const val MAX_TITLE = 48
 
-        fun of(send: PendingSend, project: Project?, entry: ComposerAgentEntry, controls: SessionControls, nowMs: Long) = ChatStart(
+        fun of(send: PendingSend, project: Project?, entry: ComposerAgentEntry, controls: SessionControls, hostId: String, nowMs: Long) = ChatStart(
             send = send,
             chat = ChatSummary(
                 id = SessionId(PREFIX + send.turnId.value),
@@ -83,6 +90,7 @@ data class ChatStart(
                 stableAgentNamespace = CONFIG_NAMESPACE_PREFIX + entry.configId,
             ),
             controls = controls,
+            hostId = hostId,
         )
 
         /** The name the host will give the chat: its first prompt's first line, cut short (`normalize_title`, `normalize.rs`). */
@@ -112,8 +120,11 @@ fun ComposerDraft.with(prompt: TranscriptItem.UserMessage): ComposerDraft =
     copy(attachments = editableAttachments(prompt.key, prompt.blocks), skillPaths = prompt.skillPaths)
 
 /** A steer that found no turn any more, back in the composer. */
-fun SteerPromptPayload.draft(): ComposerDraft =
-    QueuedPrompt(steerId.orEmpty(), text.orEmpty(), createdAt = 0, blocks = content?.let { PromptBlocks(it) }).draft()
+fun SteerPromptPayload.draft(): ComposerDraft {
+    val shown = wireBlocksToDisplay(content ?: listOf(ContentBlock.Text(text.orEmpty())))
+    return ComposerDraft.fromDisplay(shown.text)
+        .copy(attachments = editableAttachments(steerId.orEmpty(), shown.blocks), skillPaths = shown.skillPaths)
+}
 
 /** A queued prompt back in the composer. */
 fun QueuedPrompt.draft(): ComposerDraft =
