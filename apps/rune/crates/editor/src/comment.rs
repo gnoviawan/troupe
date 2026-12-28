@@ -172,7 +172,7 @@ impl Editor {
             anchor: map_pos(&changes, self.sel.anchor, after),
             head: map_pos(&changes, self.sel.head, after),
         };
-        self.commit(&changes, sel, now);
+        self.commit(&changes, sel, true, now);
     }
 
     fn block_comment(&mut self, lang: Option<&str>, range: Range<usize>, now: f64) {
@@ -194,7 +194,7 @@ impl Editor {
             anchor: map_pos(&changes, self.sel.anchor, false),
             head: map_pos(&changes, self.sel.head, false),
         };
-        self.commit(&changes, sel, now);
+        self.commit(&changes, sel, true, now);
     }
 
     /// `findBlockComment`: whether `from..to` is block-commented, with the comment's tokens
