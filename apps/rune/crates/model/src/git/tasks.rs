@@ -112,10 +112,10 @@ pub(super) enum Read {
     Context { cwd: String, key: String, token: u64 },
     /// The context came back; its HEAD is being read.
     Head { key: String, token: u64, context: CommitContext },
-    DiffStat { key: String },
+    DiffStat { key: String, token: u64 },
     Diff { cwd: String, key: String, token: u64, notify: bool },
-    Stashes { key: String },
-    Branches { key: String },
+    Stashes { key: String, token: u64 },
+    Branches { key: String, token: u64 },
 }
 
 #[derive(Clone, Debug)]
@@ -299,19 +299,22 @@ impl Cx<'_> {
                     return Poll::Ready(Ok(None));
                 }
                 book.last_fetch.insert(key.clone(), self.now);
+                let token = book.diff_stat_requests.start(&key);
                 self.track(&cwd);
                 self.call(id, Call::DiffStat { cwd });
-                Read::DiffStat { key }
+                Read::DiffStat { key, token }
             }
             Spawn::Stashes => {
                 let key = self.track(&cwd);
+                let token = self.state.book.stash_requests.start(&key);
                 self.call(id, Call::StashList { cwd });
-                Read::Stashes { key }
+                Read::Stashes { key, token }
             }
             Spawn::Branches => {
                 let key = self.track(&cwd);
+                let token = self.state.book.branch_requests.start(&key);
                 self.call(id, Call::BranchList { cwd });
-                Read::Branches { key }
+                Read::Branches { key, token }
             }
         };
         Poll::Pending(Kind::Read(read))
@@ -370,6 +373,16 @@ impl Cx<'_> {
                     if let Some(path) = invalidate {
                         let cwd = chain.cwd.clone();
                         self.state.invalidate_file_diffs(&cwd, &path);
+                    }
+                    // Stashes are dropped by number: a list from before this write may not
+                    // come back while the new one is read.
+                    let key = normalize_path(&chain.cwd);
+                    for link in &chain.links {
+                        match link {
+                            Link::Sub(Spawn::Stashes) => self.state.book.stash_requests.outdate(&key),
+                            Link::Sub(Spawn::Branches) => self.state.book.branch_requests.outdate(&key),
+                            _ => {}
+                        }
                     }
                     self.advance(id, chain)
                 }
@@ -477,9 +490,15 @@ impl Cx<'_> {
                     .and_then(|log| log.get(0)?.get("hash")?.as_str().map(str::to_owned));
                 Poll::Ready(self.context_read(&key, token, context, Some(head)))
             }
-            Read::DiffStat { key } => {
+            // A newer read of the same list is back: this answer is old. One that is still out
+            // may fail, and then this is the best there is.
+            Read::DiffStat { key, token } if self.state.book.diff_stat_requests.outdated(&key, token) => Poll::Ready(Ok(None)),
+            Read::Stashes { key, token } if self.state.book.stash_requests.outdated(&key, token) => Poll::Ready(Ok(None)),
+            Read::Branches { key, token } if self.state.book.branch_requests.outdated(&key, token) => Poll::Ready(Ok(None)),
+            Read::DiffStat { key, token } => {
                 match result.and_then(parse_reply) {
                     Ok(stat) => {
+                        self.state.book.diff_stat_requests.brought(&key, token);
                         self.state.diff_stats.insert(key.clone(), stat);
                         self.state.bump_status_revision();
                         self.state.patch_error(&key, ErrorField::DiffStat, None);
@@ -514,14 +533,16 @@ impl Cx<'_> {
                 }
                 Poll::Ready(Ok(None))
             }
-            Read::Stashes { key } => {
+            Read::Stashes { key, token } => {
                 if let Ok(stashes) = result.and_then(parse_reply) {
+                    self.state.book.stash_requests.brought(&key, token);
                     self.state.stashes.insert(key, stashes);
                 }
                 Poll::Ready(Ok(None))
             }
-            Read::Branches { key } => {
+            Read::Branches { key, token } => {
                 if let Ok(branches) = result.and_then(parse_reply) {
+                    self.state.book.branch_requests.brought(&key, token);
                     self.state.branches.insert(key, branches);
                 }
                 Poll::Ready(Ok(None))

@@ -184,7 +184,7 @@ describe('ShellRail', () => {
       expect(screen.getByRole('button', { name: 'New chat' }).querySelector('kbd')).toBeNull()
       fireEvent.focus(search)
       const tooltip = await screen.findByRole('tooltip')
-      expect(tooltip).toHaveTextContent('Ctrl+K')
+      expect(tooltip).toHaveTextContent('Control K')
     })
 
     it('follows a custom command palette binding', async () => {
@@ -195,10 +195,14 @@ describe('ShellRail', () => {
           commandPalette: { ...shortcuts.commandPalette, customKey: 'ctrl+p' }
         }
       })
-      renderRail()
-      fireEvent.focus(screen.getByRole('button', { name: 'Search' }))
-      expect(await screen.findByRole('tooltip')).toHaveTextContent('Ctrl+P')
-      useKeyboardShortcutsStore.getState().resetShortcut('commandPalette')
+      try {
+        renderRail()
+        fireEvent.focus(screen.getByRole('button', { name: 'Search' }))
+        expect(await screen.findByRole('tooltip')).toHaveTextContent('Control P')
+      } finally {
+        // Reset even when the assertion fails, so the binding never leaks into later tests.
+        useKeyboardShortcutsStore.getState().resetShortcut('commandPalette')
+      }
     })
 
     it('opens a new empty chat from New chat and logs it once from the Rail', () => {
@@ -639,7 +643,7 @@ describe('ShellRail', () => {
       fireEvent.focus(screen.getByRole('button', { name: 'Search' }))
       const tooltip = await screen.findByRole('tooltip')
       expect(tooltip).toHaveTextContent('Search')
-      expect(tooltip).toHaveTextContent('Ctrl+K')
+      expect(tooltip).toHaveTextContent('Control K')
     })
 
     it('opens the command palette, the canvas and Settings from the icons', () => {

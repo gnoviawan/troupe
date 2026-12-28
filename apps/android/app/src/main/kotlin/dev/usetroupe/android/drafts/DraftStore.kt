@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -37,7 +38,16 @@ sealed interface DraftKey {
         }
     }
 
-    /** Home's composer with no project. */
+    /** Home's composer with no project, on a computer. */
+    data class HomeOn(override val hostId: String) : DraftKey {
+        override val id get() = "$PREFIX$hostId"
+
+        companion object {
+            const val PREFIX = "home:"
+        }
+    }
+
+    /** Home's composer with no project and before there is a computer. Older versions kept every computer's here. */
     data object Home : DraftKey {
         override val id get() = "home"
     }
@@ -57,19 +67,56 @@ sealed interface DraftKey {
      */
     data class Start(override val hostId: String, val startId: String, val projectId: String?) : DraftKey {
         override val id get() = "$PREFIX$hostId/$startId/${projectId.orEmpty()}"
-        val target: DraftKey get() = of(projectId)
+        val target: DraftKey get() = of(projectId, hostId)
 
         companion object {
             const val PREFIX = "start:"
         }
     }
 
+    /**
+     * A message of the chat [chatId] from Send until its computer has it. [messageId] is its turn id for
+     * life: the queue, a steer and the computer's history all name it so.
+     */
+    data class Sent(override val hostId: String, val chatId: String, val messageId: String) : DraftKey {
+        override val id get() = "$PREFIX$hostId/$messageId/$chatId"
+
+        companion object {
+            const val PREFIX = "sent:"
+        }
+    }
+
+    /** The order of a chat's waiting messages ([QueueNote]). */
+    data class Queue(override val hostId: String, val chatId: String) : DraftKey {
+        override val id get() = "$PREFIX$hostId/$chatId"
+
+        companion object {
+            const val PREFIX = "queue:"
+        }
+    }
+
+    /** The commit message for the folder [root]. */
+    data class Commit(override val hostId: String, val root: String) : DraftKey {
+        override val id get() = "$PREFIX$hostId/$root"
+
+        companion object {
+            const val PREFIX = "commit:"
+        }
+    }
+
     companion object {
-        /** Home's composer, set to [projectId] or to none. */
-        fun of(projectId: String?): DraftKey = projectId?.let(::Project) ?: Home
+        /** Home's composer on [hostId], set to [projectId] or to none. */
+        fun of(projectId: String?, hostId: String? = null): DraftKey = projectId?.let(::Project) ?: hostId?.let(::HomeOn) ?: Home
 
         fun parse(id: String): DraftKey? = when {
             id == Home.id -> Home
+            id.startsWith(HomeOn.PREFIX) -> HomeOn(id.removePrefix(HomeOn.PREFIX))
+            id.startsWith(Sent.PREFIX) -> id.removePrefix(Sent.PREFIX).split('/', limit = 3)
+                .takeIf { it.size == 3 }?.let { (host, message, chat) -> Sent(host, chat, message) }
+            id.startsWith(Queue.PREFIX) -> id.removePrefix(Queue.PREFIX).split('/', limit = 2)
+                .takeIf { it.size == 2 }?.let { (host, chat) -> Queue(host, chat) }
+            id.startsWith(Commit.PREFIX) -> id.removePrefix(Commit.PREFIX).split('/', limit = 2)
+                .takeIf { it.size == 2 }?.let { (host, root) -> Commit(host, root) }
             id.startsWith(Start.PREFIX) -> id.removePrefix(Start.PREFIX).split('/', limit = 3)
                 .takeIf { it.size == 3 }?.let { (host, start, project) -> Start(host, start, project.ifEmpty { null }) }
             id.startsWith(Project.PREFIX) -> Project(id.removePrefix(Project.PREFIX))
@@ -91,6 +138,9 @@ interface DraftStore {
 
     /** Every draft there is with the computer it was typed for, after the old ones went, the oldest first. */
     suspend fun hosts(): Map<DraftKey, String?>
+
+    /** When [key] was written, null when it is not there. */
+    suspend fun savedAt(key: DraftKey): Long?
 }
 
 /**
@@ -135,6 +185,8 @@ class FileDraftStore(
         }.sortedBy { it.first }.associate { (_, key, host) -> key to host }
     }
 
+    override suspend fun savedAt(key: DraftKey): Long? = withContext(io) { stored(folder(key))?.get("savedAt")?.jsonPrimitive?.longOrNull }
+
     /** What `draft.json` says; null when there is none, it is damaged, or it is too old. */
     private fun stored(folder: File): JsonObject? {
         val file = File(folder, DRAFT)
@@ -151,6 +203,7 @@ class FileDraftStore(
         put("text", draft.displayText())
         put("selectionStart", draft.selectionStart)
         put("selectionEnd", draft.selectionEnd)
+        put("meant", draft.meant)
         put("skills", JsonObject(draft.skillPaths.mapValues { JsonPrimitive(it.value) }))
         put(
             "files",
@@ -176,6 +229,7 @@ class FileDraftStore(
         return draft.copy(
             selectionStart = json["selectionStart"]?.jsonPrimitive?.intOrNull?.coerceIn(0, end) ?: end,
             selectionEnd = json["selectionEnd"]?.jsonPrimitive?.intOrNull?.coerceIn(0, end) ?: end,
+            meant = json["meant"]?.jsonPrimitive?.booleanOrNull == true,
             skillPaths = (json["skills"] as? JsonObject).orEmpty().mapValues { it.value.jsonPrimitive.content },
             attachments = (json["files"] as? JsonArray).orEmpty().mapNotNull { attachment(it as? JsonObject ?: return@mapNotNull null, folder) },
         )

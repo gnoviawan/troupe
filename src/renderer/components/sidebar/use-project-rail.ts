@@ -1,8 +1,9 @@
 import { useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAgentChatProjectSignals } from '@/hooks/use-agent-chat-attention'
+import { chatOpenAsked } from '@/lib/chat-open-timing'
 import { leaveQuickChatView } from '@/lib/no-project-chat'
-import { useAgentChatLifetimeStore } from '@/stores/agent-chat-lifetime-store'
+import { openChatInOtherProject } from '@/lib/open-agent-chat'
 import { leaveSshWorkspaceIfOpen } from '@/stores/ssh-store'
 import { useProjectsWithActivity, useProjectsWithErrors } from '@/stores/terminal-store'
 import { useWorkspaceStore } from '@/stores/workspace-store'
@@ -61,14 +62,14 @@ export function useProjectRail({
     (projectId: string) => {
       const sessionId = firstNeedsYouSessionId[projectId]
       if (sessionId && projectId === activeProjectId) {
+        chatOpenAsked(sessionId)
         leaveSshWorkspaceIfOpen()
         leaveQuickChatView('project-rail.needs-you')
         useWorkspaceStore.getState().addAgentChatTab(sessionId)
         return
       }
-      if (sessionId) {
-        useAgentChatLifetimeStore.getState().requestFocus(projectId, sessionId)
-      }
+      // Another project: one press opens the waiting chat, not only its project.
+      if (sessionId) openChatInOtherProject(projectId, sessionId, 'project-rail.needs-you')
       openProject(projectId)
     },
     [activeProjectId, firstNeedsYouSessionId, openProject]

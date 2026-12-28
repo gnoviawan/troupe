@@ -51,7 +51,8 @@ impl State {
     /// workspace, no agent launcher) and focus is neither in an editor nor in a text field
     /// (React's `isInInput`), where the zoom keys zoom the whole UI instead.
     fn browser_zoom_target(&self, tx: &Tx) -> Option<String> {
-        if self.ssh.model.workspace_open
+        if matches!(self.route, crate::Route::ThreadWindow(_))
+            || self.ssh.model.workspace_open
             || self.session.workspace.tree().agent_launcher_pane_id.is_some()
             || tx.text_focused()
             || tx.focused().is_some_and(|k| k.starts_with("editor-"))

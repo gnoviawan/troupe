@@ -1138,7 +1138,7 @@ class ViewModelsTest {
         runCurrent()
         assertTrue(vm.composer.value.busy)
 
-        vm.onComposer(ComposerEvent.MoveQueued(0, 1))
+        vm.onComposer(ComposerEvent.MoveQueued("q1", 1))
         runCurrent()
         assertEquals(listOf("q2", "q1"), prompt.value.queued.map { it.id })
 

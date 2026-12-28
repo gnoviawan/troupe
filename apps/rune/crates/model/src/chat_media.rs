@@ -564,11 +564,18 @@ pub fn media_file_name(image: &ChatImage) -> String {
     image_file_name(name, mime)
 }
 
-/// The full-window image viewer (`ImageGalleryLightbox`): a set of images and the one shown.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The full-window image viewer (`ImageGalleryLightbox`): a set of images, the one shown and
+/// how far the reader zoomed and moved it.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Lightbox {
     pub images: Vec<ChatImage>,
     index: usize,
+    /// The picture's zoom and pan; paging starts the next one at fit.
+    pub zoom: crate::image_zoom::ImageZoom,
+    /// How far a swipe at fit has carried the picture across, in points.
+    pub swipe: f32,
+    /// A zoomed picture is being dragged (the closed hand).
+    pub grabbing: bool,
 }
 
 impl Lightbox {
@@ -579,7 +586,7 @@ impl Lightbox {
             return None;
         }
         let index = index.min(images.len() - 1);
-        Some(Lightbox { images, index })
+        Some(Lightbox { images, index, zoom: Default::default(), swipe: 0.0, grabbing: false })
     }
 
     #[must_use]
@@ -590,6 +597,12 @@ impl Lightbox {
     #[must_use]
     pub fn current(&self) -> &ChatImage {
         &self.images[self.index]
+    }
+
+    /// "2 / 5" for the viewer's pill, or None for a single image.
+    #[must_use]
+    pub fn position(&self) -> Option<String> {
+        (self.images.len() > 1).then(|| format!("{} / {}", self.index + 1, self.images.len()))
     }
 
     /// "2 of 5", or None for a single image.
@@ -614,6 +627,13 @@ impl Lightbox {
         let next = (self.index as isize).saturating_add(delta).clamp(0, last) as usize;
         let moved = next != self.index;
         self.index = next;
+        self.swipe = 0.0;
+        if moved {
+            // The next picture measures itself again and opens at fit.
+            let stage = self.zoom.stage();
+            self.zoom = crate::image_zoom::ImageZoom::default();
+            self.zoom.set_stage(stage[0], stage[1]);
+        }
         moved
     }
 }

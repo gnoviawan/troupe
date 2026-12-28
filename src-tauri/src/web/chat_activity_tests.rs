@@ -113,7 +113,7 @@ fn closing_or_the_agent_dying_ends_the_work() {
     );
     assert!(table.get(SID).busy);
     assert_eq!(
-        table.observe(SID, 2, ActivityEvent::Closed, no_inputs),
+        table.observe(SID, 2, ActivityEvent::Closed { agent_id: None }, no_inputs),
         Some(ChatActivity::default())
     );
     assert!(table.snapshot().is_empty(), "an idle chat leaves the state");

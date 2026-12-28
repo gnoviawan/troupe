@@ -63,6 +63,11 @@ pub(super) async fn handle_connect_link(id: String, payload: &Value, env: &Handl
         Ok(dir) => dir,
         Err(reply) => return *reply,
     };
+    // Linking to another account lets that account's devices in, and they
+    // may approve.
+    if let Some(reply) = super::dispatch::approve_capability_refusal(&id, env) {
+        return reply;
+    }
     let Ok(req) = serde_json::from_value::<ConnectLinkHttpRequest>(payload.clone()) else {
         return WsReply::err(
             id,

@@ -98,7 +98,7 @@ impl Tokens {
     fn parse(id: &'static str, json: &str) -> Tokens {
         let doc: Value = serde_json::from_str(json).unwrap_or_else(|e| panic!("{id}.json: {e}"));
         let dark = doc["appearance"] == "dark";
-        let theme = Theme::from_value(&doc, dark).unwrap_or_else(|e| panic!("{id}.json: {e}"));
+        let theme = Theme::from_json(json, dark).unwrap_or_else(|e| panic!("{id}.json: {e}"));
         let src = Source {
             id,
             doc: &doc,

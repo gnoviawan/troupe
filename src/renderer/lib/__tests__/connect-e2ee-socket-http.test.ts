@@ -201,7 +201,9 @@ describe('isSocketHttpPath', () => {
       '/projects/default',
       '/project/icon',
       '/search/content',
-      '/github/context'
+      '/github/context',
+      '/skills?projectRoot=%2Fapp',
+      '/skills/review'
     ]) {
       expect(isSocketHttpPath(path)).toBe(true)
     }
@@ -211,6 +213,7 @@ describe('isSocketHttpPath', () => {
       '/connect/link',
       '/acp/install',
       '/projectsx',
+      '/skills-index',
       '/fs/../server',
       '/fs//read',
       '/fs/%2e%2e/x',

@@ -162,7 +162,7 @@ impl State {
         }
         let key = "agents/last-selected";
         self.write(key, serde_json::json!({ "agentId": id, "mode": "acp" }), Pending::Write(key.to_owned()));
-        self.refocus_field_quietly(host, tx);
+        self.refocus_field(host, tx);
     }
 
     /// What the launcher's agent menu lists; a chat's menu lists its models.

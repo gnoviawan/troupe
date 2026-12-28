@@ -1,6 +1,7 @@
 package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.model.CommandId
+import dev.usetroupe.android.core.model.HistoryMode
 import dev.usetroupe.android.core.model.SendPromptPayload
 import dev.usetroupe.android.core.model.SendPromptReply
 import dev.usetroupe.android.core.model.SessionEvent
@@ -10,6 +11,7 @@ import dev.usetroupe.android.core.model.WsError
 import dev.usetroupe.android.core.model.WsEvent
 import dev.usetroupe.android.core.model.WsMethod
 import dev.usetroupe.android.core.model.WsWatchName
+import dev.usetroupe.android.core.net.ws.ConnectionState
 import dev.usetroupe.android.core.net.ws.HostConnection
 import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.SessionCursor
@@ -47,6 +49,12 @@ interface HostLink {
 
     /** False once the connection is closed for good, as after the computer was removed. */
     val isOpen: Boolean get() = true
+
+    /**
+     * The host, connected now, keeps its chats, so a chat that is not in its list is gone. One that could not
+     * open its store answers with an empty list (`live_only`).
+     */
+    val keepsChats: Boolean get() = true
 
     /** A live subscription to [sessionId] of its own, or null when the chat is subscribed already or the link is not [isOpen]. */
     suspend fun subscribeIfFree(sessionId: SessionId): SessionStream? = subscribe(sessionId)
@@ -103,7 +111,13 @@ class HostConnectionLink(private val connection: HostConnection) : HostLink {
         connection.waitingPermissions(sessionId)
 
     override val hostEvents: Flow<WsEvent> get() = connection.hostEvents
+
+    override val keepsChats: Boolean get() = connection.keepsChats
 }
+
+/** What [HostLink.keepsChats] is on this connection: false as well while it is not connected. */
+val HostConnection.keepsChats: Boolean
+    get() = (state.value as? ConnectionState.Connected)?.let { it.session.historyMode != HistoryMode.LiveOnly } == true
 
 private class SubscriptionStream(private val subscription: SessionSubscription) : SessionStream {
     override val updates: Flow<SessionUpdate> get() = subscription.updates

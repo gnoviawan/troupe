@@ -265,15 +265,34 @@ describe('closed chat transcript kept while a tab shows it', () => {
     expect(useAcpStore.getState().messages.s1).toHaveLength(1)
   })
 
-  it('an error session closed with its tab open evicts on close (not kept)', () => {
+  it('a crashed chat keeps its transcript until its tab closes (#3570)', () => {
     seedTranscript('s1')
     setStatus('s1', 'error')
     setTabs([chatTab('s1')])
     close('s1')
-    const st = useAcpStore.getState()
-    expect(st.sessions.s1?.status).toBe('error')
-    expect(st.messages.s1).toBeUndefined()
-    expect(st.toolCalls.s1).toBeUndefined()
+    expect(useAcpStore.getState().sessions.s1?.status).toBe('error')
+    expect(useAcpStore.getState().messages.s1).toHaveLength(1)
+    expect(useAcpStore.getState().toolCalls.s1).toHaveLength(1)
+    setTabs([])
+    expect(useAcpStore.getState().messages.s1).toBeUndefined()
+    expect(useAcpStore.getState().toolCalls.s1).toBeUndefined()
+  })
+
+  it('a crashed chat with no tab loses its transcript on close', () => {
+    seedTranscript('s1')
+    setStatus('s1', 'error')
+    close('s1')
+    expect(useAcpStore.getState().messages.s1).toBeUndefined()
+  })
+
+  it('closing the tab of a failed launch keeps its only copy of the prompt', () => {
+    seedTranscript('s1')
+    useAcpStore.setState((s) => ({
+      sessions: { s1: { ...s.sessions.s1, status: 'error', launchConfigId: 'claude' } }
+    }))
+    setTabs([chatTab('s1')])
+    setTabs([])
+    expect(useAcpStore.getState().messages.s1).toHaveLength(1)
   })
 
   it('a kept live-switch target keeps its source link until tab-close eviction', () => {

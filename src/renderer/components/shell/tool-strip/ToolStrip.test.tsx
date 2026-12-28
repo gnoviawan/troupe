@@ -68,7 +68,7 @@ describe('ToolStrip', () => {
     fireEvent.focus(screen.getByRole('button', { name: 'New terminal' }))
     const tooltip = await screen.findByRole('tooltip')
     expect(tooltip).toHaveTextContent('New terminal')
-    expect(tooltip).toHaveTextContent('Ctrl+T')
+    expect(tooltip).toHaveTextContent('Control T')
     expect(document.querySelector('[data-side="left"]')).not.toBeNull()
   })
 })

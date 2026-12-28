@@ -51,7 +51,7 @@ impl Frame {
 }
 
 /// Whether a window at `placement` shows too little of itself on its display to be grabbed:
-/// a frame saved on a monitor that is gone. The display is the one winit reports the window
+/// a frame saved on a monitor that is gone. The display is the one Rune reports the window
 /// on, or the primary one when it overlaps none.
 pub fn off_screen(placement: &rune::WindowPlacement) -> bool {
     const VISIBLE: i64 = 64;
@@ -122,13 +122,18 @@ pub fn handle() -> Option<WindowHandle> {
 /// Saves where the window is. Call on the UI thread (the close and quit hooks).
 pub fn save() {
     let Some(path) = FRAME_FILE.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return };
-    let Some(placement) = handle().and_then(|w| w.placement()) else {
+    save_to(&path, handle().as_ref());
+}
+
+/// Saves `window`'s frame at `path`.
+pub fn save_to(path: &Path, window: Option<&WindowHandle>) {
+    let Some(placement) = window.and_then(WindowHandle::placement) else {
         log::debug!("[window] no placement to save");
         return;
     };
-    let Some(frame) = Frame::of(&placement, load(&path)) else { return };
+    let Some(frame) = Frame::of(&placement, load(path)) else { return };
     match serde_json::to_vec_pretty(&frame).map_err(std::io::Error::other).and_then(|json| {
-        crate::launcher::record::write_private(&path, &json)
+        crate::launcher::record::write_private(path, &json)
     }) {
         Ok(()) => log::info!("[window] saved frame {frame:?}"),
         Err(e) => log::warn!("[window] cannot save the frame: {e}"),

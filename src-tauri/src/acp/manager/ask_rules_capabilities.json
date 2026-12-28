@@ -1,0 +1,9 @@
+{
+  "fs": { "readTextFile": true, "writeTextFile": true },
+  "terminal": false,
+  "session": { "configOptions": { "boolean": {} }, "promptSuggestions": {} },
+  "auth": { "terminal": true, "gateway": {} },
+  "elicitation": { "form": {}, "url": {} },
+  "subagents": {},
+  "_meta": { "parameterizedModelPicker": true, "terminal_output_delta": true }
+}

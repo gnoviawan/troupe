@@ -56,6 +56,16 @@ export function takeParkedSteers(sessionId: SessionId): QueuedPrompt[] {
   return items
 }
 
+/** The files that the prompts still waiting in a session link to: held steers, then its queue. */
+export function queuedFileUris(state: AcpState, sessionId: SessionId): string[] {
+  const waiting = [...(parkedSteers.get(sessionId) ?? []), ...(state.promptQueues[sessionId] ?? [])]
+  return waiting.flatMap((item) =>
+    item.blocks.flatMap((block) =>
+      block.type === 'resource_link' && typeof block.uri === 'string' ? [block.uri] : []
+    )
+  )
+}
+
 /** `_onUserSteer`: the host recorded this steer. */
 export function noteLandedSteer(sessionId: SessionId, steerId: string): void {
   const parked = parkedSteers.get(sessionId)

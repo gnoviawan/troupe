@@ -16,9 +16,10 @@ pub(super) fn run_agent(
     config: AgentConfig,
     sinks: Vec<Arc<dyn EventSink>>,
     host_plan_server: Arc<crate::acp::host_mcp::parent::HostPlanServer>,
+    mcp_registry: crate::automation::mcp::ProjectMcpServers,
     agent_id: AgentId,
     command_rx: mpsc::UnboundedReceiver<AcpCommand>,
-    init_tx: oneshot::Sender<Result<InitOutcome, String>>,
+    init_tx: oneshot::Sender<Result<InitOutcome, InitFailure>>,
     agents: Arc<Mutex<HashMap<AgentId, AgentEntry>>>,
     reaped: Arc<AtomicBool>,
     exit: Arc<ExitSignal>,
@@ -44,7 +45,10 @@ pub(super) fn run_agent(
     {
         Ok(rt) => rt,
         Err(e) => {
-            let _ = init_tx.send(Err(format!("failed to build runtime: {e}")));
+            let _ = init_tx.send(Err(InitFailure {
+                message: format!("failed to build runtime: {e}"),
+                class: None,
+            }));
             *start_error.lock() = Some(format!("failed to build runtime: {e}"));
             return;
         }
@@ -57,6 +61,7 @@ pub(super) fn run_agent(
         config,
         sinks.clone(),
         host_plan_server.clone(),
+        mcp_registry,
         agent_id.clone(),
         command_rx,
         init_tx,
@@ -85,13 +90,9 @@ pub(super) fn run_agent(
     // completion cleanup runs. Remove every surviving session's auth, cache,
     // and route so stale MCP children cannot target a later session.
     for session_id in &active_sessions {
-        host_plan_server.unregister_session(session_id);
+        host_plan_server.unregister_session(&agent_id.0, session_id);
     }
-    for permission in leaked {
-        let _ = permission.responder.respond(RequestPermissionResponse::new(
-            RequestPermissionOutcome::Cancelled,
-        ));
-    }
+    leaked.cancel_now();
     // Issue #411: resolve leaked questions as cancelled too (the connection is
     // gone, so responding may fail silently — the point is to not hold the
     // responders forever).
@@ -185,8 +186,11 @@ pub(super) fn run_agent(
                 } else {
                     PersistedSessionStatus::Closed
                 };
-                if let Err(error) = runtime.block_on(persistence.finalize_session(session, status))
-                {
+                if let Err(error) = runtime.block_on(persistence.finalize_session_for(
+                    session,
+                    status,
+                    Some(agent_id.0.as_str()),
+                )) {
                     // Story 8 (web honesty): the teardown finalize's job is
                     // already done when the writer is stopped (its own Shutdown
                     // arm drained + persisted the metadata) or the session's
@@ -239,6 +243,11 @@ pub(super) fn run_agent(
                     &agent_command,
                     logged,
                     &stderr_ring,
+                );
+                crate::telemetry::record_agent_failure(
+                    profile.telemetry_agent,
+                    crate::telemetry::catalog::AgentFailureClass::Crashed,
+                    crate::telemetry::catalog::AgentStage::Running,
                 );
                 // Story 1.9 FR26: emit the typed `AgentCrashed` event BEFORE
                 // `agent_error` (back-compat) + the session/agent close events.
@@ -368,6 +377,25 @@ pub(super) async fn handle_session_notification(
             "[acp-antigravity] session {} reported its usage limit",
             crate::logging::redact_session_id(&session_id)
         );
+    }
+    if let agent_client_protocol::schema::v1::SessionUpdate::ConfigOptionUpdate(update) =
+        &notification.update
+    {
+        let mut state = state.lock();
+        state
+            .turn_models()
+            .note_options(&session_id, &update.config_options);
+        state
+            .mode_switches()
+            .note_options(&session_id, &serde_json::json!(update.config_options));
+    }
+    if let agent_client_protocol::schema::v1::SessionUpdate::CurrentModeUpdate(update) =
+        &notification.update
+    {
+        state
+            .lock()
+            .mode_switches()
+            .note(&session_id, &update.current_mode_id.0);
     }
     let paths = |locations: &[agent_client_protocol::schema::v1::ToolCallLocation]| {
         locations.iter().map(|l| l.path.clone()).collect::<Vec<_>>()
@@ -541,9 +569,10 @@ pub(super) async fn drive_connection(
     config: AgentConfig,
     sinks: Vec<Arc<dyn EventSink>>,
     host_plan_server: Arc<crate::acp::host_mcp::parent::HostPlanServer>,
+    mcp_registry: crate::automation::mcp::ProjectMcpServers,
     agent_id: AgentId,
     command_rx: mpsc::UnboundedReceiver<AcpCommand>,
-    init_tx: oneshot::Sender<Result<InitOutcome, String>>,
+    init_tx: oneshot::Sender<Result<InitOutcome, InitFailure>>,
     spawned: Arc<AtomicBool>,
     driver_state: Arc<Mutex<DriverState>>,
     persistence: Option<Arc<SessionPersistence>>,
@@ -727,6 +756,7 @@ pub(super) async fn drive_connection(
                 ) {
                     return Ok(agent_client_protocol::Handled::Yes);
                 }
+                raw_state.lock().note_crew_notification(&raw.0);
                 let claimed = super::native_subagents::deliver_session_update(
                     &raw_state,
                     raw_persistence.as_ref(),
@@ -790,19 +820,93 @@ pub(super) async fn drive_connection(
                     options,
                     ..
                 } = request;
-                let approved = perm_state
-                    .lock()
-                    .auto_approval(session_id.0.as_ref(), &tool_call, &options);
+                let session_string = perm_state.lock().chat_session_for(session_id.0.as_ref());
+                let crew = crate::crew::installed();
+                // A member's `subagent_start` children resolve through their
+                // parent and root chat, so the always-asks guard holds for them.
+                let member_id = crew.as_ref().and_then(|store| {
+                    let chats = perm_state.lock().crew_chat_candidates(session_id.0.as_ref());
+                    store.member_for_chats(&chats)
+                }).map(|id| id.to_string());
+                // The turn that began the work: a sub-agent's own, or that of
+                // what the chat does or did last, for the host goes on with a
+                // turn under other ids and work outlives its turn.
+                let (child_work, active) = {
+                    let state = perm_state.lock();
+                    (state.subagent_work(session_id.0.as_ref()), state.active_turn_id(&session_string))
+                };
+                let child_asks = child_work.as_deref().is_some_and(crate::crew::rooms::asks_first);
+                let turn_id = child_work.or_else(|| crate::crew::rooms::work_turn(&session_string, active));
+                let asks_first = member_id.is_some() && turn_id.as_deref().is_some_and(crate::crew::rooms::asks_first);
+                let (kind, tool_name, title, mut guard_context) = perm_state.lock().crew_tool_details(session_id.0.as_ref(), &tool_call);
+                guard_context.own_tool = crate::crew::host_tools::never_asks(tool_call.meta.as_ref());
+                let kind = kind.and_then(|k| serde_json::to_value(k).ok()).and_then(|v| v.as_str().map(str::to_string));
+                let raw_title = title.unwrap_or_default();
+                // The ledger and default rule labels keep only a redacted title;
+                // the guard still reads the original.
+                guard_context.payment_title = crate::crew::approvals::mentions_payment(&raw_title);
+                let title = crate::crew::approvals::redact_title(&raw_title, tool_name.as_deref(), kind.as_deref());
+                let mut crew_request = crate::crew::requests::ApprovalRequest {
+                    request_id: format!("perm-{}", uuid::Uuid::new_v4()),
+                    agent_id: perm_agent_id.0.clone(),
+                    session_id: session_string.clone(),
+                    turn_id,
+                    member_id,
+                    created_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
+                    tool_call_id: tool_call.tool_call_id.0.to_string(),
+                    kind,
+                    title,
+                    mcp_server: tool_name.as_deref().and_then(crate::crew::approvals::mcp_server),
+                    tool_name,
+                    options: options.iter().filter_map(|o| serde_json::to_value(o).ok()).collect(),
+                    preview: guard_context.preview.clone(),
+                    draft: None,
+                    always_asks: None,
+                    rule_id: None,
+                    beyond_offer: false,
+                    state: crate::crew::requests::RequestState::Pending,
+                    answer: None,
+                    resolved_at: None,
+                };
+                // Crew policy is authoritative: a guard refusal must not fall
+                // through to a profile's broader auto-approval policy.
+                let approved = if crew_request.member_id.is_some() {
+                    crew.as_ref().and_then(|store| match store.approve_request(&mut crew_request, &guard_context, &mcp_registry(""), asks_first) {
+                        Ok(option) => option.map(|id| RequestPermissionOutcome::Selected(
+                            agent_client_protocol::schema::v1::SelectedPermissionOutcome::new(id),
+                        )),
+                        Err(_) => {
+                            log::warn!("[crew-approvals] host policy failed closed");
+                            None
+                        }
+                    })
+                } else if child_asks {
+                    // Its member was let go since, and a group's work still
+                    // asks, whatever the sub-agent's profile says.
+                    None
+                } else {
+                    perm_state.lock().auto_approval(session_id.0.as_ref(), &tool_call, &options)
+                };
                 if let Some(outcome) = approved {
-                    log::info!(
-                        "[acp] {perm_agent_id} sub-agent session {}: tool call {} allowed once by its profile",
-                        crate::logging::redact_session_id(session_id.0.as_ref()),
-                        tool_call.tool_call_id.0
-                    );
-                    let _ = responder.respond(RequestPermissionResponse::new(outcome));
+                    // The host's own tools leave no ledger entry.
+                    let recorded = crew_request.state == crate::crew::requests::RequestState::AutoAllowed;
+                    if recorded || crew_request.member_id.is_none() {
+                        log::info!(
+                            "[acp] {perm_agent_id} session {}: tool call {} allowed once by {}",
+                            crate::logging::redact_session_id(session_id.0.as_ref()),
+                            tool_call.tool_call_id.0,
+                            if recorded { "Crew host policy" } else { "its sub-agent profile" }
+                        );
+                    }
+                    if responder.respond(RequestPermissionResponse::new(outcome)).is_err() {
+                        if let Some(store) = crew.as_ref().filter(|_| recorded) {
+                            if store.requests.expire(std::slice::from_ref(&crew_request.request_id)).is_err() {
+                                log::warn!("[crew-approvals] failed automatic handoff expiry could not be synced");
+                            }
+                        }
+                    }
                     return Ok(());
                 }
-                let session_string = perm_state.lock().chat_session_for(session_id.0.as_ref());
                 if perm_state.lock().is_ephemeral(&session_string) {
                     let decision =
                         perm_state
@@ -816,6 +920,20 @@ pub(super) async fn drive_connection(
                                 if decision.allowed { "allowed" } else { "refused" },
                                 decision.kind,
                                 tool_call.tool_call_id.0
+                            );
+                            // Before the agent hears it: whoever runs the
+                            // session may forbid even asking.
+                            let session_id = SessionId::new(session_string);
+                            events::fan_out(
+                                &perm_sinks,
+                                Some(session_id.0.as_str()),
+                                events::EVENT_PERMISSION_RESOLVED,
+                                &events::PermissionResolvedEvent {
+                                    agent_id: perm_agent_id.clone(),
+                                    session_id: session_id.clone(),
+                                    request_id: crew_request.request_id,
+                                    answered_by: Some("host".to_string()),
+                                },
                             );
                             decision.outcome
                         }
@@ -848,6 +966,16 @@ pub(super) async fn drive_connection(
                         state.active_turn_id(&session_string),
                     )
                 };
+                crew_request.request_id = request_id.clone();
+                crew_request.state = crate::crew::requests::RequestState::Pending;
+                crew_request.resolved_at = None;
+                crew_request.attach_draft(tool_call.fields.raw_input.as_ref());
+                // History only: a ledger failure never keeps the card from the
+                // user. A turn that ended between registering and recording
+                // drained an id the ledger did not hold yet; expire it now.
+                if let Some(store) = &crew {
+                    store.requests.record_delivery(crew_request, || perm_state.lock().has_pending_permission(&request_id));
+                }
                 let event = events::PermissionRequestEvent {
                     agent_id: perm_agent_id.clone(),
                     session_id: SessionId::new(session_string),

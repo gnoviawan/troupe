@@ -22,7 +22,7 @@ use super::ports::{
 use super::sensitivity::{Sensitive, Taint};
 use super::stop::{stopped_error, StopLatch, StopToken};
 use super::{BrowserError, DesktopBrowserHost, ERR_CONFIRMATION};
-use crate::acp::browser_policy::{OriginPattern, ProjectPreapproval};
+use crate::acp::browser_policy::{validate_project_id, OriginPattern, ProjectPreapproval};
 use crate::browser_automation::budgets::{self, Deadline};
 use crate::browser_automation::BrowserCall;
 
@@ -75,6 +75,20 @@ pub struct SensitiveRequest<'a> {
     pub file: Option<TicketFile>,
     pub profile: TabProfile,
     pub deadline: Deadline,
+}
+
+/// Whether an approval can be saved for the chat's project: not for a chat
+/// with none, or one whose project could not be looked up (#3547).
+fn has_project(project_id: &str) -> bool {
+    validate_project_id(project_id).is_ok()
+}
+
+fn consent_options(offer_project: bool) -> &'static [ConsentOption] {
+    if offer_project {
+        &ConsentOption::ALL
+    } else {
+        &ConsentOption::ONCE_OR_DENY
+    }
 }
 
 /// Which pre-approvals a tab's identity honours.
@@ -419,6 +433,7 @@ impl ConsentGate {
         kind: PromptKind,
         origin: CanonicalOrigin,
     ) -> Result<(), BrowserError> {
+        let offer_project = has_project(req.project_id);
         let ticket = TicketRequest {
             id: TicketId::mint(),
             session_id: req.session_id.to_string(),
@@ -429,7 +444,7 @@ impl ConsentGate {
             element: req.element.map(str::to_string),
             file: None,
             profile: req.profile,
-            options: &ConsentOption::ALL,
+            options: consent_options(offer_project),
         };
         let outcome = self
             .permissions
@@ -445,7 +460,9 @@ impl ConsentGate {
             TicketOutcome::Answered(ConsentOption::AllowSession) => self.keep_grant(token, req.session_id, origin),
             TicketOutcome::Answered(ConsentOption::AllowProject) => {
                 token.check()?;
-                self.persist_origin(req.project_id, &origin).await;
+                if offer_project {
+                    self.persist_origin(req.project_id, &origin).await;
+                }
                 self.keep_grant(token, req.session_id, origin)
             }
             TicketOutcome::Answered(ConsentOption::Deny) => Err(confirmation(
@@ -566,7 +583,8 @@ impl ConsentGate {
             .clone();
         let _one_prompt = lock.lock().await;
         token.check()?;
-        let offer_project = scope == PreapprovalScope::Project && !item.pinned;
+        let offer_project =
+            scope == PreapprovalScope::Project && !item.pinned && has_project(req.project_id);
         let ticket = TicketRequest {
             id: TicketId::mint(),
             session_id: req.session_id.to_string(),
@@ -577,11 +595,7 @@ impl ConsentGate {
             element: req.element.map(str::to_string),
             file: req.file.clone().filter(|_| item.class == ActionClass::Upload),
             profile: req.profile,
-            options: if offer_project {
-                &ConsentOption::ALL
-            } else {
-                &ConsentOption::ONCE_OR_DENY
-            },
+            options: consent_options(offer_project),
         };
         let outcome = self
             .permissions

@@ -31,6 +31,8 @@ The builds need glibc 2.35 or newer, which Ubuntu 22.04 and later have. Distribu
 
 The link above gets the latest stable release. For the nightly build, download from `https://github.com/gnoviawan/troupe/releases/download/nightly/$asset` instead.
 
+File search and `@` mentions need [ripgrep](https://github.com/BurntSushi/ripgrep) on the same machine. Install it with your package manager, for example `sudo apt install ripgrep` or `sudo dnf install ripgrep`. The Docker image already includes it.
+
 Move the file to a folder on your `PATH`, such as `~/.local/bin`, so you can run `troupe-server` from anywhere.
 
 Versions before 0.5.0 called the program `termul-server`. If you already run it, you don't need to reinstall: updates replace the `termul-server` file in place, and your service and scripts keep working.

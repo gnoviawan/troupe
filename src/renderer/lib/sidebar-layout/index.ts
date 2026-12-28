@@ -33,3 +33,17 @@ export {
   sameArrangement,
   sidebarLayoutFromProjectPrefs
 } from './view'
+export {
+  compareNames,
+  DEFAULT_RAIL_VIEW,
+  holdOrder,
+  isDefaultRailView,
+  matchRailShow,
+  type RailChatState,
+  type RailView,
+  railView,
+  type SortableChat,
+  type SortableProject,
+  sortChatLayout,
+  sortProjectIds
+} from './view-options'

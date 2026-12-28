@@ -30,7 +30,6 @@ import dev.usetroupe.android.feature.chat.composer.rememberComposerOpening
 import dev.usetroupe.android.feature.chat.transcript.ChatOfflineState
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
 import dev.usetroupe.android.feature.chat.transcript.OFFLINE_PLACEHOLDER
-import dev.usetroupe.android.feature.chat.transcript.TranscriptOverlayBox
 import dev.usetroupe.android.feature.chat.transcript.cards.CardHooks
 import dev.usetroupe.android.feature.chat.transcript.cards.LocalCardHooks
 import dev.usetroupe.android.feature.chat.transcript.markdown.AgentProse
@@ -63,21 +62,18 @@ internal fun ChatScreenPane(app: NavScope) {
     val status by app.vms.chat.status.collectAsStateWithLifecycle()
     val branch by app.vms.chat.branch.collectAsStateWithLifecycle()
     val cover by app.vms.hosts.cover.collectAsStateWithLifecycle()
-    // The transcript's actions sheet draws over the top bar too.
-    TranscriptOverlayBox {
-        Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background).statusBarsPadding()) {
-            ChatTopBar(state = shell, onBack = app.nav::pop, onEvent = app.onShell, status = status, branch = branch)
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                val chat = app.vms.chat
-                val atFirst = remember(chat) { chat.transcript.value.rows.isNotEmpty() }
-                val hasMessages by remember(chat) { chat.transcript.map { it.rows.isNotEmpty() }.distinctUntilChanged() }
-                    .collectAsStateWithLifecycle(atFirst)
-                val offline = cover.unreachable()
-                if (offline != null && !hasMessages) {
-                    OfflineChatPane(chat, offline.hostName) { app.vms.hosts.onOffline(OfflineHostEvent.Retry) }
-                } else {
-                    ChatPane(chat, offline = offline != null)
-                }
+    Column(Modifier.fillMaxSize().background(TroupeTheme.colors.background).statusBarsPadding()) {
+        ChatTopBar(state = shell, onBack = app.nav::pop, onEvent = app.onShell, status = status, branch = branch)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            val chat = app.vms.chat
+            val atFirst = remember(chat) { chat.transcript.value.rows.isNotEmpty() }
+            val hasMessages by remember(chat) { chat.transcript.map { it.rows.isNotEmpty() }.distinctUntilChanged() }
+                .collectAsStateWithLifecycle(atFirst)
+            val offline = cover.unreachable()
+            if (offline != null && !hasMessages) {
+                OfflineChatPane(chat, offline.hostName) { app.vms.hosts.onOffline(OfflineHostEvent.Retry) }
+            } else {
+                ChatPane(chat, offline = offline != null)
             }
         }
     }

@@ -301,6 +301,7 @@ impl State {
         }
         for id in ended {
             self.forget_prompt_turn(&id);
+            self.set_other_turn(&id, None);
         }
     }
 
@@ -766,3 +767,7 @@ fn browser_prompt(capture: &EarlyBrowserOpen) -> Value {
     }
     prompt
 }
+
+#[cfg(test)]
+#[path = "agents_props_tests.rs"]
+mod props_tests;

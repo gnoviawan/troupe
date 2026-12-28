@@ -80,6 +80,9 @@ enum class SteerStage {
     /** Not in the turn. It goes out as a prompt when the turn ends, before the queue. */
     Returned,
 
+    /** The host cannot say whether it was in the turn that ended. It goes out only when its person says so. */
+    Doubt,
+
     /** The agent took it. Its bubble arrives as `user_steer`. */
     Taken,
 }
@@ -122,8 +125,11 @@ data class PromptState(
     fun busy(hostBusy: Boolean): Boolean = running || hostBusy
 }
 
-/** A refused prompt: the wire code (`rate_limited`, `agent_auth_required`, ...) and its message. */
-data class PromptError(val code: String?, val message: String)
+/**
+ * A refused prompt: the wire code (`rate_limited`, `agent_auth_required`, ...) and its message. [unsure]: nobody
+ * refused it. The connection gave up on it, and the computer can have it all the same.
+ */
+data class PromptError(val code: String?, val message: String, val unsure: Boolean = false)
 
 /** The result of [ChatActions.submit]. */
 sealed interface SubmitResult {
@@ -150,6 +156,8 @@ sealed interface SubmitResult {
  *   `src/renderer/stores/acp-store/slices/prompt-steer.ts`. A lost answer shows no failure: a steer
  *   the host recorded is done, any other goes out when the turn ends. The queue waits while a
  *   steer's answer is out, so an older message never overtakes it.
+ * - **Picks** of a model or a mode come first: the queue waits until the agent has them, and pauses with
+ *   the reason when it did not take one.
  * - **Hold** keeps everything in the queue while the chat goes to another agent ([AccountMoves]).
  */
 internal class PromptQueue(
@@ -160,8 +168,12 @@ internal class PromptQueue(
     private val idFactory: () -> String,
     turnEnds: Flow<TurnEnded>?,
     private val hostBusy: (SessionId) -> Boolean,
-    /** Whether the host recorded this steer as part of the chat; null when it could not be asked. */
-    private val steerLanded: suspend (chatId: SessionId, steerId: String) -> Boolean?,
+    /** What the host has of the chat, looked up for the message of this steer; null when it could not be asked. */
+    private val steerLanded: suspend (chatId: SessionId, steerId: String) -> Recorded?,
+    /** Whether the chat shows a pick its agent does not have yet. */
+    private val picksPending: (SessionId) -> Boolean,
+    /** Waits until the agent has them. Why the next prompt may not go out, when the agent did not take one. */
+    private val pickRefusal: suspend (SessionId) -> String?,
 ) {
     private val chats = ConcurrentMap<String, Chat>()
 
@@ -180,9 +192,9 @@ internal class PromptQueue(
      * Sends [text], or [blocks] when the prompt carries more than text, or queues it when the chat
      * is busy. A prompt with neither is rejected before any frame goes out. The send itself runs in
      * [scope]: `send_prompt` answers only when the turn ends, so blocking the caller until then
-     * would freeze the composer. A caller-minted [turnId] is sent as is: the host's echo then carries
-     * it, so a screen that already shows the message knows it again. A queued prompt gets a fresh one
-     * when it goes out.
+     * would freeze the composer. A caller-minted [turnId] is sent as is, also when the prompt waits in
+     * the queue first or comes back into it: the host's echo carries it, so whoever has the message
+     * knows it again. What waits since a turn that did not go well goes out before it.
      */
     fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null, turnId: TurnId? = null): SubmitResult {
         val body = text.trim()
@@ -190,12 +202,14 @@ internal class PromptQueue(
         if (body.isEmpty() && wire == null) return SubmitResult.Rejected("empty_prompt", "Type a message first.")
         val chat = entry(chatId)
         val current = chat.state.value
-        if (chat.busy || current.route == PromptRoute.Held) {
-            val queued = QueuedPrompt(idFactory(), body, clock(), wire)
-            chat.state.value = current.copy(queued = current.queued + queued, route = current.routeWith(agentId))
+        val turn = turnId ?: TurnId(idFactory())
+        val waits = chat.busy || current.route == PromptRoute.Held
+        if (waits || current.queued.isNotEmpty()) {
+            val queued = QueuedPrompt(turn.value, body, clock(), wire)
+            chat.state.value = current.copy(queued = current.queued + queued, route = if (waits) current.routeWith(agentId) else PromptRoute.Open(agentId))
+            if (!waits) chat.flush()
             return SubmitResult.Queued(queued.id, current.queued.size)
         }
-        val turn = turnId ?: TurnId(idFactory())
         chat.state.value = current.copy(running = true, turnId = turn, route = PromptRoute.Open(agentId), lastError = null)
         scope.launch { chat.dispatch(agentId, body, wire, turn) }
         return SubmitResult.Sent(turn)
@@ -204,14 +218,15 @@ internal class PromptQueue(
     /**
      * Sends a message into the running turn (`steer_prompt`), so the agent reads it without the turn
      * ending. Null when nothing runs, or the chat is held: the message is then a normal prompt.
+     * [id] is the caller's name for the message, as the turn id of [submit] is.
      */
-    fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null): SubmitResult? {
+    fun steer(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null, id: TurnId? = null): SubmitResult? {
         val body = text.trim()
         val wire = blocks?.takeIf { it.wire.isNotEmpty() }
         if (body.isEmpty() && wire == null) return SubmitResult.Rejected("empty_prompt", "Type a message first.")
         val chat = entry(chatId)
         if (!chat.busy || chat.state.value.route == PromptRoute.Held) return null
-        val item = QueuedPrompt(idFactory(), body, clock(), wire)
+        val item = QueuedPrompt(id?.value ?: idFactory(), body, clock(), wire)
         chat.steer(agentId, item)
         return SubmitResult.Steering(item.id)
     }
@@ -225,6 +240,11 @@ internal class PromptQueue(
         val agentId = current.agentId ?: agents.agentFor(chatId)?.id ?: return
         chat.state.value = current.copy(queued = current.queued - item)
         chat.steer(agentId, item)
+    }
+
+    /** [chatId] stopped working. For a chat that is not open this is all there is of another device's turn end. */
+    fun idle(chatId: SessionId) {
+        chats[chatId.value]?.flush()
     }
 
     /** Keeps [chatId]'s prompts in the queue while the chat goes to another agent, until [sendFirst], [release] or [pause]. */
@@ -257,10 +277,13 @@ internal class PromptQueue(
         entry(chatId).state.update { if (it.route == PromptRoute.Held) it.copy(route = PromptRoute.Paused) else it }
     }
 
-    /** Removes a queued prompt the user took back. */
+    /** Removes a queued prompt the user took back, or a steer in [SteerStage.Doubt] that somebody else keeps now. */
     fun cancel(chatId: SessionId, queuedId: String) {
         val flow = chats[chatId.value]?.state ?: return
-        flow.value = flow.value.copy(queued = flow.value.queued.filterNot { it.id == queuedId })
+        flow.value = flow.value.copy(
+            queued = flow.value.queued.filterNot { it.id == queuedId },
+            steering = flow.value.steering.filterNot { it.prompt.id == queuedId && it.stage == SteerStage.Doubt },
+        )
     }
 
     /**
@@ -311,6 +334,9 @@ internal class PromptQueue(
         /** The turn ended while a steer's answer was out; the queue goes on once that settles. */
         private var flushWaits = false
 
+        /** The last turn that was tried once more by itself ([requeue]). */
+        private var retried: TurnId? = null
+
         val busy: Boolean get() = state.value.running || hostBusy(id)
 
         fun clear() {
@@ -319,13 +345,14 @@ internal class PromptQueue(
         }
 
         /**
-         * A turn ended. Our own turn clears the running flag; any turn end also releases a queue that
-         * was waiting on the chat's busy flag (another device's turn, or a `rate_limited` requeue).
+         * A turn ended. Our own turn clears the running flag; an end that does not say whose it was is not
+         * ours, which has a name. Any turn end also releases a queue that was waiting on the chat's busy
+         * flag (another device's turn, or a `rate_limited` requeue).
          * A premature release only sends early, and the host answers `rate_limited` again.
          */
         fun onTurnEnded(turnId: TurnId?) {
             val current = state.value
-            if (current.running && (turnId == null || current.turnId == null || turnId == current.turnId)) {
+            if (current.running && (current.turnId == null || turnId == current.turnId)) {
                 finish(current.turnId)
             }
             flush()
@@ -351,21 +378,21 @@ internal class PromptQueue(
             }
             val error = reply.errOrNull()
             if (error != null) {
-                fail(turn, error.code.value, error.message)
+                fail(turn, error.code.value, error.message, unsure = error.code.value in UNCERTAIN)
                 return
             }
             when (reply.requestFailureOrNull()) {
                 // The socket journals the command and resends it with the same turn id; a
                 // `prompt_complete` in the replay, or `Expired`, settles it.
                 RequestFailure.Timeout, RequestFailure.Closed -> Unit
-                else -> fail(turn, null, reply.failureText())
+                else -> fail(turn, null, reply.failureText(), unsure = true)
             }
         }
 
         private fun requeue(turn: TurnId, text: String, blocks: PromptBlocks?) {
             val current = state.value
             if (current.turnId != turn) return
-            val head = QueuedPrompt(idFactory(), text, clock(), blocks)
+            val head = QueuedPrompt(turn.value, text, clock(), blocks)
             // Back to the head of the queue; it goes out when the turn that refused it ends
             // (`prompt_complete`), not now: an immediate retry would spin against a busy host.
             state.value = current.copy(
@@ -373,15 +400,22 @@ internal class PromptQueue(
                 turnId = null,
                 queued = listOf(head) + current.queued,
             )
+            // That turn can have ended before this answer was read. Then no end comes any more, so it tries once by itself.
+            if (hostBusy(id) || retried == turn) return
+            retried = turn
+            scope.launch {
+                delay(RETRY_MS)
+                if (!busy) flush()
+            }
         }
 
-        private fun fail(turn: TurnId, code: String?, message: String?) {
+        private fun fail(turn: TurnId, code: String?, message: String?, unsure: Boolean) {
             val current = state.value
             if (current.turnId != turn) return
             state.value = current.copy(
                 running = false,
                 turnId = null,
-                lastError = PromptError(code, message ?: "The prompt was not sent."),
+                lastError = PromptError(code, message ?: "The prompt was not sent.", unsure),
             )
         }
 
@@ -406,9 +440,14 @@ internal class PromptQueue(
                 flushWaits = true
                 return
             }
+            if (current.route is PromptRoute.Open && (current.queued.isNotEmpty() || current.steering.any { it.stage == SteerStage.Returned }) && picksPending(id)) {
+                if (!flushWaits) scope.launch { settlePicks() }
+                flushWaits = true
+                return
+            }
             flushWaits = false
             val waiting = current.steering.filter { it.stage == SteerStage.Returned }.map { it.prompt } + current.queued
-            val rested = current.copy(queued = waiting, steering = emptyList())
+            val rested = current.copy(queued = waiting, steering = current.steering.filter { it.stage == SteerStage.Doubt })
             val next = waiting.firstOrNull()
             // Who has the chat now, not who had it when the prompt was queued.
             val agentId = (current.route as? PromptRoute.Open)?.let { agents.agentFor(id)?.id ?: it.agentId }
@@ -416,7 +455,7 @@ internal class PromptQueue(
                 state.value = rested
                 return
             }
-            val turn = TurnId(idFactory())
+            val turn = TurnId(next.id)
             state.value = rested.copy(
                 running = true,
                 turnId = turn,
@@ -461,7 +500,7 @@ internal class PromptQueue(
                     if (state.value.route == PromptRoute.Held || stop(id) == StopResult.Idle || !busy) flush()
                 }
                 error == null || error.code.value in UNCERTAIN -> settle(item.id, SteerStage.Unconfirmed)
-                steerLanded(id, item.id) == true -> settle(item.id, null)
+                TranscriptFold.steerKey(item.id) in steerLanded(id, item.id)?.keys.orEmpty() -> settle(item.id, null)
                 else -> refuse(item, PromptError(error.code.value, error.message))
             }
         }
@@ -483,30 +522,40 @@ internal class PromptQueue(
             flush()
         }
 
+        private suspend fun settlePicks() {
+            val refusal = pickRefusal(id) ?: return flushIfItWaits()
+            flushWaits = false
+            state.update {
+                it.copy(route = if (it.route is PromptRoute.Open) PromptRoute.Paused else it.route, lastError = PromptError(null, refusal))
+            }
+        }
+
         /** The turn is over, so a steer without an answer is in the chat now or never went in. */
         private suspend fun settleLost(lost: List<SteeringPrompt>) {
-            val landed = lost.map { it.prompt.id }.filter { landed(it) }
-            val unsettled = lost.map { it.prompt.id }
+            val stages = lost.associate { it.prompt.id to lookedUp(it.prompt.id) }
             val current = state.value
             state.value = current.copy(
                 steering = current.steering.mapNotNull {
-                    when (it.prompt.id) {
-                        in landed -> null
-                        in unsettled -> it.copy(stage = SteerStage.Returned)
-                        else -> it
-                    }
+                    if (it.prompt.id in stages) stages[it.prompt.id]?.let { stage -> it.copy(stage = stage) } else it
                 },
             )
             flushIfItWaits()
         }
 
-        /** Asks until the host answers: a steer that is taken for lost by mistake would reach the agent twice. */
-        private suspend fun landed(steerId: String): Boolean {
+        /**
+         * Asks until the host answers: a steer that is taken for lost by mistake would reach the agent twice.
+         * Null when the chat has it.
+         */
+        private suspend fun lookedUp(steerId: String): SteerStage? {
             while (steers(steerId)) {
-                steerLanded(id, steerId)?.let { return it }
-                delay(ASK_AGAIN_MS)
+                val there = steerLanded(id, steerId)
+                when {
+                    there == null -> delay(ASK_AGAIN_MS)
+                    TranscriptFold.steerKey(steerId) in there.keys -> return null
+                    else -> return if (there.known) SteerStage.Returned else SteerStage.Doubt
+                }
             }
-            return false
+            return SteerStage.Returned
         }
 
         /** The host refused the steer: the message waits first in the queue, and nothing goes out by itself. */
@@ -536,7 +585,9 @@ internal class PromptQueue(
 
         const val ASK_AGAIN_MS = 3_000L
 
-        /** Answers after which the steer may still be in the turn (`isOutcomeUncertainError`, `lib/acp-transport/types.ts`). */
+        const val RETRY_MS = 1_000L
+
+        /** Answers after which the message may still be in the chat (`isOutcomeUncertainError`, `lib/acp-transport/types.ts`). */
         val UNCERTAIN = setOf("timeout", "closed", "agent_crashed", "unauthorized", "outcome_unknown", "command_in_progress")
     }
 }

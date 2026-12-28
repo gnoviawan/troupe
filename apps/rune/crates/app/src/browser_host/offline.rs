@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use theme::icons as i;
 use troupe_protocol::ws::WsError;
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_BASE_MEDIUM, TEXT_SM, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::state::{PortProbe, ProbeKind};
@@ -447,7 +447,6 @@ impl State {
         } else {
             ButtonSize::Sm
         };
-        let title = if phone { 18.0 } else { 16.0 };
         let mut actions = row().gap(8.0).items_center();
         let has_folder = self.browser.panes.get(tab_id).is_some_and(|rt| {
             self.session.projects.store.projects.iter().any(|p| {
@@ -488,18 +487,18 @@ impl State {
                             .gap(4.0)
                             .child(
                                 text(format!("Cannot connect to {}", error.host))
-                                    .font(sans(title, 500.0, 24.0))
+                                    .font(TEXT_BASE_MEDIUM)
                                     .color(c.foreground),
                             )
                             .child(
                                 text(message)
-                                    .font(sans(14.0, 400.0, 20.0))
+                                    .font(TEXT_SM)
                                     .color(c.muted_foreground),
                             ),
                     )
                     .child(
                         text(code)
-                            .font(mono(12.0, 400.0, 16.0))
+                            .font(MONO_XS)
                             .color(c.muted_foreground),
                     ),
             )
@@ -515,7 +514,7 @@ impl State {
                         text(format!(
                             "Waiting for port {port}. Reloads automatically when ready."
                         ))
-                        .font(sans(12.0, 500.0, 16.0))
+                        .font(TEXT_XS_MEDIUM)
                         .color(c.muted_foreground),
                     ),
             );

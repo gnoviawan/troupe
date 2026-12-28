@@ -441,8 +441,8 @@ export function QuestionPanelFooter({
 
 /** `↑↓ move · 1–N pick · esc close`, hidden on touch screens. */
 export function QuestionShortcuts({ count }: { count: number }): React.JSX.Element {
-  const hints: Array<[string, string]> = [
-    ['↑↓', 'move'],
+  const hints: Array<[string | readonly string[], string]> = [
+    [['up', 'down'], 'move'],
     [count > 1 ? `1–${count}` : '1', 'pick'],
     ['esc', 'close']
   ]
@@ -453,7 +453,7 @@ export function QuestionShortcuts({ count }: { count: number }): React.JSX.Eleme
     >
       {hints.map(([key, word]) => (
         <span key={word} className="flex shrink-0 items-center gap-1.5">
-          <Kbd className="flex h-5 min-w-5 items-center justify-center bg-muted px-1.5">{key}</Kbd>
+          <Kbd keys={key} />
           <span className="text-2xs text-muted-foreground/70">{word}</span>
         </span>
       ))}

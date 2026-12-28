@@ -135,6 +135,7 @@ async fn run_mock(mode: &str) -> Option<Vec<(String, Value)>> {
         content: blocks.clone(),
         record_content: blocks,
         turn_id: Some("t1".to_string()),
+        origin: crate::web::prompt_turn::TurnOrigin::User,
     };
     let turn = async {
         match accept_prompt_turn(&acp, &relay, request).await {

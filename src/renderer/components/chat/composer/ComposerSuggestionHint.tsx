@@ -41,7 +41,7 @@ export function ComposerSuggestionHint({
         </Button>
       ) : (
         <span aria-hidden="true" className="flex shrink-0">
-          <Kbd className="px-1.5 py-0.5">Tab</Kbd>
+          <Kbd keys="tab" />
         </span>
       )}
       <span className="sr-only" aria-live="polite">

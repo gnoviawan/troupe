@@ -1,6 +1,7 @@
 package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,6 +14,10 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.usetroupe.android.core.design.TroupeTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -163,6 +168,24 @@ class AgentSheetVoiceTest {
         composeRule.onNodeWithText("run the tests", useUnmergedTree = true).assertExists()
         composeRule.onAllNodesWithText("ID", useUnmergedTree = true).assertCountEquals(1)
         tap("voice-use")
+        assertEquals(listOf<LauncherEvent>(LauncherEvent.DraftChanged(ComposerDraft("Now run the tests"))), asked)
+    }
+
+    @Test
+    fun wordsAreInTheDraftBeforeThePhoneTurns() {
+        val page = object : LifecycleOwner {
+            override val lifecycle = LifecycleRegistry.createUnsafe(this)
+        }
+        page.lifecycle.currentState = Lifecycle.State.RESUMED
+        val asked = mutableListOf<LauncherEvent>()
+        val voice = StaticVoiceInput(VoicePhase.Listening(text = "run the", partial = "tests"), PickerFakes.dictationLanguages)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides page) {
+                TroupeTheme(dark = true, reducedMotion = true) { HomeComposer(PickerFakes.newChat.copy(draft = ComposerDraft("Now")), onEvent = { asked += it }, voice = voice) }
+            }
+        }
+        composeRule.runOnIdle { page.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_STOP) }
+        composeRule.waitForIdle()
         assertEquals(listOf<LauncherEvent>(LauncherEvent.DraftChanged(ComposerDraft("Now run the tests"))), asked)
     }
 

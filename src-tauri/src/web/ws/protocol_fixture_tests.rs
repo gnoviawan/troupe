@@ -153,6 +153,20 @@ fn every_ws_reply_is_written_as_recorded() {
     }
 }
 
+/// `reply`, as a handler wrote it, is the refusal the fixture `name` records,
+/// and the contract type reads it.
+pub(crate) fn assert_refusal(name: &str, reply: &WsReply) {
+    let (_, frame, _) = fixtures("ws-reply.json")
+        .into_iter()
+        .find(|(known, ..)| known == name)
+        .unwrap_or_else(|| panic!("no fixture {name}"));
+    let text = serde_json::to_string(reply).expect("the host writes JSON");
+    let written: Value = serde_json::from_str(&text).expect("the host writes JSON");
+    assert_eq!(written["err"], frame["err"], "{name}");
+    serde_json::from_str::<troupe_protocol::ws::WsServerFrame>(&text)
+        .unwrap_or_else(|e| panic!("{name}: a client cannot read the refusal: {e}"));
+}
+
 fn sequenced(frame: &Value) -> SequencedEvent {
     SequencedEvent::new(
         frame["sid"].as_str().map(str::to_string),

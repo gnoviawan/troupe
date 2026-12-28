@@ -7,6 +7,7 @@ import { OfflineHostScreen } from '@/components/OfflineHostScreen'
 import { Onboarding } from '@/components/onboarding/Onboarding'
 import { useOnboardingGate } from '@/components/onboarding/onboarding-gate'
 import { RemotePolicyOffScreen } from '@/components/RemotePolicyOffScreen'
+import { PrivacyNoticeCard } from '@/components/settings/privacy/PrivacyNoticeCard'
 import { HostedFleetLobby } from '@/components/settings/troupe-connect/HostedFleetLobby'
 import { HostedLinkConfirm } from '@/components/settings/troupe-connect/HostedLinkConfirm'
 import { ShellFrame } from '@/components/shell/ShellFrame'
@@ -514,6 +515,7 @@ export default function WorkspaceLayout(): React.JSX.Element {
       <div className={offlineOverlay ? 'hidden' : 'contents'}>{shell}</div>
       {offlineOverlay ? <OfflineHostScreen hostId={activeHostId} /> : null}
       {showHostedDisconnectBar && <BackToComputersBar />}
+      {offlineOverlay ? null : <PrivacyNoticeCard />}
       <CanvasMountLayer key="canvas-mount-layer" />
     </>
   )

@@ -155,6 +155,7 @@ fn fan_out_and_pairing_publish_to_registered_listener() {
         public_spki: "pub".to_string(),
         credential_hash: "hash".to_string(),
         revoked: false,
+        can_approve: None,
         approval_code_hash: None,
         origin: DeviceOrigin::Paired,
         legacy_device_id: None,
@@ -217,4 +218,37 @@ fn agent_event_sanitizes_and_truncates_oversized_chat_title_once() {
     )
     .expect("question event");
     assert_eq!(blank.chat_title, None);
+}
+
+#[test]
+fn permission_events_carry_the_tool_title_and_exact_once_option_ids() {
+    let event = events::agent_event(
+        Some("chat-2"),
+        EVENT_PERMISSION_REQUEST,
+        &json!({
+            "requestId": "perm-options",
+            "toolCall": {"title": "  Run\ttests  "},
+            "options": [
+                {"optionId": "allow-always", "kind": "allow_always"},
+                {"optionId": "allow-once", "kind": "allow_once"},
+                {"optionId": "reject-once", "kind": "reject_once"},
+                {"optionId": "reject-always", "kind": "reject_always"}
+            ]
+        }),
+        None,
+    )
+    .expect("permission event");
+    let details = event.permission.expect("permission details");
+    assert_eq!(details.tool_title.as_deref(), Some("Run tests"));
+    assert_eq!(details.allow_once.as_deref(), Some("allow-once"));
+    assert_eq!(details.reject_once.as_deref(), Some("reject-once"));
+
+    let finished = events::agent_event(
+        Some("chat-2"),
+        EVENT_PROMPT_COMPLETE,
+        &json!({"stopReason": "end_turn", "turnId": "turn-1"}),
+        None,
+    )
+    .expect("finished event");
+    assert_eq!(finished.permission, None);
 }

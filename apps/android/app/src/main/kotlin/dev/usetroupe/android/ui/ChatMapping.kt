@@ -25,6 +25,7 @@ import dev.usetroupe.android.core.model.AgentBrandColor
 import dev.usetroupe.android.core.model.PermissionOptionKind
 import dev.usetroupe.android.core.model.SessionConfigOption
 import dev.usetroupe.android.core.model.ToolKind
+import dev.usetroupe.android.drafts.Outbox
 import dev.usetroupe.android.feature.chat.composer.AgentChoice
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
 import dev.usetroupe.android.feature.chat.composer.AgentOption
@@ -46,6 +47,7 @@ import dev.usetroupe.android.feature.chat.composer.PermissionKind
 import dev.usetroupe.android.feature.chat.composer.PermissionRequest
 import dev.usetroupe.android.feature.chat.composer.QuestionOption as UiQuestionOption
 import dev.usetroupe.android.feature.chat.composer.QuestionStep
+import dev.usetroupe.android.feature.chat.composer.preselect
 import dev.usetroupe.android.feature.chat.composer.QueuedPrompt as UiQueuedPrompt
 import dev.usetroupe.android.feature.chat.composer.ViewOnlyCard
 import dev.usetroupe.android.feature.chat.transcript.ChatPhase
@@ -278,7 +280,7 @@ object ChatMapping {
     /**
      * An agent question as the composer's question panel draws it: one step, since a
      * `question_request` carries one question (`AskUserQuestion.tsx` renders it as a one-step
-     * stepper). The panel reads a "(Recommended)" label suffix itself.
+     * stepper). The panel reads a "(Recommended)" label suffix itself. A single choice comes with a pick.
      */
     fun question(card: QuestionCard): AgentQuestion = AgentQuestion(
         requestId = card.questionId,
@@ -288,7 +290,7 @@ object ChatMapping {
                 options = card.options.map { UiQuestionOption(it.value, it.label, it.description) },
                 multiSelect = card.multiSelect,
                 allowFreeText = card.allowFreeText,
-            ),
+            ).preselect(),
         ),
     )
 
@@ -360,12 +362,21 @@ object ChatMapping {
                 data = turnError.providerCode,
             )
         }
-        val sendError = prompt.lastError ?: return null
+        // What nobody refused is asked about ([Outbox]), and its row says so.
+        val sendError = prompt.lastError?.takeUnless { it.unsure } ?: return null
         return ComposerNotice.TurnError(message = sendError.message, code = sendError.code)
     }
 
-    /** The queue of [prompt], and behind it the messages whose named chats are still being read. */
-    fun queue(prompt: PromptState, reading: List<QueuedPrompt>): List<UiQueuedPrompt> = prompt.queued.map { it.row() } + reading.map { it.row(reading = true) }
+    /** The queue of [prompt] between what is [held] because it is not on its way and the messages whose named chats are still being read. */
+    fun queue(prompt: PromptState, reading: List<QueuedPrompt>, held: List<Outbox.Message> = emptyList()): List<UiQueuedPrompt> =
+        held.map { it.row() } + prompt.queued.map { it.row() } + reading.map { it.row(reading = true) }
+
+    private fun Outbox.Message.row(): UiQueuedPrompt {
+        val asking = wait == Outbox.Wait.Computer
+        val textOnly = draft.attachments.isEmpty()
+        val row = prompt?.let { QueuedPrompt(id, it.text, createdAt = 0, blocks = it.blocks).row() } ?: UiQueuedPrompt(id, summary = draft.readableText())
+        return row.copy(textOnly = textOnly && !asking, editText = draft.displayText(), held = true, asking = asking, doubt = wait == Outbox.Wait.Doubt)
+    }
 
     private fun QueuedPrompt.row(reading: Boolean = false) =
         UiQueuedPrompt(id = id, summary = preview, textOnly = textOnly, editText = displayText, reading = reading)

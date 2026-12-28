@@ -22,6 +22,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.usetroupe.android.core.design.DarkBars
+import dev.usetroupe.android.core.design.LocalDarkBars
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.composer.LocalDictationSettings
 import dev.usetroupe.android.feature.chat.composer.dictationLanguageName
@@ -75,7 +77,8 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val dark = c.appearance.mode.collectAsStateWithLifecycle().value.isDark(isSystemInDarkTheme())
-            LaunchedEffect(dark) { followTheme(dark) }
+            val darkBars = remember { DarkBars() }
+            LaunchedEffect(dark, darkBars.status, darkBars.navigation) { followTheme(dark || darkBars.status, dark || darkBars.navigation) }
             TroupeTheme(dark = dark) {
                 val hostsVm = viewModel {
                     HostsViewModel(
@@ -137,7 +140,7 @@ class MainActivity : ComponentActivity() {
                             dictationLanguage = c.dictation.language.map { dictationLanguageName(applicationContext, it) },
                         )
                     },
-                    files = viewModel { FilesViewModel(c.sessions, computerName = { shellVm.state.value.host?.name }) },
+                    files = viewModel { FilesViewModel(c.sessions, computerName = { shellVm.state.value.host?.name }, drafts = c.drafts) },
                     github = viewModel { GithubViewModel(c.sessions, computerName = { shellVm.state.value.host?.name }) },
                     terminal = viewModel { TerminalViewModel(c.sessions, c.terminals, c.terminalNotes, shellVm.state) },
                     notifications = viewModel {
@@ -149,7 +152,11 @@ class MainActivity : ComponentActivity() {
                     // A cold start from a pairing link; a recreated activity already handled it.
                     if (savedInstanceState == null) intent?.let(::handleLink)
                 }
-                CompositionLocalProvider(LocalDictationSettings provides c.dictation, LocalMediaLoader provides vms.chat.mediaLoader) {
+                CompositionLocalProvider(
+                    LocalDictationSettings provides c.dictation,
+                    LocalMediaLoader provides vms.chat.mediaLoader,
+                    LocalDarkBars provides darkBars,
+                ) {
                     TroupeApp(
                         vms = vms,
                         lastChat = { c.appState.load().chatId },
@@ -175,14 +182,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Status and navigation bar icons that read on the theme's background. */
-    private fun followTheme(dark: Boolean) {
-        val bars = if (dark) {
-            SystemBarStyle.dark(Color.TRANSPARENT)
-        } else {
-            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
-        }
-        enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+    /** Status and navigation bar icons that read on what is behind them: the theme's background, or a scrim. */
+    private fun followTheme(darkStatus: Boolean, darkNavigation: Boolean) {
+        fun bar(dark: Boolean) = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = bar(darkStatus), navigationBarStyle = bar(darkNavigation))
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -37,6 +37,7 @@ import dev.usetroupe.android.core.data.composer.SentAttachment
 import dev.usetroupe.android.core.data.composer.SentMedia
 import dev.usetroupe.android.core.data.composer.editableAttachments
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.sheet.SheetLayer
 import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.feature.chat.composer.ComposerScreen
 import dev.usetroupe.android.feature.chat.composer.HomePage
@@ -46,7 +47,6 @@ import dev.usetroupe.android.feature.chat.composer.rememberComposerOpening
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
 import dev.usetroupe.android.feature.chat.transcript.TranscriptFakes
-import dev.usetroupe.android.feature.chat.transcript.TranscriptOverlayBox
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
 import org.junit.Assert.assertFalse
 import org.junit.Rule
@@ -149,7 +149,7 @@ class SentAttachmentsTest {
         var left = false
         composeRule.setContent {
             TroupeTheme(dark = true, reducedMotion = true) {
-                TranscriptOverlayBox(Modifier.background(TroupeTheme.colors.terminalBg)) {
+                SheetLayer(Modifier.background(TroupeTheme.colors.terminalBg)) {
                     Column(Modifier.fillMaxSize()) {
                         Text(
                             "Back to chats",

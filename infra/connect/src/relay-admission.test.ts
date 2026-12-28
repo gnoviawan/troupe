@@ -5,6 +5,7 @@ import {
   hostRelayAuthTranscript,
   signP256Transcript
 } from './crypto'
+import { fakeRelayState, installFakeWebSocketPair } from './hibernation-fake'
 import {
   INTERNAL_CLIENT_ADDRESS_HEADER,
   INTERNAL_CLIENT_CLASS_HEADER,
@@ -223,22 +224,6 @@ describe('relay client admission (pairing over the relay)', () => {
 })
 
 /** Fake Workers `WebSocketPair`: each pair's server side records its listeners. */
-function installFakeWebSocketPair(): () => void {
-  const prev = (globalThis as Record<string, unknown>).WebSocketPair
-  ;(globalThis as Record<string, unknown>).WebSocketPair = class {
-    0 = {}
-    1 = {
-      accept: () => {},
-      send: () => {},
-      close: () => {},
-      addEventListener: () => {}
-    }
-  }
-  return () => {
-    ;(globalThis as Record<string, unknown>).WebSocketPair = prev
-  }
-}
-
 /** Status of a DO upgrade: Bun refuses to build a 101 Response, so a throw means "admitted". */
 async function doUpgradeStatus(room: RelayHostRoom, path: string, headers: Record<string, string>) {
   const res = await room
@@ -357,13 +342,7 @@ describe('worker edge: relay client classification', () => {
   test('the relay room DO enforces the per-address cap and keeps the session budget free', async () => {
     const restore = installFakeWebSocketPair()
     try {
-      const room = new RelayHostRoom({
-        id: { toString: () => 'do-host' },
-        storage: {
-          sql: { exec: () => ({ toArray: () => [] }) },
-          transactionSync: <T>(fn: () => T) => fn()
-        }
-      } as unknown as ConstructorParameters<typeof RelayHostRoom>[0])
+      const room = new RelayHostRoom(fakeRelayState('do-host'))
       expect(await doUpgradeStatus(room, '/v1/relay/do-host/host', {})).toBe(101)
 
       const anonHeaders = (address: string) => ({

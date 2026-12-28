@@ -23,6 +23,8 @@ Never `text-[Npx]`. Use the scale below. `tabular-nums` on every value that chan
 | `text-3xs` | 12px | Status badges, settings footnotes |
 | `text-4xs` | 12px | Git ref chips (`GitHistoryPanel` `RefChip`) |
 
+The Rune client names its steps in `apps/rune/crates/ui/src/type_.rs`. `MONO_CODE` (Paper Mono 18/28, 600) is only for a one-time code the reader types on another device.
+
 Never go below 12px. `text-2xs`, `text-3xs`, and `text-4xs` share that size. Weight and color carry the difference. Paper Mono has no italic, so comments and emphasis stay upright.
 
 ## Phone text floor is 15px

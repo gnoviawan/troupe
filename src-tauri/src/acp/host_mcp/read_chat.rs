@@ -2,9 +2,9 @@
 //! reads, oldest message first, one page at a time. The parent loads the
 //! chat's durable records (`parent/read_chat.rs`); everything here is pure.
 //!
-//! Durable records keep no tool titles, arguments or output (see
-//! `normalize_durable_payload`), so a tool call shows as its kind, any
-//! changed file paths and its status.
+//! Durable records keep no tool arguments or output (see
+//! `normalize_durable_payload`), and their titles stay out of this text, so a
+//! tool call shows as its kind, its file paths and its status.
 
 use std::collections::HashMap;
 

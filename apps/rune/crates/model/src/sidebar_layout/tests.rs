@@ -185,3 +185,26 @@ fn folding_an_unplaced_project_keeps_the_project_order() {
     assert_eq!(layout.projects["c"].key, key);
     assert_eq!(layout_projects(&layout, &order).ungrouped, ["c", "a", "b"]);
 }
+
+/// The record React writes (`JSON.stringify` of `parseSidebarLayout`); `parse-wire.test.ts`
+/// pins the React half against the same file.
+const REACT_RECORD: &str = include_str!("../../../../../../tools/parity/fixtures/sidebar-layout/archived-record.json");
+
+#[test]
+fn a_record_written_by_rune_is_the_value_react_sends_back() {
+    let react: serde_json::Value = serde_json::from_str(REACT_RECORD).expect("fixture");
+    let layout = parse(&react);
+    assert_eq!(layout.chats["chat-archived"].archived_at, Some(1_797_780_454_787.0));
+    // Strict `serde_json` equality, as the host compared a `shared/cas` `expected`: an epoch ms
+    // written as `…787.0` would never match the `…787` React parsed and sends back.
+    assert_eq!(serde_json::to_value(&layout).expect("json"), react);
+    let text = serde_json::to_string(&layout).expect("json");
+    assert!(text.contains(r#""archivedAt":1797780454787}"#), "{text}");
+}
+
+#[test]
+fn a_fractional_archived_at_stays_a_float() {
+    let mut layout = Layout::default();
+    apply(&mut layout, &Op::SetArchived { id: "c".into(), archived: true, at: 5.5 });
+    assert_eq!(serde_json::to_value(&layout).expect("json")["chats"]["c"]["archivedAt"], json!(5.5));
+}

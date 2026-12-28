@@ -116,6 +116,9 @@ fn every_ws_request_round_trips() {
             WsRequestType::DevicesApprove => drop(round_trip::<DevicesApprovePayload>(&label, body)),
             WsRequestType::DevicesReject => drop(round_trip::<DevicesRejectPayload>(&label, body)),
             WsRequestType::DevicesSetAccess => drop(round_trip::<DevicesSetAccessPayload>(&label, body)),
+            WsRequestType::DeviceSetCanApprove => {
+                drop(round_trip::<DeviceSetCanApprovePayload>(&label, body));
+            }
             WsRequestType::DevicesRequestChanges => {
                 let _ = round_trip::<DevicesRequestChangesPayload>(&label, body);
             }
@@ -149,6 +152,7 @@ fn check_reply_payload(name: &str, label: &str, body: &Value) {
         "devices.approve" => drop(round_trip::<DevicePublic>(label, body)),
         "devices.reject" => drop(round_trip::<DevicesRejectReply>(label, body)),
         "devices.set_access" => drop(round_trip::<DevicePublic>(label, body)),
+        "device_set_can_approve" => drop(round_trip::<DevicePublic>(label, body)),
         "devices.request_changes" => drop(round_trip::<DevicesRequestChangesReply>(label, body)),
         "devices.restore" => drop(round_trip::<DevicePublic>(label, body)),
         "devices.forget" => drop(round_trip::<DevicesForgetReply>(label, body)),

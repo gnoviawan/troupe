@@ -108,6 +108,24 @@ fn the_header_shows_how_many_other_chats_need_you() {
 }
 
 #[test]
+fn the_header_is_52_points_and_titles_the_launcher_new_chat() {
+    let mut s = seeded(&[("c1", Some("p-a"), 1.0)], json!({}));
+    let rt = runtime_with(s, PHONE);
+    assert_eq!(element(&rt, "phone-header").rect[3], 52.0);
+    assert_eq!(texts(&rt)[0], "New chat");
+    for key in ["phone-menu", "phone-new-chat", "phone-more-button"] {
+        let r = element(&rt, key).rect;
+        assert!(r[2] >= 44.0 && r[3] >= 44.0, "{key} is a touch target: {r:?}");
+    }
+    s = rt.state;
+    s.open_chat("c1");
+    let mut rt = runtime_with(s, PHONE);
+    assert_eq!(texts(&rt)[0], "Title c1");
+    tap(&mut rt, "phone-new-chat");
+    assert_eq!(texts(&rt)[0], "New chat", "the launcher over a chat");
+}
+
+#[test]
 fn the_chat_on_screen_is_not_counted() {
     let mut s = seeded(
         &[("c1", Some("p-a"), 1.0), ("c2", Some("p-a"), 2.0)],
@@ -559,12 +577,13 @@ fn an_older_stored_rename_is_what_a_newer_refusal_goes_back_to() {
 #[test]
 fn an_open_chat_row_leaves_another_pane_fullscreen() {
     let mut s = seeded(&[("c1", Some("p-a"), 1.0)], json!({}));
-    s.open_chat("c1");
+    s.show_chat("c1");
     let chat_pane = s.session.workspace.tree().active_pane_id.clone();
     // Another pane fullscreen (the tree check for its leaf is not what this tests).
     s.session.workspace.store.tree.fullscreen_pane_id = Some("elsewhere".into());
     let row = s.session.chats.get("c1").unwrap().clone();
     s.recents_open(&row, true);
+    assert!(s.session.chat.opens.is_waiting_for("c1"), "a press on a list row is timed");
     assert_ne!(
         s.session.workspace.tree().fullscreen_pane_id.as_deref(),
         Some("elsewhere")
@@ -822,7 +841,7 @@ fn folded_open_on_older() -> State {
 fn a_folded_row_open_on_its_older_session_offers_close_chat() {
     let mut rt = runtime_with(folded_open_on_older(), PHONE);
     open_drawer(&mut rt);
-    tap(&mut rt, "actions");
+    crate::tests::tap_settled(&mut rt, "actions");
     assert!(present(&rt, "recents-close"), "the tab on c0 is this row's chat");
     tap(&mut rt, "recents-close");
     assert!(super::open_chat_tabs(&rt.state).is_empty(), "the tab on c0 closed");

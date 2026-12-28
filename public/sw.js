@@ -98,6 +98,9 @@ function isRuneAssetPath(pathname) {
   )
 }
 
+/** A Rune side file named by its content: `/rune/<stem>.<12 hex digits>.<ext>`. */
+const HASHED_RUNE_ASSET = /^(\/rune\/.+)\.[0-9a-f]{12}(\.[a-z0-9]+)$/
+
 /** True iff `pathname` is an allowlisted static path the SW may serve/cache. */
 function isAllowlistedPath(pathname) {
   return (
@@ -127,15 +130,15 @@ async function openCache() {
   }
 }
 
-/** Best-effort `cache.put` covered by the fetch event's lifetime. */
-function putAsync(event, cache, key, response) {
+/** Best-effort `cache.put` covered by the fetch event's lifetime; `stored` runs once it wrote. */
+function putAsync(event, cache, key, response, stored) {
   if (!cache) {
     return
   }
   // waitUntil keeps the worker alive until the write finishes — a floating
   // put could be killed mid-write once respondWith's promise resolves. The
   // catch keeps a quota/serialization failure from poisoning the event.
-  event.waitUntil(cache.put(key, response).catch(() => {}))
+  event.waitUntil(cache.put(key, response).then(stored).catch(() => {}))
 }
 
 /**
@@ -203,6 +206,33 @@ async function trimAssetEntries(cache) {
   } catch {
     // keys()/delete() failed (quota, transient) — trimming is best-effort;
     // the next write or activate retries.
+  }
+}
+
+/** How many versions of one hashed Rune side file stay cached. */
+const MAX_RUNE_FILE_VERSIONS = 2
+
+/**
+ * Keep the newest versions of the hashed Rune side file at `pathname`. A new
+ * build renames the file, so without this each deploy leaves one copy behind.
+ * Two stay: a tab on the build before still asks for its own, and its late
+ * answer must not push out the new one. cache.keys() is insertion-ordered.
+ */
+async function dropOldRuneVersions(cache, pathname) {
+  const [, stem, ext] = HASHED_RUNE_ASSET.exec(pathname) ?? []
+  if (!stem) {
+    return
+  }
+  try {
+    const versions = (await cache.keys()).filter((req) => {
+      const key = new URL(req.url).pathname
+      const match = HASHED_RUNE_ASSET.exec(key)
+      // Builds before the hashed names cached the file as plain `<stem>.<ext>`.
+      return key === stem + ext || (match?.[1] === stem && match[2] === ext)
+    })
+    await Promise.all(versions.slice(0, -MAX_RUNE_FILE_VERSIONS).map((req) => cache.delete(req)))
+  } catch {
+    // Best-effort, like trimAssetEntries: the next write retries.
   }
 }
 
@@ -309,7 +339,8 @@ async function networkFirstRune(request, event) {
   try {
     const response = await fetch(request, navigationFetchInit(request))
     if (response.ok && cacheKey && isWithinByteLimit(response, MAX_RUNE_ASSET_BYTES)) {
-      putAsync(event, cache, cacheKey, response.clone())
+      // Only a stored file replaces an older one: a failed write drops nothing.
+      putAsync(event, cache, cacheKey, response.clone(), () => dropOldRuneVersions(cache, cacheKey))
     }
     if (response.ok && isNav) {
       recordPreferredClient(event, cache, 'rune')
@@ -610,13 +641,37 @@ function parsePushPayload(data) {
   const title =
     typeof payload.title === 'string' && payload.title.length > 0 ? payload.title : 'Troupe'
   const body = typeof payload.body === 'string' ? payload.body : ''
+  const answerToken =
+    typeof payload.answerToken === 'string' &&
+    payload.answerToken.length > 0 &&
+    payload.answerToken.length <= 4096
+      ? payload.answerToken
+      : null
+  let actions = null
+  if (answerToken && Array.isArray(payload.actions)) {
+    const seen = new Set()
+    const valid = payload.actions.every((entry) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false
+      if (entry.action !== 'approve' && entry.action !== 'reject') return false
+      if (seen.has(entry.action)) return false
+      seen.add(entry.action)
+      return typeof entry.title === 'string' && entry.title.length > 0 && entry.title.length <= 80
+    })
+    // Reject alone is valid: the host leaves Approve out when the
+    // notification cannot show what would be approved.
+    if (valid && seen.has('reject')) {
+      actions = payload.actions.map((entry) => ({ action: entry.action, title: entry.title }))
+    }
+  }
   return {
     eventId: payload.eventId,
     hostId: payload.hostId,
     chatId,
     url,
     title,
-    body
+    body,
+    actions,
+    answerToken: actions ? answerToken : null
   }
 }
 
@@ -668,15 +723,21 @@ self.addEventListener('push', (event) => {
           // Dedupe broadcast is best-effort; still show the notification.
         }
       }
-      await self.registration.showNotification(parsed.title, {
+      const data = {
+        hostId: parsed.hostId,
+        chatId: parsed.chatId,
+        url: parsed.url
+      }
+      const options = {
         body: parsed.body,
         tag: parsed.eventId,
-        data: {
-          hostId: parsed.hostId,
-          chatId: parsed.chatId,
-          url: parsed.url
-        }
-      })
+        data
+      }
+      if (parsed.actions && parsed.answerToken) {
+        options.actions = parsed.actions
+        data.answerToken = parsed.answerToken
+      }
+      await self.registration.showNotification(parsed.title, options)
     })()
   )
 })
@@ -754,6 +815,94 @@ function isReactShellClient(client) {
   }
 }
 
+/** Post one validated push action to the host-owned answer endpoint. */
+async function postPushAnswer(action, data) {
+  if (
+    !data ||
+    typeof data !== 'object' ||
+    typeof data.answerToken !== 'string' ||
+    data.answerToken.length === 0 ||
+    data.answerToken.length > 4096
+  ) {
+    return { ok: false, alreadyAnswered: false }
+  }
+  try {
+    const response = await fetch('/api/push/answer', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ answerToken: data.answerToken, action })
+    })
+    if (response && response.status === 409) {
+      return { ok: true, alreadyAnswered: true }
+    }
+    return { ok: Boolean(response && response.ok), alreadyAnswered: false }
+  } catch {
+    return { ok: false, alreadyAnswered: false }
+  }
+}
+
+/** Focus or open the validated chat deep link for a plain notification click. */
+async function openPushChat(data) {
+  // Cold starts open whichever client shell the user last loaded.
+  const preferredClient = await readPreferredClient(await openCache())
+  if (self.clients && typeof self.clients.matchAll === 'function') {
+    const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+    const sameOrigin = list.filter((client) => {
+      try {
+        return new URL(client.url).origin === self.location.origin
+      } catch {
+        return false
+      }
+    })
+    const existing =
+      sameOrigin.find((client) => client.focused || client.visibilityState === 'visible') ??
+      sameOrigin[0]
+    if (existing) {
+      if (typeof existing.focus === 'function') {
+        try {
+          await existing.focus()
+        } catch {
+          // Ignore focus failures on detached/backgrounded clients.
+        }
+      }
+      // The deep link targets the shell the REUSED window is actually
+      // running: a Rune tab gets a /rune/ link, a React tab a / link. A
+      // window on neither shell (a /preview/<token> tab, a canvas doc)
+      // gets `preferredClient`, like a cold openWindow below — it must
+      // not inherit the React shell just for being same-origin.
+      const target = resolveClickDeepLink(
+        data,
+        isRuneWindowClient(existing)
+          ? 'rune'
+          : isReactShellClient(existing)
+            ? 'react'
+            : preferredClient
+      )
+      const acked = await sendPushNavigateWithAck(existing, {
+        type: 'troupe:push-navigate',
+        hostId: target.hostId,
+        chatId: target.chatId,
+        url: target.url
+      })
+      if (acked) {
+        return
+      }
+      if (typeof existing.navigate === 'function') {
+        try {
+          await existing.navigate(target.url)
+          return
+        } catch {
+          // Fall through to openWindow if navigate is unsupported or fails.
+        }
+      }
+    }
+  }
+  if (self.clients && typeof self.clients.openWindow === 'function') {
+    await self.clients.openWindow(resolveClickDeepLink(data, preferredClient).url)
+  }
+}
+
 self.addEventListener('notificationclick', (event) => {
   if (event.notification && typeof event.notification.close === 'function') {
     event.notification.close()
@@ -761,63 +910,29 @@ self.addEventListener('notificationclick', (event) => {
   const data = event.notification ? event.notification.data : null
   event.waitUntil(
     (async () => {
-      // Cold starts open whichever client shell the user last loaded.
-      const preferredClient = await readPreferredClient(await openCache())
-      if (self.clients && typeof self.clients.matchAll === 'function') {
-        const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
-        const sameOrigin = list.filter((client) => {
+      if (event.action === 'approve' || event.action === 'reject') {
+        const result = await postPushAnswer(event.action, data)
+        if (result.ok) {
           try {
-            return new URL(client.url).origin === self.location.origin
+            await self.registration.showNotification('Troupe', {
+              body: result.alreadyAnswered
+                ? 'Already answered'
+                : event.action === 'approve'
+                  ? 'Permission approved'
+                  : 'Permission rejected',
+              data: {
+                hostId: data && typeof data.hostId === 'string' ? data.hostId : null,
+                chatId: data && typeof data.chatId === 'string' ? data.chatId : null,
+                url: data && typeof data.url === 'string' ? data.url : null
+              }
+            })
           } catch {
-            return false
+            // Confirmation is best-effort; the answer already reached the host.
           }
-        })
-        const existing =
-          sameOrigin.find((client) => client.focused || client.visibilityState === 'visible') ??
-          sameOrigin[0]
-        if (existing) {
-          if (typeof existing.focus === 'function') {
-            try {
-              await existing.focus()
-            } catch {
-              // Ignore focus failures on detached/backgrounded clients.
-            }
-          }
-          // The deep link targets the shell the REUSED window is actually
-          // running: a Rune tab gets a /rune/ link, a React tab a / link. A
-          // window on neither shell (a /preview/<token> tab, a canvas doc)
-          // gets `preferredClient`, like a cold openWindow below — it must
-          // not inherit the React shell just for being same-origin.
-          const target = resolveClickDeepLink(
-            data,
-            isRuneWindowClient(existing)
-              ? 'rune'
-              : isReactShellClient(existing)
-                ? 'react'
-                : preferredClient
-          )
-          const acked = await sendPushNavigateWithAck(existing, {
-            type: 'troupe:push-navigate',
-            hostId: target.hostId,
-            chatId: target.chatId,
-            url: target.url
-          })
-          if (acked) {
-            return
-          }
-          if (typeof existing.navigate === 'function') {
-            try {
-              await existing.navigate(target.url)
-              return
-            } catch {
-              // Fall through to openWindow if navigate is unsupported or fails.
-            }
-          }
+          return
         }
       }
-      if (self.clients && typeof self.clients.openWindow === 'function') {
-        await self.clients.openWindow(resolveClickDeepLink(data, preferredClient).url)
-      }
+      await openPushChat(data)
     })()
   )
 })

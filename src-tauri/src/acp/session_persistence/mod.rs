@@ -60,32 +60,36 @@ const WRITER_CAPACITY: usize = 1024;
 const TAIL_DEEPEN_MAX_LINES: usize = 16_384;
 const STALE_TEMP_AGE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
+mod before_page;
 mod controls;
 mod cursor_replay;
 mod cwd;
 mod diff_stat;
 mod imported;
 mod jsonl;
+mod mcp_list;
 mod model;
 mod normalize;
 mod open_work;
 mod session_cache;
 mod sweep;
-mod before_page;
 mod tail_scan;
 mod types;
 mod worktree_branch;
 mod writer;
+mod writer_claim;
 
 use jsonl::*;
 use tail_scan::BoundedTail;
 use writer::*;
 
+pub use mcp_list::{checked_ids as checked_mcp_server_ids, MAX_CHAT_MCP_SERVER_IDS};
 pub(crate) use model::snapshot_from_model_state;
 pub(crate) use worktree_branch::AutoRenameRefusal;
 
 pub use normalize::*;
 pub use types::*;
+pub use writer_claim::WriterClaim;
 
 #[derive(Clone)]
 struct SessionRuntime {
@@ -95,6 +99,9 @@ struct SessionRuntime {
     /// `with_ordered_sender` can wrap `enqueue_event` on the same thread.
     /// A non-reentrant mutex here deadlocks that path.
     send_lock: Arc<ReentrantMutex<()>>,
+    /// Set, under `send_lock`, with the command that ends the writer. It takes no
+    /// record from then on: one queued behind that command is never written.
+    closing: Arc<AtomicBool>,
     /// Cleared when the writer thread exits. Replaces tokio `Sender::is_closed`.
     alive: Arc<AtomicBool>,
     /// Latches the once-per-episode backpressure log.
@@ -112,6 +119,12 @@ struct SessionRuntime {
     /// observing an empty queue under that lock, so a push under the same
     /// lock can never strand a command behind an exited forwarder.
     overflow_active: Arc<AtomicBool>,
+    /// The agent that last claimed this writer on reopen. Only that agent's
+    /// teardown may finalize it; `None` lets any teardown finalize it.
+    owner: Arc<Mutex<Option<String>>>,
+    /// A teardown left this writer because another agent had claimed it: the
+    /// agent that held it before that claim is gone.
+    teardown_skipped: Arc<AtomicBool>,
 }
 
 impl SessionRuntime {
@@ -144,6 +157,12 @@ struct Inner {
     root: PathBuf,
     /// Active writer tasks only. Finalized sessions are removed from this map.
     sessions: Mutex<HashMap<String, SessionRuntime>>,
+    /// Unhealthy writers that were finalized. Host sends stay refused until a
+    /// reopened writer passes a durability probe or the session is deleted.
+    finalized_unhealthy: Mutex<HashMap<String, String>>,
+    /// Sessions whose head-ahead mark is set and may not be on disk: the write
+    /// after their writer closed failed. The next mark tries it again.
+    unsaved_marks: Mutex<HashSet<String>>,
     /// Canonical in-memory metadata for both active and finalized sessions.
     catalog: Mutex<HashMap<String, Arc<Mutex<SessionMetadata>>>>,
     /// Secondary index over the catalog: creating `commandId` -> session id,
@@ -156,6 +175,9 @@ struct Inner {
     /// crash, or disconnect leaves this false so that teardown finalizes
     /// without an interrupted marker (#842 is process shutdown only).
     process_shutdown: AtomicBool,
+    /// Set at open when a session folder could not be read: a session the
+    /// catalog does not hold may then still exist.
+    unread_sessions: AtomicBool,
     /// The sole allocator of per-session sequence numbers (the live relay).
     /// The writer never invents a seq: records it must author itself (the
     /// shutdown `interrupted` marker) take theirs from here.
@@ -184,6 +206,18 @@ struct Inner {
     /// Test seam: runs as the writer applies an append to the caches.
     #[cfg(test)]
     cache_apply_hook: Mutex<Option<session_cache::CacheScanTestCallback>>,
+}
+
+/// Where a chat being registered lives, which decides its kind.
+enum Placement {
+    /// A folder of a registered project (or an older unassigned chat).
+    Project,
+    /// The host-minted folder of a quick chat.
+    QuickFolder(String),
+    /// A folder the host chose and owns, such as a crew member's home: a
+    /// quick chat with no quick-chat folder. Holds the folder's real path
+    /// as the host checked it; the chat's folder must still resolve to it.
+    HostHome(PathBuf),
 }
 
 pub struct SessionPersistence {
@@ -313,6 +347,11 @@ enum WriterCommand {
 }
 
 impl WriterCommand {
+    /// The writer stops after it and takes nothing queued behind it.
+    fn ends_the_writer(&self) -> bool {
+        matches!(self, Self::Finalize(..) | Self::Shutdown(..) | Self::ShutdownInterrupted(..))
+    }
+
     /// Short description for drop logs — names the variant and, for
     /// record-carrying commands, the durable seq so a replay gap is
     /// attributable to specific records.
@@ -359,11 +398,14 @@ impl SessionPersistence {
             inner: Arc::new(Inner {
                 root,
                 sessions: Mutex::new(HashMap::new()),
+                finalized_unhealthy: Mutex::new(HashMap::new()),
+                unsaved_marks: Mutex::new(HashSet::new()),
                 catalog: Mutex::new(HashMap::new()),
                 command_index: Mutex::new(HashMap::new()),
                 registration_lock: tokio::sync::Mutex::new(()),
                 index_lock: tokio::sync::Mutex::new(()),
                 process_shutdown: AtomicBool::new(false),
+                unread_sessions: AtomicBool::new(false),
                 seq_authority: Mutex::new(None),
                 unsalvageable_log_stamps: Mutex::new(HashMap::new()),
                 last_commands: session_cache::SessionCache::default(),
@@ -404,7 +446,8 @@ impl SessionPersistence {
         &self,
         registration: SessionRegistration,
     ) -> Result<SessionMetadata> {
-        self.register_session_with(registration, None).await
+        self.register_session_with(registration, Placement::Project)
+            .await
     }
 
     /// Register a quick chat. `quick_chat_id` is the host-minted folder id.
@@ -414,14 +457,28 @@ impl SessionPersistence {
         registration: SessionRegistration,
         quick_chat_id: String,
     ) -> Result<SessionMetadata> {
-        self.register_session_with(registration, Some(quick_chat_id))
+        self.register_session_with(registration, Placement::QuickFolder(quick_chat_id))
+            .await
+    }
+
+    /// Register a chat with no project in a folder the host chose and owns
+    /// (a crew member's home), checked by the host as `expected` (a real
+    /// path). It is stored as a quick chat with no quick-chat folder, so
+    /// deleting it never deletes its folder. Refused when the chat's folder
+    /// no longer resolves to `expected`, e.g. it was swapped for a link.
+    pub async fn register_home_session(
+        &self,
+        registration: SessionRegistration,
+        expected: PathBuf,
+    ) -> Result<SessionMetadata> {
+        self.register_session_with(registration, Placement::HostHome(expected))
             .await
     }
 
     async fn register_session_with(
         &self,
         registration: SessionRegistration,
-        quick_chat_id: Option<String>,
+        placement: Placement,
     ) -> Result<SessionMetadata> {
         // Idempotent catalog check BEFORE path validation: a duplicate
         // registration must return the existing entry even when its cwd is
@@ -452,11 +509,10 @@ impl SessionPersistence {
         // sanitizer keeps the `?` → an illegal Windows folder name → `mkdir`
         // fails with ENOENT and the resume is skipped (read-only transcript).
         let cwd = strip_verbatim_prefix(&canonical.to_string_lossy()).into_owned();
-        let (kind, quick_chat_id) = match quick_chat_id {
-            Some(id) => {
-                let expected = crate::acp::quick_chat::cwd_for_quick_session(&id).map_err(
-                    |message| SessionPersistenceError::Io(io::Error::other(message)),
-                )?;
+        let (kind, quick_chat_id) = match placement {
+            Placement::QuickFolder(id) => {
+                let expected = crate::acp::quick_chat::cwd_for_quick_session(&id)
+                    .map_err(|message| SessionPersistenceError::Io(io::Error::other(message)))?;
                 if cwd != expected {
                     return Err(SessionPersistenceError::Io(io::Error::other(
                         "quick chat cwd does not match the host folder",
@@ -464,13 +520,21 @@ impl SessionPersistence {
                 }
                 (SessionKind::Quick, Some(id))
             }
-            None => {
-                if crate::acp::quick_chat::chat_id_of_canonical(&canonical).is_some() {
+            Placement::Project | Placement::HostHome(_)
+                if crate::acp::quick_chat::chat_id_of_canonical(&canonical).is_some() =>
+            {
+                return Err(SessionPersistenceError::Io(io::Error::other(
+                    "only a quick chat may use a quick chat folder",
+                )));
+            }
+            Placement::Project => (SessionKind::Project, None),
+            Placement::HostHome(expected) => {
+                if canonical != expected {
                     return Err(SessionPersistenceError::Io(io::Error::other(
-                        "a project chat cannot use a quick chat folder",
+                        "a host home chat's folder is not the folder the host checked",
                     )));
                 }
-                (SessionKind::Project, None)
+                (SessionKind::Quick, None)
             }
         };
         let storage_key = Uuid::new_v4().to_string();
@@ -514,6 +578,7 @@ impl SessionPersistence {
             kind,
             quick_chat_id,
             started_by: registration.started_by,
+            mcp_server_ids: None,
         };
         self.persist_metadata(&metadata)?;
         if let Err(error) = self.install_runtime(metadata.clone()) {
@@ -628,6 +693,7 @@ impl SessionPersistence {
             kind: SessionKind::Project,
             quick_chat_id: None,
             started_by: None,
+            mcp_server_ids: None,
         };
         if let Err(error) = self.persist_metadata(&metadata) {
             let _ = fs::remove_dir_all(self.session_dir(&metadata.storage_key)?);
@@ -707,6 +773,7 @@ impl SessionPersistence {
             kind: SessionKind::Project,
             quick_chat_id: None,
             started_by: None,
+            mcp_server_ids: None,
         };
         self.persist_metadata(&metadata)?;
         if let Err(error) = self.install_runtime(metadata.clone()) {
@@ -749,46 +816,44 @@ impl SessionPersistence {
     /// both the catalog and the writer map); (d) `persist_index` so the reactivated
     /// status surfaces in the listing.
     ///
-    /// On-disk `metadata.json` is deliberately NOT rewritten: the catalog is the
-    /// in-memory authority while the process lives, and `recover()` rebuilds from
-    /// disk on restart — where a reopened session correctly reads as `Closed`
-    /// because the agent subprocess cannot survive a restart. Persisting `Active`
-    /// to disk here would lie about liveness after a crash.
+    /// `metadata.json` says `Active` from here until the writer closes. A start
+    /// that finds it so knows that the host crashed: `recover()` closes the
+    /// session, as its agent is gone too, and gives the log a new epoch.
     pub async fn reopen_writer(&self, session_id: &str) -> Result<()> {
-        let _guard = self.inner.registration_lock.lock().await;
-        // (a) Idempotent: a writer is already installed for this session.
-        if self.inner.sessions.lock().contains_key(session_id) {
-            return Ok(());
-        }
-        // (b) Fetch the catalog metadata. A finalized session keeps its catalog
-        // entry, so this succeeds; a deleted session surfaces SessionNotFound.
-        let mut metadata = self.metadata(session_id)?;
-        // (c) Flip status back to Active — the session is being reopened so a
-        // live writer must accept new durable events. `install_runtime` inserts
-        // the reactivated metadata into both the catalog and the writer map.
-        metadata.status = PersistedSessionStatus::Active;
-        metadata.last_activity_at = now_millis();
-        self.install_runtime(metadata)?;
-        // (d) Refresh the index so the listing reflects the reactivated status.
-        self.persist_index().await
+        self.reopen_writer_for(session_id, None).await.map(|_| ())
     }
 
     pub fn enqueue_event(&self, mut record: PersistedEventRecord) -> Result<()> {
+        let payload = std::mem::take(&mut record.payload);
+        self.enqueue_event_payload(record, &payload)
+    }
+
+    /// [`Self::enqueue_event`] for a caller that keeps the payload. Only the
+    /// normalized form is stored, so the raw payload, which can hold a whole
+    /// tool output, is never copied. `record.payload` is ignored.
+    pub(crate) fn enqueue_event_payload(
+        &self,
+        mut record: PersistedEventRecord,
+        payload: &Value,
+    ) -> Result<()> {
         if !is_durable_event(&record.type_) {
             return Ok(());
         }
-        record.payload = normalize_durable_payload(&record.type_, &record.payload);
+        record.payload = normalize_durable_payload(&record.type_, payload);
         let session_id = record.session_id.clone();
         let runtime = self.runtime(&session_id)?;
+        let _order = runtime.send_lock.lock();
+        if runtime.closing.load(Ordering::Acquire) {
+            return Err(SessionPersistenceError::SessionNotFound);
+        }
         // The writer updates `last_commands` / `last_controls` once the record
         // is on disk (see `session_cache::AppendedLogDerived`).
-        let _order = runtime.send_lock.lock();
         Self::deliver(&runtime, &session_id, WriterCommand::Append(record))
     }
 
     /// Hold this session's send lock across a critical section that both
     /// assigns a sequence and enqueues it. `arg` is handed to `body`; when no
-    /// writer is installed `body` does not run and `arg` comes back as
+    /// writer is installed, or it is closing, `body` does not run and `arg` comes back as
     /// `Err(arg)` (the caller falls through to the pre-registration buffer).
     ///
     /// The lock is a `ReentrantMutex` because the section calls
@@ -799,11 +864,22 @@ impl SessionPersistence {
         arg: T,
         body: impl FnOnce(T) -> R,
     ) -> std::result::Result<R, T> {
-        let Ok(runtime) = self.runtime(session_id) else {
-            return Err(arg);
-        };
-        let _order = runtime.send_lock.lock();
-        Ok(body(arg))
+        loop {
+            let Ok(runtime) = self.runtime(session_id) else {
+                return Err(arg);
+            };
+            let _order = runtime.send_lock.lock();
+            if !runtime.closing.load(Ordering::Acquire) {
+                // It can't be replaced while the lock is held: that starts with
+                // the command that closes it.
+                return Ok(body(arg));
+            }
+            let current = self.runtime(session_id);
+            if current.is_ok_and(|current| Arc::ptr_eq(&current.closing, &runtime.closing)) {
+                return Err(arg);
+            }
+            // Another writer took its place since the lookup.
+        }
     }
 
     /// Fail when the session has no writer installed
@@ -811,11 +887,26 @@ impl SessionPersistence {
     /// unhealthy ([`SessionPersistenceError::PersistenceUnhealthy`]): a record
     /// that cannot persist must not be numbered or delivered.
     pub(crate) fn ensure_writer_healthy(&self, session_id: &str) -> Result<()> {
-        let runtime = self.runtime(session_id)?;
-        if let Some(message) = runtime.unhealthy.lock().clone() {
-            return Err(SessionPersistenceError::PersistenceUnhealthy(message));
+        // An installed writer answers for itself: an earlier finalization
+        // never refuses a live writer that passed its reopen probe.
+        match self.runtime(session_id) {
+            Ok(runtime) => match runtime.unhealthy.lock().clone() {
+                Some(message) => Err(SessionPersistenceError::PersistenceUnhealthy(message)),
+                None => Ok(()),
+            },
+            Err(error) => match self.inner.finalized_unhealthy.lock().get(session_id) {
+                Some(message) => Err(SessionPersistenceError::PersistenceUnhealthy(
+                    message.clone(),
+                )),
+                None => Err(error),
+            },
         }
-        Ok(())
+    }
+
+    /// Test seam: where the index (the reopen durability probe) is written.
+    #[cfg(test)]
+    pub(crate) fn index_path_for_test(&self) -> PathBuf {
+        self.inner.root.join(INDEX_FILE)
     }
 
     /// Test seam: flag the session writer unhealthy, as a failed durable
@@ -846,6 +937,9 @@ impl SessionPersistence {
         command: WriterCommand,
     ) -> Result<()> {
         let _order = runtime.send_lock.lock();
+        if command.ends_the_writer() {
+            runtime.closing.store(true, Ordering::Release);
+        }
         Self::deliver(runtime, session_id, command)
     }
 
@@ -1016,8 +1110,13 @@ impl SessionPersistence {
                 if self.inner.catalog.lock().contains_key(session_id) =>
             {
                 // Finalization already synced and removed the writer. A replay
-                // barrier for a finalized session is therefore already met.
-                return self.persist_index().await;
+                // barrier for a finalized session is therefore already met. The
+                // index is a cache: a chat stays readable when it can't be
+                // saved.
+                if let Err(error) = self.persist_index().await {
+                    log::warn!("[acp-history] could not save the index error={error}");
+                }
+                return Ok(());
             }
             Err(error) => return Err(error),
         };
@@ -1039,21 +1138,7 @@ impl SessionPersistence {
         session_id: &str,
         status: PersistedSessionStatus,
     ) -> Result<()> {
-        let runtime = self.runtime(session_id)?;
-        let (tx, rx) = oneshot::channel();
-        let result =
-            match self.send_command(&runtime, session_id, WriterCommand::Finalize(status, tx)) {
-                Ok(()) => rx
-                    .await
-                    .map_err(|_| SessionPersistenceError::WriterStopped)?,
-                Err(error) => Err(error),
-            };
-        // Finalize is terminal even when the durability boundary fails: never
-        // retain a stopped writer. Catalog metadata remains available for
-        // read-only listing/replay and `unhealthy` preserves observability.
-        self.inner.sessions.lock().remove(session_id);
-        result?;
-        self.persist_index().await
+        self.finalize_session_for(session_id, status, None).await
     }
 
     /// Mark this process as exiting (standalone SIGTERM or desktop exit).
@@ -1064,9 +1149,15 @@ impl SessionPersistence {
     /// `kill`, crash, or disconnect does not call this, so its finalize
     /// stays the plain one and replay does not show a server-restart note.
     pub fn begin_process_shutdown(&self) {
-        self.inner
-            .process_shutdown
-            .store(true, Ordering::Release);
+        self.inner.process_shutdown.store(true, Ordering::Release);
+    }
+
+    /// Whether `session_id` is known not to exist any more. False when some
+    /// session could not be read at open, as it may be that one.
+    #[must_use]
+    pub fn is_gone(&self, session_id: &str) -> bool {
+        !self.inner.unread_sessions.load(Ordering::Acquire)
+            && !self.inner.catalog.lock().contains_key(session_id)
     }
 
     #[must_use]
@@ -1131,7 +1222,10 @@ impl SessionPersistence {
                 .map_err(|_| SessionPersistenceError::WriterStopped)??;
         }
         self.persist_index().await?;
-        self.inner.sessions.lock().clear();
+        let closed = std::mem::take(&mut *self.inner.sessions.lock());
+        for session_id in closed.keys() {
+            self.persist_late_mark(session_id);
+        }
         Ok(())
     }
 
@@ -1240,9 +1334,7 @@ impl SessionPersistence {
                             // the inline write (the writer also marks itself
                             // unsaved and retries on its next command, so both
                             // paths converge on the same catalog snapshot).
-                            Ok(Err(_)) | Err(_) => {
-                                self.persist_mark_inline(session_id, &entry)
-                            }
+                            Ok(Err(_)) | Err(_) => self.persist_mark_inline(session_id, &entry),
                         }
                     }
                 }
@@ -1303,7 +1395,8 @@ impl SessionPersistence {
                 let mut metadata = entry.lock();
                 // Later passes re-queue even when the (cloned) flag is set: the
                 // new writer may not have written it.
-                if metadata.head_ahead_of_durable && pass == 0 {
+                let unsaved = self.inner.unsaved_marks.lock().remove(session_id);
+                if metadata.head_ahead_of_durable && pass == 0 && !unsaved {
                     return;
                 }
                 let was_set = metadata.head_ahead_of_durable;
@@ -1313,14 +1406,12 @@ impl SessionPersistence {
             let failed = match self.runtime(session_id) {
                 // A writer that refuses the command has stopped, so it can no
                 // longer write this session's metadata: write it inline.
-                Ok(runtime) => match self.send_command(
-                    &runtime,
-                    session_id,
-                    WriterCommand::PersistMetadata,
-                ) {
-                    Ok(()) => None,
-                    Err(_) => self.persist_mark_inline(session_id, &entry),
-                },
+                Ok(runtime) => {
+                    match self.send_command(&runtime, session_id, WriterCommand::PersistMetadata) {
+                        Ok(()) => None,
+                        Err(_) => self.persist_mark_inline(session_id, &entry),
+                    }
+                }
                 Err(_) => self.persist_mark_inline(session_id, &entry),
             };
             if let Some(error) = failed {
@@ -1344,6 +1435,27 @@ impl SessionPersistence {
             if still_current {
                 return;
             }
+        }
+    }
+
+    /// Write the head-ahead mark again once a session's writer is removed: one
+    /// set while it closed may have come too late for its last metadata write.
+    /// A mark set after the removal is written by its own call.
+    fn persist_late_mark(&self, session_id: &str) {
+        let Some(entry) = self.inner.catalog.lock().get(session_id).cloned() else {
+            return;
+        };
+        if !entry.lock().head_ahead_of_durable {
+            return;
+        }
+        if let Some(error) = self.persist_mark_inline(session_id, &entry) {
+            // The next event without a writer tries again.
+            self.inner.unsaved_marks.lock().insert(session_id.to_string());
+            log::warn!(
+                "[acp-history] could not persist the head-ahead mark of a closed session \
+                 session_id={} error={error}",
+                crate::logging::redact_session_id(session_id)
+            );
         }
     }
 
@@ -1477,7 +1589,21 @@ impl SessionPersistence {
     pub async fn delete_session(&self, session_id: &str) -> Result<()> {
         let metadata = self.metadata(session_id)?;
         if metadata.kind == SessionKind::Quick {
-            if let Some(chat_id) = metadata.quick_chat_id.as_deref() {
+            // An agent switch keeps the chat's folder for the new session, so
+            // the folder goes only with the last session that uses it.
+            let shared = metadata.quick_chat_id.as_deref().is_some_and(|chat_id| {
+                self.list_sessions().iter().any(|entry| {
+                    entry.session_id != session_id
+                        && entry.quick_chat_id.as_deref() == Some(chat_id)
+                })
+            });
+            if shared {
+                log::info!(
+                    "[quick-chat] folder kept: another session of the chat uses it session_id={}",
+                    crate::logging::redact_session_id(session_id)
+                );
+            }
+            if let Some(chat_id) = metadata.quick_chat_id.as_deref().filter(|_| !shared) {
                 crate::acp::quick_chat::remove_chat_dir(chat_id).map_err(|message| {
                     log::warn!(
                         "[quick-chat] folder delete failed session_id={}: {message}",
@@ -1504,6 +1630,7 @@ impl SessionPersistence {
             }
         }
         self.inner.sessions.lock().remove(session_id);
+        self.inner.finalized_unhealthy.lock().remove(session_id);
         let dir = self.session_dir(&metadata.storage_key)?;
         // Drop the catalog entry BEFORE touching the dir: a read-path
         // salvage serializes its rewrite on the catalog lock, so once the
@@ -1515,7 +1642,11 @@ impl SessionPersistence {
         // `session_cache`).
         self.remove_catalog_entry(session_id);
         fs::remove_dir_all(&dir)?;
-        self.persist_index().await?;
+        // The session is gone, whether or not the index can say so: the next
+        // start builds it anew.
+        if let Err(error) = self.persist_index().await {
+            log::warn!("[acp-history] could not save the index error={error}");
+        }
         log::info!(
             "[acp-history] host store delete success storage_key={}",
             metadata.storage_key
@@ -1582,7 +1713,11 @@ impl SessionPersistence {
         })
     }
 
-    fn replay_after_inner(&self, session_id: &str, cursor: u64) -> Result<Vec<PersistedEventRecord>> {
+    fn replay_after_inner(
+        &self,
+        session_id: &str,
+        cursor: u64,
+    ) -> Result<Vec<PersistedEventRecord>> {
         let metadata = self.metadata(session_id)?;
         if cursor > metadata.last_seq {
             return Err(SessionPersistenceError::StaleCursor {
@@ -1678,11 +1813,13 @@ impl SessionPersistence {
     /// wrong `snapshot:<role>:<seq>` bubble id with truncated content — an id
     /// the full materialize never contains, so the renderer's
     /// `loadOlderMessages` anchor misses and scroll-back stalls. To prevent
-    /// that, the window is deepened (doubling `max_lines`) until the fold
-    /// state at the window edge is provably clean — the first fold-relevant
-    /// record starts a fresh bubble — or the file head is reached. Meta
-    /// records (plan/usage/mode/session-info updates, `tool_call_update`)
-    /// are transparent to the fold and never satisfy the check on their own.
+    /// that, the window is deepened (doubling `max_lines`) until the
+    /// oldest bubble shown is a whole one ([`shows_a_cut_bubble`]) or the file
+    /// head is reached. Records the fold passes over (plan/usage/mode/
+    /// session-info updates, `tool_call_update`, empty text, an `interrupted`
+    /// marker) never satisfy the check on their own. It also grows until it
+    /// holds the start of the newest turn ([`tells_the_turn`]), or the payload
+    /// would call a running chat idle.
     /// A single run spanning more than `TAIL_DEEPEN_MAX_LINES` records is
     /// pathological; beyond the cap we fall back to a full replay.
     ///
@@ -1729,16 +1866,20 @@ impl SessionPersistence {
         tool_calls.sort_by_key(|record| record.seq);
         loop {
             let tail = load_jsonl_tail(&messages_path, session_id, max_lines)?;
-            // Merge the message tail with every tool-call record so boundary
-            // detection sees `tool_call` splits that precede the window.
-            let mut universe = tail.records;
-            universe.extend(tool_calls.iter().cloned());
-            validate_and_sort(&mut universe)?;
+            let mut window = tail.records;
+            window.sort_by_key(|record| record.seq);
+            let tool_call_seqs = tool_calls.iter().filter(|record| record.type_ == "tool_call");
+            let tool_call_seqs = tool_call_seqs.map(|record| record.seq);
+            let must_grow = !tail.reached_head
+                && (!tells_the_turn(&metadata.status, &window)
+                    || shows_a_cut_bubble(&window, tool_call_seqs, limit, metadata.message_count));
+            let mut records = window;
+            records.extend(tool_calls.iter().cloned());
+            validate_and_sort(&mut records)?;
             // Determine the oldest message-record seq in the tail so tool
             // calls older than the tail are dropped from the RESULT (they
-            // belong to scrolled-away messages the renderer no longer shows)
-            // — they still participate in boundary detection via `universe`.
-            let oldest_tail_seq = universe
+            // belong to scrolled-away messages the renderer no longer shows).
+            let oldest_tail_seq = records
                 .iter()
                 .filter(|r| !is_tool_log_record(&r.type_, &r.payload))
                 .map(|r| r.seq)
@@ -1748,37 +1889,9 @@ impl SessionPersistence {
             // records (the tail scan already bounded them). Tool calls with
             // no seq (a corrupt edge) are always retained — the renderer
             // tolerates them.
-            let mut records = universe.clone();
-            records.retain(|r| !is_tool_log_record(&r.type_, &r.payload) || r.seq >= oldest_tail_seq);
-            // Find the first fold-relevant record the fold will process.
-            // Only a `message_chunk` can open mid-run; any other type starts
-            // deterministically regardless of preceding state.
-            let first = records.iter().find(|r| is_fold_relevant(r));
-            let crosses_edge = match first {
-                Some(first) if first.type_ == "message_chunk" && !tail.reached_head => {
-                    // The window opens on a chunk: safe only when the
-                    // immediately preceding fold-relevant record ends the
-                    // prior run — a boundary (`user_prompt`, `tool_call`,
-                    // `prompt_complete`) or a chunk of a different role.
-                    // Meta records before it are transparent and carry no
-                    // boundary information. `None` means no loaded
-                    // fold-relevant record precedes it while the file may
-                    // still hold more — the window must grow.
-                    match universe
-                        .iter()
-                        .rev()
-                        .find(|r| is_fold_relevant(r) && r.seq < first.seq)
-                    {
-                        None => true,
-                        Some(prev) => {
-                            prev.type_ == "message_chunk"
-                                && chunk_fold_role(prev) == chunk_fold_role(first)
-                        }
-                    }
-                }
-                _ => false,
-            };
-            if !crosses_edge {
+            records
+                .retain(|r| !is_tool_log_record(&r.type_, &r.payload) || r.seq >= oldest_tail_seq);
+            if !must_grow {
                 log::info!(
                     "[acp-history] replay_tail session_id={} limit={} tail_records={} oldest_seq={}",
                     crate::logging::redact_session_id(session_id),
@@ -1813,7 +1926,7 @@ impl SessionPersistence {
             max_lines = (max_lines.saturating_mul(2)).min(TAIL_DEEPEN_MAX_LINES);
             log::debug!(
                 "[acp-history] replay_tail session_id={} limit={} deepened max_lines={} \
-                 (window edge continues an earlier run)",
+                 (its oldest message or newest turn starts further back)",
                 crate::logging::redact_session_id(session_id),
                 limit,
                 max_lines
@@ -2031,11 +2144,35 @@ impl SessionPersistence {
     /// `messageCount` reflects the tail slice so the renderer knows how many
     /// messages it received.
     ///
-    /// `toolCalls` (file-change summaries) always cover the WHOLE session:
-    /// the tail path folds them from the full `tool-calls.jsonl`, and the
-    /// fallback keeps every summary of the full payload (never trimmed to the
-    /// kept message slice, unlike `switches`).
+    /// `toolCalls` are folded from the full `tool-calls.jsonl`: every file
+    /// change and subagent dispatch of the session, and the other calls of the
+    /// kept messages (`keep_window_calls`). They are then cut to what a client
+    /// keeps (`trim_to_client_bound`).
     pub async fn session_payload_tail_async(
+        self: &Arc<Self>,
+        session_id: &str,
+        limit: usize,
+    ) -> Result<crate::acp::session_payload::MaterializedSessionPayload> {
+        let mut payload = self.session_payload_tail_whole_async(session_id, limit).await?;
+        let summaries = payload.tool_calls.len();
+        if let Some(first) = payload.messages.first() {
+            crate::acp::session_payload::keep_window_calls(&mut payload.tool_calls, first.seq);
+        }
+        crate::acp::session_payload::trim_to_client_bound(&mut payload.tool_calls);
+        if payload.tool_calls.len() < summaries {
+            log::info!(
+                "[acp-history] session_payload_tail session_id={} tool_summaries={} \
+                 kept={} (client bound)",
+                crate::logging::redact_session_id(session_id),
+                summaries,
+                payload.tool_calls.len()
+            );
+        }
+        Ok(payload)
+    }
+
+    /// The tail before the client bound; the legacy tail is its oracle.
+    async fn session_payload_tail_whole_async(
         self: &Arc<Self>,
         session_id: &str,
         limit: usize,
@@ -2064,7 +2201,9 @@ impl SessionPersistence {
                     crate::logging::redact_session_id(session_id),
                     limit
                 );
-                return self.session_payload_tail_legacy_async(session_id, limit).await;
+                return self
+                    .session_payload_tail_legacy_async(session_id, limit)
+                    .await;
             }
             BoundedTail::Full(payload) => (payload, "full"),
             BoundedTail::Window(mut payload) => {
@@ -2231,6 +2370,8 @@ impl SessionPersistence {
         // Sessions the loop could not visit (unreadable, quarantined,
         // conflicting): they miss the stamping, so they keep the migration open.
         let mut skipped = 0usize;
+        // Sessions whose repairs are not on disk: their stamps are missing too.
+        let mut unsaved = 0usize;
         let mut sweeps = sweep::SweepTotals::default();
         let mut recovered = HashMap::new();
         let mut logical_ids = HashSet::new();
@@ -2282,8 +2423,15 @@ impl SessionPersistence {
                 skipped += 1;
                 continue;
             }
-            ensure_log_exists(&dir.join(MESSAGES_FILE))?;
-            ensure_log_exists(&dir.join(TOOL_CALLS_FILE))?;
+            for name in [MESSAGES_FILE, TOOL_CALLS_FILE] {
+                if let Err(error) = ensure_log_exists(&dir.join(name)) {
+                    log::warn!(
+                        "[acp-history] recover() could not make the missing {name} of session_id={} \
+                         error={error}",
+                        crate::logging::redact_session_id(&metadata.session_id)
+                    );
+                }
+            }
 
             // One-time chain backfill (see CONTINUED_FROM_MIGRATION_MARKER):
             // a pre-feature `agent_switch` marker left no index edge on its
@@ -2442,8 +2590,13 @@ impl SessionPersistence {
             // restore, so mark it `Closed` before persisting: resume hooks
             // must not chase a dead process (reopen still works via
             // `openHistorySession` → agent respawn). `Error` stays `Error`.
+            // Its last events may have reached clients and not the disk, and
+            // the allocator would give their seqs to others. The mark is
+            // written together with the status: if the host stops again before
+            // the new epoch below is on disk, the next start still mints one.
             if metadata.status == PersistedSessionStatus::Active {
                 metadata.status = PersistedSessionStatus::Closed;
+                metadata.head_ahead_of_durable = true;
                 dirty = true;
             }
             // AD-5 host-start sweep: terminate a turn the crash left open
@@ -2471,12 +2624,15 @@ impl SessionPersistence {
                 dirty = true;
             }
             if dirty {
+                // The repairs hold in memory, and the next start finds the
+                // same damage and makes them again. One chat that can't be
+                // saved must not keep the others from opening.
                 if let Err(e) = self.persist_metadata(&metadata) {
+                    unsaved += 1;
                     log::error!(
                         "[acp-history] recover() persist_metadata failed session_id={} error={e}",
                         crate::logging::redact_session_id(&metadata.session_id)
                     );
-                    return Err(e);
                 }
             } else if sweep.checkpoint_changed || open_work.checkpoint_changed {
                 // Only a scan memo changed: an optimization, so a failed
@@ -2508,7 +2664,7 @@ impl SessionPersistence {
                 } else if rotated {
                     log::info!(
                         "[acp-history] recover() rotated the log epoch of session_id={} \
-                         (its seq frontier had run ahead of the disk)",
+                         (its seq frontier had, or may have, run ahead of the disk)",
                         crate::logging::redact_session_id(&metadata.session_id)
                     );
                 }
@@ -2523,7 +2679,9 @@ impl SessionPersistence {
         let mut continued_from_stamped = 0usize;
         if migrate_continued_from {
             for (target, source) in &continued_from_edges {
-                let source_project = recovered.get(source).map(|source| source.project_id.clone());
+                let source_project = recovered
+                    .get(source)
+                    .map(|source| source.project_id.clone());
                 if let Some(metadata) = recovered.get_mut(target) {
                     if metadata.continued_from.is_none()
                         && continuation_in_scope(metadata, source, source_project.as_ref())
@@ -2549,6 +2707,9 @@ impl SessionPersistence {
             }
         }
 
+        self.inner
+            .unread_sessions
+            .store(skipped > 0, Ordering::Release);
         for metadata in recovered.values() {
             // Read-only catalog entries: no writer runtime survives a restart.
             self.install_catalog_entry(metadata.clone());
@@ -2559,37 +2720,50 @@ impl SessionPersistence {
         // bytes equal the file already on disk.
         let index_written = self
             .persist_index_unless_unchanged(existing_index.as_deref())
-            .await?;
-        if migrate_continued_from && skipped == 0 && !continued_from_incomplete {
+            .await
+            .unwrap_or_else(|error| {
+                log::warn!("[acp-history] recover() could not save the index error={error}");
+                false
+            });
+        let unstamped = skipped + unsaved;
+        if migrate_continued_from && unstamped == 0 && !continued_from_incomplete {
             // Marker last: a crash before this point re-runs the (idempotent)
             // stamping on the next open. A skipped session keeps the
             // migration open so its edge is stamped once it is readable.
-            atomic_file::replace(&continued_from_marker, b"1\n")?;
-            log::info!(
-                "[acp-history] continued-from migration complete stamped={continued_from_stamped} edges={}",
-                continued_from_edges.len()
-            );
+            match atomic_file::replace(&continued_from_marker, b"1\n") {
+                Ok(()) => log::info!(
+                    "[acp-history] continued-from migration complete stamped={continued_from_stamped} edges={}",
+                    continued_from_edges.len()
+                ),
+                Err(error) => log::warn!(
+                    "[acp-history] continued-from migration runs again on the next start: {error}"
+                ),
+            }
         } else if migrate_continued_from {
             log::warn!(
-                "[acp-history] continued-from migration left open stamped={continued_from_stamped} edges={} skipped={skipped} incomplete={continued_from_incomplete}",
+                "[acp-history] continued-from migration left open stamped={continued_from_stamped} edges={} skipped={skipped} unsaved={unsaved} incomplete={continued_from_incomplete}",
                 continued_from_edges.len()
             );
         }
-        if migrate_unassigned && skipped == 0 {
+        if migrate_unassigned && unstamped == 0 {
             // Marker last: a crash before this point re-runs the (idempotent)
             // stamping on the next open. A skipped session keeps the
             // migration open so it is stamped once it becomes readable.
-            atomic_file::replace(&migration_marker, b"1\n")?;
-            log::info!(
-                "[acp-history] unassigned-project migration complete stamped={unassigned_stamped}"
-            );
+            match atomic_file::replace(&migration_marker, b"1\n") {
+                Ok(()) => log::info!(
+                    "[acp-history] unassigned-project migration complete stamped={unassigned_stamped}"
+                ),
+                Err(error) => log::warn!(
+                    "[acp-history] unassigned-project migration runs again on the next start: {error}"
+                ),
+            }
         } else if migrate_unassigned {
             log::warn!(
-                "[acp-history] unassigned-project migration left open stamped={unassigned_stamped} skipped={skipped}"
+                "[acp-history] unassigned-project migration left open stamped={unassigned_stamped} skipped={skipped} unsaved={unsaved}"
             );
         }
         log::info!(
-            "[acp-history] recover() summary sessions={} skipped={skipped} checkpoint_hits={} \
+            "[acp-history] recover() summary sessions={} skipped={skipped} unsaved={unsaved} checkpoint_hits={} \
              rescans={} bytes_scanned={} swept={} stamped={} index_written={index_written} \
              stale_temps_removed={stale_temps_removed} elapsed_ms={}",
             recovered.len(),
@@ -2656,10 +2830,13 @@ impl SessionPersistence {
                 tx,
                 unhealthy,
                 send_lock: Arc::new(ReentrantMutex::new(())),
+                closing: Arc::new(AtomicBool::new(false)),
                 alive,
                 backpressured: Arc::new(AtomicBool::new(false)),
                 overflow: Arc::new(Mutex::new(VecDeque::new())),
                 overflow_active: Arc::new(AtomicBool::new(false)),
+                owner: Arc::new(Mutex::new(None)),
+                teardown_skipped: Arc::new(AtomicBool::new(false)),
             },
         );
         Ok(())
@@ -2681,6 +2858,11 @@ impl SessionPersistence {
                 .insert(command_id, session_id.clone());
         }
         let mut catalog = self.inner.catalog.lock();
+        // A reopen works on a copy: a mark set on the entry since goes along.
+        if let Some(replaced) = catalog.get(&session_id) {
+            let marked = replaced.lock().head_ahead_of_durable;
+            metadata.lock().head_ahead_of_durable |= marked;
+        }
         self.register_log_derived(&session_id, &metadata);
         catalog.insert(session_id, metadata);
     }
@@ -2688,6 +2870,8 @@ impl SessionPersistence {
     /// The single catalog remove: drops the session's `commandId` index entry
     /// and, under the catalog lock, its log-derived cache values.
     fn remove_catalog_entry(&self, session_id: &str) {
+        self.inner.finalized_unhealthy.lock().remove(session_id);
+        self.inner.unsaved_marks.lock().remove(session_id);
         self.inner
             .unsalvageable_log_stamps
             .lock()
@@ -2859,38 +3043,60 @@ mod continued_from_tests;
 #[cfg(test)]
 pub(crate) use cursor_replay::replay_reads;
 #[cfg(test)]
+mod before_page_tests;
+#[cfg(test)]
+mod cursor_replay_props_tests;
+#[cfg(test)]
 mod cursor_replay_tests;
 #[cfg(test)]
 mod cwd_tests;
 #[cfg(test)]
 mod diff_stat_tests;
 #[cfg(test)]
-mod model_tests;
-#[cfg(test)]
-mod tests;
-#[cfg(test)]
-mod unassigned_tests;
-#[cfg(test)]
-mod worktree_branch_tests;
-#[cfg(test)]
-mod sweep_tests;
-#[cfg(test)]
-mod open_work_tests;
-#[cfg(test)]
 mod jsonl_tests;
 #[cfg(test)]
-mod torn_tail_props_tests;
+mod fold_count_props_tests;
 #[cfg(test)]
-mod open_turn_props_tests;
+mod session_cache_props_tests;
+#[cfg(test)]
+mod command_list_props_tests;
 #[cfg(test)]
 mod last_line_props_tests;
 #[cfg(test)]
 mod log_scan_tests;
 #[cfg(test)]
+mod log_repair_props_tests;
+#[cfg(test)]
+mod mcp_list_tests;
+#[cfg(test)]
+mod model_tests;
+#[cfg(test)]
+mod cut_turns_props_tests;
+#[cfg(test)]
+mod open_turn_props_tests;
+#[cfg(test)]
+mod open_work_tests;
+#[cfg(test)]
+mod rename_tests;
+#[cfg(test)]
+mod slow_writer_props_tests;
+#[cfg(test)]
 mod store_hygiene_tests;
 #[cfg(test)]
-mod before_page_tests;
+mod sweep_tests;
+#[cfg(test)]
+mod tail_props_tests;
 #[cfg(test)]
 mod tail_scan_tests;
 #[cfg(test)]
-mod rename_tests;
+mod tests;
+#[cfg(test)]
+mod torn_tail_props_tests;
+#[cfg(test)]
+mod unassigned_tests;
+#[cfg(test)]
+mod worktree_branch_tests;
+#[cfg(all(test, unix))]
+mod unwritable_props_tests;
+#[cfg(test)]
+mod writer_owner_tests;

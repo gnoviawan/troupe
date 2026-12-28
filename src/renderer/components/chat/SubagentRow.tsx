@@ -1,22 +1,22 @@
 import type { SubagentAgent } from '@shared/types/subagent'
 import { memo } from 'react'
-import { Check, ChevronRight, X } from '@/components/icons'
-import { badgeVariants } from '@/components/ui/badge'
+import { Check, GitBranch, X } from '@/components/icons'
 import { Spinner } from '@/components/ui/spinner'
 import type { ToolCall } from '@/lib/acp-api'
 import { cn } from '@/lib/utils'
 import { useAgentIcon, useAgentTemplateId } from '@/stores/acp-store'
 import { AgentGlyph } from './AgentGlyph'
 import {
-  type SubagentCounts,
-  type SubagentStatus,
-  subagentDetail,
-  subagentTitle,
-  subagentType,
-  subagentWorkspaceChip
-} from './subagent-strip'
+  subagentMarkKind,
+  subagentRowDetail,
+  SubagentGlyph as TrayGlyph,
+  TrayStatusMark
+} from './agents-tray-parts'
+import { type SubagentStatus, subagentTitle, subagentWorkspaceChip } from './subagent-strip'
 import { useSubagentChildCalls, useSubagentSurface } from './subagent-surface-context'
 import { SubagentElapsed } from './subagent-time'
+import { TrayAvatar, TrayDetail, TrayRow, TrayStopButton } from './TrayRow'
+import { useStopSubagent } from './use-stop-subagent'
 
 export const SUBAGENT_STATUS_WORD: Record<SubagentStatus, string> = {
   running: 'Working',
@@ -170,112 +170,68 @@ export function SubagentAvatar({
   )
 }
 
-/** The agent type as an outline chip. */
-export function SubagentTypeChip({
-  type,
-  className
-}: {
-  type: string
-  className?: string
-}): React.JSX.Element {
+/** The orchestrated run's workspace ("worktree · rune-fold"): a chip left of the elapsed time. */
+function WorkspaceChip({ text }: { text: string }): React.JSX.Element {
   return (
-    <span
-      className={cn(
-        badgeVariants({ variant: 'outline' }),
-        'max-w-[12rem] min-w-0 shrink-[10] truncate rounded-md px-1.5 py-0 text-3xs font-normal text-muted-foreground',
-        className
-      )}
-    >
-      {type}
+    <span className="flex h-6 shrink-0 items-center gap-1 rounded-md bg-muted px-2 text-xs text-muted-foreground @max-[36rem]:hidden">
+      <GitBranch size={12} strokeWidth={2} aria-hidden="true" />
+      <span className="truncate">{text}</span>
     </span>
   )
 }
 
-const COUNT_ORDER: readonly SubagentStatus[] = ['running', 'done', 'failed', 'stopped']
-
-const COUNT_WORD: Record<SubagentStatus, string> = {
-  running: 'working',
-  done: 'done',
-  failed: 'failed',
-  stopped: 'stopped'
+/** What a row says before its detail text: the status word and its ink. */
+function statusWord(
+  status: SubagentStatus,
+  waiting: boolean,
+  stopping: boolean
+): { word: string; className: string } | undefined {
+  if (waiting) return { word: 'Needs input', className: 'text-warning' }
+  if (stopping) return { word: 'Stopping', className: 'text-muted-foreground' }
+  if (status === 'failed')
+    return { word: SUBAGENT_STATUS_WORD.failed, className: 'text-destructive' }
+  if (status === 'stopped') {
+    return { word: SUBAGENT_STATUS_WORD.stopped, className: 'text-muted-foreground' }
+  }
+  return undefined
 }
-
-/** "1 working, 2 done": the non-zero counts, for accessible names. */
-export function subagentCountSummary(counts: SubagentCounts): string {
-  return COUNT_ORDER.filter((key) => counts[key] > 0)
-    .map((key) => `${counts[key]} ${COUNT_WORD[key]}`)
-    .join(', ')
-}
-
-/** The non-zero counts, dot separated. Working and failed take their status tone. */
-export function SubagentCountParts({ counts }: { counts: SubagentCounts }): React.JSX.Element {
-  return (
-    <>
-      {COUNT_ORDER.filter((key) => counts[key] > 0).map((key, i) => (
-        <span key={key} className="flex items-center gap-1">
-          {i > 0 && (
-            <span aria-hidden="true" className="text-muted-foreground">
-              ·
-            </span>
-          )}
-          <span className={key === 'done' ? 'text-muted-foreground' : STATUS_TONE[key]}>
-            {counts[key]} {COUNT_WORD[key]}
-          </span>
-        </span>
-      ))}
-    </>
-  )
-}
-
-/** A row narrower than the chips need (phone, docked panel beside the chat) keeps the title. */
-const NARROW_HIDDEN = '@max-[36rem]:hidden'
 
 interface SubagentRowProps {
   toolCall: ToolCall
   status: SubagentStatus
   /** The ids of the list the row sits in, for the panel's "i of n". */
   siblings: readonly string[]
-  /** The surface under the row, for its hover wash. */
-  surface?: 'card' | 'popover'
-  /** Opening from the panel's Activity keeps the current subagent under it. */
-  nested?: boolean
-  /** Runs before the panel opens (the pill closes its popover). */
+  /** Runs before the panel opens (the tray collapses). */
   onOpen?: () => void
 }
 
 /**
- * One subagent: avatar with status dot, title, type chip, one detail line,
- * status and elapsed time. Opens the chat's subagent panel. The same row
- * serves the transcript, the status pill and nested subagents.
+ * One subagent in the agents tray: its agent's icon with a status mark, title,
+ * one detail line, workspace chip, elapsed time and, where the agent lets
+ * Troupe stop it, a Stop button. Opens the chat's subagent panel.
  */
 function SubagentRowComponent({
   toolCall,
   status,
   siblings,
-  surface = 'card',
-  nested = false,
   onOpen
 }: SubagentRowProps): React.JSX.Element {
   const { open, openId, opensDialog } = useSubagentSurface()
   const childCalls = useSubagentChildCalls(toolCall.toolCallId)
+  const { canStop, stopping, stop } = useStopSubagent(toolCall, status)
   const title = subagentTitle(toolCall)
-  // An orchestrated run shows the child agent in its detail line and the
-  // workspace chip here; the role/purpose and background chips belong to the
-  // agent-reported records.
-  const agent = toolCall.subagent?.agent
-  const type = agent ? undefined : subagentType(toolCall)
-  const workspaceChip = agent ? subagentWorkspaceChip(toolCall) : undefined
-  const detail = subagentDetail(toolCall, status, childCalls)
-  const selected = openId === toolCall.toolCallId && surface === 'card'
+  const waiting = isSubagentWaiting(toolCall, status)
+  const detail = subagentRowDetail(toolCall, status, childCalls, { stopping })
+  const word = statusWord(status, waiting, stopping)
+  const workspace = subagentWorkspaceChip(toolCall)
 
   return (
-    <button
-      type="button"
-      data-subagent-row={toolCall.toolCallId}
-      aria-haspopup={opensDialog ? 'dialog' : undefined}
-      aria-current={selected ? 'true' : undefined}
-      onClick={(event) => {
-        // Read the avatar before onOpen closes a popover around this row. A
+    <TrayRow
+      attr={{ name: 'data-subagent-row', id: toolCall.toolCallId }}
+      selected={openId === toolCall.toolCallId}
+      haspopup={opensDialog ? 'dialog' : undefined}
+      onOpen={(event) => {
+        // Read the avatar before onOpen collapses the tray around this row. A
         // keyboard click (detail 0) opens at once, with no morph.
         const origin =
           event.detail === 0
@@ -284,46 +240,39 @@ function SubagentRowComponent({
                 .querySelector('[data-subagent-avatar]')
                 ?.getBoundingClientRect() ?? null)
         onOpen?.()
-        open(toolCall.toolCallId, siblings, { nested, origin })
+        open(toolCall.toolCallId, siblings, { nested: false, origin })
       }}
-      className={cn(
-        '@container flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-2.5 py-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus-ring',
-        selected
-          ? 'keycap'
-          : surface === 'popover'
-            ? 'hover:bg-foreground/[0.06]'
-            : 'hover:bg-foreground/[0.03]'
-      )}
-    >
-      <SubagentAvatar agent={agent} status={status} waiting={isSubagentWaiting(toolCall, status)} />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex min-w-0 items-center gap-2 overflow-hidden">
-          <span className="min-w-0 truncate text-sm font-medium text-foreground">{title}</span>
-          {type && <SubagentTypeChip type={type} className={NARROW_HIDDEN} />}
-          {workspaceChip && <SubagentTypeChip type={workspaceChip} className={NARROW_HIDDEN} />}
-          {!agent && toolCall.subagent?.background && (
-            <SubagentTypeChip type="background" className={NARROW_HIDDEN} />
-          )}
-        </span>
-        {detail && (
-          <span
-            className={cn(
-              'truncate text-xs',
-              detail.tone === 'destructive' ? 'text-destructive' : 'text-muted-foreground'
-            )}
-          >
-            {detail.text}
-          </span>
-        )}
-      </span>
-      <SubagentStatusLabel
-        toolCall={toolCall}
-        status={status}
-        wordClassName="@max-[36rem]:sr-only"
-      />
-      <SubagentElapsed toolCall={toolCall} status={status} className="min-w-[5ch]" />
-      <ChevronRight size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-    </button>
+      avatar={
+        <TrayAvatar>
+          <TrayGlyph toolCall={toolCall} size={16} />
+          <TrayStatusMark kind={subagentMarkKind(status, waiting)} />
+        </TrayAvatar>
+      }
+      title={title}
+      detail={
+        <>
+          {!word && <span className="sr-only">{SUBAGENT_STATUS_WORD[status]}</span>}
+          <TrayDetail
+            word={word?.word}
+            wordClassName={word?.className}
+            text={detail}
+            live={status === 'running'}
+          />
+        </>
+      }
+      chip={workspace ? <WorkspaceChip text={workspace} /> : undefined}
+      elapsed={<SubagentElapsed toolCall={toolCall} status={status} />}
+      stop={
+        canStop ? (
+          <TrayStopButton
+            label={`Stop ${title}`}
+            id={toolCall.toolCallId}
+            stopping={stopping}
+            onStop={stop}
+          />
+        ) : undefined
+      }
+    />
   )
 }
 

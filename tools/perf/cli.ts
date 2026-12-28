@@ -20,6 +20,7 @@
 
 import { writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { parseAgentLatencyArgs, runAgentLatency } from './agent-latency.ts'
 import { runBrowserScenario } from './browser/browser-lane.ts'
 import { driveProjectSwitchBrowser } from './browser/browser-scenarios.ts'
 import { SCENARIOS } from './client-scenarios.ts'
@@ -79,6 +80,10 @@ Commands:
                   Rune has Troupe screens.
   webkit-startup  Startup + idle of the shipped Tauri/WebKitGTK binary.
                   --bin <troupe> --runs 3 --display :182
+  agent-latency   Headless cold start + streaming cost of one ACP agent
+                  through a fresh troupe-server over /ws (no browser).
+                  --runs 5 --rate 200 --duration 5 --server-bin <path>
+                  --agent-command <path> --agent-args acp (a real agent)
   self-test       Fake-agent determinism + report/compare smoke. No app.
 
 Shared flags:
@@ -318,6 +323,9 @@ async function main(): Promise<number> {
       return 0
     case 'webkit-startup':
       await webkitStartup(rest)
+      return 0
+    case 'agent-latency':
+      console.log(await runAgentLatency(parseAgentLatencyArgs(rest)))
       return 0
     case 'self-test':
       return await runSelfTest()

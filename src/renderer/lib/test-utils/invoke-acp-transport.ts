@@ -395,6 +395,7 @@ export function createInvokeAcpTransport(): AcpTransport {
           ...(options?.projectId ? { projectId: options.projectId } : {}),
           ...(options?.worktreePath ? { worktreePath: options.worktreePath } : {}),
           ...(options?.worktreeBranch ? { worktreeBranch: options.worktreeBranch } : {}),
+          ...(options?.kind === 'quick' ? { kind: 'quick' } : {}),
           ...(options?.additionalDirectories?.length
             ? { additionalDirectories: options.additionalDirectories }
             : {})

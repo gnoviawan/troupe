@@ -21,6 +21,7 @@ import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.data.workspace.Worktree
 import dev.usetroupe.android.core.data.workspace.WorktreeApi
+import dev.usetroupe.android.core.design.ToastMessage
 import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.drafts.DraftKeeper
@@ -72,6 +73,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -105,6 +107,8 @@ private data class AgentAsk(val projectId: String?, val key: String?, val picked
 private data class LauncherLocal(
     /** Null: a quick chat. */
     val projectId: String? = null,
+    /** The computer the composer starts chats on. */
+    val hostId: String? = null,
     val draft: ComposerDraft = ComposerDraft(),
     val sheet: LauncherSheet? = null,
     /** The agent of the next chat: the reader's pick ([agentPicked]), or the [defaultAgent] this project showed first. */
@@ -118,14 +122,16 @@ private data class LauncherLocal(
     val pickerPath: List<ModelSheetRoute> = emptyList(),
     val pickerQuery: String = "",
     val error: String? = null,
-    /** Where a new chat that did not start left its message, when that is not the composer on screen. */
-    val savedIn: String? = null,
+    /** Where the new chats that did not start left their messages, when that is not the composer on screen. */
+    val savedIn: List<String> = emptyList(),
+    /** Home without a project got the words of a project that is gone. */
+    val fromGone: Boolean = false,
     val assist: AssistLocal = AssistLocal(),
 ) {
     /** The picks made on [agentId]. A computer without that agent shows another one, which takes none of them. */
     fun picksOn(agentId: String): LaunchPicks = picks?.takeIf { it.agentId == agentId } ?: LaunchPicks(agentId)
 
-    val field: TargetDrafts.Field get() = TargetDrafts.Field(projectId, draft)
+    val field: TargetDrafts.Field get() = TargetDrafts.Field(projectId, draft, hostId)
 
     val ask: AgentAsk get() = AgentAsk(projectId, agentKey, agentPicked)
 
@@ -204,6 +210,19 @@ class LauncherViewModel(
     private val _nav = MutableSharedFlow<LauncherNav>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val nav: SharedFlow<LauncherNav> = _nav.asSharedFlow()
 
+    /** The projects whose chats did not start, since somebody last saw it. */
+    private var unstarted = emptyList<String>()
+    private var toasts = 0L
+    private val _toast = MutableStateFlow<ToastMessage?>(null)
+
+    /** A chat that did not start, for every page but Home, where the composer says it. */
+    val toast: StateFlow<ToastMessage?> = _toast.asStateFlow()
+
+    fun toastGone() {
+        unstarted = emptyList()
+        _toast.value = null
+    }
+
     private val _starts = MutableStateFlow<Map<String, ChatStart>>(emptyMap())
 
     /**
@@ -215,10 +234,25 @@ class LauncherViewModel(
     init {
         // What was picked for one computer, a yes to Bypass above all, says nothing about another.
         viewModelScope.launch {
-            sessions.workspace.mapNotNull { it?.hostId }.distinctUntilChanged().collect {
+            sessions.workspace.mapNotNull { it?.hostId }.distinctUntilChanged().collect { host ->
+                val before = local.value
+                // Without a project the words are for a chat on the computer they were typed for.
+                val leaves = before.projectId == null && before.hostId != null && before.hostId != host
+                if (leaves) targets?.leave()
                 local.update { l ->
-                    l.copy(agentKey = null, agentPicked = false, picks = null, place = PlacePick()).let { if (opened) it.recalling(l.projectId) else it }
+                    l.copy(hostId = host, draft = if (leaves) ComposerDraft() else l.draft, agentKey = null, agentPicked = false, picks = null, place = PlacePick())
+                        .let { if (opened) it.recalling(l.projectId) else it }
                 }
+            }
+        }
+        if (drafts != null) {
+            viewModelScope.launch {
+                combine(drafts.toHome, local.map { it.hostId.takeIf { _ -> it.projectId == null } }.distinctUntilChanged()) { homes, host -> host?.takeIf { it in homes } }
+                    .filterNotNull()
+                    .collect { host ->
+                        drafts.toldHome(host)
+                        local.update { it.copy(fromGone = true) }
+                    }
             }
         }
     }
@@ -409,8 +443,8 @@ class LauncherViewModel(
         opened = true
         if (!stays) targets?.leave()
         local.update {
-            if (picked) return@update it.copy(sheet = null, pickerOpen = false, error = null, savedIn = null, assist = AssistLocal()).showing(draft(it.draft))
-            LauncherLocal(projectId = projectId, agentKey = it.agentKey, agentPicked = it.agentPicked, picks = it.picks)
+            if (picked) return@update it.copy(sheet = null, pickerOpen = false, error = null, savedIn = emptyList(), assist = AssistLocal()).showing(draft(it.draft))
+            LauncherLocal(projectId = projectId, hostId = it.hostId, agentKey = it.agentKey, agentPicked = it.agentPicked, picks = it.picks)
                 .recalling(projectId)
                 .showing(draft(if (stays) it.draft else ComposerDraft()))
         }
@@ -454,7 +488,7 @@ class LauncherViewModel(
                     if (it.projectId == event.projectId) {
                         it
                     } else {
-                        it.copy(projectId = event.projectId, place = PlacePick(), error = null, savedIn = null).recalling(event.projectId)
+                        it.copy(projectId = event.projectId, place = PlacePick(), error = null, savedIn = emptyList(), fromGone = false).recalling(event.projectId)
                     }
                 }
             }
@@ -569,19 +603,15 @@ class LauncherViewModel(
         val start = ChatStart.of(prompt.pending(PendingSend.newTurn(), restore, stage), project, entry, controlsNow(ws, entry, l), ws.hostId, clock())
             .let { it.copy(chat = it.chat.copy(worktreeBranch = l.place.place.branchIn(shown.workspace))) }
         val picks = l.picksOn(entry.configId)
+        // From here on the message is the start's, until the computer has a chat for it.
+        drafts?.keep(start.sentKey, restore)
         // The choices leave with the chat: the next one needs its own yes to Bypass and its own worktree.
-        local.update { it.copy(draft = ComposerDraft(), agentKey = entry.configId, agentPicked = false, picks = it.picks?.safe(), place = PlacePick(), error = null, savedIn = null) }
+        local.update { it.copy(draft = ComposerDraft(), agentKey = entry.configId, agentPicked = false, picks = it.picks?.safe(), place = PlacePick(), error = null, savedIn = emptyList(), fromGone = false) }
         _starts.update { it + (start.id to start) }
         _nav.tryEmit(LauncherNav.Starting(start.id))
         viewModelScope.launch {
-            if (sessions.links.value[ws.hostId] !is LinkState.Connected) {
-                // Home takes a message while the computer is away. It goes out when the computer is back,
-                // and that can be longer than Android lets the app live.
-                drafts?.changed(start.sentKey, restore)
-                drafts?.flush()
-                sessions.links.first { it[ws.hostId] is LinkState.Connected }
-                drafts?.changed(start.sentKey, ComposerDraft())
-            }
+            // Home takes a message while the computer is away. It goes out when the computer is back.
+            sessions.links.first { it[ws.hostId] is LinkState.Connected }
             val worktree = when (val made = worktreeFor(ws, project, l.place, shown.workspace)) {
                 is WorkspaceResult.Ok -> made.value
                 is WorkspaceResult.Failed -> {
@@ -609,6 +639,7 @@ class LauncherViewModel(
                 cwd = worktree?.path,
                 modeId = modeId,
                 modePicked = modeId != null && modeId == picks.modeId,
+                onCreated = { chat -> drafts?.outbox?.started(ws, start.sentKey, chat, start.send.turnId.value, restore) },
             )
             when (result) {
                 is NewChatResult.Started -> {
@@ -655,23 +686,33 @@ class LauncherViewModel(
     private suspend fun failed(start: ChatStart, chosen: LauncherLocal, projectName: String?, reason: String) {
         val back = start.send.restore.backBefore(drafts?.take(start.draftKey) ?: ComposerDraft())
         val here = sessions.workspace.value?.hostId == start.hostId
-        val savedIn = projectName ?: ShellTitles.QUICK_CHAT
-        if (drafts == null || local.value.projectId == chosen.projectId) {
+        val projects = sessions.workspace.value?.takeIf { here }?.projects?.value
+        val gone = chosen.projectId != null && projects?.live == true && projects.projects.none { it.id.value == chosen.projectId }
+        // Nobody can open the composer of a project that is gone.
+        val projectId = chosen.projectId.takeUnless { gone }
+        val savedIn = projectName?.takeUnless { gone } ?: ShellTitles.QUICK_CHAT
+        val open = local.value.projectId == projectId && (projectId != null || local.value.hostId == start.hostId)
+        if (drafts == null || open) {
             local.update {
-                val folder = here && it.projectId == chosen.projectId && !it.place.picked
+                val folder = here && !gone && it.projectId == chosen.projectId && !it.place.picked
                 it.showing(back.backBefore(it.draft)).copy(
-                    error = reason.takeIf { here },
-                    savedIn = savedIn.takeUnless { here },
+                    error = reason.takeIf { here && !gone },
+                    savedIn = if (here) it.savedIn else it.savedIn + savedIn,
+                    fromGone = it.fromGone || gone,
                     place = if (folder) chosen.place else it.place,
                     picks = if (folder && it.draft.isBlank && it.picks == chosen.picks?.safe()) chosen.picks else it.picks,
                 )
             }
         } else {
-            drafts.giveBack(DraftKey.of(chosen.projectId), back, start.hostId)
-            drafts.flush()
-            local.update { if (it.projectId == chosen.projectId) it else it.copy(error = null, savedIn = savedIn) }
+            drafts.giveBack(DraftKey.of(projectId, start.hostId), back, start.hostId)
+            local.update { it.copy(error = null, savedIn = it.savedIn + savedIn) }
         }
+        if (open) local.value.let { drafts?.keep(it.field.key, it.draft, start.hostId) }
+        // Its words are a draft on the disk now.
+        drafts?.keep(start.sentKey, ComposerDraft())
         _starts.update { it - start.id }
+        unstarted += savedIn
+        _toast.value = ToastMessage(++toasts, LauncherBanner.savedIn(unstarted).title, error = true)
     }
 
     /** What a new chat on [entry] runs with. Until the newest chat's own controls arrive, [last] can be an older chat's. */
@@ -714,7 +755,8 @@ class LauncherViewModel(
             )
         }
         val banner = l.error?.let { LauncherBanner.setupFailed(entry?.name ?: "Agent", "Could not start", it) }
-            ?: l.savedIn?.let { LauncherBanner.savedIn(it) }
+            ?: LauncherBanner.FromGone.takeIf { l.fromGone && l.projectId == null }
+            ?: l.savedIn.takeIf { it.isNotEmpty() }?.let { LauncherBanner.savedIn(it) }
             ?: ChatMapping.banner(entry)
         return LauncherUiState(
             projectName = project?.name,

@@ -28,18 +28,18 @@ use crate::web::sink::ReplayResult;
 use crate::web::{EventSink, StreamItem, WsRelaySink};
 
 const PARENT_AGENT: &str = "agent-parent";
-const CHAT: &str = "chat-wake-1";
+pub(super) const CHAT: &str = "chat-wake-1";
 
-struct WakeHarness {
-    engine: Arc<OrchestratorEngine>,
-    acp: Arc<AcpManager>,
-    relay: Arc<WsRelaySink>,
-    caller: CallerRef,
-    _data: tempfile::TempDir,
+pub(super) struct WakeHarness {
+    pub(super) engine: Arc<OrchestratorEngine>,
+    pub(super) acp: Arc<AcpManager>,
+    pub(super) relay: Arc<WsRelaySink>,
+    pub(super) caller: CallerRef,
+    pub(super) _data: tempfile::TempDir,
 }
 
 impl WakeHarness {
-    fn with_turns(turns: Vec<FakeTurn>) -> Self {
+    pub(super) fn with_turns(turns: Vec<FakeTurn>) -> Self {
         let data = tempfile::tempdir().expect("tempdir");
         let relay = Arc::new(WsRelaySink::new());
         let wake_sink = WakeSink::new();
@@ -81,7 +81,7 @@ impl WakeHarness {
         }
     }
 
-    fn seed_run(
+    pub(super) fn seed_run(
         &self,
         title: &str,
         agent_name: &str,
@@ -115,6 +115,7 @@ impl WakeHarness {
             created_ms: 1,
             workspace,
             base_commit: None,
+            work: Default::default(),
             body: RunBody::Live {
                 child_agent: AgentId(format!("agent-child-{}", run.as_str())),
                 session: SessionId(format!("child-sess-{}", run.as_str())),
@@ -125,12 +126,13 @@ impl WakeHarness {
             waiters: Vec::new(),
             capture,
             queued_prompts: std::collections::VecDeque::new(),
+            durability: Default::default(),
         };
         self.engine.ledger.lock().insert(entry);
         run
     }
 
-    fn shared_workspace() -> SubagentWorkspace {
+    pub(super) fn shared_workspace() -> SubagentWorkspace {
         SubagentWorkspace {
             mode: SubagentWorkspaceMode::Shared,
             path: None,
@@ -171,7 +173,7 @@ impl WakeHarness {
     }
 
     /// Return all recorded wake `user_prompt` events (`(turnId, text)`) on `CHAT`.
-    async fn recorded_wakes(&self) -> Vec<(String, String)> {
+    pub(super) async fn recorded_wakes(&self) -> Vec<(String, String)> {
         self.recorded_wake_blocks()
             .await
             .into_iter()
@@ -180,7 +182,7 @@ impl WakeHarness {
     }
 
     /// Poll until `recorded_wakes().len() >= expected` or fail after 3s.
-    async fn wait_for_wakes(&self, expected: usize) -> Vec<(String, String)> {
+    pub(super) async fn wait_for_wakes(&self, expected: usize) -> Vec<(String, String)> {
         for _ in 0..300 {
             let wakes = self.recorded_wakes().await;
             if wakes.len() >= expected {
@@ -195,7 +197,7 @@ impl WakeHarness {
     }
 
     /// Poll until `prompt_complete` count for wake turns reaches `expected`.
-    async fn wait_for_wake_completions(&self, expected: usize) {
+    pub(super) async fn wait_for_wake_completions(&self, expected: usize) {
         for _ in 0..300 {
             let cancel = CancellationToken::new();
             let (client_id, mut stream, replay, _) =
@@ -226,7 +228,7 @@ impl WakeHarness {
     }
 
     /// Start a user prompt turn on `CHAT`, returning a handle to its completion task.
-    async fn start_user_prompt(
+    pub(super) async fn start_user_prompt(
         &self,
         turn_id: &str,
         text: &str,
@@ -239,6 +241,7 @@ impl WakeHarness {
             content: blocks.clone(),
             record_content: blocks,
             turn_id: Some(turn_id.to_string()),
+            origin: crate::web::prompt_turn::TurnOrigin::Host,
         };
         let PromptAdmission::Running(running) = accept_prompt_turn(&self.acp, &self.relay, request)
             .await
@@ -251,7 +254,7 @@ impl WakeHarness {
     }
 }
 
-fn hold_turn() -> (FakeTurn, oneshot::Sender<()>, oneshot::Receiver<()>) {
+pub(super) fn hold_turn() -> (FakeTurn, oneshot::Sender<()>, oneshot::Receiver<()>) {
     let (release_tx, release_rx) = oneshot::channel();
     let (entered_tx, entered_rx) = oneshot::channel();
     (
@@ -750,6 +753,7 @@ fn format_wake_prompt_truncates_utf8_safely_and_includes_workspace_metadata() {
             agent_name: "Codex".to_string(),
             agent_id: "agent-child-test".to_string(),
             config_id: Some("codex-acp".to_string()),
+            work: Default::default(),
         },
         state: RunState::Completed,
         result: Some(long_result),
@@ -762,6 +766,7 @@ fn format_wake_prompt_truncates_utf8_safely_and_includes_workspace_metadata() {
             diff_stat: Some("2 files changed, +15 -3".to_string()),
         }),
         graph_line: None,
+        owed: None,
     };
     let prompt = format_wake_prompt(&[notice]);
     assert_eq!(prompt.lines().next(), Some(WAKE_PROMPT_HEADER));
@@ -813,42 +818,81 @@ async fn a_resumed_run_wakes_the_parent_again_when_it_settles() {
     assert!(wakes[1].1.contains("Resumed Run"), "body: {}", wakes[1].1);
 }
 
-#[test]
-fn retry_backs_off_to_a_cap_and_resets_on_an_accepted_prompt() {
-    let wake = WakeRegistry::new();
-    assert_eq!(wake.arm_retry(CHAT), None, "no mailbox, no retry");
-    let notice = WakeNotice::Settled {
+fn settled_notice() -> WakeNotice {
+    WakeNotice::Settled {
         run: WakeRun {
             run_id: RunId("run-retry".to_string()),
             title: "Retry".to_string(),
             agent_name: "Codex".to_string(),
             agent_id: "agent-child-test".to_string(),
             config_id: Some("codex-acp".to_string()),
+            work: Default::default(),
         },
         state: RunState::Completed,
         result: Some("done".to_string()),
         error: None,
         workspace: None,
         graph_line: None,
-    };
-    assert!(wake.enqueue(CHAT, notice));
+        owed: None,
+    }
+}
+
+#[test]
+fn retry_backs_off_to_a_cap_and_resets_on_an_accepted_prompt() {
+    let wake = WakeRegistry::new();
+    assert_eq!(wake.arm_retry(CHAT), None, "no mailbox, no retry");
+    assert!(wake.enqueue(CHAT, settled_notice()));
 
     let mut delays = Vec::new();
-    for _ in 0..6 {
-        delays.push(wake.arm_retry(CHAT).expect("retry armed").as_secs());
+    for _ in 0..MAX_RETRIES {
+        let retry = wake.arm_retry(CHAT).expect("retry armed");
+        delays.push(retry.delay.as_secs());
         assert_eq!(wake.arm_retry(CHAT), None, "one timer at a time");
-        wake.disarm_retry(CHAT);
+        assert!(wake.disarm_retry(CHAT, retry.id));
     }
-    assert_eq!(delays, vec![5, 10, 20, 40, 60, 60]);
-
-    for _ in 6..MAX_RETRIES {
-        assert!(wake.arm_retry(CHAT).is_some());
-        wake.disarm_retry(CHAT);
-    }
+    assert_eq!(delays[..6], [5, 10, 20, 40, 60, 60]);
     assert_eq!(wake.arm_retry(CHAT), None, "retries exhausted");
 
     wake.on_prompt_accepted(CHAT, Some("user-turn"));
-    assert_eq!(wake.arm_retry(CHAT).map(|d| d.as_secs()), Some(5));
+    let retry = wake.arm_retry(CHAT).expect("retries again");
+    assert_eq!(retry.delay.as_secs(), 5);
+}
+
+/// The timer of a refusal still runs when a later try of the wake is stopped.
+#[test]
+fn a_stop_ends_the_retry_that_is_pending() {
+    let wake = WakeRegistry::new();
+    assert!(wake.enqueue(CHAT, settled_notice()));
+    let refused = wake.arm_retry(CHAT).expect("the chat was busy");
+    wake.cancel_retry(CHAT);
+    assert!(!wake.disarm_retry(CHAT, refused.id), "nothing goes out");
+    assert_eq!(wake.pending_count(CHAT), 1, "it goes with the next turn");
+
+    let later = wake.arm_retry(CHAT).expect("busy again");
+    assert!(!wake.disarm_retry(CHAT, refused.id), "not its timer");
+    assert!(wake.disarm_retry(CHAT, later.id));
+}
+
+/// A chat that is being closed refuses the wake as busy. When that close
+/// fails, no turn ends and no event says the chat is free again.
+#[tokio::test(start_paused = true)]
+async fn a_wake_refused_as_busy_without_a_turn_goes_out_on_the_retry() {
+    let h = WakeHarness::with_turns(vec![FakeTurn::Refuse]);
+    let run = h.seed_run(
+        "Linter",
+        "Gemini",
+        Some("zero lint errors"),
+        WakeHarness::shared_workspace(),
+    );
+    h.engine.finish(&run, RunEnd::Completed).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(h.recorded_wakes().await.is_empty(), "the chat refused it");
+    assert_eq!(h.engine.wake.pending_count(CHAT), 1);
+
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let wakes = h.wait_for_wakes(1).await;
+    assert_eq!(wakes.len(), 1);
+    assert!(wakes[0].1.contains("zero lint errors"));
 }
 
 fn child_caller(run: &RunId) -> CallerRef {
@@ -1203,6 +1247,7 @@ fn acknowledgement_drops_only_settled_notices_and_messages_never_dedupe() {
         agent_name: "A".to_string(),
         agent_id: "agent-child-a".to_string(),
         config_id: None,
+        work: Default::default(),
     };
     assert!(wake.enqueue(
         CHAT,
@@ -1226,4 +1271,32 @@ fn acknowledgement_drops_only_settled_notices_and_messages_never_dedupe() {
         2,
         "reading the run's result does not acknowledge its messages"
     );
+}
+
+/// The notice holds the turn, so it does not matter that the ledger keeps only
+/// a chat's newest settled runs.
+#[test]
+fn a_wake_keeps_the_rule_of_a_run_the_ledger_dropped() {
+    let notice = |turn: Option<&str>| WakeNotice::Message {
+        run: WakeRun {
+            run_id: RunId::mint(),
+            title: "T".to_string(),
+            agent_name: "A".to_string(),
+            agent_id: "agent-child-a".to_string(),
+            config_id: None,
+            work: WorkTurn::new(turn.map(str::to_string)),
+        },
+        message: "done".to_string(),
+    };
+    let group = Some("crew-1");
+    let own = Some("own-1");
+    let all_own = [notice(own), notice(Some("own-2"))];
+    assert_eq!(asks_as(&all_own).as_deref(), own);
+    // The run of an unknown turn may be a group's: it does not get the rule
+    // of the member's own work.
+    assert_eq!(asks_as(&[notice(None), notice(own)]), None);
+    assert_eq!(asks_as(&[notice(own), notice(None)]), None);
+    assert_eq!(asks_as(&[notice(None), notice(group)]).as_deref(), group);
+    let both = [notice(own), notice(group)];
+    assert_eq!(asks_as(&both).as_deref(), group);
 }

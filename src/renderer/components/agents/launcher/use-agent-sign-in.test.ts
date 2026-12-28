@@ -30,6 +30,7 @@ const terminalLogin: AuthMethod = {
 
 const initialAcp = useAcpStore.getState()
 const authenticateAgent = vi.fn(() => Promise.resolve())
+const detachAgentForNewCredentials = vi.fn()
 let exitListeners: Array<(id: string, code: number) => void> = []
 const unlisten = vi.fn()
 
@@ -57,6 +58,7 @@ describe('useAgentSignIn terminal sign-in', () => {
     exitListeners = []
     unlisten.mockReset()
     authenticateAgent.mockClear()
+    detachAgentForNewCredentials.mockClear()
     mocks.toastError.mockReset()
     mocks.onExit.mockReset().mockImplementation((cb: (id: string, code: number) => void) => {
       exitListeners.push(cb)
@@ -72,14 +74,15 @@ describe('useAgentSignIn terminal sign-in', () => {
       agents: {
         'agent-live': { id: 'agent-live', authMethods: [terminalLogin] }
       } as never,
-      authenticateAgent
+      authenticateAgent,
+      detachAgentForNewCredentials
     } as never)
   })
   afterEach(() => {
     useAcpStore.setState(initialAcp, true)
   })
 
-  it('authenticates and re-prepares on exit 0 while the caller is still mounted', async () => {
+  it('reconnects and re-prepares on exit 0 while the caller is still mounted', async () => {
     const onSignedIn = vi.fn()
     const { result } = renderSignIn(onSignedIn)
 
@@ -89,11 +92,12 @@ describe('useAgentSignIn terminal sign-in', () => {
 
     act(() => emitExit('pty-login', 0))
     await waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1))
-    expect(authenticateAgent).toHaveBeenCalledWith('agent-live', 'devin-terminal-login')
+    expect(detachAgentForNewCredentials).toHaveBeenCalledWith('devin', '/work')
+    expect(authenticateAgent).not.toHaveBeenCalled()
     expect(result.current.signingInMethodId).toBeNull()
   })
 
-  it('still authenticates and re-prepares after the surface that started it closed', async () => {
+  it('still reconnects and re-prepares after the surface that started it closed', async () => {
     // Issue #1648: the model selector popover or the phone setup sheet can
     // close while the login terminal is still open.
     const onSignedIn = vi.fn()
@@ -105,7 +109,8 @@ describe('useAgentSignIn terminal sign-in', () => {
 
     emitExit('pty-login', 0)
     await waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1))
-    expect(authenticateAgent).toHaveBeenCalledWith('agent-live', 'devin-terminal-login')
+    expect(detachAgentForNewCredentials).toHaveBeenCalledWith('devin', '/work')
+    expect(authenticateAgent).not.toHaveBeenCalled()
     expect(unlisten).toHaveBeenCalledTimes(1)
   })
 
@@ -186,7 +191,8 @@ describe('useAgentSignIn terminal sign-in', () => {
 
     act(() => result.current.handleAuthMethod(terminalLogin))
     await waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1))
-    expect(authenticateAgent).toHaveBeenCalledTimes(1)
+    expect(detachAgentForNewCredentials).toHaveBeenCalledTimes(1)
+    expect(authenticateAgent).not.toHaveBeenCalled()
     expect(result.current.signingInMethodId).toBeNull()
   })
 

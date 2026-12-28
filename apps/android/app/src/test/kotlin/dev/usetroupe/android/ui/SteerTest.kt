@@ -61,8 +61,8 @@ class SteerTest {
         .tool(2, "edit-1", "edit", "completed", ""","content":[{"type":"diff","path":"/w/a.kt","oldText":"one","newText":"two\nthree"}],"locations":[{"path":"/w/a.kt"}]""")
         .tool(3, "run-1", "execute", "in_progress")
 
-    private fun TranscriptModel.steered(seq: Long) =
-        then(seq, WsEventType.UserSteer, """"turnId":"t1","steerId":"s-1","content":[{"type":"text","text":"Keep the old API"}]""")
+    private fun TranscriptModel.steered(seq: Long, id: String = "s-1") =
+        then(seq, WsEventType.UserSteer, """"turnId":"t1","steerId":"$id","content":[{"type":"text","text":"Keep the old API"}]""")
 
     private inner class Chat(private val scope: TestScope, steerable: Boolean = true) {
         val ws = FakeWorkspace().apply {
@@ -106,7 +106,8 @@ class SteerTest {
         assertTrue(sent.pending)
         assertTrue("the turn goes on", chat.ws.stops.isEmpty() && chat.ws.submitted.isEmpty())
 
-        chat.ws.transcriptOf("c2").update { it.steered(4) }
+        val steer = chat.ws.promptFlow("c2").value.steering.single().prompt.id
+        chat.ws.transcriptOf("c2").update { it.steered(4, steer) }
         runCurrent()
         assertEquals(sent.copy(pending = false), chat.rows.single { it.key == sent.key })
     }

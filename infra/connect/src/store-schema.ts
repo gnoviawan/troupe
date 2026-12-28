@@ -163,6 +163,7 @@ CREATE TABLE IF NOT EXISTS hosts (
   managed_tunnel_token TEXT,
   tunnel_released_at_ms INTEGER,
   last_seen_at_ms INTEGER NOT NULL,
+  last_relay_opened_at_ms INTEGER,
   created_at_ms INTEGER NOT NULL
 );
 
@@ -245,6 +246,10 @@ export function ensureConnectSchema(sql: SqlDriver): void {
   sql.run(
     'CREATE UNIQUE INDEX IF NOT EXISTS idx_host_requests_link_code ON host_link_requests(link_code_hash)'
   )
+
+  if (!getTableColumns(sql, 'hosts').has('last_relay_opened_at_ms')) {
+    sql.run('ALTER TABLE hosts ADD COLUMN last_relay_opened_at_ms INTEGER')
+  }
 
   if (!getTableColumns(sql, 'oauth_browser_polls').has('claim_secret_hash')) {
     throw new Error('ConnectStore schema verification failed: oauth_browser_polls malformed')

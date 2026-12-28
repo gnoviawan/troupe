@@ -125,6 +125,7 @@ export const SETTINGS: Surface[] = [
     'Computer Use',
     'Which desktop apps agents may operate on this machine, virtual cursor settings, and OS permissions.'
   ),
+  pref('privacy', 'Privacy', 'Anonymous daily ping'),
   pref('troupe-mcp', 'Troupe MCP', 'Let other AI apps use Troupe'),
   pref('experimental', 'Experimental', 'Early clients and features to try on this device.'),
   {
@@ -523,9 +524,10 @@ export const SETTINGS: Surface[] = [
     id: 'settings.remote-access-device-confirms',
     area: 'settings',
     title:
-      'Remote access: remove a device, delete a removed one, and lower This device to View only',
+      'Remote access: remove a device, remove them all, delete a removed one, and lower This device to View only',
     source: {
       overlay: [
+        'components/settings/remote-access/DevicesGroup.tsx',
         'components/settings/remote-access/DevicesGroup.tsx',
         'components/settings/remote-access/DevicesGroup.tsx',
         'components/settings/remote-access/DevicesGroup.tsx'

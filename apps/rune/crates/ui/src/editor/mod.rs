@@ -6,6 +6,7 @@
 //! tab's view state. Its methods are the user's actions; [`Editors::effects`] collects what
 //! needs the server (reads and writes), which the app drains. [`view`] draws one file.
 
+mod document;
 mod frontmatter;
 mod keys;
 mod markdown;
@@ -17,6 +18,8 @@ mod unavailable;
 mod view;
 mod view_find;
 
+#[cfg(test)]
+mod document_tests;
 #[cfg(test)]
 mod fold_tests;
 #[cfg(test)]
@@ -144,6 +147,8 @@ pub struct Pane {
     pub toc: Toc,
     /// The last measured editor width, for the narrow-pane outline.
     pub width: f32,
+    /// The document surface's width: the pane without the outline beside it.
+    pub surface: f32,
     /// Opening lines the user folded (`foldState`).
     pub closed: BTreeSet<usize>,
     /// Bumped when `closed` changes, so the virtual rows measure their new height.
@@ -173,6 +178,7 @@ impl Pane {
             washes: RefCell::new(None),
             toc: Toc::default(),
             width: 0.0,
+            surface: 0.0,
             closed: BTreeSet::new(),
             fold_gen: 0,
             fold_cache: RefCell::new(None),
@@ -364,7 +370,12 @@ pub type Images = std::rc::Rc<dyn Fn(&str, &str) -> Option<rune::Image>>;
 
 impl Editors {
     pub fn step(&mut self, event: Event) {
-        let replaced = buffer_replaced(&self.docs, &event);
+        let mut replaced = buffer_replaced(&self.docs, &event);
+        // An earlier tab's save can replace the text of this one.
+        let landed = match &event {
+            Event::Written { path, .. } | Event::ReadBack { path, .. } => self.docs.docs.get(path).map(|doc| (path.clone(), doc.version().0)),
+            _ => None,
+        };
         let touched = match &event {
             Event::Rename { from, to } => (Some(from.clone()), Some(to.clone())),
             Event::Open { path, .. }
@@ -380,6 +391,11 @@ impl Editors {
         };
         let saving: Vec<String> = self.docs.docs.iter().filter(|(_, doc)| doc.saving.is_some()).map(|(path, _)| path.clone()).collect();
         let fx = store::step(&mut self.docs, event, self.now);
+        if let Some((path, loads)) = landed
+            && self.docs.docs.get(&path).is_some_and(|doc| doc.version().0 != loads)
+        {
+            replaced = Some(path);
+        }
         for effect in &fx {
             if let Effect::Saved { path, .. } = effect
                 && saving.iter().any(|saved| saved == path)
@@ -598,7 +614,7 @@ impl Editors {
             Some(bar) => {
                 bar.replacing |= replacing;
                 if !seed.is_empty() {
-                    bar.query = TextEdit::new(seed);
+                    bar.query.replace_text(seed);
                 }
             }
             None => pane.find = Some(FindBar::new(seed, replacing)),

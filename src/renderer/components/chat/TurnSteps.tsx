@@ -7,11 +7,9 @@ import { ChatMessage } from './ChatMessage'
 import { CHAT_ROW_MIN_H } from './chat-layout'
 import type { TimelineItem } from './chat-timeline'
 import { RowReveal } from './RowReveal'
-import { SubagentGroup } from './SubagentGroup'
 import { ThoughtGroup } from './ThoughtGroup'
 import {
   isSubagentCall,
-  type ParentTurn,
   summarizeToolActivity,
   type ToolActivitySummary
 } from './tool-call-summary'
@@ -35,34 +33,25 @@ interface WorkRun {
   failed: boolean
 }
 
-interface SubagentRun {
-  key: string
-  calls: ToolCall[]
-}
-
 export interface TurnStepLayout {
   /** Every call in the turn, for an aggregate diffstat. */
   summary: ToolActivitySummary | null
   /** Each run member's key to its run. */
   workRuns: Map<string, WorkRun>
-  /** Each subagent call's key to its group. */
-  subagentGroups: Map<string, SubagentRun>
 }
 
 /**
  * Each contiguous run of thoughts and tool calls gets its own nested
  * disclosure, so narration between two runs keeps its seat: work, text,
  * work. `workRuns` maps every member's key to its run, so a lone thought
- * (absent) still renders bare. Subagents launched between two narration
- * messages sit outside the runs as one group, at the first one's place;
- * `subagentGroups` maps each member's key to it. `summary` covers every call.
+ * (absent) still renders bare. Subagents are not steps: the agents tray above
+ * the composer shows them, so they join no run and render nothing here. Their
+ * calls still count in `summary`, so a rollup says "ran 3 agents".
  */
 export function layoutTurnSteps(items: readonly TimelineItem[]): TurnStepLayout {
   const allCalls: ToolCall[] = []
   const runs = new Map<string, WorkRun>()
-  const groups = new Map<string, SubagentRun>()
   let run: WorkRunItem[] | null = null
-  let group: SubagentRun | null = null
   const flush = (): void => {
     if (run) {
       const calls = run.flatMap((item) => (item.kind === 'tool' ? [item.tool] : []))
@@ -84,23 +73,15 @@ export function layoutTurnSteps(items: readonly TimelineItem[]): TurnStepLayout 
   for (const item of items) {
     if (item.kind === 'tool') allCalls.push(item.tool)
     if (item.kind === 'tool' && isSubagentCall(item.tool)) {
-      if (group) {
-        group.calls.push(item.tool)
-      } else {
-        flush()
-        group = { key: item.key, calls: [item.tool] }
-      }
-      groups.set(item.key, group)
     } else if (item.kind === 'tool' || item.kind === 'thought-group') {
       if (!run) run = []
       run.push(item)
     } else {
       flush()
-      group = null
     }
   }
   flush()
-  return { summary: summarizeToolActivity(allCalls), workRuns: runs, subagentGroups: groups }
+  return { summary: summarizeToolActivity(allCalls), workRuns: runs }
 }
 
 export interface TurnStepWindow {
@@ -137,30 +118,24 @@ interface TurnStepsProps {
   stepWindow: TurnStepWindow
   /** The steps are still growing: the newest narration and thought stream. */
   active: boolean
-  /** Where this turn stands; the subagents inside show running from it. */
-  parentTurn: ParentTurn
   enter: EnterTracker
   /** Filesystem roots used for "Open file" actions on file tool calls. */
   filePathContext?: FilePathResolutionContext
-  /** The steps sit inside a subagent's panel: a subagent opened from them returns to it on Back. */
-  nested?: boolean
   /** Custom renderer for user-role messages inside the steps (e.g. parent follow-ups in SubagentPanel). */
   renderUserMessage?: (message: ChatMessageType) => ReactNode
 }
 
-/** A turn's steps in order: work runs, subagent groups, thoughts and narration between them. */
+/** A turn's steps in order: work runs, thoughts and narration between them. */
 export function TurnSteps({
   items,
   layout,
   stepWindow,
   active,
-  parentTurn,
   enter,
   filePathContext,
-  nested = false,
   renderUserMessage
 }: TurnStepsProps): React.JSX.Element {
-  const { workRuns, subagentGroups } = layout
+  const { workRuns } = layout
   const { stepLimit, showEarlier } = stepWindow
   const lastItem = items[items.length - 1]
   const { hiddenSteps, hiddenKeys } = useMemo(() => {
@@ -168,14 +143,12 @@ export function TurnSteps({
       .filter((item) => {
         const run = workRuns.get(item.key)
         if (run) return run.items[0] === item
-        const group = subagentGroups.get(item.key)
-        if (group) return group.key === item.key
         return item.kind === 'thought-group' || item.kind === 'message'
       })
       .map((item) => item.key)
     const hidden = Math.max(0, stepKeys.length - stepLimit)
     return { hiddenSteps: hidden, hiddenKeys: new Set(stepKeys.slice(0, hidden)) }
-  }, [items, workRuns, subagentGroups, stepLimit])
+  }, [items, workRuns, stepLimit])
 
   return (
     <>
@@ -193,19 +166,6 @@ export function TurnSteps({
       ) : null}
       {items.map((item, index) => {
         if (hiddenKeys.has(item.key)) return null
-        const group = subagentGroups.get(item.key)
-        if (group) {
-          if (group.key !== item.key) return null
-          return (
-            <RowReveal
-              key={item.key}
-              animate={enter.animate(item.key)}
-              staggerIndex={enter.staggerIndex(item.key)}
-            >
-              <SubagentGroup calls={group.calls} parentTurn={parentTurn} nested={nested} />
-            </RowReveal>
-          )
-        }
         const run = workRuns.get(item.key)
         if (run) {
           // Only a run's first item renders — as the group's disclosure;
@@ -238,7 +198,7 @@ export function TurnSteps({
             </RowReveal>
           )
         }
-        // Every tool sits in a run above. CAP-2 / worktree progress: switch
+        // Every tool but a subagent sits in a run above. CAP-2 / worktree progress: switch
         // markers and worktree rows never reach the turn bucket
         // (groupTurnActivity emits them top-level), but guard the render
         // so the type stays exhaustive.

@@ -10,7 +10,7 @@ use model::settings::search_index;
 use rune::{El, TextEdit, col, icon, row, text};
 use theme::Tokens;
 use ui::settings::pages;
-use ui::type_::sans;
+use ui::type_::{TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -164,10 +164,9 @@ pub(crate) fn results(s: &State, t: &'static Tokens, w: Window, phone: bool) -> 
         let query = s.settings_ui.search.text.trim();
         let clear = Button::new("Clear search")
             .variant(ButtonVariant::Secondary)
-            .size(ButtonSize::Xs)
+            .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
             .build(t)
             .key("settings-search-empty-clear")
-            .h(if phone { 44.0 } else { 28.0 })
             .on_press(|s: &mut State| s.clear_settings_search());
         return vec![
             col()
@@ -176,7 +175,7 @@ pub(crate) fn results(s: &State, t: &'static Tokens, w: Window, phone: bool) -> 
                 .gap(8.0)
                 .px(8.0)
                 .py(12.0)
-                .child(text(format!("No settings match \"{query}\".")).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap())
+                .child(text(format!("No settings match \"{query}\".")).font(TEXT_XS).color(c.muted_foreground).wrap())
                 .child(clear),
         ];
     }
@@ -190,7 +189,7 @@ pub(crate) fn results(s: &State, t: &'static Tokens, w: Window, phone: bool) -> 
                 .px(8.0)
                 .pt(8.0)
                 .pb(4.0)
-                .child(text(count).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground)),
+                .child(text(count).font(TEXT_XS).color(c.muted_foreground)),
         );
     }
     let all = w.pages();
@@ -203,8 +202,8 @@ pub(crate) fn results(s: &State, t: &'static Tokens, w: Window, phone: bool) -> 
             .min_w(0.0)
             .gap(2.0)
             .items_start()
-            .child(text(entry.label).font(sans(12.0, 500.0, 16.0)).color(c.secondary_foreground).single_line().truncate())
-            .child(text(place).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate());
+            .child(text(entry.label).font(TEXT_XS_MEDIUM).color(c.secondary_foreground).single_line().truncate())
+            .child(text(place).font(TEXT_XS).color(c.muted_foreground).single_line().truncate());
         let mut r = row()
             .key(format!("settings-result-{i}"))
             .role("button")
@@ -217,9 +216,9 @@ pub(crate) fn results(s: &State, t: &'static Tokens, w: Window, phone: bool) -> 
             .focusable(true)
             // A list row's highlight: the hover wash, a firmer press, and Return presses the
             // focused result.
-            .hover(c.foreground.alpha(0.04))
-            .press(c.foreground.alpha(0.08))
-            .focus_highlight(c.foreground.alpha(0.04))
+            .hover(c.row_hover)
+            .press(c.foreground.alpha(0.06))
+            .focus_highlight(c.row_hover)
             .child(words)
             .on_press(move |s: &mut State, tx: &mut rune::Tx| s.open_search_result(w, entry, tx));
         if !phone {
