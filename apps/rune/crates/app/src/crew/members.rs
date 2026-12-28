@@ -38,6 +38,8 @@ pub struct Ui {
     pub(crate) tab_seen: Option<(String, super::about_state::AboutTab)>,
     pub role: super::about_state::RoleEdit,
     pub memory: super::about_state::MemoryUi,
+    /// The notes that were removed a moment ago.
+    pub(crate) memory_undo: super::memory_undo::MemoryUndo,
     /// The member change the host took a moment ago, while About says so.
     pub(crate) saved: Option<super::about_saved::Saved>,
     /// What is in the folder of the member whose About page is open.
@@ -550,14 +552,19 @@ impl State {
                 return;
             }
             Call::MemoryRead(id, call) => {
+                self.settle_lost_notes(id, &result);
                 self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Read, *call, result);
                 return;
             }
             Call::MemoryAdd(id, call) => {
+                if self.memory_note_returned(*call, &result) {
+                    return;
+                }
                 self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Add, *call, result);
                 return;
             }
             Call::MemoryRemove(id, call) => {
+                self.memory_note_left(*call, &result);
                 self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Remove, *call, result);
                 return;
             }

@@ -347,6 +347,7 @@ pub(crate) fn toaster_el(s: &State, t: &'static Tokens, collapse: bool) -> El {
                         s.run_undo(id);
                         s.run_note_undo(id);
                         s.run_group_undo(id);
+                        s.run_memory_undo(id);
                         s.run_refusal_toast(id);
                         s.run_bug_issue_toast(id);
                         s.fs_watch_action(id);
