@@ -50,10 +50,12 @@ data class WsTiming(
     val subscribeMaxMs: Long = 300_000,
     /** `get_auth_status` cadence while pending approval (Rune `ws.rs:170`, connect-relay §1.3). */
     val approvalPollMs: Long = 1_000,
-    /** How long a command stays in the journal (`command-journal.ts:31-35`). */
+    /** How long a command stays in the journal (`command-journal.ts:31-35`), see [retentionMs]. */
     val journalRetentionMs: Long = 600_000,
     /** Resend ladder for an uncertain command answer (`command-engine.ts:77-80`). */
     val commandRetryMs: List<Long> = listOf(1_000, 2_000, 4_000),
+    /** Pause before asking again about a command that still runs. The host itself holds each answer up to 25 s (`command_ledger/admission.rs`). */
+    val receiptRetryMs: Long = 2_000,
     /** Per-session subscribe retry: 1 s doubling to 30 s (`ws-session-retry.ts:12-15`). */
     val sessionRetryBaseMs: Long = 1_000,
     val sessionRetryMaxMs: Long = 30_000,
@@ -75,6 +77,9 @@ data class WsTiming(
         "http.invoke" -> 200_000
         else -> requestMs
     }
+
+    /** How long a command may stay unanswered; `null` = as long as it takes, for the one that waits for a person. */
+    fun retentionMs(type: WsRequestType): Long? = if (type.value == "authenticate_agent") null else journalRetentionMs
 
     /** `min(base * 2^attempt, max) * (1 ± jitter)` (`ws-transport-timing.ts:54-63`). */
     fun backoffMs(attempt: Int, random: Random): Long {
