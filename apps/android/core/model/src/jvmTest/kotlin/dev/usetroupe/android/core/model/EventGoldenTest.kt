@@ -32,7 +32,10 @@ class EventGoldenTest {
                 assertEquals("ws-event $label", expected, typed::class)
             }
             assertEquals("ws-event $label type", envelope.type, typed.type)
-            assertSamePayload("ws-event $label", envelope.payload, SessionEvents.encode(typed))
+            // An install request loses its source on purpose and is never stored (`ConnectorTest`).
+            if (typed !is SessionEvent.InstallRequested) {
+                assertSamePayload("ws-event $label", envelope.payload, SessionEvents.encode(typed))
+            }
         }
     }
 

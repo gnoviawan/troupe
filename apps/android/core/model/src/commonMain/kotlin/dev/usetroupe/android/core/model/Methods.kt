@@ -236,4 +236,58 @@ object WsMethods {
         Empty.serializer(),
         DevicesRequestChangesReply.serializer(),
     )
+
+    /** Which connectors a chat was last opened with (`src-tauri/src/web/ws/chat_mcp.rs`). */
+    val GetChatMcpServers = WsMethod(
+        WsRequestType.GetChatMcpServers,
+        SessionIdPayload.serializer(),
+        ChatConnectorsReply.serializer(),
+    )
+
+    val SearchMcpCatalog = WsMethod(
+        WsRequestType.SearchMcpCatalog,
+        CatalogSearchPayload.serializer(),
+        CatalogPage.serializer(),
+    )
+
+    val GetMcpCatalogStatus = WsMethod(WsRequestType.GetMcpCatalogStatus, Empty.serializer(), CatalogStatus.serializer())
+
+    val SetMcpCatalogSync = WsMethod(
+        WsRequestType.SetMcpCatalogSync,
+        CatalogSyncPayload.serializer(),
+        CatalogStatus.serializer(),
+    )
+
+    val GetMcpCatalogIcon = WsMethod(
+        WsRequestType.GetMcpCatalogIcon,
+        CatalogIconPayload.serializer(),
+        CatalogIcon.serializer(),
+    )
+
+    val DescribeMcpInstall = WsMethod(
+        WsRequestType.DescribeMcpInstall,
+        InstallDescribePayload.serializer(),
+        InstallDescribeReply.serializer(),
+    )
+
+    val PlanMcpInstall = WsMethod(
+        WsRequestType.PlanMcpInstall,
+        InstallPlanPayload.serializer(),
+        InstallPlanReply.serializer(),
+    )
+
+    /**
+     * Approves a plan, once: a repeat is `MCP_PLAN_CONSUMED`. Not ledgered (`Replay::Never`), and
+     * its frames carry secrets, so it goes out as a plain request and never into the journal.
+     */
+    val CommitMcpInstall = WsMethod(
+        WsRequestType.CommitMcpInstall,
+        InstallCommitPayload.serializer(),
+        InstallCommitReply.serializer(),
+    )
+
+    val CancelMcpInstall = WsMethod(WsRequestType.CancelMcpInstall, InstallCancelPayload.serializer(), Empty.serializer())
+
+    /** Answers an agent's install request. Not ledgered and can carry secrets, as [CommitMcpInstall]. */
+    val AnswerMcpInstall = WsMethod(WsRequestType.AnswerMcpInstall, AnswerInstallPayload.serializer(), Empty.serializer())
 }

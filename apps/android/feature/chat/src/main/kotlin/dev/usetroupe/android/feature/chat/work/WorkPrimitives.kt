@@ -110,11 +110,13 @@ internal val MutableTransitionState<Boolean>.isFolded: Boolean get() = isIdle &&
 @Composable
 internal fun ColumnScope.ChatCollapse(
     state: MutableTransitionState<Boolean>,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     val reduced = TroupeTheme.reducedMotion
     AnimatedVisibility(
         visibleState = state,
+        modifier = modifier,
         enter = if (reduced) EnterTransition.None else expandVertically(tween(TroupeDurations.FAST, easing = TroupeEasing.SmoothOut), expandFrom = Alignment.Top),
         exit = if (reduced) ExitTransition.None else shrinkVertically(tween(TroupeDurations.FAST, easing = TroupeEasing.SmoothOut), shrinkTowards = Alignment.Top),
     ) {
@@ -123,8 +125,8 @@ internal fun ColumnScope.ChatCollapse(
 }
 
 @Composable
-internal fun ColumnScope.ChatCollapse(open: Boolean, content: @Composable () -> Unit) {
-    ChatCollapse(rememberCollapseState(open), content)
+internal fun ColumnScope.ChatCollapse(open: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    ChatCollapse(rememberCollapseState(open), modifier, content)
 }
 
 /**
