@@ -26,6 +26,7 @@ import dev.usetroupe.android.feature.projects.shell.ShellToast
 import dev.usetroupe.android.feature.projects.shell.ShellUiState
 import dev.usetroupe.android.hosts.HostsPort
 import dev.usetroupe.android.nav.LastPlaceStore
+import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -113,6 +114,9 @@ class ShellViewModel(
     private var toastSeq = 0L
     private var defaulting: String? = null
 
+    /** The folder [branch] read last, and its answer. */
+    private var lastBranch: Pair<Pair<HostWorkspace, String>, String?>? = null
+
     private val _nav = MutableSharedFlow<ShellNav>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val nav: SharedFlow<ShellNav> = _nav.asSharedFlow()
 
@@ -134,7 +138,7 @@ class ShellViewModel(
 
     /**
      * The active project's branch, asked again when the link comes back, a turn starts or ends, and
-     * Home shows. The last answer stays while the computer is away.
+     * a tab shows. The last answer stays while the computer is away, and when the app comes back.
      */
     private val branch: Flow<String?> = sessions.workspace
         .flatMapLatest { ws ->
@@ -148,8 +152,8 @@ class ShellViewModel(
                 .filter { (connected) -> connected }
                 .mapLatest { ws.files.commitContext(folder) }
                 .filter { it !is WorkspaceResult.Failed }
-                .map { ChatViewModel.folderBranch(it) }
-                .onStart { emit(null) }
+                .map { answer -> ChatViewModel.folderBranch(answer).also { lastBranch = target to it } }
+                .onStart { emit(lastBranch?.takeIf { it.first == target }?.second) }
         }
         .distinctUntilChanged()
 

@@ -17,6 +17,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -113,6 +117,9 @@ fun ScopeHeader(scope: ScopeUi, onOpen: () -> Unit, modifier: Modifier = Modifie
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
     val largeText = LocalDensity.current.fontScale >= LARGE_TEXT
+    // From the first drop on, so that the return is read out too.
+    var dropped by remember { mutableStateOf(false) }
+    if (scope.link == ScopeLink.Reconnecting || scope.link == ScopeLink.Offline) dropped = true
     Row(
         modifier.fillMaxWidth().heightIn(min = TroupeLayout.PageHeaderTwoLines).padding(start = TroupeLayout.TextEdge - PRESS_INSET, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -126,7 +133,7 @@ fun ScopeHeader(scope: ScopeUi, onOpen: () -> Unit, modifier: Modifier = Modifie
                 .semantics {
                     contentDescription = scope.label
                     heading()
-                    if (scope.link == ScopeLink.Reconnecting || scope.link == ScopeLink.Offline) liveRegion = LiveRegionMode.Polite
+                    if (dropped) liveRegion = LiveRegionMode.Polite
                 }
                 .heightIn(min = 52.dp)
                 .padding(horizontal = PRESS_INSET),

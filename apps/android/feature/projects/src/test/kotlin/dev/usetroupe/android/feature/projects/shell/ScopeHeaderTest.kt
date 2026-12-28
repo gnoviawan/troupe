@@ -115,6 +115,9 @@ class ScopeHeaderTest {
         link = ScopeLink.Reconnecting
         header.assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         header.assertContentDescriptionEquals("All chats. Studio, reconnecting. Change")
+        link = ScopeLink.Online
+        header.assertContentDescriptionEquals("All chats. Studio. Change")
+        header.assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 
     @Test
