@@ -16,6 +16,8 @@ import dev.usetroupe.android.core.data.domain.DevicesApi
 import dev.usetroupe.android.core.data.domain.ElicitationReply
 import dev.usetroupe.android.core.data.domain.ElicitationResult
 import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
+import dev.usetroupe.android.core.data.domain.HostSnapshot
+import dev.usetroupe.android.core.data.domain.HostSnapshots
 import dev.usetroupe.android.core.data.domain.InstallCard
 import dev.usetroupe.android.core.data.domain.ListAnswer
 import dev.usetroupe.android.core.data.domain.MarkAllReadResult
@@ -448,6 +450,13 @@ class FakeSignIn : SignInPort {
     override fun reset() {
         state.value = SignInState.Idle
     }
+}
+
+/** A phone that keeps no chat list. */
+object NoSnapshots : HostSnapshots {
+    override suspend fun load(hostId: String): HostSnapshot? = null
+
+    override suspend fun save(hostId: String, snapshot: HostSnapshot) = Unit
 }
 
 class FakeSessions(workspace: HostWorkspace? = null, link: LinkState = LinkState.Connected(write = true)) : SessionPort {
