@@ -206,7 +206,7 @@ class DecisionRoomTest {
     private val oneLine = listOf("decision-command", "decision-brief", "decision-least")
     private val send = listOf("Send message")
     private val queue = listOf("Queue message", "Cancel turn")
-    private val failed = listOf("Retry", "Details", "Dismiss error", "Cancel turn")
+    private val failed = listOf("Try again", "Details", "Dismiss error", "Cancel turn")
     private val typed = ComposerDraft("Only check the pages I changed")
 
     @Test

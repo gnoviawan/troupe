@@ -366,6 +366,18 @@ class TranscriptFoldTest : PlatformTest() {
     }
 
     @Test
+    fun `a request to leave plan mode carries its plan and no other request does`() {
+        fun plan(kind: String, input: String) = fold(
+            """{"sid":"${Fixtures.CHAT}","seq":3,"type":"permission_request","payload":{"sessionId":"${Fixtures.CHAT}","requestId":"p","toolCall":{"kind":"$kind","status":"pending","title":"Ready to code?","rawInput":$input},"options":[]}}""",
+        ).pendingPermissions.single().plan
+        assertEquals("1. Read it", plan("switch_mode", """{"plan":"1. Read it"}"""))
+        assertNull(plan("switch_mode", "{}"))
+        assertNull(plan("switch_mode", """{"plan":" "}"""))
+        assertNull(plan("switch_mode", """{"plan":3}"""))
+        assertNull(plan("execute", """{"plan":"1. Read it"}"""))
+    }
+
+    @Test
     fun `a permission card with only a reject option offers no allow`() {
         val card = PermissionCard(
             requestId = "p",
