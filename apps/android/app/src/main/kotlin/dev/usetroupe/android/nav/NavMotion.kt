@@ -36,6 +36,7 @@ import dev.usetroupe.android.core.design.TroupeDurations
 import dev.usetroupe.android.core.design.TroupeEasing
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.blockTouches
+import dev.usetroupe.android.core.design.sheet.SheetLayer
 
 /** How one screen gives way to the next (`docs/design/motion.md`, "Phone screens"). */
 internal enum class NavMove {
@@ -183,7 +184,8 @@ internal fun rememberScreenDecorators(): List<NavEntryDecorator<Route>> {
 
 /**
  * Opaque, so nothing shows through a moving page. A screen that is on its way out or covered takes
- * no touches: a second tap on a row or on Back would otherwise navigate twice.
+ * no touches: a second tap on a row or on Back would otherwise navigate twice. Its sheets are drawn
+ * here, over all of it, so they come and go with their screen.
  */
 @Composable
 private fun ScreenFrame(content: @Composable () -> Unit) {
@@ -195,6 +197,6 @@ private fun ScreenFrame(content: @Composable () -> Unit) {
             .background(TroupeTheme.colors.background)
             .blockTouches(transition) { transition.targetState != EnterExitState.Visible },
     ) {
-        CompositionLocalProvider(LocalScreenSliding provides sliding, content = content)
+        CompositionLocalProvider(LocalScreenSliding provides sliding) { SheetLayer(content = content) }
     }
 }

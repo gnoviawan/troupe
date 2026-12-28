@@ -47,9 +47,9 @@ import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.rememberMenuMotion
+import dev.usetroupe.android.core.design.sheet.OverPage
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
-import dev.usetroupe.android.feature.chat.transcript.AboveHeader
 
 /** What a tap on an attachment opens, in a sent message and in the composer. */
 @Immutable
@@ -78,7 +78,7 @@ private fun SentAttachment.mediaItem(): ReplyMediaItem? = when (this) {
 }
 
 /**
- * Draws [preview] over the screen. Place it last in a full-screen Box. Save and Share show only where
+ * Draws [preview] over the page. Save and Share show only where
  * [onSave] and [onShare] are given: a photo that is not sent yet is already on the phone.
  */
 @Composable
@@ -90,14 +90,12 @@ internal fun AttachmentPreviewHost(
 ) {
     SheetHost(preview as? AttachmentPreview.Media) { media ->
         val motion = rememberMenuMotion(visible = true)
-        AboveHeader { MediaLightbox(media.items, media.index, onDismiss, onSave, onShare, motion) }
+        OverPage { MediaLightbox(media.items, media.index, onDismiss, onSave, onShare, motion) }
     }
     SheetHost(preview as? AttachmentPreview.Text) { shown ->
-        AboveHeader {
-            TroupeMobileSheet(visible = true, onDismissRequest = onDismiss, title = shown.file.name) {
-                SelectionContainer(Modifier.padding(horizontal = 4.dp)) {
-                    Text(shown.file.text, style = TroupeTheme.typography.code, color = TroupeTheme.colors.foreground)
-                }
+        TroupeMobileSheet(visible = true, onDismissRequest = onDismiss, title = shown.file.name) {
+            SelectionContainer(Modifier.padding(horizontal = 4.dp)) {
+                Text(shown.file.text, style = TroupeTheme.typography.code, color = TroupeTheme.colors.foreground)
             }
         }
     }

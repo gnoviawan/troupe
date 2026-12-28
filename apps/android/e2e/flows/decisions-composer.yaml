@@ -70,7 +70,7 @@ appId: ${APP_ID}
     visible: "Which test suite should run?"
     timeout: 30000
 - takeScreenshot: question
-- tapOn: "Unit tests"
+# The first choice came picked.
 - tapOn: "Answer"
 - extendedWaitUntil:
     visible: "(?s).*ANSWERED question unit.*"

@@ -11,10 +11,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.sheet.SheetLayer
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
 import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
-import dev.usetroupe.android.feature.chat.transcript.TranscriptOverlayBox
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
@@ -73,7 +73,7 @@ abstract class CardsTestBase {
             calls = remember { tools?.let { CardToolCalls(store, it, scope) } }
             TroupeTheme(dark = dark, reducedMotion = true) {
                 CompositionLocalProvider(LocalCardHooks provides hooks.takeIf { on }) {
-                    TranscriptOverlayBox(Modifier.background(TroupeTheme.colors.terminalBg)) {
+                    SheetLayer(Modifier.background(TroupeTheme.colors.terminalBg)) {
                         if (inChat) {
                             ChatTranscriptScreen(
                                 state = ChatTranscriptUiState(
