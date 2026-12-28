@@ -1,10 +1,12 @@
 //! Activity as a person reads it: the days, the search, equal rows in one line, and the place in a
 //! chat that a row opens.
 
+use client::link::Status;
+use client::ws::Output;
 use model::crew::CrewPage;
 use model::crew_activity::Filter;
 use rune::Runtime;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::crew::routines::RunsOf;
 use crate::tests::{present, runtime_with, tap};
@@ -188,4 +190,37 @@ fn a_run_opens_its_chat_where_it_ran() {
     }
     let [_, top, _, bottom] = sides(&rt, marker);
     assert!(top >= 0.0 && bottom <= DESKTOP.1, "the run is on screen: {top} to {bottom}");
+}
+
+#[test]
+fn needs_you_is_said_to_be_empty_only_when_nobody_waits() {
+    const NOTHING: &str = "Nothing needs you right now.";
+    let chats = |s: &mut State, of: Value| {
+        s.rail.live.activity.replace(json!({ "sessions": of })).expect("the chats");
+    };
+    for size in [DESKTOP, PHONE] {
+        let mut s = State::default();
+        crew::activity_needs_you_scene(&mut s);
+        s.crew_ui.approvals.apply(&json!({"requests": []})).expect("no requests");
+        chats(&mut s, json!({}));
+        let mut rt = runtime_with(s, size);
+        assert!(says(&rt, NOTHING), "{size:?}");
+        let mut then = |change: &dyn Fn(&mut State), words: &str| {
+            rt.update_if(|s, _| {
+                change(s);
+                true
+            });
+            rt.frame(0.016);
+            assert!(says(&rt, words), "{words} at {size:?}");
+            assert!(words == NOTHING || !says(&rt, NOTHING), "{words} at {size:?}");
+        };
+        // A question is no request, so it is in no list of this page.
+        let asks = |s: &mut State| chats(s, json!({"crew-raka": {"needsYou": true}}));
+        then(&asks, "No request waits here. A teammate needs you in their chat.");
+        then(&|s| s.crew_ui.feeds.member = Some("raka".into()), "No request waits here. Raka needs you in their chat.");
+        then(&|s| s.crew_ui.feeds.member = Some("bima".into()), "Nothing from Bima needs you right now.");
+        then(&|s| s.crew_ui.feeds.member = None, "No request waits here. A teammate needs you in their chat.");
+        then(&|s| chats(s, json!({})), NOTHING);
+        then(&|s| s.apply(Output::Status(Status::Reconnecting { tries: 1, delay_s: 1.0 })), "Checking what needs you…");
+    }
 }
