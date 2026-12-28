@@ -3,9 +3,9 @@
 
 use serde::{Deserialize, Serialize};
 use troupe_protocol::ws::{
-    CrewMemberSkills, CrewNoteFrom, CrewPlace, CrewSkill, CrewSkillFields, CrewSkillLine,
-    CrewSkillLineBy, CrewSkillOffer, CrewSkillOfferState, CrewSkillRefusal, CrewSkillText,
-    CrewSkillUse, CrewSkillVersion, CrewSkillWhy,
+    CrewMemberSkills, CrewNoteBy, CrewNoteFrom, CrewPlace, CrewSkill, CrewSkillFields,
+    CrewSkillLine, CrewSkillLineBy, CrewSkillOffer, CrewSkillOfferState, CrewSkillRefusal,
+    CrewSkillText, CrewSkillUse, CrewSkillVersion, CrewSkillWhy,
 };
 
 use super::change::{lines, new_lines, Change};
@@ -98,14 +98,18 @@ pub struct Draft {
 }
 
 impl Skill {
+    /// Until [`Book::judge`] knows better it counts only in the group it was
+    /// learned in: that group may be gone by now, and may have kept to itself.
     pub(super) fn new(text: CrewSkillText, from: CrewNoteFrom, because: Option<String>) -> Self {
+        let group = from.place.as_ref().and_then(CrewPlace::group);
+        let only_in = group.map(str::to_string);
         Self {
             id: uuid::Uuid::new_v4().to_string(),
             slug: String::new(),
             rev: 1,
             text,
             on: true,
-            only_in: None,
+            only_in,
             everywhere: false,
             from,
             because,
@@ -118,24 +122,12 @@ impl Skill {
         }
     }
 
-    fn change_to(&mut self, text: CrewSkillText, now: u64) {
+    pub(super) fn change_to(&mut self, text: CrewSkillText, now: u64) {
         let text = std::mem::replace(&mut self.text, text);
         self.earlier
             .insert(0, CrewSkillVersion { until: now, text });
         self.earlier.truncate(MAX_EARLIER);
         self.rev += 1;
-    }
-
-    /// As [`Self::change_to`], but words that an undo brings back are no longer
-    /// earlier ones.
-    pub(super) fn go_back_to(&mut self, text: CrewSkillText, now: u64) {
-        if self.earlier.first().is_some_and(|was| was.text == text) {
-            self.earlier.remove(0);
-            self.text = text;
-            self.rev += 1;
-        } else {
-            self.change_to(text, now);
-        }
     }
 
     pub(super) fn view(&self) -> CrewSkill {
@@ -228,6 +220,7 @@ impl Book {
             return Err(SkillError::name_taken(&other.id));
         }
         let now = by.at;
+        let is_members_idea = draft.from.by == CrewNoteBy::Member;
         let (skill_id, before) = if let Some(id) = draft.skill_id {
             let skill = self.skill_mut(&id)?;
             if skill.text == text {
@@ -253,6 +246,7 @@ impl Book {
         let change = Change::of_words(&skill_id, before, text, by);
         self.add_change(Change {
             because: draft.because,
+            is_members_idea,
             ..change
         });
         Ok(skill_id)
@@ -339,8 +333,7 @@ impl Book {
         }
         let offer = &mut self.offers[at];
         offer.skill_id = skill_id;
-        offer.state = state;
-        offer.closed_at = Some(now);
+        close(offer, state, now);
         Ok(())
     }
 
@@ -349,8 +342,7 @@ impl Book {
         for offer in &mut self.offers {
             let is_open = offer.state == CrewSkillOfferState::Open;
             if is_open && offer.skill_id.as_deref() == Some(skill_id) {
-                offer.state = CrewSkillOfferState::Gone;
-                offer.closed_at = Some(now);
+                close(offer, CrewSkillOfferState::Gone, now);
             }
         }
     }
@@ -361,8 +353,7 @@ impl Book {
         for offer in &mut self.offers {
             let is_open = offer.state == CrewSkillOfferState::Open && offer.skill_id.is_none();
             if is_open && offer.text.name.to_lowercase() == name {
-                offer.state = CrewSkillOfferState::Gone;
-                offer.closed_at = Some(now);
+                close(offer, CrewSkillOfferState::Gone, now);
             }
         }
     }
@@ -409,8 +400,17 @@ impl Book {
             skills: self.skills.iter().map(Skill::view).collect(),
             offers: self.offers.clone(),
             last_uses: self.last_uses.clone(),
+            read_only: None,
         }
     }
+}
+
+/// `text` still says all of it.
+fn close(offer: &mut CrewSkillOffer, state: CrewSkillOfferState, now: u64) {
+    offer.state = state;
+    offer.closed_at = Some(now);
+    offer.added.clear();
+    offer.removed.clear();
 }
 
 fn keep_newest<T>(list: &mut Vec<T>, most: usize) {

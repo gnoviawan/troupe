@@ -162,12 +162,14 @@ async fn a_note_of_a_private_group_is_made_to_count_everywhere_over_the_socket()
     let note = read.payload.unwrap()["notes"][0].clone();
     assert_eq!(note["onlyIn"], json!(["ws-board"]));
     let everywhere = "crew_member_memory_everywhere";
-    let payload = json!({"memberId": member, "noteId": note["id"]});
-    let done = ask(everywhere, payload).await.payload.unwrap();
+    let payload = |text: &str| json!({"memberId": member, "noteId": note["id"], "text": text});
+    let other = ask(everywhere, payload("- Closes in June")).await;
+    assert_eq!(code(&other), "CREW_NOTE_CHANGED", "not the words that were pressed");
+    let untold = ask(everywhere, json!({"memberId": member, "noteId": note["id"]})).await;
+    assert_eq!(code(&untold), "VALIDATION_ERROR");
+    let done = ask(everywhere, payload("- Closes in May")).await.payload.unwrap();
     assert_eq!(done["notes"][0]["text"], "- Closes in May");
     assert!(done["notes"][0].get("onlyIn").is_none());
-    let unknown = ask(everywhere, json!({"memberId": member, "noteId": "none"})).await;
-    assert_eq!(code(&unknown), "VALIDATION_ERROR");
 }
 
 #[tokio::test]

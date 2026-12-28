@@ -314,6 +314,12 @@ export type CrewMemberSkills = {
    * oldest first.
    */
   offers: Array<CrewSkillOffer>
+  /**
+   * `true` when the host cannot read the record of its skills, or a newer
+   * Troupe wrote it: the member has skills that are not listed here, and
+   * each change is refused with `CREW_READ_ONLY`.
+   */
+  readOnly?: boolean
   /** The oldest first. */
   skills: Array<CrewSkill>
 }
@@ -537,6 +543,11 @@ export type CrewSkillDetail = {
   /** At most 5, the newest first. */
   earlier: Array<CrewSkillVersion>
   /**
+   * Which bytes of its file that is, for `seen` of `crew_skill_file`. With
+   * `fileChanged`, unless something stands there that is no file.
+   */
+  fileHash?: string
+  /**
    * What its file says. Only with `fileChanged`, and only when it can be
    * read as text.
    */
@@ -563,6 +574,12 @@ export type CrewSkillFields = {
  */
 export type CrewSkillFilePayload = {
   memberId: string
+  /**
+   * The `fileHash` of the [`CrewSkillDetail`] the person looked at. When it
+   * is another one by now nothing is done, and the answer is `changedSince`
+   * with the skill as it is now.
+   */
+  seen?: string
   skillId: string
   /** `true` takes the words of the file, `false` writes ours back. */
   take: boolean
@@ -587,7 +604,10 @@ export const CrewSkillLineByValues = ['member', 'user'] as const
  * and the reply to `crew_skill_answer`.
  */
 export type CrewSkillOffer = {
-  /** The lines that are not in the skill it changes. */
+  /**
+   * The lines that are not in the skill it changes. Empty once it is closed,
+   * like `removed`.
+   */
   added: Array<string>
   /** What the user wrote, word for word, when that is what it goes back to. */
   because?: string
@@ -655,7 +675,10 @@ export const CrewSkillRefusalValues = [
  * `REVISION_CONFLICT`.
  */
 export type CrewSkillRefused = {
-  /** The skill as it is now, with `changedSince` on `crew_skill_write`. */
+  /**
+   * The skill as it is now, with `changedSince` on `crew_skill_write` and
+   * `crew_skill_file`.
+   */
   current?: CrewSkillDetail
   /** The field of [`CrewSkillFields`] it is about. */
   field?: string

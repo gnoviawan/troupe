@@ -111,6 +111,10 @@ pub struct CrewSkillDetail {
     /// read as text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_text: Option<String>,
+    /// Which bytes of its file that is, for `seen` of `crew_skill_file`. With
+    /// `fileChanged`, unless something stands there that is no file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_hash: Option<String>,
 }
 
 /// Why the host asks before it saves what a member wants to keep. `tooManyOn`:
@@ -152,7 +156,8 @@ pub struct CrewSkillOffer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill_id: Option<String>,
     pub text: CrewSkillText,
-    /// The lines that are not in the skill it changes.
+    /// The lines that are not in the skill it changes. Empty once it is closed,
+    /// like `removed`.
     pub added: Vec<String>,
     /// The lines of that skill that would go.
     pub removed: Vec<String>,
@@ -192,6 +197,11 @@ pub struct CrewMemberSkills {
     pub offers: Vec<CrewSkillOffer>,
     /// At most the newest 50, the oldest of them first.
     pub last_uses: Vec<CrewSkillUse>,
+    /// `true` when the host cannot read the record of its skills, or a newer
+    /// Troupe wrote it: the member has skills that are not listed here, and
+    /// each change is refused with `CREW_READ_ONLY`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_only: Option<bool>,
 }
 
 /// What a change did.
@@ -278,7 +288,8 @@ pub struct CrewSkillRefused {
     /// The skill that has the name, with `nameTaken`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill_id: Option<String>,
-    /// The skill as it is now, with `changedSince` on `crew_skill_write`.
+    /// The skill as it is now, with `changedSince` on `crew_skill_write` and
+    /// `crew_skill_file`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current: Option<CrewSkillDetail>,
 }
@@ -352,4 +363,9 @@ pub struct CrewSkillFilePayload {
     pub skill_id: String,
     /// `true` takes the words of the file, `false` writes ours back.
     pub take: bool,
+    /// The `fileHash` of the [`CrewSkillDetail`] the person looked at. When it
+    /// is another one by now nothing is done, and the answer is `changedSince`
+    /// with the skill as it is now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<String>,
 }

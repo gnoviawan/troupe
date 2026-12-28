@@ -331,7 +331,7 @@ fn toast_inset(s: &State, desktop: bool) -> [f32; 2] {
 
 /// What a page keeps at the window's bottom edge: its own buttons, the tabs of a phone, or what
 /// stands where a chat has its message box.
-const PAGE_FEET: [&str; 4] = ["crew-hire-foot", "onboarding-foot", "crew-phone-tabs", "crew-apart-foot"];
+const PAGE_FEET: [&str; 5] = ["crew-hire-foot", "onboarding-foot", "crew-phone-tabs", "crew-apart-foot", "crew-skill-foot"];
 
 /// The corner toasts sit in, `[right, bottom]`: the phone shell keeps the plain inset, unless the
 /// privacy notice shows, which stays until the user closes it; the desktop clears the tool strip.
@@ -371,6 +371,7 @@ pub(crate) fn toaster_el(s: &State, t: &'static Tokens, collapse: bool) -> El {
                         s.run_note_undo(id);
                         s.run_group_undo(id);
                         s.run_memory_undo(id);
+                        s.run_skill_undo(id);
                         s.run_group_not_sent(id);
                         s.run_refusal_toast(id);
                         s.run_bug_issue_toast(id);

@@ -61,9 +61,11 @@ const WORTH_A_NOTE_BESIDE_SKILLS: &str = "Save, without being asked, what will s
                                           and days that stay. Leave out what only this task needs.";
 
 /// Lines of MEMORY.md may be kept to a group that the chat is not for. The
-/// member can open the file, so it is told that there are some.
+/// member can open the file, and may have been told to when it misses a note,
+/// so it is told that there are some and to leave them.
 const LEFT_OUT: &str = "Some lines of MEMORY.md are left out here because they belong to another \
-                        chat. Do not bring them up or write them down again.\n";
+                        chat. Do not open the file for them, bring them up or write them down \
+                        again.\n";
 
 /// What a member has to know in one of its chats, as it is now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -274,10 +276,11 @@ impl Notes {
         } else {
             ""
         };
-        let left_out = if self.left_out.is_empty() {
-            ""
+        let (left_out, look_again) = if self.left_out.is_empty() {
+            let again = "your role or your notes in this chat, read ROLE.md and MEMORY.md again";
+            ("", again)
         } else {
-            LEFT_OUT
+            (LEFT_OUT, "your role in this chat, read ROLE.md again")
         };
         let worth_a_note = if self.learns {
             WORTH_A_NOTE_BESIDE_SKILLS
@@ -288,8 +291,7 @@ impl Notes {
             "<troupe-memory>\nThese are your notes as they are now, from MEMORY.md in your home \
              folder. They count until you are told of a change. To remember something new, append \
              one line there as: {SAVE_A_NOTE}. Notes save immediately; never store secrets. \
-             {worth_a_note} If you ever do not find your role or your notes in this chat, read \
-             ROLE.md and MEMORY.md again.\n{warning}{left_out}{}\n</troupe-memory>",
+             {worth_a_note} If you ever do not find {look_again}.\n{warning}{left_out}{}\n</troupe-memory>",
             self.text
         )
     }

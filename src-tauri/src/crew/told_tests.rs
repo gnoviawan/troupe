@@ -164,6 +164,11 @@ fn a_note_that_is_left_out_by_now_is_not_named() {
     assert!(!told.contains("a1") && !told.contains("Friday"), "{told}");
     assert_eq!(then(&after, &after), "", "once is enough");
     assert!(after.whole().contains(LEFT_OUT));
+    assert!(before.whole().contains("read ROLE.md and MEMORY.md again"));
+    assert!(
+        after.whole().contains("read ROLE.md again") && !after.whole().contains("MEMORY.md again"),
+        "nothing sends it to the lines that are left out"
+    );
     assert!(!after.whole().contains("Friday"));
 
     let mut more = after.clone();

@@ -14,6 +14,7 @@ use crate::sync::{CLOSED, Pending};
 
 pub(crate) use super::about_tab::AboutTab;
 use super::members::Call;
+use super::remembered::{GONE, NOTE_CHANGED};
 
 pub(crate) const ROLE_KEY: &str = "crew-about-role";
 
@@ -129,6 +130,8 @@ pub(crate) fn memory_failure(error: &WsError) -> MemoryStatus {
         || error.message.to_lowercase().contains("unknown command");
     if unknown {
         MemoryStatus::Unsupported
+    } else if error.code == NOTE_CHANGED {
+        MemoryStatus::Error(GONE.to_owned())
     } else if error.message.is_empty() {
         MemoryStatus::Error(error.code.clone())
     } else {
@@ -639,10 +642,10 @@ impl State {
         );
     }
 
-    /// A note that a group had to itself counts everywhere from now on.
-    pub(crate) fn use_note_everywhere(&mut self, id: &str, note_id: &str) {
+    /// A note that a group had to itself counts everywhere from now on, if it still says what `seen` does.
+    pub(crate) fn use_note_everywhere(&mut self, id: &str, seen: &crew::MemoryNote) {
         if !self.notes_wait() {
-            let note = json!({"memberId": id, "noteId": note_id});
+            let note = json!({"memberId": id, "noteId": seen.id, "text": seen.text});
             self.memory_call("crew_member_memory_everywhere", note, id, MemoryPending::Everywhere, Some(crate::ids::uuid()));
         }
     }

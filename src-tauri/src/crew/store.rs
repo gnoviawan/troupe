@@ -169,10 +169,10 @@ impl CrewStore {
         let is_read_only = read_only.is_some();
         let is_whole = !is_read_only && !may_miss_some;
         // First, because they say where a skill counts.
-        let remembered = Remembered::open(data_dir, &state);
+        let remembered = Remembered::open(data_dir, &state, is_read_only);
         let groups = remembered.groups();
         let skills = Skills::open(data_dir, &state, &groups, &homes, is_whole, is_read_only);
-        Self {
+        let store = Self {
             asking,
             given: super::given::GivenChats::open(data_dir, &state),
             committed_view,
@@ -204,7 +204,9 @@ impl CrewStore {
             listeners: Mutex::new(Vec::new()),
             max_members: MAX_MEMBERS,
             max_groups: MAX_GROUPS,
-        }
+        };
+        store.read_after_a_cut();
+        store
     }
 
     #[must_use]

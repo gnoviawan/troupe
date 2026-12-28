@@ -110,6 +110,35 @@ fn only_a_note_that_went_is_offered_back() {
 }
 
 #[test]
+fn a_note_a_group_keeps_to_itself_does_not_come_back_as_the_persons_own() {
+    let kept = |change: Option<&str>| {
+        let mut s = memory(&[]);
+        s.crew_ui.memory.stale = true;
+        s.crew_about_tick(None);
+        let note = json!({"id": "a", "text": "The board meets on Monday", "onlyIn": ["board"]});
+        answer(&mut s, READ, Ok(json!({"notes": [note], "file": "MEMORY.md", "truncated": false})));
+        s.remove_about_memory("mia", "a");
+        let Some(change) = change else {
+            answer(&mut s, REMOVE, Err((CLOSED, "the link closed")));
+            answer(&mut s, READ, Ok(notes(&[])));
+            return s;
+        };
+        let mut left = notes(&[]);
+        left["changeId"] = json!(change);
+        answer(&mut s, REMOVE, Ok(left));
+        s
+    };
+    let (_, words, offered) = notice(&kept(None)).expect("it still says what went");
+    assert!(!offered && words == "The board meets on Monday");
+
+    // The change knows which group it was of.
+    let mut s = kept(Some("c7"));
+    undo(&mut s);
+    assert!(added(&s).is_empty());
+    assert_eq!(calls(&s, "crew_remembered_set")[0].1, json!({"changeId": "c7", "undone": true}));
+}
+
+#[test]
 fn a_line_the_host_would_not_take_back_has_no_undo() {
     let long = "n".repeat(501);
     let mut s = memory(&[("a", &long)]);
