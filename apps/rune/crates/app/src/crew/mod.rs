@@ -77,7 +77,7 @@ mod code_rail;
 pub use code_rail::section as code_rail_section;
 mod code_scenes;
 pub use code_scenes::{
-    code_first_chat_scene, code_group_scene, code_group_settings_scene, code_groups_scene, code_hire_profile_scene,
+    code_chat_group_scene, code_first_chat_scene, code_group_scene, code_group_settings_scene, code_groups_scene, code_hire_profile_scene,
     code_home_empty_scene, code_home_scene, code_menu_scene, code_new_group_scene,
 };
 mod doing;
@@ -105,6 +105,7 @@ mod group_parts;
 mod group_plan;
 mod group_rail;
 mod group_runs;
+pub(crate) use group_runs::folds as group_folds;
 mod group_scenes;
 pub use group_scenes::{
     group_about_asks_scene, group_about_phone_scene, group_about_scene, group_empty_rail_scene, group_menu_scene,

@@ -401,6 +401,64 @@ fn a_run_of_group_turns_ends_with_the_next_word_said_here() {
     assert!(says(&rt, "Nina is working in Month-end…"));
 }
 
+/// Sets whether Nina's turn runs.
+fn working(s: &mut State, on: bool) {
+    s.session.chat.acp.sessions.get_mut("crew-nina").expect("a session").active_turn = on;
+}
+
+#[test]
+fn code_has_one_line_for_what_was_said_in_a_group_too() {
+    for size in [TALL, (390.0, 1800.0)] {
+        let mut rt = runtime_with(scene(crew::code_chat_group_scene), size);
+        for words in IN_THE_GROUP {
+            assert!(!says(&rt, words), "{words} is in the group already, at {size:?}");
+        }
+        assert!(says(&rt, "Shop team · 3 answers · 19 December"), "{size:?}");
+        assert!(says(&rt, "Did Toko Rasa pay invoice 0412?") && says(&rt, "Bima keeps the books"), "their own talk stays");
+        assert!(top(&rt, "crew-group-run-turn:crew-t-price") < top(&rt, "speaker-a4"), "with its speaker");
+        assert_eq!(rt.elements().iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|key| key.starts_with("speaker-"))).count(), 1);
+        tap(&mut rt, "crew-marker-open-turn:crew-t-price");
+        assert!(rt.state.code_shows_group("shop-team"), "it opens in Code, at {size:?}");
+        assert_eq!(rt.state.crew.mode, model::crew::WorkspaceMode::Code);
+    }
+}
+
+#[test]
+fn code_says_where_a_teammate_works_and_folds_what_comes_in() {
+    let mut s = scene(crew::code_chat_group_scene);
+    working(&mut s, true);
+    let mut rt = runtime_with(s, TALL);
+    assert!(!says(&rt, "working in"), "the work is for the person here");
+    update(&mut rt, |s| {
+        say(s, "turn:crew-t-more", "user", "Group · Shop team\n\nAnd the poster?");
+        say(s, "a5", "agent", "The poster is ready.");
+    });
+    assert!(present(&rt, "crew-group-run-turn:crew-t-price") && present(&rt, "crew-group-run-turn:crew-t-more"));
+    assert!(!says(&rt, "poster"));
+    assert!(says(&rt, "Nina is working in Shop team…"));
+    update(&mut rt, |s| {
+        working(s, false);
+        s.crew.groups.iter_mut().find(|group| group.id == "shop-team").expect("the group").name = "Shop  team".into();
+    });
+    assert!(!says(&rt, "is working in"));
+    assert!(says(&rt, "Shop  team · 1 answer"), "the line has the name of today");
+}
+
+#[test]
+fn code_shows_in_full_what_was_said_in_a_group_nobody_can_open() {
+    let shown = |rt: &Runtime<State>| {
+        for words in ["weekend promo", "Rp 116.000", "I split it three ways", "46 regulars know", "From Mia · Shop team"] {
+            assert!(says(rt, words), "{words} is nowhere else");
+        }
+        assert!(!says(rt, "3 answers"));
+    };
+    let mut rt = runtime_with(scene(crew::code_chat_group_scene), TALL);
+    assert!(says(&rt, "3 answers"));
+    // The group goes while the chat is on screen, with no new message in it.
+    update(&mut rt, |s| s.crew.groups.retain(|group| group.id != "shop-team"));
+    shown(&rt);
+}
+
 #[test]
 fn a_renamed_group_keeps_what_was_said_in_it() {
     let mut s = scene(crew::chat_hand_offs_scene);

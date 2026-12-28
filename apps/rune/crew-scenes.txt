@@ -4,6 +4,7 @@
 code-crew-about
 code-crew-activity
 code-crew-approval
+code-crew-chat-group
 code-crew-collapsed
 code-crew-expanded
 code-crew-first-chat

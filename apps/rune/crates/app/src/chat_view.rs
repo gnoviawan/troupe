@@ -268,6 +268,7 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
             .map(|_| Rc::new(crate::crew::hired_words) as Rc<dyn Fn(f64) -> String>),
         speaker: crate::crew::member_speaker(s, session),
         worker: session.and_then(|id| s.crew_home_member(id)).map(|m| m.name.clone()),
+        folds: None,
         scope,
         href_as_written: false,
         body_font: None,
@@ -300,7 +301,12 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     let body = if start {
         crate::chat_start::start_screen(s, t, session_id, phone)
     } else if loaded {
-        let transcript = if let Some(member) = s.crew_member_for_chat(session_id) { crate::crew::member_transcript(s,t,member,session_id,phone) } else { ui::chat::transcript_mode_on(t, s, session_id, lenses(), hooks_pane(s, Some(session_id), None, pane.as_deref()), place == ui::composer::view::Place::Phone, simple) };
+        let transcript = if let Some(member) = s.crew_member_for_chat(session_id) {
+            crate::crew::member_transcript(s, t, member, session_id, phone)
+        } else {
+            let hooks = Hooks { folds: crate::crew::group_folds(s, session_id), ..hooks_pane(s, Some(session_id), None, pane.as_deref()) };
+            ui::chat::transcript_mode_on(t, s, session_id, lenses(), hooks, phone, simple)
+        };
         crate::chat_start::stage(s, session_id, transcript)
     } else {
         crate::chat_restore::unloaded_body(s, t, session_id, phone)

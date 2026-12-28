@@ -64,7 +64,7 @@ pub fn view(
     // Whether the last row drawn is the member's own, so that a card under it needs no face.
     let mut theirs = false;
     // What was said in a group is in the group: here one line opens it. Detailed shows all of it.
-    let runs = if s.crew.detailed { BTreeMap::new() } else { group_runs::runs(&handed, &shown) };
+    let runs = if s.crew.detailed { BTreeMap::new() } else { group_runs::runs(handed.posts, &shown) };
     // The last message of the run that is left out.
     let mut folded: Option<usize> = None;
     let mut marks = Marks::of(s, look, session);
@@ -112,7 +112,7 @@ pub fn view(
         }
         if let Some(run) = runs.get(&n) {
             folded = Some(run.last);
-            content = content.child(group_runs::line(&handed, &message.id, run));
+            content = content.child(group_runs::line(look, &message.id, run));
         }
         if folded.is_some() {
             continue;

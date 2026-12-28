@@ -28,6 +28,7 @@ pub mod consent;
 pub mod crew_post;
 pub mod diff;
 pub mod enter;
+pub mod folds;
 pub mod latest;
 pub mod elicitation;
 pub mod elicitation_questions;
@@ -910,12 +911,11 @@ pub fn transcript_mode_on<S: 'static>(
     let switches = acp_state.agent_switches.get(session_id).map_or(&[][..], Vec::as_slice);
     let active = turn_active(acp_state, session_id);
     let worktree = !simple && (lenses.worktree_card)(state, t, session_id).is_some();
+    let runs = hooks.folds.as_ref().map_or(&[][..], |folds| folds.runs.as_slice());
     let listed = cache::listed(
         acp_state,
         session_id,
-        active,
-        worktree,
-        simple,
+        cache::Form { active, worktree, simple, folds: crate::markdown::probe::hash_of(&runs) },
         || {
             let mut rows = if simple { simple::rows(messages) } else { rows(messages, tools, switches, active) };
             if worktree {
@@ -923,7 +923,7 @@ pub fn transcript_mode_on<S: 'static>(
                 let at = rows.iter().position(|r| matches!(r.kind, RowKind::User(_))).map_or(0, |n| n + 1);
                 rows.insert(at, Row { key: format!("worktree:{session_id}"), kind: RowKind::Worktree });
             }
-            rows
+            folds::fold(rows, messages, runs)
         },
         |rows| rows::enter_ids_of(rows, messages, tools),
     );

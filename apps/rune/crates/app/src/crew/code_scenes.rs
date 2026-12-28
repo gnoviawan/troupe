@@ -166,6 +166,18 @@ pub fn code_hire_profile_scene(s: &mut State) {
     s.pick_hire_profile("reviewer");
 }
 
+/// `--scene code-crew-chat-group`: Nina's own chat as a Code tab. What was said in Shop team is one
+/// line, and what the person asked here stands in full.
+pub fn code_chat_group_scene(s: &mut State) {
+    with_project(s);
+    super::room_scenes::chat_hand_offs_scene(s);
+    let nina = json!({"id": "crew-nina", "agentId": "assistant", "status": "active", "title": null, "activeTurn": false});
+    s.session.chat.acp.sessions.insert("crew-nina".into(), serde_json::from_value(nina).expect("scene session"));
+    s.crew.mode = WorkspaceMode::Code;
+    s.crew_ui.place_loaded = true;
+    s.show_home_chat_in_code("crew-nina");
+}
+
 /// `--scene code-crew-first-chat`: Sari's first chat as a Code tab.
 pub fn code_first_chat_scene(s: &mut State) {
     with_project(s);

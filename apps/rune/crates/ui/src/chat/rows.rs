@@ -57,6 +57,10 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
             })
         }),
         RowKind::Activity(a) => Some(activity(ctx, s, &r.key, a)),
+        RowKind::Fold { index, active } => messages
+            .get(*index)
+            .zip(ctx.hooks.folds.as_ref())
+            .map(|(m, folds)| (folds.line)(s, ctx.t, &m.id, *active, ctx.phone)),
         RowKind::Switch(i) => ctx.switches(s).get(*i).map(|record| super::switch::separator(ctx, s, &r.key, record)),
         RowKind::Worktree => (ctx.lenses.worktree_card)(s, ctx.t, &ctx.session),
     };
@@ -683,7 +687,7 @@ pub(super) fn enter_ids_of(rows: &[Row], messages: &[model::acp::types::ChatMess
     let mut out = Vec::new();
     for row in rows {
         match &row.kind {
-            RowKind::User(i) | RowKind::Reply { index: i, .. } => out.extend(messages.get(*i).map(|m| m.id.clone())),
+            RowKind::User(i) | RowKind::Reply { index: i, .. } | RowKind::Fold { index: i, .. } => out.extend(messages.get(*i).map(|m| m.id.clone())),
             RowKind::Activity(a) => out.extend(a.items.iter().filter_map(|item| item_id(messages, tools, item))),
             RowKind::Switch(_) | RowKind::Worktree => {}
         }

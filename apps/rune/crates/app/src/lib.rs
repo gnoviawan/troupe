@@ -1657,6 +1657,7 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-home-empty", crew::code_home_empty_scene),
             ("code-crew-home", crew::code_home_scene),
             ("code-crew-hire-profile", crew::code_hire_profile_scene),
+            ("code-crew-chat-group", crew::code_chat_group_scene),
             ("code-crew-first-chat", crew::code_first_chat_scene),
             ("crew-member-simple", crew::simple_scene),
             ("crew-member-detailed", crew::detailed_scene),
