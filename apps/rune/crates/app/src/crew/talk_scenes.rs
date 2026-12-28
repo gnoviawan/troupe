@@ -106,8 +106,8 @@ fn read_upto(s: &mut State, entries: &[Value], read: i64) {
     show(s, entries, 0);
     let said = entries.iter().filter_map(|entry| entry["saidRev"].as_i64()).max().unwrap_or(0);
     s.crew_rooms_activity(&json!({"groups": [
-        {"groupId": "shop-team", "running": 0, "lastAt": 1, "unread": said > read, "readRev": read, "saidRev": said},
-        {"groupId": "month-end", "running": 0, "lastAt": 1, "unread": true, "readRev": 0, "saidRev": 9},
+        {"groupId": "shop-team", "running": 0, "lastAt": today(540 * MINUTE), "unread": said > read, "readRev": read, "saidRev": said},
+        {"groupId": "month-end", "running": 0, "lastAt": today(540 * MINUTE), "unread": true, "readRev": 0, "saidRev": 9},
     ], "handoffsRev": 1}));
 }
 

@@ -105,7 +105,7 @@ pub fn code_groups_scene(s: &mut State) {
     s.crew.mode = WorkspaceMode::Code;
     s.crew.code_rail_collapsed = false;
     s.crew_ui.place_loaded = true;
-    s.crew_rooms_activity(&json!({"groups": [{"groupId": "shop-team", "running": 1, "lastAt": 1}], "handoffsRev": 1}));
+    s.crew_rooms_activity(&json!({"groups": [{"groupId": "shop-team", "running": 1, "lastAt": routine_scenes::today(9 * 3_600_000)}], "handoffsRev": 1}));
 }
 
 /// `--scene code-crew-group`: a group's conversation as a tab in Code, with one at work and one
