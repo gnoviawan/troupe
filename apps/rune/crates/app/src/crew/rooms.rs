@@ -15,7 +15,8 @@ use rune::TextEdit;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsWatchName};
 
-use super::group_files::{Opened, Outbox};
+use super::group_files::Opened;
+use super::group_outbox::Outbox;
 use super::members::Call;
 use super::routine_commands::{RETRY_MS, fingerprint};
 use super::take_back::{Kept, Taking};
@@ -42,8 +43,9 @@ pub(crate) enum RoomCall {
     DraftRead(String, u64),
     DraftWritten(String),
     Send(String),
-    /// A file goes ahead of its message: the group, and the staged file by its id here.
-    File(String, String),
+    /// A part of a file goes ahead of its message: the staged file by its id here, and the number
+    /// of the part.
+    File { group: String, staged: String, part: u64 },
     Act(String, Act),
     /// The group was read up to `rev` (`group_read`).
     Read { group: String, rev: i64 },
@@ -107,7 +109,7 @@ pub(crate) struct GroupRoom {
     pub(super) sending: Option<String>,
     /// The same message went out before, and the host never answered.
     pub(super) resent: bool,
-    /// The files that go along with it (`group_files`).
+    /// It on its way, with its files (`group_outbox`).
     pub(super) outbox: Outbox,
     /// The message somebody wants back (`take_back`), and the one that could not be.
     pub(super) taking: Option<Taking>,
@@ -231,7 +233,8 @@ impl RoomsUi {
             group.older = None;
             group.fresh = false;
             group.relink_draft();
-            group.relink_files();
+            group.relink_outbox();
+            group.opened.retain(|_, opened| !matches!(opened, Opened::Reading));
             if group.status != Status::Ready {
                 group.status = Status::Loading;
             }
@@ -628,7 +631,7 @@ impl State {
             RoomCall::DraftWritten(group) => self.group_draft_written(&group, &result),
             RoomCall::Read { group, rev } => self.group_read_answered(&group, rev, result),
             RoomCall::Send(group) => self.group_message_sent(&group, result),
-            RoomCall::File(group, staged) => self.group_file_sent(&group, &staged, result),
+            RoomCall::File { group, staged, part } => self.group_part_sent(&group, &staged, part, result),
             RoomCall::TakeBack { group, message } => self.take_back_answered(&group, &message, result),
             RoomCall::Act(group, act) => match result {
                 Ok(value) => {
@@ -708,7 +711,10 @@ impl State {
     fn group_message_sent(&mut self, id: &str, result: Result<Option<Value>, WsError>) {
         let rooms = &mut self.crew_ui.rooms;
         let group = rooms.group_mut(id);
-        let sent = group.sending.take();
+        if matches!(&result, Err(e) if e.code == CLOSED) && group.outbox.lose() {
+            return;
+        }
+        let Some(sent) = group.sending.take() else { return };
         let resent = std::mem::take(&mut group.resent);
         let files = group.outbox.end();
         match result {
@@ -726,7 +732,7 @@ impl State {
                     return;
                 }
                 // What was typed since stays.
-                if sent.as_ref() == Some(&group.draft.text) {
+                if sent == group.draft.text {
                     group.draft.clear();
                     group.dismissed = None;
                     group.highlight = 0;

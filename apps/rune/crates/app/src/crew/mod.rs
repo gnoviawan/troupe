@@ -140,6 +140,7 @@ mod group_file_view;
 mod group_files;
 mod group_history;
 mod group_new;
+mod group_outbox;
 mod group_page;
 mod group_parts;
 mod group_plan;

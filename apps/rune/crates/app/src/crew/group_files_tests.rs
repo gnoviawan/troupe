@@ -5,12 +5,12 @@ use troupe_protocol::ws::WsWatchName;
 use ui::composer::view::AttachAct;
 
 use super::*;
+use crate::crew::rooms::GroupRoom;
 use crate::composer_attach::ReadFile;
 use crate::crew;
 use crate::crew::take_back::LastMessage;
 use crate::crew_rooms_tests::{rect, says, update};
 use crate::crew_routines_tests::{answer, calls};
-use crate::sync::CLOSED;
 use crate::tests::{present, runtime_with, tap};
 
 const DESKTOP: (f32, f32) = (1440.0, 900.0);
@@ -20,12 +20,12 @@ const FILE: &str = "crew_group_file";
 const SEND: &str = "crew_group_send";
 const TAKE_BACK: &str = "crew_message_take_back";
 
-fn page(entries: &Value, takes_files: bool) -> Value {
+pub(in crate::crew) fn page(entries: &Value, takes_files: bool) -> Value {
     json!({"groupId": GROUP, "entries": entries, "hasMore": false, "canTakeBack": true, "takesFiles": takes_files})
 }
 
 /// Shop team's page, on a computer that takes files.
-fn open() -> State {
+pub(in crate::crew) fn open() -> State {
     let mut s = State::default();
     crew::group_empty_scene(&mut s);
     s.crew_room_watched("group:shop-team", &page(&json!([]), true), false);
@@ -37,39 +37,39 @@ fn open() -> State {
     s
 }
 
-fn host() -> Host {
+pub(in crate::crew) fn host() -> Host {
     Host::Group(GROUP.into())
 }
 
-fn picture(name: &str) -> ReadFile {
+pub(in crate::crew) fn picture(name: &str) -> ReadFile {
     let bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01".to_vec();
     ReadFile { name: name.into(), mime: Some("image/png".into()), size: bytes.len(), bytes }
 }
 
-fn sheet(name: &str) -> ReadFile {
+pub(in crate::crew) fn sheet(name: &str) -> ReadFile {
     ReadFile { name: name.into(), mime: Some("text/csv".into()), size: 3, bytes: b"a,b".to_vec() }
 }
 
-fn room(s: &State) -> &GroupRoom {
+pub(in crate::crew) fn room(s: &State) -> &GroupRoom {
     s.crew_ui.rooms.group(GROUP).expect("the room")
 }
 
-fn staged(s: &State) -> Vec<&str> {
+pub(in crate::crew) fn staged(s: &State) -> Vec<&str> {
     s.group_attachments(GROUP).iter().map(Attachment::name).collect()
 }
 
 /// The host's ids of the files it was given, in order.
-fn given(s: &State) -> Vec<String> {
+pub(in crate::crew) fn given(s: &State) -> Vec<String> {
     let id = |(_, payload, _): (u64, Value, Option<String>)| payload["fileId"].as_str().expect("an id").to_owned();
     calls(s, FILE).into_iter().map(id).collect()
 }
 
-fn took(s: &mut State) {
+pub(in crate::crew) fn took(s: &mut State) {
     answer(s, FILE, Ok(json!({"file": {}})));
 }
 
 /// The group's last message as the host has it, waiting for Bima.
-fn posted(files: &[String]) -> Value {
+pub(in crate::crew) fn posted(files: &[String]) -> Value {
     let files: Vec<Value> = files.iter().map(|id| json!({"id": id, "name": "a.png", "mimeType": "image/png", "size": 9})).collect();
     json!([
         {"kind": "message", "id": "m9", "seq": 40, "rev": 40, "at": 2, "text": "1 picture", "onlyFiles": true, "mentions": [], "files": files},
@@ -128,49 +128,6 @@ fn the_files_go_one_after_the_other_and_what_is_added_meanwhile_stays() {
     assert_eq!(staged(&s), ["late.png"]);
     s.composer_attachment(&host(), AttachAct::Remove(0));
     assert!(staged(&s).is_empty());
-}
-
-#[test]
-fn a_message_that_was_not_answered_goes_again_and_its_file_does_not() {
-    let mut s = open();
-    s.attach_files(&host(), vec![picture("a.png")]);
-    s.send_group_message(GROUP);
-    took(&mut s);
-    answer(&mut s, SEND, Err((CLOSED, "")));
-    assert_eq!(staged(&s), ["a.png"]);
-    assert!(room(&s).error.is_some() && !room(&s).is_sending());
-
-    assert!(s.send_group_message(GROUP));
-    assert_eq!(calls(&s, FILE).len(), 1, "the computer has it");
-    let sent = calls(&s, SEND);
-    assert_eq!((&sent[0].1, &sent[0].2), (&sent[1].1, &sent[1].2), "the same command");
-
-    // The computer lost the file meanwhile: it goes again, as a new one.
-    answer(&mut s, SEND, Err(("CREW_FILE_NOT_FOUND", "")));
-    assert_eq!(staged(&s), ["a.png"]);
-    assert!(s.send_group_message(GROUP));
-    let ids = given(&s);
-    assert!(ids.len() == 2 && ids[0] != ids[1]);
-}
-
-#[test]
-fn a_file_that_was_refused_or_lost_keeps_the_box_as_it_was() {
-    let mut s = open();
-    s.attach_files(&host(), vec![picture("a.png")]);
-    s.crew_ui.rooms.group_mut(GROUP).draft.insert("Look");
-    s.send_group_message(GROUP);
-    answer(&mut s, FILE, Err(("CREW_WRITE_FAILED", "disk")));
-    assert_eq!(room(&s).error.as_deref(), Some("Your computer couldn't save it. Its disk may be full."));
-
-    s.send_group_message(GROUP);
-    s.crew_ui.rooms.relink();
-    assert_eq!(room(&s).error.as_deref(), Some(NOT_ANSWERED), "the old link never answers");
-    assert!(!room(&s).is_sending());
-    assert_eq!((staged(&s), room(&s).draft.text.as_str()), (vec!["a.png"], "Look"));
-    s.send_group_message(GROUP);
-    let ids = given(&s);
-    assert!(ids.len() == 3 && ids.iter().all(|id| *id == ids[0]), "one file, however often it goes");
-    assert!(calls(&s, SEND).is_empty());
 }
 
 #[test]

@@ -286,7 +286,9 @@ impl State {
             );
             self.crew_ui.rooms.commands.remove(&sent);
             let room = self.crew_ui.rooms.group_mut(id);
-            room.outbox.forget(&files);
+            if room.outbox.forget(&files) {
+                room.stop_sending(words::TAKEN_ELSEWHERE.to_owned());
+            }
             if let Some(taking) = room.taking.take_if(|taking| taking.id == message.id) {
                 self.put_group_message_back(id, &taking);
             }
