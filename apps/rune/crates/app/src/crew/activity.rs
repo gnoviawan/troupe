@@ -3,7 +3,7 @@
 
 use model::crew_activity::{self as activity, Filter, Row};
 use model::crew_handoffs;
-use model::crew_requests::ApprovalRequest;
+use model::crew_requests::{ApprovalRequest, Heard};
 use model::crew_routines::{RoutineRun, Status, runs_cut};
 use rune::{El, TextEdit, col, el, row};
 use theme::Tokens;
@@ -15,7 +15,7 @@ use super::activity_rows;
 use super::handoffs::Of;
 use super::page::Page;
 use super::rail_marks::member_waiting;
-use super::routine_parts::{choices, hand_offs_failed, picker, runs_failed};
+use super::routine_parts::{choices, hand_offs_failed, picker, read_failed, runs_failed};
 use super::routines::RunsOf;
 use super::schedule::{check_again, frame, last_runs, nothing, older, quiet, small};
 use super::today;
@@ -77,11 +77,19 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     if listed.failed(&Of::Everyone) {
         body.push(hand_offs_failed(t, "crew-activity-hand-offs-failed", phone));
     }
+    // The requests say nothing of what failed. Refused, they can stay away for long: the link asks
+    // again by itself, and so can the person.
+    let asks = filter != Filter::Failed && !approvals.unsupported;
+    let refused = asks && approvals.heard == Heard::Refused;
+    if refused {
+        body.push(read_failed(t, "crew-activity-requests-failed", today::COULD_NOT_CHECK, phone, State::crew_requests_again));
+    }
     let waiting_for_runs = matches!(routines.list.status, Status::Loading)
         || (routines.list.status == Status::Ready && read.is_none_or(|runs| !runs.loaded && !runs.failed));
-    let waiting = waiting_for_runs || listed.waiting(&Of::Everyone) || (!approvals.loaded && !approvals.unsupported);
+    let waiting = waiting_for_runs || listed.waiting(&Of::Everyone) || (asks && !refused && !approvals.loaded);
     // What a list that could not be read leaves out is not known: only the error speaks then.
-    let failed = read.is_some_and(|runs| runs.failed)
+    let failed = refused
+        || read.is_some_and(|runs| runs.failed)
         || matches!(routines.list.status, Status::Error(_))
         || listed.failed(&Of::Everyone);
     if !shown.is_empty() {

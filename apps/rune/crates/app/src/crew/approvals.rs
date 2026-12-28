@@ -129,6 +129,14 @@ impl State {
         });
     }
 
+    /// "Try again" after the host refused the list. What was read before stays on screen.
+    pub(super) fn crew_requests_again(&mut self) {
+        let approvals = &mut self.crew_ui.approvals;
+        approvals.heard = if approvals.loaded { Heard::Old } else { Heard::Nothing };
+        log::info!("[crew.approvals] asking for the requests again");
+        self.crew_requests_watch();
+    }
+
     /// Ask what this host supports when a link's first ledger frame arrives or Settings →
     /// Approvals opens, and again later only if a read failed. Both get the one answer. The
     /// boot reads keep their call numbers.

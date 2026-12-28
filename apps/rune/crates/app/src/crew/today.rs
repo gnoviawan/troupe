@@ -109,12 +109,14 @@ pub(super) fn counted_waiting(s: &State) -> Option<usize> {
     (heard.known() || heard != Heard::Nothing && count > 0).then_some(count)
 }
 
+pub(super) const COULD_NOT_CHECK: &str = "Could not check what needs you. Troupe keeps trying.";
+
 /// What is said of what needs the user until that is known. None once it is.
 pub(super) fn checking(s: &State) -> Option<&'static str> {
     match heard(s) {
         Heard::Answer | Heard::HasNone => None,
         Heard::Nothing | Heard::Old => Some("Checking what needs you…"),
-        Heard::Refused => Some("Could not check what needs you. Troupe keeps trying."),
+        Heard::Refused => Some(COULD_NOT_CHECK),
     }
 }
 

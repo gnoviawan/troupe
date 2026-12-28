@@ -43,6 +43,7 @@ crew-activity-failed
 crew-activity-handoffs
 crew-activity-needs-you
 crew-activity-no-match
+crew-activity-requests-refused
 crew-activity-search
 crew-activity-times
 crew-activity-unread

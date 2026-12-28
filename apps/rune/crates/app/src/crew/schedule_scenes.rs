@@ -2,6 +2,7 @@
 
 use model::crew::CrewPage;
 use model::crew_activity::Filter;
+use model::crew_requests::{Approvals, Heard};
 use rune::TextEdit;
 use serde_json::{Value, json};
 
@@ -123,7 +124,12 @@ pub fn activity_scene(s: &mut State) {
         "createdAt": 1, "match": {"toolName": "mcp__gmail__send_reply", "kind": "other"},
     }]}));
     show(s, week());
-    s.crew_ui.routines.fill(RunsOf::Week, &json!({ "runs": runs() }));
+    let mut slept = run("r5", ("sweep", "Morning inbox sweep"), "leo", "skipped", today(-16 * HOUR), Value::Null);
+    slept["stopReason"] = json!("missed");
+    slept["chatId"] = Value::Null;
+    let mut all = runs();
+    all.push(slept);
+    s.crew_ui.routines.fill(RunsOf::Week, &json!({ "runs": all }));
     s.crew.enter(CrewPage::Activity);
 }
 
@@ -141,6 +147,12 @@ pub fn activity_failed_scene(s: &mut State) {
 pub fn activity_unread_scene(s: &mut State) {
     activity_failed_scene(s);
     s.crew_ui.routines.fail(RunsOf::Week);
+}
+
+/// The host would not list the requests, so nobody knows who needs the user.
+pub fn activity_requests_refused_scene(s: &mut State) {
+    activity_needs_you_scene(s);
+    s.crew_ui.approvals = Approvals { heard: Heard::Refused, ..Approvals::default() };
 }
 
 /// The line of six equal runs, open.
