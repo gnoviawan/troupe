@@ -52,6 +52,12 @@ pub(super) enum LastMessage {
 }
 
 impl GroupRoom {
+    /// Offer `words` over the field, under what is offered there already.
+    pub(super) fn offer(&mut self, words: &str) {
+        let before = self.back.take().map(|before| before + "\n");
+        self.back = Some(before.unwrap_or_default() + words);
+    }
+
     /// None when nothing waits and nobody works.
     pub(super) fn last_message(&self) -> Option<LastMessage> {
         let request = self.room.running_request()?;
@@ -238,18 +244,17 @@ impl State {
     }
 
     /// The words of the last message return to an empty field. Over something else that is being
-    /// written they are offered.
+    /// written they are offered, and so they are while nobody knows what is saved for the field.
     fn put_group_words_back(&mut self, id: &str, words: &str) {
         let Some((text, names)) = self.with_names(id, words) else {
             return;
         };
         let room = self.crew_ui.rooms.group_mut(id);
-        if room.draft.text.trim().is_empty() {
+        if room.draft.text.trim().is_empty() && room.draft_is_read() {
             fill(&mut room.draft, &text, &names);
             self.group_draft_changed(id);
         } else {
-            let before = room.back.take().map(|before| before + "\n");
-            room.back = Some(before.unwrap_or_default() + words);
+            room.offer(words);
         }
     }
 

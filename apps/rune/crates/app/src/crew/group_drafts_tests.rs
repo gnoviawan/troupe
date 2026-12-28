@@ -3,15 +3,27 @@ use serde_json::{json, Value};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
 use crate::composer_drafts::{DEBOUNCE, READ_RETRY};
+use crate::crew::take_back::LastMessage;
 use crate::crew_routines_tests::answer;
 use crate::{crew, State};
 
 const GROUP: &str = "shop-team";
+/// The words of [`asking`]'s last message.
+const ORDER: &str = "@Bima order 20 kg of green beans for Tuesday.";
 
 /// A group's page on a live link, with nothing written in it.
 fn open() -> State {
     let mut s = State::default();
     crew::group_empty_scene(&mut s);
+    s.session.status = client::link::Status::Live;
+    s.session.sync.sent.clear();
+    s
+}
+
+/// The same with a last message that nobody has read.
+fn asking() -> State {
+    let mut s = State::default();
+    crew::group_take_back_scene(&mut s);
     s.session.status = client::link::Status::Live;
     s.session.sync.sent.clear();
     s
@@ -240,4 +252,39 @@ fn words_that_are_offered_are_there_after_a_restart() {
     assert_eq!(draft(&s), "Something else");
     let room = s.crew_ui.rooms.group(GROUP).expect("the room");
     assert_eq!(room.back.as_ref(), Some(&offered));
+}
+
+/// Take back the last message of the group while its saved draft is on the way, and hear that it is
+/// gone.
+#[test]
+fn words_that_come_back_before_the_draft_is_read_leave_the_draft_alone() {
+    let value = kept();
+    for with_offer in [false, true] {
+        let mut s = asking();
+        s.group_drafts_tick();
+        s.press_last_message(GROUP, &LastMessage::TakeBack);
+        let gone = json!({"takenBack": true, "readBy": []});
+        answer(&mut s, "crew_message_take_back", Ok(gone));
+        assert_eq!(draft(&s), "", "there may be a draft in the store");
+        let mut value = value.clone();
+        let mut offered = ORDER.to_owned();
+        if with_offer {
+            let was = json!({"text": "Ask", "names": [], "back": "Count the bags"});
+            value = model::persistence::stored(json!(was.to_string()));
+            offered = format!("Count the bags\n{ORDER}");
+        }
+        reply(
+            &mut s,
+            WsRequestType::StoreRead,
+            Ok(Some(json!({"revision": 3, "value": value}))),
+        );
+        let saved = if with_offer {
+            "Ask"
+        } else {
+            "Ask Mia about the grinder"
+        };
+        assert_eq!(draft(&s), saved);
+        let room = s.crew_ui.rooms.group(GROUP).expect("the room");
+        assert_eq!(room.back.as_ref(), Some(&offered));
+    }
 }

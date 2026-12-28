@@ -91,6 +91,11 @@ impl GroupRoom {
         !self.draft.text.trim().is_empty() || self.back.is_some()
     }
 
+    /// What the store has for the field is known, so the field can be written over.
+    pub(super) fn draft_is_read(&self) -> bool {
+        self.saved.key.is_some() && !self.saved.reading && !self.saved.unread
+    }
+
     pub(super) fn draft_is_saved(&self) -> bool {
         let draft = stored(&self.draft, self.back.as_deref());
         !self.saved.in_flight && self.saved.stored.as_deref() == Some(draft.as_str())
@@ -207,7 +212,7 @@ impl State {
     ) {
         self.group_draft_fill(id, seq, result);
         let room = self.crew_ui.rooms.groups.get_mut(id);
-        let Some(room) = room.filter(|room| !room.saved.reading && !room.saved.unread) else {
+        let Some(room) = room.filter(|room| room.draft_is_read()) else {
             return;
         };
         if let Some(words) = room.saved.add.take() {
@@ -237,10 +242,13 @@ impl State {
         let value = value.unwrap_or_default();
         saved.stored = Some(value.clone());
         let value: Value = serde_json::from_str(&value).unwrap_or_default();
-        if room.back.is_none() {
-            room.back = value.get("back").and_then(Value::as_str).map(str::to_owned);
+        if let Some(saved) = value.get("back").and_then(Value::as_str) {
+            // What came back since goes under it.
+            if let Some(since) = room.back.replace(saved.to_owned()) {
+                room.offer(&since);
+            }
         }
-        if saved.touched || !room.draft.text.is_empty() {
+        if room.saved.touched || !room.draft.text.is_empty() {
             return;
         }
         let Some((text, mut names)) = read_stored(&value) else {
@@ -288,13 +296,11 @@ impl State {
     /// Put `words` in the group's field, under what is typed or saved there.
     pub(super) fn group_words_add(&mut self, id: &str, words: &str) {
         let room = self.crew_ui.rooms.group_mut(id);
-        let saved = &mut room.saved;
-        let read = saved.key.is_some() && !saved.reading && !saved.unread;
-        if read || !room.draft.text.is_empty() {
+        if room.draft_is_read() || !room.draft.text.is_empty() {
             add_below(&mut room.draft, words);
             self.group_draft_changed(id);
         } else {
-            saved.hold(words);
+            room.saved.hold(words);
         }
     }
 }
