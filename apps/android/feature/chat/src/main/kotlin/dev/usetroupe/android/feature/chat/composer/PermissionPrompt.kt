@@ -224,7 +224,7 @@ internal fun PermissionButtons(request: PermissionRequest, onEvent: (ComposerEve
         }
         if (quiet.isNotEmpty()) {
             Column(
-                Modifier.weight(1f, fill = false).leastHeight(TroupeButtonSize.Phone.height).verticalScroll(rememberScrollState()),
+                Modifier.weight(1f, fill = false).leastHeight().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 quiet.forEach { option ->

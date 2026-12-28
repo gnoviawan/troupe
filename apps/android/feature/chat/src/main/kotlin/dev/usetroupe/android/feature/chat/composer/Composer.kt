@@ -29,6 +29,7 @@ import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.MultiContentMeasurePolicy
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -185,15 +186,13 @@ private object ComposerStack : MultiContentMeasurePolicy {
         fun Measurable.take(height: Int, space: Int = gap) =
             measure(Constraints(maxWidth = width, maxHeight = height.coerceAtLeast(0))).also { left -= it.height + space }
 
-        fun Measurable.takeIfItFits() = if (minIntrinsicHeight(width) <= left - gap) take(left - gap) else null
+        // Measured also when it cannot show: the layout may never settle over a part that is asked for its height and then left alone.
+        fun Measurable.leaveOut(): Placeable? = null.also { measure(Constraints.fixedWidth(width)) }
+        fun Measurable.takeIfItFits() = if (minIntrinsicHeight(width) <= left - gap) take(left - gap) else leaveOut()
 
         val held = leastFirst + if (first == null || first === asks) 0 else gap
         val composer = card.single().take(maxOf(left - held, leastCard), space = 0)
-        // Measured also when it cannot show: a part that is asked for its height and then left alone never settles.
-        val asked = when {
-            leastFirst <= left -> asks?.take(left, space = 0)
-            else -> null.also { asks?.measure(Constraints.fixedWidth(width)) }
-        }
+        val asked = if (leastFirst <= left) asks?.take(left, space = 0) else asks?.leaveOut()
         val cards = above.mapNotNull { if (it === first) it.take(left - gap) else it.takeIfItFits() }
         val banners = banner.mapNotNull { it.takeIfItFits() }
         val docked = dock.map { it.take(left, space = 0) }
