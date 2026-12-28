@@ -54,6 +54,7 @@ import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.feature.projects.shell.ScopeHeader
+import dev.usetroupe.android.feature.projects.shell.ScopeLink
 import dev.usetroupe.android.feature.projects.shell.ScopeUi
 
 /**
@@ -98,7 +99,8 @@ fun FilesScreen(
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val phase = if (state.segment == FilesSegment.Changes) state.changes.phase else tree.phase
                 when {
-                    state.away && phase != LoadPhase.Ready -> FilesEmpty("Nothing to show yet", "The files show here when $computer is back.")
+                    state.away && phase == LoadPhase.Loading && scope.link == ScopeLink.Connecting -> FilesLoading()
+                    state.away && phase != LoadPhase.Ready && scope.computer != null -> FilesEmpty("Nothing to show yet", "The files show here when $computer is back.")
                     state.segment == null -> if (phase == LoadPhase.NoProject) FilesTree(tree, state.canWrite, onEvent) else FilesLoading()
                     state.segment == FilesSegment.Changes -> ChangesList(state.changes, state.canWrite, computer, onEvent)
                     else -> FilesTree(tree, state.canWrite, onEvent)

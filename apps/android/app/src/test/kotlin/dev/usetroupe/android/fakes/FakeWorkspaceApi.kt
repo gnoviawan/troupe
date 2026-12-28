@@ -43,6 +43,17 @@ class FakeWorkspaceApi(
     var pushed = 0
     var readOnly = false
     var pushFailure: String? = null
+
+    /** Set: `/git/commit` fails with it and commits nothing. */
+    var commitFailure: WorkspaceResult.Failed? = null
+
+    /** Set: every read of the folder and of Git fails with it, as when the computer is gone. */
+    var readFailure: WorkspaceResult.Failed? = null
+
+    /** Holds the answer to a [status] read back. */
+    var beforeStatus: suspend () -> Unit = {}
+    var remoteBranches = listOf("origin", "origin/main")
+    var behind = 0
     val writes = mutableListOf<Pair<String, WritePrecondition>>()
 
     data class Commit(val hash: String, val subject: String, val tree: Map<String, String>)
@@ -65,6 +76,7 @@ class FakeWorkspaceApi(
         if (isRepo) null else WorkspaceResult.Failed("GIT_ERROR", "fatal: not a git repository")
 
     override suspend fun list(path: String): WorkspaceResult<List<FsEntry>> {
+        readFailure?.let { return it }
         val dir = rel(path)
         val prefix = if (dir.isEmpty()) "" else "$dir/"
         val children = (disk.keys + dirs).filter { it.startsWith(prefix) && it != dir }.map { it.removePrefix(prefix).substringBefore('/') }.toSortedSet()
@@ -158,7 +170,8 @@ class FakeWorkspaceApi(
     private fun staged(): Map<String, String?> = index.toMap()
 
     override suspend fun status(cwd: String): WorkspaceResult<List<GitStatusEntry>> {
-        notRepo()?.let { return it }
+        beforeStatus()
+        (readFailure ?: notRepo())?.let { return it }
         val out = mutableListOf<GitStatusEntry>()
         for ((path, content) in staged()) {
             out += GitStatusEntry(path, if (content == null) GitFileStatus.Deleted else if (path in head) GitFileStatus.Modified else GitFileStatus.Added, staged = true)
@@ -178,7 +191,7 @@ class FakeWorkspaceApi(
     }
 
     override suspend fun diffStat(cwd: String): WorkspaceResult<GitDiffStat> {
-        notRepo()?.let { return it }
+        (readFailure ?: notRepo())?.let { return it }
         val changed = (disk.keys + head.keys).filter { disk[it] != head[it] }
         val files = changed.associateWith { LineCounts(added = disk[it]?.lines()?.size ?: 0, removed = head[it]?.lines()?.size ?: 0) }
         return WorkspaceResult.Ok(GitDiffStat(files.values.sumOf { it.added }, files.values.sumOf { it.removed }, files, root))
@@ -193,7 +206,8 @@ class FakeWorkspaceApi(
 
     override suspend fun stage(cwd: String, path: String): WorkspaceResult<Unit> {
         refuseWrite()?.let { return it }
-        index[path] = disk[path]
+        val paths = (disk.keys + head.keys).filter { it == path || it.startsWith("$path/") }
+        for (p in paths) if (disk[p] == head[p]) index.remove(p) else index[p] = disk[p]
         return WorkspaceResult.Ok(Unit)
     }
 
@@ -211,8 +225,14 @@ class FakeWorkspaceApi(
         return WorkspaceResult.Ok(Unit)
     }
 
-    override suspend fun commit(cwd: String, summary: String, description: String): WorkspaceResult<Unit> {
+    /** What each commit was asked with: its title, its description, and the head it was for. */
+    val commitCalls = mutableListOf<Triple<String, String, String?>>()
+
+    override suspend fun commit(cwd: String, summary: String, description: String, expectedHead: String?): WorkspaceResult<Unit> {
         refuseWrite()?.let { return it }
+        commitCalls += Triple(summary, description, expectedHead)
+        commitFailure?.let { return it }
+        if (expectedHead != null && expectedHead != commits.last().hash) return WorkspaceResult.Failed(WorkspaceCodes.PRECONDITION_FAILED, "HEAD moved")
         if (index.isEmpty()) return WorkspaceResult.Failed("GIT_ERROR", "nothing to commit")
         val tree = head.toMutableMap()
         index.forEach { (path, content) -> if (content == null) tree.remove(path) else tree[path] = content }
@@ -224,8 +244,8 @@ class FakeWorkspaceApi(
     }
 
     override suspend fun commitContext(cwd: String): WorkspaceResult<GitCommitContext> {
-        notRepo()?.let { return it }
-        return WorkspaceResult.Ok(GitCommitContext(branch, hasUpstream, ahead = commits.size - 1 - pushed, behind = 0, stagedCount = index.size, hasHead = true))
+        (readFailure ?: notRepo())?.let { return it }
+        return WorkspaceResult.Ok(GitCommitContext(branch, hasUpstream, ahead = commits.size - 1 - pushed, behind = behind, stagedCount = index.size, hasHead = true))
     }
 
     override suspend fun push(cwd: String): WorkspaceResult<Unit> {
@@ -236,7 +256,7 @@ class FakeWorkspaceApi(
         return WorkspaceResult.Ok(Unit)
     }
 
-    override suspend fun branches(cwd: String) = WorkspaceResult.Ok(localBranches + listOf("origin", "origin/main"))
+    override suspend fun branches(cwd: String) = WorkspaceResult.Ok(localBranches + remoteBranches)
 
     override suspend fun switchBranch(cwd: String, name: String): WorkspaceResult<Unit> {
         refuseWrite()?.let { return it }
@@ -252,7 +272,7 @@ class FakeWorkspaceApi(
     }
 
     override suspend fun log(cwd: String, limit: Int, allBranches: Boolean): WorkspaceResult<List<GitCommit>> {
-        notRepo()?.let { return it }
+        (readFailure ?: notRepo())?.let { return it }
         val newestFirst = commits.reversed().take(limit)
         return WorkspaceResult.Ok(
             newestFirst.mapIndexed { i, c ->

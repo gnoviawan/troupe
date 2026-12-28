@@ -1,6 +1,8 @@
 package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.composer.FileMention
+import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
+import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.data.workspace.WritePrecondition
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
@@ -12,10 +14,17 @@ import dev.usetroupe.android.feature.chat.files.FileViewEvent
 import dev.usetroupe.android.feature.chat.files.FileViewUiState
 import dev.usetroupe.android.feature.chat.files.MarkdownMode
 import dev.usetroupe.android.feature.chat.files.SaveState
+import dev.usetroupe.android.feature.chat.work.FileDiffUiState
 import dev.usetroupe.android.feature.projects.files.FilesEvent
 import dev.usetroupe.android.feature.projects.files.FilesSegment
+import dev.usetroupe.android.feature.projects.files.GitAction
+import dev.usetroupe.android.feature.projects.files.GitHelp
+import dev.usetroupe.android.feature.projects.files.GitTrouble
 import dev.usetroupe.android.feature.projects.files.LoadPhase
+import dev.usetroupe.android.feature.projects.files.NewEntry
+import dev.usetroupe.android.feature.projects.files.Tick
 import dev.usetroupe.android.session.LinkState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -197,43 +206,260 @@ class FilesViewModelTest {
         assertTrue(h.host.writes.isEmpty())
     }
 
+    private val Harness.ui get() = vm.state.value
+
+    private fun Harness.tick(name: String) = vm.onEvent(FilesEvent.TickFile(ui.changes.rows.single { it.name == name }))
+
+    /** The tab goes away and comes back. */
+    private fun Harness.look() = vm.open()
+
     @Test
-    fun aChangeIsStagedCommittedAndShowsInHistory() = runTest(main.dispatcher) {
+    fun theTabOpensOnChangesOnlyWhenThereAreAny() = runTest(main.dispatcher) {
+        assertEquals(FilesSegment.Files, harness().ui.segment)
+
+        val h = harness(api = FakeWorkspaceApi().apply { disk["README.md"] = "edited" })
+        assertEquals(FilesSegment.Changes, h.ui.segment)
+        assertEquals(1, h.ui.changeCount)
+
+        h.vm.onEvent(FilesEvent.Segment(FilesSegment.Files))
+        h.look()
+        assertEquals("a choice stays", FilesSegment.Files, h.ui.segment)
+    }
+
+    @Test
+    fun aCommitHoldsTheTickedFilesThenTheButtonPushes() = runTest(main.dispatcher) {
         val h = harness()
         h.host.disk["README.md"] = "# Alpha\n\nEdited.\n"
-        h.vm.onEvent(FilesEvent.Segment(FilesSegment.Changes))
-        val changes = h.vm.state.value.changes
-        assertEquals(LoadPhase.Ready, changes.phase)
-        assertEquals("main", changes.branch)
-        assertEquals(listOf("README.md"), changes.unstaged.map { it.path })
-        assertEquals(1, h.vm.state.value.changeCount)
-        assertFalse(changes.commit.enabled)
+        h.host.disk["docs/guide.md"] = "# Guide\n\nEdited.\n"
+        h.host.disk["notes.md"] = "mine"
+        h.look()
+        assertEquals(listOf("README.md", "guide.md", "notes.md"), h.ui.changes.rows.map { it.name })
+        assertEquals("nothing is staged, so everything goes in", 3, h.ui.changes.ticked)
+        assertEquals(GitAction.Commit(enabled = false), h.ui.changes.action)
 
-        h.vm.onEvent(FilesEvent.Stage(changes.unstaged.single()))
-        assertEquals(listOf("README.md"), h.vm.state.value.changes.staged.map { it.path })
-        h.vm.onEvent(FilesEvent.Summary("Edit the readme"))
-        assertTrue(h.vm.state.value.changes.commit.enabled)
-        assertEquals("Commit to main", h.vm.state.value.changes.commit.label)
+        h.tick("notes.md")
+        assertEquals(2, h.ui.changes.ticked)
+        h.vm.onEvent(FilesEvent.Message("Edit the docs\n\nThey were old."))
+        assertEquals(GitAction.Commit(enabled = true), h.ui.changes.action)
+        val initial = h.host.commits.last()
 
         h.vm.onEvent(FilesEvent.Commit)
-        val after = h.vm.state.value.changes
-        assertEquals("Committed to main", after.outcome?.text)
-        assertFalse(after.outcome!!.failed)
-        assertEquals("", after.summary)
-        assertTrue(after.staged.isEmpty() && after.unstaged.isEmpty())
-        assertEquals("Edit the readme", h.host.commits.last().subject)
-        assertEquals("Push 1", after.push?.label)
+        assertEquals(listOf(Triple("Edit the docs", "They were old.", initial.hash)), h.host.commitCalls.toList())
+        assertEquals("notes.md" in h.host.commits.last().tree, false)
+        assertEquals("# Guide\n\nEdited.\n", h.host.commits.last().tree["docs/guide.md"])
+        assertEquals("Committed to main", h.ui.toast?.text)
+        assertEquals("", h.ui.changes.message)
+        assertEquals("main, 1 ahead", h.ui.changes.branchLine)
+        assertEquals(listOf("notes.md"), h.ui.changes.rows.map { it.name })
+        assertEquals("the file left behind is ticked for the next one", Tick.In, h.ui.changes.rows.single().tick)
+        assertEquals(GitAction.Push("Push 1", "Push 1 commit", enabled = true), h.ui.changes.action)
 
         h.vm.onEvent(FilesEvent.History)
         assertEquals(FilesNav.OpenHistory, h.navs.last())
         h.vm.loadHistory()
         val top = h.vm.history.value.rows.first()
-        assertEquals("Edit the readme", top.subject)
+        assertEquals("Edit the docs", top.subject)
         assertTrue(top.isHead)
 
         h.vm.onEvent(FilesEvent.Push)
-        assertEquals("Pushed to origin", h.vm.state.value.changes.outcome?.text)
-        assertEquals("Up to date", h.vm.state.value.changes.push?.label)
+        assertEquals("Pushed to origin", h.ui.toast?.text)
+        assertEquals("main", h.ui.changes.branchLine)
+        assertEquals(GitAction.Commit(enabled = false), h.ui.changes.action)
+    }
+
+    @Test
+    fun whatIsStagedOnTheComputerIsTheChoiceAndAllAndNoneMoveTheRest() = runTest(main.dispatcher) {
+        val h = harness()
+        h.host.disk["README.md"] = "edited"
+        h.host.disk["docs/guide.md"] = "staged"
+        h.host.stage(root, "docs/guide.md")
+        h.host.disk["docs/guide.md"] = "staged, and more"
+        h.host.disk["notes.md"] = "mine"
+        h.look()
+        fun ticks() = h.ui.changes.rows.associate { it.name to it.tick }
+        assertEquals(mapOf("README.md" to Tick.Out, "guide.md" to Tick.Part, "notes.md" to Tick.Out), ticks())
+        assertEquals("staged in part", h.ui.changes.rows.single { it.name == "guide.md" }.note)
+
+        assertEquals(Tick.In, h.ui.changes.tickAll)
+        h.vm.onEvent(FilesEvent.TickAll(Tick.In))
+        assertEquals(mapOf("README.md" to Tick.In, "guide.md" to Tick.Part, "notes.md" to Tick.In), ticks())
+        assertEquals(Tick.Out, h.ui.changes.tickAll)
+        h.vm.onEvent(FilesEvent.TickAll(Tick.Out))
+        assertEquals(mapOf("README.md" to Tick.Out, "guide.md" to Tick.Part, "notes.md" to Tick.Out), ticks())
+
+        h.vm.onEvent(FilesEvent.Message("The staged part"))
+        h.vm.onEvent(FilesEvent.Commit)
+        assertEquals("staged", h.host.commits.last().tree["docs/guide.md"])
+        assertEquals("staged, and more", h.host.disk["docs/guide.md"])
+    }
+
+    @Test
+    fun aRefusedCommitKeepsTheMessageAndTheTicks() = runTest(main.dispatcher) {
+        val h = harness()
+        h.host.disk["README.md"] = "edited"
+        h.host.disk["notes.md"] = "mine"
+        h.look()
+        h.tick("notes.md")
+        h.host.commitFailure = WorkspaceResult.Failed("GIT_ERROR", "lint failed")
+        h.vm.onEvent(FilesEvent.Message("Edit"))
+        h.vm.onEvent(FilesEvent.Commit)
+        assertEquals(GitTrouble("Couldn't commit.\nlint failed"), h.ui.changes.trouble)
+        assertEquals("Edit", h.ui.changes.message)
+        assertEquals(mapOf("README.md" to Tick.In, "notes.md" to Tick.Out), h.ui.changes.rows.associate { it.name to it.tick })
+        assertNull(h.ui.toast)
+
+        h.host.commitFailure = null
+        h.vm.onEvent(FilesEvent.Commit)
+        assertNull(h.ui.changes.trouble)
+        assertEquals("edited", h.host.commits.last().tree["README.md"])
+        assertFalse("notes.md" in h.host.commits.last().tree)
+    }
+
+    @Test
+    fun aRefusedPushLeadsToATerminalInTheProject() = runTest(main.dispatcher) {
+        val h = harness()
+        h.host.disk["README.md"] = "edited"
+        h.look()
+        h.vm.onEvent(FilesEvent.Message("Edit"))
+        h.vm.onEvent(FilesEvent.Commit)
+        h.host.pushFailure = "! [rejected] main -> main (non-fast-forward)"
+        h.vm.onEvent(FilesEvent.Push)
+        assertEquals(GitTrouble("Origin has commits that main does not have. Pull them on studio-mac, then push again.", GitHelp.Terminal), h.ui.changes.trouble)
+        assertEquals("Push 1", (h.ui.changes.action as GitAction.Push).label)
+
+        h.vm.onEvent(FilesEvent.Help(GitHelp.Terminal))
+        assertEquals(FilesNav.OpenTerminal(root), h.navs.last())
+
+        h.host.behind = 1
+        h.look()
+        assertNull("the branch moved, so the reason is old", h.ui.changes.trouble)
+    }
+
+    @Test
+    fun aNewBranchIsPublished() = runTest(main.dispatcher) {
+        val h = harness(api = FakeWorkspaceApi().apply { hasUpstream = false; branch = "feat/x" })
+        assertEquals("feat/x", h.ui.changes.branchLine)
+        assertEquals(GitAction.Push("Publish", "Publish feat/x", enabled = true), h.ui.changes.action)
+        h.vm.onEvent(FilesEvent.Push)
+        assertEquals("Published feat/x", h.ui.toast?.text)
+        assertNull(h.ui.changes.action)
+    }
+
+    @Test
+    fun aComputerThatGoesAwayLeavesWhatWasReadAndTurnsTheActionsOff() = runTest(main.dispatcher) {
+        val h = harness()
+        h.host.disk["README.md"] = "edited"
+        h.look()
+        h.vm.onEvent(FilesEvent.Message("Edit"))
+        backgroundScope.launch { h.vm.follow() }
+
+        h.sessions.setLink(LinkState.Offline)
+        h.host.readFailure = WorkspaceResult.Failed(WorkspaceCodes.UNREACHABLE, "The computer did not answer.")
+        h.look()
+        assertTrue(h.ui.away)
+        assertFalse(h.ui.canWrite)
+        assertNull("away is not read-only", h.ui.readOnlyReason)
+        assertEquals(LoadPhase.Ready, h.ui.changes.phase)
+        assertEquals(listOf("README.md"), h.ui.changes.rows.map { it.name })
+        assertEquals("Edit", h.ui.changes.message)
+        assertEquals(LoadPhase.Ready, h.ui.tree.phase)
+        assertEquals(setOf("README.md", "docs"), h.ui.tree.rows.map { it.name }.toSet())
+
+        val before = h.navs.size
+        h.vm.onEvent(FilesEvent.Open(h.ui.tree.rows.single { it.name == "docs" }))
+        assertEquals("You can open this when studio-mac is back.", h.ui.toast?.text)
+        assertEquals("troupe-web", h.ui.tree.crumbs.last().label)
+        assertEquals(before, h.navs.size)
+
+        h.host.readFailure = null
+        h.host.disk["notes.md"] = "written meanwhile"
+        h.sessions.setLink(LinkState.Connected(write = true))
+        assertFalse(h.ui.away)
+        assertEquals(listOf("README.md", "notes.md"), h.ui.changes.rows.map { it.name })
+    }
+
+    @Test
+    fun aComputerThatWasNeverReadWaitsWithoutAnError() = runTest(main.dispatcher) {
+        val api = FakeWorkspaceApi().apply {
+            disk["README.md"] = "edited"
+            readFailure = WorkspaceResult.Failed(WorkspaceCodes.UNREACHABLE, "The computer did not answer.")
+        }
+        val h = harness(link = LinkState.Offline, api = api)
+        backgroundScope.launch { h.vm.follow() }
+        assertEquals(LoadPhase.Loading, h.ui.tree.phase)
+        assertEquals(LoadPhase.Loading, h.ui.changes.phase)
+        assertNull(h.ui.segment)
+
+        api.readFailure = null
+        h.sessions.setLink(LinkState.Connected(write = true))
+        assertEquals(FilesSegment.Changes, h.ui.segment)
+        assertEquals(LoadPhase.Ready, h.ui.changes.phase)
+    }
+
+    @Test
+    fun anOlderComputerSaysWhyThereAreNoFiles() = runTest(main.dispatcher) {
+        val h = harness(api = FakeWorkspaceApi().apply { readFailure = WorkspaceResult.Failed("not_implemented", "unknown request type") })
+        val old = LoadPhase.Failed("studio-mac runs an older Troupe. Update it to see its files here.")
+        assertEquals(FilesSegment.Files, h.ui.segment)
+        assertEquals(old, h.ui.tree.phase)
+        assertEquals(old, h.ui.changes.phase)
+    }
+
+    @Test
+    fun aFolderWithoutGitShowsItsFiles() = runTest(main.dispatcher) {
+        val h = harness(api = FakeWorkspaceApi(isRepo = false))
+        assertEquals(FilesSegment.Files, h.ui.segment)
+        assertEquals(LoadPhase.Ready, h.ui.tree.phase)
+        assertEquals(LoadPhase.Failed(FilesMapping.NOT_A_REPO), h.ui.changes.phase)
+    }
+
+    @Test
+    fun anAnswerForAnotherProjectIsNotShown() = runTest(main.dispatcher) {
+        val h = harness()
+        val slow = CompletableDeferred<Unit>()
+        h.host.disk["README.md"] = "edited"
+        h.host.beforeStatus = { slow.await() }
+        h.look()
+        h.vm.onEvent(FilesEvent.Message("For the web project"))
+        h.sessions.workspace.value = null
+        slow.complete(Unit)
+        assertEquals(LoadPhase.NoProject, h.ui.changes.phase)
+        assertEquals(0, h.ui.changeCount)
+
+        h.host.beforeStatus = {}
+        h.sessions.workspace.value = FakeWorkspace(files = h.host)
+        assertEquals("the message waits with its project", "For the web project", h.ui.changes.message)
+        assertEquals(1, h.ui.changeCount)
+    }
+
+    @Test
+    fun aNewFileFromTheMenuGoesToTheFiles() = runTest(main.dispatcher) {
+        val h = harness(api = FakeWorkspaceApi().apply { disk["README.md"] = "edited" })
+        assertEquals(FilesSegment.Changes, h.ui.segment)
+        h.vm.onEvent(FilesEvent.StartCreate(NewEntry.File))
+        assertEquals(FilesSegment.Files, h.ui.segment)
+        assertEquals(NewEntry.File, h.ui.tree.creating)
+        h.vm.onEvent(FilesEvent.Create(NewEntry.File, "notes.md"))
+        assertEquals("", h.host.disk["notes.md"])
+        assertEquals(FilesNav.OpenFile("$root/notes.md"), h.navs.last())
+    }
+
+    @Test
+    fun theDiffsGoThroughTheOneList() = runTest(main.dispatcher) {
+        val h = harness()
+        h.host.disk["README.md"] = "edited"
+        h.host.disk["docs/guide.md"] = "staged"
+        h.host.stage(root, "docs/guide.md")
+        h.look()
+        val rows = h.ui.changes.rows
+        h.vm.onEvent(FilesEvent.OpenChange(rows.single { it.name == "guide.md" }))
+        assertEquals(FilesNav.OpenChange("docs/guide.md", staged = true), h.navs.last())
+        assertEquals(false, h.vm.showsStaged("README.md"))
+
+        var diff: FileDiffUiState? = null
+        backgroundScope.launch { h.vm.gitDiff("README.md", staged = false).collect { diff = it } }
+        assertEquals(2, diff?.total)
+        assertEquals("docs/guide.md", listOfNotNull(diff?.previous, diff?.next).single())
     }
 
     @Test
@@ -241,8 +467,7 @@ class FilesViewModelTest {
         val h = harness()
         h.host.disk["README.md"] = "# Alpha\n\nEdited.\n"
         h.vm.onEvent(FilesEvent.Segment(FilesSegment.Changes))
-        h.vm.onEvent(FilesEvent.StageAll)
-        h.vm.onEvent(FilesEvent.Summary("Edit the readme"))
+        h.vm.onEvent(FilesEvent.Message("Edit the readme"))
         h.vm.onEvent(FilesEvent.Commit)
         val hash = h.host.commits.last().hash
 
@@ -276,8 +501,7 @@ class FilesViewModelTest {
         h.host.disk["README.md"] = "edited"
         h.vm.onEvent(FilesEvent.Segment(FilesSegment.Changes))
         assertEquals(FilesMapping.READ_ONLY, h.vm.state.value.readOnlyReason)
-        h.vm.onEvent(FilesEvent.Summary("x"))
-        assertFalse(h.vm.state.value.changes.commit.enabled)
+        assertFalse(h.vm.state.value.canWrite)
     }
 
     @Test

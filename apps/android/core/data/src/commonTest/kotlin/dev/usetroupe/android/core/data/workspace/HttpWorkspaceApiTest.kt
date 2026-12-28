@@ -193,6 +193,24 @@ class HttpWorkspaceApiTest {
 
         assertEquals("cmd-1", host.sent.single().headers["x-command-id"])
         assertEquals("Add a toggle", host.body()["summary"]!!.jsonPrimitive.content)
+        assertEquals(null, host.body()["expectedHead"])
+    }
+
+    @Test
+    fun commitSaysWhichHeadItWasWrittenFor() = runTest {
+        host.answer("""{"success":true,"data":null}""")
+
+        api.commit("/w", "Add a toggle", "Follows the system.", expectedHead = "")
+
+        assertEquals("", host.body()["expectedHead"]!!.jsonPrimitive.content)
+        assertEquals("Follows the system.", host.body()["description"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun aComputerThatDoesNotKnowTheRequestIsOlder() {
+        assertEquals(true, WorkspaceResult.Failed("not_implemented", "unknown request type").isTooOld())
+        assertEquals(true, WorkspaceResult.Failed("HTTP_INVOKE_ROUTE_REFUSED", "not bridged").isTooOld())
+        assertEquals(false, WorkspaceResult.Failed("GIT_ERROR", "fatal: not a git repository").isTooOld())
     }
 
     @Test
