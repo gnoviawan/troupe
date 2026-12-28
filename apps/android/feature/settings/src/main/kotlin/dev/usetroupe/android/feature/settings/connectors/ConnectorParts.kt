@@ -52,6 +52,7 @@ import dev.usetroupe.android.core.design.RowNote
 import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.keyCovered
 import dev.usetroupe.android.core.design.largeText
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
@@ -176,12 +177,6 @@ internal fun ConnectorField(
         if (problem != null) FieldHelp(problem, colors.destructive, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         if (help != null) FieldHelp(help)
     }
-}
-
-/** [address] with dots for what stands after its "?": that can be a key. */
-internal fun keyCovered(address: String): String {
-    val from = address.indexOf('?') + 1
-    return if (from == 0) address else address.take(from) + "•".repeat(address.length - from)
 }
 
 private val KeyCovered = VisualTransformation { TransformedText(AnnotatedString(keyCovered(it.text)), OffsetMapping.Identity) }

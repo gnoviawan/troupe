@@ -214,6 +214,19 @@ class LongDecisionTest {
     }
 
     @Test
+    fun aKeyInTheAddressOfAnInstallIsUnderDotsUntilItIsTapped() {
+        val ask = ComposerFakes.install.install!!
+        val review = ask.card.review!!
+        val withKey = review.copy(view = review.view.copy(url = "https://mcp.linear.app/mcp?key=abc"))
+        show(ComposerFakes.install.copy(install = ask.copy(card = ask.card.copy(review = withKey))))
+        composeRule.onNodeWithText("mcp.linear.app/mcp?•••••••").assertIsDisplayed()
+        composer = composer.copy(sheet = ComposerSheet.Install(ask.requestId))
+        composeRule.onNodeWithText("https://mcp.linear.app/mcp?key=abc").assertDoesNotExist()
+        composeRule.onNodeWithText("https://mcp.linear.app/mcp?•••••••").performClick()
+        composeRule.onNodeWithText("https://mcp.linear.app/mcp?key=abc").assertIsDisplayed()
+    }
+
+    @Test
     fun anInstallIsReadBeforeItIsInstalled() {
         show(ComposerFakes.install)
         SystemClock.sleep(800)

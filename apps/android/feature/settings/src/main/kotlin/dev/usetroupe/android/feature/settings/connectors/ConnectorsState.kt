@@ -273,7 +273,6 @@ object ConnectorsCopy {
     const val EMPTY_CATALOG = "The catalog of {name} is empty. You can add one with a link."
     const val FIELD_ADDRESS = "Address"
     const val FIELD_ADDRESS_HOW = "{name} connects to it, not this phone."
-    const val TAP_FOR_ALL = "Tap to read all of it"
     const val FIELD_NAME = "Name"
     const val FIELD_KEY = "Key, if it needs one"
     const val FIELD_KEY_HINT = "Paste a token"
