@@ -269,7 +269,7 @@ class TranscriptRepository(
         // Read after the round trip: live events that landed meanwhile are part of the model.
         val current = entry.state.value
         val sameLog = current.logEpoch == null || history.logEpoch == null || current.logEpoch == history.logEpoch
-        val merged = if (entry.loaded && sameLog && current.lastSeq > history.lastSeq) {
+        val drawn = if (entry.loaded && sameLog && current.lastSeq > history.lastSeq) {
             current.copy(
                 title = history.title ?: current.title,
                 agentId = current.agentId ?: history.agentId,
@@ -286,13 +286,16 @@ class TranscriptRepository(
                 // Only the stream that follows ends this: the page may be older than the newest message.
                 catchingUp = current.catchingUp,
                 commands = history.commands ?: current.commands,
-                // A history page has no usage: the last report stays until the next one.
+                // The page of an older computer has no usage: the last report stays until the next one.
                 usage = current.usage,
+                // Places are comparable within one log only: against another, what the page says is newer.
+                usageSeq = if (current.logEpoch == history.logEpoch) current.usageSeq else 0,
             )
             // The host's log leaves some events out, so the last ones the phone stored can be newer than all of it.
             val newer = entry.stored.orEmpty().filter { (seq, _) -> sameLog && seq > history.lastSeq }
             SwitchChain.keepEarlier(current, if (newer.isEmpty()) fresh else TranscriptFold.applyAll(fresh, newer))
         }
+        val merged = drawn.withReports(page)
         entry.state.value = merged.withHostActivity()
         entry.stored = null
         rememberChat(chatId, page.metadata, merged)
