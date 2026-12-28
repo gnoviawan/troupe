@@ -99,13 +99,13 @@ struct Work {
     root: String,
     /// When that was (epoch ms).
     began_at: u64,
-    origin: TurnOrigin,
     /// The turn whose group says whether the member asks first, when that is
     /// not `root`: the host woke the chat for a sub-agent of that turn.
     asks_as: Option<String>,
     /// The newest turn of it.
     turn: String,
     stage: Stage,
+    by_person: bool,
     /// The engine has to hear of the end.
     followed: bool,
     /// Its next turn is cancelled at once.
@@ -121,14 +121,14 @@ struct Work {
 }
 
 impl Work {
-    fn begin(root: &str, origin: TurnOrigin) -> Self {
+    fn begin(root: &str) -> Self {
         Self {
             root: root.to_string(),
             began_at: now_ms(),
-            origin,
             asks_as: None,
             turn: root.to_string(),
             stage: Stage::Runs,
+            by_person: false,
             followed: false,
             stopping: false,
             waiter: None,
@@ -193,7 +193,7 @@ pub(super) struct Running {
     /// When that began (epoch ms).
     pub(super) began_at: u64,
     /// Whether a person began it, with a message or a button.
-    pub(super) is_by_person: bool,
+    pub(super) by_person: bool,
     /// It is being cancelled.
     pub(super) stopping: bool,
 }
@@ -331,7 +331,7 @@ impl RoomsSink {
                 .map(|work| work.root.clone())
                 .filter(|root| !goes_on(root)),
             began_at: work.map_or_else(now_ms, |work| work.began_at),
-            is_by_person: work.is_some_and(|work| work.origin == TurnOrigin::User),
+            by_person: work.is_some_and(|work| work.by_person),
             stopping: work.is_some_and(|work| work.stopping),
             turn,
         })
@@ -667,7 +667,7 @@ impl RoomsSink {
             let work = chats
                 .works
                 .entry(chat.to_string())
-                .or_insert_with(|| Work::begin(id, origin));
+                .or_insert_with(|| Work::begin(id));
             // A stop is for the work it found open, not for what comes later.
             work.stopping &= work.is_open();
             if is_groups && was_over {
@@ -684,7 +684,8 @@ impl RoomsSink {
         chats.end_replaced(chat);
         match turn {
             Some(turn) => {
-                let mut work = Work::begin(turn, origin);
+                let mut work = Work::begin(turn);
+                work.by_person = origin == TurnOrigin::User;
                 // A draft that the user edited, for example.
                 work.late = (is_groups && !is_engine_turn(turn)).then(Late::default);
                 chats.works.insert(chat.to_string(), work)

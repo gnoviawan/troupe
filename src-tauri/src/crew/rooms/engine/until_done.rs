@@ -19,7 +19,6 @@ use crate::acp::quick_chat::home_dir;
 use crate::automation::initiative::is_begun_alone;
 use crate::crew::place::Place;
 use crate::crew::rooms::model::{is_engine_turn, Cause, RoomError};
-use crate::crew::rooms::sink::Running;
 use crate::crew::rooms::works::{find, Heard, Judged, Look, Told, TurnBy, Wish, Work, WorkError};
 use crate::crew::turns::escape_troupe_tags;
 use crate::crew::{CrewMember, MemberId};
@@ -117,7 +116,7 @@ impl std::fmt::Display for UntilDoneError {
             ),
             Self::NotShown => f.write_str("The user cannot see the button. Ask in words."),
             Self::NoGoal => f.write_str("Say in goal what the job is, in one line."),
-            Self::Work(WorkError::Refused(refused)) => f.write_str(refused.advice()),
+            Self::Work(WorkError::Refused(refused)) => f.write_str(&refused.advice()),
             Self::Work(error) => write!(f, "{error}"),
         }
     }
@@ -163,7 +162,12 @@ impl RoomsEngine {
         if is_begun_alone(&root) {
             return Err(UntilDoneError::NotHere);
         }
-        if self.is_handed_on(chat, &root)? {
+        let mut works = self.store.open_works()?;
+        works.retain(|work| work.chat_id == chat);
+        let is_round = |work: &Work| work.open_round.as_ref() == Some(&root);
+        let is_round = works.iter().any(is_round);
+        // A round follows from a turn that may be gone by now.
+        if !is_round && self.is_handed_on(chat, &root)? {
             return Err(UntilDoneError::NotYours);
         }
         if !self.store.were_works_shown()? {
@@ -174,20 +178,26 @@ impl RoomsEngine {
         if call.goal.is_empty() {
             return Err(UntilDoneError::NoGoal);
         }
-        let mut works = self.store.open_works()?;
-        works.retain(|work| work.chat_id == chat);
         let quote = self.quote(chat, &call);
-        let by = who(&works, &running, &root, &call, quote);
+        let by = match quote {
+            // Also in a round: the user wrote in the middle of it.
+            Quote::Found => TurnBy::Person {
+                words: call.user_said.clone(),
+            },
+            _ if is_round => TurnBy::Round,
+            _ if running.by_person => TurnBy::Person { words: None },
+            _ => TurnBy::Host,
+        };
         // The job that this call may be about.
         let work = works
             .iter()
             .find(|work| work.is_running() || work.is_asking() || work.is_about(&call.goal));
-        let began_at = work.map_or(running.began_at, |work| work.began_at);
-        let looked = self.look_at(chat, &member, call.parts, work, began_at);
+        let since = work.map_or(running.began_at, |work| work.began_at);
+        let looked = self.look_at(chat, &member, call.parts, work, since);
         let told = Told {
             chat: chat.to_string(),
             turn: root,
-            began_at,
+            began_at: running.began_at,
             by,
             goal: call.goal,
             total: call.total.filter(|total| *total > 0),
@@ -283,26 +293,6 @@ impl RoomsEngine {
             });
         }
         looked
-    }
-}
-
-/// What a call can do in the turn that runs.
-fn who(works: &[Work], running: &Running, root: &str, call: &UntilDone, quote: Quote) -> TurnBy {
-    if quote == Quote::Found {
-        // Also in a round: the user wrote in the middle of it.
-        return TurnBy::Person {
-            words: call.user_said.clone(),
-        };
-    }
-    if works
-        .iter()
-        .any(|work| work.open_round.as_deref() == Some(root))
-    {
-        TurnBy::Round
-    } else if running.is_by_person {
-        TurnBy::Person { words: None }
-    } else {
-        TurnBy::Host
     }
 }
 
