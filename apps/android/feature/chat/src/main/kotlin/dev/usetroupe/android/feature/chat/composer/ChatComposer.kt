@@ -83,8 +83,7 @@ fun ChatComposer(
             opening = opening,
             tray = composerTray(state, waiting(state, clock, onEvent, onOwnWords = { inputFocus.requestFocus() }), dock, onEvent),
             band = {
-                // What an agent asks comes before the limit it stands at.
-                state.notice?.takeIf { it !is ComposerNotice.Limit || !state.asks }?.let { NoticeDock(it, onEvent) }
+                (state.notice as? ComposerNotice.Stopped)?.let { StoppedDock(it, onEvent) }
                 if (state.editing) EditMessageLabel(onCancel = { onEvent(ComposerEvent.CancelEdit) }, modifier = Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp))
             },
         )

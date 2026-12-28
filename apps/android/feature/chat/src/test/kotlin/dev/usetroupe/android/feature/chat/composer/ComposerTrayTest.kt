@@ -25,6 +25,7 @@ import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.work.WorkDock
 import dev.usetroupe.android.feature.chat.work.WorkLine
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -46,7 +47,7 @@ class ComposerTrayTest {
     private var opened = 0
     private var state by mutableStateOf(ComposerFakes.working)
     private val dock = WorkDock(WorkLine("Step 3 of 6", files = 3, added = 42, removed = 7)) { opened++ }
-    private val trays = listOf("decision-card", "plan-card", "turn-error-card", "queue-card", "work-line", "tray-behind", "tray-failure")
+    private val trays = listOf("decision-card", "plan-card", "turn-error-card", "limit-card", "queue-card", "work-line", "tray-behind", "tray-failure")
 
     private fun show(first: ComposerUiState) {
         state = first
@@ -85,6 +86,17 @@ class ComposerTrayTest {
         assertEquals("the line is the head of the queue", setOf("queue-card", "work-line"), up())
         state = ComposerFakes.working
         assertEquals(setOf("work-line"), up())
+    }
+
+    @Test
+    fun aLimitStandsBeforeTheQueueAndAfterARequest() {
+        val queue = ComposerFakes.waiting(3).queue
+        show(ComposerFakes.limitReached.copy(busy = true, queue = queue))
+        assertEquals(setOf("limit-card", "tray-behind", "work-line"), up())
+        composeRule.onNodeWithText("Go on with Personal").assertIsDisplayed()
+        state = ComposerFakes.approval.copy(notice = ComposerFakes.limitReached.notice, queue = queue)
+        assertFalse("limit-card" in up())
+        composeRule.onNodeWithText("Allow once").assertIsDisplayed()
     }
 
     @Test

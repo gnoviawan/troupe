@@ -20,29 +20,16 @@ import dev.usetroupe.android.core.design.ScrollBox
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 
-/**
- * A turn that failed, or that a usage limit stopped, over the input: what happened, then the way on. While the reader
- * writes, the blue is Send's.
- */
+/** A turn that failed, over the input: what happened, then the way on. While the reader writes, the blue is Send's. */
 @Composable
-internal fun FailureTray(failure: ComposerNotice.TurnError, agentName: String, onEvent: (ComposerEvent) -> Unit, typing: Boolean) {
-    val colors = TroupeTheme.colors
-    val limit = failure.limitReached
+internal fun FailureTray(failure: ComposerNotice.TurnError, onEvent: (ComposerEvent) -> Unit, typing: Boolean) {
     DecisionCard(
-        tag = if (limit) "limit-card" else "turn-error-card",
-        title = {
-            CardTitle(
-                if (limit) "$agentName limit reached" else failure.title,
-                mark = if (limit) RowMark.Dot(colors.warning, "Limit reached") else RowMark.Dot(colors.destructive, "Failed"),
-            )
-        },
+        tag = "turn-error-card",
+        title = { CardTitle(failure.title, mark = RowMark.Dot(TroupeTheme.colors.destructive, "Failed")) },
         buttons = {
             ButtonRow {
                 if (failure.canRetry) DecisionButton(failure.retryLabel, primary = !typing) { onEvent(ComposerEvent.RetryTurn) }
-                when {
-                    limit -> DecisionButton("New chat") { onEvent(ComposerEvent.NewChat) }
-                    failure.hasDetails -> DecisionButton("Details") { onEvent(ComposerEvent.ToggleErrorDetails) }
-                }
+                if (failure.hasDetails) DecisionButton("Details") { onEvent(ComposerEvent.ToggleErrorDetails) }
                 DismissButton(onEvent)
             }
         },

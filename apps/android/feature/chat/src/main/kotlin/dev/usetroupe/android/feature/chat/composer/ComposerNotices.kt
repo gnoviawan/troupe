@@ -27,16 +27,6 @@ import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.hairlineBottom
 
-/** The notice band at the top of the card (`ComposerDock.tsx`); a failed turn is a tray of its own ([FailureTray]). */
-@Composable
-internal fun NoticeDock(notice: ComposerNotice, onEvent: (ComposerEvent) -> Unit) {
-    when (notice) {
-        is ComposerNotice.TurnError -> Unit
-        is ComposerNotice.Limit -> LimitTray(notice, onEvent)
-        is ComposerNotice.Stopped -> StoppedDock(notice, onEvent)
-    }
-}
-
 /**
  * `ComposerDock`: padding 10 / 10 / 10 / 16, gap 10, a 0.5dp `border` hairline under it. The row
  * holds the message and the actions, primary last.
@@ -87,7 +77,7 @@ private fun NoticeMessage(dot: Color, title: String, body: String, modifier: Mod
 
 /** `ChatStoppedNotice`: a warning dot, `New chat`, then `Resume chat` (or `Sign in`). */
 @Composable
-private fun StoppedDock(notice: ComposerNotice.Stopped, onEvent: (ComposerEvent) -> Unit) {
+internal fun StoppedDock(notice: ComposerNotice.Stopped, onEvent: (ComposerEvent) -> Unit) {
     ComposerDock(
         dot = TroupeTheme.colors.warning,
         title = "This chat stopped.",
