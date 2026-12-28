@@ -12,6 +12,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::group_parts::{ACTS as BEFORE_ACTS, ANSWERS as WHO_ANSWERS, Answerers, hop_labels, short_notes};
 use super::groups::{ADD, ANSWERS};
+use super::page::Page;
 use super::routine_parts::{FADE, choices, picker};
 use crate::State;
 
@@ -32,7 +33,8 @@ pub(super) fn fits(s: &State, phone: bool) -> bool {
     !phone && !s.crew.detailed && s.crew_ui.pane_width.get() + rail >= WIDE
 }
 
-pub(super) fn panel(s: &State, t: &'static Tokens, group: &CrewGroupView, layer: &mut Vec<El>) -> El {
+/// `page` with the panel beside it.
+pub(super) fn beside(page: Page, s: &State, t: &'static Tokens, group: &CrewGroupView, layer: &mut Vec<El>) -> Page {
     let c = &t.colors;
     let off = s.groups_locked().is_some() || s.group_deleting(&group.id);
     let about = group.id.clone();
@@ -42,7 +44,7 @@ pub(super) fn panel(s: &State, t: &'static Tokens, group: &CrewGroupView, layer:
         .h(ui::shell::TOP_ROW)
         .pl(16.0)
         .pr(8.0)
-        .gap(8.0)
+        .gap(4.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
         .child(
@@ -51,8 +53,10 @@ pub(super) fn panel(s: &State, t: &'static Tokens, group: &CrewGroupView, layer:
                 .color(c.foreground)
                 .role("heading")
                 .single_line()
+                .truncate()
                 .grow(1.0)
-                .min_w(0.0),
+                .min_w(0.0)
+                .window_drag(),
         )
         .child(
             Button::icon_only(&i::SETTINGS, "Group settings", ButtonSize::IconXs)
@@ -61,6 +65,7 @@ pub(super) fn panel(s: &State, t: &'static Tokens, group: &CrewGroupView, layer:
                 .build(t)
                 .min_w(28.0)
                 .min_h(28.0)
+                .shrink_by(0.0)
                 .key("crew-group-about")
                 .on_press(move |s: &mut State| s.open_group_about(&about)),
         );
@@ -122,15 +127,14 @@ pub(super) fn panel(s: &State, t: &'static Tokens, group: &CrewGroupView, layer:
         .children(acts)
         .child(section(t, "crew-group-side-hops-section", HOPS_NAME, None, false).child(hops))
         .thin_bar(t);
-    col()
+    let column = col()
         .key("crew-group-side")
         .role("complementary")
         .label("About this group")
         .w(WIDTH)
         .h_full()
-        .border_sides([0.0, 0.0, 0.0, 1.0], c.border)
-        .child(title)
-        .child(body)
+        .border_sides([0.0, 0.0, 0.0, 1.0], c.border);
+    page.side(column, title, body)
 }
 
 fn section(t: &Tokens, key: &str, name: &str, end: Option<El>, first: bool) -> El {

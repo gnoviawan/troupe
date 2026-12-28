@@ -4,7 +4,7 @@
 use model::crew_rules::{self, DeviceControl, DeviceFacts, Rule, Support};
 use model::device_trust::{DeviceDisplayState, device_display_state, is_compat_device};
 use model::remote_access::shown_device_access;
-use rune::{El, col, el, icon, row, text};
+use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use troupe_protocol::ws::{DeviceAccess, DevicePublic};
 use ui::ThinBar as _;
@@ -14,6 +14,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
 
 use super::approval_settings::NEEDS_FULL_CONTROL;
+use super::page::Page;
 use crate::State;
 
 const EMPTY: &str = "Nothing yet. When you tick \"Send replies like this without asking\" it shows up here.";
@@ -41,7 +42,7 @@ fn rules_note(s: &State) -> String {
     note
 }
 
-pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> El {
+pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
     let c = &t.colors;
     let mut page = col().w_full().max_w(900.0);
     if !phone {
@@ -90,10 +91,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> El {
         .child(page)
         .scroll(rune::ScrollSpec { stick_bottom: false })
         .thin_bar(t);
-    let pane = col().key("crew-approvals-page").grow(1.0).w_full().min_h(0.0);
-    // The space above the title moves the window, as the other pages' top bars do.
-    let pane = if phone { pane } else { pane.child(el().w_full().h(40.0).window_drag()) };
-    pane.child(scroller)
+    Page::new("crew-approvals-page").child(scroller)
 }
 
 /// A part of a Settings page: its words, then its card.

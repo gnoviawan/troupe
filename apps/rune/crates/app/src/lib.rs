@@ -676,6 +676,9 @@ mod updater_view;
 mod view;
 mod viewer_host;
 pub mod whats_new;
+#[cfg(all(test, not(target_os = "macos")))]
+mod window_buttons_tests;
+mod window_caption;
 mod worktree_launch;
 #[cfg(test)]
 mod worktree_launch_tests;
@@ -779,6 +782,8 @@ pub struct State {
     pub layout: shell_layout::State,
     pub overlays: Overlays,
     pub route: Route,
+    /// A snapshot scene shows the window's own buttons over the view (`window_caption`).
+    pub(crate) draws_caption: bool,
     /// The colour theme family (`settings/app` `colorTheme`) and its appearance.
     pub theme: &'static str,
     pub dark: bool,
@@ -969,6 +974,7 @@ impl Default for State {
             layout: shell_layout::State::default(),
             overlays: Overlays::default(),
             route: launch.route,
+            draws_caption: false,
             theme: theme::DEFAULT_FAMILY,
             dark: true,
             preview: None,
@@ -1593,6 +1599,7 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-first-chat", crew::code_first_chat_scene),
             ("crew-member-simple", crew::simple_scene),
             ("crew-member-detailed", crew::detailed_scene),
+            ("crew-member-window-buttons", crew::member_window_buttons_scene),
             ("crew-hire", crew::hire_scene),
             ("crew-hire-apps", crew::hire_apps_scene),
             ("crew-hire-no-apps", crew::hire_no_apps_scene),
@@ -1694,6 +1701,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-empty-rail", crew::group_empty_rail_scene),
             ("crew-group", crew::group_chat_scene),
             ("crew-group-phone", crew::group_chat_phone_scene),
+            ("crew-group-window-buttons", crew::group_window_buttons_scene),
             ("crew-group-detailed", crew::group_detailed_scene),
             ("crew-group-mention", crew::group_mention_scene),
             ("crew-group-limit", crew::group_limit_scene),

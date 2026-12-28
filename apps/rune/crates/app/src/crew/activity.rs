@@ -17,6 +17,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::handoffs::Of;
 use super::local_time;
+use super::page::Page;
 use super::routine_app::Fix;
 use super::routine_parts::{choices, hand_offs_failed, picker, runs_failed, time, try_again};
 use super::routines::RunsOf;
@@ -27,7 +28,7 @@ use crate::State;
 const WHOSE: &str = "crew-activity-whose";
 const EVERYONE: &str = "Everyone";
 
-pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
+pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Page {
     let routines = &s.crew_ui.routines;
     let approvals = &s.crew_ui.approvals;
     let read = routines.runs(&RunsOf::Week);

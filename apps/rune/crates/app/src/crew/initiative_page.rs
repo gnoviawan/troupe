@@ -4,7 +4,7 @@
 use model::crew::CrewMemberView;
 use model::crew_initiative::{Level, MemberInitiative, Status};
 use model::crew_initiative_settings::Field;
-use rune::{El, col, el, row, text};
+use rune::{El, col, row, text};
 use theme::Tokens;
 use ui::ThinBar as _;
 use ui::settings::card;
@@ -15,13 +15,14 @@ use super::approval_settings_view::section;
 use super::form_rows::{FADE, choices, error, note, picker, under, value};
 use super::initiative_settings::Spot;
 use super::local_time;
+use super::page::Page;
 use crate::State;
 
 /// Overlay key of the level menu, for the member in `leveling`.
 const LEVEL: &str = "crew-initiative-level";
 const WEEK: i64 = 7 * 24 * 3_600_000;
 
-pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
+pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Page {
     let mut page = col().w_full().max_w(900.0);
     if !phone {
         let title = text("Initiative").font(sans(22.0, 500.0, 28.0).tracking(-0.2)).color(t.colors.foreground);
@@ -53,10 +54,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
         .child(page)
         .scroll(rune::ScrollSpec { stick_bottom: false })
         .thin_bar(t);
-    let pane = col().key("crew-initiative-page").grow(1.0).w_full().min_h(0.0);
-    // The space above the title moves the window, as the other pages' top bars do.
-    let pane = if phone { pane } else { pane.child(el().w_full().h(40.0).window_drag()) };
-    pane.child(scroller)
+    Page::new("crew-initiative-page").child(scroller)
 }
 
 fn member_row(

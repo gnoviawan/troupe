@@ -17,6 +17,18 @@ Mode lives in Rune's client-local device record `crew/workspace`. It is not stor
 
 Members are not on the host yet. The shell draws `CrewMemberView` with an empty list and the zero-member states (Today: "Hire your first teammate", inert until hiring lands). Code chats that already need the user still appear on Today, because those flags already reach every socket.
 
+## The window's own buttons
+
+On Windows, and on a Linux desktop that leaves the frame to the app, minimize, maximize and close are drawn over the view's top right corner: 138 points on Windows, over the 44 point top row. Code has a tool strip there. Crew has none, so its own bar ends before them.
+
+`crew/page.rs` makes that room, once. A page returns a `Page` (its bar, its body and, for a page with a second column, that column's bar) and only `Page::desktop` lays it out: the bar that reaches the corner gets the room, and a page without a bar gets an empty one. A page cannot be drawn without it, so a new page has nothing to remember. The kit's right and top sheets do the same with `ui::shell::caption_width`.
+
+- The free part of the bar, the room under the buttons included, moves the window, and a double press maximizes it.
+- A name shortens before a control gives way. "About <name>" shows its words where the bar has room for them, and is an icon with a tooltip where it has not.
+- A page's paused or read-only banner is under its bar, as on a phone.
+
+`window_buttons_tests.rs` draws every scene the app knows, Crew's and Code's, in a wide and a narrow window with the buttons over it, and fails with the name of the scene and of the element under them. A screen with no scene of its own goes in its `PLACES`. `crew-member-window-buttons` and `crew-group-window-buttons` show the buttons in the pictures CI makes. They are a drawn stand-in, because a headless Linux window has none.
+
 ## First run
 
 A host with no projects opens on "How do you want to use Troupe?". Crew is picked; **Code** goes on to the three steps both clients share. This screen is Rune-only, part of the same exception: React still opens on "Welcome to Troupe". The Crew card says "Loading…" until the host sends its crew. A host that cannot hire turns the card off with its reason, and Code is picked.

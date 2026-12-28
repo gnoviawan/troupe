@@ -1,6 +1,8 @@
 //! The main area's top row, the side panel's header and resize edge, the tool strip's buttons
 //! and the launcher heading the main area shows until a tab is open.
 
+use std::cell::Cell;
+
 use rune::{Color, Cursor, El, Icon, col, el, icon, row, text};
 use theme::Tokens;
 
@@ -37,6 +39,23 @@ pub fn top_row(t: &Tokens, start: Vec<El>, end: Vec<El>) -> El {
 /// strip. None without buttons.
 pub fn controls_inset(caption: f32) -> Option<El> {
     (caption > TOOL_STRIP).then(|| el().w(caption - TOOL_STRIP).h_full().window_drag())
+}
+
+thread_local! {
+    static CAPTION: Cell<f32> = const { Cell::new(0.0) };
+}
+
+/// The caption buttons' width from the window's right edge, 0 without them. The app calls this
+/// before building its view, for what the kit itself puts at that corner (`overlay::Sheet`). A
+/// flag rather than a parameter, as `pointer::sync_coarse` is: an overlay's builder has no `Cx`,
+/// and a caller could forget it.
+pub fn sync_caption(width: f32) {
+    CAPTION.set(width);
+}
+
+/// What the caption buttons cover of the window's top row, from its right edge.
+pub fn caption_width() -> f32 {
+    CAPTION.get()
 }
 
 /// The side panel's header (`SidePanelHeader`): the view's title in 12 px medium, its actions,
