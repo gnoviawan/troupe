@@ -64,6 +64,8 @@
  *   POST /touch?x=91&y=58.2   a finger on that percent of the screen for 60 ms, through the emulator's
  *                          touch screen, so `/device?touches=1` draws it in a recording
  *   POST /repo/write?path=docs/guide.md   an agent's edit in alpha-app: one more line at the end of that file
+ *   POST /repo/picture?path=charts/sales.jpg   an agent's picture in alpha-app: `media/c1-photo.jpg`, or
+ *                          `media/c2-run.mp4` for a path that ends in .mp4. git does not see it
  *   POST /repo/check?committed=README.md&left=docs/guide.md&title=T   what is on disk in alpha-app: the files
  *                          of the last commit, those still changed, and its title; 409 when they differ
  *   POST /github/mode?mode=connected|signed_out|cli_missing   what the server's `gh` reports:
@@ -120,6 +122,7 @@ import { createWriteStream, existsSync, type WriteStream } from 'node:fs'
 import {
   appendFile,
   chmod,
+  copyFile,
   mkdir,
   mkdtemp,
   readFile,
@@ -1377,6 +1380,20 @@ async function main(): Promise<void> {
             const dir = join(fixture.workspace, SEED.projects[0].dir)
             await appendFile(join(dir, path), '\nOne more line.\n')
             return json(await repoState(dir))
+          }
+          case 'POST /repo/picture': {
+            const path = url.searchParams.get('path') ?? ''
+            if (!/^[\w-]+(\/[\w-]+)*\.(jpg|mp4)$/.test(path))
+              return json({ error: 'path is a .jpg or .mp4 file' }, 400)
+            const dir = join(fixture.workspace, SEED.projects[0].dir)
+            const media = path.endsWith('.mp4') ? 'c2-run.mp4' : 'c1-photo.jpg'
+            await appendFile(join(dir, '.git/info/exclude'), `/${path}\n`)
+            await mkdir(dirname(join(dir, path)), { recursive: true })
+            await copyFile(
+              join(dirname(fileURLToPath(import.meta.url)), 'media', media),
+              join(dir, path)
+            )
+            return json({ path })
           }
           case 'POST /repo/check': {
             const state = await repoState(join(fixture.workspace, SEED.projects[0].dir))

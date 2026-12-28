@@ -1,0 +1,83 @@
+# V57: a picture an agent sends shows in the chat. The agent answers with paths in its own folder, as
+# it does after it made a chart. Pass: while the files are not there each says so
+# (pictures-missing.png); once they are, both show without leaving the chat (pictures.png); a tap
+# opens the picture full screen with Save (picture-open.png); the video plays in the same viewer
+# (video-plays.png); and after leaving and reopening the chat both are there (pictures-reopened.png).
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/create?prompt=%5BREPLY%3A20%5D%20V57%20chart
+- runFlow: common/home.yaml
+- extendedWaitUntil:
+    visible: "(?s).*V57 chart, .*"
+    timeout: 30000
+- tapOn: "(?s).*V57 chart, .*"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*V57 chart.*"
+    timeout: 30000
+
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[REPLY:20] Show ![Sales chart](charts/sales.jpg) and ![Test run](charts/run.mp4)"
+- extendedWaitUntil:
+    visible: "Sales chart was not found"
+    timeout: 30000
+- takeScreenshot: pictures-missing
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /repo/picture?path=charts/sales.jpg
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /repo/picture?path=charts/run.mp4
+- extendedWaitUntil:
+    visible: "Sales chart"
+    timeout: 20000
+- extendedWaitUntil:
+    visible: "Video: Test run, .*"
+    timeout: 20000
+- hideKeyboard
+- waitForAnimationToEnd
+- takeScreenshot: pictures
+
+- tapOn: "Sales chart"
+- extendedWaitUntil:
+    visible: "Save"
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: picture-open
+- tapOn: "Save"
+- extendedWaitUntil:
+    visible: "Saved to your device"
+    timeout: 5000
+    optional: true
+- tapOn: "Close"
+- extendedWaitUntil:
+    notVisible: "Close"
+    timeout: 10000
+
+- tapOn: "Video: Test run, .*"
+- extendedWaitUntil:
+    visible: "0:0[1-4] / 0:04"
+    timeout: 15000
+- takeScreenshot: video-plays
+- tapOn: "Close"
+- extendedWaitUntil:
+    notVisible: "Close"
+    timeout: 10000
+
+- runFlow: common/home.yaml
+- tapOn: "(?s).*V57 chart, .*"
+- extendedWaitUntil:
+    visible: "Sales chart"
+    timeout: 20000
+- extendedWaitUntil:
+    visible: "Video: Test run, .*"
+    timeout: 20000
+- waitForAnimationToEnd
+- takeScreenshot: pictures-reopened
