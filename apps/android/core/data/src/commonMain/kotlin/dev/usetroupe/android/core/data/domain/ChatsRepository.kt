@@ -199,6 +199,9 @@ class ChatsRepository(
     /** True when no chat can be pinned or archived yet ([SidebarLayoutRepository.noLayoutYet]). */
     val noLayoutYet: StateFlow<Boolean> = places?.noLayoutYet ?: MutableStateFlow(false)
 
+    /** True when this app is too old to pin or archive on this computer ([SidebarLayoutRepository.isNewer]). */
+    val newerLayout: StateFlow<Boolean> = places?.isNewer ?: MutableStateFlow(false)
+
     init {
         scope.launch {
             link.watch(WsWatchName.ChatHistory)

@@ -279,13 +279,13 @@ private fun SessionTopBar(state: TerminalSessionUiState, onEvent: (TerminalSessi
     PageHeader(
         title = state.name,
         onBack = { onEvent(TerminalSessionEvent.Back) },
-        line = listOfNotNull(label?.word, state.detail).joinToString(" · "),
-        lineDot = when (label?.tone) {
+        line = listOf(label.word, state.detail).joinToString(" · "),
+        lineDot = when (label.tone) {
             StatusTone.Live -> colors.connection
             StatusTone.Destructive -> colors.destructive
-            StatusTone.Muted, null -> Color.Unspecified
+            StatusTone.Muted -> Color.Unspecified
         },
-        lineBusy = label?.spinner == true,
+        lineBusy = label.spinner,
     ) {
         HeaderAction(TroupeIcons.MoreHorizontal, TerminalLabels.ACTIONS, { onEvent(TerminalSessionEvent.OpenActions) })
     }

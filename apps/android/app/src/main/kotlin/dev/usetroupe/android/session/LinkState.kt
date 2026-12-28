@@ -6,6 +6,8 @@ import dev.usetroupe.android.core.data.session.HostStatus
 import dev.usetroupe.android.core.net.connect.ConnectRouteKind
 import dev.usetroupe.android.core.net.ws.ConnectionText
 import dev.usetroupe.android.core.net.ws.RefusalReason
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.runningFold
 
 /**
  * Where the shown host's connection stands, in the words the screens need. It is a pure
@@ -25,9 +27,15 @@ sealed interface LinkState {
      * Retrying on its own after a drop; shown quietly. [detail] is why the last attempt failed
      * and on which route ("Relay refused (503 computer offline)"), for the host row's status line.
      * [plainRoutesOff] names the kinds of plain http route ("Tailnet", "LAN") this phone skips
-     * because Allow plain LAN connections is off.
+     * because Allow plain LAN connections is off. [write] is what the computer allowed this phone
+     * before the drop; null when it never said.
      */
-    data class Reconnecting(val attempt: Int, val detail: String? = null, val plainRoutesOff: List<String> = emptyList()) : LinkState
+    data class Reconnecting(
+        val attempt: Int,
+        val detail: String? = null,
+        val plainRoutesOff: List<String> = emptyList(),
+        val write: Boolean? = null,
+    ) : LinkState
 
     /** Signed in. [write] is the host's `capabilities.write`; [deviceId] is this phone in the host's devices. */
     data class Connected(val write: Boolean, val deviceId: String? = null) : LinkState
@@ -47,7 +55,24 @@ sealed interface LinkState {
     val needsUserAction: Boolean
         get() = this is NeedsPairing || this is PolicyOff || this is Refused
 
+    /** Whether this phone may make changes, as the computer last said it. Null while it has not. */
+    val mayWrite: Boolean?
+        get() = when (this) {
+            is Connected -> write
+            is Reconnecting -> write
+            else -> null
+        }
+
     companion object {
+        /** The link of every host. A drop keeps what the computer allowed this phone. */
+        fun follow(states: Flow<Map<String, HostSessionState>>): Flow<Map<String, LinkState>> =
+            states.runningFold(emptyMap()) { before, now ->
+                now.mapValues { (hostId, state) ->
+                    val link = of(state)
+                    if (link is Reconnecting) link.copy(write = before[hostId]?.mayWrite) else link
+                }
+            }
+
         fun of(state: HostSessionState?): LinkState = when (val status = state?.status) {
             null, HostStatus.Offline -> Offline
             HostStatus.Connecting -> Connecting

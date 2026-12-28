@@ -3,6 +3,7 @@ package dev.usetroupe.android.feature.settings.connectors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
@@ -21,6 +22,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.data.connectors.ConnectorStatus
@@ -168,6 +171,14 @@ class ConnectorPagesTest {
         composeRule.onNodeWithContentDescription("Try Supabase again").performClick()
         assertEquals(listOf<ConnectorsEvent>(ConnectorsEvent.SignIn("id-sentry"), ConnectorsEvent.TryAgain("id-supabase")), events)
         shot("s-conns_broken_dark")
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    fun onANarrowPhoneTheRepairIsOnThePageAndTheRowSaysWhatIsWrong() {
+        list(ui(broken))
+        composeRule.onNodeWithContentDescription("Try Supabase again").assertDoesNotExist()
+        says("Needs sign-in", "Unreachable")
     }
 
     @Test
@@ -399,7 +410,7 @@ class ConnectorPagesTest {
         facts = listOf(
             InstallFact("Runs on Studio", "npx postgres-mcp --read-only", code = true),
             InstallFact("Who can use it", "Every agent on Studio, from the next chat on"),
-            InstallFact("What it can do", "Query a database, read only"),
+            InstallFact("Its publisher says", "Query a database, read only"),
         ),
         warnings = listOf(InstallWarning("This runs a program on Studio with your permissions.")),
     )
@@ -506,6 +517,31 @@ class ConnectorPagesTest {
         shot("s-connedit_dark")
     }
 
+    private fun drawnAddress(): String =
+        composeRule.onNodeWithContentDescription("Address").fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+
+    @Test
+    fun aKeyInASavedAddressIsUnderDotsUntilItIsTapped() {
+        link(ConnectorForm(address = "https://mcp.example.com/mcp?key=abc"))
+        assertEquals("https://mcp.example.com/mcp?•••••••", drawnAddress())
+        composeRule.onNodeWithContentDescription("Address").performClick()
+        composeRule.waitForIdle()
+        assertEquals("https://mcp.example.com/mcp?key=abc", drawnAddress())
+    }
+
+    @Test
+    fun aKeyInAReviewedAddressIsUnderDotsUntilItIsTapped() {
+        val facts = listOf(
+            InstallFact("Connects to", "https://mcp.example.com/mcp?key=abc", code = true),
+            InstallFact("Reads", "HTTPS://docs.example.com/?key=def", code = true),
+        )
+        link(ConnectorForm(review = ReviewUi("Add Example?", facts, emptyList())))
+        composeRule.onNodeWithText("https://mcp.example.com/mcp?key=abc").assertDoesNotExist()
+        composeRule.onNodeWithText("HTTPS://docs.example.com/?•••••••").assertIsDisplayed()
+        composeRule.onNodeWithText("https://mcp.example.com/mcp?•••••••").performClick()
+        composeRule.onNodeWithText("https://mcp.example.com/mcp?key=abc").assertIsDisplayed()
+    }
+
     /** What the field draws and what TalkBack gets of it. */
     private fun isMasked(field: String, length: Int) {
         val said = composeRule.onNodeWithContentDescription(field).fetchSemanticsNode().config
@@ -515,5 +551,40 @@ class ConnectorPagesTest {
 
     private companion object {
         const val LOGO_WAIT_MS = 60L
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xhdpi")
+    fun onTheSmallestPhone() = everyPage("320", textScale = 1f)
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    fun atOneAndAHalfTheTextSize() = everyPage("150", textScale = 1.5f)
+
+    private val pages: Map<String, @Composable () -> Unit> = mapOf(
+        "connectors" to @Composable { ConnectorsScreen(ui(broken), onBack = {}, onOpen = {}, onAdd = {}, onAskForAccess = {}) {} },
+        "connector" to @Composable { ConnectorScreen(ui(broken), broken[2], onBack = {}, onEdit = {}, onAskForAccess = {}, onPaste = { null }) {} },
+        "catalog" to @Composable { CatalogScreen(CatalogUi(studio, "", CatalogListUi.Ready(popular, all, more = false), null), onBack = {}, onAddLink = {}, onAskForAccess = {}) {} },
+    )
+
+    /** The top of each page, and its end. */
+    private fun everyPage(size: String, textScale: Float) {
+        var name by mutableStateOf(pages.keys.first())
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, textScale)) {
+                TroupeTheme(dark = true, reducedMotion = true) { key(name) { pages.getValue(name)() } }
+            }
+        }
+        pages.keys.forEach { page ->
+            name = page
+            composeRule.waitForIdle()
+            // The logos are drawn off the main thread.
+            Thread.sleep(LOGO_WAIT_MS)
+            composeRule.waitForIdle()
+            composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/small/$size-$page.png")
+            repeat(4) { composeRule.onRoot().performTouchInput { swipeUp() } }
+            composeRule.waitForIdle()
+            composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/small/$size-$page-end.png")
+        }
     }
 }

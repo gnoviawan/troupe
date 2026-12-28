@@ -12,7 +12,7 @@ import dev.usetroupe.android.core.design.ButtonRow
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
-import dev.usetroupe.android.core.design.sheet.ReviewFact
+import dev.usetroupe.android.core.design.sheet.CoveredFact
 import dev.usetroupe.android.core.design.sheet.ReviewWarning
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.core.design.visible
@@ -47,7 +47,7 @@ internal fun ReviewSheet(review: ReviewUi, onApprove: () -> Unit, onDismiss: () 
     ) {
         review.problem?.let { ReviewWarning(visible(it), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, danger = true) }
         if (review.warnFirst) Warnings(review)
-        review.facts.forEach { ReviewFact(it.label, visible(it.value), code = it.code) }
+        review.facts.forEach { CoveredFact(it.label, it.value, code = it.code) }
         if (!review.warnFirst) Warnings(review)
     }
 }

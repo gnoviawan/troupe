@@ -2,6 +2,8 @@ package dev.usetroupe.android.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.usetroupe.android.core.data.domain.ComputerDevice
+import dev.usetroupe.android.core.data.domain.DevicesState
 import dev.usetroupe.android.core.data.session.AppearanceMode
 import dev.usetroupe.android.core.data.session.AppearanceSettings
 import dev.usetroupe.android.core.data.session.ConnectionSettings
@@ -85,12 +87,21 @@ class SettingsViewModel(
     /** The computer in use, which every page of the first part is about. */
     val workspace: StateFlow<HostWorkspace?> get() = sessions.workspace
 
+    /** The devices of the computer in use, by its id, once it listed them. */
+    private val devices: Flow<Map<String, List<ComputerDevice>>> = sessions.workspace.flatMapLatest { ws ->
+        ws?.devices?.state?.map { if (it is DevicesState.Ready) mapOf(ws.hostId to it.devices) else emptyMap() } ?: flowOf(emptyMap())
+    }
+
     /** Its name and state, and why this phone cannot change it. Null with no computer in use. */
     val computer: StateFlow<SettingsComputer?> =
-        combine(computers, sessions.links, sessions.deviceChanges) { list, links, changes ->
+        combine(computers, sessions.links, sessions.deviceChanges, devices) { list, links, changes, devices ->
             list.firstOrNull { it.inUse }?.let { shown ->
-                val watching = (links[shown.id] as? LinkState.Connected)?.write == false
-                shown.copy(watch = if (watching) SettingsMapping.watchOnly(changes[shown.id], shown.name) else null)
+                val link = links[shown.id] as? LinkState.Connected
+                val phone = devices[shown.id]?.firstOrNull { it.id.value == link?.deviceId }
+                shown.copy(
+                    watch = if (link?.write == false) SettingsMapping.watchOnly(changes[shown.id], shown.name) else null,
+                    mayApprove = phone?.mayApprove != false,
+                )
             }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 

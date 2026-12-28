@@ -77,6 +77,10 @@ class SidebarLayoutRepository(
      */
     val noLayoutYet: StateFlow<Boolean> = stored.map { it is JsonNull }.stateIn(scope, SharingStarted.Eagerly, false)
 
+    /** The computer keeps the layout in a newer form than this app reads, so every pin and archive would fail. */
+    val isNewer: StateFlow<Boolean> =
+        stored.map { it != null && it !is JsonNull && StoredLayout.record(it) == null }.stateIn(scope, SharingStarted.Eagerly, false)
+
     /** Shows the pins and the archive this phone kept until the host answers. */
     internal fun seed(layout: SidebarLayout) {
         kept.value = layout

@@ -132,10 +132,10 @@ appId: ${APP_ID}
     timeout: 15000
 - takeScreenshot: g-handoff
 # The words would wait as alpha-app's draft and stand in the way of the flows after this one.
-- repeat:
-    times: 12
-    commands:
-      - eraseText: 80
+# There are 750 letters, so they go in one stroke and not one by one.
+- longPressOn: "(?s).*Work on GitHub issue.*"
+- tapOn: "Select all"
+- pressKey: Backspace
 - extendedWaitUntil:
     visible: "New task in alpha-app.*"
     timeout: 10000

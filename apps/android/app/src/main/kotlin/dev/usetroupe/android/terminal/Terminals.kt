@@ -38,7 +38,11 @@ interface TerminalHandle {
 
     fun clear()
 
-    fun kill()
+    /**
+     * Ends the PTY for every device. True once the computer said so, or when it had ended before. Cancelled
+     * while it still waits for the computer, it is never sent.
+     */
+    suspend fun kill(): Boolean
 
     /** Stops following the terminal here; the PTY keeps running. */
     fun close()
@@ -151,7 +155,7 @@ private class ConnectionHub(val host: HostConnection) : TerminalHub {
 
     private fun opened(projectId: String, result: WsResult<TerminalSession>): OpenResult = when (result) {
         is WsResult.Ok -> {
-            val terminal = OpenTerminal(result.value.terminalId, projectId, SessionHandle(result.value))
+            val terminal = OpenTerminal(result.value.terminalId, projectId, SessionHandle(result.value, projectId))
             _open.update { it + (terminal.id to terminal) }
             OpenResult.Opened(terminal)
         }
@@ -160,7 +164,7 @@ private class ConnectionHub(val host: HostConnection) : TerminalHub {
     }
 }
 
-private class SessionHandle(private val session: TerminalSession) : TerminalHandle {
+private class SessionHandle(private val session: TerminalSession, private val projectId: String) : TerminalHandle {
     override val screen: StateFlow<TerminalScreen> get() = session.screen
 
     override fun input(text: String) = session.input(text)
@@ -175,7 +179,7 @@ private class SessionHandle(private val session: TerminalSession) : TerminalHand
 
     override fun clear() = session.clear()
 
-    override fun kill() = session.kill()
+    override suspend fun kill(): Boolean = session.kill(projectId)
 
     override fun close() = session.close()
 

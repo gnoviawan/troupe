@@ -1,6 +1,7 @@
 package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.host.SavedHost
+import dev.usetroupe.android.core.design.clockTime
 import dev.usetroupe.android.feature.hosts.ReconnectEscalation
 import dev.usetroupe.android.feature.hosts.ReconnectEscalation.Stage
 import dev.usetroupe.android.feature.projects.shell.HostLink
@@ -9,7 +10,6 @@ import dev.usetroupe.android.session.LinkState
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import java.util.Locale
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -127,7 +127,7 @@ internal fun sinceLabel(since: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDe
     val then = Instant.ofEpochMilli(since).atZone(zone)
     val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
     return when (then.toLocalDate()) {
-        today -> DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(then)
+        today -> clockTime(then, locale)
         today.minusDays(1) -> "yesterday"
         else -> DateTimeFormatter.ofPattern("d MMM", locale).format(then)
     }
