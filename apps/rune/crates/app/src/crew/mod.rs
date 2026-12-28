@@ -55,7 +55,7 @@ mod approval_lost;
 mod approval_more_scenes;
 pub use approval_more_scenes::{
     command_group_scene, command_today_scene as approval_command_today_scene, comment_scene as approval_comment_scene,
-    gone_scene as approval_gone_scene, many_light_scene as approval_many_light_scene, question_explained_scene, question_light_scene,
+    gone_scene as approval_gone_scene, long_scene as approval_long_scene, many_light_scene as approval_many_light_scene, question_explained_scene, question_light_scene,
     two_scene as approval_two_scene,
 };
 mod approval_scenes;

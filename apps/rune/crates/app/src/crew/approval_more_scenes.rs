@@ -42,6 +42,19 @@ pub fn two_scene(s: &mut State) {
     s.session.chat.acp.pending_permissions.insert("perm-invoice".into(), pending);
 }
 
+/// `--scene crew-approval-long`: a letter longer than a card shows at once.
+pub fn long_scene(s: &mut State) {
+    let letter = "Halo Pak Budi,\n\n\
+        Maaf atas keterlambatan pesanan 1204. Paketnya tertahan dua hari di gudang kurir karena label alamatnya basah dan tidak terbaca.\n\n\
+        Kami sudah mengirim ulang hari ini dengan layanan satu hari. Isinya empat kantong Gayo Wine dan dua kantong Toraja, disangrai kemarin sore.\n\n\
+        Ongkir untuk order berikutnya kami tanggung. Pak Budi tidak perlu memasukkan kode apa pun, potongannya langsung muncul di invoice.\n\n\
+        Kalau paketnya belum sampai besok siang, balas saja email ini. Saya yang akan menelepon kurirnya.\n\n\
+        Salam,\nDina";
+    let mut entry = request("perm-mia", "mia", "crew-mia", 1, "Send the reply to Pak Budi", "mcp__gmail__send_reply", "gmail", Some(letter), None);
+    entry["preview"] = json!(r#"[{"fieldBytes":2,"value":"[text: 21 bytes]"},{"fieldBytes":7,"value":"[text: 31 bytes]"},{"fieldBytes":4,"value":"[text: 640 bytes]"},{"hidden":0}]"#);
+    waiting(s, entry, Some(json!({"to": "budi@tokorasa.example", "subject": "Pesanan 1204 sudah dikirim ulang", "body": letter})));
+}
+
 /// `--scene crew-approval-comment`: the words of a comment, which stand on the card once.
 pub fn comment_scene(s: &mut State) {
     let words = "Sudah dikirim ulang hari ini. Ongkir untuk order berikutnya gratis.";

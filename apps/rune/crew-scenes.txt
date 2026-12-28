@@ -68,6 +68,7 @@ crew-approval-command-today
 crew-approval-comment
 crew-approval-edit
 crew-approval-gone
+crew-approval-long
 crew-approval-lost
 crew-approval-many
 crew-approval-many-light

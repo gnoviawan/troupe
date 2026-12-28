@@ -372,23 +372,26 @@ fn the_rule_says_all_it_covers() {
     let rule = |tool: &str, server: Option<&str>, kind: &str| {
         request("x", tool, server, kind)
             .rule_words("Mia")
+            .map(|words| (words.switch, words.covers, words.brief))
             .expect(tool)
     };
-    let (switch, covers) = rule("mcp__gmail__send_reply", Some("gmail"), "other");
+    let (switch, covers, brief) = rule("mcp__gmail__send_reply", Some("gmail"), "other");
     assert_eq!(switch, "Let Mia send with Gmail without asking");
     assert_eq!(
         covers,
         "Covers every \"Send reply\" in Gmail, in your chat and in every group, whoever gets it and whatever it says. You can change this in About Mia."
     );
-    let (switch, covers) = rule("Bash", None, "execute");
+    assert_eq!(brief, "Covers every \"Send reply\" in Gmail, in any chat or group, to anyone.");
+    let (switch, covers, brief) = rule("Bash", None, "execute");
     assert_eq!(switch, "Let Mia run any command without asking");
     assert!(covers.starts_with("Covers every command Mia runs, in your chat and in every group."));
-    let (switch, covers) = rule("Edit", None, "edit");
+    assert_eq!(brief, "Covers every command Mia runs, in any chat or group.");
+    let (switch, covers, _) = rule("Edit", None, "edit");
     assert_eq!(switch, "Let Mia change any file without asking");
     assert!(
         covers.starts_with("Covers every file, in any folder, in your chat and in every group.")
     );
-    let (switch, _) = rule("mcp__gmail__label_mail", Some("gmail"), "other");
+    let (switch, ..) = rule("mcp__gmail__label_mail", Some("gmail"), "other");
     assert_eq!(switch, "Let Mia use \"Label mail\" in Gmail without asking");
 }
 

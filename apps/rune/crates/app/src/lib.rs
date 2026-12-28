@@ -1811,6 +1811,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-approval-unseen", crew::approval_unseen_scene),
             ("crew-approval-command-today", crew::approval_command_today_scene),
             ("crew-approval-comment", crew::approval_comment_scene),
+            ("crew-approval-long", crew::approval_long_scene),
             ("crew-approval-gone", crew::approval_gone_scene),
             ("crew-approval-lost", crew::approval_lost_scene),
             ("crew-approval-many-light", crew::approval_many_light_scene),
