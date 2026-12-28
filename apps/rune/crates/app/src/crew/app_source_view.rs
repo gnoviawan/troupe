@@ -1,5 +1,6 @@
-//! The rows that pick what to check in an app: the app, what to check in it, what the tool wants
-//! to know, what is there now, and how to read the answer when Troupe got that wrong.
+//! The rows that pick what to check in an app: the app, what to check in it, what it has to know
+//! for that, and in words what is looked for. The rest is for the form's More: the other details,
+//! and how to read the answer when Troupe got that wrong.
 
 use model::automations::tool_arguments::{ArgumentField, ArgumentKind};
 use model::crew_app_source::{AppStatus, CheckableApp, Details, ITEM, RESULT, plain, readable, short_path};
@@ -11,10 +12,13 @@ use ui::base::panel_styles::{panel_field_disabled, panel_field_h, panel_icon_but
 use ui::base::{Spinner, Switch, SwitchSize};
 use ui::overlay::{FieldMenu, Menu, MenuItem};
 use ui::type_::sans;
-use ui::{Button, ButtonSize, ButtonVariant, Textarea};
+use ui::{Button, ButtonVariant, Textarea};
 
 use super::app_source::{Checks, Host, Look, Part, Picker, Place, Slot, UNSUPPORTED, WATCHES, edit};
-use super::form_rows::{FADE, choices, disclosure, error, line, note, picker as value_picker, pressed, under};
+use super::app_source_words::looks_for;
+use super::form_rows::{
+    FADE, choices_for, error, note, part, picker as value_picker, pressed, ringed, small_button, under,
+};
 use super::local_time;
 use crate::State;
 
@@ -26,7 +30,8 @@ const PLACES: [&str; 3] = ["crew-source-list", "crew-source-key", "crew-source-t
 /// Every menu a picker can open.
 pub(super) const MENUS: [&str; 6] = [APP, TOOL, CHOICE, PLACES[0], PLACES[1], PLACES[2]];
 
-const NOT_SAFE: &str = "Nothing here Troupe can check safely";
+/// Said of an app in the menu, where its name stands above.
+const ONLY_CHANGES: &str = "Nothing here can be looked at without changing it";
 /// The most of an app's own description that is shown.
 const DESCRIBED: usize = 140;
 
@@ -42,7 +47,15 @@ struct Draw<'a> {
     touch: bool,
 }
 
-/// The rows, top to bottom. `name` is the member's. Menus go in `menus`, over every surface.
+/// What a form shows of a picker.
+pub(super) struct Rows {
+    /// Top to bottom.
+    pub first: Vec<El>,
+    /// For the form's More, while that is unfolded.
+    pub more: Vec<El>,
+}
+
+/// `name` is the member's. Menus go in `menus`, over every surface.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn rows(
     s: &State,
@@ -53,18 +66,28 @@ pub(super) fn rows(
     locked: bool,
     touch: bool,
     menus: &mut Vec<El>,
-) -> Vec<El> {
+) -> Rows {
     let d = Draw { s, t, host, picker, name, locked, touch };
-    let mut out = vec![d.app(menus)];
+    let mut first = vec![d.app(menus)];
+    let mut more = Vec::new();
     if picker.app.is_some() {
-        out.push(d.tool(menus));
+        first.push(d.tool(menus));
     }
     if picker.tool.is_some() {
-        out.extend(d.details(menus));
-        out.push(d.look());
-        out.push(d.advanced(menus));
+        first.extend(d.details(menus));
+        first.push(d.look());
+        if picker.more {
+            more.extend(d.fault(Part::More).map(|fault| fault.pt(10.0)));
+            more.extend(d.other_details(menus));
+            more.push(d.paths(menus));
+        }
     }
-    out
+    Rows { first, more }
+}
+
+/// "Looks for new mail in INBOX.", once it is picked what to check.
+pub(super) fn looks_for_words(picker: &Picker) -> Option<String> {
+    Some(looks_for(picker.app_name()?, picker.tool.as_deref()?, &picker.arguments()))
 }
 
 /// The first line of an app's description, cut at a word.
@@ -82,20 +105,14 @@ fn trouble(app: &CheckableApp) -> Option<&'static str> {
     match app.status {
         AppStatus::SignInNeeded => Some("Needs sign-in"),
         AppStatus::Unavailable => Some("Didn't answer"),
-        AppStatus::Ready => app.tools.is_empty().then_some(NOT_SAFE),
+        AppStatus::Ready => app.tools.is_empty().then_some(ONLY_CHANGES),
     }
 }
 
 impl Draw<'_> {
     fn button(&self, key: &str, label: &str, press: impl Fn(&mut State) + Clone + 'static) -> El {
-        let out = Button::new(label)
-            .variant(ButtonVariant::Secondary)
-            .size(ButtonSize::Xs)
-            .disabled(self.locked)
-            .build(self.t)
-            .key(key.to_owned())
-            .min_h(if self.touch { 44.0 } else { 28.0 });
-        pressed(out, self.locked, press)
+        let out = Button::new(label).variant(ButtonVariant::Secondary).disabled(self.locked);
+        pressed(small_button(self.t, out, self.touch).key(key.to_owned()), self.locked, press)
     }
 
     /// What is off about a choice, with the button that helps.
@@ -124,7 +141,7 @@ impl Draw<'_> {
         let asking = self.reading();
         let value = picker.app_name().unwrap_or("Pick an app");
         let still = self.locked || picker.apps.is_empty();
-        let mut head = line(t, "App", self.touch);
+        let mut head = part(t, "App", self.touch);
         if asking && self.live() {
             head = head.child(Spinner::new().size(14.0).label("Looking at the apps").build(t.colors.muted_foreground, false));
         }
@@ -133,12 +150,12 @@ impl Draw<'_> {
             value_picker(t, "crew-source-app-pick", "App", value, open, still, self.touch, |s| s.overlays.open(APP)),
         );
         if open && !still {
-            let mut menu = Menu::new(APP).name("App").width(280.0).max_height(320.0).open(true).on_close(|s: &mut State| s.close(APP));
+            let mut menu = Menu::new(APP).name("App").touch(self.touch).width(280.0).max_height(320.0).open(true).on_close(|s: &mut State| s.close(APP));
             for app in &picker.apps {
                 let id = app.server_id.clone();
                 let mut item = MenuItem::new(app.name.clone())
                     .picked(picker.app.as_ref() == Some(&id))
-                    .disabled(trouble(app) == Some(NOT_SAFE))
+                    .disabled(trouble(app) == Some(ONLY_CHANGES))
                     .on_select(move |s: &mut State| {
                         s.close(APP);
                         if let Some(picker) = (host.get)(s) {
@@ -189,8 +206,8 @@ impl Draw<'_> {
         let Some(id) = &picker.app else {
             let words = if picker.apps.is_empty() {
                 format!("{name} has no apps yet.")
-            } else if picker.apps.iter().all(|app| trouble(app) == Some(NOT_SAFE)) {
-                format!("None of {name}'s apps has something Troupe can check safely.")
+            } else if picker.apps.iter().all(|app| trouble(app) == Some(ONLY_CHANGES)) {
+                format!("None of {name}'s apps has something to look at without changing it.")
             } else {
                 return None;
             };
@@ -210,7 +227,9 @@ impl Draw<'_> {
                 Some(self.helped(&format!("{called} needs you to sign in."), Some(sign_in)))
             }
             AppStatus::Unavailable => Some(self.helped(&format!("{called} didn't answer."), Some(again()))),
-            AppStatus::Ready if app.tools.is_empty() => Some(self.helped(&format!("{NOT_SAFE}."), None)),
+            AppStatus::Ready if app.tools.is_empty() => {
+                Some(self.helped(&format!("This app has nothing that {name} can look at without changing it."), None))
+            }
             AppStatus::Ready => None,
         }
     }
@@ -222,7 +241,7 @@ impl Draw<'_> {
         let picked = picker.tool.as_deref().map(|tool| picker.label_of(tool));
         let still = self.locked || tools.is_empty();
         let open = self.s.overlays.is_open(TOOL);
-        let head = line(t, "What to check", self.touch).child(
+        let head = part(t, "What to check", self.touch).child(
             value_picker(
                 t,
                 "crew-source-tool-pick",
@@ -236,7 +255,7 @@ impl Draw<'_> {
         );
         if open && !still {
             let mut menu =
-                Menu::new(TOOL).name("What to check").width(320.0).max_height(320.0).open(true).on_close(|s: &mut State| s.close(TOOL));
+                Menu::new(TOOL).name("What to check").touch(self.touch).width(320.0).max_height(320.0).open(true).on_close(|s: &mut State| s.close(TOOL));
             for tool in tools {
                 let name = tool.name.clone();
                 let mut item = MenuItem::new(picker.label_of(&name)).picked(picker.tool.as_ref() == Some(&name)).on_select(
@@ -268,27 +287,46 @@ impl Draw<'_> {
             .children(self.fault(Part::Tool))
     }
 
-    /// What the tool wants to know: what it requires first, the rest folded away.
+    /// Where a field of the tool's is in what was filled in.
+    fn at(&self, field: &ArgumentField) -> Option<usize> {
+        self.picker.details.iter().position(|detail| detail.name.text == field.name)
+    }
+
+    /// What the app has to know, under names that say what it is.
     fn details(&self, menus: &mut Vec<El>) -> Option<El> {
+        let fields = self.picker.first_fields();
+        let fault = self.fault(Part::Details);
+        if fields.is_empty() && fault.is_none() {
+            return None;
+        }
+        let mut body = col().w_full().px(14.0).pt(4.0).pb(10.0).gap(12.0);
+        for field in &fields {
+            body = body.children(self.at(field).map(|n| self.field(n, field, menus)));
+        }
+        Some(col().key("crew-source-details-row").w_full().child(body).children(fault))
+    }
+
+    /// The details the app can do without, and those under names of its own.
+    fn other_details(&self, menus: &mut Vec<El>) -> Option<El> {
         let (t, host, picker, touch) = (self.t, self.host, self.picker, self.touch);
         let shape = picker.tool_now().map(|tool| tool.details());
         if shape.is_none() && self.reading() {
             return None;
         }
-        let fields = picker.fields();
-        let at = |field: &ArgumentField| picker.details.iter().position(|detail| detail.name.text == field.name);
-        let named = |n: usize| fields.iter().any(|field| at(field) == Some(n));
+        let (fields, first) = (picker.fields(), picker.first_fields());
+        let named = |n: usize| fields.iter().any(|field| self.at(field) == Some(n));
         // What is stored and the tool does not name, or anything while the tool is not known.
         let loose: Vec<usize> = (0..picker.details.len()).filter(|n| !named(*n)).collect();
         let by_name = shape == Some(Details::Unknown);
-        if fields.is_empty() && loose.is_empty() && !by_name && picker.error.as_ref().is_none_or(|(part, _)| *part != Part::Details) {
+        let rest: Vec<&ArgumentField> = fields.iter().filter(|field| !first.contains(field)).collect();
+        if rest.is_empty() && loose.is_empty() && !by_name {
             return None;
         }
-        let mut body = col().w_full().px(14.0).py(10.0).gap(12.0).child(
-            text("Details").font(sans(if touch { 15.0 } else { 12.0 }, 500.0, 16.0)).color(t.colors.foreground),
+        let mut body = col().key("crew-source-other-details").w_full().px(14.0).py(10.0).gap(12.0).child(
+            text("Other details").font(sans(if touch { 15.0 } else { 12.0 }, 500.0, 16.0)).color(t.colors.foreground),
         );
-        for field in fields.iter().filter(|field| field.required) {
-            body = body.children(at(field).map(|n| self.field(n, field, menus)));
+        for field in rest {
+            body = body.children(self.at(field).map(|n| self.field(n, field, menus)));
         }
         body = body.children(loose.iter().map(|n| self.loose(*n)));
         if by_name {
@@ -299,21 +337,7 @@ impl Draw<'_> {
             });
             body = body.child(note(t, "The app doesn't say what it needs. Most checks need nothing here.", touch)).child(add.self_start());
         }
-        let rest: Vec<&ArgumentField> = fields.iter().filter(|field| !field.required).collect();
-        if !rest.is_empty() {
-            let label = if rest.len() == fields.len() { "Details you can add" } else { "More" };
-            body = body.child(disclosure(t, "crew-source-more", label, picker.more, touch).on_press(move |s: &mut State| {
-                if let Some(picker) = (host.get)(s) {
-                    picker.more = !picker.more;
-                }
-            }));
-            if picker.more {
-                for field in rest {
-                    body = body.children(at(field).map(|n| self.field(n, field, menus)));
-                }
-            }
-        }
-        Some(col().key("crew-source-details-row").w_full().child(body).children(self.fault(Part::Details)))
+        Some(body)
     }
 
     fn label(&self, words: &str) -> El {
@@ -332,7 +356,7 @@ impl Draw<'_> {
         if self.locked {
             return panel_field_disabled(self.t, field);
         }
-        field.on_edit_menu(move |s: &mut State| edit(s, host, slot)).on_input_change(move |s: &mut State, _| {
+        ringed(self.t, field).on_edit_menu(move |s: &mut State| edit(s, host, slot)).on_input_change(move |s: &mut State, _| {
             if let Some(picker) = (host.get)(s) {
                 match slot {
                     Slot::Path(_) => picker.path_typed(),
@@ -396,7 +420,7 @@ impl Draw<'_> {
                 if open {
                     let shown: Vec<&str> = options.iter().map(|(_, words)| words.as_str()).collect();
                     let values: Vec<String> = options.iter().map(|(option, _)| option.clone()).collect();
-                    choices(self.s, t, CHOICE, &key, &label, &shown, picked, menus, move |s, n| set(s, &values[n]));
+                    choices_for(self.s, t, CHOICE, &key, &label, &shown, picked, touch, menus, move |s, n| set(s, &values[n]));
                 }
                 beside(value_picker(t, &key, &label, words, open, self.locked, touch, move |s: &mut State| {
                     if let Some(picker) = (host.get)(s) {
@@ -407,6 +431,7 @@ impl Draw<'_> {
             }
             ArgumentKind::Json => {
                 let area = Textarea::new(value).label(label.clone()).placeholder("JSON").rows(3).coarse(touch).disabled(self.locked).build(t);
+                let area = if self.locked { area } else { ringed(t, area) };
                 col().w_full().gap(6.0).child(self.label(&label)).child(
                     area.key(key).w_full().on_edit_menu(move |s: &mut State| edit(s, host, Slot::Value(at))).on_input_change(
                         move |s: &mut State, _| {
@@ -453,7 +478,7 @@ impl Draw<'_> {
             .children(remove)
     }
 
-    /// "Look now", and what it found.
+    /// What is looked for, in words, and what is there now.
     fn look(&self) -> El {
         let (t, host, picker, touch) = (self.t, self.host, self.picker, self.touch);
         let c = &t.colors;
@@ -461,18 +486,14 @@ impl Draw<'_> {
         let label = match picker.look {
             Look::Asking(_) => "Looking…",
             Look::Found(_) => "Look again",
-            Look::Not => "Look now",
+            Look::Not => "See what's there",
         };
         let off = self.locked || asking || !self.live();
-        let press = Button::new(label)
-            .variant(ButtonVariant::Secondary)
-            .size(ButtonSize::Xs)
-            .disabled(off)
-            .build(t)
-            .key("crew-source-look")
-            .min_h(if touch { 44.0 } else { 28.0 });
-        let press = pressed(press, off, move |s| s.look_into_app(host));
-        let mut head = line(t, "What's there now", touch);
+        let press = Button::new(label).variant(ButtonVariant::Secondary).disabled(off);
+        let press = pressed(small_button(t, press, touch).key("crew-source-look"), off, move |s| s.look_into_app(host));
+        let words = looks_for_words(picker).unwrap_or_default();
+        let words = note(t, &words, touch).key("crew-source-looks-for").grow(1.0).shrink().min_w(0.0);
+        let mut head = row().w_full().min_h(52.0).px(14.0).py(8.0).gap(12.0).items_center().child(words);
         if asking {
             head = head.child(Spinner::new().size(14.0).decorative().build(c.muted_foreground, false));
         }
@@ -517,18 +538,8 @@ impl Draw<'_> {
     }
 
     /// Which list, what tells its items apart and when they arrived. Troupe fills these in.
-    fn advanced(&self, menus: &mut Vec<El>) -> El {
+    fn paths(&self, menus: &mut Vec<El>) -> El {
         let (t, host, picker, touch) = (self.t, self.host, self.picker, self.touch);
-        let mut out = col().key("crew-source-advanced-row").w_full().child(row().w_full().px(14.0).py(4.0).child(
-            disclosure(t, "crew-source-advanced", "Advanced", picker.advanced, touch).on_press(move |s: &mut State| {
-                if let Some(picker) = (host.get)(s) {
-                    picker.advanced = !picker.advanced;
-                }
-            }),
-        ));
-        if !picker.advanced {
-            return out;
-        }
         let (keys, times): (&[String], &[String]) = picker.found().map_or((&[], &[]), |list| (list.keys.as_slice(), list.times.as_slice()));
         let lists: Vec<(String, String)> = match &picker.look {
             Look::Found(lists) => lists
@@ -544,12 +555,14 @@ impl Draw<'_> {
         if !arrived.is_empty() {
             arrived.push((String::new(), "Not used".to_owned()));
         }
-        out = out
-            .child(under(note(t, "Troupe fills this in from what it finds. Change it only when that is wrong.", touch)))
+        let words = note(t, "Troupe fills this in from what it finds. Change it only when that is wrong.", touch);
+        let mut out = col()
+            .key("crew-source-paths")
+            .w_full()
+            .child(under(words).pt(10.0))
             .child(self.place(Place::List, "Which list", "messages", lists, menus))
             .child(self.place(Place::Key, "What tells items apart", "id", fields(keys), menus))
-            .child(self.place(Place::Time, "When it arrived", "received_at", arrived, menus))
-            .children(self.fault(Part::Advanced));
+            .child(self.place(Place::Time, "When it arrived", "received_at", arrived, menus));
         if picker.paths_chosen() && !self.locked {
             out = out.child(under(self.button("crew-source-other-lists", "Look for other lists", move |s: &mut State| {
                 if let Some(picker) = (host.get)(s) {
@@ -567,7 +580,7 @@ impl Draw<'_> {
         let overlay = PLACES[place as usize];
         let key = format!("{overlay}-pick");
         let by_hand = picker.by_hand(place) || options.is_empty();
-        let mut head = line(t, title, touch);
+        let mut head = part(t, title, touch);
         if !options.is_empty() {
             let typed = picker.path(place).text.as_str();
             let at = options.iter().position(|(path, _)| *path == picker.full_path(place)).filter(|_| !by_hand);
@@ -581,7 +594,7 @@ impl Draw<'_> {
             labels.push("Write it by hand");
             let paths: Vec<String> = options.iter().map(|(path, _)| path.clone()).collect();
             let picked = if by_hand { Some(paths.len()) } else { at };
-            choices(self.s, t, overlay, &key, title, &labels, picked, menus, move |s, n| {
+            choices_for(self.s, t, overlay, &key, title, &labels, picked, touch, menus, move |s, n| {
                 if let Some(picker) = (host.get)(s) {
                     match paths.get(n) {
                         Some(path) => picker.pick_path(place, path),

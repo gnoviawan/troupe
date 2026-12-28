@@ -58,6 +58,17 @@ pub fn caption_width() -> f32 {
     CAPTION.get()
 }
 
+/// How far down the window its caption buttons reach, 0 without them.
+pub fn caption_height() -> f32 {
+    if caption_width() > 0.0 { TOP_ROW } else { 0.0 }
+}
+
+/// The first row of a view that covers the whole window and has a control of its own at the top:
+/// the caption buttons stand in it, and the rest of it moves the window. None without them.
+pub fn caption_band() -> Option<El> {
+    (caption_width() > 0.0).then(|| el().key("caption").w_full().h(TOP_ROW).min_h(TOP_ROW).window_drag())
+}
+
 /// The side panel's header (`SidePanelHeader`): the view's title in 12 px medium, its actions,
 /// then `close`.
 pub fn panel_header(t: &Tokens, title: &str, actions: Vec<El>) -> El {

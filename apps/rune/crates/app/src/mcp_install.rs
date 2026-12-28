@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use client::http::{HttpError, HttpRequest, Method};
 use model::acp::Event;
+use model::crew_apps::plain_name;
 use model::settings::mcp_install::{Failure, Filling, Flow, Probe, Target, missing, split_values};
 use rune::TextEdit;
 use serde_json::{Value, json};
@@ -104,8 +105,12 @@ impl State {
         if self.mcp_ui.install.flow != Flow::Idle {
             return;
         }
-        let row = self.mcp_ui.catalog.search.shown().and_then(|r| r.rows.iter().find(|r| r.name == name)).cloned();
-        let Some(target) = row.as_ref().and_then(Target::of) else { return };
+        let row = self.mcp_ui.catalog.search.shown().and_then(|r| r.rows.iter().find(|r| r.name == name));
+        let row = row.or_else(|| self.crew_apps.shelf.rows.get(name).filter(|_| who != For::Settings)).cloned();
+        let Some(mut target) = row.as_ref().and_then(Target::of) else { return };
+        if who != For::Settings {
+            target.title = plain_name(row.as_ref().and_then(|row| row.title.as_deref()), name);
+        }
         self.mcp_ui.install.who = who;
         self.install_describe(target);
     }
@@ -188,6 +193,7 @@ impl State {
         ui.edits.clear();
         ui.choice_open = None;
         ui.who = For::Settings;
+        self.crew_apps.picks = None;
         if let Flow::Consent { plan, .. } = flow {
             self.install_cancel(plan["planId"].as_str().unwrap_or_default());
         }
@@ -287,6 +293,9 @@ impl State {
                 };
                 // The host names the server after a slug of the title; Crew shows the title.
                 let title = filling.target.title;
+                if self.mcp_ui.install.who != For::Settings {
+                    committed["name"] = json!(self.crew_app_name(&title, committed["name"].as_str().unwrap_or_default()));
+                }
                 if committed["name"].as_str() != Some(title.as_str())
                     && let Some(provenance) = committed.get_mut("provenance").and_then(Value::as_object_mut)
                 {

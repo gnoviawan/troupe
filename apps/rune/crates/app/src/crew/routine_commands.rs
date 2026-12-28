@@ -8,9 +8,10 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::WsError;
 use ui::overlay::ToastKind;
 
-use super::app_source::issues;
+use super::app_source::{Part, issues};
 use super::members::Call;
 use super::routine_draft::{CHANGED, Field};
+use super::routine_event::HOST;
 use super::routines::{Act, Then};
 use crate::State;
 use crate::ids::now_ms;
@@ -20,7 +21,7 @@ use crate::sync::{CLOSED, Pending};
 pub(super) const RETRY_MS: f64 = 10.0 * 60_000.0;
 const CANNOT_CHANGE: &str = "This device can't change routines";
 const NOT_ANSWERED: &str = "The connection dropped before this finished. Try again.";
-const RUN_NEEDS_NEWER: &str = "Running a routine needs a newer Troupe server";
+const RUN_NEEDS_NEWER: &str = "Your computer has an older Troupe. Update it to run a routine from here.";
 pub(super) const TIME_PASSED: &str = "The time for this routine has passed. Pick a new time.";
 
 pub(super) fn words(error: &WsError) -> String {
@@ -32,7 +33,7 @@ pub(super) fn words(error: &WsError) -> String {
         "REVISION_CONFLICT" => CHANGED.to_owned(),
         "CREW_CHAT_FAILED" => "The chat didn't open. Try again in a minute.".to_owned(),
         _ if past(error) => TIME_PASSED.to_owned(),
-        "CREW_ROUTINES_UNAVAILABLE" => "Routines aren't running on this computer right now.".to_owned(),
+        "CREW_ROUTINES_UNAVAILABLE" => "Routines aren't running on your computer right now.".to_owned(),
         code if error.message.is_empty() => code.to_owned(),
         _ => error.message.clone(),
     }
@@ -75,7 +76,7 @@ impl State {
             return;
         }
         let Some(draft) = &mut self.crew_ui.routines.dialog else { return };
-        if draft.saving.is_some() {
+        if draft.saving.is_some() || draft.looking() {
             return;
         }
         draft.error = None;
@@ -101,6 +102,15 @@ impl State {
         };
         match draft.payload(then, &crate::chat_strips::user_timezone(), now_ms() as i64) {
             Ok(payload) => self.send_draft("crew_routine_save", payload, act, then),
+            Err((field @ Field::Source(Part::Look), why)) => {
+                draft.waits = Some(then);
+                if self.look_to_save(HOST) {
+                    log::info!("[crew.routines] looking into the app before the save");
+                } else if let Some(draft) = &mut self.crew_ui.routines.dialog {
+                    draft.waits = None;
+                    draft.refuse(field, why);
+                }
+            }
             Err((field, why)) => draft.refuse(field, why),
         }
     }
@@ -136,7 +146,7 @@ impl State {
         }
     }
 
-    /// The panel's "If this computer is asleep", saved with the rest of the routine as it is.
+    /// The panel's "If your computer is asleep", saved with the rest of the routine as it is.
     /// Whether it is on is left out, so the host keeps it.
     pub(crate) fn set_routine_missed(&mut self, id: &str, missed: Missed) {
         let Some(routine) = self.crew_ui.routines.list.get(id) else { return };
@@ -322,7 +332,7 @@ impl State {
     fn replaced_stays(&mut self, id: &str, error: &WsError) {
         let name = self.crew_ui.routines.list.get(id).map_or("The proposal", |r| r.name.as_str());
         let why = if takes_no_revision(error) {
-            format!("{name} is on both teammates. Taking it off the first one needs a newer Troupe server.")
+            format!("{name} is on both teammates. Your computer has an older Troupe. Update it to take it off the first one.")
         } else if error.code == "REVISION_CONFLICT" {
             format!("{name} just changed, so the first one stays too. Check it before you remove it.")
         } else if error.code == CLOSED {

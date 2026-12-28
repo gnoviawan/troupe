@@ -106,6 +106,25 @@ impl CrewMemberView {
     pub fn just_does_it(&self) -> bool {
         self.rest.get("approvals").and_then(Value::as_str) == Some("allowAll")
     }
+
+    /// Where `chat` is theirs: `Some(None)` for their own chat, else the group it belongs to. A
+    /// host that keeps no chat per group lists no `chats`.
+    fn place_of(&self, chat: &str) -> Option<Option<&str>> {
+        if self.chat_id.as_deref() == Some(chat) {
+            return Some(None);
+        }
+        let mut chats = self.rest.get("chats").and_then(Value::as_array)?.iter();
+        let place = chats.find(|row| row.get("chatId").and_then(Value::as_str) == Some(chat))?.get("place")?;
+        let group = place.get("kind").and_then(Value::as_str) == Some("group");
+        Some(place.get("id").and_then(Value::as_str).filter(|_| group))
+    }
+}
+
+/// A chat of the crew: whose it is, and the group it is for when it is not their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CrewChat<'a> {
+    pub member: &'a CrewMemberView,
+    pub group: Option<&'a str>,
 }
 
 /// What this device last saved of the two-workspace place.
@@ -123,6 +142,9 @@ pub struct Record {
     /// Device preference for Code’s Crew section, outside the sidebar layout.
     #[serde(default)]
     pub code_rail_collapsed: bool,
+    /// "About this group" beside a conversation was closed on this device.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub group_panel_closed: bool,
     /// The member last opened or asked on this device.
     #[serde(default)]
     pub last_member: Option<String>,
@@ -152,6 +174,8 @@ pub struct State {
     pub unavailable: Option<String>,
     pub detailed: bool,
     pub code_rail_collapsed: bool,
+    /// As in [`Record::group_panel_closed`].
+    pub group_panel_closed: bool,
     pub last_member: Option<String>,
     /// As in [`Record::group_tabs`].
     pub group_tabs: BTreeMap<String, Vec<GroupPlace>>,
@@ -180,6 +204,7 @@ impl Default for State {
             unavailable: None,
             detailed: false,
             code_rail_collapsed: false,
+            group_panel_closed: false,
             last_member: None,
             group_tabs: BTreeMap::new(),
             member_chat: MemberChat::Idle,
@@ -189,18 +214,18 @@ impl Default for State {
     }
 }
 
-/// One Today row: a chat that needs the user, or one that is working.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TodayRow {
-    pub session_id: String,
-    pub title: String,
+/// One Today row: a chat of the crew that needs the user, or one that is working.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TodayRow<'a> {
+    pub session_id: &'a str,
+    pub chat: CrewChat<'a>,
 }
 
-/// Today v1: Needs you, then Working now. A chat that needs you is not also listed as working.
+/// Needs you, then Working now. A chat that needs you is not also listed as working.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct TodayBoard {
-    pub needs_you: Vec<TodayRow>,
-    pub working: Vec<TodayRow>,
+pub struct TodayBoard<'a> {
+    pub needs_you: Vec<TodayRow<'a>>,
+    pub working: Vec<TodayRow<'a>>,
 }
 
 impl State {
@@ -219,6 +244,7 @@ impl State {
             self.last_code_tab = old.last_code_tab;
             self.detailed = old.detailed;
             self.code_rail_collapsed = old.code_rail_collapsed;
+            self.group_panel_closed = old.group_panel_closed;
             self.last_member = old.last_member;
             self.group_tabs = old.group_tabs;
         }
@@ -240,6 +266,7 @@ impl State {
             last_code_tab: self.last_code_tab.clone(),
             detailed: self.detailed,
             code_rail_collapsed: self.code_rail_collapsed,
+            group_panel_closed: self.group_panel_closed,
             last_member: self.last_member.clone(),
             group_tabs: self.group_tabs.clone(),
         }
@@ -259,6 +286,7 @@ impl State {
     pub fn hydrate(&mut self, record: Record) {
         self.detailed = record.detailed;
         self.code_rail_collapsed = record.code_rail_collapsed;
+        self.group_panel_closed = record.group_panel_closed;
         self.last_member = record.last_member;
         self.group_tabs = record.group_tabs;
         self.mode = record.mode;
@@ -290,6 +318,14 @@ impl State {
         self.crew_page = page.clone();
         self.last_crew_page = page;
         self.mode = WorkspaceMode::Crew;
+    }
+
+    /// Whose chat `chat` is, or None for a chat of the computer that no teammate owns.
+    #[must_use]
+    pub fn crew_chat(&self, chat: &str) -> Option<CrewChat<'_>> {
+        self.members
+            .iter()
+            .find_map(|member| member.place_of(chat).map(|group| CrewChat { member, group }))
     }
 
     /// The chat the Crew shell is drawing, if the current page is a chat.
@@ -506,7 +542,7 @@ pub fn simple_message(role: &crate::acp::types::Role) -> bool {
     )
 }
 
-/// How many of the chats `chat` accepts need the user (Today: every chat; a member row:
+/// How many of the chats `chat` accepts need the user (Today: the crew's; a member row:
 /// that member's home chat).
 #[must_use]
 pub fn needs_you(activity: &ChatActivity, mut chat: impl FnMut(&str) -> bool) -> usize {
@@ -526,25 +562,21 @@ pub fn needs_you_title(count: usize) -> String {
     }
 }
 
-/// Today's rows from the host's per-chat activity. `title` names a session.
+/// Today's rows from the host's per-chat activity: the chats of the crew and no other.
 #[must_use]
-pub fn today_board(activity: &ChatActivity, mut title: impl FnMut(&str) -> String) -> TodayBoard {
-    let mut needs_you = Vec::new();
-    let mut working = Vec::new();
+pub fn today_board<'a>(crew: &'a State, activity: &'a ChatActivity) -> TodayBoard<'a> {
+    let mut board = TodayBoard::default();
     for (session_id, record) in &activity.sessions {
-        let row = TodayRow {
-            session_id: session_id.clone(),
-            title: title(session_id),
-        };
+        let Some(chat) = crew.crew_chat(session_id) else { continue };
+        let row = TodayRow { session_id, chat };
         if chat_needs_you(Some(record), None) {
-            needs_you.push(row);
+            board.needs_you.push(row);
         } else if record.busy {
-            working.push(row);
+            board.working.push(row);
         }
     }
-    TodayBoard { needs_you, working }
+    board
 }
-
 
 /// `member` as one `crew_member_upsert` value. Unknown host fields ride in `rest`, so a
 /// partial edit never drops a field another client wrote.

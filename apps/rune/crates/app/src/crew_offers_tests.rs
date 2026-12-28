@@ -146,7 +146,7 @@ fn a_device_that_may_not_approve_reads_why_and_has_no_yes() {
     assert!(calls(&s, ANSWER).is_empty());
     let mut rt = open(s, TALL[0]);
     assert!(!present(&rt, "crew-offer-yes-a"));
-    assert_eq!(text_of(&rt, "crew-offer-readonly-a").as_deref(), Some("Waiting for someone who can approve"));
+    assert_eq!(text_of(&rt, "crew-offer-readonly-a").as_deref(), Some(model::crew_requests::READ_ONLY_COPY));
     tap(&mut rt, "crew-offer-keep-a");
     assert_eq!(calls(&rt.state, ANSWER).len(), 1, "keeping things as they are needs no right to approve");
 
@@ -273,7 +273,7 @@ fn today_lists_who_did_what_and_its_menu_turns_the_rule_off_everywhere() {
         let mut rt = open(done_today(), size);
         assert!(present(&rt, "crew-done-r"), "Leo's");
         assert!(!present(&rt, "crew-done-left-Read"), "someone who left has no row");
-        assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Label mail · 8 times")));
+        assert!(["Label mail", "8 times"].iter().all(|words| rt.elements().iter().any(|e| e.text.as_deref() == Some(words))));
         assert!(!rt.elements().iter().any(|e| e.text.as_deref() == Some("Undo")), "nothing here can be undone");
         tap_settled(&mut rt, "crew-done-more-r");
         assert!(says(&rt, "Covers every \"Label mail\" in Gmail"), "what the label can hide");
@@ -443,11 +443,11 @@ fn keep_asking_and_settings_say_where_a_member_on_just_do_it_still_asks() {
     tap(&mut rt, "crew-offer-keep-a");
     update(&mut rt, |s| answer(s, ANSWER, Ok(json!({}))));
     assert_eq!(title(&rt, "a"), "With \"Just do it\" on, Leo asks only in groups that ask first.");
-    let words = "Leo is on \"Just do it\" and asks only in groups that ask first.";
+    let words = "Leo is set to \"Without asking\" for everything, and asks only in groups that ask first.";
     update(&mut rt, State::open_crew_approvals);
     assert!(says(&rt, words));
     update(&mut rt, |s| s.crew.members.iter_mut().for_each(|m| drop(m.rest.remove("approvals"))));
-    assert!(!says(&rt, words) && says(&rt, "they ask again next time"));
+    assert!(!says(&rt, words) && says(&rt, "that teammate asks again next time"));
 }
 
 #[test]

@@ -167,6 +167,7 @@ fn view(s: &App, _: &mut rune::Cx<App>) -> rune::El {
         }),
         usage: (s.used > 0.0).then_some(UsageView { used: s.used, size: 100.0, baseline: 0.0, open: false, compact: None, cost: None }),
         cta: None,
+        talk: None,
     };
     rune::col().child(rune::col().w(s.width.unwrap_or(if s.narrow { 368.0 } else { 768.0 })).child(composer(theme::tokens("termul", true), spec, &hooks())))
 }

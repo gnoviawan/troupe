@@ -43,6 +43,7 @@ pub(crate) struct Feeds {
     pub filter: model::crew_activity::Filter,
     /// Activity keeps one member's rows.
     pub member: Option<String>,
+    pub activity: super::activity_state::Ui,
 }
 
 #[derive(Default)]

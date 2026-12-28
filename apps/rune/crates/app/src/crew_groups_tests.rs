@@ -17,6 +17,7 @@ const DESKTOP: (f32, f32) = (1440.0, 900.0);
 const PHONE: (f32, f32) = (390.0, 844.0);
 const UPSERT: &str = "crew_group_upsert";
 const DELETE: &str = "crew_group_delete";
+const OLDER: &str = "Your computer has an older Troupe, so teammates in a group may not ask you first.";
 
 fn live(scene: fn(&mut State)) -> State {
     let mut s = State::default();
@@ -127,7 +128,8 @@ fn a_new_group_is_sent_once_and_its_page_opens() {
     assert!(focused, "typing starts in the name");
     tap(&mut rt, "crew-group-pick-raka");
     tap(&mut rt, "crew-group-pick-mia");
-    assert!(disabled(&rt, "crew-group-create"), "it has no name yet");
+    tap(&mut rt, "crew-group-create");
+    assert!(says(&rt, "Give the group a name.") && calls(&rt.state, UPSERT).is_empty(), "it has no name yet");
     assert!(says(&rt, "Raka decides"), "the first one picked answers");
     update(&mut rt, |s| s.crew_ui.groups.draft.as_mut().expect("the form").name = TextEdit::new(" Shop team "));
     tap(&mut rt, "crew-group-create");
@@ -146,12 +148,12 @@ fn a_new_group_is_sent_once_and_its_page_opens() {
     assert_eq!(page(&rt.state), Some("shop-team"));
     assert!(rt.state.crew_ui.groups.draft.is_none());
     assert!(present(&rt, "crew-rail-group-shop-team"), "it is in the rail");
-    assert!(says(&rt, "2 members · Raka leads"));
+    assert!(says(&rt, "2 teammates · Raka leads"));
     assert!(says(&rt, "Loading messages…"), "the conversation is asked for");
 }
 
 #[test]
-fn the_form_sends_who_answers_the_limit_and_just_do_it() {
+fn the_form_sends_who_answers_when_to_ask_and_without_asking() {
     let mut rt = runtime_with(filled(), DESKTOP);
     tap_settled(&mut rt, "crew-group-new-answers-pick");
     // Raka, Mia, then nobody.
@@ -272,13 +274,14 @@ fn the_last_member_stays() {
 #[test]
 fn quick_presses_end_on_the_last_value() {
     let mut rt = runtime_with(about(), DESKTOP);
-    tap(&mut rt, "crew-group-hops-inc");
-    tap(&mut rt, "crew-group-hops-inc");
-    tap(&mut rt, "crew-group-hops-inc");
+    for item in ["crew-group-hops-item3", "crew-group-hops-item4", "crew-group-hops-item5"] {
+        tap_settled(&mut rt, "crew-group-hops-pick");
+        tap_settled(&mut rt, item);
+    }
     let sent = calls(&rt.state, UPSERT);
     assert_eq!(sent.len(), 1, "one save at a time");
     assert_eq!(sent[0].1["group"]["hopCap"], 4);
-    assert!(says(&rt, "6"), "the presses show at once");
+    assert!(says(&rt, "6 times"), "the presses show at once");
     let saved = view(&rt.state, &json!([shop(json!({"hopCap": 4}))]));
     update(&mut rt, |s| answer(s, UPSERT, Ok(saved)));
     let sent = calls(&rt.state, UPSERT);
@@ -351,7 +354,7 @@ fn a_group_is_renamed_from_its_page() {
 fn deleting_a_group_asks_first_and_goes_to_today() {
     let mut rt = runtime_with(about(), DESKTOP);
     tap_settled(&mut rt, "crew-group-delete");
-    assert!(says(&rt, "Its conversation is deleted. Members keep what they did in their own chats."));
+    assert!(says(&rt, "Its conversation is deleted. What teammates did in other chats stays."));
     assert!(calls(&rt.state, DELETE).is_empty());
     tap(&mut rt, "confirm");
     let sent = calls(&rt.state, DELETE);
@@ -365,11 +368,13 @@ fn deleting_a_group_asks_first_and_goes_to_today() {
 #[test]
 fn a_change_never_follows_a_delete() {
     let mut rt = runtime_with(about(), DESKTOP);
-    tap(&mut rt, "crew-group-hops-inc");
-    tap(&mut rt, "crew-group-hops-inc");
+    update(&mut rt, |s| {
+        s.change_group("shop-team", Change::Hops(4));
+        s.change_group("shop-team", Change::Hops(5));
+    });
     tap_settled(&mut rt, "crew-group-delete");
     tap_settled(&mut rt, "confirm");
-    for key in ["crew-group-hops-inc", "crew-group-brief", "crew-group-rename", "crew-group-archive", "crew-group-delete"] {
+    for key in ["crew-group-hops-pick", "crew-group-brief", "crew-group-rename", "crew-group-archive", "crew-group-delete"] {
         assert!(disabled(&rt, key), "{key}");
     }
     // The first save answers after the delete went out. The second press is dropped, not sent.
@@ -382,7 +387,7 @@ fn a_change_never_follows_a_delete() {
     assert_eq!(calls(&rt.state, DELETE).len(), 1);
     // A refused delete gives the group back as the host has it.
     update(&mut rt, |s| answer(s, DELETE, Err(("STORE_FAILED", "Disk full"))));
-    assert!(!disabled(&rt, "crew-group-hops-inc") && !disabled(&rt, "crew-group-delete"));
+    assert!(!disabled(&rt, "crew-group-hops-pick") && !disabled(&rt, "crew-group-delete"));
     assert_eq!(rt.state.open_group().map(|g| g.hop_cap), Some(4));
     update(&mut rt, |s| s.change_group("shop-team", Change::Hops(9)));
     assert_eq!(calls(&rt.state, UPSERT)[1].1["group"]["hopCap"], 9);
@@ -421,48 +426,74 @@ fn an_older_host_is_not_offered_what_it_does_not_know() {
     fields.remove("archived");
     frame(&mut s, &json!([old]));
     let mut rt = runtime_with(s, DESKTOP);
-    assert!(present(&rt, "crew-group-hops"));
+    assert!(present(&rt, "crew-group-hops-pick"));
     assert!(!present(&rt, "crew-group-acts") && !present(&rt, "crew-group-archive"));
     update(&mut rt, State::new_group);
     assert!(!present(&rt, "crew-group-new-acts"));
 }
 
 #[test]
-fn a_member_whose_agent_never_asks_is_named() {
-    let mut s = about();
-    s.crew.members[1].rest.insert("brain".into(), json!({"agentId": "a", "mode": "bypassPermissions"}));
-    frame(&mut s, &json!([shop(json!({}))]));
-    let words = "Raka's agent is set to work without asking, so this can't stop Raka.";
+fn a_line_for_each_thing_ask_me_first_does_not_do_names_who_it_is_about() {
+    let mut s = live(crew::group_about_scene);
+    s.crew.asks = model::crew_asks::AsksView::read(Some(&json!({"groups": {"shop-team": {
+        "nina": {"level": "first"}, "raka": {"level": "never"}, "mia": {"level": "first", "readOnly": true},
+        "bima": {"level": "some"},
+    }}})));
     let mut rt = runtime_with(s, DESKTOP);
-    assert!(says(&rt, words));
-    tap(&mut rt, "crew-group-acts-allow");
-    assert!(!says(&rt, words), "nobody is asked to ask");
-}
-
-#[test]
-fn the_hosts_word_on_each_member_stands_under_ask_me_first() {
-    let mut rt = runtime_with(live(crew::group_about_asks_scene), DESKTOP);
-    let notes = [
-        "Raka can't work here: Raka's agent has no way to ask you first.",
-        "Mia only answers here.",
-        "Troupe can't be sure that Bima asks before everything.",
-        "It doesn't hold back a sub-agent with a mode of its own",
+    let lines = [
+        "Raka can't work here: Raka's AI can't ask you first.",
+        "Mia only answers here: Mia's AI changes nothing while it has to ask.",
+        "Bima works with an AI that may act without asking.",
     ];
-    for words in notes {
-        assert!(tells(&rt, words), "{words}");
+    for words in lines {
+        assert!(says(&rt, words), "{words}");
     }
     assert!(!present(&rt, "crew-group-asks-older") && !tells(&rt, "Nina can't"));
+    assert!(!present(&rt, "crew-group-asks-because"), "the long truth waits behind Why?");
+    tap(&mut rt, "crew-group-asks-why");
+    assert!(present(&rt, "crew-group-asks-because"));
     tap(&mut rt, "crew-group-acts-allow");
-    assert!(notes.iter().all(|words| !tells(&rt, words)), "nobody is asked to ask");
+    assert!(lines.iter().all(|words| !says(&rt, words)), "nobody is asked to ask");
+    assert!(!present(&rt, "crew-group-asks-why") && !present(&rt, "crew-group-asks-because"));
 }
 
 #[test]
-fn beside_the_conversation_the_lines_are_about_members_only() {
-    let mut s = live(crew::group_about_asks_scene);
-    s.close_group_about();
+fn several_teammates_share_a_line_and_more_than_three_are_counted() {
+    let asks = |level: &str, members: &[&str]| {
+        let members: serde_json::Map<String, Value> =
+            members.iter().map(|id| ((*id).to_owned(), json!({"level": level}))).collect();
+        model::crew_asks::AsksView::read(Some(&json!({"groups": {"shop-team": members}})))
+    };
+    let mut s = live(crew::group_about_scene);
+    s.crew.asks = asks("first", &["nina", "bima"]);
     let rt = runtime_with(s, DESKTOP);
-    assert!(present(&rt, "crew-group-never-asks-raka-side") && present(&rt, "crew-group-only-answers-mia-side"));
-    assert!(says(&rt, "Bima may not always ask.") && !present(&rt, "crew-group-asks-limits-side"));
+    assert!(says(&rt, "Raka and Mia work with an AI that may act without asking."));
+    let mut s = live(crew::group_about_scene);
+    s.crew.asks = asks("never", &["nina", "raka", "mia", "bima"]);
+    let rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "4 teammates can't work here: their AI can't ask you first."));
+}
+
+#[test]
+fn pick_another_ai_opens_the_brain_tab() {
+    let brain = |rt: &Runtime<State>, id: &str| {
+        let s = &rt.state;
+        let open = s.crew_ui.about && s.crew_ui.about_tab == crate::crew::about_state::AboutTab::Brain;
+        open && s.crew.crew_page == CrewPage::Member { id: id.into() }
+    };
+    let mut rt = runtime_with(live(crew::group_about_asks_scene), DESKTOP);
+    tap_settled(&mut rt, "crew-group-cannot-ask-pick");
+    assert!(brain(&rt, "raka"));
+
+    // More than one: a list of names first.
+    let mut s = live(crew::group_about_scene);
+    let asks = json!({"groups": {"shop-team": {"nina": {"level": "first"}, "raka": {"level": "first"}}}});
+    s.crew.asks = model::crew_asks::AsksView::read(Some(&asks));
+    let mut rt = runtime_with(s, DESKTOP);
+    tap_settled(&mut rt, "crew-group-unsure-pick");
+    assert!(page(&rt.state).is_some(), "it asks for whom");
+    tap_settled(&mut rt, "crew-group-unsure-ai-item1");
+    assert!(brain(&rt, "bima"));
 }
 
 #[test]
@@ -483,24 +514,24 @@ fn the_new_group_form_says_for_whom_ask_me_first_does_not_hold() {
     let host = json!({"agents": agents, "groups": {}});
     let blocked = || [json!({"agentId": "opencode"}), json!({"agentId": "kilo"})];
     let mut rt = form(host.clone(), blocked());
-    assert!(tells(&rt, "Raka can't work here:") && tells(&rt, "Mia only answers here."));
+    assert!(tells(&rt, "Raka can't work here:") && tells(&rt, "Mia only answers here:"));
+    assert!(present(&rt, "crew-group-new-pick-ai") && !present(&rt, "crew-group-cannot-ask-pick"), "nothing here leaves the form");
     assert!(!tells(&rt, "Bima can't"), "nobody picked him");
-    assert!(!present(&rt, "crew-group-asks-older") && !present(&rt, "crew-group-asks-limits"));
+    assert!(!present(&rt, "crew-group-asks-older"));
     tap(&mut rt, "crew-group-new-acts-allow");
     assert!(!tells(&rt, "Raka can't") && !tells(&rt, "Mia only answers"));
     let rt = form(host.clone(), [json!({"agentId": "cursor"}), json!({"agentId": "codex-acp", "mode": "plan"})]);
-    assert!(says(&rt, "Raka and Mia may not always ask."));
+    assert!(says(&rt, "Raka and Mia work with an AI that may act without asking."));
     let rt = form(host, [json!({"agentId": "codex-acp"}), json!({"agentId": "codex-acp", "mode": "agent"})]);
-    assert!(!present(&rt, "crew-group-asks-unsure"), "both ask in a group");
+    assert!(!present(&rt, "crew-group-unsure"), "both ask in a group");
     let mut older = form(json!(null), blocked());
-    assert!(tells(&older, "This Troupe server doesn't make the members of a group ask."));
+    assert!(tells(&older, OLDER));
     tap(&mut older, "crew-group-new-acts-allow");
     assert!(!present(&older, "crew-group-asks-older"));
 }
 
 #[test]
 fn a_host_that_makes_no_group_ask_does_not_read_as_if_it_did() {
-    let words = "This Troupe server doesn't make the members of a group ask.";
     let mut s = about();
     for asks in [json!(null), json!({"members": {}, "agents": {}})] {
         let mut delta = view(&s, &json!([shop(json!({}))]));
@@ -509,8 +540,8 @@ fn a_host_that_makes_no_group_ask_does_not_read_as_if_it_did() {
         assert!(s.crew.asks.as_ref().is_none_or(|asks| !asks.holds_groups()));
     }
     let rt = runtime_with(s, DESKTOP);
-    assert!(present(&rt, "crew-group-asks-older") && tells(&rt, words));
-    assert!(!present(&rt, "crew-group-asks-limits"));
+    assert!(present(&rt, "crew-group-asks-older") && tells(&rt, OLDER));
+    assert!(!present(&rt, "crew-group-asks-why"), "the one line says it all");
 }
 
 #[test]
@@ -524,7 +555,7 @@ fn a_view_only_device_reads_everything_and_changes_nothing() {
         "crew-group-rename",
         "crew-group-add-someone",
         "crew-group-answers-pick",
-        "crew-group-hops-inc",
+        "crew-group-hops-pick",
         "crew-group-acts-allow",
         "crew-group-brief",
         "crew-group-archive",
@@ -535,15 +566,15 @@ fn a_view_only_device_reads_everything_and_changes_nothing() {
 }
 
 #[test]
-fn a_group_needs_two_members_to_start() {
+fn a_group_needs_two_teammates_to_start() {
     let mut s = live(crew::group_empty_rail_scene);
     s.crew.members.truncate(1);
-    assert_eq!(s.new_group_blocked().as_deref(), Some("A group needs at least 2 members."));
+    assert_eq!(s.new_group_blocked().as_deref(), Some("A group needs at least 2 teammates."));
     s.new_group();
     assert!(s.crew_ui.groups.draft.is_none());
     s.crew.read_only = true;
     s.crew.read_only_reason = Some("From a newer Troupe.".into());
-    assert_eq!(s.new_group_blocked().as_deref(), Some("From a newer Troupe."));
+    assert_eq!(s.new_group_blocked().as_deref(), Some(model::crew::OUTDATED));
 }
 
 #[test]
@@ -618,7 +649,7 @@ fn a_phone_group_has_one_header_with_its_name() {
     let mut rt = runtime_with(s, PHONE);
     assert!(present(&rt, "crew-group-head") && !present(&rt, "crew-phone-header"));
     assert!(!present(&rt, "crew-phone-tabs"), "a conversation takes the screen");
-    assert!(!says(&rt, "4 members · Nina leads"), "a phone's header has the name alone");
+    assert!(!says(&rt, "4 teammates · Nina leads"), "a phone's header has the name alone");
     tap(&mut rt, "crew-group-about");
     assert!(present(&rt, "crew-group-about-bar") && present(&rt, "crew-phone-tabs"));
     tap(&mut rt, "crew-group-about-back");

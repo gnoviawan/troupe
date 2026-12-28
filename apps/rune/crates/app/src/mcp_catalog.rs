@@ -30,6 +30,8 @@ const GRID_MAX_HEIGHT: f32 = 640.0;
 pub enum CatalogFetch {
     /// A search page, for the search generation that sent it.
     Search { generation: u64, query: String, append: bool },
+    /// One listing of Crew's shelf, by its registry name.
+    Shelf(String),
     /// `/mcp-catalog/status`, by request number.
     Status(u64),
     /// `/mcp-catalog/sync`, by request number.
@@ -160,6 +162,7 @@ impl State {
     /// page would load forever: a page that has searched only reads the status when it opens again.
     /// Sends nothing itself; the next tick or opening of the page does.
     pub(crate) fn catalog_link_replaced(&mut self) {
+        self.crew_apps.shelf.link_replaced();
         let c = &mut self.mcp_ui.catalog;
         if !c.active {
             return;
@@ -262,6 +265,7 @@ impl State {
     pub(crate) fn catalog_fetched(&mut self, tag: CatalogFetch, result: Result<Value, HttpError>) {
         match tag {
             CatalogFetch::Install(tag) => return self.install_fetched(tag, result),
+            CatalogFetch::Shelf(listing) => return self.crew_shelf_fetched(&listing, result),
             CatalogFetch::Search { generation, query, append } => {
                 let c = &mut self.mcp_ui.catalog;
                 if generation != c.generation {

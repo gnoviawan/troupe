@@ -7,8 +7,9 @@ use rune::{El, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::type_::sans;
-use ui::{Button, ButtonSize, ButtonVariant};
+use ui::{Button, ButtonVariant};
 
+use super::form_rows::small_button;
 use super::routine_panel;
 use super::routines::RunsOf;
 use crate::State;
@@ -134,8 +135,18 @@ fn runs_of<'a>(s: &'a State, routine: &'a CrewRoutine) -> impl Iterator<Item = &
         .filter(move |run| run.routine_id == routine.id)
 }
 
-/// Why its app checks fail, and the button for it. The host records only the first failed check in
-/// a row, so the newest one is the reason.
+/// The host records only the first failed check in a row, so the newest one is the reason.
+fn failed_check<'a>(s: &'a State, routine: &'a CrewRoutine) -> Option<&'a RoutineRun> {
+    runs_of(s, routine).filter(|run| run.app_problem().is_some()).max_by_key(|run| run.started_at)
+}
+
+/// Whether the line about its app has an Edit, so that its panel needs no second one.
+pub(super) fn offers_edit(s: &State, routine: &CrewRoutine) -> bool {
+    let fix = failed_check(s, routine).filter(|_| routine.is_failing()).and_then(|run| Fix::of(s, run));
+    matches!(fix, Some(Fix::Edit(_)))
+}
+
+/// Why its app checks fail, and at the right edge the button for it.
 pub(super) fn failing_line(
     s: &State,
     t: &'static Tokens,
@@ -148,7 +159,7 @@ pub(super) fn failing_line(
         return None;
     }
     let c = &t.colors;
-    let run = runs_of(s, routine).filter(|run| run.app_problem().is_some()).max_by_key(|run| run.started_at);
+    let run = failed_check(s, routine);
     let problem = run.and_then(RoutineRun::app_problem);
     let words = problem.map_or_else(|| NO_REASON.to_owned(), |problem| problem.words(&m.name));
     let out = row()
@@ -161,10 +172,11 @@ pub(super) fn failing_line(
         .child(
             text(words)
                 .key(format!("{key}-why"))
-                .font(sans(if phone { 13.0 } else { 12.0 }, 400.0, if phone { 18.0 } else { 16.0 }))
+                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
                 .color(c.muted_foreground)
                 .wrap()
-                .max_lines(2)
+                .max_lines(if phone { 3 } else { 2 })
+                .grow(1.0)
                 .shrink()
                 .min_w(0.0),
         );
@@ -173,15 +185,12 @@ pub(super) fn failing_line(
         Fix::App { .. } => s.app_words(fix.label()),
         Fix::Edit(_) => fix.label().to_owned(),
     };
+    let button = small_button(t, Button::new(words.clone()).variant(ButtonVariant::Secondary), phone);
     Some(
         out.child(
-            Button::new(words.clone())
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Xs)
-                .build(t)
+            button
                 .label(format!("{words}: {}", routine.name))
                 .key(format!("{key}-fix"))
-                .min_h(if phone { 44.0 } else { 28.0 })
                 .on_press(move |s: &mut State| fix.run(s)),
         ),
     )

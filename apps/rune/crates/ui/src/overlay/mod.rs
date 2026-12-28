@@ -228,9 +228,9 @@ pub fn grow(e: El, placement: Placement, t: &Tokens) -> El {
 }
 
 /// The full-width layer that centres a dialog `top` points down the window. It is as tall as its
-/// card, so the card scales about its own middle.
+/// card, so the card scales about its own middle. It is never beside the window's caption buttons.
 pub fn top_layer(key: &str, top: f32, card: El, t: &Tokens) -> El {
-    let layer = rune::col().key(key).pin(Some(0.0), Some(top), Some(0.0), None).items_center().px(16.0).child(card);
+    let layer = rune::col().key(key).pin(Some(0.0), Some(top.max(crate::shell::caption_height())), Some(0.0), None).items_center().px(16.0).child(card);
     animate(layer, OverlayMotion::Dialog, t)
 }
 
@@ -290,14 +290,18 @@ pub(crate) fn window_height() -> Option<f32> {
 /// The full-window layer a centred modal sits in, 16 px in from every edge. With the window's
 /// height `fit` known, a card taller than the window scrolls in the layer instead of running off
 /// screen (its most is the window less 32); one that fits stays centred. The layer carries the
-/// dialog's motion ([`animate`]); its middle is the card's.
-pub(crate) fn centred_layer(t: &Tokens, key: String, card: El, fit: Option<f32>) -> El {
+/// dialog's motion ([`animate`]); its middle is the card's. In a window so narrow that a card
+/// `width` wide reaches the window's caption buttons, a tall one begins below them.
+pub(crate) fn centred_layer(t: &Tokens, key: String, card: El, width: f32, fit: Option<f32>) -> El {
+    let reaches = rune::memo::layout_size("overlay-root")
+        .is_some_and(|[w, _]| (w + width.min(w - 32.0)) / 2.0 > w - crate::shell::caption_width());
+    let pad = [if reaches { crate::shell::caption_height().max(16.0) } else { 16.0 }, 16.0, 16.0, 16.0];
     let layer = animate(rune::col().key(key).absolute(0.0, 0.0).w_full().h_full(), OverlayMotion::Dialog, t);
     match fit {
         Some(h) => layer
             .scroll(rune::ScrollSpec { stick_bottom: false })
-            .child(rune::col().key("fit").w_full().min_h(h).padding(16.0).center().child(card)),
-        None => layer.padding(16.0).center().child(card),
+            .child(crate::paint::pad(rune::col().key("fit").w_full().min_h(h), pad).center().child(card)),
+        None => crate::paint::pad(layer, pad).center().child(card),
     }
 }
 

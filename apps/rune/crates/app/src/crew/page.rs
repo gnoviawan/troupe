@@ -13,6 +13,25 @@ pub struct Page {
     bar: Option<El>,
     body: Vec<El>,
     side: Option<Side>,
+    banner: Banner,
+}
+
+/// How a page says that the crew is paused or read-only.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Banner {
+    Card,
+    Strip,
+    /// On a desktop window the page draws it itself.
+    Own,
+}
+
+impl Banner {
+    fn build(self, s: &State, t: &'static Tokens, phone: bool) -> El {
+        match self {
+            Banner::Strip => super::paused_strip::view(s, t, phone),
+            Banner::Card | Banner::Own => super::member_view::banner(s, t, phone),
+        }
+    }
 }
 
 struct Side {
@@ -30,6 +49,7 @@ impl Page {
             bar: None,
             body: Vec::new(),
             side: None,
+            banner: Banner::Card,
         }
     }
 
@@ -46,6 +66,18 @@ impl Page {
 
     pub(super) fn children(mut self, body: impl IntoIterator<Item = El>) -> Self {
         self.body.extend(body);
+        self
+    }
+
+    /// A conversation: while the crew is paused, one line under the bar says so and not the card.
+    pub(super) fn strip(mut self) -> Self {
+        self.banner = Banner::Strip;
+        self
+    }
+
+    /// The page draws the banner among its own rows on a desktop window (`member_view::banner_card`).
+    pub(super) fn own_banner(mut self) -> Self {
+        self.banner = Banner::Own;
         self
     }
 
@@ -76,13 +108,14 @@ impl Page {
             ),
             None => (clear_of(bar, caption), None),
         };
+        let banner = (self.banner != Banner::Own).then(|| self.banner.build(s, t, false));
         let main = col()
             .key("main")
             .grow(1.0)
             .h_full()
             .min_w(0.0)
             .child(bar)
-            .child(super::member_view::banner(s, t, false))
+            .children(banner)
             .children(self.body);
         row()
             .key(self.key)
@@ -99,7 +132,7 @@ impl Page {
         let banner = self
             .bar
             .is_some()
-            .then(|| super::member_view::banner(s, t, true));
+            .then(|| self.banner.build(s, t, true));
         col()
             .key(self.key)
             .grow(1.0)
