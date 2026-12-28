@@ -42,6 +42,7 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.fadeEnd
 
 /** A quiet chip of the open composer: words and a glyph on the card itself, a fill only while pressed. */
 @Composable
