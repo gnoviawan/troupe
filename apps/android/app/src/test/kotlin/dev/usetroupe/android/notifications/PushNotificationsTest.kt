@@ -18,6 +18,7 @@ import dev.usetroupe.android.notifications.PushWorld.Companion.page
 import dev.usetroupe.android.notifications.PushWorld.Companion.request
 import dev.usetroupe.android.ui.MainDispatcherRule
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -247,7 +248,7 @@ class PushNotificationsTest {
         w.receive("permission-needed")
         runCurrent()
 
-        w.push.signOut()
+        backgroundScope.launch { w.push.signOut() }
         runCurrent()
 
         assertEquals(NotificationChoices(showCommand = true), w.push.state.value.choices)

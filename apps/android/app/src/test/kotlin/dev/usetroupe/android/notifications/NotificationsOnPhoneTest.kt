@@ -114,6 +114,7 @@ class NotificationsOnPhoneTest {
         val w = twoRequests(this)
         w.asks("e1", "npm test")
         w.asks("e2", "git push")
+        runCurrent()
         w.reach.away += HOST_A
         w.reject("e1")
         runCurrent()
@@ -137,6 +138,7 @@ class NotificationsOnPhoneTest {
         val w = twoRequests(this)
         w.studio.replies -= "respond_permission"
         w.asks("e1", "npm test")
+        runCurrent()
         w.reject("e1")
         runCurrent()
         assertEquals(listOf("It is not sure that your answer arrived. Open the chat to check."), texts())
