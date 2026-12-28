@@ -389,6 +389,7 @@ impl RoomsEngine {
     /// works on shows the oldest one of its own that waits. Late work shows the
     /// oldest of the chat, which has no other work then.
     pub(crate) fn question_changed(&self, chat: &str) {
+        self.asking_changed(chat);
         let questions = self.relay.question_rendezvous();
         let late = self.sink.late(chat);
         let is_late = late.is_some();

@@ -71,7 +71,7 @@ pub enum Cause {
 }
 
 impl Cause {
-    /// A person's turn runs while the crew is paused, and before the others.
+    /// A person's turn runs while the crew is paused.
     #[must_use]
     pub const fn origin(self) -> TurnOrigin {
         match self {
@@ -156,28 +156,47 @@ pub enum Waiting {
     Paused,
 }
 
-/// What a [`Waiting::Busy`] turn waits for, when that is not its member. It is
-/// a word of its own, so a client that does not know it still reads `busy`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// What a [`Waiting::Busy`] turn waits for. It is a field of its own, so a
+/// client that does not know it, or what it holds, still reads `busy`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WaitsFor {
-    /// As many agents are open on this host as it may have.
+    /// As many members work on this host as it takes at once.
     Host,
+    /// Its member, who works there. `None` when the reader is not to know
+    /// where: the place keeps to itself, or is gone.
+    Place(Option<Place>),
 }
 
-/// Why a turn is put back, as the store keeps it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Why a turn waits, as the store keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wait {
     pub waiting: Waiting,
     pub waits_for: Option<WaitsFor>,
+    /// See [`Turn::working`].
+    pub working: Option<u32>,
 }
 
 impl Wait {
-    /// No agent may start on this host now.
-    pub const FOR_THE_HOST: Self = Self {
-        waiting: Waiting::Busy,
-        waits_for: Some(WaitsFor::Host),
-    };
+    /// The host takes no more turns now. `working` members are at work, 0 when
+    /// that is not known.
+    #[must_use]
+    pub fn for_the_host(working: usize) -> Self {
+        Self {
+            waits_for: Some(WaitsFor::Host),
+            working: u32::try_from(working).ok().filter(|working| *working > 0),
+            ..Waiting::Busy.into()
+        }
+    }
+
+    /// The member works in `place`.
+    #[must_use]
+    pub fn for_place(place: Option<Place>) -> Self {
+        Self {
+            waits_for: Some(WaitsFor::Place(place)),
+            ..Waiting::Busy.into()
+        }
+    }
 }
 
 impl From<Waiting> for Wait {
@@ -185,6 +204,7 @@ impl From<Waiting> for Wait {
         Self {
             waiting,
             waits_for: None,
+            working: None,
         }
     }
 }
@@ -256,6 +276,9 @@ pub struct Turn {
     pub waiting: Option<Waiting>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waits_for: Option<WaitsFor>,
+    /// How many members are at work, when the turn waits for a free place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub working: Option<u32>,
     pub reason: Option<String>,
     pub question: Option<Value>,
     pub can_continue: bool,
@@ -289,6 +312,13 @@ pub struct Turn {
 }
 
 impl Turn {
+    /// Whether a person asked for it, so it goes before what the host starts by
+    /// itself (`super::who_first`). Nobody else tries a turn again.
+    #[must_use]
+    pub fn is_by_person(&self) -> bool {
+        self.cause.origin() == TurnOrigin::User || self.retry_of.is_some()
+    }
+
     /// A turn a person or a routine started in the member's own chat. It is
     /// kept while it runs, as the one that hands work off.
     #[must_use]

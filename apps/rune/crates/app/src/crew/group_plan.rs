@@ -180,7 +180,7 @@ fn opened(p: &Page, asked: &Turn) -> El {
     let state = progress(p, asked);
     let why = match asked.state {
         TurnState::Failed => Some(p.s.failure_words(asked)),
-        TurnState::Queued => Some(words::waiting_words(asked)),
+        TurnState::Queued => Some(p.s.waiting_words(asked)),
         TurnState::Running if state.mark != Mark::Needs => Some(format!("{} is {}…", asked.member_name, super::group_turn::now(p, asked).what)),
         // Done, and somebody they asked is not.
         TurnState::Done if state.mark != Mark::Done => Some(format!("{}.", state.words)),

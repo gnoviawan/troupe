@@ -28,6 +28,7 @@ pub mod steps;
 pub mod store;
 pub mod text;
 pub mod watch;
+pub(crate) mod who_first;
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -39,7 +40,8 @@ pub use sink::RoomsSink;
 pub(crate) use engine::{
     asks_first, at_work_in, began_alone, cannot_tell_work, chat_turn_of, helper_works,
     installed_work_for, is_for_a_group, member_turn_of, news_for, open_work_asks_for, own_work_in,
-    reported_in, reports_to, shown_in, turn_asks_for, wakes_for, work_turn, AsksFor, News, WorkFor,
+    place_for, place_for_turn_in, reported_in, reports_to, shown_in, turn_asks_for, wakes_for,
+    work_turn, AsksFor, News, Taken, WorkFor,
 };
 
 use crate::acp::AcpManager;

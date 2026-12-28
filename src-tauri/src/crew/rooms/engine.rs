@@ -1,16 +1,17 @@
 //! Runs the turns of every group. A turn is queued in the store, taken when
-//! its member is free, run in the chat the member has for that group, and ended
-//! with what the member said there. What happens in between, in order, is in
-//! [`deliver`].
+//! there is a place for it, run in the chat the member has for that group, and
+//! ended with what the member said there. Who goes first and why somebody waits
+//! is in [`who_first`], what is at work in [`places`], and what happens to a
+//! taken turn, in order, in [`deliver`].
 //!
 //! The queue stays closed until the turns a stopped host left running have
 //! ended in the store. Then nothing polls: it is looked at when a turn is
-//! queued, a member's chat gets free, the crew changes or a pause passes; a
-//! slow round catches the rest.
+//! queued, a member's chat gets free or asks the user something, the crew
+//! changes or a pause passes; a slow round catches the rest.
 //!
-//! Lock order: the crew's writer lock, then `active`, then the store. The
-//! watch hub reads both the crew and the store, so nothing is sent while
-//! `active` is held.
+//! Lock order: the crew's writer lock, then `active`, then the places, then
+//! what the chats work on, or the store. The watch hub reads both the crew and
+//! the store, so nothing is sent while `active` is held.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -40,17 +41,19 @@ pub use look_back::{LookBack, LookBackError};
 mod moves;
 mod outside;
 pub(crate) use outside::own_work_in;
+mod places;
+pub(crate) use places::{place_for, place_for_turn_in, Taken};
 mod read_mark;
 mod take_back;
 
 use super::live::{self, Live};
 use super::model::{
-    End, Entry, NewTurn, RoomError, Target, Turn, TurnState, Wait, Waiting, WaitsFor,
-    MAX_MENTIONS, MAX_MESSAGE_BYTES,
+    End, Entry, NewTurn, RoomError, Target, Turn, TurnState, Wait, Waiting, WaitsFor, MAX_MENTIONS,
+    MAX_MESSAGE_BYTES,
 };
 use super::sink::RoomsSink;
 use super::store::{RoomStore, Scope};
-use super::watch;
+use super::{watch, who_first};
 use crate::acp::AcpManager;
 use crate::crew::post::{is_paused, OwnedResolver};
 use crate::crew::seats::ended_chats;
@@ -68,9 +71,9 @@ const MAX_WAIT_MS: i64 = 24 * 60 * 60 * 1000;
 /// How long the transcript waits for a turn; the chat goes on after it.
 const MAX_RUN: Duration = Duration::from_secs(2 * 60 * 60);
 
-/// The turn a member is on.
+/// A turn that is taken, until it is over or back in the queue.
 struct Active {
-    turn: String,
+    _place: Taken,
     /// Stops the turn in the member's chat. The row is ended by whoever
     /// cancels it.
     cancel: CancellationToken,
@@ -114,8 +117,9 @@ pub struct RoomsEngine {
     /// The list of groups changed since it was last sent.
     groups_due: Arc<Notify>,
     runtime: OnceLock<tokio::runtime::Handle>,
-    /// By member id.
+    /// By turn id.
     active: Mutex<HashMap<String, Active>>,
+    places: places::Places,
     /// The ends that could not be saved. Each round tries again.
     unsaved: Mutex<Vec<Tried>>,
     /// The groups of the last crew change, to see which ones went.
@@ -161,6 +165,7 @@ impl RoomsEngine {
             groups_due: Arc::default(),
             runtime: OnceLock::new(),
             active: Mutex::default(),
+            places: places::Places::default(),
             unsaved: Mutex::default(),
             uncleared: Mutex::default(),
             deleting: Mutex::default(),
@@ -221,7 +226,7 @@ impl RoomsEngine {
         let mut changed = Vec::new();
         for turn in self.store.open_turns(Scope::All)? {
             if turn.state == TurnState::Running && turn.started_at.is_none() {
-                changed.extend(self.store.requeue(&turn.id, Wait::FOR_THE_HOST, now())?);
+                changed.extend(self.store.requeue(&turn.id, Wait::for_the_host(0), now())?);
             }
         }
         for turn in &changed {
@@ -417,10 +422,8 @@ impl RoomsEngine {
                     Ok(changed) => ended.extend(changed),
                     Err(error) => result = Err(error),
                 }
-                if let Some(running) = active.get(&turn.member_id) {
-                    if running.turn == turn.id {
-                        running.cancel.cancel();
-                    }
+                if let Some(running) = active.get(&turn.id) {
+                    running.cancel.cancel();
                 }
             }
         }
@@ -465,7 +468,7 @@ impl RoomsEngine {
         self.save_again();
         self.end_late();
         let followed = self.follow_up(&self.crew.state());
-        let queued = match self.store.queued() {
+        let mut queued = match self.store.queued() {
             Ok(queued) => queued,
             Err(error) => {
                 log::warn!("[crew-rooms] the queue could not be read: {error}");
@@ -474,8 +477,10 @@ impl RoomsEngine {
         };
         let is_saved = is_clean && followed && self.unsaved.lock().is_empty();
         if queued.is_empty() && is_saved && self.active.lock().is_empty() {
+            self.wake_refused();
             return None;
         }
+        who_first::in_order(&mut queued, Turn::is_by_person);
         // Read after the queue: a turn made for a new hire has it.
         let crew = self.crew.state();
         let mut changed = Vec::new();
@@ -492,6 +497,7 @@ impl RoomsEngine {
             self.wake();
         }
         self.send_changes(&changed);
+        self.wake_refused();
         let pause = crew
             .paused_until
             .and_then(|until| until.checked_sub(now_ms()))
@@ -511,7 +517,7 @@ impl RoomsEngine {
                 turn,
                 match turn.waits_for {
                     Some(WaitsFor::Host) => "no_free_place",
-                    None => "waited_too_long",
+                    Some(WaitsFor::Place(_)) | None => "waited_too_long",
                 },
             );
         }
@@ -519,22 +525,19 @@ impl RoomsEngine {
             return self.store.set_waiting(&turn.id, Waiting::Paused);
         }
         let place = self.place_for(turn)?;
-        let chat = crew.chat_in(member, &place);
-        if chat.is_some_and(|chat| self.sink.is_busy(chat)) {
-            return self.store.set_waiting(&turn.id, Waiting::Busy);
-        }
         let cancel = CancellationToken::new();
         let taken = {
             let mut active = self.active.lock();
-            if active.contains_key(&turn.member_id) {
-                return self.store.set_waiting(&turn.id, Waiting::Busy);
-            }
             // Under the lock: a let-go from here on finds the turn running
             // and stops it. The crew change that took the seat wakes the
             // queue, and the next look ends the turn.
             if seat(&self.crew.state(), turn).is_err() {
                 return Ok(None);
             }
+            let place = match self.take_place(crew, member, turn, &place) {
+                Ok(place) => place,
+                Err(wait) => return self.store.set_waiting(&turn.id, wait),
+            };
             let Some(taken) = self.store.take(&turn.id, now())? else {
                 return Ok(None);
             };
@@ -542,9 +545,9 @@ impl RoomsEngine {
                 return Ok(Some(taken));
             }
             active.insert(
-                turn.member_id.clone(),
+                turn.id.clone(),
                 Active {
-                    turn: turn.id.clone(),
+                    _place: place,
                     cancel: cancel.clone(),
                     unsaved_chat: None,
                 },
@@ -565,7 +568,7 @@ impl RoomsEngine {
         Ok(failed)
     }
 
-    /// Runs a taken turn to its end and frees its member.
+    /// Runs a taken turn to its end and frees its place.
     async fn run(self: Arc<Self>, turn: Turn, cancel: CancellationToken) {
         let freed = self.sink.times_freed();
         let outcome = self.deliver(&turn, &cancel).await;
@@ -579,7 +582,7 @@ impl RoomsEngine {
         };
         let (tried, saved) = {
             let mut active = self.active.lock();
-            let was = active.remove(&turn.member_id);
+            let was = active.remove(&turn.id);
             let tried = Tried {
                 turn: turn.id,
                 chat: was.and_then(|was| was.unsaved_chat),

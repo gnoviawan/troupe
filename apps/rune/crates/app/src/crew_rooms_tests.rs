@@ -686,6 +686,23 @@ fn every_scene_draws_on_a_desktop_and_a_phone() {
 }
 
 #[test]
+fn each_waiting_row_says_what_it_waits_for() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = runtime_with(scene(crew::group_waiting_scene), size);
+        for why in ["Waiting, Raka is working in Launch.", "Waiting, Mia is working in another chat.", "Waiting for a free place, 6 are working."] {
+            assert!(says(&rt, why), "{why} at {size:?}");
+        }
+        update(&mut rt, |s| {
+            let raka = s.crew.members.iter_mut().find(|m| m.id == "raka").expect("Raka");
+            raka.paused = true;
+            let paused = json!({"state": "queued", "waiting": "paused", "startedAt": null});
+            s.apply(room_delta(&json!([turn("t-raka", 90, &paused)])));
+        });
+        assert!(says(&rt, "Waiting, Raka is paused."), "{size:?}");
+    }
+}
+
+#[test]
 fn a_group_turn_in_the_members_own_chat_is_a_marker() {
     let mut s = scene(crew::simple_scene);
     let post = json!({

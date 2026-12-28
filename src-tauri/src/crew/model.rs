@@ -174,6 +174,10 @@ pub struct CrewMember {
     pub initiative: Initiative,
     #[serde(default)]
     pub paused: bool,
+    /// Runs one turn at a time, its personal chat's included, because its app
+    /// allows one login ([`super::rooms::who_first`]).
+    #[serde(default)]
+    pub one_at_a_time: bool,
     /// The member's personal chat. Host-owned: an upsert keeps the stored
     /// value. Its other chats are in [`CrewState::place_chats`].
     #[serde(default)]

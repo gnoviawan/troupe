@@ -13,6 +13,8 @@ mod asking_tests;
 mod group_chats_tests;
 #[path = "moves_tests.rs"]
 mod moves_tests;
+#[path = "places_tests.rs"]
+mod places_tests;
 
 const TITLE: &str = "Check the stock";
 
