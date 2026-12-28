@@ -190,14 +190,16 @@ pub(super) fn told_by_row(s: &State, run: &RoutineRun) -> bool {
     speaks && count_today(s, routine).is_none() && last_failed(routine).is_some_and(|last| last.run_id == run.run_id)
 }
 
-/// Why its app checks fail.
+/// Why its app checks fail, as the line over its buttons says it.
+pub(super) fn failing_reason(s: &State, name: &str, routine: &CrewRoutine) -> Option<String> {
+    let problem = || failed_check(s, routine).and_then(RoutineRun::app_problem);
+    routine.is_failing().then(|| problem().map_or_else(|| NO_REASON.to_owned(), |problem| problem.words(name)))
+}
+
+/// [`failing_reason`] as a line.
 pub(super) fn failing_words(s: &State, t: &'static Tokens, m: &CrewMemberView, routine: &CrewRoutine, key: &str, phone: bool) -> Option<El> {
-    if !routine.is_failing() {
-        return None;
-    }
+    let words = failing_reason(s, &m.name, routine)?;
     let c = &t.colors;
-    let problem = failed_check(s, routine).and_then(RoutineRun::app_problem);
-    let words = problem.map_or_else(|| NO_REASON.to_owned(), |problem| problem.words(&m.name));
     Some(
         row()
             .key(key.to_owned())

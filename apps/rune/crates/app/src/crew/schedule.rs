@@ -417,10 +417,26 @@ pub(super) fn fix_button(s: &State, t: &Tokens, run: &RoutineRun, name: &str, ph
     )
 }
 
+/// Where the words of a phone's row start: past its face of 24 px.
+const FACE_AND_GAP: f32 = 34.0;
+
 /// What stands at the right edge of a row: on a phone one under the other.
 pub(super) fn end(parts: impl IntoIterator<Item = El>, phone: bool) -> El {
     let out = if phone { col().items_end().gap(2.0) } else { row().items_center().gap(8.0) };
     out.shrink_by(0.0).children(parts)
+}
+
+/// `line` with its right edge. The button that puts it right is the last thing there, and on a
+/// phone it has a line of its own under the words.
+pub(super) fn ended(line: El, parts: impl IntoIterator<Item = El>, fix: Option<El>, phone: bool) -> El {
+    if !phone {
+        return line.child(end(parts.into_iter().chain(fix), false));
+    }
+    let line = line.child(end(parts, true));
+    match fix {
+        Some(fix) => col().w_full().radius(8.0).child(line).child(row().w_full().pl(FACE_AND_GAP).pb(6.0).child(fix)),
+        None => line,
+    }
 }
 
 /// With `cut` some of today's runs may be missing.
@@ -478,10 +494,9 @@ fn slot_row(s: &State, t: &'static Tokens, slot: &Slot, day: i64, today: bool, p
     let held = matches!(slot.went, Went::Held | Went::Often { held: true, .. });
     let how = (!phone || today || held).then(|| word(t, words, mark, phone));
     let time = (phone && today).then(|| time(t, at.clone(), true));
-    let out = line(s, t, m, slot.name, at, who, false, phone)
+    let out = ended(line(s, t, m, slot.name, at, who, false, phone), time.into_iter().chain(how), fix, phone)
         .key(format!("crew-schedule-{key}"))
-        .label(label)
-        .child(end(time.into_iter().chain(how).chain(fix), phone));
+        .label(label);
     if let Some(routine) = routine {
         let id = routine.id.clone();
         return Some(pressable(out, t).on_press(move |s: &mut State| s.open_routine(&id)));
