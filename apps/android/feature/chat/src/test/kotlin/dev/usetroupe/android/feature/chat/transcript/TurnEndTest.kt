@@ -138,7 +138,7 @@ class TurnEndTest {
         openRun("Ran 6 commands, a step failed")
         capture("failed-step_open_$theme")
         composeRule.onNodeWithContentDescription("Failed, Ran check-1-4", substring = true).assertIsDisplayed()
-        text("Retry").assertIsDisplayed()
+        text("Try again").assertIsDisplayed()
         text("Ask Claude Code to fix").assertIsDisplayed()
     }
 

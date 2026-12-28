@@ -218,8 +218,8 @@ class DecisionRoomTest {
 
     @Test
     fun aBrowser() = check(
-        Ask("a browser", ComposerFakes.browserConsent, listOf("Allow", "Not now"), question = "Open a browser on this computer?"),
-        Ask("words under a browser", ComposerFakes.browserConsent.copy(draft = typed), listOf("Allow", "Not now"), others = send, question = "Open a browser on this computer?"),
+        Ask("a browser", ComposerFakes.browserConsent, listOf("Allow", "Reject"), question = "Open a browser on this computer?"),
+        Ask("words under a browser", ComposerFakes.browserConsent.copy(draft = typed), listOf("Allow", "Reject"), others = send, question = "Open a browser on this computer?"),
     )
 
     @Test

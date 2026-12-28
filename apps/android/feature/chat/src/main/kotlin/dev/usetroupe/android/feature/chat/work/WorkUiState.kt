@@ -127,7 +127,7 @@ sealed interface WorkEvent {
     /** A changed-file row or an edit step: open that file's full-screen diff. */
     data class OpenChangedFile(val path: String) : WorkEvent
 
-    /** "Retry" on a failed step: send the turn's prompt again. */
+    /** "Try again" on a failed step: send the turn's prompt again. */
     data object RetryTurn : WorkEvent
 
     /** "Ask <agent> to fix" on a failed step: send [text] as a follow-up. */
