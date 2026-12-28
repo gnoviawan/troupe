@@ -3,7 +3,7 @@
 
 use model::crew::CrewMemberView;
 use model::crew_routines::{MAX_ASK_BYTES, clip_bytes};
-use rune::{El, TextEdit, col, el, row, text};
+use rune::{El, TextEdit, col, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
 use theme::icons as i;
@@ -167,7 +167,7 @@ pub(super) fn first_words(m: &CrewMemberView) -> String {
 
 /// The sentence box: a raised one-line field over a foot that says what happens to it. `whom`
 /// begins the foot on a page that is not about one member: it says who sets the routine up, and
-/// picks another.
+/// picks another. While that is all the foot has to say, it stays on one line.
 pub(super) fn ask(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, whom: Option<El>) -> El {
     let c = &t.colors;
     let ui = &s.crew_ui.routines;
@@ -242,7 +242,7 @@ pub(super) fn ask(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool
             .grow(1.0)
             .min_w(180.0)
     });
-    let spacer = note.is_none().then(|| el().grow(1.0).h(1.0).a11y_hidden());
+    let alone = note.is_none();
     // The member may answer with a question instead of a routine: that is in the chat.
     let chat = (ui.ask_note == Some(AskNote::Sent)).then(|| {
         let member = m.id.clone();
@@ -256,11 +256,11 @@ pub(super) fn ask(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool
         .pl(16.0)
         .pr(8.0)
         .gap(8.0)
-        .items_center()
-        .flex_wrap()
+        .items_center();
+    let foot = if alone { foot.justify_between() } else { foot.flex_wrap() };
+    let foot = foot
         .children(whom)
         .children(note)
-        .children(spacer)
         .children(chat)
         .child(
             Button::new("Use a form")
