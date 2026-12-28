@@ -24,6 +24,7 @@ use super::model::{
 };
 use super::open_agents::OpenAgents;
 use super::place::OpenLocks;
+use super::rooms::who_first;
 use super::seats::ChatIndex;
 use super::told::Told;
 use crate::acp::atomic_file;
@@ -74,6 +75,9 @@ pub struct CrewStore {
     chats: Mutex<ChatIndex>,
     pub(super) opening: OpenLocks,
     pub(super) open_agents: OpenAgents,
+    /// How many turns run at once outside the personal chats
+    /// ([`super::rooms::who_first`]).
+    pub(super) turns_at_once: usize,
     pub(super) failed_opens: FailedOpens,
     pub(super) told: Told,
     /// The newest `createdAt` handed out, so a member re-hired in the same
@@ -86,6 +90,17 @@ pub struct CrewStore {
     /// Fields because the store that tests share has room for all of them.
     pub(super) max_members: usize,
     pub(super) max_groups: usize,
+}
+
+/// As many as the memory of this machine allows. A test sets the number it is
+/// about, so none depends on where it runs.
+fn turns_at_once() -> usize {
+    if cfg!(test) {
+        return usize::MAX;
+    }
+    let most = who_first::most_with(crate::machine_memory::total_bytes());
+    log::info!("[crew] up to {most} turns may run at once outside personal chats");
+    most
 }
 
 pub(super) fn now_ms() -> u64 {
@@ -153,6 +168,7 @@ impl CrewStore {
             chats: Mutex::new(ChatIndex::of(&state)),
             opening: OpenLocks::default(),
             open_agents: OpenAgents::here(),
+            turns_at_once: turns_at_once(),
             failed_opens: FailedOpens::default(),
             told: Told::default(),
             last_hire: Mutex::new(

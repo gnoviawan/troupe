@@ -188,25 +188,6 @@ fn a_long_reply_is_cut_at_a_character() {
 }
 
 #[test]
-fn a_persons_turns_come_before_the_hosts() {
-    let (store, _dir) = store();
-    let from_host = NewTurn {
-        cause: Cause::Handoff,
-        ..NewTurn::on_message(GROUP, "a-request", target("ana"))
-    };
-    let host = store.queue(&from_host, 1).unwrap();
-    let first = post(&store, "First", &["ana"], 2).remove(1);
-    let second = post(&store, "Second", &["ana"], 3).remove(1);
-    let order: Vec<String> = store
-        .queued()
-        .unwrap()
-        .into_iter()
-        .map(|turn| turn.id)
-        .collect();
-    assert_eq!(order, [first, second, host.id]);
-}
-
-#[test]
 fn a_member_reads_what_it_missed_since_its_last_turn() {
     let (store, _dir) = store();
     post(&store, "Hello all", &[], 1);

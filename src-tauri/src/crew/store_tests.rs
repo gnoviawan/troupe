@@ -31,6 +31,7 @@ pub(super) fn member(id: &str) -> CrewMember {
         notify: Notify::default(),
         initiative: Initiative::default(),
         paused: false,
+        one_at_a_time: false,
         chat_id: None,
         created_at: 0,
     }

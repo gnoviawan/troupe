@@ -32,6 +32,7 @@ pub use look_back::{By, Look, Piece, PieceId};
 mod outside;
 mod take_back;
 pub use take_back::TakeBack;
+mod waits;
 
 use super::model::{
     chat_turn_id, Cause, End, Entry, Message, NewTurn, Target, Turn, TurnState, Wait,
@@ -147,6 +148,14 @@ ALTER TABLE entry ADD COLUMN waits_for TEXT;
     // The other places of its member that a group's turn looked in.
     r#"
 ALTER TABLE entry ADD COLUMN looked_json TEXT;
+"#,
+    // Where the member of a busy turn works, `null` for a place that is not
+    // named, and how many work on a full host. They stay when the turn no
+    // longer waits: only a waiting one is read with them. `waits_for` keeps its
+    // one word, because an older host cannot read another.
+    r#"
+ALTER TABLE entry ADD COLUMN waits_in_json TEXT;
+ALTER TABLE entry ADD COLUMN working INTEGER;
 "#,
 ];
 
@@ -329,14 +338,12 @@ impl RoomStore {
             .optional()
     }
 
-    /// Every queued turn in the order they should start: a person's first,
-    /// then the oldest.
+    /// Every queued turn, the oldest first. Who of them goes first is in
+    /// [`super::who_first`].
     pub fn queued(&self) -> Result<Vec<Turn>> {
         let db = self.db.lock();
-        let mut query = db.prepare_cached(
-            "SELECT * FROM entry WHERE state = 'queued'
-             ORDER BY cause NOT IN ('message', 'continue'), seq",
-        )?;
+        let mut query =
+            db.prepare_cached("SELECT * FROM entry WHERE state = 'queued' ORDER BY seq")?;
         let turns = query.query_map([], read_turn_row)?.collect();
         turns
     }
@@ -438,26 +445,16 @@ impl RoomStore {
         let wait = wait.into();
         self.change_and(
             id,
-            "state = 'queued', waiting = ?3, waits_for = ?4, started_at = NULL",
+            "state = 'queued', waiting = ?3, waits_for = ?4, waits_in_json = ?5, working = ?6,
+             started_at = NULL",
             "state = 'running'",
             &[
                 &wire_name(&wait.waiting),
-                &wait.waits_for.as_ref().map(wire_name),
+                &waits::host(&wait),
+                &waits::place(&wait),
+                &wait.working,
             ],
             |tx, turn| hand_offs::give_back(tx, turn, now),
-        )
-    }
-
-    pub fn set_waiting(&self, id: &str, wait: impl Into<Wait>) -> Result<Option<Turn>> {
-        let wait = wait.into();
-        self.change(
-            id,
-            "waiting = ?3, waits_for = ?4",
-            "state = 'queued' AND (waiting IS NOT ?3 OR waits_for IS NOT ?4)",
-            &[
-                &wire_name(&wait.waiting),
-                &wait.waits_for.as_ref().map(wire_name),
-            ],
         )
     }
 
@@ -760,6 +757,7 @@ fn read_entry(row: &Row<'_>) -> Result<Entry> {
 }
 
 fn read_turn_row(row: &Row<'_>) -> Result<Turn> {
+    let wait = waits::read(row)?;
     Ok(Turn {
         id: row.get("id")?,
         seq: row.get("seq")?,
@@ -779,8 +777,9 @@ fn read_turn_row(row: &Row<'_>) -> Result<Turn> {
         text: row.get("text")?,
         truncated: row.get("truncated")?,
         state: word(row, "state")?.unwrap_or(TurnState::Failed),
-        waiting: word(row, "waiting")?,
-        waits_for: word(row, "waits_for")?,
+        waiting: wait.as_ref().map(|wait| wait.waiting),
+        working: wait.as_ref().and_then(|wait| wait.working),
+        waits_for: wait.and_then(|wait| wait.waits_for),
         reason: row.get("reason")?,
         question: parse(row, "question_json")?,
         can_continue: row.get("can_continue")?,

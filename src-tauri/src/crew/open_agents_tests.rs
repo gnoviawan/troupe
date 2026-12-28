@@ -114,18 +114,14 @@ async fn the_agent_that_is_idle_the_longest_is_closed_first() {
     assert!(shop.is_open(&ana) && shop.is_open(&cleo));
 }
 
+type Edit = fn(&mut AgentActivity);
+
 #[tokio::test]
 async fn an_agent_at_work_is_never_closed() {
-    type Edit = fn(&mut AgentActivity);
-    let cases: [(&str, Edit); 9] = [
+    let cases: [(&str, Edit); 4] = [
         ("a turn", |a| a.active_turns = 1),
-        ("an approval", |a| a.pending_permissions = 1),
-        ("a question", |a| a.pending_questions = 1),
-        ("a form", |a| a.pending_elicitations = 1),
         ("a sub-agent", |a| a.running_subagents = 1),
         ("a Troupe sub-agent", |a| a.running_orchestrated_runs = 1),
-        ("a command", |a| a.running_background_commands = 1),
-        ("a terminal", |a| a.running_terminals = 1),
         ("work outside a turn", |a| a.unprompted_sessions = 1),
     ];
     for (what, begin) in cases {
@@ -144,34 +140,63 @@ async fn an_agent_at_work_is_never_closed() {
     }
 }
 
-/// One that waits for an answer nobody gives, left a server running or hangs
-/// would hold up every other member for a day.
+/// One that waits for an answer nobody gives, or left a server running, would
+/// hold up every other member for a day.
 #[tokio::test]
-async fn an_agent_at_work_without_a_sign_of_life_lends_its_place() {
-    let shop = Shop::with_room_for(1);
-    let almost = SILENT_AFTER.as_secs() - 60;
-    let (ana, record) = shop.open("ana", almost);
-    record.activity.lock().pending_permissions = 1;
-    assert_eq!(shop.room("ben").await.unwrap_err(), NoRoom);
-
-    record.activity.lock().last_active_at -= Duration::from_secs(60);
-    let ben = shop.room("ben").await.unwrap();
-    assert!(ben.is_some());
-    assert!(shop.is_open(&ana), "its work goes on");
-    // Twice the limit is the most, however many are silent.
-    assert_eq!(shop.room("cleo").await.unwrap_err(), NoRoom);
+async fn an_agent_whose_turn_does_not_go_on_lends_its_place_at_once() {
+    let cases: [(&str, Edit); 5] = [
+        ("an approval", |a| {
+            (a.active_turns, a.pending_permissions) = (1, 1);
+        }),
+        ("a question", |a| {
+            (a.active_turns, a.pending_questions) = (1, 1);
+        }),
+        ("a form", |a| {
+            (a.active_turns, a.pending_elicitations) = (1, 1);
+        }),
+        ("a command", |a| a.running_background_commands = 1),
+        ("a terminal", |a| a.running_terminals = 1),
+    ];
+    for (what, begin) in cases {
+        let shop = Shop::with_room_for(1);
+        let (ana, record) = shop.open("ana", 0);
+        begin(&mut record.activity.lock());
+        let _ben = shop.room("ben").await.expect(what);
+        assert!(shop.is_open(&ana), "{what}: its work goes on");
+        // It lent one place, and Ben starts in it.
+        assert_eq!(shop.room("cleo").await.unwrap_err(), NoRoom, "{what}");
+    }
 }
 
-/// Two places, and only one of the agents that have them is silent.
 #[tokio::test]
-async fn a_silent_agent_lends_one_place_and_not_more() {
-    let shop = Shop::with_room_for(2);
-    for (member, idle) in [("ana", SILENT_AFTER.as_secs()), ("ben", 0)] {
-        let (_, record) = shop.open(member, idle);
-        record.activity.lock().active_turns = 1;
+async fn an_agent_whose_turn_hangs_lends_its_place_after_two_hours() {
+    let shop = Shop::with_room_for(1);
+    let (_, record) = shop.open("ana", 0);
+    let mut activity = record.activity.lock();
+    activity.active_turns = 1;
+    let since = activity.last_active_at;
+    assert!(!lends(
+        &activity,
+        since + HANGS_AFTER - Duration::from_secs(1)
+    ));
+    assert!(lends(&activity, since + HANGS_AFTER));
+}
+
+#[tokio::test]
+async fn six_open_approvals_stop_nobody_and_a_seventh_does_on_a_full_host() {
+    let shop = Shop::with_room_for(1);
+    let asks = |chat: String| {
+        shop.store.chat_in_group("ana", SHOP, &chat);
+        let (_, record) = agent_with(&shop.acp, &chat, 0);
+        record.activity.lock().pending_permissions = 1;
+    };
+    for n in 0..6 {
+        asks(format!("shop-ana-{n}"));
     }
-    let _cleo = shop.room("cleo").await.unwrap();
-    assert_eq!(shop.room("dan").await.unwrap_err(), NoRoom);
+    drop(shop.room("ben").await.unwrap().expect("a place"));
+    asks("shop-ana-6".to_string());
+    assert_eq!(shop.room("ben").await.unwrap_err(), NoRoom);
+    assert_eq!(shop.acp.list_agents().len(), 7, "none was closed");
 }
 
 /// The turn begins after the agent was found idle.

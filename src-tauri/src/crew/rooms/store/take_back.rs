@@ -112,6 +112,8 @@ fn end_turns(tx: &Transaction<'_>, id: &str, now: i64) -> Result<Vec<Turn>> {
         turn.rev = next_rev(tx)?;
         turn.state = TurnState::Stopped;
         turn.waiting = None;
+        turn.waits_for = None;
+        turn.working = None;
         turn.finished_at = turn.finished_at.or(Some(now));
     }
     tx.execute(
