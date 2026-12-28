@@ -81,13 +81,13 @@ fun ConnectorsScreen(
 @Composable
 fun ConnectorUnknownScreen(state: ConnectorsUi, onBack: () -> Unit) = SettingsListFrame(ConnectorsCopy.TITLE, onBack) { item { WhyUnknown(state) } }
 
-/** Reading the list is quick on a computer that is there, so nothing says "Loading". */
 @Composable
 private fun WhyUnknown(state: ConnectorsUi) {
     val computer = state.computer
     when {
         state.list == ConnectorListUi.Unreadable -> RowNote(ConnectorsCopy.UNREADABLE.of(computer?.name))
         computer?.status == ComputerStatus.Offline -> RowNote(ConnectorsCopy.AWAY.of(computer.name))
+        computer != null -> Coming(ConnectorsCopy.LOADING, ConnectorsCopy.WAITS.of(computer.name))
     }
 }
 
