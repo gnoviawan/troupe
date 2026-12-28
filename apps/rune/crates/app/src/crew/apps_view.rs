@@ -15,6 +15,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Spinner, Switch, SwitchSize};
 
 use super::apps::{AppState, Tab};
+use super::page::Page;
 use crate::State;
 use crate::mcp_catalog::CatalogStatus;
 use crate::settings_mcp::id_of;
@@ -432,7 +433,7 @@ fn back_link(t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
         .on_press(|s: &mut State| s.crew_apps_back())
 }
 
-pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> El {
+pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
     let c = &t.colors;
     let pad = if phone { 16.0 } else { 56.0 };
     let width = if phone { 0.0 } else { (s.crew_ui.pane_width.get() - 2.0 * pad).min(COLUMN) };
@@ -485,13 +486,12 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> El {
         .child(page)
         .scroll(rune::ScrollSpec { stick_bottom: false })
         .thin_bar(t);
-    let pane = col().key("crew-apps-page").grow(1.0).w_full().min_h(0.0);
+    let page = Page::new("crew-apps-page").child(scroller);
     if phone {
-        return pane.child(scroller);
+        return page;
     }
-    // The space above the title moves the window, as the other pages' top bars do.
-    pane.child(row().w_full().h(40.0).px(pad).items_center().children(member.map(|m| back_link(t, m, phone))).child(el().grow(1.0).h_full().window_drag()))
-        .child(scroller)
+    let bar = row().w_full().h(ui::shell::TOP_ROW).px(pad).items_center().children(member.map(|m| back_link(t, m, phone)));
+    page.bar(bar.child(el().grow(1.0).h_full().window_drag()))
 }
 
 fn for_member(t: &Tokens, m: &CrewMemberView, phone: bool) -> El {

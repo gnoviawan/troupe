@@ -84,6 +84,8 @@ pub struct Ui {
     pub mutation_pending: bool,
     /// How wide the desktop main pane is this frame, for a page that splits only with room.
     pub(crate) pane_width: std::cell::Cell<f32>,
+    /// What the window's own buttons leave of that width for the pane's top bar.
+    pub(crate) bar_width: std::cell::Cell<f32>,
     /// The Code rail request that may open a tab after its matched reply.
     pub code_open: Option<(String, u64)>,
     pub collapse_pending: bool,
