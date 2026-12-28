@@ -274,7 +274,8 @@ class SheetLayerTest {
     private fun SemanticsNodeInteraction.isRead(): Boolean {
         val id = fetchSemanticsNode().id
         val view = (composeRule.onRoot().fetchSemanticsNode().root as ViewRootForTest).view
-        return composeRule.runOnIdle { view.accessibilityNodeProvider.createAccessibilityNodeInfo(id) != null }
+        // With accessibility off, as in a test, a node that is left out comes back empty and not as null.
+        return composeRule.runOnIdle { view.accessibilityNodeProvider.createAccessibilityNodeInfo(id)?.className != null }
     }
 
     @Test
