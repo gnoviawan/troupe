@@ -269,12 +269,25 @@ pub(super) fn host_started(db: &Connection) -> Result<()> {
     tx.commit()
 }
 
+/// The jobs `which`, without those that cannot be read: a newer host may have
+/// left one, and the others and the groups do not go with it.
 fn read_all(db: &Connection, which: &str, key: &dyn rusqlite::ToSql) -> Result<Vec<Work>> {
     let mut query = db.prepare_cached(&format!(
-        "SELECT work_json FROM work WHERE {which} ORDER BY seq"
+        "SELECT id, work_json FROM work WHERE {which} ORDER BY seq"
     ))?;
-    let works = query.query_map(params![key], read)?.collect();
-    works
+    let mut rows = query.query(params![key])?;
+    let mut works = Vec::new();
+    while let Some(row) = rows.next()? {
+        match read(row) {
+            Ok(work) => works.push(work),
+            // Without the error, which may quote the job.
+            Err(_) => {
+                let id: String = row.get("id")?;
+                log::warn!("[crew-rooms] work {id} of another version is left out");
+            }
+        }
+    }
+    Ok(works)
 }
 
 /// A job a newer host left in a state this one does not know stands still.

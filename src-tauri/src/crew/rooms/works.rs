@@ -67,11 +67,13 @@ pub enum Wish {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LastLook {
-    #[default]
-    No,
     /// The round that comes next or runs is the last look.
     Due,
     Made,
+    /// Also for the word of a newer host.
+    #[default]
+    #[serde(other)]
+    No,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

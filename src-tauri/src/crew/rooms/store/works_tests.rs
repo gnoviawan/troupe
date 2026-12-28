@@ -6,7 +6,7 @@ use troupe_protocol::ws::{CrewWorkAnswer, CrewWorkPhase};
 use super::*;
 use crate::crew::rooms::store::{DB_FILE_NAME, MIGRATIONS};
 use crate::crew::rooms::works::tests::{by_words, in_round, new_work, told};
-use crate::crew::rooms::works::TurnBy;
+use crate::crew::rooms::works::{LastLook, TurnBy};
 
 fn open(dir: &tempfile::TempDir) -> RoomStore {
     RoomStore::open(&dir.path().join(DB_FILE_NAME)).unwrap()
@@ -66,6 +66,29 @@ fn a_job_with_words_of_a_newer_host_stands_still_and_can_go_on() {
     assert_eq!(read.card().progress(), (1, 3));
     let answers = [CrewWorkAnswer::GoOn, CrewWorkAnswer::Stop];
     assert_eq!(read.answers(), answers);
+}
+
+#[test]
+fn a_job_that_cannot_be_read_takes_nothing_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir);
+    for chat in ["broken", "newer"] {
+        add(&store, new_work(told(chat, "answer", by_words()))).unwrap();
+    }
+    store
+        .db
+        .lock()
+        .execute_batch(
+            "UPDATE work SET work_json = json_remove(work_json, '$.goal') WHERE chat_id = 'broken';
+             UPDATE work SET work_json = json_set(work_json, '$.lastLook', 'twice')
+                 WHERE chat_id = 'newer';",
+        )
+        .unwrap();
+    drop(store);
+
+    let works = open(&dir).works().unwrap();
+    assert_eq!(works.len(), 1);
+    assert_eq!(works[0].last_look, LastLook::No);
 }
 
 #[test]

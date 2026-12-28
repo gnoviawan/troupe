@@ -216,8 +216,6 @@ CREATE TABLE work (
     work_json TEXT NOT NULL
 );
 CREATE UNIQUE INDEX idx_work_running ON work(chat_id) WHERE state IN ('working', 'waiting');
-CREATE INDEX idx_work_chat ON work(chat_id);
-CREATE INDEX idx_work_state ON work(state, rev);
 CREATE TABLE work_shown (
     id INTEGER PRIMARY KEY CHECK (id = 0),
     at INTEGER NOT NULL
@@ -302,7 +300,10 @@ impl RoomStore {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         migrate(&db)?;
         fill_posted_rev(&db)?;
-        works::host_started(&db)?;
+        // The groups are read without the jobs, but not the other way round.
+        if let Err(error) = works::host_started(&db) {
+            log::warn!("[crew-rooms] the works of the host before are as it left them: {error}");
+        }
         log::info!("[crew-rooms] store opened");
         Ok(Self {
             db: Mutex::new(db),
