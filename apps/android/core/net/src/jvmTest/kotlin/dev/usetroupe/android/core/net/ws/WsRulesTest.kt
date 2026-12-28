@@ -95,6 +95,8 @@ class WsRulesTest {
         assertEquals(10_000L, timing.replyBudgetMs(WsRequestType.Watch))
         assertEquals(90_000L, timing.replyBudgetMs(WsRequestType.CreateSession))
         assertEquals(150_000L, timing.replyBudgetMs(WsRequestType.SpawnAgent))
+        assertEquals(330_000L, timing.replyBudgetMs(WsRequestType("install_acp_agent")))
+        assertNull("the person takes as long as they need", timing.replyBudgetMs(WsRequestType("authenticate_agent")))
         assertEquals(60_000L, timing.replyBudgetMs(WsRequestType.Ping))
     }
 

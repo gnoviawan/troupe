@@ -54,6 +54,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -230,7 +231,11 @@ internal fun MarkText(letters: String, style: TextStyle, color: Color) {
 /** The body of a sheet that holds a form: its fields start 20dp from the side. */
 internal val FormSheetPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp)
 
-/** A text field of a form: at least 44dp, 16/24 text, a border. */
+/**
+ * A text field of a form: at least 44dp, 16/24 text, a border.
+ *
+ * @param secret a pasted code or address: the keyboard neither corrects nor remembers it
+ */
 @Composable
 internal fun SettingsField(
     value: String,
@@ -239,6 +244,7 @@ internal fun SettingsField(
     placeholder: String? = null,
     enabled: Boolean = true,
     singleLine: Boolean = true,
+    secret: Boolean = false,
     onSubmit: (() -> Unit)? = null,
 ) {
     val colors = TroupeTheme.colors
@@ -252,7 +258,9 @@ internal fun SettingsField(
         textStyle = type.field.copy(color = colors.foreground),
         cursorBrush = SolidColor(colors.foreground),
         keyboardOptions = KeyboardOptions(
-            capitalization = KeyboardCapitalization.Sentences,
+            capitalization = if (secret) KeyboardCapitalization.None else KeyboardCapitalization.Sentences,
+            autoCorrectEnabled = if (secret) false else null,
+            keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text,
             imeAction = if (singleLine) ImeAction.Done else ImeAction.Default,
         ),
         keyboardActions = KeyboardActions(onDone = { onSubmit?.invoke() }),

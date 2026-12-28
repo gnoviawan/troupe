@@ -1,5 +1,6 @@
 package dev.usetroupe.android.nav
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -14,12 +15,16 @@ import dev.usetroupe.android.feature.settings.AccountScreen
 import dev.usetroupe.android.feature.settings.SettingsEvent
 import dev.usetroupe.android.feature.settings.SettingsLink
 import dev.usetroupe.android.feature.settings.SettingsScreen
+import dev.usetroupe.android.feature.settings.accounts.ProjectAccountRows
+import dev.usetroupe.android.feature.settings.accounts.ProjectAccountSheet
 import dev.usetroupe.android.feature.settings.projects.ProjectNotThereYetScreen
 import dev.usetroupe.android.feature.settings.projects.ProjectScreen
 import dev.usetroupe.android.feature.settings.projects.ProjectsScreen
 import dev.usetroupe.android.feature.settings.skills.SkillsScreen
+import dev.usetroupe.android.ui.AccountsMapping
 import dev.usetroupe.android.ui.ComputerRowSource
 import dev.usetroupe.android.ui.DevicesMapping
+import dev.usetroupe.android.ui.ProjectAccountsViewModel
 import dev.usetroupe.android.ui.ProjectsViewModel
 import dev.usetroupe.android.ui.SettingsMapping
 import dev.usetroupe.android.ui.SettingsNav
@@ -45,6 +50,13 @@ sealed interface SettingsRoute : Route {
     data object Projects : SettingsRoute
 
     data class Project(val id: String) : SettingsRoute
+
+    /** These three open from outside Settings too: `app.nav.push(SettingsRoute.Accounts)`. */
+    data object Agents : SettingsRoute
+
+    data object Accounts : SettingsRoute
+
+    data object Subagents : SettingsRoute
 }
 
 internal val settingsScreens = listOf(
@@ -54,6 +66,9 @@ internal val settingsScreens = listOf(
     screen("settings-skills", SettingsRoute.Skills),
     screen("settings-projects", SettingsRoute.Projects),
     screen<SettingsRoute.Project>("settings-project", { it.id }) { id -> id.takeIf { it.isNotEmpty() }?.let(SettingsRoute::Project) },
+    screen("settings-agents", SettingsRoute.Agents),
+    screen("settings-accounts", SettingsRoute.Accounts),
+    screen("settings-subagents", SettingsRoute.Subagents),
 )
 
 /**
@@ -65,6 +80,9 @@ internal val settingsScreens = listOf(
 internal class LinkedPage(val route: Route, val row: ComputerRowSource? = null)
 
 internal val linkedPages: Map<SettingsLink, LinkedPage> = mapOf(
+    SettingsLink.Agents to LinkedPage(SettingsRoute.Agents, AccountsMapping.agentsRow),
+    SettingsLink.Accounts to LinkedPage(SettingsRoute.Accounts, AccountsMapping.accountsRow),
+    SettingsLink.Subagents to LinkedPage(SettingsRoute.Subagents, AccountsMapping.subagentsRow),
     SettingsLink.Skills to LinkedPage(SettingsRoute.Skills, SettingsMapping.skillsRow),
     SettingsLink.Projects to LinkedPage(SettingsRoute.Projects, SettingsMapping.projectsRow),
     SettingsLink.Devices to LinkedPage(HostsRoute.Devices, DevicesMapping.settingsRow),
@@ -105,6 +123,9 @@ internal fun SettingsPage(app: NavScope, route: SettingsRoute) {
             )
         }
         is SettingsRoute.Project -> ProjectPage(app, route.id)
+        SettingsRoute.Agents -> AgentsPage(app)
+        SettingsRoute.Accounts -> AccountsPage(app)
+        SettingsRoute.Subagents -> SubagentsPage(app)
     }
 }
 
@@ -152,11 +173,24 @@ private fun ProjectPage(app: NavScope, id: String) {
     if (state.projects == null) {
         ProjectNotThereYetScreen(state, onBack = app.nav::pop)
     } else if (project != null) {
-        ProjectScreen(state, project, onBack = app.nav::pop, onAskForAccess = { askForAccess(app) }, onEvent = projects::onEvent)
+        val accounts = viewModel { ProjectAccountsViewModel(app.vms.settings.workspace) }
+        val logins by accounts.state.collectAsStateWithLifecycle()
+        LaunchedEffect(id) { accounts.show(id) }
+        Box {
+            ProjectScreen(
+                state,
+                project,
+                onBack = app.nav::pop,
+                onAskForAccess = { askForAccess(app) },
+                accounts = { ProjectAccountRows(logins, state.computer?.canChange == true, accounts::onEvent) },
+                onEvent = projects::onEvent,
+            )
+            ProjectAccountSheet(logins, accounts::onEvent)
+        }
     } else {
         // Archived or removed on the computer, or another computer is in use now.
         LaunchedEffect(Unit) { app.nav.pop() }
     }
 }
 
-private fun askForAccess(app: NavScope) = app.vms.settings.onEvent(SettingsEvent.AskForAccess)
+internal fun askForAccess(app: NavScope) = app.vms.settings.onEvent(SettingsEvent.AskForAccess)
