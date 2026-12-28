@@ -1,13 +1,29 @@
 package dev.usetroupe.android.core.design
 
 /** [text] with each character that a font draws nothing for as its code: `\u202E`. */
-fun visible(text: String): String = buildString {
+fun visible(text: String): String = spelled(text) { hidden(it) }
+
+/**
+ * What runs, with each character that shows nothing, turns the text around or only looks like a space as its
+ * code: what is read here is what is allowed. A tab stays one. Prose goes through [visible]: some languages
+ * write with these spaces.
+ */
+fun commandToRead(command: String): String = spelled(command) { it != '\t'.code && (hidden(it) || isOddSpace(it)) }
+
+/** Whether [point] looks like a space and is none to a shell: U+00A0, U+3000, the empty Braille pattern, the Hangul fillers. */
+fun isOddSpace(point: Int): Boolean =
+    point != ' '.code && Character.getType(point).toByte() == Character.SPACE_SEPARATOR || point in BLANKS
+
+private val BLANKS = setOf(0x2800, 0x115F, 0x1160, 0x3164, 0xFFA0)
+
+private fun hidden(point: Int): Boolean = point != '\n'.code && when (Character.getType(point).toByte()) {
+    Character.CONTROL, Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR -> true
+    else -> false
+}
+
+private inline fun spelled(text: String, asCode: (Int) -> Boolean): String = buildString {
     for (point in text.codePoints()) {
-        val hidden = point != '\n'.code && when (Character.getType(point).toByte()) {
-            Character.CONTROL, Character.FORMAT, Character.LINE_SEPARATOR, Character.PARAGRAPH_SEPARATOR -> true
-            else -> false
-        }
-        if (hidden) append("\\u").append(point.toString(16).uppercase().padStart(4, '0')) else appendCodePoint(point)
+        if (asCode(point)) append("\\u").append(point.toString(16).uppercase().padStart(4, '0')) else appendCodePoint(point)
     }
 }
 

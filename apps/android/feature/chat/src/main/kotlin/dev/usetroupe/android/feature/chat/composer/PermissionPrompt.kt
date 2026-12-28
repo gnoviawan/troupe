@@ -48,6 +48,7 @@ import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.commandToRead
 import dev.usetroupe.android.core.design.fadeEnd
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.core.design.visible
@@ -172,12 +173,6 @@ internal fun ShowAllRow(label: String, onClick: () -> Unit) {
         Text(label, style = TroupeTheme.typography.control, color = ink)
     }
 }
-
-/**
- * What runs, with each character that shows nothing or turns the text around as its code: what is read here is
- * what is allowed. A tab stays one.
- */
-internal fun commandToRead(command: String): String = command.split('\t').joinToString("\t") { visible(it) }
 
 private fun firstLine(command: String) = command.trim().lineSequence().first().take(120)
 
