@@ -1,0 +1,143 @@
+//! Activity as a person reads it: the days, the search, equal rows in one line, and the place in a
+//! chat that a row opens.
+
+use model::crew::CrewPage;
+use model::crew_activity::Filter;
+use rune::Runtime;
+use serde_json::json;
+
+use crate::crew::routines::RunsOf;
+use crate::tests::{present, runtime_with, tap};
+use crate::{State, crew};
+
+const DESKTOP: (f32, f32) = (1440.0, 900.0);
+const PHONE: (f32, f32) = (390.0, 844.0);
+
+fn open(scene: fn(&mut State), size: (f32, f32)) -> Runtime<State> {
+    let mut s = State::default();
+    scene(&mut s);
+    runtime_with(s, size)
+}
+
+fn says(rt: &Runtime<State>, words: &str) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(words))
+}
+
+/// The box of the element keyed `key`: left, top, right, bottom.
+fn sides(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+    let found = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key));
+    let [x, y, w, h] = found.unwrap_or_else(|| panic!("no element keyed {key}")).rect;
+    [x, y, x + w, y + h]
+}
+
+#[test]
+fn the_rows_stand_under_their_days_newest_first() {
+    let rt = open(crew::activity_scene, DESKTOP);
+    let top = |words: &str| {
+        let found = rt.elements().into_iter().find(|e| !e.exiting && e.role == "heading" && e.text.as_deref() == Some(words));
+        found.unwrap_or_else(|| panic!("no heading {words}")).rect[1]
+    };
+    assert!(top("Today") < top("Yesterday"));
+    assert!(top("Yesterday") < sides(&rt, "crew-activity-r3")[1], "what failed yesterday");
+    assert!(sides(&rt, "crew-activity-r1")[3] < top("Yesterday"), "what ran this morning");
+    assert!(says(&rt, "“When a customer emails” didn't finish") && says(&rt, "Leo finished “Morning inbox sweep”"));
+}
+
+#[test]
+fn a_search_looks_through_names_titles_and_details_and_ends_in_one_press() {
+    let words = |words: &str| {
+        let mut s = State::default();
+        crew::activity_scene(&mut s);
+        s.crew_ui.feeds.activity.search = rune::TextEdit::new(words);
+        runtime_with(s, DESKTOP)
+    };
+    let rt = words("CUSTOMER emails");
+    assert!(present(&rt, "crew-activity-r3") && !present(&rt, "crew-activity-r4"));
+    let rt = words("bima");
+    assert!(present(&rt, "crew-activity-yes-bima") && !present(&rt, "crew-activity-r3"));
+    let rt = words("42 emails");
+    assert!(present(&rt, "crew-activity-r1") && !present(&rt, "crew-activity-yes-bima"));
+
+    let mut rt = open(crew::activity_no_match_scene, DESKTOP);
+    assert!(says(&rt, "Nothing matches “invoice from Pak Budi” in the last 7 days."));
+    tap(&mut rt, "crew-activity-show-all");
+    assert!(present(&rt, "crew-activity-r1") && rt.state.crew_ui.feeds.activity.search.text.is_empty());
+}
+
+#[test]
+fn an_empty_filter_leads_back_to_everything() {
+    let mut s = State::default();
+    crew::activity_failed_scene(&mut s);
+    s.crew_ui.routines.fill(RunsOf::Week, &json!({"runs": []}));
+    let mut rt = runtime_with(s, PHONE);
+    assert!(says(&rt, "Nothing failed in the last 7 days."));
+    tap(&mut rt, "crew-activity-show-all");
+    assert_eq!(rt.state.crew_ui.feeds.filter, Filter::All);
+    assert!(present(&rt, "crew-activity-auto-leo") && !present(&rt, "crew-activity-show-all"));
+}
+
+#[test]
+fn equal_rows_of_one_hour_are_one_line_that_opens() {
+    let mut rt = open(crew::activity_scene, DESKTOP);
+    assert!(says(&rt, "6 times") && !present(&rt, "crew-activity-e3"));
+    let titles = |rt: &Runtime<State>| {
+        rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some("Leo finished “When a customer emails”")).count()
+    };
+    assert_eq!(titles(&rt), 1);
+    tap(&mut rt, "crew-activity-times-e1");
+    for n in 1..=6 {
+        assert!(present(&rt, &format!("crew-activity-e{n}")), "run {n}");
+    }
+    assert_eq!(titles(&rt), 1, "what they have in common is said once");
+    tap(&mut rt, "crew-activity-times-e1");
+    assert!(!present(&rt, "crew-activity-e3"));
+}
+
+#[test]
+fn a_row_keeps_its_button_in_reach_and_off_its_words() {
+    for (size, height) in [(DESKTOP, 28.0), (PHONE, 44.0)] {
+        let rt = open(crew::activity_scene, size);
+        let (row, fix) = (sides(&rt, "crew-activity-open-r3"), sides(&rt, "crew-activity-do-r3"));
+        let why = sides(&rt, "crew-activity-detail-r3");
+        assert!(fix[3] - fix[1] >= height, "{size:?}: {fix:?}");
+        assert!(why[2] <= fix[0] && fix[2] <= row[2] && fix[3] <= row[3], "{size:?}: {why:?} {fix:?} {row:?}");
+        let field = sides(&rt, "crew-activity-search");
+        assert!(field[2] <= sides(&rt, "crew-activity-member")[0], "the search is left of whose it is: {size:?}");
+    }
+}
+
+#[test]
+fn a_run_opens_its_chat_where_it_ran() {
+    let mut s = State::default();
+    crew::marker_simple_scene(&mut s);
+    // The run was long ago: everything said since is under it.
+    let said = s.session.chat.acp.messages.get_mut("crew-mia").expect("her chat");
+    said.extend((0..60).map(|n| {
+        let words = format!("Answer {n}, in a line of its own.");
+        let message = json!({
+            "id": format!("later-{n}"), "role": "agent", "blocks": [{"type": "text", "text": words}],
+            "streaming": false, "timestamp": 10.0 + f64::from(n),
+        });
+        serde_json::from_value(message).expect("a message")
+    }));
+    s.crew_routines_watched(&json!({"routines": []}));
+    let now = crate::ids::now_ms() as i64;
+    let run = json!({
+        "runId": "r1", "routineId": "sweep", "memberId": "mia", "routineName": "Morning inbox sweep", "status": "succeeded",
+        "scheduledFor": now, "startedAt": now, "finishedAt": now, "chatId": "crew-mia",
+    });
+    s.crew_ui.routines.fill(RunsOf::Week, &json!({"runs": [run]}));
+    s.open_crew_page(CrewPage::Activity);
+    let mut rt = runtime_with(s, DESKTOP);
+    tap(&mut rt, "crew-activity-open-r1");
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Member { id: "mia".into() });
+    let marker = "crew-routine-marker-turn:routine-r1";
+    assert!(sides(&rt, marker)[3] < 0.0, "a chat opens at its end");
+    // The test runtime has no poll of its own.
+    for _ in 0..3 {
+        rt.update_if(|s, tx| s.crew_activity_poll(tx));
+        rt.frame(0.016);
+    }
+    let [_, top, _, bottom] = sides(&rt, marker);
+    assert!(top >= 0.0 && bottom <= DESKTOP.1, "the run is on screen: {top} to {bottom}");
+}

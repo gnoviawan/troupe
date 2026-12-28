@@ -458,7 +458,7 @@ impl State {
         self.raw_call_with("crew_routines", json!({}), |call| Pending::Crew(Call::Routine(Act::Refresh, call)));
     }
 
-    /// "Set it up yourself": the dialog with nothing in it.
+    /// "Use a form": the dialog with nothing in it.
     pub(crate) fn new_routine(&mut self, member: &str) {
         if !self.unpark_routine(|draft| draft.routine.is_none() && draft.member == member) {
             self.crew_ui.routines.dialog = Some(Draft::new(member, now_ms() as i64));

@@ -252,6 +252,8 @@ mod crew_routines_tests;
 #[cfg(test)]
 mod crew_schedule_tests;
 #[cfg(test)]
+mod crew_activity_tests;
+#[cfg(test)]
 mod crew_page_switch_tests;
 #[cfg(test)]
 mod crew_shell_tests;
@@ -1470,6 +1472,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.about_tab_poll(tx);
     changed |= state.crew_rooms_tick();
     state.crew_rooms_keep(tx);
+    changed |= state.crew_activity_poll(tx);
     changed |= state.crew_intro_tick();
     changed |= state.crew_approvals_tick(now, tx);
     state.crew_approval_settings_tick();
@@ -1696,9 +1699,13 @@ fn window_spec() -> AppSpec<State> {
             ("crew-schedule", crew::schedule_scene),
             ("crew-schedule-all", crew::schedule_all_scene),
             ("crew-schedule-empty", crew::schedule_empty_scene),
+            ("crew-schedule-failed", crew::schedule_failed_scene),
             ("crew-activity", crew::activity_scene),
             ("crew-activity-needs-you", crew::activity_needs_you_scene),
             ("crew-activity-failed", crew::activity_failed_scene),
+            ("crew-activity-no-match", crew::activity_no_match_scene),
+            ("crew-activity-search", crew::activity_search_scene),
+            ("crew-activity-times", crew::activity_times_scene),
             ("crew-today-waiting", crew::today_waiting_scene),
             ("crew-approval-chat", crew::approval_chat_scene),
             ("crew-approval-command", crew::approval_command_scene),
