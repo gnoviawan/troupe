@@ -492,6 +492,7 @@ class ChatActions(
         val created = createReply.valueOrNull()
             ?: return NewChatResult.Failed(createReply.failureCode(), createReply.failureMessage())
         agents.opened(created.sessionId, agentId)
+        connectors?.gave(created.sessionId, agentId, launch)
         // The host told of the agent before the chat was on it, and does not tell when the chat arrives.
         // The first prompt knows its agent and does not wait for the list; every later caller does.
         holdingRight(created.sessionId) { agents.refresh() }
@@ -634,6 +635,7 @@ class ChatActions(
         val outcome = reply.valueOrNull()
             ?: return ReopenResult.Failed(reply.failureCode(), reply.failureMessage(), spawned = agentId)
         agents.opened(payload.sessionId, agentId)
+        if (payload.mcpServers != null) connectors?.gave(payload.sessionId, agentId, launch)
         picker.seed(payload.sessionId, agentId, outcome.models, outcome.modes, outcome.configOptions)
         // Read before the right to this chat goes back, so the next caller finds the agent.
         agents.refresh()
