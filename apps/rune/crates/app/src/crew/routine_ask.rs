@@ -1,20 +1,22 @@
 //! The sentence box: a person says when and what, and a member sets the routine up. The member's
-//! Routines tab has one, and so does Schedule, where a picker says who gets the sentence.
+//! Routines tab has one, and so does Schedule, where the foot picks who gets the sentence.
 
 use model::crew::CrewMemberView;
 use model::crew_routines::{MAX_ASK_BYTES, clip_bytes};
-use rune::{El, TextEdit, col, row, text};
+use rune::{El, TextEdit, col, el, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
 use theme::icons as i;
 use troupe_protocol::ws::WsError;
 use ui::overlay::FieldMenu;
 use ui::paint::shadows;
+use ui::pointer::TOUCH_TARGET;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
 use super::routine_commands::words;
 use super::routines::Act;
+use super::schedule::small;
 use crate::State;
 use crate::ids::now_ms;
 
@@ -102,27 +104,21 @@ impl State {
     }
 }
 
+/// The words of the foot while there is nothing to say about a sentence that was sent.
+pub(super) fn first_words(m: &CrewMemberView) -> String {
+    format!("{} sets it up and shows it to you first", m.name)
+}
+
 /// The sentence box: a raised one-line field over a foot that says what happens to it. `whom`
-/// is the picker in front of the field on a page that is not about one member.
+/// begins the foot on a page that is not about one member: it says who sets the routine up, and
+/// picks another.
 pub(super) fn ask(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, whom: Option<El>) -> El {
     let c = &t.colors;
     let ui = &s.crew_ui.routines;
     let sending = ui.ask_note == Some(AskNote::Sending);
     let locked = s.routines_locked() || sending;
-    let size = if phone { 15.0 } else { 14.0 };
-    let (hint, rest) = if whom.is_some() {
-        (
-            format!("Every Friday at 17:00, {} sends me the week's sales", m.name),
-            format!("Say who, when and what. {} sets it up and shows you first.", m.name),
-        )
-    } else {
-        (
-            "Every Friday at 17:00, send me a summary of the week".to_owned(),
-            format!("Say when and what. {} sets it up and shows it to you first.", m.name),
-        )
-    };
-    // The design draws the face of whoever sets it up beside the words.
-    let face = whom.is_some().then(|| super::member_view::avatar(s, m, 16.0, ui::crew_face::Motion::Still));
+    // The one line of a phone's field has no room for more.
+    let hint = if phone { "Every Friday, send me the sales" } else { "Every Friday at 17:00, send me a summary of the week" };
     let (submit, send, new) = (m.id.clone(), m.id.clone(), m.id.clone());
     let field = Input::new(&ui.ask)
         .label(format!("Tell {} what to do and when", m.name))
@@ -159,11 +155,12 @@ pub(super) fn ask(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool
             .items_center()
             .radius(20.0)
             .fill(c.popover)
-            .children(whom)
             .child(field)
             .child(
                 Button::icon_only(&i::ARROW_UP, format!("Send to {}", m.name), ButtonSize::IconSm)
                     .variant(ButtonVariant::Composer)
+                    .side(if phone { 36.0 } else { 32.0 })
+                    .reach(if phone { TOUCH_TARGET } else { 32.0 })
                     .disabled(locked || ui.ask.text.trim().is_empty())
                     .build(t)
                     .key("crew-routine-ask-send")
@@ -171,23 +168,30 @@ pub(super) fn ask(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool
             ),
         &t.shadows.shadow_control,
     );
-    let (foot, ink) = match &ui.ask_note {
-        None => (rest, c.muted_foreground),
-        Some(AskNote::Sending) => (format!("Sending to {}…", m.name), c.muted_foreground),
+    let note = match &ui.ask_note {
+        None => whom.is_none().then(|| (format!("{}.", first_words(m)), c.muted_foreground)),
+        Some(AskNote::Sending) => Some((format!("Sending to {}…", m.name), c.muted_foreground)),
         Some(AskNote::Sent) => {
-            (format!("Sent to {}. You'll check it here before it's on.", m.name), c.muted_foreground)
+            Some((format!("Sent to {}. You'll check it here before it's on.", m.name), c.muted_foreground))
         }
-        Some(AskNote::Failed(why)) => (why.clone(), c.destructive),
+        Some(AskNote::Failed(why)) => Some((why.clone(), c.destructive)),
     };
+    let note = note.map(|(words, ink)| {
+        text(words)
+            .key("crew-routine-ask-note")
+            .role("status")
+            .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0))
+            .color(ink)
+            .wrap()
+            .grow(1.0)
+            .min_w(180.0)
+    });
+    let spacer = note.is_none().then(|| el().grow(1.0).h(1.0).a11y_hidden());
     // The member may answer with a question instead of a routine: that is in the chat.
     let chat = (ui.ask_note == Some(AskNote::Sent)).then(|| {
         let member = m.id.clone();
-        Button::new("Open chat")
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::Xs)
-            .build(t)
+        small(t, "Open chat", ButtonVariant::Ghost, phone)
             .key("crew-routine-ask-open")
-            .min_h(if phone { 44.0 } else { 28.0 })
             .on_press(move |s: &mut State| s.open_crew_member(&member))
     });
     let foot = row()
@@ -198,26 +202,17 @@ pub(super) fn ask(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool
         .gap(8.0)
         .items_center()
         .flex_wrap()
-        .children(face)
-        .child(
-            text(foot)
-                .key("crew-routine-ask-note")
-                .role("status")
-                .font(sans(size - 2.0, 400.0, 18.0))
-                .color(ink)
-                .wrap()
-                .grow(1.0)
-                .min_w(180.0),
-        )
+        .children(whom)
+        .children(note)
+        .children(spacer)
         .children(chat)
         .child(
-            Button::new("Set it up yourself")
+            Button::new("Use a form")
                 .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Xs)
+                .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
                 .disabled(s.routines_locked())
                 .build(t)
                 .key("crew-routine-new")
-                .min_h(if phone { 44.0 } else { 28.0 })
                 .on_press(move |s: &mut State| s.new_routine(&new)),
         );
     col()

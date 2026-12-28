@@ -163,16 +163,10 @@ fn the_lead_comes_first_and_is_named() {
     let mut g = shop();
     g.apply(&Change::Lead(Some("mia".into())));
     assert_eq!(g.lead_first().collect::<Vec<_>>(), ["mia", "nina", "raka"]);
-    assert_eq!(g.summary(&crew()), "3 members · Mia leads");
+    assert_eq!(g.summary(&crew()), "3 teammates · Mia leads");
     g.apply(&Change::Lead(None));
     assert_eq!(g.lead_first().collect::<Vec<_>>(), ["nina", "raka", "mia"]);
-    assert_eq!(g.summary(&crew()), "3 members");
-}
-
-#[test]
-fn only_a_known_bypass_mode_reads_as_never_asking() {
-    let never: Vec<bool> = crew().iter().map(never_asks).collect();
-    assert_eq!(never, [true, false, false]);
+    assert_eq!(g.summary(&crew()), "3 teammates");
 }
 
 #[test]

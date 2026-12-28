@@ -302,6 +302,7 @@ fn restoring_a_member_place_preserves_code_mode_in_either_watch_order() {
             last_code_tab: None,
             detailed: false,
             code_rail_collapsed: false,
+            group_panel_closed: false,
             last_member: None,
             group_tabs: Default::default(),
         };

@@ -21,7 +21,7 @@ use crate::workspace::GroupPlace;
 pub const KEY: &str = "crew/workspace";
 
 /// Shown when the host gives no Crew view.
-pub const UNAVAILABLE: &str = "Crew isn't available on this host";
+pub const UNAVAILABLE: &str = "Crew isn't available on your computer";
 
 /// ROLE.md as one upsert may write it, mirroring the host's `MAX_ROLE_BYTES`.
 /// The cap is in UTF-8 bytes, not characters.
@@ -128,6 +128,9 @@ pub struct Record {
     /// Device preference for Code’s Crew section, outside the sidebar layout.
     #[serde(default)]
     pub code_rail_collapsed: bool,
+    /// "About this group" beside a conversation was closed on this device.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub group_panel_closed: bool,
     /// The member last opened or asked on this device.
     #[serde(default)]
     pub last_member: Option<String>,
@@ -159,6 +162,8 @@ pub struct State {
     pub unavailable: Option<String>,
     pub detailed: bool,
     pub code_rail_collapsed: bool,
+    /// As in [`Record::group_panel_closed`].
+    pub group_panel_closed: bool,
     pub last_member: Option<String>,
     /// As in [`Record::group_tabs`].
     pub group_tabs: BTreeMap<String, Vec<GroupPlace>>,
@@ -188,6 +193,7 @@ impl Default for State {
             unavailable: None,
             detailed: false,
             code_rail_collapsed: false,
+            group_panel_closed: false,
             last_member: None,
             group_tabs: BTreeMap::new(),
             member_chat: MemberChat::Idle,
@@ -227,6 +233,7 @@ impl State {
             self.last_code_tab = old.last_code_tab;
             self.detailed = old.detailed;
             self.code_rail_collapsed = old.code_rail_collapsed;
+            self.group_panel_closed = old.group_panel_closed;
             self.last_member = old.last_member;
             self.group_tabs = old.group_tabs;
         }
@@ -248,6 +255,7 @@ impl State {
             last_code_tab: self.last_code_tab.clone(),
             detailed: self.detailed,
             code_rail_collapsed: self.code_rail_collapsed,
+            group_panel_closed: self.group_panel_closed,
             last_member: self.last_member.clone(),
             group_tabs: self.group_tabs.clone(),
         }
@@ -267,6 +275,7 @@ impl State {
     pub fn hydrate(&mut self, record: Record) {
         self.detailed = record.detailed;
         self.code_rail_collapsed = record.code_rail_collapsed;
+        self.group_panel_closed = record.group_panel_closed;
         self.last_member = record.last_member;
         self.group_tabs = record.group_tabs;
         self.mode = record.mode;

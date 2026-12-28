@@ -20,7 +20,7 @@ pub(crate) const MEMBER_COLUMN: f32 = 680.0;
 /// `place` is `Phone` in the phone workspace.
 pub(crate) fn bottom(s: &State, t: &'static Tokens, session_id: &str, place: Place) -> El {
     let phone = place == Place::Phone;
-    let elicitation = s.session.chat.acp.pending_elicitations.values().find(|e| e.session_id == session_id);
+    let elicitation = pending_elicitation(s, session_id);
     let install = s.pending_mcp_install(session_id).filter(|_| !crate::chat_strips::closed(s, session_id));
     let (name, parts) = if let Some(e) = elicitation {
         // An open select's list goes in the window layer (`elicitation_menus`).
@@ -33,7 +33,7 @@ pub(crate) fn bottom(s: &State, t: &'static Tokens, session_id: &str, place: Pla
     } else if let Some(q) = pending_question(s, session_id) {
         let picks = &s.session.chat.reader.picks;
         let id = &q.question_id;
-        ("question-dock", vec![ui::chat::approvals::question_card(t, q, picks.of(id), picks.other_of(id), picks.is_minimized(id), phone, lenses())])
+        ("question-dock", vec![ui::chat::approvals::question_card(t, q, picks.of(id), picks.other_of(id), picks.is_minimized(id), phone, lenses(), asker(s, session_id))])
     } else {
         ("composer-dock", vec![crate::composer_view::composer(s, t, &Host::Chat(session_id.to_owned()), place)])
     };
@@ -52,6 +52,11 @@ pub(crate) fn bottom(s: &State, t: &'static Tokens, session_id: &str, place: Pla
     gutter(format!("{name}-{session_id}"), phone, narrow, 12.0, edge, stack).shrink().min_h(0.0)
 }
 
+/// Who asks, in a teammate's chat; the sheets say "the agent" of any other.
+pub(crate) fn asker<'s>(s: &'s State, session_id: &str) -> Option<&'s str> {
+    s.crew_home_member(session_id).map(|member| member.name.as_str())
+}
+
 /// The cards that wait on the user over the composer, each with its gap under it: the browser and
 /// Computer Use consents, an automation suggestion, then the agent's permission request.
 pub(crate) fn prompt_cards(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Vec<El> {
@@ -66,7 +71,7 @@ pub(crate) fn prompt_cards(s: &State, t: &'static Tokens, session_id: &str, phon
 /// Whether a permission or consent card waits on the user, over the composer or, for a crew
 /// member's request, in the transcript.
 pub(crate) fn card_waits(s: &State, session_id: &str) -> bool {
-    permission_request(s, session_id).is_some() || s.crew_chat_request(session_id).is_some() || browser_ticket(s, session_id).is_some() || crate::chat_strips::comu_ticket(s, session_id).is_some()
+    permission_request(s, session_id).is_some() || s.crew_chat_request(session_id).is_some() || s.crew_question(session_id).is_some() || browser_ticket(s, session_id).is_some() || crate::chat_strips::comu_ticket(s, session_id).is_some()
 }
 
 /// The chat's oldest permission request, while the composer is on screen under it. A Crew member's
@@ -87,20 +92,41 @@ fn permission_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool)
         glyph: (lenses().agent_glyph)(s, t, &child.agent_id, child.config_id.as_deref(), Some(&child.name), 14.0),
     });
     let card = ui::chat::approvals::permission_prompt(t, request, asking, phone, lenses());
+    let note = s.crew_home_member(session_id).and_then(|member| always_note(t, request, &member.name, phone));
     // The one card that gives way in a window too short for it: its details scroll.
-    Some(col().key(format!("permission-dock-{session_id}")).w_full().shrink().min_h(0.0).child(card))
+    Some(col().key(format!("permission-dock-{session_id}")).w_full().shrink().min_h(0.0).child(card).children(note))
+}
+
+/// Under a teammate's request that offers an "Always": that answer is the AI's own to keep, and is
+/// no rule of the crew, which About lists and can end.
+fn always_note(t: &Tokens, request: &model::acp::approvals::PendingPermission, name: &str, phone: bool) -> Option<El> {
+    let field = |o: &serde_json::Value, key: &str| o.get(key).and_then(serde_json::Value::as_str).map(str::to_owned);
+    let always = request.options.as_array()?.iter().find(|o| field(o, "kind").as_deref() == Some("allow_always"))?;
+    let label = field(always, "name").filter(|name| !name.trim().is_empty())?;
+    let words = format!(
+        "\"{}\" is kept by {name}'s AI, not by Troupe. It can cover more than this one, and About {name} can't show or end it.",
+        label.trim()
+    );
+    let font = if phone { ui::type_::sans(15.0, 400.0, 20.0) } else { ui::type_::sans(12.0, 400.0, 16.0) };
+    Some(rune::text(words).key("permission-always-note").font(font).color(t.colors.muted_foreground).wrap_anywhere().px(16.0).pt(8.0))
 }
 
 /// Whether a card stands in the composer's place.
 pub(crate) fn standing_in(s: &State, session_id: &str) -> bool {
-    s.session.chat.acp.pending_elicitations.values().any(|e| e.session_id == session_id)
+    pending_elicitation(s, session_id).is_some()
         || (s.pending_mcp_install(session_id).is_some() && !crate::chat_strips::closed(s, session_id))
         || pending_question(s, session_id).is_some()
 }
 
-/// The oldest question waiting in the chat (`pendingQuestion`).
+/// The oldest question waiting in the chat (`pendingQuestion`). None while a Crew chat draws what is
+/// asked among its messages.
 pub(crate) fn pending_question<'s>(s: &'s State, session_id: &str) -> Option<&'s model::acp::approvals::PendingQuestion> {
-    s.session.chat.acp.pending_questions.values().find(|q| q.session_id == session_id)
+    s.session.chat.acp.pending_questions.values().find(|q| q.session_id == session_id).filter(|_| s.crew_question(session_id).is_none())
+}
+
+/// The oldest form waiting in the chat, as [`pending_question`].
+pub(crate) fn pending_elicitation<'s>(s: &'s State, session_id: &str) -> Option<&'s model::acp::approvals::PendingElicitation> {
+    s.session.chat.acp.pending_elicitations.values().find(|e| e.session_id == session_id).filter(|_| s.crew_question(session_id).is_none())
 }
 
 /// The browser consent this chat's `BrowserConsentCard` asks, while a host ticket waits, unless the
