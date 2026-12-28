@@ -479,7 +479,7 @@ impl RoomsEngine {
             self.wake_refused();
             return None;
         }
-        who_first::in_order(&mut queued, |turn| turn.cause.origin() == TurnOrigin::User);
+        who_first::in_order(&mut queued, Turn::is_by_person);
         // Read after the queue: a turn made for a new hire has it.
         let crew = self.crew.state();
         let mut changed = Vec::new();

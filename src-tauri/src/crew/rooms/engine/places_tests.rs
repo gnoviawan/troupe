@@ -228,6 +228,34 @@ async fn an_idea_leaves_the_last_place_to_a_persons_message() {
     .await;
 }
 
+#[tokio::test]
+async fn work_that_a_person_tries_again_goes_as_their_own() {
+    let host = host_for(2, &["ana", "ben"]);
+    let (turn, release, runs) = hold();
+    host.agent("ana", vec![turn]);
+    host.agent("ben", vec![]);
+    host.send("Go", &["ana"]);
+    runs.await.unwrap();
+
+    let hand_off = NewTurn {
+        cause: Cause::Handoff,
+        ask: Some("Check the numbers".to_string()),
+        ..NewTurn::on_message(
+            GROUP,
+            "a-request",
+            target(&host.crew.state(), "ben").unwrap(),
+        )
+    };
+    let hand_off = host.engine.store.queue(&hand_off, now()).unwrap();
+    host.engine.wake();
+    host.until(&hand_off.id, is_for_the_host(1)).await;
+    host.engine.stop_turn(&hand_off.id).unwrap();
+
+    let again = host.engine.retry(&hand_off.id, None).unwrap();
+    assert_eq!(host.ended(&again.id).await.state, TurnState::Done);
+    release.send(()).unwrap();
+}
+
 /// The news of a sub-agent and an edited draft, both to a teammate's chat that
 /// is not its own.
 #[tokio::test]

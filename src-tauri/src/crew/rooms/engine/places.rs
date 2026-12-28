@@ -21,7 +21,6 @@ use crate::crew::place::Place;
 use crate::crew::rooms::installed;
 use crate::crew::rooms::who_first::{may_start, Ask, AtWork, Blocked};
 use crate::crew::{CrewMember, CrewState, MemberId};
-use crate::web::prompt_turn::TurnOrigin;
 
 /// Whose turn, and where. A member has one open chat per place.
 type Key = (String, Place);
@@ -99,14 +98,14 @@ impl RoomsEngine {
         &self,
         member: &CrewMember,
         place: &Place,
-        origin: TurnOrigin,
+        by_person: bool,
         queue: Option<Arc<Notify>>,
     ) -> Result<Taken, Blocked> {
         let mut held = self.places.held.lock();
         let ask = Ask {
             member: &member.id,
             place,
-            by_person: origin == TurnOrigin::User,
+            by_person,
             one_at_a_time: member.one_at_a_time,
         };
         may_start(&ask, &self.at_work(&held), self.crew.turns_at_once)?;
@@ -131,7 +130,7 @@ impl RoomsEngine {
         let taken = if chat.is_some_and(|chat| self.sink.is_busy(chat)) {
             Err(Blocked::Member(place.clone()))
         } else {
-            self.take(member, place, turn.cause.origin(), None)
+            self.take(member, place, turn.is_by_person(), None)
         };
         taken.map_err(|blocked| match blocked {
             Blocked::Host { working } => Wait::for_the_host(working),
@@ -165,7 +164,7 @@ impl RoomsEngine {
             return Ok(None);
         }
         let queue = Some(Arc::clone(&self.due));
-        self.take(member, place, TurnOrigin::Host, queue).map(Some)
+        self.take(member, place, false, queue).map(Some)
     }
 
     /// Whether `chat` waits for the person may have changed. One that does gave

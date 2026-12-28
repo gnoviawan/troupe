@@ -634,7 +634,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_rule_offer_answer` | command | Write access and `command_id`; `{offerId, answer}`: `accept` makes the rule and returns `{rule}`, `keep_asking` returns `{}`. `accept` also needs a device that may approve (`APPROVE_NOT_ALLOWED` before anything is saved). |
 | `crew_done_alone` | read | `{memberId?, since}` → `{total, groups}`: what members did without asking, at most 7 days back (see Done without asking). |
 | `crew_list` | read | The Crew view: `{ version, members, groups, rules, pausedUntil, pendingMoves?, retainedChats?, roles, truncatedRoles?, asks, readOnly, readOnlyReason? }`, where `asks` says how much "Ask me first" asks, for members and in groups (see [Members that ask first](#members-that-ask-first)), each member has `chats`, its chats as `{ chatId, place, ended }` (see [A member's chats](#a-members-chats)), `retainedChats` lists let-go members' chats as `{ chatId, memberId, home, place?, name?, avatar?, leftAt? }` (`home` is the parked folder name under `.let-go/`, or `null` when the member had no folder), and `roles` maps each member id to its `ROLE.md` text (read up to 64 KiB; `truncatedRoles` lists members whose file is longer), `pendingMoves` lists let-go folder moves still to finish, and `readOnly` means the record is kept untouched: a newer Troupe saved it, or it could not be read or backed up (`readOnlyReason` says which). On boot a corrupt file is copied to `crew.json.corrupt-<ms>` before an empty crew loads, and loaded entries that break the upsert rules are dropped after the file is copied to `crew.json.invalid-<ms>`. `unsupported` on a host without Crew. |
-| `crew_member_upsert` | idempotent | Payload `{ member, role? }`. Adds or replaces the member with `member.id` (a lowercase slug); the first upsert creates its home folder `<data dir>/crew/<id>/` with `ROLE.md` and `MEMORY.md`, and `role` rewrites `ROLE.md`. The host keeps the stored `createdAt` and `chatId`. A new member may not take the id of a let-go member whose chat is still in `retainedChats`, whose folder move is still pending, or whose folder is still under `crew/.let-go/`: that is `VALIDATION_ERROR`, and the message names a free id to hire instead (`<id>-2`, `<id>-3` and so on; the display name can stay the same). So a path an earlier hire's chat, launch or role read still holds is that hire's parked folder or nothing, never a later hire's home. `canAsk` must name other existing members. Limits: id 48 characters, name and title 80, avatar and other keys 200, each `brain.configOptions` value 1 KiB, 32 entries per list, `role` 64 KiB, 100 members. The record saves before `ROLE.md`; a pre-rename `ROLE.md` failure keeps the old file, while a post-rename directory-sync failure leaves the new role visible. Both return `CREW_WRITE_FAILED`; landed record and role changes still reach watchers. A record that landed but could not be synced still gets its home and `ROLE.md`, then answers `CREW_WRITE_FAILED`. At start the host makes the missing home of a member on the crew, with an empty role. List/watch replies use a cached committed view refreshed by the writer, rather than reading files during snapshots. Replies the new view; a refused member is `VALIDATION_ERROR`. From a device that may not approve, a change that lets the member ask less is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). |
+| `crew_member_upsert` | idempotent | Payload `{ member, role? }`. Adds or replaces the member with `member.id` (a lowercase slug); the first upsert creates its home folder `<data dir>/crew/<id>/` with `ROLE.md` and `MEMORY.md`, and `role` rewrites `ROLE.md`. The host keeps the stored `createdAt` and `chatId`. A new member may not take the id of a let-go member whose chat is still in `retainedChats`, whose folder move is still pending, or whose folder is still under `crew/.let-go/`: that is `VALIDATION_ERROR`, and the message names a free id to hire instead (`<id>-2`, `<id>-3` and so on; the display name can stay the same). So a path an earlier hire's chat, launch or role read still holds is that hire's parked folder or nothing, never a later hire's home. `canAsk` must name other existing members. `oneAtATime` (default `false`) has the member do one thing at a time, for an app that allows one login (see Order under Crew group chats); a member sent without it is saved with `false`. Limits: id 48 characters, name and title 80, avatar and other keys 200, each `brain.configOptions` value 1 KiB, 32 entries per list, `role` 64 KiB, 100 members. The record saves before `ROLE.md`; a pre-rename `ROLE.md` failure keeps the old file, while a post-rename directory-sync failure leaves the new role visible. Both return `CREW_WRITE_FAILED`; landed record and role changes still reach watchers. A record that landed but could not be synced still gets its home and `ROLE.md`, then answers `CREW_WRITE_FAILED`. At start the host makes the missing home of a member on the crew, with an empty role. List/watch replies use a cached committed view refreshed by the writer, rather than reading files during snapshots. Replies the new view; a refused member is `VALIDATION_ERROR`. From a device that may not approve, a change that lets the member ask less is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). |
 | `crew_member_let_go` | command | Payload `{ memberId }`. Removes the member from the record, its groups and every `canAsk`, and moves its home folder to `crew/.let-go/<id>-<epoch ms>/`; no file is deleted and its chats stay. The personal chat is listed as a quick chat from then on, and the others stay in no chat list (see [A member's chats](#a-members-chats)). The same save records all of them in `retainedChats` with the parked folder, the member's name and face, and the time: from then on they reopen there, never in a later hire's home (at most 1000 personal chats; past that the oldest is forgotten and no longer reopens). The save that removes the member records the move in `pendingMoves` (at most 100; past that the removal of a member that has a home folder is refused with `VALIDATION_ERROR`). Destination names are at most 90 bytes including any numeric suffix. A visible but non-durable journal save returns `CREW_WRITE_FAILED` and retains removal plus intent without moving the folder. Both parent directories must sync before recovery clears an intent; metadata errors retain it. A move a crash or error interrupted is finished by the next write or boot. When a folder came back at the old place by then, both are kept: it is parked beside the first one as `<id>-<epoch ms>-<n>`. The move is refused, and stays pending, when `crew/.let-go/` is a link or not a folder directly in the crew folder. Hiring that id again is refused (see `crew_member_upsert`). Replies the new view; an unknown member is `not_found`. |
 | `crew_group_upsert` | idempotent | Payload `{ group, baseRevision? }` (`group` is `{ id, name, members, lead?, brief, hopCap, approvals?, archived?, keepsToItself? }`, `hopCap` 1 to 10, default 3, `brief` up to 8 KiB, at most 32 members and 50 groups). Members and the lead must be crew members, the lead one of the group's. `approvals` is `ask` (default) or `allowAll` and holds for the group's turns, see [Crew approvals (B9)](#crew-approvals-b9). An `archived` group takes no new messages. While a group has `keepsToItself` (default `false`), what members do in it is not told in their own chats, see [What a member knows from its other chats](#what-a-member-knows-from-its-other-chats). Leaving out `approvals`, `archived` or `keepsToItself` keeps the stored value. `baseRevision` refuses an edit over an older state (see [Edits from two devices](#edits-from-two-devices)). From a device that may not approve, a group that becomes `allowAll` is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). Replies the new view. |
 | `crew_group_delete` | idempotent | Payload `{ groupId }`. Stops the group's work and deletes its conversation. The chats its members have for the group are deleted too, after the reply (see [A member's chats](#a-members-chats)). A group already gone is not an error. Replies the new view. |
@@ -1957,8 +1957,13 @@ An entry is a message or a turn. `seq` orders a conversation and never changes.
 - `groupId` is `null` for work handed over outside a group.
 - `chatId` is the member's chat for this group (see [A member's chats](#a-members-chats)). A
   turn from before the host had such chats keeps the member's own chat there.
-- `waitsFor` is `"host"` on a `queued` turn with `waiting: "busy"` when the member is free and
-  the turn waits for a free place on the host. It is left out otherwise, and by older hosts.
+- `waitsFor` says what a `queued` turn with `waiting: "busy"` waits for. It is left out
+  otherwise, and by older hosts, which know only `"host"`.
+  - `"host"`: a free place on the host. `working` then says how many turns are at work there; it
+    is left out when the host cannot tell.
+  - `{ "place": { "kind": "group", "id": "grp-ads" } }`: the member works there. Kinds are those of
+    [A member's chats](#a-members-chats). `{ "place": null }` is a place the host does not name: a
+    group that `keepsToItself` or is gone. In that group's own conversation it is named.
 - `follows` is set on **late work**: what a member goes on to say or ask in the group's chat
   when no turn is waiting for it, after a sub-agent reported, after the 2 hours of a turn, or
   for an edited draft. Such an entry is a turn of its own, at the end of the conversation, with
@@ -2024,16 +2029,27 @@ How it runs:
 - **Message:** 1 byte to 16 KiB after trimming, at most 5 different `mentions`, all in
   the group (`VALIDATION_ERROR` otherwise). With no mention and no lead it is
   `CREW_GROUP_NEEDS_MENTION`. It is sent while the member or the crew is paused too.
-- **Order:** a member works on one turn at a time, oldest first; different members work
-  at the same time. While the group's chat is busy the turn stays `queued` with
-  `waiting: "busy"` and starts when the chat gets free. After 24 hours it fails with
-  `waited_too_long`. What the member does in its own chat, or late in the chat of another
-  group, does not hold it up.
-- **Free places:** every group's chat has an agent of its own, and the host keeps only some of
-  them open: 3 with up to 8 GB of memory, 5 with up to 16 GB, else 8. An idle one is closed for
-  a turn that needs the place. When all of them work, the turn waits with `waitsFor: "host"`,
-  and after 24 hours it fails with `no_free_place`. An agent at work is never closed. One that
-  works but has given no sign of life for 10 minutes lends its place, up to twice the number.
+- **Order:** a chat runs one turn at a time. Besides its own chat, which never waits and is not
+  counted, a member works on 2 turns at once, and the host on as many as its memory allows: 2
+  with up to 8 GB, 3 with up to 16 GB, else 6. Every other turn stays `queued` with
+  `waiting: "busy"` and `waitsFor`. What a person wrote goes first, also a retry and a
+  continuation; then what the host starts by itself (hand-offs, their answers, ideas, news of
+  sub-agents). Among equals the oldest goes first. After 24 hours a turn fails with
+  `waited_too_long`, or with `no_free_place` when it waited for the host.
+- **The last place is a person's:** what the host starts by itself leaves one place of its member
+  and one of the host free. An idea without a place stays a suggestion, and the news of a
+  sub-agent is told when a place gets free.
+- **Waiting for the person:** a turn that has an open approval or question gives its place back
+  and goes on with the answer at once, before all that is queued. Until one of them is done there
+  may then be more at work than the number above. Nothing is ended to make room.
+- **One thing at a time:** a member with `oneAtATime` works on 1 turn, and its own chat and a
+  turn that waits for the person count too. What a person writes in the own chat never waits; a
+  routine there does.
+- **Open agents:** every such chat has an agent of its own, and the host keeps only some of them
+  open: 3 with up to 8 GB of memory, 5 with up to 16 GB, else 8. The one that is idle the
+  longest is closed for a turn that needs an agent, and its chat reopens with its session. An
+  agent at work is never closed. One whose turn waits for the person, or has given no sign of life
+  for 2 hours, lends its place, up to 6 at a time.
 - **In the member's chat for the group** (never in its own chat, which gets nothing of a
   group's turn but [what the member knows](#what-a-member-knows-from-its-other-chats)). The
   host opens it at the first turn, for a group from before the update too. That turn tells the
@@ -2059,8 +2075,8 @@ How it runs:
   first one was replaced, the request stands there in full.
 - **Restart:** a turn that ran when the host stopped is `failed` with `host_stopped` and
   is not sent again by itself. So is one whose agent was still starting. Queued turns
-  go on, and so does a `running` turn without `startedAt`: it was still waiting for a free
-  place for its agent.
+  go on in the same order, and so does a `running` turn without `startedAt`: it was still
+  waiting for a free place for its agent.
 - **Lost chat:** when the member's chat for a group does not open any more, the turn goes on
   in a new chat and has `reason` `new_chat`. This happens at once when the agent says that it
   does not have the session, and otherwise after 3 failures in a row over at least 30 minutes.

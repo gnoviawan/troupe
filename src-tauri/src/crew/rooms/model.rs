@@ -71,8 +71,7 @@ pub enum Cause {
 }
 
 impl Cause {
-    /// A person's turn runs while the crew is paused, and before the others
-    /// (`super::who_first`).
+    /// A person's turn runs while the crew is paused.
     #[must_use]
     pub const fn origin(self) -> TurnOrigin {
         match self {
@@ -309,6 +308,13 @@ pub struct Turn {
 }
 
 impl Turn {
+    /// Whether a person asked for it, so it goes before what the host starts by
+    /// itself (`super::who_first`). Nobody else tries a turn again.
+    #[must_use]
+    pub fn is_by_person(&self) -> bool {
+        self.cause.origin() == TurnOrigin::User || self.retry_of.is_some()
+    }
+
     /// A turn a person or a routine started in the member's own chat. It is
     /// kept while it runs, as the one that hands work off.
     #[must_use]
