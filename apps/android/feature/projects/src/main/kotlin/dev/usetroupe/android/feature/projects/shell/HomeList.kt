@@ -59,7 +59,12 @@ import dev.usetroupe.android.core.design.travelItem
 
 /** Home between its header and its composer. Another list takes the place of the old one in a fade; a chat that changes moves in it. */
 @Composable
-internal fun HomeBodyPane(body: HomeBody, onEvent: (ShellEvent) -> Unit, onAnswer: (chatId: String, requestId: String, allow: Boolean) -> Unit) {
+internal fun HomeBodyPane(
+    body: HomeBody,
+    canArchive: Boolean,
+    onEvent: (ShellEvent) -> Unit,
+    onAnswer: (chatId: String, requestId: String, allow: Boolean) -> Unit,
+) {
     val motion = TroupeTheme.motion
     AnimatedContent(
         targetState = body,
@@ -67,7 +72,13 @@ internal fun HomeBodyPane(body: HomeBody, onEvent: (ShellEvent) -> Unit, onAnswe
             val enter = if (motion.reduced) EnterTransition.None else fadeIn(tween(TroupeDurations.PART_IN, VIEW_IN_AFTER_MS, TroupeEasing.Out))
             enter togetherWith motion.partOut
         },
-        contentKey = { if (it is HomeBody.Inbox) it.filter else it::class },
+        contentKey = {
+            when (it) {
+                is HomeBody.Inbox -> it.filter
+                is HomeBody.Focus -> HomeView.Focus to it.filter
+                else -> it::class
+            }
+        },
         label = "home",
     ) { shown ->
         when (shown) {
@@ -83,7 +94,9 @@ internal fun HomeBodyPane(body: HomeBody, onEvent: (ShellEvent) -> Unit, onAnswe
             }
             is HomeBody.FirstDay -> FirstDay(shown, onEvent)
             is HomeBody.Empty -> HomeNote(shown.title, "Write below to start one.")
-            is HomeBody.Inbox -> Inbox(shown, onEvent, onAnswer)
+            is HomeBody.Inbox -> Inbox(shown, canArchive, onEvent, onAnswer)
+            is HomeBody.Projects -> ByProject(shown, canArchive, onEvent)
+            is HomeBody.Focus -> Focus(shown, onEvent, onAnswer)
         }
     }
 }
@@ -92,7 +105,7 @@ internal fun HomeBodyPane(body: HomeBody, onEvent: (ShellEvent) -> Unit, onAnswe
 private const val VIEW_IN_AFTER_MS = 80
 
 @Composable
-private fun Inbox(inbox: HomeBody.Inbox, onEvent: (ShellEvent) -> Unit, onAnswer: (String, String, Boolean) -> Unit) {
+private fun Inbox(inbox: HomeBody.Inbox, canArchive: Boolean, onEvent: (ShellEvent) -> Unit, onAnswer: (String, String, Boolean) -> Unit) {
     var allWaiting by rememberSaveable { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 40.dp)) {
         // The list holds on to its first item: with this one a chat that comes in on top shows, also over a label that was first.
@@ -107,7 +120,8 @@ private fun Inbox(inbox: HomeBody.Inbox, onEvent: (ShellEvent) -> Unit, onAnswer
                 HomeChatItem(
                     chat,
                     onOpen = { onEvent(ShellEvent.SelectChat(id)) },
-                    onLongClick = { onEvent(ShellEvent.OpenChatActions(id)) },
+                    onLongClick = { onEvent(ShellEvent.OpenChatMenu(id)) },
+                    onArchive = if (canArchive) ({ onEvent(ShellEvent.SetArchived(id, true)) }) else null,
                     onAnswer = { requestId, allow -> onAnswer(id, requestId, allow) },
                     modifier = travelItem().zIndex(if (chat.answered) 1f else 0f),
                 )
@@ -121,7 +135,7 @@ private fun Inbox(inbox: HomeBody.Inbox, onEvent: (ShellEvent) -> Unit, onAnswer
 private const val WAITING_SHOWN = 5
 
 @Composable
-private fun MoreRow(count: Int, onClick: () -> Unit, modifier: Modifier) {
+internal fun MoreRow(count: Int, onClick: () -> Unit, modifier: Modifier) {
     Box(
         modifier
             .fillMaxWidth()

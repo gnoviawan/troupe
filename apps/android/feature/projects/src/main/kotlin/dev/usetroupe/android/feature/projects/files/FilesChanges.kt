@@ -51,7 +51,7 @@ private fun ChangeRows(changes: ChangesUiState, canTick: Boolean, onEvent: (File
                 onEndClick = all?.let { tick -> { onEvent(FilesEvent.TickAll(tick)) } },
             )
         }
-        items(changes.rows, key = { it.path }) { row ->
+        items(changes.rows, key = { "file:${it.path}" }) { row ->
             ChangeRow(row, canTick = canTick && row.canTick, onEvent = onEvent, modifier = travelItem())
         }
     }

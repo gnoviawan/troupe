@@ -14,10 +14,10 @@ onFlowComplete:
 - assertVisible: "Sends when .* is back"
 - takeScreenshot: offline
 - tapOn: "Sends when .* is back"
-- inputText: "[REPLY:40] V20 sent while away"
+- inputText: "V20 while away"
 - tapOn: "Start chat"
 - extendedWaitUntil:
-    visible: "Starting .*…"
+    visible: "Waiting for the connection…"
     timeout: 10000
 - runScript:
     file: scripts/control.js
@@ -31,10 +31,13 @@ onFlowComplete:
     visible: "(?s).*Seeded chat from the fixture, .*"
     timeout: 15000
 - runFlow: common/home-offline.yaml
-- assertVisible: "\\[REPLY:40\\] V20 sent while away"
+- assertVisible: "V20 while away"
 - assertNotVisible:
-    text: "\\[REPLY:40\\] V20 sent while away"
+    text: "V20 while away"
     index: 1
 - takeScreenshot: offline-cold
-- tapOn: "\\[REPLY:40\\] V20 sent while away"
+# The words are short, so this tap in the middle of the field lands after them and nothing is left
+# for the next flow.
+- tapOn: "V20 while away"
 - eraseText: 40
+- assertVisible: "Sends when .* is back"

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -28,12 +29,7 @@ fun BoxScope.ShellOverlays(
     SheetHost(state.sheet) { sheet ->
         when (sheet) {
             is ShellSheet.Scope -> ScopeSheet(sheet, state, onEvent, changes)
-            is ShellSheet.ChatActions -> ChatActionsSheet(
-                sheet = sheet,
-                chat = state.chats.firstOrNull { it.id == sheet.chatId },
-                onEvent = onEvent,
-            )
-            is ShellSheet.ChatMenu -> ChatMenu(sheet, onEvent)
+            is ShellSheet.ChatMenu -> ChatMenuSheet(sheet, whileOpen(state), onEvent)
         }
     }
 
@@ -53,4 +49,12 @@ fun BoxScope.ShellOverlays(
                 .semantics { liveRegion = LiveRegionMode.Polite },
         )
     }
+}
+
+/** [state] as it was when its sheet closed, so a row that was tapped does not turn into its opposite on the way out. */
+@Composable
+private fun whileOpen(state: ShellUiState): ShellUiState {
+    val last = remember { arrayOf(state) }
+    if (state.sheet != null) last[0] = state
+    return last[0]
 }

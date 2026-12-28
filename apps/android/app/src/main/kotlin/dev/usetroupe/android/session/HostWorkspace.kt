@@ -57,6 +57,7 @@ import dev.usetroupe.android.core.data.workspace.HttpWorkspaceApi
 import dev.usetroupe.android.core.data.workspace.LinkPreviewApi
 import dev.usetroupe.android.core.data.workspace.WorkspaceApi
 import dev.usetroupe.android.core.data.workspace.WorktreeApi
+import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ChatAsk
 import dev.usetroupe.android.core.model.ChatDetail
@@ -302,6 +303,12 @@ interface HostWorkspace {
 
     /** Goes on with another account after a limit. */
     val accountMoves: AccountMoves? get() = null
+
+    /** The chats on their way to another account, and which one. */
+    val movingChats: Flow<Map<SessionId, AccountId>> get() = accountMoves?.moving ?: flowOf(emptyMap())
+
+    /** The chats that restart for new connectors. One of these cannot move, and one that moves cannot restart. */
+    val restartingChats: Flow<Set<SessionId>> get() = connectors?.chats?.restarting ?: flowOf(emptySet())
 
     /** Installs agents and signs them in; null in a fake that has none. */
     val agentSetup: AgentSetup? get() = null
