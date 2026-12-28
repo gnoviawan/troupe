@@ -225,10 +225,15 @@ internal val LocalButtonsClock = staticCompositionLocalOf<ButtonsClock?> { null 
  */
 @Stable
 internal class AnswerGate(private val guardMs: Long, private val haptics: HapticFeedback, private val clock: ButtonsClock?) {
-    private val made = SystemClock.uptimeMillis()
+    private var since = SystemClock.uptimeMillis()
+
+    /** What it answers has only now come into view. */
+    fun restart() {
+        since = SystemClock.uptimeMillis()
+    }
 
     fun open(action: () -> Unit) {
-        if (permissionTapAllowed(maxOf(made, clock?.since ?: 0L), SystemClock.uptimeMillis(), guardMs)) action()
+        if (permissionTapAllowed(maxOf(since, clock?.since ?: 0L), SystemClock.uptimeMillis(), guardMs)) action()
     }
 
     fun answer(action: () -> Unit) = open {

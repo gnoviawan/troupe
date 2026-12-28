@@ -211,8 +211,8 @@ private data class ComposerLocal(
     val openError: String? = null,
     val localError: String? = null,
     val localErrorTitle: String = ChatViewModel.SEND_FAILED,
-    /** The open question's picks, paging and submit state; the wire card only says what was asked. */
-    val question: AgentQuestion? = null,
+    /** The picks, paging and submit state of each question by its request, also of a chat that was left; the wire card only says what was asked. */
+    val questions: Map<String, AgentQuestion> = emptyMap(),
     /** The open elicitation's answers so far and its submit state. */
     val elicitation: ElicitationForm? = null,
     /** The open install request with what was typed into it. */
@@ -266,6 +266,8 @@ private data class ComposerLocal(
     fun answersAgain(): ComposerLocal =
         if (ChatViewModel.QUESTION_FAILED == localErrorTitle || ChatViewModel.QUESTION_FAILED == localError) copy(localError = null) else this
 }
+
+private fun Map<String, AgentQuestion>.with(question: AgentQuestion?) = if (question == null) this else this + (question.requestId to question)
 
 /** The work surface state this device owns: which diffs the user opened, stops in flight. */
 private data class WorkLocal(
@@ -818,7 +820,7 @@ class ChatViewModel(
         chatId.value = id
         val back = id?.let { returned.remove(it) }
         val kept = if (continuing) local.value else with(local.value) {
-            ComposerLocal(dismissedError = id?.let(refused::get), permissionsSent = permissionsSent, answering = answering, installsSeen = installsSeen, notStopped = notStopped)
+            ComposerLocal(dismissedError = id?.let(refused::get), permissionsSent = permissionsSent, answering = answering, questions = questions, installsSeen = installsSeen, notStopped = notStopped)
         }
         local.value = if (back == null) kept else kept.with(back)
         workLocal.update { it.copy(stopping = emptySet()) }
@@ -1044,7 +1046,7 @@ class ChatViewModel(
                     else -> l.openError
                 },
                 localError = if (event == ComposerEvent.DismissError) null else l.localError,
-                question = next.question ?: l.question,
+                questions = l.questions.with(next.question),
                 elicitation = next.elicitation ?: l.elicitation,
                 install = next.install ?: l.install,
                 installGone = l.installGone?.takeIf { event != ComposerEvent.CloseOutcome(it.requestId) },
@@ -1068,7 +1070,7 @@ class ChatViewModel(
                     }
                     else -> {
                         leaveComposer(ws, id, current.draft)
-                        local.update { it.copy(question = ownWords.question) }
+                        local.update { it.copy(questions = it.questions.with(ownWords.question)) }
                     }
                 }
             }
@@ -1223,7 +1225,7 @@ class ChatViewModel(
 
     /**
      * Submit sends every step's answers in one `answer_question`; Cancel sends none (`questions.rs`). When that
-     * fails, [typed] is in the question again, or back in the field when the question does not hold it any more.
+     * fails, [typed] is back in the field and not in the question, where nobody would see it.
      */
     private fun onQuestion(ws: HostWorkspace, id: SessionId, question: AgentQuestion, event: QuestionEvent, typed: ComposerDraft? = null) {
         val values = when (event) {
@@ -1231,14 +1233,14 @@ class ChatViewModel(
             QuestionEvent.Cancel -> null
             else -> return
         }
-        local.update { it.answersAgain().copy(question = question.copy(submitting = true)) }
+        local.update { it.answersAgain().copy(questions = it.questions.with(question.copy(submitting = true))) }
         viewModelScope.launch {
             val card = transcriptModel()?.pendingQuestions?.firstOrNull { it.questionId == question.requestId }
             val result = ws.answerQuestion(question.requestId, card?.agentId ?: ws.agentFor(id), values)
             if (result is QuestionResult.Failed) {
-                val held = local.value.question?.takeIf { it.requestId == question.requestId && it.submitting }
-                if (held != null) local.update { it.copy(question = held.copy(submitting = false)) }
-                giveBack(id.value, Returned(QUESTION_FAILED, result.message ?: TRY_AGAIN, typed.takeIf { held == null }))
+                val again = (local.value.questions[question.requestId] ?: question).copy(submitting = false).let { if (typed == null) it else it.reduce(QuestionEvent.OtherTextChanged("")) }
+                local.update { it.copy(questions = it.questions.with(again)) }
+                giveBack(id.value, Returned(QUESTION_FAILED, result.message ?: TRY_AGAIN, typed))
             }
         }
     }
@@ -1680,7 +1682,7 @@ class ChatViewModel(
             queue = ChatMapping.queue(i.prompt, i.reading),
             permission = permission,
             question = i.model?.pendingQuestions?.firstOrNull()?.let { card ->
-                l.question?.takeIf { it.requestId == card.questionId } ?: ChatMapping.question(card)
+                l.questions[card.questionId] ?: ChatMapping.question(card)
             },
             elicitation = i.model?.pendingElicitations?.firstOrNull()?.let { card ->
                 l.elicitation?.takeIf { it.requestId == card.requestId } ?: ChatMapping.elicitation(card)

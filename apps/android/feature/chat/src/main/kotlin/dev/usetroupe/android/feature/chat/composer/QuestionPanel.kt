@@ -40,14 +40,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.ButtonRow
 import dev.usetroupe.android.core.design.ScrollBox
+import dev.usetroupe.android.core.design.SoftEdge
 import dev.usetroupe.android.core.design.TroupeDurations
 import dev.usetroupe.android.core.design.TroupeEasing
 import dev.usetroupe.android.core.design.TroupeIcons
@@ -112,7 +115,16 @@ internal fun QuestionPanel(question: AgentQuestion, onEvent: (QuestionEvent) -> 
     // Each step opens at its own top; the buttons stay the same ones.
     val scroll = key(question.index) { rememberScrollState() }
     val pick = remember(question.index) { PickInView(scroll) }
-    if (step.preselected) LaunchedEffect(pick) { snapshotFlow { pick.inView() }.first { it }.also { pick.seen = true } }
+    val edge = with(LocalDensity.current) { SoftEdge.toPx() }
+    val instant = TroupeTheme.motion.reduced
+    if (step.preselected) {
+        LaunchedEffect(pick, edge) {
+            snapshotFlow { pick.inView(edge) }.first { it }
+            // A tap that was on its way before the pick came into view does not send it.
+            gate.restart()
+            pick.seen = true
+        }
+    }
     DecisionCard(
         tag = "question-card",
         title = {
@@ -128,17 +140,20 @@ internal fun QuestionPanel(question: AgentQuestion, onEvent: (QuestionEvent) -> 
         },
         buttons = {
             val last = question.index >= question.steps.lastIndex
+            val on = if (last) question.canAnswer() else step.answered && !question.submitting
+            // The card made this pick. Out of sight it is shown first, not sent.
+            val hidden = step.preselected && !pick.seen
+            val picked = step.options.filter { it.value in step.selected }.joinToString { visible(splitRecommended(it.label).first) }
             ButtonRow {
-                DecisionButton(
-                    questionPrimaryLabel(question),
-                    primary = !typing,
-                    enabled = if (last) question.canAnswer() else step.answered && !question.submitting,
-                ) {
-                    // The card made this pick. Out of sight it is shown first, not sent.
-                    if (step.preselected && !pick.seen) {
-                        scope.launch { pick.show() }
-                    } else {
-                        gate.answer { onEvent(if (last) QuestionEvent.Submit else QuestionEvent.Next) }
+                // Without choices only the field answers, and it has its own Send.
+                if (on || step.options.isNotEmpty()) {
+                    DecisionButton(
+                        questionPrimaryLabel(question),
+                        Modifier.semantics { if (picked.isNotEmpty()) stateDescription = "Picked: $picked" + if (hidden) ". The first tap shows it." else "" },
+                        primary = !typing,
+                        enabled = on,
+                    ) {
+                        if (hidden) scope.launch { pick.show(edge, instant) } else gate.answer { onEvent(if (last) QuestionEvent.Submit else QuestionEvent.Next) }
                     }
                 }
                 DecisionButton("Skip", Modifier.ownWidth(), enabled = !question.submitting) { gate.answer { onEvent(question.skipEvent()) } }
@@ -181,15 +196,22 @@ private class PickInView(private val scroll: ScrollState) {
         height = row.size.height
     }
 
-    fun inView(): Boolean {
+    /** Whether all of the row is clear to read, over the soft end of [edge] px. Of a row taller than the room, its start. */
+    fun inView(edge: Float): Boolean {
         if (top.isNaN() || scroll.viewportSize == 0) return false
-        val middle = options + top + height / 2f
-        return middle >= scroll.value && middle <= scroll.value + scroll.viewportSize
+        val from = options + top - scroll.value
+        val clear = scroll.viewportSize - if (scroll.value < scroll.maxValue) soft(edge) else 0f
+        return from >= -1 && from + minOf(height.toFloat(), clear) <= clear + 1
     }
 
-    suspend fun show() {
-        if (!top.isNaN()) scroll.animateScrollTo((options + top + height - scroll.viewportSize).roundToInt().coerceAtLeast(0))
+    suspend fun show(edge: Float, instant: Boolean) {
+        if (top.isNaN()) return
+        val row = options + top
+        val to = (row + height + soft(edge) - scroll.viewportSize).coerceAtMost(row).coerceAtLeast(0f).roundToInt()
+        if (instant) scroll.scrollTo(to) else scroll.animateScrollTo(to)
     }
+
+    private fun soft(edge: Float) = edge.coerceAtMost(scroll.viewportSize / 2f)
 }
 
 /** One 18x3 dash per step (the current one `foreground`, the rest `border`), then "1 of 2". */
