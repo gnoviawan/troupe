@@ -32,7 +32,7 @@ fn idea(id: &str, at: i64, fields: &Value) -> CrewIdea {
 
 fn said(turns: &[Turn], ideas: &[CrewIdea]) -> Option<String> {
     let did = Did::in_chat(CHAT, turns.iter(), ideas.iter(), day)?;
-    Some(did.words("Bima", if day(did.at) == 0 { "today" } else { "before" }))
+    Some(did.words("Bima", (day(did.at) != 0).then_some("before")))
 }
 
 #[test]
@@ -70,15 +70,16 @@ fn it_says_the_ideas_a_teammate_began_unasked() {
         idea("in their own chat", 1003, &json!({"chatId": "crew-bima"})),
         idea("put away", 1004, &json!({"state": "dismissed"})),
     ];
-    assert_eq!(said(&[], &ideas).as_deref(), Some("Bima started 1 idea today"));
+    assert_eq!(said(&[], &ideas).as_deref(), Some("1 idea of Bima's"));
     let turns = [turn("a", "Nina", 1001, &json!({}))];
-    assert_eq!(said(&turns, &ideas).as_deref(), Some("Nina asked for 1 thing and Bima started 1 idea today"));
+    assert_eq!(said(&turns, &ideas).as_deref(), Some("Nina asked for 1 thing today and 1 idea of Bima's"));
 }
 
 #[test]
 fn a_week_later_it_is_no_news() {
     let none = json!({});
     assert_eq!(said(&[turn("a", "Nina", 400, &none)], &[]).as_deref(), Some("Nina asked for 1 thing before"));
+    assert_eq!(said(&[], &[idea("a", 950, &none), idea("b", 951, &none)]).as_deref(), Some("2 ideas of Bima's before"));
     assert_eq!(said(&[turn("a", "Nina", 399, &none)], &[]), None);
     assert_eq!(said(&[], &[]), None);
 }

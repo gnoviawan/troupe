@@ -59,10 +59,10 @@ impl Did {
         Some(Self { askers, asked: turns.len(), ideas, at })
     }
 
-    /// "Nina asked for 2 things today", "Bima started 1 idea yesterday". `name` is the teammate's
-    /// own, and `when` the day of it.
+    /// "Nina asked for 2 things today", "1 idea of Bima's". `name` is the teammate's own, and `day`
+    /// says when it was; without it that was today.
     #[must_use]
-    pub fn words(&self, name: &str, when: &str) -> String {
+    pub fn words(&self, name: &str, day: Option<&str>) -> String {
         let count = |n: usize, one: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") };
         let asked = (self.asked > 0).then(|| {
             let who = match self.askers.as_slice() {
@@ -70,11 +70,17 @@ impl Did {
                 [one, other] => format!("{one} and {other}"),
                 more => format!("{} teammates", more.len()),
             };
-            format!("{who} asked for {}", count(self.asked, "thing"))
+            format!("{who} asked for {} {}", count(self.asked, "thing"), day.unwrap_or("today"))
         });
-        let began = (self.ideas > 0).then(|| format!("{name} started {}", count(self.ideas, "idea")));
+        let began = (self.ideas > 0).then(|| {
+            let ideas = format!("{} of {name}'s", count(self.ideas, "idea"));
+            match day {
+                Some(day) => format!("{ideas} {day}"),
+                None => ideas,
+            }
+        });
         let did: Vec<String> = asked.into_iter().chain(began).collect();
-        format!("{} {when}", did.join(" and "))
+        did.join(" and ")
     }
 }
 
