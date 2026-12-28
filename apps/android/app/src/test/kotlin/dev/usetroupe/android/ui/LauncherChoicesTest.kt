@@ -60,6 +60,10 @@ class LauncherChoicesTest {
     val temp = TemporaryFolder()
 
     private val sent = mutableListOf<HttpInvokeRequest>()
+
+    /** The computer does not say which branches there are. */
+    private var branchesLost = false
+
     /** Requests to make a worktree that get no answer. */
     private var createsLost = 0
     /** Done once the computer gets to making a worktree. */
@@ -71,6 +75,7 @@ class LauncherChoicesTest {
     private val worktrees = WorktreeApi(
         WorkspaceHttp {
             sent += it
+            if (branchesLost && it.path.startsWith("/worktree/branches")) return@WorkspaceHttp WsResult.Failed(RequestFailure.Closed)
             if (it.path == "/worktree/create") creates.await()
             if (it.path == "/worktree/create" && createsLost-- > 0) return@WorkspaceHttp WsResult.Failed(RequestFailure.Closed)
             val web = "troupe-web" in it.path || it.bodyB64?.let { body -> "troupe-web" in String(Base64.getDecoder().decode(body)) } == true
@@ -514,6 +519,7 @@ class LauncherChoicesTest {
         val sessions = FakeSessions(ws)
         val vm = launcher(sessions, projectId = null)
         assertEquals("Bypass", on(vm, bypass).mode?.chip)
+        sessions.links.value += Fixtures.HOST_B to LinkState.Connected(write = true)
         sessions.workspace.value = other
         vm.open(null)
         runCurrent()
@@ -543,9 +549,37 @@ class LauncherChoicesTest {
     }
 
     @Test
+    fun aMessageSentWhileAwayGetsItsWorktreeFromThePickedBase() = runTest(main.dispatcher) {
+        val sessions = FakeSessions(ws)
+        val vm = launcher(sessions)
+        sendForAWorktreeWhileAway(sessions, vm)
+
+        sessions.setLink(LinkState.Connected(write = true))
+        runCurrent()
+        assertEquals(listOf(JsonPrimitive("next")), startRefs())
+        assertEquals("/src/troupe-web/.termul/worktrees/fix-login" to null, ws.newChatPlaces.single())
+    }
+
+    @Test
     fun retryKeepsThePickedBaseWhenTheBranchesWereNotThere() = runTest(main.dispatcher) {
         val sessions = FakeSessions(ws)
         val vm = launcher(sessions)
+        sendForAWorktreeWhileAway(sessions, vm)
+
+        branchesLost = true
+        sessions.setLink(LinkState.Connected(write = true))
+        runCurrent()
+        assertEquals("Fix the login", vm.state.value.draft.text)
+        assertEquals("Worktree creation failed: The computer did not list its branches.", vm.state.value.banner?.body)
+        assertTrue(startRefs().isEmpty())
+
+        branchesLost = false
+        on(vm, LauncherEvent.OpenWorkspace, LauncherEvent.BannerActionTapped("Retry"))
+        assertEquals(listOf(JsonPrimitive("next")), startRefs())
+    }
+
+    /** Picks a worktree from `next`. Then the computer goes, so nobody knows its branches, and the message is sent. */
+    private fun TestScope.sendForAWorktreeWhileAway(sessions: FakeSessions, vm: LauncherViewModel) {
         on(vm, LauncherEvent.OpenWorkspace, LauncherEvent.PickBase("next"), LauncherEvent.UseNewWorktree, type)
         sessions.setLink(LinkState.Reconnecting(attempt = 1))
         sessions.workspace.value = null
@@ -553,15 +587,13 @@ class LauncherChoicesTest {
         sessions.workspace.value = ws
         runCurrent()
         assertNull(vm.state.value.workspace)
-        assertEquals("Fix the login", on(vm, LauncherEvent.Launch).draft.text)
-        assertTrue(sent.none { it.path == "/worktree/create" })
-
-        sessions.setLink(LinkState.Connected(write = true))
-        runCurrent()
-        on(vm, LauncherEvent.BannerActionTapped("Retry"))
-        val create = sent.single { it.path == "/worktree/create" }
-        assertEquals(JsonPrimitive("next"), Json.parseToJsonElement(String(Base64.getDecoder().decode(create.bodyB64))).jsonObject["startRef"])
+        assertEquals("", on(vm, LauncherEvent.Launch).draft.text)
+        assertTrue(startRefs().isEmpty())
     }
+
+    /** What each new worktree was asked to start from. */
+    private fun startRefs() = sent.filter { it.path == "/worktree/create" }
+        .map { Json.parseToJsonElement(String(Base64.getDecoder().decode(it.bodyB64))).jsonObject["startRef"] }
 
     @Test
     fun retryAfterNoAnswerAsksForTheSameWorktree() = runTest(main.dispatcher) {

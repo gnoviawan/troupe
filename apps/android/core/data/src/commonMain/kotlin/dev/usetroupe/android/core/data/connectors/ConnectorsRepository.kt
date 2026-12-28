@@ -9,9 +9,11 @@ import dev.usetroupe.android.core.data.domain.okOrNull
 import dev.usetroupe.android.core.data.randomUuid
 import dev.usetroupe.android.core.data.simpleNameOf
 import dev.usetroupe.android.core.model.AgentCapabilities
+import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.CONNECTORS_STORE_KEY
 import dev.usetroupe.android.core.model.Connector
 import dev.usetroupe.android.core.model.ConnectorLaunch
+import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.StoreReadPayload
 import dev.usetroupe.android.core.model.StoreReadReply
 import dev.usetroupe.android.core.model.StoreWritePayload
@@ -103,6 +105,9 @@ class ConnectorsRepository(
      */
     private var unanswered: Pair<Any, String>? = null
 
+    /** What this phone gave each chat, and the agent it was given to. */
+    private val given = mutableMapOf<SessionId, Pair<AgentId, List<String>>>()
+
     val state: StateFlow<ConnectorsState> = _state.asStateFlow()
 
     init {
@@ -187,6 +192,14 @@ class ConnectorsRepository(
         if (host == null) refresh() else withTimeoutOrNull(KNOWN_LIST_WAIT) { refresh() }
         return shown()?.let { selectConnectors(it.connectors, capabilities) } ?: LaunchConnectors.Unread
     }
+
+    /** [chat] started or opened again on [agent] with [launch]. */
+    internal fun gave(chat: SessionId, agent: AgentId, launch: LaunchConnectors) {
+        given[chat] = agent to launch.ids
+    }
+
+    /** The ids [chat] runs with on [agent], when it was this phone that put it there. */
+    internal fun givenTo(chat: SessionId, agent: AgentId): List<String>? = given[chat]?.takeIf { it.first == agent }?.second
 
     private suspend fun save(id: String, change: ConnectorChange): ConnectorSave = when (val written = write(change)) {
         is Write.Landed -> {

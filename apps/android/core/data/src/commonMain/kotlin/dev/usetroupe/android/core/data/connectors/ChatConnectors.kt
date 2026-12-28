@@ -98,12 +98,14 @@ class ChatConnectors(
     /**
      * Compares the ids the host holds for [chatId] (`get_chat_mcp_servers`) with the ones it would
      * get now. The host knows ids only, so a connector whose address changed still reads as current.
+     * A computer without that request, like v0.7.0, cannot say; then it is what this phone gave the chat.
      */
     suspend fun listOf(chatId: SessionId): ChatConnectorList {
         val agent = agents.agentFor(chatId) ?: return ChatConnectorList.Unknown
         val now = connectors.forLaunch(agent.capabilities)
         if (now.listUnread) return ChatConnectorList.Unknown
         val held = link.request(WsMethods.GetChatMcpServers, SessionIdPayload(chatId)).okOrNull()?.serverIds
+            ?: connectors.givenTo(chatId, agent.id)
             ?: return ChatConnectorList.Unknown
         return if (held.toSet() == now.ids.toSet()) ChatConnectorList.Current else ChatConnectorList.Previous
     }

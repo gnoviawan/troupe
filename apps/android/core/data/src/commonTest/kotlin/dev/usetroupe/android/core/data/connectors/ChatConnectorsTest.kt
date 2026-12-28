@@ -51,6 +51,9 @@ class ChatConnectorsTest : PlatformTest() {
     private val link = FakeHostLink()
     private val idle = SwitchGateInputs()
 
+    /** The connectors the computer has. */
+    private var stored = list(FILES, API)
+
     /** What the computer says the chat is doing (`chat_activity.busy`). */
     private var hostBusy = false
 
@@ -74,7 +77,7 @@ class ChatConnectorsTest : PlatformTest() {
         link.respond(WsRequestType.ListAgents, live)
         link.on(WsRequestType.StoreRead) { payload ->
             val key = (payload as StoreReadPayload).key
-            WsResult.Ok(StoreReadReply(Fixtures.json(if (key == "shared/lww/acp/agents") Fixtures.STORE_AGENTS else list(FILES, API)), revision = 1))
+            WsResult.Ok(StoreReadReply(Fixtures.json(if (key == "shared/lww/acp/agents") Fixtures.STORE_AGENTS else stored), revision = 1))
         }
         link.respond(WsRequestType.SpawnAgent, Fixtures.spawn(spawn))
         link.respond(WsRequestType.CreateSession, Fixtures.create(Fixtures.CREATE_REPLY))
@@ -148,6 +151,28 @@ class ChatConnectorsTest : PlatformTest() {
         link.refuse(WsRequestType.GetChatMcpServers, "unsupported")
         assertEquals(ChatConnectorList.Unknown, host.chats.listOf(chatId), "an older computer cannot say")
         assertEquals(ChatConnectorList.Unknown, host.chats.listOf(SessionId("closed")))
+    }
+
+    /** v0.7.0 has no `get_chat_mcp_servers`, but this phone knows what it gave the chat. */
+    @Test
+    fun `an older computer's chat says what it runs with when this phone started it`() = runTest(UnconfinedTestDispatcher()) {
+        stored = list(API)
+        val host = host(live = emptyList())
+        link.refuse(WsRequestType.GetChatMcpServers, "not_implemented")
+        val started = assertIs<NewChatResult.Started>(host.actions.newChat(project = null, entry = host.entry)).chatId
+        link.respond(WsRequestType.ListAgents, owning(started.value))
+        host.agents.refresh()
+        assertEquals(ChatConnectorList.Current, host.chats.listOf(started), "it has none, and none is on for it")
+
+        stored = list(FILES, API)
+        assertEquals(ChatConnectorList.Previous, host.chats.listOf(started))
+
+        assertIs<RestartResult.Restarted>(host.chats.restart(chat.copy(id = started), idle))
+        assertEquals(ChatConnectorList.Current, host.chats.listOf(started))
+
+        link.respond(WsRequestType.ListAgents, owning(started.value).map { it.copy(id = AgentId("agent-other")) })
+        host.agents.refresh()
+        assertEquals(ChatConnectorList.Unknown, host.chats.listOf(started), "somebody else opened it on another agent")
     }
 
     @Test

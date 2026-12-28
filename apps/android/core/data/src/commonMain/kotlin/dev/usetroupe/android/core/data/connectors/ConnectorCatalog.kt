@@ -8,6 +8,7 @@ import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.model.CatalogIcon
 import dev.usetroupe.android.core.model.CatalogIconPayload
+import dev.usetroupe.android.core.model.CatalogItem
 import dev.usetroupe.android.core.model.CatalogPage
 import dev.usetroupe.android.core.model.CatalogSearchPayload
 import dev.usetroupe.android.core.model.CatalogStatus

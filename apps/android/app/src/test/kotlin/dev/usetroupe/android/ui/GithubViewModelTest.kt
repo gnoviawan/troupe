@@ -88,13 +88,13 @@ class GithubViewModelTest {
         assertEquals("Merged", merged.title)
         assertEquals(
             listOf(
-                GithubRowUi(GithubItemKind.Pr, 125, "Rate limit the upload route", "Review asked", ChecksTone.Passed, "18:33"),
+                GithubRowUi(GithubItemKind.Pr, 125, "Rate limit the upload route", "Review asked", ChecksTone.Passed, "1h"),
                 GithubRowUi(GithubItemKind.Pr, 128, "Fix the flaky login test", null, ChecksTone.Running, "4m"),
-                GithubRowUi(GithubItemKind.Pr, 127, "Add dark mode to settings", "Draft", null, "Yesterday"),
+                GithubRowUi(GithubItemKind.Pr, 127, "Add dark mode to settings", "Draft", null, "19:33"),
             ),
             open.rows,
         )
-        assertEquals(listOf(GithubRowUi(GithubItemKind.Pr, 126, "Write the release notes", null, null, "Dec 15", old = true)), merged.rows)
+        assertEquals(listOf(GithubRowUi(GithubItemKind.Pr, 126, "Write the release notes", null, null, "Mon", old = true)), merged.rows)
     }
 
     @Test
@@ -104,7 +104,7 @@ class GithubViewModelTest {
         val (open, closed) = h.sections()
         assertEquals(listOf(131L to "bug", 129L to "enhancement, ui"), open.rows.map { it.number to it.words })
         assertEquals("Closed", closed.title)
-        assertEquals(GithubRowUi(GithubItemKind.Issue, 120, "Upload button stays disabled", null, null, "Dec 14", old = true), closed.rows.single())
+        assertEquals(GithubRowUi(GithubItemKind.Issue, 120, "Upload button stays disabled", null, null, "Sun", old = true), closed.rows.single())
     }
 
     @Test
