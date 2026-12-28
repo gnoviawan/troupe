@@ -153,11 +153,13 @@ class ToolSummaryTest {
         val changes = listOf(edit("a"), edit("b"), edit("c"), edit("d", created = true), edit("e", created = true), call(ToolKind.Delete, input = mapOf("path" to "f")))
         val summary = summarizeToolActivity(changes)!!
         assertEquals("Edited 3 files, created 2 files, deleted 1 file", summary.label)
-        assertEquals("Edited 6 files", summary.short)
-        assertEquals("a file made and then changed is one", "Edited 6 files", summarizeToolActivity(changes + edit("d"))!!.short)
-        assertEquals("Edited 6 files, ran 1 command", summarizeToolActivity(changes + call(ToolKind.Execute))!!.short)
+        assertEquals(listOf("Edited 6 files"), summary.shorter)
+        assertEquals("a file made and then changed is one", listOf("Edited 6 files"), summarizeToolActivity(changes + edit("d"))!!.shorter)
+        assertEquals(listOf("Edited 6 files, ran 1 command", "Edited 6 files"), summarizeToolActivity(changes + call(ToolKind.Execute))!!.shorter)
         val oneKind = summarizeToolActivity(listOf(edit("a"), edit("b"), call(ToolKind.Execute)))!!
-        assertEquals(oneKind.label, oneKind.short)
+        assertEquals("Edited 2 files, ran 1 command", oneKind.label)
+        assertEquals(listOf("Edited 2 files"), oneKind.shorter)
+        assertEquals("nothing changed", emptyList<String>(), summarizeToolActivity(List(3) { call(ToolKind.Execute) })!!.shorter)
     }
 
     @Test
@@ -167,11 +169,13 @@ class ToolSummaryTest {
         val read = call(ToolKind.Read, input = mapOf("path" to "src/App.tsx"))
         val summary = summarizeToolActivity(listOf(edit))!!
         assertEquals("Edited login.spec.ts", summary.label)
-        assertEquals("where the name does not fit", "Edited 1 file", summary.short)
+        assertEquals("where the name does not fit", listOf("Edited 1 file"), summary.shorter)
         assertEquals(1 to 1, summary.added to summary.removed)
         assertEquals("Editing login.spec.ts", summarizeToolActivity(listOf(edit), running = { true })!!.label)
         assertEquals("Created new.ts", summarizeToolActivity(listOf(made))!!.label)
+        assertEquals(listOf("Created 1 file", "Edited 1 file"), summarizeToolActivity(listOf(made))!!.shorter)
         assertEquals("Read App.tsx", summarizeToolActivity(listOf(read))!!.label)
+        assertEquals(listOf("Read 1 file"), summarizeToolActivity(listOf(read))!!.shorter)
 
         assertEquals("Read 1 file, edited 1 file", summarizeToolActivity(listOf(read, edit))!!.label)
         assertEquals("Thought, edited 1 file", summarizeToolActivity(listOf(edit), thoughts = 1)!!.label)

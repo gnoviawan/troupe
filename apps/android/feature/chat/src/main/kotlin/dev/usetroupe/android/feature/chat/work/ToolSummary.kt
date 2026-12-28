@@ -23,10 +23,10 @@ data class ToolCallSummary(
 )
 
 /**
- * One run's rolled-up label and summed diff counts (`ToolActivitySummary`). [short] is the label where
- * that does not fit on its line: one sum for all the files that changed.
+ * One run's rolled-up label and summed diff counts (`ToolActivitySummary`). [shorter] is for a line that
+ * has no room for the label: the count of a file that is named, one sum for all the files that changed, that sum alone.
  */
-data class ToolActivitySummary(val label: String, val added: Int, val removed: Int, val short: String = label)
+data class ToolActivitySummary(val label: String, val added: Int, val removed: Int, val shorter: List<String> = emptyList())
 
 internal fun JsonElement?.asRecord(): JsonObject? = this as? JsonObject
 
@@ -275,13 +275,10 @@ fun summarizeToolActivity(calls: List<WorkToolCall>, thoughts: Int = 0, running:
     val summed = calls.groupBy { (if (activityCategory(it) in FILE_CHANGES) ActivityCategory.FileEdited else activityCategory(it)) to running(it) }
         .mapValues { (key, same) -> (if (key.first == ActivityCategory.FileEdited) changedFiles(same) else same.size) to same.size }
     val oneKind = calls.map(::activityCategory).filter { it in FILE_CHANGES }.distinct().size < 2
-    val named = calls.singleOrNull()?.takeIf { thoughts == 0 }?.let { fileLabel(it, running(it)) }
-    return ToolActivitySummary(
-        label = named ?: counted,
-        added = stats.sumOf { it.added },
-        removed = stats.sumOf { it.removed },
-        short = if (oneKind) counted else activityLabel(summed, thoughts),
-    )
+    val changes = summed.filterKeys { it.first == ActivityCategory.FileEdited }
+    val label = calls.singleOrNull()?.takeIf { thoughts == 0 }?.let { fileLabel(it, running(it)) } ?: counted
+    val shorter = listOfNotNull(counted, activityLabel(summed, thoughts).takeUnless { oneKind }, activityLabel(changes, 0).takeIf { changes.isNotEmpty() })
+    return ToolActivitySummary(label, stats.sumOf { it.added }, stats.sumOf { it.removed }, shorter.filter { it != label }.distinct())
 }
 
 private val FILE_CHANGES = setOf(ActivityCategory.FileCreated, ActivityCategory.FileEdited, ActivityCategory.FileDeleted, ActivityCategory.FileMoved)

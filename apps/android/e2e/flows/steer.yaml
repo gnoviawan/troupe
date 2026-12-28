@@ -47,7 +47,11 @@ onFlowComplete:
     text: "V08 look at the tests too"
     index: 1
 - assertNotVisible: "Steer: .*"
-- assertNotVisible: "(?s).*CANCELLED after.*"
+# Under this turn's prompt only: the chat can hold a turn that an earlier flow stopped.
+- assertVisible: "(?s).*V08 long turn"
+- assertNotVisible:
+    text: "(?s).*CANCELLED after.*"
+    below: "(?s).*V08 long turn"
 - assertVisible: "Cancel turn"
 - takeScreenshot: steer-sent
 - tapOn: "Cancel turn"

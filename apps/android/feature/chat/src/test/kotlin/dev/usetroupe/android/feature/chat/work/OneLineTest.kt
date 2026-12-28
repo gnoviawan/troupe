@@ -23,21 +23,25 @@ class OneLineTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private val full = "Edited 3 files, created 2 files, deleted 1 file"
-    private val short = "Edited 6 files"
+    private val full = "Edited 3 files, created 2 files, ran 14 commands"
+    private val summed = "Edited 5 files, ran 14 commands"
+    private val changes = "Edited 5 files"
 
     private fun shownAt(width: Int): List<String> {
         composeRule.setContent {
             TroupeTheme(dark = true, reducedMotion = true) {
-                Box(Modifier.requiredWidth(width.dp)) { OneLine(full, short) { Text(it, style = TroupeTheme.typography.row, maxLines = 1) } }
+                Box(Modifier.requiredWidth(width.dp)) { OneLine(full, listOf(summed, changes)) { Text(it, style = TroupeTheme.typography.row, maxLines = 1) } }
             }
         }
-        return listOf(full, short).filter { composeRule.onNodeWithText(it, useUnmergedTree = true).fetchSemanticsNode().layoutInfo.isPlaced }
+        return listOf(full, summed, changes).filter { composeRule.onNodeWithText(it, useUnmergedTree = true).fetchSemanticsNode().layoutInfo.isPlaced }
     }
 
     @Test
     fun allTheWordsShowWhereTheyFit() = assertEquals(listOf(full), shownAt(400))
 
     @Test
-    fun oneSumShowsWhereTheyDoNot() = assertEquals(listOf(short), shownAt(240))
+    fun oneSumShowsWhereTheyDoNot() = assertEquals(listOf(summed), shownAt(270))
+
+    @Test
+    fun theSumAloneShowsWhereThatDoesNotFitEither() = assertEquals(listOf(changes), shownAt(150))
 }

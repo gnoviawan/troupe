@@ -242,7 +242,7 @@ private fun TurnHeader(
             },
             summary = {
                 if (folded && summary != null) {
-                    OneLine(summary.label, summary.short) {
+                    OneLine(summary.label, summary.shorter) {
                         Text(it, style = TroupeTheme.typography.row, color = colors.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -450,7 +450,7 @@ private fun RunRow(line: RunLine, isLiveTail: Boolean, parentTurn: ParentTurn, n
     var open by rememberSaveable(line.key) { mutableStateOf(false) }
     val window = rememberSaveable(line.key, saver = StepWindow.Saver) { StepWindow() }
     val ink = if (line.failed) colors.destructive else colors.mutedForeground
-    val (label, added, removed, short) = line.summary
+    val (label, added, removed, shorter) = line.summary
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier
@@ -470,7 +470,7 @@ private fun RunRow(line: RunLine, isLiveTail: Boolean, parentTurn: ParentTurn, n
         ) {
             DisclosureChevron(open, size = 16.dp, tint = ink)
             // Swapped in place: the counts change with every step, too often to animate.
-            OneLine(label, short, Modifier.weight(1f, fill = false)) { words ->
+            OneLine(label, shorter, Modifier.weight(1f, fill = false)) { words ->
                 if (isLiveTail) {
                     ShimmerText(text = words, style = TroupeTheme.typography.row)
                 } else {
