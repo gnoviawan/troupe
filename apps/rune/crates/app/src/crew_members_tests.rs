@@ -293,6 +293,48 @@ fn a_reconnect_to_the_same_host_keeps_mode_page_and_detail() {
 }
 
 #[test]
+fn a_half_filled_hire_in_crew_outlives_a_reconnect() {
+    let half = || {
+        let mut s = connected();
+        crate::crew::hire_scene(&mut s);
+        s.crew_job("Custom");
+        let e = s.crew_ui.editor.as_mut().expect("the form");
+        assert!(!e.in_code);
+        e.title = rune::TextEdit::new("Packs the orders");
+        e.role = rune::TextEdit::new("Pack before noon.");
+        e.apps = vec!["mail".into()];
+        s
+    };
+    let back = |s: &mut State, ids: &[&str]| {
+        s.begin();
+        s.apply(Output::Status(client::link::Status::Live));
+        let members: Vec<_> = ids.iter().map(|id| json!({"id": id, "name": id, "brain": {"agentId": "assistant"}})).collect();
+        s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: String::new(), state: json!({ "members": members }) });
+    };
+
+    let mut s = half();
+    back(&mut s, &["mia"]);
+    let rt = runtime_with(s, (1280.0, 800.0));
+    assert!(present(&rt, "crew-hire-name"), "the form is still on screen");
+    let e = rt.state.crew_ui.editor.as_ref().expect("the form");
+    assert_eq!((e.name.text.as_str(), e.title.text.as_str()), ("Sari", "Packs the orders"));
+    assert_eq!((e.role.text.as_str(), e.apps.as_slice()), ("Pack before noon.", &["mail".to_owned()][..]));
+    assert!(e.error.is_none());
+
+    // Hire was pressed before the link went. The fresh crew says whether it landed.
+    let mut s = half();
+    s.save_crew_member(false);
+    back(&mut s, &["mia"]);
+    let e = s.crew_ui.editor.as_ref().expect("the form");
+    assert!(!e.saving && e.error.is_some(), "it can be pressed again, and says why");
+    let mut s = half();
+    s.save_crew_member(false);
+    back(&mut s, &["mia", "sari"]);
+    assert!(s.crew_ui.editor.is_none());
+    assert_eq!(s.crew.crew_page, CrewPage::Member { id: "sari".into() }, "their page opens, as after any hire");
+}
+
+#[test]
 fn an_unanswered_let_go_after_a_host_replacement_says_it_may_not_have_finished() {
     let mut s = connected();
     s.session.host = Some(crate::host::Host::quiet());
