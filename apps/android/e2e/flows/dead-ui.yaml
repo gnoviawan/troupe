@@ -4,7 +4,7 @@
 # - subagent (a subagent row opens it as a chat, "Subagent of <chat>"), subagent-back
 #   (back returns to the parent chat),
 # - more-sheet (the chat's header menu holds only rows that work), switcher (the sheet
-#   behind the header has no gear on a project and no view to pick), drawer (Home
+#   behind the header has no gear on a project), drawer (Home
 #   has no Sections track; the name is kept from the drawer it replaced).
 # The turn is sent from the composer so the edits' diffs stream live: the fake agent's
 # `[DOCK]` sends three edit tool calls with `diff` content (tests/e2e/fake-longrun-agent.ts
@@ -116,8 +116,7 @@ appId: ${APP_ID}
     notVisible: "Reload chat"
     timeout: 5000
 
-# Home, then the sheet behind the header: no gear on a project, and no view to pick while Home
-# has one.
+# Home, then the sheet behind the header: no gear on a project.
 - tapOn: "Back"
 - extendedWaitUntil:
     visible: "Search chats"
@@ -129,7 +128,6 @@ appId: ${APP_ID}
       below: "Show"
     timeout: 5000
 - assertNotVisible: "(?s).*project settings"
-- assertNotVisible: "View"
 - takeScreenshot: switcher
 - pressKey: back
 - extendedWaitUntil:

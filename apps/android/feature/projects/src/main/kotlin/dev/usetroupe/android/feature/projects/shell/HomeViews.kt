@@ -153,7 +153,7 @@ private fun FocusCards(cards: List<HomeChatUi>, onEvent: (ShellEvent) -> Unit, o
     val list = rememberLazyListState()
     BoxWithConstraints(modifier.fillMaxWidth()) {
         // The next card looks in from the side.
-        val width = maxWidth - 40.dp
+        val width = maxWidth - 56.dp
         LazyRow(
             state = list,
             flingBehavior = rememberSnapFlingBehavior(list, SnapPosition.Start),
