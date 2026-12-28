@@ -14,6 +14,7 @@ pub(crate) struct SkillsUi {
     /// This link was asked for the scope.
     watched: bool,
     pub learned: super::learned::LearnedUi,
+    pub offers: super::skill_offer::OffersUi,
 }
 
 impl SkillsUi {

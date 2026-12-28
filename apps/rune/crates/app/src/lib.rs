@@ -262,6 +262,8 @@ mod crew_remembered_tests;
 #[cfg(test)]
 mod crew_learned_tests;
 #[cfg(test)]
+mod crew_skill_offer_tests;
+#[cfg(test)]
 mod crew_skill_sheet_tests;
 #[cfg(test)]
 mod crew_skills_tests;
@@ -1521,6 +1523,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= files_changed;
     state.crew_remembered_tick();
     state.crew_skills_tick();
+    state.crew_skill_offers_tick();
     state.skill_sheets_tick();
     state.crew_works_tick();
     let (talk_changed, next_talk) = state.crew_talk_tick(now);
@@ -1980,6 +1983,11 @@ fn window_spec() -> AppSpec<State> {
             ("crew-chat-learned-open", crew::chat_learned_open_scene),
             ("crew-chat-learned-undone", crew::chat_learned_undone_scene),
             ("crew-group-learned", crew::group_learned_scene),
+            ("crew-chat-skill-kept", crew::chat_skill_kept_scene),
+            ("crew-chat-skill-offer", crew::chat_skill_offer_scene),
+            ("crew-chat-skill-offer-light", crew::chat_skill_offer_light_scene),
+            ("crew-group-skill-answered", crew::group_skill_answered_scene),
+            ("crew-today-skill-offer", crew::today_skill_offer_scene),
             ("crew-chat-remembered", crew::chat_remembered_scene),
             ("crew-chat-remembered-undone", crew::chat_remembered_undone_scene),
             ("code-crew-chat-remembered", crew::code_chat_remembered_scene),

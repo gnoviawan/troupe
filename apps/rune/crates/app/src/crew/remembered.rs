@@ -134,14 +134,17 @@ impl State {
 }
 
 /// What the turn with the chat's own id `turn` left behind, for under its answer: the job it goes on
-/// with, a routine it suggested, what the teammate learned to do, then what it left in the notes. None when it left nothing. One
-/// question at a time: a routine waits until the job is over.
+/// with, a routine or a skill it suggested, what the teammate learned to do, then what it left in the
+/// notes. None when it left nothing. One question at a time: the suggestions wait until the job is
+/// over.
 fn under(s: &State, look: Look, chat: &str, turn: &str, placed: impl Fn(&str) -> bool) -> Option<El> {
     let noted = in_notes(s, look, chat, turn, &placed);
     let works = super::works_card::under(s, look, chat, turn);
     let learned = super::learned::under(s, look, chat, turn, &placed);
-    let suggested = if s.crew_ui.works.stands_open(chat, turn) { None } else { super::suggested::under(s, look, chat, turn, placed) };
-    let mut left: Vec<El> = [works, suggested, learned, noted].into_iter().flatten().collect();
+    let later = s.crew_ui.works.stands_open(chat, turn);
+    let suggested = if later { None } else { super::suggested::under(s, look, chat, turn, &placed) };
+    let skills = if later { None } else { super::skill_offer::under(s, look, chat, turn, placed) };
+    let mut left: Vec<El> = [works, suggested, skills, learned, noted].into_iter().flatten().collect();
     if left.len() < 2 {
         return left.pop();
     }

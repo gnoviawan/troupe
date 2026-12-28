@@ -210,11 +210,13 @@ pub(crate) use knows_scenes::knew;
 mod learned;
 mod learned_scenes;
 pub use learned_scenes::{
-    changed_scene as chat_learned_changed_scene, code_scene as code_chat_learned_scene, group_scene as group_learned_scene,
-    learned_scene as chat_learned_scene, open_scene as chat_learned_open_scene, undone_scene as chat_learned_undone_scene,
+    answered_scene as group_skill_answered_scene, changed_scene as chat_learned_changed_scene, code_scene as code_chat_learned_scene, group_scene as group_learned_scene,
+    kept_scene as chat_skill_kept_scene, learned_scene as chat_learned_scene, offer_light_scene as chat_skill_offer_light_scene,
+    offer_scene as chat_skill_offer_scene, open_scene as chat_learned_open_scene, today_scene as today_skill_offer_scene,
+    undone_scene as chat_learned_undone_scene,
 };
 #[cfg(test)]
-pub(crate) use learned_scenes::{change as skill_change, known as skills_known};
+pub(crate) use learned_scenes::{change as skill_change, known as skills_known, new_offer as new_skill_offer};
 pub(crate) mod live_words;
 mod local_time;
 pub(crate) mod look_dialog;
@@ -230,6 +232,7 @@ pub use offer_scenes::{
     own_rules_scene,
 };
 pub(crate) mod offers;
+mod offer_rows;
 mod own_rules;
 mod page;
 pub(crate) mod page_swap;
@@ -311,6 +314,7 @@ mod settings_rail;
 mod skills;
 mod skill_calls;
 mod skill_form;
+mod skill_offer;
 mod skill_scenes;
 pub use skill_scenes::{
     code_scene as code_about_skills_scene,

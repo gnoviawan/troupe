@@ -138,6 +138,9 @@ crew-chat-routine
 crew-chat-routine-closed
 crew-chat-routine-offer
 crew-chat-routine-on
+crew-chat-skill-kept
+crew-chat-skill-offer
+crew-chat-skill-offer-light
 crew-done-alone
 crew-done-alone-menu
 crew-done-alone-page
@@ -214,6 +217,7 @@ crew-group-remembered
 crew-group-remembered-kept
 crew-group-routine
 crew-group-send-failed
+crew-group-skill-answered
 crew-group-stray
 crew-group-take-back
 crew-group-throw-away
@@ -365,6 +369,7 @@ crew-today-routines-all
 crew-today-routines-failed
 crew-today-routines-loading
 crew-today-runs-failed
+crew-today-skill-offer
 crew-today-waiting
 crew-unavailable
 crew-until-between

@@ -1,7 +1,7 @@
 //! The words for what a teammate learned to do in a turn: the line under the answer, and what opens
-//! under it.
+//! under it. And for what they suggest.
 
-use troupe_protocol::ws::{CrewSkillChange, CrewSkillChangeKind as Kind};
+use troupe_protocol::ws::{CrewSkillChange, CrewSkillChangeKind as Kind, CrewSkillOffer};
 
 use crate::crew_remembered::short;
 
@@ -76,6 +76,20 @@ pub fn more(change: &CrewSkillChange) -> More {
         (_, gone) => gone.iter().map(|line| format!("Gone: {}", quoted(line))).collect(),
     };
     More { lines, went, because }
+}
+
+/// What would be another line in the skill a suggestion changes. None for a new skill, and when the
+/// host does not say which: a suggestion that was answered has no lines any more.
+#[must_use]
+pub fn offered_words(offer: &CrewSkillOffer) -> Option<String> {
+    offer.skill_id.as_ref()?;
+    match (offer.added.as_slice(), offer.removed.as_slice()) {
+        ([], []) => None,
+        ([new], [old]) => Some(format!("{} becomes {}", quoted(&short(old)), quoted(&short(new)))),
+        ([new], []) => Some(format!("New: {}", quoted(&short(new)))),
+        ([], [old]) => Some(format!("Goes: {}", quoted(&short(old)))),
+        (new, old) => Some(format!("{} lines would be different", new.len().max(old.len()))),
+    }
 }
 
 #[cfg(test)]

@@ -1,11 +1,11 @@
 //! Scenes of what a teammate learned to do, for the snapshot runner: the line under an answer in each
-//! kind of chat, new, changed, open and taken back.
+//! kind of chat, new, changed, open and taken back, and what they suggest.
 
 use model::crew::{CrewPage, MemberChat, WorkspaceMode};
 use serde_json::{Value, json};
 
 use super::room_scenes::{message, show, turn};
-use super::skill_scenes::{invoices, words};
+use super::skill_scenes::{invoices, offer, words};
 use crate::State;
 
 /// Bima's own chat.
@@ -123,4 +123,73 @@ pub fn group_scene(s: &mut State) {
     group.rest.insert("keepsToItself".to_owned(), Value::Bool(true));
     let there = invoices(&json!({"onlyIn": "shop-team"}));
     s.crew_skills_watched(&known(&[there], &[change("s1", CHAT, "crew-t-bima", &json!({}))], &json!({})));
+}
+
+/// A new skill that Bima suggests in the turn `turn` of his chat, and that waits.
+pub(crate) fn new_offer(id: &str, turn: &str, fields: &Value) -> Value {
+    let from = json!({"by": "member", "at": 1, "chatId": CHAT, "turnId": turn});
+    let mut out = offer(id, &json!({"skillId": null, "text": words("Put the total on top."), "added": lines(), "removed": [], "why": "ownIdea", "from": from}));
+    out.as_object_mut().expect("a suggestion").extend(fields.as_object().expect("fields").clone());
+    out
+}
+
+/// `--scene crew-chat-skill-offer`: a new skill under the first answer, and another line for one that
+/// is there under the second.
+pub fn offer_scene(s: &mut State) {
+    asked_twice(s);
+    let offers = [new_offer("offer-2", "u1", &json!({})), offer("offer-1", &json!({}))];
+    s.crew_skills_watched(&known(&[invoices(&json!({}))], &[], &json!({"offers": offers})));
+}
+
+/// `--scene crew-chat-skill-offer-light`: the same in the light theme.
+pub fn offer_light_scene(s: &mut State) {
+    offer_scene(s);
+    s.dark = false;
+}
+
+/// `--scene crew-chat-skill-kept`: the next time: what was kept is one line, and what was refused none.
+pub fn kept_scene(s: &mut State) {
+    asked_twice(s);
+    let kept = new_offer("offer-2", "u1", &json!({"skillId": "invoices", "state": "kept", "added": []}));
+    let refused = offer("offer-1", &json!({"state": "refused", "added": [], "removed": []}));
+    s.crew_skills_watched(&known(&[invoices(&json!({}))], &[], &json!({"offers": [kept, refused]})));
+}
+
+/// `--scene crew-group-skill-answered`: three suggestions of one answer in Shop team, kept, refused and
+/// not open any more, while the page stays open.
+pub fn answered_scene(s: &mut State) {
+    let entries = [
+        message("@Bima make the invoices for November. The total has to be on top.", &json!(["bima"])),
+        turn(2, "t-bima", "Bima", &json!({"text": DONE})),
+    ];
+    show(s, &entries, 0);
+    let text = |name: &str| {
+        let mut text = words("Put the total on top.");
+        text["name"] = json!(name);
+        text
+    };
+    let three = |states: [&str; 3]| {
+        let of = |n: usize, name: &str, skill: Value| {
+            new_offer(&format!("offer-{n}"), "crew-t-bima", &json!({"text": text(name), "skillId": skill, "state": states[n]}))
+        };
+        [of(0, "Monthly invoices", json!("invoices")), of(1, "Number each invoice", Value::Null), of(2, "Late payers", Value::Null)]
+    };
+    s.crew_skills_watched(&known(&[], &[], &json!({"offers": three(["open"; 3])})));
+    s.crew_skill_offers_tick();
+    s.crew_skills_watched(&known(&[invoices(&json!({}))], &[], &json!({"offers": three(["kept", "refused", "gone"])})));
+}
+
+/// `--scene crew-today-skill-offer`: both kinds wait on Today, under what the crew could do without
+/// asking.
+pub fn today_scene(s: &mut State) {
+    super::offers_scene(s);
+    let offers = [new_offer("offer-2", "u1", &json!({"text": thank_you()})), offer("offer-1", &json!({}))];
+    s.crew_skills_watched(&known(&[invoices(&json!({}))], &[], &json!({"offers": offers})));
+}
+
+fn thank_you() -> Value {
+    json!({
+        "name": "Thank a new cafe", "when": "A cafe orders for the first time",
+        "steps": [{"text": "Write a short mail in their own language.", "by": "member"}], "lookOut": [],
+    })
 }

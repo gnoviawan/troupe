@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
-use troupe_protocol::ws::CrewSkillChange;
+use troupe_protocol::ws::{CrewSkillChange, CrewSkillOffer};
 
-use super::{is_told, line_words, more};
+use super::{is_told, line_words, more, offered_words};
 
 const TOP: &str = "Put the total on top.";
 const END: &str = "Put the total at the end.";
@@ -76,4 +76,23 @@ fn what_was_taken_back_opens_nothing() {
 fn only_what_was_learned_or_changed_is_told() {
     assert!(is_told(&change(json!({}))) && is_told(&change(json!({"kind": "learned"}))));
     assert!(!is_told(&change(json!({"kind": "deleted"}))) && !is_told(&change(json!({"kind": "merged"}))));
+}
+
+#[test]
+fn a_suggested_change_says_what_would_be_different() {
+    let offer = |skill: Value, added: &[&str], removed: &[&str]| -> CrewSkillOffer {
+        let text = json!({"name": "Monthly invoices", "when": "The month ends", "steps": [], "lookOut": []});
+        let from = json!({"by": "member", "at": 1});
+        let offer = json!({
+            "id": "o1", "skillId": skill, "text": text, "added": added, "removed": removed, "why": "yourLine", "from": from, "state": "open",
+        });
+        serde_json::from_value(offer).expect("a suggestion")
+    };
+    let words = |added: &[&str], removed: &[&str]| offered_words(&offer(json!("invoices"), added, removed));
+    assert_eq!(words(&["B."], &["A."]).as_deref(), Some("“A.” becomes “B.”"));
+    assert_eq!(words(&["B."], &[]).as_deref(), Some("New: “B.”"));
+    assert_eq!(words(&[], &["A."]).as_deref(), Some("Goes: “A.”"));
+    assert_eq!(words(&["B.", "C."], &["A."]).as_deref(), Some("2 lines would be different"));
+    assert_eq!(words(&[], &[]), None);
+    assert_eq!(offered_words(&offer(Value::Null, &["B."], &[])), None, "a new skill has only new lines");
 }
