@@ -150,15 +150,6 @@ class NeedsYouStatesScreenshotTest {
         capture("I1-turn-failed-details", true)
     }
 
-    private fun i2(dark: Boolean) {
-        screen(dark, ComposerFakes.reconnecting)
-        capture("I2-reconnecting", dark)
-    }
-
-    @Test fun i2Dark() = i2(dark = true)
-
-    @Test fun i2Light() = i2(dark = false)
-
     private fun i3(dark: Boolean) {
         screen(dark, ComposerFakes.limitReached)
         capture("I3-usage-limit", dark)
@@ -204,13 +195,6 @@ class NeedsYouStatesScreenshotTest {
         composeRule.onNodeWithText("Claude Code limit reached").assertIsDisplayed()
         composeRule.onNodeWithText("New chat").performClick()
         assertEquals(listOf<ComposerEvent>(ComposerEvent.NewChat), events)
-    }
-
-    @Test
-    fun reconnectingShowsTheBannerAndSaysSendsWait() {
-        screen(true, ComposerFakes.reconnecting)
-        composeRule.onNodeWithTag("reconnecting-banner").assertIsDisplayed()
-        composeRule.onNodeWithText("Messages send when back online", useUnmergedTree = true).assertExists()
     }
 
     @Test

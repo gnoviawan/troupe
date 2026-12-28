@@ -18,8 +18,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -49,6 +51,9 @@ enum class ChatHeaderStatus(val label: String) {
 
     /** The link to the computer dropped and retries on its own. */
     Reconnecting("Reconnecting"),
+
+    /** The computer has been out of reach for a while. */
+    Offline("Offline"),
 }
 
 /** The top bar's place text: the project, then the branch when there is one. */
@@ -153,7 +158,15 @@ private fun HeaderStatus(status: ChatHeaderStatus) {
         ChatHeaderStatus.Reconnecting -> colors.connection
         else -> colors.mutedForeground
     }
-    Text(status.label, style = HeaderText.subtitle, color = ink, maxLines = 1, softWrap = false)
+    val away = status == ChatHeaderStatus.Reconnecting || status == ChatHeaderStatus.Offline
+    Text(
+        text = status.label,
+        style = HeaderText.subtitle,
+        color = ink,
+        maxLines = 1,
+        softWrap = false,
+        modifier = if (away) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
+    )
 }
 
 /**

@@ -28,7 +28,7 @@ appId: ${APP_ID}
     appId: ${APP_ID}
     stopApp: true
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 30000
 - runScript:
     file: scripts/mark.js
