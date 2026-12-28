@@ -79,7 +79,6 @@ sealed interface TerminalNav {
     data class NewChat(val projectId: String?, val draft: String) : TerminalNav
 }
 
-private data class NotesFor(val hostId: String, val projectId: String, val notes: ProjectNotes)
 
 /** The project a list or an action is for. An answer that comes after the project changed belongs to the old one. */
 private data class Place(val hostId: String, val projectId: String)
@@ -129,7 +128,9 @@ class TerminalViewModel(
     private val _nav = MutableSharedFlow<TerminalNav>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val nav: SharedFlow<TerminalNav> = _nav.asSharedFlow()
 
-    private val notes = MutableStateFlow<NotesFor?>(null)
+
+    /** The notes of every project read so far. A terminal on screen can belong to another project than the one of the header. */
+    private val notes = MutableStateFlow<Map<Place, ProjectNotes>>(emptyMap())
     private val fontSize = MutableStateFlow(TerminalSessionUiState.DEFAULT_FONT_SIZE)
     private val listUi = MutableStateFlow(ListUi())
     private val view = MutableStateFlow(SessionView())
@@ -183,7 +184,7 @@ class TerminalViewModel(
         val away = AwayWords.isAway(sh.link.state)
         // The shell and the host's side follow a new project one after the other.
         val set = host.set.takeIf { host.place?.projectId == sh.project?.id }
-        val own = n?.notes?.takeIf { sh.project != null && n.projectId == sh.project?.id }
+        val own = placeOf(sessions.activeHostId.value, sh.project?.id)?.let(n::get)
         TerminalListUiState(
             project = sh.project,
             computerName = sh.host?.name,
@@ -211,7 +212,7 @@ class TerminalViewModel(
         if (t == null) {
             flowOf(null)
         } else {
-            combine(t.handle.screen, view, notes, fontSize) { screen, v, n, font -> Frame(screen, v, n?.notes, font) }
+            combine(t.handle.screen, view, notes, fontSize) { screen, v, n, font -> Frame(screen, v, placeOf(t)?.let(n::get), font) }
                 .mapLatest { frame -> sessionState(t, frame) }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIBED_MS), null)
@@ -219,7 +220,7 @@ class TerminalViewModel(
     val snapshots: StateFlow<SnapshotsUiState> = combine(shell, notes, list, snapUi) { sh, n, l, ui ->
         SnapshotsUiState(
             projectName = sh.project?.name,
-            snapshots = TerminalMapping.snapshots(n?.notes?.snapshots.orEmpty(), clock(), zone, locale),
+            snapshots = TerminalMapping.snapshots(placeOf(sessions.activeHostId.value, sh.project?.id)?.let(n::get)?.snapshots.orEmpty(), clock(), zone, locale),
             expandedId = ui.expandedId,
             openTerminals = l.rows.size,
             runningNames = l.rows.filter { it.status == TerminalStatusUi.Live }.map { it.name },
@@ -237,7 +238,7 @@ class TerminalViewModel(
             place.collect { at ->
                 listUi.value = ListUi()
                 snapUi.value = SnapshotsUi()
-                notes.value = at?.let { NotesFor(it.hostId, it.projectId, notesStore.load(it.hostId, it.projectId)) }
+                at?.let { readNotes(it) }
             }
         }
         viewModelScope.launch { notesStore.fontSize()?.let { fontSize.value = it } }
@@ -372,6 +373,7 @@ class TerminalViewModel(
             viewModelScope.launch {
                 val h = hub.filterNotNull().first()
                 val terminal = h.open.value[id] ?: joinOnScreen(h, id) ?: return@launch
+                placeOf(terminal)?.let { readNotes(it) }
                 var lastTotal = -1
                 terminal.handle.screen.collect { screen -> onScreenUpdate(id, screen, lastTotal).also { lastTotal = it } }
             }
@@ -414,7 +416,7 @@ class TerminalViewModel(
         val usedRows = screen.lines.indexOfLast { it.text.isNotBlank() } + 1
         return TerminalSessionUiState(
             id = t.id,
-            name = nameOf(t.id, frame.notes),
+            name = nameOf(t, frame.notes),
             detail = TerminalMapping.detail(screen, null),
             status = TerminalMapping.status(screen.status, null),
             cols = screen.cols,
@@ -446,12 +448,12 @@ class TerminalViewModel(
                 val text = event.text.replace("\r\n", "\r").replace('\n', '\r')
                 toLatest()
                 t.handle.input(text)
-                record(t.id, tracker.input(text))
+                record(t, tracker.input(text))
             }
             is TerminalSessionEvent.Key -> {
                 toLatest()
                 t.handle.key(event.key)
-                tracker.key(event.key)?.let { record(t.id, listOf(it)) }
+                tracker.key(event.key)?.let { record(t, listOf(it)) }
             }
             is TerminalSessionEvent.Control -> {
                 toLatest()
@@ -461,7 +463,7 @@ class TerminalViewModel(
             is TerminalSessionEvent.Paste -> {
                 toLatest()
                 t.handle.paste(event.text)
-                record(t.id, tracker.input(event.text))
+                record(t, tracker.input(event.text))
             }
             is TerminalSessionEvent.Resize -> {
                 if (event.cols <= 0 || event.rows <= 0) return
@@ -482,13 +484,13 @@ class TerminalViewModel(
             is TerminalSessionEvent.Copy -> _nav.tryEmit(TerminalNav.Copy(event.text))
             TerminalSessionEvent.OpenActions -> sheet(SessionSheet.Actions)
             TerminalSessionEvent.CloseSheet -> sheet(null)
-            TerminalSessionEvent.StartRename -> sheet(SessionSheet.Rename(nameOf(t.id, currentNotes())))
+            TerminalSessionEvent.StartRename -> sheet(SessionSheet.Rename(nameOf(t, notesOf(t))))
             is TerminalSessionEvent.RenameDraft -> view.update { v ->
                 if (v.sheet is SessionSheet.Rename) v.copy(sheet = SessionSheet.Rename(event.draft)) else v
             }
             TerminalSessionEvent.RenameSave -> {
                 val draft = (view.value.sheet as? SessionSheet.Rename)?.draft?.trim() ?: return
-                editNotes { n -> n.copy(names = if (draft.isEmpty()) n.names - t.id else n.names + (t.id to draft)) }
+                editNotes(t) { n -> n.copy(names = if (draft.isEmpty()) n.names - t.id else n.names + (t.id to draft)) }
                 sheet(null)
             }
             TerminalSessionEvent.Restart -> restart(t)
@@ -506,7 +508,7 @@ class TerminalViewModel(
                 sheet(null)
                 _nav.tryEmit(TerminalNav.NewChat(t.projectId, TerminalMapping.chatDraft(lines)))
             }
-            TerminalSessionEvent.ShowHistory -> sheet(SessionSheet.History(TerminalMapping.history(currentNotes().history, clock())))
+            TerminalSessionEvent.ShowHistory -> sheet(SessionSheet.History(TerminalMapping.history(notesOf(t).history, clock())))
             is TerminalSessionEvent.InsertHistory -> {
                 toLatest()
                 t.handle.input(event.command)
@@ -535,7 +537,7 @@ class TerminalViewModel(
         t.handle.kill()
         hub.value?.forget(t.id)
         closed.update { it + t.id }
-        editNotes { it.copy(names = it.names - t.id) }
+        editNotes(t) { it.copy(names = it.names - t.id) }
         sheet(null)
         _nav.tryEmit(TerminalNav.Back)
     }
@@ -543,14 +545,14 @@ class TerminalViewModel(
     /** A new shell in the exited one's folder under its name; the exited one leaves the list. */
     private fun restart(t: OpenTerminal) {
         val h = hub.value ?: return
-        val name = nameOf(t.id, currentNotes())
+        val name = nameOf(t, notesOf(t))
         val cwd = t.handle.screen.value.cwd
         sheet(null)
         viewModelScope.launch {
             when (val result = h.spawn(t.projectId, lastSize.first, lastSize.second, cwd)) {
                 is OpenResult.Opened -> {
                     val next = result.terminal
-                    editNotes { it.copy(names = it.names - t.id + (next.id to name)) }
+                    editNotes(t) { it.copy(names = it.names - t.id + (next.id to name)) }
                     t.handle.kill()
                     h.forget(t.id)
                     closed.update { it + t.id }
@@ -683,6 +685,9 @@ class TerminalViewModel(
     private fun placeOf(hostId: String?, projectId: String?): Place? =
         if (hostId != null && projectId != null) Place(hostId, projectId) else null
 
+    /** The project [t] runs in, on the computer it was opened on: another computer resets the tab. */
+    private fun placeOf(t: OpenTerminal): Place? = placeOf(sessions.activeHostId.value, t.projectId)
+
     private fun placeNow(): Place? = placeOf(sessions.activeHostId.value, shell.value.project?.id)
 
     private fun isAway(): Boolean = AwayWords.isAway(shell.value.link.state)
@@ -717,33 +722,44 @@ class TerminalViewModel(
         return TerminalMapping.text(history + screen.lines)
     }
 
-    private fun nameOf(terminalId: String, notes: ProjectNotes?): String =
-        notes?.names?.get(terminalId)?.let(::oneLine)?.ifBlank { null } ?: list.value.rows.firstOrNull { it.id == terminalId }?.name ?: "Terminal"
-
-    private fun currentNotes(): ProjectNotes = notes.value?.notes ?: ProjectNotes()
-
-    private fun editNotes(change: (ProjectNotes) -> ProjectNotes) {
-        val current = notes.value ?: return
-        val next = current.copy(notes = change(current.notes))
-        notes.value = next
-        viewModelScope.launch { notesStore.save(next.hostId, next.projectId, next.notes) }
+    /** Its name as its project's list has it, also while another project's list is shown. */
+    private fun nameOf(t: OpenTerminal, notes: ProjectNotes?): String {
+        val listed = placeOf(t)?.let(lastSets::get).orEmpty().map { it.terminalId }.filter { it !in closed.value }
+        val open = hub.value?.open?.value?.values.orEmpty().filter { it.projectId == t.projectId }.map { it.id }
+        val index = (listed + (open - listed.toSet())).indexOf(t.id)
+        return TerminalMapping.name(t.id, index.coerceAtLeast(0), notes?.names.orEmpty())
     }
 
-    /** For an answer: it goes to the notes of [at], also when another project is shown by now. */
+    private fun currentNotes(): ProjectNotes = placeNow()?.let(notes.value::get) ?: ProjectNotes()
+
+    private fun notesOf(t: OpenTerminal): ProjectNotes = placeOf(t)?.let(notes.value::get) ?: ProjectNotes()
+
+    /** This view model is the only one that writes them, so what it read once stays true. */
+    private suspend fun readNotes(at: Place) {
+        if (at in notes.value) return
+        val read = notesStore.load(at.hostId, at.projectId)
+        notes.update { if (at in it) it else it + (at to read) }
+    }
+
+    private fun editNotes(t: OpenTerminal, change: (ProjectNotes) -> ProjectNotes) {
+        placeOf(t)?.let { editNotes(it, change) }
+    }
+
+    /** The notes of [at], also when another project is shown by now. */
     private fun editNotes(at: Place, change: (ProjectNotes) -> ProjectNotes) {
-        val shown = notes.value
-        if (shown?.hostId == at.hostId && shown.projectId == at.projectId) {
-            editNotes(change)
-        } else {
-            viewModelScope.launch { notesStore.save(at.hostId, at.projectId, change(notesStore.load(at.hostId, at.projectId))) }
+        viewModelScope.launch {
+            readNotes(at)
+            val next = change(notes.value.getValue(at))
+            notes.update { it + (at to next) }
+            notesStore.save(at.hostId, at.projectId, next)
         }
     }
 
-    private fun record(terminalId: String, commands: List<String>) {
+    private fun record(t: OpenTerminal, commands: List<String>) {
         if (commands.isEmpty()) return
-        val terminalName = nameOf(terminalId, currentNotes())
+        val terminalName = nameOf(t, notesOf(t))
         val now = clock()
-        editNotes { n ->
+        editNotes(t) { n ->
             var history = n.history
             for (command in commands) {
                 if (history.firstOrNull()?.command != command) history = listOf(HistoryEntry(command, terminalName, now)) + history

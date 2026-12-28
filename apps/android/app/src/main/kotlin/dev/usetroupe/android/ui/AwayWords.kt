@@ -20,8 +20,9 @@ internal object AwayWords {
         else -> "This is what the phone read when it was last connected to $computer."
     }
 
-    /** With nothing to show. [what] starts the sentence: "Terminals". */
-    fun instead(what: String, computer: String): String = "$what show here once $computer is connected."
+    /** With nothing to show. [what] starts the sentence: "Terminals", or [one] thing: "Issue #12". */
+    fun instead(what: String, computer: String, one: Boolean = false): String =
+        "$what ${if (one) "shows" else "show"} here once $computer is connected."
 
     /** For a tap that needs the computer now. */
     fun refused(computer: String): String = "$computer is not connected."

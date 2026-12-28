@@ -93,7 +93,7 @@ internal object GithubMapping {
         GithubSegment.Checks -> listOf(HomeQuery(QueryRole.Open, base(GithubKindFilter.Pr, chips, GithubStateFilter.Open)))
     }
 
-    fun pullQueries(chips: GithubChips): List<HomeQuery> =
+    private fun pullQueries(chips: GithubChips): List<HomeQuery> =
         if (chips.prState == GithubStateFilter.Open) {
             val open = base(GithubKindFilter.Pr, chips, GithubStateFilter.Open)
             listOf(
@@ -105,7 +105,7 @@ internal object GithubMapping {
             listOf(HomeQuery(QueryRole.Only, base(GithubKindFilter.Pr, chips, chips.prState)))
         }
 
-    fun issueQueries(chips: GithubChips): List<HomeQuery> =
+    private fun issueQueries(chips: GithubChips): List<HomeQuery> =
         if (chips.issueState == GithubStateFilter.Open) {
             listOf(
                 HomeQuery(QueryRole.Open, base(GithubKindFilter.Issue, chips, GithubStateFilter.Open)),
@@ -119,7 +119,7 @@ internal object GithubMapping {
 
     /** Sections for [segment] from the loaded lists by role; null while a list it needs is missing. */
     fun sections(segment: GithubSegment, lists: Map<QueryRole, List<GithubListItem>>, time: (String) -> String, nowMs: Long): List<GithubSectionUi>? {
-        lists[QueryRole.Only]?.let { only -> return listOf(GithubSectionUi(null, only.map { row(it, time) })).filter { it.rows.isNotEmpty() } }
+        lists[QueryRole.Only]?.let { only -> return listOf(GithubSectionUi(null, only.map { row(it, time, old = isOver(it), sayOver = true) })).filter { it.rows.isNotEmpty() } }
         val open = lists[QueryRole.Open] ?: return null
         val recent = lists[QueryRole.Recent].orEmpty().filter { within(it.updatedAt, nowMs, WEEK_MS) }.map { row(it, time, old = true) }
         return when (segment) {
@@ -137,17 +137,23 @@ internal object GithubMapping {
         }.filter { it.rows.isNotEmpty() }
     }
 
-    fun row(item: GithubListItem, time: (String) -> String, old: Boolean = false, asked: Boolean = false): GithubRowUi {
-        val words = if (item.kind == GithubItemKind.Issue) {
-            item.labels.map { oneLine(it.name) }
-        } else {
-            listOfNotNull("Review asked".takeIf { asked }, "Draft".takeIf { item.state == GithubItemState.Draft })
+    private fun isOver(item: GithubListItem) = item.state == GithubItemState.Merged || item.state == GithubItemState.Closed
+
+    /** [old] steps back. With [sayOver] no label over the row says that it is merged or closed, so the row does. */
+    fun row(item: GithubListItem, time: (String) -> String, old: Boolean = false, asked: Boolean = false, sayOver: Boolean = false): GithubRowUi {
+        val state = when (item.state) {
+            GithubItemState.Merged -> "Merged"
+            GithubItemState.Closed -> "Closed"
+            GithubItemState.Draft -> "Draft"
+            GithubItemState.Open -> null
         }
+        val labels = if (item.kind == GithubItemKind.Issue) item.labels.map { oneLine(it.name) } else emptyList()
+        val words = if (old && !sayOver) emptyList() else listOfNotNull("Review asked".takeIf { asked }, state) + labels
         return GithubRowUi(
             kind = item.kind,
             number = item.number,
             title = oneLine(item.title),
-            words = words.takeUnless { old }?.joinToString(", ")?.ifBlank { null },
+            words = words.joinToString(", ").ifBlank { null },
             checks = when (item.checks.takeUnless { old }) {
                 GithubCheckRollup.Success -> ChecksTone.Passed
                 GithubCheckRollup.Failure -> ChecksTone.Failed
@@ -224,7 +230,7 @@ internal object GithubMapping {
 
     /**
      * Why this computer cannot list, or null when it can. The sign-in is a command on the computer, so a
-     * phone that may type there gets a terminal with it, and one that only looks can check again.
+     * phone that may type there gets a terminal with it, and one that only looks gets the command to copy.
      */
     fun setup(auth: GithubAuth, notGithub: Boolean, computer: String, canType: Boolean): GithubHomeBody.Note? = when {
         auth is GithubAuth.CliMissing ->
@@ -232,7 +238,11 @@ internal object GithubMapping {
         auth is GithubAuth.SignedOut && canType ->
             GithubHomeBody.Note("Sign in to GitHub on $computer to see its pull requests and issues here.", GithubHelp.SignIn)
         auth is GithubAuth.SignedOut ->
-            GithubHomeBody.Note("Nobody is signed in to GitHub on $computer, and this phone can only look.", GithubHelp.TryAgain)
+            GithubHomeBody.Note(
+                "Nobody is signed in to GitHub on $computer, and this phone can only look. Run this command there:",
+                GithubHelp.CopyCommand,
+                command = signInCommand(auth),
+            )
         notGithub -> GithubHomeBody.Note("This project is not on GitHub.", GithubHelp.OtherProject)
         else -> null
     }
@@ -270,11 +280,26 @@ internal object GithubMapping {
 
     /** A write nobody answered may have arrived, and a second one would then be there twice. */
     fun commentFailure(failed: WorkspaceResult.Failed): String =
-        if (failed.code == WorkspaceCodes.UNREACHABLE || failed.code == GithubCodes.TIMEOUT) {
+        if (isUnanswered(failed)) {
             "No answer came back. Look at the comments before you send it again."
         } else {
             "GitHub did not take the comment: ${failure(failed)}"
         }
+
+    /** The same for a merge, a close and a reopen. [refused] starts the sentence when there was an answer. */
+    fun writeFailure(failed: WorkspaceResult.Failed, refused: String): String =
+        if (isUnanswered(failed)) {
+            "No answer came back. It may have gone through, so look at the page before you try again."
+        } else {
+            "$refused: ${failure(failed)}"
+        }
+
+    fun isUnanswered(failed: WorkspaceResult.Failed): Boolean =
+        failed.code == WorkspaceCodes.UNREACHABLE || failed.code == GithubCodes.TIMEOUT
+
+    /** The computer has no GitHub for this project any more, though it had when it was asked first. */
+    fun isWithoutGithub(failed: WorkspaceResult.Failed): Boolean =
+        failed.code == GithubCodes.UNAUTHENTICATED || failed.code == GithubCodes.CLI_MISSING || failed.code == GithubCodes.NOT_GITHUB_REPO
 
     /** Under the header after a refresh that failed, with the old list still there. */
     fun stale(failed: WorkspaceResult.Failed, fetchedAt: String, nowMs: Long): String {

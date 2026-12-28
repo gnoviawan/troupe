@@ -211,7 +211,12 @@ private fun HomeBody(state: GithubHomeUiState, onEvent: (GithubHomeEvent) -> Uni
         }
         is GithubHomeBody.Note -> Column(Modifier.fillMaxSize()) {
             OverTheList(state, onEvent)
-            TabNote(text = body.text, action = body.help?.label, onAction = { body.help?.let { onEvent(GithubHomeEvent.Help(it)) } })
+            TabNote(
+                text = body.text,
+                command = body.command,
+                action = body.help?.label,
+                onAction = { body.help?.let { onEvent(GithubHomeEvent.Help(it)) } },
+            )
         }
         is GithubHomeBody.Items -> ItemList(body, state, onEvent)
     }
@@ -276,7 +281,7 @@ private fun ItemRow(row: GithubRowUi, away: Boolean, onClick: () -> Unit) {
         weight = if (row.old) RowWeight.Old else RowWeight.Live,
         meta = row.time,
         strong = if (row.old) null else number,
-        quiet = if (row.old) number else remember(row, colors) { row.quiet(colors.destructive) },
+        quiet = if (row.old) listOfNotNull(number, row.words).joinToString("  ") else remember(row, colors) { row.quiet(colors.destructive) },
     )
 }
 

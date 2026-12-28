@@ -232,7 +232,8 @@ class GithubViewModel(
             GithubHelp.ChooseProject, GithubHelp.OtherProject -> _nav.tryEmit(GithubNav.OpenProjects)
             GithubHelp.SignIn -> _nav.tryEmit(GithubNav.SignIn(GithubMapping.signInCommand(model.value.context?.auth)))
             GithubHelp.HowToInstall -> _nav.tryEmit(GithubNav.OpenUrl(INSTALL_URL))
-            GithubHelp.CopyCommand, GithubHelp.TryAgain -> if (model.value.repoReady) loadLists(refresh = true) else loadContext(refreshLists = true)
+            GithubHelp.CopyCommand -> _nav.tryEmit(GithubNav.Copy(GithubMapping.signInCommand(model.value.context?.auth)))
+            GithubHelp.TryAgain -> if (model.value.repoReady) loadLists(refresh = true) else loadContext(refreshLists = true)
             GithubHelp.ClearFilters -> clearFilters()
             GithubHelp.OpenOnGithub -> repoUrl()?.let { _nav.tryEmit(GithubNav.OpenUrl(it)) }
         }
@@ -255,7 +256,11 @@ class GithubViewModel(
 
     private fun repoUrl(): String? = (model.value.context?.repo as? GithubRepo.Resolved)?.origin?.webUrl
 
-    private fun loadContext(refreshLists: Boolean, quiet: Boolean = false) {
+    /**
+     * What the computer says about GitHub here, then the lists. [afterLists] is the question that lists which
+     * failed ask back: it does not read them again, since a login the computer still believes in would go round for ever.
+     */
+    private fun loadContext(refreshLists: Boolean, quiet: Boolean = false, afterLists: Boolean = false) {
         val checkout = model.value.checkout ?: return
         val api = api ?: return
         if (!quiet) model.update { it.copy(checking = true) }
@@ -268,25 +273,20 @@ class GithubViewModel(
                     is WorkspaceResult.Failed -> if (quiet && m.context != null) m.copy(checking = false) else m.copy(contextError = result, checking = false)
                 }
             }
-            if (model.value.repoReady) loadLists(refresh = refreshLists, reread = true)
+            if (model.value.repoReady && !afterLists) loadLists(refresh = refreshLists, reread = true)
         }
     }
 
     /**
-     * The lists the screen shows now, plus the open PRs and issues behind the segment counts. A
-     * filter change reads only what is missing; a visit ([reread]) reads them again through the
-     * host's cache, and [refresh] skips that cache.
+     * The lists the screen shows now. A filter change reads only what is missing; a visit ([reread]) reads
+     * them again through the host's cache, and [refresh] skips that cache.
      */
     private fun loadLists(refresh: Boolean, reread: Boolean = refresh) {
         val m = model.value
         val checkout = m.checkout ?: return
         val api = api ?: return
         if (!m.repoReady) return
-        val wanted = (
-            GithubMapping.queries(m.segment, m.chips) +
-                GithubMapping.pullQueries(m.chips.copy(prState = GithubStateFilter.Open)).take(1) +
-                GithubMapping.issueQueries(m.chips.copy(issueState = GithubStateFilter.Open)).take(1)
-            ).map { it.filter }.distinct()
+        val wanted = GithubMapping.queries(m.segment, m.chips).map { it.filter }
         val toLoad = if (reread) wanted else wanted.filter { m.lists[it]?.list == null || m.lists[it]?.error != null }
         if (toLoad.isEmpty()) return
         model.update { s ->
@@ -295,6 +295,8 @@ class GithubViewModel(
                 lists = s.lists + toLoad.associateWith { (s.lists[it] ?: ListDoc()).copy(loading = true) },
             )
         }
+        // Several lists fail together when the login is gone, and one of them asks.
+        var asked = false
         toLoad.forEach { filter ->
             viewModelScope.launch {
                 val result = api.items(checkout.root, filter, refresh)
@@ -307,6 +309,10 @@ class GithubViewModel(
                     }
                     val lists = s.lists + (filter to next)
                     s.copy(lists = lists, refreshing = s.refreshing && lists.values.any { it.loading })
+                }
+                if (result is WorkspaceResult.Failed && GithubMapping.isWithoutGithub(result) && !asked) {
+                    asked = true
+                    loadContext(refreshLists = false, quiet = true, afterLists = true)
                 }
             }
         }
@@ -464,28 +470,30 @@ class GithubViewModel(
     private fun merge(key: ItemKey, action: GithubMergeAction, done: String) {
         val checkout = model.value.checkout ?: return
         val api = api ?: return
+        if (model.value.items[key]?.merging == true) return
         updateItem(key) { it.copy(merging = true) }
         viewModelScope.launch {
             val result = api.merge(checkout.root, key.number, action)
             if (model.value.checkout != checkout) return@launch
             val said = when (result) {
                 is WorkspaceResult.Ok -> toast(done)
-                is WorkspaceResult.Failed -> toast(writeFailure(result, "GitHub refused the merge"), error = true)
+                is WorkspaceResult.Failed -> {
+                    val refused = if (action is GithubMergeAction.Merge) "GitHub refused the merge" else "GitHub did not change it"
+                    toast(writeFailure(result, refused), error = true)
+                }
             }
             // The toast lies under the sheet, so a refusal closes it too.
             updateItem(key) { it.copy(merging = false, mergeSheet = false, toast = said) }
-            if (result is WorkspaceResult.Ok) {
-                loadItem(key, refresh = true)
-                loadLists(refresh = true)
-            }
+            readAfterWrite(key, result)
         }
     }
 
     private fun sendComment(key: ItemKey) {
         val checkout = model.value.checkout ?: return
         val api = api ?: return
-        val draft = model.value.items[key]?.composer?.draft?.trim().orEmpty()
-        if (draft.isEmpty()) return
+        val composer = model.value.items[key]?.composer ?: return
+        val draft = composer.draft.trim()
+        if (draft.isEmpty() || composer.sending) return
         updateItem(key) { it.copy(composer = it.composer?.copy(sending = true, error = null)) }
         viewModelScope.launch {
             val result = api.comment(checkout.root, key.kind, key.number, draft)
@@ -509,6 +517,7 @@ class GithubViewModel(
     private fun setState(key: ItemKey, action: GithubStateAction, undoable: Boolean = true) {
         val checkout = model.value.checkout ?: return
         val api = api ?: return
+        if (model.value.items[key]?.stateBusy == true) return
         updateItem(key) { it.copy(stateBusy = true, toast = null, undo = null) }
         viewModelScope.launch {
             val result = api.setState(checkout.root, key.kind, key.number, action)
@@ -537,16 +546,20 @@ class GithubViewModel(
                     is WorkspaceResult.Failed -> it.copy(stateBusy = false, toast = said)
                 }
             }
-            if (result is WorkspaceResult.Ok) {
-                loadItem(key, refresh = true)
-                loadLists(refresh = true)
-            }
+            readAfterWrite(key, result)
         }
+    }
+
+    /** A write that went through, or that nobody answered, may have changed the page and the lists. */
+    private fun readAfterWrite(key: ItemKey, result: WorkspaceResult<Unit>) {
+        if (result is WorkspaceResult.Failed && !GithubMapping.isUnanswered(result)) return
+        loadItem(key, refresh = true)
+        loadLists(refresh = true)
     }
 
     private fun writeFailure(failed: WorkspaceResult.Failed, lead: String): String {
         if (refuses(failed)) return GithubMapping.READ_ONLY
-        return "$lead: ${GithubMapping.failure(failed)}"
+        return GithubMapping.writeFailure(failed, lead)
     }
 
     private fun refuses(failed: WorkspaceResult.Failed): Boolean = failed.isReadOnly().also { refused ->
@@ -584,7 +597,7 @@ class GithubViewModel(
         val canWrite = blocked == null
         val title = "${if (key.kind == GithubItemKind.Pr) "Pull request" else "Issue"} #${key.number}"
         val body = when {
-            detail == null && away != null -> GithubItemBody.Failed(AwayWords.instead(title, computer()), retry = false)
+            detail == null && away != null -> GithubItemBody.Failed(AwayWords.instead(title, computer(), one = true), retry = false)
             detail == null && doc.error != null -> GithubItemBody.Failed(doc.error)
             detail == null -> GithubItemBody.Loading
             key.kind == GithubItemKind.Pr -> GithubItemBody.Pr(prUi(m, detail, doc, canWrite, now))

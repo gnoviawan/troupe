@@ -149,7 +149,8 @@ private fun noTerminals(state: TerminalListUiState): String =
     "No terminal ${if (state.away == null) "is" else "was"} open in ${state.project?.name ?: "this project"}."
 
 private fun LazyListScope.savedScreens(state: TerminalListUiState, onEvent: (TerminalListEvent) -> Unit) {
-    if (state.savedCount == 0 && (state.rows.isEmpty() || state.away != null)) return
+    val canSave = state.rows.isNotEmpty() && state.away == null && !state.readOnly
+    if (state.savedCount == 0 && !canSave) return
     item(key = "saved", contentType = "label") {
         SectionLabel(TerminalLabels.SAVED_SCREENS, count = state.savedCount.takeIf { it > 0 })
     }
