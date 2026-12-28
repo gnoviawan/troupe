@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.chat.composer
 
+import dev.usetroupe.android.core.design.AgentLogoSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue

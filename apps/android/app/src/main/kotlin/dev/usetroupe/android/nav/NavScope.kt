@@ -45,8 +45,6 @@ internal class NavScope(
     val nav: AppNav,
     val context: Context,
     val openUrl: (String) -> Unit,
-    /** Leaves the app, as back on Home does. */
-    val exit: () -> Unit,
     /** Stands in for the camera in tests. */
     val scanPreview: (@Composable (Modifier, Boolean, (String) -> Unit) -> Unit)?,
 ) {

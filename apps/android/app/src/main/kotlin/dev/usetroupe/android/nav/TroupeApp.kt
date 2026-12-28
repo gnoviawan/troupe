@@ -63,9 +63,8 @@ fun TroupeApp(
     val context = LocalContext.current
     val nav = rememberAppNav(vms.hosts.gate)
     val openUrl by rememberUpdatedState(onOpenUrl)
-    val exit by rememberUpdatedState(onExit)
     val app = remember(vms, nav, context, scanPreview) {
-        NavScope(vms, nav, context, openUrl = { openUrl(it) }, exit = { exit() }, scanPreview = scanPreview)
+        NavScope(vms, nav, context, openUrl = { openUrl(it) }, scanPreview = scanPreview)
     }
     val gate by vms.hosts.gate.collectAsStateWithLifecycle()
 
