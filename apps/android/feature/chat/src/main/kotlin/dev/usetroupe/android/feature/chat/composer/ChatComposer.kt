@@ -171,7 +171,7 @@ fun ComposerOverlays(state: ComposerUiState, onEvent: (ComposerEvent) -> Unit) {
     }
     val confirm = (state.sheet as? ComposerSheet.ConfirmAlways)?.takeIf { it.requestId == state.permission?.requestId }
     SheetHost(confirm.takeIf { state.permission?.plan == null }) { AlwaysAllowSheet(it, state.agentName, onEvent) }
-    SheetHost(state.permission?.takeIf { it.plan != null }?.let { asked -> confirm?.let { asked to it } }) { (asked, answer) -> StartPlanSheet(asked, answer, onEvent) }
+    SheetHost(state.permission?.takeIf { it.plan != null }?.let { asked -> confirm?.let { asked to it } }) { (asked, answer) -> StartPlanSheet(asked, answer, state.picker.computer, onEvent) }
     val queueOpen = state.sheet == ComposerSheet.Queue
     SheetHost(state.queue.takeIf { queueOpen && it.isNotEmpty() }) { QueueSheet(it, steer = state.canSteer, onEvent) }
     // The last message went out: a later one does not bring the sheet back.

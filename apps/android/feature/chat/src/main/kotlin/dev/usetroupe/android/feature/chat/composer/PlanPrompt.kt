@@ -175,7 +175,7 @@ internal fun PlanSheet(request: PermissionRequest, plan: String, onEvent: (Compo
  * name for it. An answer after which the agent never asks has the words and the colour of a risk.
  */
 @Composable
-internal fun StartPlanSheet(request: PermissionRequest, confirm: ComposerSheet.ConfirmAlways, onEvent: (ComposerEvent) -> Unit) {
+internal fun StartPlanSheet(request: PermissionRequest, confirm: ComposerSheet.ConfirmAlways, computer: String?, onEvent: (ComposerEvent) -> Unit) {
     val gate = rememberAnswerGate(confirm.requestId)
     val neverAsks = request.options.any { it.optionId == confirm.optionId && it.reach(request.agentId) == ModeReach.NeverAsks }
     TroupeMobileSheet(
@@ -196,7 +196,7 @@ internal fun StartPlanSheet(request: PermissionRequest, confirm: ComposerSheet.C
             }
         },
     ) {
-        DecisionNote(if (neverAsks) neverAsksWords(request.agentName) else "${request.agentName} starts with the plan and does not ask before each change. It calls this:")
+        DecisionNote(if (neverAsks) neverAsksWords(request.agentName, computer) else "${request.agentName} starts with the plan and does not ask before each change. It calls this:")
         Text(
             visible(confirm.label),
             style = TroupeTheme.typography.listTitle,
