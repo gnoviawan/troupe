@@ -33,8 +33,8 @@ pub use sink::RoomsSink;
 
 pub(crate) use engine::{
     asks_first, at_work_in, began_alone, cannot_tell_work, chat_turn_of, helper_works,
-    installed_work_for, is_for_a_group, member_turn_of, news_for, open_work_asks_for,
-    turn_asks_for, wakes_for, was_stopped, work_turn, AsksFor, WorkFor,
+    installed_work_for, is_for_a_group, member_turn_of, news_for, open_work_asks_for, reported_in,
+    reports_to, turn_asks_for, wakes_for, was_stopped, work_turn, AsksFor, WorkFor,
 };
 
 use crate::acp::AcpManager;

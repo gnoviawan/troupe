@@ -137,7 +137,7 @@ pub fn turn_asks_for(chat: &str, turn: Option<&str>, origin: TurnOrigin) -> Opti
     let began = turn.map(|turn| rooms.sink.will_work_for(chat, turn, origin));
     began
         .and_then(|began| asks_for(&began))
-        .or_else(|| helper_asks_for(&rooms, chat))
+        .or_else(|| helper_asks_for(&rooms.sink.helpers_of(chat)))
 }
 
 /// Who has `chat` of a member ask first in what it does now. Without the store
@@ -150,11 +150,11 @@ pub fn open_work_asks_for(chat: &str) -> Option<AsksFor> {
     };
     let open = rooms.sink.open_work_of_member(chat);
     open.and_then(|began| asks_for(&began))
-        .or_else(|| helper_asks_for(&rooms, chat))
+        .or_else(|| helper_asks_for(&rooms.sink.helpers_of(chat)))
+        .or_else(|| helper_asks_for(&rooms.sink.reported_in(chat)))
 }
 
-fn helper_asks_for(rooms: &RoomsEngine, chat: &str) -> Option<AsksFor> {
-    let helpers = rooms.sink.helpers_of(chat);
+fn helper_asks_for(helpers: &[String]) -> Option<AsksFor> {
     let asks = helpers.iter().find_map(|turn| asks_for(turn))?;
     Some(match asks {
         AsksFor::Group(group) => AsksFor::Helper(Some(group)),
@@ -220,16 +220,39 @@ pub fn helper_works(chat: &str, work: &Arc<WorkTurn>) {
     }
 }
 
+/// A sub-agent told the member's chat `chat` what it did for `turn`. The chat
+/// may go on with that in a turn that is for something else, or by itself after
+/// it. The end of the next turn drops it. Nothing for what the chat does
+/// anyway, and for the member's own work, which nothing has it ask in.
+pub fn reports_to(chat: &str, turn: &str) {
+    let Some(rooms) = installed() else {
+        return;
+    };
+    let of_chat = rooms.sink.open_work_of_member(chat).map(before_edit);
+    if of_chat.as_deref() != Some(turn) && installed_work_for(turn) != WorkFor::NoGroup {
+        rooms.sink.reported(chat, turn);
+    }
+}
+
+/// The turns of [`reports_to`] that the member's chat `chat` may go on with.
+#[must_use]
+pub fn reported_in(chat: &str) -> Vec<String> {
+    installed().map_or_else(Vec::new, |rooms| rooms.sink.reported_in(chat))
+}
+
 /// The turns the own agent of the member of `chat` works for now: the one of
-/// the chat, and those of the sub-agents inside the agent.
+/// the chat, what was reported to it, and those of the sub-agents inside the
+/// agent.
 #[must_use]
 pub fn at_work_in(chat: &str) -> Vec<String> {
     let Some(rooms) = installed() else {
         return Vec::new();
     };
     let of_chat = rooms.sink.open_work_of_member(chat).map(before_edit);
-    let helpers = rooms.sink.helpers_of(chat);
-    of_chat.into_iter().chain(helpers).collect()
+    let mut turns = rooms.sink.reported_in(chat);
+    turns.extend(of_chat);
+    turns.extend(rooms.sink.helpers_of(chat));
+    turns
 }
 
 /// [`chat_turn_of`] for a chat whose agent says that it runs `active`.

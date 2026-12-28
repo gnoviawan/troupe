@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
-use crate::crew::rooms::{asks_first, began_alone, installed_work_for, member_turn_of, WorkFor};
+use crate::crew::rooms::{
+    asks_first, began_alone, installed_work_for, member_turn_of, reported_in, WorkFor,
+};
 
 /// The chat turn a sub-agent works for. Its run and the route of its session
 /// share it. Empty in a chat that is no crew member's.
@@ -18,10 +20,11 @@ impl WorkTurn {
         Self(Arc::new(Mutex::new(turn)))
     }
 
-    /// What `chat` works for now.
+    /// What `chat` works for now. When one of its sub-agents reported other
+    /// work that is judged more strictly, `chat` may go on with that.
     #[must_use]
     pub fn of_chat(chat: &str) -> Self {
-        Self::new(member_turn_of(chat))
+        Works::of_chat(chat).first
     }
 
     #[must_use]
@@ -35,6 +38,11 @@ impl WorkTurn {
         self.get().filter(|turn| asks_first(turn))
     }
 
+    fn whom(&self) -> WorkFor {
+        let turn = self.get();
+        turn.map_or(WorkFor::NoGroup, |turn| installed_work_for(&turn))
+    }
+
     /// It works for `turn` from here on.
     pub fn becomes(&self, turn: String) {
         *self.0.lock() = Some(turn);
@@ -44,7 +52,7 @@ impl WorkTurn {
     /// It cannot refuse that here, but when this has it ask, it does not stop
     /// asking. Changes nothing: another sub-agent that still runs may share
     /// this.
-    pub(crate) fn then(&self, more: &Self) -> Self {
+    fn then(&self, more: &Self) -> Self {
         let takes = match More::of(self.get().as_deref(), more.get().as_deref()) {
             More::Same => false,
             More::Replaces => true,
@@ -57,7 +65,7 @@ impl WorkTurn {
     /// The one of the two that is judged more strictly: work begun alone, or
     /// that the host cannot place, then work of a group that asks, then any
     /// other. This one when both are judged alike.
-    pub(crate) fn stricter<'a>(&'a self, other: &'a Self) -> &'a Self {
+    fn stricter<'a>(&'a self, other: &'a Self) -> &'a Self {
         let judged = |work: &Self| {
             let turn = work.get();
             let turn = turn.as_deref();
@@ -72,12 +80,89 @@ impl WorkTurn {
 
     /// What a sub-agent got more to do for, when either this or `chat` gave it
     /// and the host cannot tell which.
-    pub(crate) fn or_of<'a>(&'a self, chat: &'a Self) -> &'a Self {
+    fn or_of<'a>(&'a self, chat: &'a Self) -> &'a Self {
         match More::of(self.get().as_deref(), chat.get().as_deref()) {
             More::Same => self,
             More::Replaces => chat,
             More::Apart => self.stricter(chat),
         }
+    }
+}
+
+/// All that a sub-agent inside a chat's own agent, or the chat, may be doing.
+/// How strictly each is judged can change meanwhile, so none is dropped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Works {
+    /// What it does as far as the host can tell. Its requests are shown there.
+    first: WorkTurn,
+    /// For whom else it may work, each once. Never the member's own work,
+    /// which nothing has it ask in.
+    also: Vec<WorkTurn>,
+}
+
+impl From<WorkTurn> for Works {
+    fn from(first: WorkTurn) -> Self {
+        Self {
+            first,
+            also: Vec::new(),
+        }
+    }
+}
+
+impl Works {
+    /// The newest work of `chat`, and what its sub-agents reported to it.
+    pub(crate) fn of_chat(chat: &str) -> Self {
+        let mut works = Self::from(WorkTurn::new(member_turn_of(chat)));
+        for turn in reported_in(chat) {
+            works.add(&WorkTurn::new(Some(turn)));
+        }
+        works
+    }
+
+    pub(crate) fn first(&self) -> &WorkTurn {
+        &self.first
+    }
+
+    pub(crate) fn all(&self) -> impl Iterator<Item = &WorkTurn> {
+        std::iter::once(&self.first).chain(&self.also)
+    }
+
+    /// It may do `work` too from here on. The stricter one comes first.
+    pub(crate) fn add(&mut self, work: &WorkTurn) {
+        let first = self.first.stricter(work).clone();
+        let before = std::mem::replace(&mut self.first, first);
+        self.keep(&before);
+        self.keep(work);
+    }
+
+    pub(crate) fn add_all(&mut self, more: &Self) {
+        for work in more.all() {
+            self.add(work);
+        }
+    }
+
+    fn keep(&mut self, work: &WorkTurn) {
+        let whom = work.whom();
+        if whom != WorkFor::NoGroup && self.all().all(|work| work.whom() != whom) {
+            self.also.push(work.clone());
+        }
+    }
+
+    /// [`WorkTurn::then`] for one that was done with these and got `more`.
+    pub(crate) fn then(&self, more: &Self) -> Self {
+        let mut works = Self::from(self.first.then(&more.first));
+        for work in self.also.iter().chain(more.all()) {
+            works.keep(work);
+        }
+        works
+    }
+
+    /// [`WorkTurn::or_of`] for one that got more from this or from `chat`.
+    pub(crate) fn or_of(&self, chat: &Self) -> Self {
+        let mut works = Self::from(self.first.or_of(&chat.first).clone());
+        works.add_all(self);
+        works.add_all(chat);
+        works
     }
 }
 

@@ -842,15 +842,12 @@ pub(super) async fn drive_connection(
                 // The turn that began the work: a sub-agent's own, or that of
                 // what the chat does or did last, for the host goes on with a
                 // turn under other ids and work outlives its turn.
-                let (child_work, in_chat, active) = {
+                let (child_work, beside, active) = {
                     let state = perm_state.lock();
-                    let in_chat = state.subagent_route(session_id.0.as_ref()).is_some_and(|route| route.in_chat);
-                    (state.subagent_work(session_id.0.as_ref()), in_chat, state.active_turn_id(&session_string))
+                    let session = session_id.0.as_ref();
+                    (state.subagent_work(session), state.works_beside(session), state.active_turn_id(&session_string))
                 };
-                // Whoever works in the same agent may have given a native
-                // sub-agent more to do, and its request can come before the
-                // message that says so. So it asks when any of them does.
-                let beside = if in_chat { crate::crew::rooms::at_work_in(&session_string) } else { Vec::new() };
+                // It asks when any work asks that it may be doing.
                 let child_asks = child_work.iter().chain(&beside).any(|turn| crate::crew::rooms::asks_first(turn));
                 let turn_id = child_work.or_else(|| crate::crew::rooms::work_turn(&session_string, active));
                 let asks_first = member_id.is_some() && (child_asks || turn_id.as_deref().is_some_and(crate::crew::rooms::asks_first));
