@@ -130,16 +130,7 @@ class HomeModelTest {
     }
 
     @Test
-    fun searchMatchesTitlesAcrossProjectsGroupedInProjectOrder() {
-        val results = SearchModel.build(chats, projects, "w", "Studio", now, zone, Locale.US)
-        assertEquals(listOf("troupe-web", "api-server"), results.groups.map { it.label })
-        assertEquals(listOf("waiting-now", "working-web", "waiting-long"), results.groups[0].rows.map { it.id })
-        assertEquals("No chats on Studio match “zzz”", SearchModel.build(chats, projects, "zzz", "Studio", now, zone).emptyMessage)
-        assertTrue(SearchModel.build(chats, projects, "  ", "Studio", now, zone).groups.isEmpty())
-    }
-
-    @Test
-    fun anArchivedChatLeavesHomeAndItsCountsAndSearchListsItLast() {
+    fun anArchivedChatLeavesHomeAndItsCounts() {
         val put = chats.map { if (it.id == "working-web" || it.id == "quick") it.copy(archived = true) else it }
         assertEquals(
             mapOf(
@@ -152,9 +143,6 @@ class HomeModelTest {
             build(list = put).ids(),
         )
         assertEquals(listOf("All", "troupe-web, 4 chats", "api-server, 1 chat"), build(list = put).chips.map { it.a11yLabel })
-        val found = SearchModel.build(put, projects, "w", "Studio", now, zone, Locale.US)
-        assertEquals(listOf("troupe-web", "api-server", "Archived"), found.groups.map { it.label })
-        assertEquals(listOf("working-web"), found.groups.last().rows.map { it.id })
     }
 
     @Test
