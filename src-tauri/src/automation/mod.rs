@@ -39,6 +39,8 @@ mod graph_fixture_tests;
 #[cfg(test)]
 mod graph_tests;
 #[cfg(test)]
+mod looks_act_tests;
+#[cfg(test)]
 mod looks_safety_tests;
 #[cfg(test)]
 mod looks_tests;

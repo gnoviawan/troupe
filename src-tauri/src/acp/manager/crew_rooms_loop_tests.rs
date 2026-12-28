@@ -95,6 +95,19 @@ impl Room {
         crew.upsert_group(group).expect("group saved");
     }
 
+    /// Saves a rule that lets the member run commands.
+    fn allows_commands(&self) {
+        let command = json!({
+            "requestId": "loop-command", "agentId": self.member.agent.0,
+            "sessionId": self.member.chat.0, "memberId": MEMBER, "createdAt": 1,
+            "toolCallId": "call", "kind": "execute", "title": "ls", "toolName": "Bash",
+            "options": [], "preview": "", "state": "pending",
+        });
+        let command = serde_json::from_value(command).expect("request");
+        let crew = crate::crew::installed_for_test();
+        crew.rule_from_request(&command, None, None).expect("rule");
+    }
+
     /// The chat's name for a new turn of the group.
     fn group_turn(&self) -> String {
         let state = crate::crew::installed_for_test().state();
@@ -182,7 +195,11 @@ impl Room {
 
     /// The member edits a file in the turn `turn`.
     async fn acts(&mut self, turn: &str, origin: TurnOrigin) -> Request {
-        let running = self.begin("edit", turn, origin).await;
+        self.uses("edit", turn, origin).await
+    }
+
+    async fn uses(&mut self, tool: &str, turn: &str, origin: TurnOrigin) -> Request {
+        let running = self.begin(tool, turn, origin).await;
         let agent = self.member.agent.clone();
         let request = self.next(&agent).await;
         self.end(running).await;
@@ -225,8 +242,12 @@ impl Room {
     }
 
     async fn helper_acts(&mut self, helper: &(AgentId, SessionId)) -> Request {
+        self.helper_uses("edit", helper).await
+    }
+
+    async fn helper_uses(&mut self, tool: &str, helper: &(AgentId, SessionId)) -> Request {
         let acp = self.member.acp.clone();
-        let started = acp.start_prompt(&helper.0, helper.1.clone(), said("edit"), None, None);
+        let started = acp.start_prompt(&helper.0, helper.1.clone(), said(tool), None, None);
         let started = started.await.expect("helper turn");
         let request = self.next(&helper.0).await;
         let ended = tokio::time::timeout(Duration::from_secs(30), acp.wait_prompt(started)).await;
@@ -246,10 +267,13 @@ async fn all_work_keeps_the_rule_of_the_turn_that_began_it() {
     let mut room = Room::start().await;
     let _installed = test_install::install(Arc::clone(&room.engine));
     let (host, user) = (TurnOrigin::Host, TurnOrigin::User);
+    room.allows_commands();
 
     // The host restarted since the work began.
     let lost = "subagent-wake-lost";
     assert_eq!(room.acts(lost, host).await, asks(lost));
+    let (_, asked) = room.uses("command", "subagent-wake-lost-2", host).await;
+    assert!(asked, "a rule for commands does not count");
 
     let group = room.group_turn();
     assert_eq!(room.acts(&group, host).await, asks(&group));
@@ -283,6 +307,30 @@ async fn all_work_keeps_the_rule_of_the_turn_that_began_it() {
     let edited = format!("crew-edit-{}", room.newest);
     assert_eq!(room.acts(&edited, user).await, acts_alone("own-1"));
 
+    // The member starts an idea of its own. A person who starts one asks for it.
+    // That needs a mode that is known to ask.
+    crate::crew::installed_for_test().chat_offers(&room.member.chat.0, "claude-acp", "default");
+    let alone = "idea-loop-self";
+    assert_eq!(room.acts(alone, host).await, asks(alone));
+    let alone_helper = room.helper("alone-helper").await;
+    assert_eq!(room.helper_acts(&alone_helper).await, asks(alone));
+    let wake = room.acts("subagent-wake-5", host).await;
+    assert_eq!(wake, asks(alone));
+    let theirs = "idea-loop";
+    assert_eq!(room.acts(theirs, user).await, acts_alone(theirs));
+    assert_eq!(room.helper_acts(&alone_helper).await, asks(alone));
+
+    // Its rule for commands counts only in work somebody asked for.
+    let command = "idea-loop-2-self";
+    assert_eq!(room.uses("command", command, host).await, asks(command));
+    let helper_runs = room.helper_uses("command", &alone_helper).await;
+    assert_eq!(helper_runs, asks(alone));
+    let wake = room.uses("command", "subagent-wake-6", host).await;
+    assert_eq!(wake, asks(command));
+    let ruled = room.group_turn();
+    let ruled_runs = room.uses("command", &ruled, host).await;
+    assert_eq!(ruled_runs, acts_alone(&ruled));
+
     // The group's sub-agent reports after that.
     wakes_for(&room.member.chat.0, "subagent-wake-4", group.clone());
     let wake = room.acts("subagent-wake-4", host).await;
@@ -312,7 +360,12 @@ async fn all_work_keeps_the_rule_of_the_turn_that_began_it() {
     assert_eq!(ended.expect("not asked"), Ok(StopReason::EndTurn));
     assert_eq!(room.member.asked.0.lock().len(), asked);
 
-    for agent in [&room.member.agent, &helper.0, &own_helper.0] {
+    for agent in [
+        &room.member.agent,
+        &helper.0,
+        &own_helper.0,
+        &alone_helper.0,
+    ] {
         let _ = room.member.acp.kill(agent).await;
     }
 }

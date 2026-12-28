@@ -32,6 +32,8 @@ def send(obj):
 calls = {
     "edit": {"kind": "edit", "title": "Edit notes", "rawInput": {"file_path": "notes.md"},
              "_meta": {"claudeCode": {"toolName": "Edit"}}},
+    "command": {"kind": "execute", "title": "ls", "rawInput": {"command": "ls"},
+                "_meta": {"claudeCode": {"toolName": "Bash"}}},
     "host-tool": {"kind": "other", "title": "mcp__troupe__crew_hand_off", "rawInput": {},
                   "_meta": {"claudeCode": {"toolName": "mcp__troupe__crew_hand_off",
                             "mcpServer": {"name": "troupe", "source": "dynamic"}}}},
@@ -69,6 +71,8 @@ for line in sys.stdin:
         session = home.rsplit("/", 1)[-1]
         homes[session] = home
         send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": session}})
+    elif method == "session/set_mode":
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method in ("session/close", "session/delete"):
         wait(msg["params"]["sessionId"])
         send({"jsonrpc": "2.0", "id": rid, "result": {}})

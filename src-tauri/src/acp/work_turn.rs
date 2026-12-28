@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
-use crate::crew::rooms::{asks_first, member_turn_of};
+use crate::crew::rooms::{asks_first, installed_work_for, member_turn_of, WorkFor};
 
 /// The chat turn a sub-agent works for. Its run and the route of its session
 /// share it. Empty in a chat that is no crew member's.
@@ -35,10 +35,37 @@ impl WorkTurn {
         self.get().filter(|turn| asks_first(turn))
     }
 
-    /// The sub-agent got more to do before it was done, from work that has it
-    /// ask first: it does so from here on.
-    pub fn ask_as(&self, turn: String) {
+    /// It works for `turn` from here on.
+    pub fn becomes(&self, turn: String) {
         *self.0.lock() = Some(turn);
+    }
+}
+
+/// What more to do makes of the work a sub-agent has. That counts for one turn
+/// at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum More {
+    /// It goes on for the turn it works for.
+    Same,
+    /// It works for the turn that gave it more.
+    Replaces,
+    /// Each is for someone else, so it cannot count for both.
+    Apart,
+}
+
+impl More {
+    /// For a sub-agent that works for the turn `doing` and gets more to do from
+    /// the turn `more`. Work for a group, whether that asks or not, or work a
+    /// member began by itself replaces work that is neither, and never the
+    /// other way round. It reads the store of the groups.
+    pub(crate) fn of(doing: Option<&str>, more: Option<&str>) -> Self {
+        let whom = |turn: Option<&str>| turn.map_or(WorkFor::NoGroup, installed_work_for);
+        match (whom(doing), whom(more)) {
+            (_, WorkFor::NoGroup) => Self::Same,
+            (WorkFor::NoGroup, _) => Self::Replaces,
+            (doing, more) if doing == more => Self::Replaces,
+            _ => Self::Apart,
+        }
     }
 }
 

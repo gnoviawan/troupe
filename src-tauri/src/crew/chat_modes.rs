@@ -21,8 +21,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::acp::approval_reach::{
-    asking_rank, is_mode_option, mode_option_value, option_that_never_asks, rating, ASKS,
-    NEVER_ASKS,
+    asking_rank, is_listed, is_mode_option, mode_option_value, option_that_never_asks, rating,
+    ASKS, NEVER_ASKS,
 };
 use crate::acp::atomic_file;
 use crate::acp::session_payload::SessionControls;
@@ -120,6 +120,11 @@ impl Modes {
         self.offered.iter().any(|mode| self.reach(mode).is_none())
     }
 
+    /// Whether the agent names no modes at all.
+    pub(super) fn is_empty(&self) -> bool {
+        self.offered.is_empty() && self.current.is_empty()
+    }
+
     fn offers(&self, mode: &str) -> bool {
         self.offered.is_empty() || self.offered.iter().any(|id| id == mode)
     }
@@ -128,6 +133,12 @@ impl Modes {
     /// tell.
     pub(super) fn reach(&self, mode: &str) -> Option<u8> {
         rating(&self.agent, mode).map(|rating| rating.reach)
+    }
+
+    /// Whether the host knows that `mode` asks about everything. The name of a
+    /// mode is not enough, and neither is an agent that offers none.
+    pub(super) fn is_known_to_ask(&self, mode: Option<&str>) -> bool {
+        is_listed(&self.agent) && mode.is_some_and(|mode| self.reach(mode) == Some(ASKS))
     }
 
     /// The mode the chat is in: the one the host put it in, unless a report
@@ -283,8 +294,7 @@ pub(super) fn decide(
             mode
         }
     };
-    let has_modes = !modes.offered.is_empty() || !modes.current.is_empty();
-    let offered = chosen.filter(|mode| has_modes && modes.offers(mode));
+    let offered = chosen.filter(|mode| !modes.is_empty() && modes.offers(mode));
 
     let start = match offered {
         None => None,
@@ -313,7 +323,9 @@ pub(super) fn decide(
             .cloned(),
         chosen: match memory {
             Some(memory) => memory.chosen.clone(),
-            None => stored.map(str::to_string),
+            // A chat that was just opened gets the choice as a new one next
+            // time.
+            None => stored.filter(|_| !opened).map(str::to_string),
         },
         start: start
             .clone()
@@ -322,7 +334,10 @@ pub(super) fn decide(
     };
 
     if needs == (Needs::Own { asks: false }) {
-        let mode = match offered.filter(|_| new_choice && !opened) {
+        // A chat that was just opened is in the chosen mode, unless its agent
+        // refused it.
+        let is_there = |mode: &str| opened && modes.current.iter().any(|now| now == mode);
+        let mode = match offered.filter(|mode| new_choice && !is_there(mode)) {
             Some(chosen) => Some(chosen.to_string()),
             None => home
                 .filter(|mode| !opened && now != Some(*mode) && modes.offers(mode))

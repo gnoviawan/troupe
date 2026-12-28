@@ -53,6 +53,7 @@ pub use super::cannot_ask::{CannotAsk, CannotAskWhy};
 use super::chat_modes::{decide, ChatModes, Modes, Needs};
 use super::model::{CrewGroup, CrewMember, CrewState, MemberBrain};
 use super::rooms::{open_work_asks_for, turn_asks_for, AsksFor};
+use super::session_asking::option_after_switch;
 use super::store::CrewStore;
 use crate::acp::approval_reach::{
     approval_options_reach, is_listed, is_mode_id, listed_agents, mode_option_value, mode_reach_on,
@@ -78,7 +79,8 @@ pub enum AskLevel {
     /// It asks before it changes anything, except for what the user allowed.
     First,
     /// It changes some things unasked: files, or what it judges safe. Also an
-    /// agent that says that it asks where nothing else shows that it does.
+    /// agent that says that it asks where nothing else shows that it does, and
+    /// one whose sub-agents run everything unasked after a yes to start them.
     Some,
     Never,
 }
@@ -102,8 +104,8 @@ pub struct Asks {
 impl Asks {
     /// What a chat of `agent` in `mode` does under the options of `brain`;
     /// `None` when the host cannot judge the mode. What an agent says about
-    /// itself is not enough to say that it asks first, and the name of a mode
-    /// says nothing.
+    /// itself is not enough to say that it asks first, nor is asking when its
+    /// sub-agents do not, and the name of a mode says nothing.
     fn of(agent: &str, mode: &str, brain: &MemberBrain) -> Option<Self> {
         let rating = rating(agent, mode)?;
         let reach = approval_options_reach(&brain.config_options);
@@ -490,16 +492,25 @@ impl CrewStore {
         let chosen = chosen_mode(&member.brain, modes.option.as_deref());
         let memory = self.asking.modes.get(&chat.0);
         let decision = decide(&modes, chosen.as_deref(), memory.as_ref(), needs, opened);
-        let Ok(decision) = decision else {
-            // Seen, so that a mode chosen for the member meanwhile counts as
-            // new once it may act without asking.
-            let seen = memory.or_else(|| opened.then(|| modes.as_opened()));
-            self.asking.modes.put(&chat.0, seen.unwrap_or_default());
-            return Err(refuse(if modes.offers_unknown() {
-                CannotAskWhy::UnclearModes
-            } else {
-                CannotAskWhy::NoAskingMode
-            }));
+        // Nobody asked for this work, so the mode that asks most is not enough,
+        // and neither is a mode of an unknown agent that is only named `ask`.
+        let has_to_be_known = asks_for == Some(AsksFor::Alone);
+        let is_known = |mode: Option<&str>| !has_to_be_known || modes.is_known_to_ask(mode);
+        let decision = match decision {
+            Ok(decision) if !is_known(decision.mode.as_deref()) => Err(CannotAskWhy::NotKnownToAsk),
+            Ok(decision) => Ok(decision),
+            Err(_) if modes.offers_unknown() => Err(CannotAskWhy::UnclearModes),
+            Err(_) => Err(CannotAskWhy::NoAskingMode),
+        };
+        let decision = match decision {
+            Ok(decision) => decision,
+            Err(why) => {
+                // Seen, so that a mode chosen for the member meanwhile counts
+                // as new once it may act without asking.
+                let seen = memory.or_else(|| opened.then(|| modes.as_opened()));
+                self.asking.modes.put(&chat.0, seen.unwrap_or_default());
+                return Err(refuse(why));
+            }
         };
         if must_ask {
             let rules = AskRules::for_mode(&modes.agent, decision.mode.as_deref());
@@ -515,6 +526,7 @@ impl CrewStore {
         let mut after = decision.after;
         // The mode the chat is in from here on, if the host set one.
         let mut set = None;
+        let mut turned_on = None;
         if let Some(mode) = decision.mode.as_ref().or(lost_mode.as_ref()) {
             let now = match switch(acp, agent, chat, &modes, mode, must_ask).await {
                 Ok(now) => now,
@@ -544,6 +556,10 @@ impl CrewStore {
             // person.
             after.set = Some(now.clone());
             set = Some(now);
+            if must_ask {
+                let option = option_after_switch(acp, agent, chat).await;
+                turned_on = option.map_err(|_| refuse(CannotAskWhy::Unreadable))?;
+            }
         }
         self.asking.modes.put(&chat.0, after);
         // As the agent has it now: the chat may have been reopened above.
@@ -553,7 +569,7 @@ impl CrewStore {
         } else {
             modes.never_asks
         };
-        if let Some(option) = never_asks.filter(|_| must_ask) {
+        if let Some(option) = never_asks.or(turned_on).filter(|_| must_ask) {
             let is_saved = saves_an_option_that_never_asks(member, &option);
             return Err(refuse(if is_saved {
                 CannotAskWhy::SavedOptionNeverAsks(option)
@@ -636,8 +652,9 @@ impl CrewStore {
     }
 
     /// Set the mode of a chat that was just opened for `member`, so the chat
-    /// shows it before the first turn. A failure is not final: the turn tries
-    /// again and is refused if it fails too.
+    /// shows it before the first turn. `modes` and `options` are those it
+    /// started with. A failure is not final: the turn tries again and is
+    /// refused if it fails too.
     pub(super) async fn opened_chat(
         &self,
         acp: &AcpManager,
@@ -647,15 +664,23 @@ impl CrewStore {
         modes: Option<SessionModeState>,
         options: Option<Vec<SessionConfigOption>>,
     ) {
-        let mut modes = Modes::read(
-            &agent_kind(acp, agent, member),
+        let kind = agent_kind(acp, agent, member);
+        let start = Modes::read(
+            &kind,
             modes.map(|modes| json!(modes)).as_ref(),
             options.map(|options| json!(options)).as_ref(),
         );
-        // It was set a moment ago; the agent's answer still names its start
-        // mode.
-        modes.began = modes.current.first().cloned();
-        if let Some(chosen) = chosen_mode(&member.brain, modes.option.as_deref()) {
+        let began = start.current.first().cloned();
+        // The member's mode and options were set a moment ago. The agent may
+        // have refused any of them.
+        let mut modes = match acp.reported_controls(agent, chat.clone()).await {
+            Ok(Some(now)) => Modes::read(&kind, now.modes.as_ref(), now.options.as_ref()),
+            _ => start,
+        };
+        modes.began = began;
+        // An agent that tells its mode in two ways may update only one.
+        let chosen = chosen_mode(&member.brain, modes.option.as_deref());
+        if let Some(chosen) = chosen.filter(|mode| modes.current.contains(mode)) {
             modes.current = vec![chosen];
         }
         if acp.persistence().is_none() {
@@ -797,6 +822,17 @@ pub async fn before_turn(
         .prepare_chat(acp, &member, agent, chat, modes, turn)
         .await?;
     Ok(starts)
+}
+
+#[cfg(test)]
+impl CrewStore {
+    /// Has `chat` offer `mode` of `agent` alone, on a host that keeps no
+    /// history.
+    pub(crate) fn chat_offers(&self, chat: &str, agent: &str, mode: &str) {
+        let modes = json!({ "currentModeId": mode, "availableModes": [{ "id": mode }] });
+        let modes = Modes::read(agent, Some(&modes), None);
+        self.asking.opened.lock().insert(chat.to_string(), modes);
+    }
 }
 
 #[cfg(test)]

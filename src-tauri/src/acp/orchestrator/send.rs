@@ -19,8 +19,8 @@ use crate::acp::orchestrator::run::{
 };
 use crate::acp::orchestrator::sinks::{RerouteFilter, RunWatcher};
 use crate::acp::subagents::{SubagentAgent, SubagentWorkspaceMode};
-use crate::acp::work_turn::WorkTurn;
-use crate::crew::child_asking::ask_first;
+use crate::acp::work_turn::{More, WorkTurn};
+use crate::crew::session_asking::ask_first;
 use crate::web::EventSink;
 
 impl OrchestratorEngine {
@@ -75,9 +75,8 @@ impl OrchestratorEngine {
             None => self.caller_sender_name(&caller),
         };
 
-        // Before the ledger is locked: it reads what a group says.
         let work = self.work_of(&caller);
-        let asking = work.asking();
+        let turn = work.get();
 
         enum Decision {
             Queued {
@@ -90,6 +89,12 @@ impl OrchestratorEngine {
         }
 
         let resume_meta = loop {
+            // Before the lock below: it reads the store of the groups.
+            let doing = {
+                let ledger = self.ledger.lock();
+                ledger.runs.get(&run).and_then(|entry| entry.work.get())
+            };
+            let more = More::of(doing.as_deref(), turn.as_deref());
             let decision = {
                 let mut ledger = self.ledger.lock();
                 if ledger.starting.contains_key(&run) {
@@ -132,6 +137,16 @@ impl OrchestratorEngine {
                         session,
                         awaiting_permission,
                     } => {
+                        // Another message gave it other work meanwhile.
+                        if entry.work.get() != doing {
+                            continue;
+                        }
+                        if more == More::Apart {
+                            return Err(SendError::Busy(
+                                "the subagent still does other work; \
+                                 wait until it is done or start a new one",
+                            ));
+                        }
                         if entry.queued_prompts.len() >= MAX_QUEUED_PROMPTS {
                             return Err(SendError::Busy(
                                 "too many follow-up messages are already queued for this subagent",
@@ -141,8 +156,8 @@ impl OrchestratorEngine {
                             message: req.message.clone(),
                             sender: sender.clone(),
                         });
-                        if let Some(turn) = &asking {
-                            entry.work.ask_as(turn.clone());
+                        if let Some(turn) = turn.as_ref().filter(|_| more == More::Replaces) {
+                            entry.work.becomes(turn.clone());
                         }
                         let (cancel, cleared_permission) = if req.interrupt {
                             let cleared = std::mem::replace(awaiting_permission, false);
@@ -522,10 +537,8 @@ impl OrchestratorEngine {
         )
         .await;
 
-        if meta.work.asking().is_some() {
-            let asks = ask_first(&self.manager, &child_agent, &meta.session_id);
-            asks.await.map_err(SendError::SpawnFailed)?;
-        }
+        let asks = ask_first(&self.manager, &child_agent, &meta.session_id, &meta.work);
+        asks.await.map_err(SendError::SpawnFailed)?;
 
         if cancel.is_cancelled() {
             return Err(SendError::SpawnFailed(

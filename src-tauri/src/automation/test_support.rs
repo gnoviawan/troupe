@@ -1,10 +1,12 @@
 use serde_json::{json, Value};
 
 use super::engine::{
-    Looker, MemberChats, Notes, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted,
+    LookRule, Looker, MemberChats, Notes, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted,
 };
 use super::graph::apply_ops;
-use super::initiative::{Day, Hire, Hours, Level, PlanReading, SettingsChange, StartOutcome};
+use super::initiative::{
+    Day, Hire, Hours, KeptIdea, Level, PlanReading, SettingsChange, StartOutcome,
+};
 use super::model::{
     Automation, AutomationId, Graph, NodeId, Op, Run, RunId, RunStatus, RunTrigger, Schedule,
     Trigger,
@@ -152,6 +154,10 @@ pub struct FakeChats {
     pub plan_reads: std::sync::atomic::AtomicUsize,
     /// What the home chat says about the turn of an unfinished start.
     pub turn: parking_lot::Mutex<StartOutcome>,
+    /// The rules every member has.
+    pub rules: parking_lot::Mutex<Vec<LookRule>>,
+    /// The ideas members got to start by themselves, one entry a look.
+    pub acts: std::sync::Arc<parking_lot::Mutex<Vec<Vec<KeptIdea>>>>,
 }
 
 impl FakeChats {
@@ -166,6 +172,8 @@ impl FakeChats {
             plan: parking_lot::Mutex::default(),
             plan_reads: std::sync::atomic::AtomicUsize::new(0),
             turn: parking_lot::Mutex::new(StartOutcome::NotSent),
+            rules: parking_lot::Mutex::default(),
+            acts: std::sync::Arc::default(),
         })
     }
 
@@ -219,6 +227,15 @@ impl MemberChats for FakeChats {
     fn find_turn(&self, _: &Hire, _: String) -> futures::future::BoxFuture<'static, StartOutcome> {
         let turn = self.turn.lock().clone();
         Box::pin(async move { turn })
+    }
+
+    fn rules(&self, _: &Hire) -> Vec<LookRule> {
+        self.rules.lock().clone()
+    }
+
+    fn act(&self, _: Hire, ideas: Vec<KeptIdea>) -> futures::future::BoxFuture<'static, ()> {
+        let acts = std::sync::Arc::clone(&self.acts);
+        Box::pin(async move { acts.lock().push(ideas) })
     }
 
     fn post(

@@ -395,6 +395,9 @@ Factory Droid may acknowledge `session/set_config_option` with `{}` rather than
 the ACP-required `configOptions` snapshot. Only for this agent, the host
 interprets that response as success without a snapshot; desktop and web
 clients retain their known options and update the chosen value locally.
+The host then sends the list it knows, with the new value in it, as
+`acp:config_options_update`, so the chat's record and its other clients have
+the value too.
 Creating another Factory session in the same Droid process resets the model
 of its existing sessions. Troupe therefore does not refill a Factory warm
 session after launch; a later chat uses a new Droid process while keeping
@@ -621,7 +624,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_app_checks` | read | Write access, because it starts the member's apps; `{memberId}` → `{apps}`, the tools a routine can check; see Event routines below. |
 | `crew_app_sample` | read | Write access, because it calls the app; `{memberId, serverId, tool, arguments, items?, key?, time?}` → `{lists}`; see Event routines below. |
 | `crew_initiative` | read | `{memberId?}` → `{members, ideas, offers}`: what members may do unasked, their looks and their ideas, and the rules to offer (see Crew initiative). |
-| `crew_initiative_set` | command | Write access and `command_id`; changes one member's settings at `baseRevision` and returns `{member}`. |
+| `crew_initiative_set` | command | Write access and `command_id`; changes one member's settings at `baseRevision` and returns `{member}`. `level: "act"`, a higher `maxActsPerDay` and another time zone while the member acts also need a device that may approve (`APPROVE_NOT_ALLOWED` before anything is saved). |
 | `crew_look_save` | command | Write access and `command_id`; creates or changes a look and returns `{look}`. |
 | `crew_look_delete` | idempotent | Write access; `{lookId, revision}` cancels its run and returns `{}`, also when it was already deleted. |
 | `crew_idea_start` | command | Write access and `command_id`; `{ideaId, text?}` sends the idea to its member's home chat and returns `{chatId}`. `CREW_CANNOT_ASK_FIRST` and `TURN_STOPPED_BEFORE_SENT` as for `send_prompt`. |
@@ -1038,7 +1041,7 @@ A turn the crew puts in a member's home chat carries `origin: {kind, id}` in its
 | `kind` | `id` | Turns |
 | --- | --- | --- |
 | `routine` | the routine | a run of a routine, its text begins with `Routine · <name>` |
-| `idea` | the idea | an idea someone started |
+| `idea` | the idea | an idea a person or the member itself started |
 | `group` | the group | a turn in a group, unless another member asked for it |
 | `handoff` | the turn, as in the `groups` scope | work one member hands another, in a group or outside one, and the answers to it outside a group |
 
@@ -1463,7 +1466,8 @@ A member has one sample at a time. Another one waits up to 5 seconds and is then
 ### Crew initiative (C8)
 
 A member can look around in its apps and suggest work. It is off until a person
-turns it on, and nothing an idea says is done until a person starts it. A **look**
+turns it on, and nothing an idea says is done until a person starts it, unless a person
+let the member act (see [Act](#act)). A **look**
 watches one list of one app, as an event routine does. When something new is on it,
 the member's agent thinks about it once and leaves up to three **ideas**.
 
@@ -1493,14 +1497,15 @@ MemberInitiative = {
   stopAtPercent, maxLooksPerDay, maxActsPerDay, model?,
   looks: CrewLook[], looksToday, lastLooks: LookRun[],   // the newest 5 that ended
   mutedTopics: string[],
-  holding?: { reason, until? }, planUnknown?: true
+  holding?: { reason, until? }, planUnknown?: true,
+  droppedBack?: { at }
 }
 CrewLook = { id, memberId, revision, enabled, label, source, failing, lastCheckedAt? }
 LookRun = { runId, lookId, at, outcome: "ideas" | "no_ideas" | "skipped" | "failed", reason?, ideas }
 CrewIdea = {
   id, memberId, title, text, why, topic, source, createdAt, expiresAt,
   state: "new" | "starting" | "started" | "dismissed" | "muted" | "expired",
-  answeredAt?, edited?: true, chatId?
+  answeredAt?, edited?: true, chatId?, byMember?: true
 }
 RuleOffer = { id, memberId, label, toolName?, mcpServer?, allFilesInFolder?: true, yeses, lastAt }
 DoneAlone = { memberId, ruleId?, label, count, lastAt }
@@ -1508,12 +1513,12 @@ DoneAlone = { memberId, ruleId?, label, count, lastAt }
 
 | Setting | Values | Default |
 |---|---|---|
-| `level` | `quiet` or `suggest`; `act` is `CREW_ACT_UNAVAILABLE` | `quiet` |
+| `level` | `quiet`, `suggest` or `act`; `act` needs the approving right | `quiet` |
 | `everyMs` | 900000 to 86400000 | 1800000 |
 | `hours` | at least one day; `to` before `from` runs past midnight | Monday to Saturday, 08:00 to 20:00, the host's zone |
 | `stopAtPercent` | 10 to 100 | 80 |
 | `maxLooksPerDay` | 1 to 48 | 12 |
-| `maxActsPerDay` | 1 to 50; nothing uses it yet | 10 |
+| `maxActsPerDay` | 1 to 50; a higher one needs the approving right | 10 |
 | `model` | an option id, or `null` for the agent's own default | the agent's default |
 
 - **Nobody is on by default.** A member without saved settings is `quiet`. The
@@ -1569,6 +1574,8 @@ DoneAlone = { memberId, ruleId?, label, count, lastAt }
   deleted, or whose member went quiet; it gives nothing back.
   `reason` on a failed one is `agent_not_installed`, `agent_did_not_start`,
   `agent_sign_in_needed`, `model_unavailable` (no other model is tried),
+  `agent_cannot_ask` (the agent may use tools without asking, see
+  [Headless sessions](#headless-sessions)),
   `agent_timeout`, `agent_failed`, `agent_used_tool`, `agent_output_invalid`,
   `no_work_folder`,
   `look_without_items`, `look_unreadable`, `member_gone`, `host_stopped`, `stranded` or a failed
@@ -1598,7 +1605,7 @@ DoneAlone = { memberId, ruleId?, label, count, lastAt }
 - **Answers:** `dismiss` closes an idea, `mute` also mutes its topic, and `restore` undoes
   either for 10 minutes, but not after `expiresAt`. The same answer again changes nothing. An idea nobody answers
   is `expired` after 3 days, or a day after its last start that was not sent when that is later.
-- **Rule offers** are described below.
+- **Rule offers and Act** are described below.
 - **Letting a member go** deletes its looks, settings, ideas and muted topics. A member
   hired again with the same id starts `quiet`.
 - **Rows that cannot be read**, as after a downgrade, are left out and stay stored. They
@@ -1608,7 +1615,7 @@ DoneAlone = { memberId, ruleId?, label, count, lastAt }
 
 Errors: `VALIDATION_ERROR` (issues in `err.details.issues`), `REVISION_CONFLICT`
 (`err.details.currentRevision`), `not_found`, `CREW_IDEA_CLOSED` (`err.details.state`),
-`CREW_ACT_UNAVAILABLE`, `CREW_MEMBER_BUSY`, `CREW_CHAT_FAILED`, `CREW_CANNOT_ASK_FIRST`,
+`APPROVE_NOT_ALLOWED`, `CREW_MEMBER_BUSY`, `CREW_CHAT_FAILED`, `CREW_CANNOT_ASK_FIRST`,
 `TURN_STOPPED_BEFORE_SENT`,
 `CREW_INITIATIVE_FAILED` and `CREW_ROUTINES_UNAVAILABLE` (the host has no automation
 service). A replayed refusal keeps the code and message but not `err.details`.
@@ -1619,6 +1626,78 @@ as its initial state and as each replacement delta. Deltas follow a change by ab
 none, so use its `until`. An answered request changes the offers, so it sends one too.
 While the host can read no member, the watch is refused with `CREW_INITIATIVE_FAILED`; ask
 again. `crew_initiative` without a `memberId` then fails too.
+
+#### Act
+
+A member at `level: "act"` can start one of its own ideas, without a person. All of this
+has to hold:
+
+- A person set the level from a device that may approve. No member acts by default.
+- The look that had the idea named the rules the idea needs. The agent that thinks gets the
+  member's rules that are on, by id and label, without those for a tool that always asks in
+  such work (see below). Only an idea that names at least one rule can start, and only when
+  each it names is one the agent was given. An idea that names a rule for a shell, a browser
+  or a tool like `run_tool` stays a suggestion. The named rules open the turn and do not limit it: in the turn all rules
+  of the member count.
+- The member started fewer than `maxActsPerDay` ideas since midnight in the zone of `hours`,
+  no other idea of it is `starting`, neither it nor the crew is paused, and its chat is free.
+
+After each look the host tries the first idea that names such rules, once. When the chat is
+busy, or the member cannot ask first (see [Members that ask first](#members-that-ask-first)),
+the idea stays `new`: a suggestion like any other. Nothing tries it again.
+
+Such an idea is `starting` and then `started` with `byMember: true` and its `chatId`. Its turn
+is a host turn with the id `idea-<ideaId>-self`, and each idea gets at most one: when the host
+stopped before it knew the end, it looks for that turn in the chat at the next start. The
+level and the pauses are read again once the chat is ready, right before the agent gets the turn.
+So lowering the level, or a pause, while the chat opens or its mode is set still stops the start.
+
+What the member does in that work is judged more strictly than otherwise:
+
+- The always-asks guard comes first, as ever.
+- The member's own `allowAll` does not count. Only a saved rule allows something. What the
+  idea says it needs allows nothing.
+- A saved rule, also one made by hand, covers only calls the host recognises as harmless: the
+  same list as for [Rule offers](#rule-offers). Everything else asks, also with a rule:
+  sending, commands, clicks and typing, queries, web addresses, and any tool or argument the
+  host does not know. A tool whose arguments decide what it does (`run_tool`) passes when each
+  action it is asked for does.
+- So a rule for an agent's own `Read`, `Edit` or `Write`, also one made by hand, covers only
+  files inside the folder of the chat, not the protected ones there, and never a change to
+  `ROLE.md`, `CLAUDE.md`, `CLAUDE.local.md` or `AGENTS.md`, which steer later turns.
+- It holds for the whole work: what the host goes on with after a sub-agent reported or after
+  an account move, the member's sub-agents, an edited draft, and what teammates do with work
+  that was handed off from it. Hand-offs count toward the limits of that one turn.
+- When the host cannot tell what began some work, that work is judged the same way.
+- The agent has to be one whose modes the host knows, in a mode that is known to ask about
+  everything. Another agent, also that of a teammate the work was handed to, does not get the
+  turn (`cannot_ask_first`). A sub-agent (`subagent_start`) on such an agent is not started and
+  gets no more to do. The exception is a turn the host cannot place, as after a restart:
+  it still starts when the mode is not known to ask, and what it asks is judged as above.
+
+On Claude the [ask rules](#claudes-own-settings) hold in such work as in that of a group that
+asks: what the user allowed in Claude's own settings asks too, the user's hooks do not run, and
+no timer of the agent goes off. A chat that was opened without those rules is opened again first.
+When that cannot be done, the idea stays `new`.
+
+The agent's rating in `asks` does not matter here: Claude is `some`, as only its own word says
+that it asks, and it can act.
+
+Not covered:
+
+- What the user allowed in the own settings of another agent runs without a request, so none of
+  the above sees it. A timer such an agent sets for itself can go off later: the host then judges
+  it by the newest turn of the chat, which may be a person's.
+- Cline asks before it starts a sub-agent, also in such work. After a yes that sub-agent asks
+  about nothing, so none of the above holds for what it does, commands too.
+- A rule for `Edit` or `Write` also covers the member's `MEMORY.md`, which later turns and looks
+  get as its notes: what it writes there in such work can steer work a person asks for.
+
+When a person stopped such a turn, or refused something it asked, twice in a row, the member
+falls back: its `level` is `suggest`, its `revision` goes up, and `droppedBack` says when. It
+stays until a person sets a `level`. An edited draft is no refusal, a turn that failed or was
+moved to another account counts as neither, and one that ended without a refusal starts the
+count over. A host that restarts during the turn does not count it.
 
 #### Rule offers
 
@@ -2018,6 +2097,7 @@ A signed full-control device whose approving is off keeps write access, but the 
 |---|---|---|
 | `crew_rule_set_enabled` | `enabled: true` | `enabled: false`, and `crew_rule_delete` |
 | `crew_rule_offer_answer` | `accept` | `keep_asking` |
+| `crew_initiative_set` | `level` becomes `act`; a higher `maxActsPerDay`; another zone in `hours` while the member acts | every other setting, and a lower one |
 | `crew_member_upsert` | `approvals` becomes `allowAll`; the brain's mode or approval options ask less; a member that already allows everything loses its mode, or moves to another agent without one, where the host does not know the agent's start mode; a member moves to an agent whose start mode never asks and that mode is set by name; another entry in `mcpServers` for a member that already allows everything or has an enabled rule | every other edit, and `approvals: "ask"` |
 | `crew_group_upsert` | `approvals` becomes `allowAll`, also on a new group | every other edit, and `approvals: "ask"` |
 | `subagent_settings_set` | a profile becomes `allowAll`, or its mode or approval options ask less, compared with the profile it replaces (a disabled profile counts as asking; the start mode of another agent is no excuse when it never asks); `enabled: true` while an enabled profile is `allowAll` or its mode asks less than its agent's start mode | every other edit |
@@ -2074,13 +2154,13 @@ An agent may start in a mode that acts without asking. It then sends no permissi
 
 The host judges a mode by its agent, because names differ: `auto` approves everything in Goose and reviews itself in Claude. It never moves a chat from a mode it does not know to one that is known to act unasked. When it knows no asking mode and does not know the current one, it leaves the chat alone and does not say how much the member asks.
 
-A mode counts as asking, or as read-only, only when that is known for shell commands too, not just for edits. A mode called `plan` is not enough. To pick a mode the host goes by the agent's source, its recorded sessions or its own description. To say that a member asks first (`level: first`) or is `readOnly`, the agent's own description is not enough. The host goes only by the modes agents ship with: it does not see what a user changed about them in the agent's settings.
+A mode counts as asking, or as read-only, only when that is known for shell commands too, not just for edits. A mode called `plan` is not enough. To pick a mode the host goes by the agent's source, its recorded sessions or its own description. To say that a member asks first (`level: first`) or is `readOnly`, the agent's own description is not enough, and its sub-agents have to ask too. The host goes only by the modes agents ship with: it does not see what a user changed about them in the agent's settings.
 
 | Agent | Mode with nothing chosen | What the member does | `level` in the view |
 | --- | --- | --- | --- |
 | Codex | `read-only` | acts after a yes | `first` |
 | Goose | `approve` | acts after a yes | `first` |
-| Cline | `act` | acts after a yes | `first` |
+| Cline | `act` | acts after a yes, but its sub-agents ask about nothing | `some` |
 | Kilo | `ask` | only answers | `first`, `readOnly` |
 | nca | `plan` | only plans | `first`, `readOnly` |
 | Claude, Antigravity | `default` | acts after a yes, by the agent's own word | `some` |
@@ -2089,6 +2169,8 @@ A mode counts as asking, or as read-only, only when that is known for shell comm
 | OpenCode | none | does not run: its turns are refused | `never` |
 
 - **OpenCode** runs shell commands unasked in `build`, in `plan`, which refuses edits only, and in modes a user made, unless the user's OpenCode settings say otherwise. So every mode of it counts as never asking.
+- **Cline** asks before it starts a sub-agent. After one yes that sub-agent runs every tool unasked, commands too, and no rule or guard sees them.
+- **`first` means: except for what the user allowed.** Goose and Codex save an "always allow" and do not ask about it again in later chats either.
 - **`plan` of Claude, Cursor, Antigravity and GitHub Copilot** is not claimed: nothing shows that commands ask there. A member with no mode chosen leaves it for the mode above.
 - **An agent that is not in the table** gets a mode whose name says that it asks, or keeps its own. The view does not say that such a member asks.
 
@@ -2099,6 +2181,7 @@ What reaches an open chat, always at its next turn:
 - **Another mode chosen for the member**: the chat gets it, for `allowAll`, and for `ask` unless it is known to never ask.
 - **`ask`**: the chat goes to the mode above. The mode is set at each turn, because an agent that reopened a chat, or took it over on another account, picks its own mode again.
 - **`allowAll`**: the chat gets back the mode it had before the host made it stricter. A chat the host did not make stricter keeps the mode it is in. When the agent does not take that mode, or takes it and reports another one, or when the host cannot read the chat's modes, the turn still runs in the mode the chat is in, `asks.ownModeNotSet` says so, and the host tries again at the next turn.
+- **The agent refuses the chosen mode for a new chat**: the chat counts as being in the mode it reports. The host tries the chosen one again at the next turn. Until then `asks.ownModeNotSet` says so for `allowAll`, and a turn that must ask is refused.
 - **The mode chosen for the member is removed**: the chat goes back to the mode it had before that choice, for `allowAll`, or to the mode above, for `ask`. A removed choice never comes back.
 - **A mode picked in the chat itself**: a stricter one stays. A looser one lasts until the next turn of a member that asks; to keep it, choose it for the member. No client says so in the chat yet.
 
@@ -2113,6 +2196,7 @@ A turn that must ask is refused, and nothing is sent or recorded, in these cases
 - The agent does not take the mode within 10 seconds, or then reports that it is in a looser one, or in one the host does not know.
 - The chat reports an option that turns every question off, such as `auto_approve` of Cline, also when that option was chosen for the member. The message then says to turn it off in the member's settings too.
 - The modes cannot be read.
+- An option that turns every question off comes on when the host sets the mode.
 - Claude's session has to be reopened with ask rules, and it still runs something or does not reopen (see [Claude's own settings](#claudes-own-settings)).
 
 A chat whose record names no modes still runs: some agents offer none. The host then does not say how much it asks. Who hears about a refusal:
@@ -2160,7 +2244,7 @@ Claude asks the host only when it decides to ask. What the user allowed in Claud
 
 For a chat that has to ask, the host therefore sends ask rules in `_meta.claudeCode.options.settings`, the same on `session/new`, `session/load` and `session/resume`. They cover commands, web pages and searches, apps, tools that publish, send or remove something (`Artifact`, `Projects`, `ClaudeDesign`, `SendMessage`, `SendUserFile`, `SendFeedback`, `ShareOnboardingGuide`, `RemoteTrigger`, `ExitWorktree`), workflows and, unless the mode is `acceptEdits` or `auto`, edits of files. In Claude an ask rule wins over an allow rule and over a hook that allows the call. A `PermissionRequest` hook could still answer the question before the user does, so the user's hooks do not run in these chats. The user's instructions, skills, apps and rules that refuse still count, and the user's sandbox stays on. The CI job "Claude asks first" checks this with the pinned Claude adapter, and fails when Claude offers a tool that nobody has judged yet. Once a week it also runs the newest adapter, for information.
 
-- **Who gets them**: a chat of a member whose `approvals` is `ask`, the chat of any member for a turn of a group whose `approvals` is `ask`, and a sub-agent started with `subagent_start` in the work of such a group. A member's chat that is reopened while the host cannot tell what its work is for gets them too. A chat that is no member's is opened as before.
+- **Who gets them**: a chat of a member whose `approvals` is `ask`, the chat of any member for a turn of a group whose `approvals` is `ask`, and a sub-agent started with `subagent_start` in the work of such a group. The same goes for work a member began [by itself](#act). A member's chat that is reopened while the host cannot tell what its work is for gets them too. A chat that is no member's is opened as before.
 - **Timers**: every chat of a member, also one on "Just do it", and the sub-agents it starts with `subagent_start` are opened without Claude's own timers (`CronCreate`, `ScheduleWakeup`, `/loop`). Work a timer starts later would count for the newest turn of the chat, whoever set it. Timers that were set before do not go off there either, also saved ones. A member uses routines.
 - **The mode `auto`**: Claude judges its own calls there, but an ask rule still wins, so commands, web pages and apps ask. Edits in the folder of the chat run unasked, as in `acceptEdits`.
 - **What it costs**: Claude asks before every command, also one that only reads, such as `ls`. An approval rule of the member can answer. No hook of the user runs, also none that would refuse a call.
@@ -2184,6 +2268,8 @@ A wake for the member's own sub-agent is the member's own turn. Updates of sub-a
 
 In these turns only a mode that asks about everything counts. Another one chosen for the member, such as Claude `acceptEdits`, gives way to the agent's asking mode; an agent that has none gets the strictest one it has (`some`), and the turn is refused when that never asks. The member's own mode and choice stay saved, and come back at its next turn that is not for such a group. The refusal names the group and never tells the user to change the member's setting.
 
+A member's home chat cannot start a worker chat: `start_chat` answers `quick_chat` there. So no part of such work goes on in a chat with a mode of its own.
+
 A sub-agent started with `subagent_start` in such work gets an asking mode too, whatever its profile says. When it cannot, when its agent takes the switch and reports a mode that asks less, or when one of its options turns every question off, it does not start, or does not get the follow-up, and the member hears why. What counts is what its agent reports at that moment, not what the profile asked for.
 
 While a chat, or a sub-agent started with `subagent_start`, works for such a group, a device that may not approve cannot loosen its mode (see [Devices that may not approve](#devices-that-may-not-approve)).
@@ -2200,6 +2286,39 @@ Not covered:
 A client tells two of these next to the group's setting: "Ask me first" does not hold back a sub-agent whose own definition sets a mode, nor an agent that names no modes.
 
 The host does not change an approval option other than the mode. It refuses the turn when one turns every question off, and does not notice one that only asks less.
+
+### Headless sessions
+
+A headless session has no chat and nobody who answers a question. The host answers its permission requests from a list of allowed tools, so that list holds only while the agent asks. Two things run in one: an `agent` step of an automation, and a [look](#crew-initiative-c8) of a crew member.
+
+After the host selected the model, and again before each prompt, it puts the session in the best mode that asks about everything, by the same table and with the same check as for a member. The mode the agent starts in does not count. A mode that asks about some things only, or that the host does not know, is not enough here: the session has no view that could say so.
+
+A list of allowed tools needs more than a member does: nobody reads the request, so the agent also has to name the right kind of tool in it. `acp/headless.rs` has the rule per agent, apart from the table for members.
+
+| Agent | Mode of a headless session | Tools of a step it runs with |
+| --- | --- | --- |
+| Claude, Antigravity | `default`: it asks by the agent's own word | any |
+| Codex | `read-only` | any, but `other` and `fetch` only together with `execute`. It runs commands that read unasked, over the whole disk, also with an empty list. The user's own Codex settings count too, see below |
+| Cline | `act` | any but `other`. Its sub-agents ask about nothing, and it reports the start of one as `think` or `other` |
+| Cursor, Devin | `ask`: it only answers, by the agent's own word | any but `edit` and `execute` |
+| Kilo | `ask`: it edits nothing | only with `execute`, and not with `edit`. It reads, searches, fetches and runs commands that only read unasked, whatever the list says |
+| nca | `plan`: it only answers | any but `edit` and `execute` |
+| OpenCode | the one it starts in, which asks about nothing | only with `execute`, which is full access |
+| Goose | none | none. It reports every tool as `other`, a command too, and does not ask about what was always allowed in an earlier chat |
+| GitHub Copilot | none | none |
+| Another agent | the best mode whose name says that it asks (`plan`, in which it only answers, when there is no other) | any; in `plan` and `dontAsk`, any but `edit` and `execute`; none when no name says that it asks |
+
+The agent gets no prompt either when it does not take the mode, when it then reports one that asks less, or when an option turns every question off, before the switch or after it. The step then fails with `agent_failed: the agent did not get the work, because it may use tools without asking: …` and the cause, or with `agent_failed: the agent did not get the work, because it only answers in its <mode> mode, …`, which names the tools to turn off; a look fails with `agent_cannot_ask`. An agent whose session names no modes runs as it is, and the host cannot tell whether it asks. An agent added by hand is judged by the names of its modes only, also when it is one of the agents above.
+
+Codex settings that count in every step, whatever its list says, also with no tools:
+
+- **Commands allowed for good** ("Don't ask again for commands that start with…", `rules/*.rules` in the Codex home). They run unasked, outside the sandbox and with network access, so one such as `curl` can send files out.
+- **MCP servers in the user's `config.toml`.** They load beside those of the step, so an empty `mcp_servers` does not mean that there are none. A tool that its server marks as read-only (`readOnlyHint`) runs unasked, and so does one the user always allowed, which Codex stores in the same file (`approval_mode = "approve"`).
+- **The project's own `.codex` folder**, with its rules and servers. codex-acp trusts a folder for the session unless a trust level is recorded for it.
+
+Codex has a web search of its own that is on by default and never asks. With a ChatGPT login it also loads the apps connected to that account, and their tools follow the same rule as those of an MCP server. Without `execute` the host turns both off: it starts codex-acp with `"web_search": "disabled"` and `"features": {"apps": false, "connectors": false}` (one switch, under its new and its old name) in the JSON of `CODEX_CONFIG`, and keeps the rest of that value. It counts above the user's and the project's Codex config, but not above a managed config of the old kind (`managed_config.toml`). A value that is not a JSON object, or whose `features` is not one, fails the step before the agent starts. With `execute` the search and the apps are as the user has them. That goes for `fetch` too, which Codex gets only together with `execute`. Only headless sessions start this way.
+
+Claude gets no [ask rules](#claudes-own-settings) here and needs none. A headless session loads none of the user's or the project's Claude settings files, so nothing that was allowed there, no hook and no sandbox lets a tool run unasked, and of its built-in tools Claude has only those on the list. What the administrator of the machine set in Claude's managed settings still counts, also an allow rule.
 
 ### Crew approvals (B9)
 
@@ -2278,10 +2397,17 @@ in the group. It stays that turn:
   or after an account move;
 - for what the agent still does in its chat after the turn ended, until other work begins there;
 - for a sub-agent, native or `subagent_start`, that was started in the turn, whatever the
-  chat does by then. One that gets more to do from a turn that has it ask counts for that
-  turn from then on, and so does a `subagent_start` one that was done, from any turn. When
-  the member is let go meanwhile, one of a group that asks keeps asking, also with a profile
-  that approves everything;
+  chat does by then. When the member is let go meanwhile, one of a group that asks keeps
+  asking, also with a profile that approves everything. When it gets more to do:
+  - One that works for no group counts from then on for the turn that gives it more, when that
+    is for a group, "Just do it" or not, or goes on with work the member began
+    [by itself](#act).
+  - One that works for a group or in such work keeps counting for it when the member's own
+    chat gives it more.
+  - A `subagent_start` one that still works for one of them takes nothing that is for another
+    (`busy`). A native one takes it, and counts for it unless it would then no longer ask.
+  - A `subagent_start` one that was done counts for the turn that gives it more, whatever that
+    is for;
 - in the turn that delivers an edited draft (`crew_request_edit`).
 
 `permission_request` keeps the id of the turn the chat runs. When the host restarted since

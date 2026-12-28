@@ -20,7 +20,7 @@ use crate::acp::orchestrator::tasks::TaskRunOutcome;
 use crate::acp::orchestrator::wake::WakeNotice;
 use crate::acp::subagents::{Subagent, SubagentWorkspaceMode};
 use crate::acp::work_turn::WorkTurn;
-use crate::crew::child_asking::ask_first;
+use crate::crew::session_asking::ask_first;
 
 /// After a stop, how long the cancel has to settle before the child is
 /// killed outright.
@@ -286,12 +286,8 @@ impl OrchestratorEngine {
                     )];
                     // It may have come from a group that asks, to a run that
                     // had other work until now.
-                    let ready = if work.asking().is_some() {
-                        ask_first(&self.manager, &child_agent, &session).await
-                    } else {
-                        Ok(())
-                    };
-                    let next = match ready {
+                    let ready = ask_first(&self.manager, &child_agent, &session, &work);
+                    let next = match ready.await {
                         Ok(()) => {
                             self.manager
                                 .start_prompt(&child_agent, session.clone(), content, None, None)

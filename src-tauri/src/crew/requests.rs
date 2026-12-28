@@ -385,6 +385,17 @@ impl RequestStore {
         read(&ledger.requests, &ledger.offers)
     }
 
+    /// Whether a person refused something that was asked in the turn `turn`.
+    /// An edit is not a refusal.
+    pub(super) fn refused_in(&self, turn: &str) -> bool {
+        let refused = |r: &ApprovalRequest| r.answer.as_ref().is_some_and(|answer| {
+            let chosen = answer.option_id.as_ref().and_then(|id| r.options.iter().find(|o| o["optionId"] == id.as_str()));
+            let allows = chosen.and_then(|o| o["kind"].as_str()).is_some_and(|kind| kind.starts_with("allow"));
+            !answer.edited && !allows
+        });
+        self.ledger.lock().requests.iter().any(|r| r.turn_id.as_deref() == Some(turn) && refused(r))
+    }
+
     /// Notes that a person answered these offers: their ids, each with the
     /// time of its newest yes.
     pub(super) fn answer_offers(&self, answered: BTreeMap<String, u64>) -> Result<(), CrewError> {

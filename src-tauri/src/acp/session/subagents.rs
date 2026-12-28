@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::acp::work_turn::WorkTurn;
+use crate::acp::work_turn::{More, WorkTurn};
 use crate::crew::rooms::helper_works;
 
 /// Children kept per connection. A long chat can spawn many subagents; past
@@ -306,8 +306,17 @@ impl super::DriverState {
     pub(crate) fn resume_subagent(&mut self, child: &str) -> Option<ChildRoute> {
         let route = self.subagents.mark_running(child)?;
         // The chat gave it more to do.
-        if let Some(turn) = WorkTurn::of_chat(&route.root_session_id).asking() {
-            route.work.ask_as(turn);
+        let more = WorkTurn::of_chat(&route.root_session_id);
+        let turn = more.get();
+        let is_for_more = match More::of(route.work.get().as_deref(), turn.as_deref()) {
+            More::Same => false,
+            More::Replaces => true,
+            // Nobody can refuse it here. What it did before is over, but when
+            // it asked for that, it does not stop asking.
+            More::Apart => more.asking().is_some() || route.work.asking().is_none(),
+        };
+        if let Some(turn) = turn.filter(|_| is_for_more) {
+            route.work.becomes(turn);
         }
         Some(route)
     }
