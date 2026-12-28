@@ -82,7 +82,7 @@ impl State {
     /// The host refused the watch. The link asks again unless the host does not know it.
     pub(crate) fn chat_activity_refused(&mut self, error: &WsError) {
         if error.code == "unsupported" || unknown_command(&error.code, &error.message) {
-            self.rail.live.heard = Heard::Answer;
+            self.rail.live.heard = Heard::HasNone;
         } else {
             self.rail.live.heard.refuse();
         }

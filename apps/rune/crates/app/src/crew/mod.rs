@@ -145,6 +145,7 @@ pub(crate) mod handoffs;
 mod hire;
 mod hire_ai;
 mod hire_form;
+mod hire_kept;
 pub(crate) mod idea_places;
 mod idea_scenes;
 pub use idea_scenes::{
@@ -202,7 +203,7 @@ pub use room_scenes::{
     activity_hand_offs_scene, chat_group_gone_scene, chat_hand_offs_detailed_scene, chat_hand_offs_phone_scene,
     chat_hand_offs_scene, group_approval_scene, group_chat_phone_scene, group_chat_scene, group_detailed_scene, group_empty_scene,
     group_failed_scene, group_limit_phone_scene, group_limit_scene, group_mention_scene, group_unsupported_scene,
-    group_waiting_scene, group_window_buttons_scene,
+    group_waiting_scene, group_window_buttons_scene, today_runs_failed_scene,
 };
 pub(crate) mod rooms;
 mod routine_app;
@@ -223,6 +224,7 @@ mod routine_scenes;
 pub use routine_scenes::{
     about_phone_scene, dialog_changed_scene, dialog_custom_scene, dialog_late_date_scene, dialog_late_scene,
     dialog_new_scene, dialog_off_scene, dialog_proposal_scene, dialog_rename_scene, dialog_throw_away_scene,
+    dialog_throw_changes_scene,
     marker_detailed_scene, marker_simple_scene, once_failed_scene, panel_late_date_scene, panel_scene, panel_sign_in_scene, routine_delete_scene,
     routines_empty_scene, routines_failing_scene, routines_paused_scene,
     routines_proposal_scene, routines_scene, routines_unsupported_scene, today_all_scene,
@@ -238,10 +240,12 @@ pub use schedule_scenes::{
 };
 mod scenes;
 pub use scenes::{
-    about_scene, approval_rule_scene, approval_settings_empty_scene, approval_settings_free_scene, approval_settings_scene, code_collapsed_scene,
+    about_scene, approval_rule_scene, approval_settings_empty_scene, approval_settings_free_scene, approval_settings_scene,
+    approval_settings_sometimes_scene, approval_settings_waiting_scene, code_collapsed_scene,
     code_expanded_scene, detailed_scene, faces_done_scene,
     edit_brain_scene, edit_name_scene, faces_idle_scene, faces_working_scene, first_scene, hire_form_scene, hire_jobs_scene,
-    hire_reconnected_scene, hire_refused_scene, hire_scene, hire_signed_out_scene, let_go_scene, member_window_buttons_scene, members_scene,
+    hire_reconnected_scene, hire_refused_scene, hire_scene, hire_signed_out_scene, hire_throw_away_scene,
+    let_go_scene, member_window_buttons_scene, members_scene,
     pause_scene, paused_scene, phone_scene, simple_scene, switch_scene,
     working_scene,
 };
@@ -263,7 +267,7 @@ mod today_routines;
 mod today_rows;
 mod today_scenes;
 pub use today_scenes::{
-    today_busy_scene, today_checking_scene, today_menu_scene, today_paused_scene, today_quiet_scene,
+    today_busy_scene, today_checking_scene, today_link_back_scene, today_menu_scene, today_paused_scene, today_quiet_scene,
     today_routines_failed_scene, today_routines_loading_scene,
 };
 mod transcript;
@@ -343,14 +347,20 @@ impl State {
         }
         if mode == WorkspaceMode::Crew && self.crew.loaded {
             if let CrewPage::Member { id } = self.crew.crew_page.clone() {
+                // The hire that was over their page is over it again.
+                let hire = self.crew_ui.editor.take_if(|e| e.id.is_none());
                 self.show_crew_member(&id);
+                if hire.is_some() {
+                    self.crew_ui.editor = hire;
+                }
             }
             self.leave_gone_group();
         }
     }
 
-    /// The user opens a Crew page (Today, a chat, Settings): an open hire page closes,
-    /// unless it is saving, so a refusal still lands in the form with its retry.
+    /// The user opens a Crew page (Today, a chat, Settings): an open hire page closes, and one that
+    /// is filled in waits for "Hire someone". One that is saving stays, so a refusal still lands in
+    /// the form with its retry.
     pub fn open_crew_page(&mut self, page: CrewPage) {
         if self
             .crew_ui
@@ -359,7 +369,9 @@ impl State {
             .is_some_and(|e| e.id.is_none() && !e.saving)
         {
             log::info!("[crew] left the hire page");
-            editor::close_editor(self);
+            if !self.keep_crew_hire() {
+                editor::close_editor(self);
+            }
         }
         self.show_crew_page(page);
     }
@@ -527,6 +539,7 @@ pub fn shell_scene(s: &mut State) {
     s.crew.groups.clear();
     s.crew_ui.approvals.heard = model::crew_requests::Heard::Answer;
     s.rail.live.heard = model::crew_requests::Heard::Answer;
+    s.crew_ui.hand_offs.hear(model::crew_requests::Heard::Answer);
     s.crew.enter(CrewPage::Today);
 }
 

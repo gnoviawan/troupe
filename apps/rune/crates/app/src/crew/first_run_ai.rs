@@ -174,6 +174,7 @@ fn way_on(s: &State, t: &'static Tokens, chosen: Option<&SupportedEntry>, nobody
             if let Some(id) = &id {
                 // This is the one they want now, whatever they set up before.
                 s.first_run.crew.setting_up.clear();
+                s.first_run.agents_step.sign_in_after_save = None;
                 s.onboarding_crew_agent(id);
             }
         });

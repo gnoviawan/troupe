@@ -456,6 +456,7 @@ fn hiring_prefers_claude_over_the_first_config() {
             name: "Claude".into(),
             raw: json!({"id":"claude","command":"claude"}),
         });
+    s.crew_ui.editor = None;
     s.edit_crew_member(None);
     assert_eq!(s.crew_ui.editor.as_ref().unwrap().agent, "claude");
 }
@@ -557,6 +558,7 @@ fn shuffle_and_a_new_hire_pick_fresh_faces() {
     assert_ne!(after.tone, before.tone);
     let hires: std::collections::HashSet<_> = (0..12)
         .map(|_| {
+            s.crew_ui.editor = None;
             s.edit_crew_member(None);
             s.crew_ui.editor.as_ref().unwrap().face
         })

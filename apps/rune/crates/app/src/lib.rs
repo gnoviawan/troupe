@@ -262,6 +262,8 @@ mod crew_idea_places_tests;
 #[cfg(test)]
 mod crew_routine_keep_tests;
 #[cfg(test)]
+mod crew_hire_keep_tests;
+#[cfg(test)]
 mod crew_routines_tests;
 #[cfg(test)]
 mod crew_schedule_tests;
@@ -1634,6 +1636,8 @@ fn window_spec() -> AppSpec<State> {
             ("crew-settings-approvals", crew::approval_settings_scene),
             ("crew-settings-approvals-empty", crew::approval_settings_empty_scene),
             ("crew-settings-approvals-free", crew::approval_settings_free_scene),
+            ("crew-settings-approvals-sometimes", crew::approval_settings_sometimes_scene),
+            ("crew-settings-approvals-waiting", crew::approval_settings_waiting_scene),
             ("crew-settings-approvals-rule", crew::approval_rule_scene),
             ("crew-pause-all", crew::pause_scene),
             ("crew-paused", crew::paused_scene),
@@ -1686,6 +1690,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-hire-reconnected", crew::hire_reconnected_scene),
             ("crew-hire-refused", crew::hire_refused_scene),
             ("crew-hire-signed-out", crew::hire_signed_out_scene),
+            ("crew-hire-throw-away", crew::hire_throw_away_scene),
             ("crew-edit-brain", crew::edit_brain_scene),
             ("crew-edit-name", crew::edit_name_scene),
             ("crew-hire-apps", crew::hire_apps_scene),
@@ -1709,6 +1714,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-routine-31st", crew::dialog_late_date_scene),
             ("crew-routine-31st-saved", crew::panel_late_date_scene),
             ("crew-routine-throw-away", crew::dialog_throw_away_scene),
+            ("crew-routine-throw-changes", crew::dialog_throw_changes_scene),
             ("crew-routine-rename", crew::dialog_rename_scene),
             ("crew-routine-delete", crew::routine_delete_scene),
             ("crew-routine-proposal", crew::dialog_proposal_scene),
@@ -1730,6 +1736,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-today-busy", crew::today_busy_scene),
             ("crew-today-checking", crew::today_checking_scene),
             ("crew-today-hello", crew::today_hello_scene),
+            ("crew-today-link-back", crew::today_link_back_scene),
             ("crew-today-menu", crew::today_menu_scene),
             ("crew-today-paused", crew::today_paused_scene),
             ("crew-today-quiet", crew::today_quiet_scene),
@@ -1737,6 +1744,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-today-routines-all", crew::today_all_scene),
             ("crew-today-routines-failed", crew::today_routines_failed_scene),
             ("crew-today-routines-loading", crew::today_routines_loading_scene),
+            ("crew-today-runs-failed", crew::today_runs_failed_scene),
             ("crew-routine-marker-simple", crew::marker_simple_scene),
             ("crew-routine-marker-detailed", crew::marker_detailed_scene),
             ("crew-ideas", crew::ideas_scene),

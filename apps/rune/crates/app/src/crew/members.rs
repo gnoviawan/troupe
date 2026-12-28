@@ -172,6 +172,7 @@ impl State {
         if let Some(id) = landed.filter(|id| self.crew.members.iter().any(|m| m.id == *id)) {
             self.hire_landed(&id);
         }
+        self.drop_landed_hire();
         self.drop_gone_roles();
         self.note_landed_roles();
         if let Some(id) = self.about_member_id() {
@@ -259,8 +260,11 @@ impl State {
         faces
     }
 
-    /// Hire someone, or change the name and face of a teammate.
+    /// Hire someone, or change the name and face of a teammate. A hire that was filled in goes on.
     pub fn edit_crew_member(&mut self, id: Option<&str>) {
+        if id.is_none() && self.go_on_with_hire() {
+            return;
+        }
         self.open_editor(id, false);
     }
 
@@ -276,8 +280,13 @@ impl State {
         self.read_agents();
         if id.is_some() {
             self.put_hire_aside();
+            self.keep_crew_hire();
         }
         super::editor::close_editor(self);
+        if id.is_some() {
+            // Closing brings a hire back, and the edit would take its place.
+            self.put_hire_aside();
+        }
         let member = id.and_then(|id| self.crew.members.iter().find(|m| m.id == id));
         let agent = member
             .and_then(|m| m.rest.get("brain"))

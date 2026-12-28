@@ -120,6 +120,13 @@ pub fn today_checking_scene(s: &mut State) {
     s.crew_ui.approvals.heard = Heard::Nothing;
 }
 
+/// `--scene crew-today-link-back`: the busy day after a link came back. The rows are of before it, and
+/// no number is said until the computer has sent its lists again.
+pub fn today_link_back_scene(s: &mut State) {
+    today_busy_scene(s);
+    s.crew_link_back();
+}
+
 /// `--scene crew-today-routines-loading`: the routines are on their way.
 pub fn today_routines_loading_scene(s: &mut State) {
     crew(s);

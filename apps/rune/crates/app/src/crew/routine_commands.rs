@@ -10,7 +10,7 @@ use ui::overlay::ToastKind;
 
 use super::app_source::{Part, issues};
 use super::members::Call;
-use super::routine_draft::{CHANGED, Field};
+use super::routine_draft::{CHANGED, Draft, Field, MAY_BE_SAVED};
 use super::routine_event::HOST;
 use super::routines::{Act, Then};
 use crate::State;
@@ -120,6 +120,7 @@ impl State {
         let print = self.routine_command(kind, payload, act);
         if let Some(draft) = &mut self.crew_ui.routines.dialog {
             draft.saving = Some(then);
+            draft.unanswered = false;
             draft.sent = print;
         }
     }
@@ -393,6 +394,33 @@ impl State {
         }
     }
 
+    /// The list came after a link had taken the answer to a save with it. A new routine that is in
+    /// it was saved: its form goes, so nobody saves it twice.
+    pub(super) fn drop_landed_routines(&mut self) {
+        let ui = &mut self.crew_ui.routines;
+        let landed = |draft: &Draft| {
+            ui.list.all().iter().find(|routine| draft.landed_as(routine)).map(|r| (draft.sent, r.clone()))
+        };
+        let mut saved: Vec<(u64, CrewRoutine)> = ui.parked.iter().filter_map(landed).collect();
+        ui.parked.retain(|draft| !saved.iter().any(|(sent, _)| *sent == draft.sent));
+        let open = ui.dialog.as_ref().and_then(landed);
+        if open.is_some() {
+            super::routine_dialog::close(self);
+        }
+        saved.extend(open);
+        for (sent, routine) in saved {
+            log::info!("[crew.routines] an unanswered save is in the list; dropping its form");
+            // The same routine again, made later, is a new one.
+            self.crew_ui.routines.commands.remove(&sent);
+            self.told_saved(&routine);
+        }
+    }
+
+    fn told_saved(&mut self, routine: &CrewRoutine) {
+        let how = if routine.enabled { "is on" } else { "is saved" };
+        self.toasts.push(self.now, ToastKind::Success, format!("{} {how}", routine.name), None);
+    }
+
     fn routine_saved(&mut self, then: Then, tag: u64, result: Result<Option<Value>, WsError>) {
         match result {
             Ok(value) => {
@@ -406,10 +434,7 @@ impl State {
                 let mine = ui.dialog_of(tag).is_some();
                 match (then, routine) {
                     (Then::Close, _) if mine => super::routine_dialog::close(self),
-                    (Then::Close, Some(routine)) => {
-                        let how = if routine.enabled { "is on" } else { "is saved" };
-                        self.toasts.push(self.now, ToastKind::Success, format!("{} {how}", routine.name), None);
-                    }
+                    (Then::Close, Some(routine)) => self.told_saved(&routine),
                     (Then::Close, None) => {}
                     (Then::Try, Some(routine)) if mine => {
                         if let Some(draft) = &mut ui.dialog {
@@ -427,19 +452,29 @@ impl State {
             }
             Err(e) => {
                 let conflict = e.code == "REVISION_CONFLICT";
+                // The link took the answer with it, so nobody here knows whether it is saved.
+                let unanswered = e.code == CLOSED;
+                let why = if unanswered { MAY_BE_SAVED.to_owned() } else { words(&e) };
                 let ui = &mut self.crew_ui.routines;
                 let Some(draft) = ui.dialog_of(tag) else {
                     let aside = ui.parked.iter_mut().find(|draft| draft.waits_for(tag));
                     let title = match aside {
                         Some(draft) => {
                             draft.saving = None;
-                            "The routine isn't saved. What you wrote is kept"
+                            draft.unanswered = unanswered;
+                            if unanswered {
+                                "What you wrote is kept"
+                            } else {
+                                "The routine isn't saved. What you wrote is kept"
+                            }
                         }
+                        None if unanswered => "Check your routines",
                         None => "Could not save the routine",
                     };
-                    return self.toast_error(title, &words(&e));
+                    return self.toast_error(title, &why);
                 };
                 draft.saving = None;
+                draft.unanswered = unanswered;
                 if conflict {
                     draft.stale();
                 } else if e.code == "not_found" && draft.routine.is_some() && draft.replaces().is_none() {
@@ -453,7 +488,7 @@ impl State {
                     let (field, why) = reason.unwrap_or_else(|| (Field::of_issue(&e.message), e.message.clone()));
                     draft.refuse(field, why);
                 } else {
-                    draft.error = Some((Field::Form, words(&e)));
+                    draft.error = Some((Field::Form, why));
                 }
                 // A frame that came while this was on the wire waited for its answer.
                 ui.follow_dialog();

@@ -1,6 +1,9 @@
 //! Crew Settings → Approvals (mockup 41): Without asking, Always asks, Who can approve. On a
 //! wide window each section's words sit left of its card; on a phone they sit above it.
 
+use model::crew::CrewMemberView;
+use model::crew_asks::{Asks, member_says};
+use model::crew_room_words::name_list;
 use model::crew_rules::{self, DeviceControl, DeviceFacts, Rule, Support};
 use model::device_trust::{DeviceDisplayState, device_display_state, is_compat_device};
 use model::remote_access::shown_device_access;
@@ -17,7 +20,7 @@ use super::approval_settings::{ALWAYS_ASKS, NEEDS_FULL_CONTROL};
 use super::page::Page;
 use crate::State;
 
-const EMPTY: &str = "Nobody acts without asking yet. Turn it on in a request, or when Troupe offers it on Today.";
+const EMPTY: &str = "Nobody is set to act without asking. Turn it on in a request, or when Troupe offers it on Today.";
 const OLDER_HOST: &str = "Your computer has an older Troupe. Update it to see this here.";
 const FAILED: &str = "Could not load this.";
 const LOADING: &str = "Loading…";
@@ -63,7 +66,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
     }
     let ui = &s.crew_ui.approval_settings;
     let free = free_rows(s, t, phone);
-    let count = (ui.rules_support == Support::Yes).then(|| free.len() + ui.shown_rules().count());
+    let count = (ui.rules_support == Support::Yes && s.crew.loaded).then(|| free.len() + ui.shown_rules().count());
     page = page
         .child(section(
             t,
@@ -246,12 +249,39 @@ fn free_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
     members.chain(groups).collect()
 }
 
+/// Who is set to ask and has an AI that may do some things all the same, by the host's own word. A
+/// teammate it says nothing about is not named.
+fn asks_sometimes(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
+    const KEY: &str = "crew-rules-sometimes";
+    let told = s.crew.asks.as_ref()?;
+    let some = |m: &&CrewMemberView| !m.just_does_it() && member_says(Some(told), m) == Asks::SomeThings;
+    let members: Vec<&CrewMemberView> = s.crew.members.iter().filter(some).collect();
+    match members.as_slice() {
+        [] => None,
+        [one] => {
+            let id = one.id.clone();
+            let words = format!("{}'s AI may still do some things unasked.", one.name);
+            let open = move |s: &mut State| s.open_member_brain(&id);
+            Some(asking(t, phone, KEY, "note", &words, "Open Brain", open))
+        }
+        more => {
+            let names: Vec<&str> = more.iter().map(|m| m.name.as_str()).collect();
+            let words = format!("The AIs of {} may still do some things unasked.", name_list(&names));
+            Some(line(t, phone, KEY, &words))
+        }
+    }
+}
+
 /// `free` stands first: who acts without asking in everything.
 fn rules_card(s: &State, t: &'static Tokens, phone: bool, free: Vec<El>) -> El {
     let ui = &s.crew_ui.approval_settings;
     let alone = free.is_empty();
     let rules = match ui.rules_support {
         Support::No => vec![older(t, phone, "crew-rules-older")],
+        // The rules can be here first, and they do not say who needs none.
+        _ if !s.crew.loaded => {
+            vec![line(t, phone, "crew-rules-loading", s.crew.unavailable.as_deref().unwrap_or(LOADING))]
+        }
         Support::Unknown if ui.rules_failed => {
             vec![retry(t, phone, "crew-rules-failed", FAILED, |s: &mut State| s.crew_approval_settings_opened())]
         }
@@ -261,7 +291,8 @@ fn rules_card(s: &State, t: &'static Tokens, phone: bool, free: Vec<El>) -> El {
             if rows.is_empty() && alone { vec![line(t, phone, "crew-rules-empty", EMPTY)] } else { rows }
         }
     };
-    card(t, "crew-rules-card", free.into_iter().chain(rules).collect())
+    let sometimes = s.crew.loaded.then(|| asks_sometimes(s, t, phone)).flatten();
+    card(t, "crew-rules-card", free.into_iter().chain(rules).chain(sometimes).collect())
 }
 
 /// Whose rule it is.

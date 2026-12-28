@@ -1,5 +1,5 @@
 //! A form that is filled in does not go away with one wrong press. Escape, a press beside it, its
-//! ✕ and Back ask "Throw this away?" first, and "Keep writing" is where the keyboard starts.
+//! ✕ and Back ask "Throw this away?" first, "Throw your changes away?" where it is saved already, and "Keep writing" is where the keyboard starts.
 //!
 //! A form takes part in three steps:
 //! 1. it has a `pub(super) static FORM: Form`;
@@ -14,11 +14,19 @@ use ui::overlay::{ConfirmDialog, ConfirmVariant};
 
 use crate::State;
 
+/// The question about something that is not saved anywhere yet.
+pub(super) const NEW: &str = "Throw this away?";
+
+/// The question about changes to something that stays.
+pub(super) const CHANGES: &str = "Throw your changes away?";
+
 pub(crate) struct Form {
     /// The question's layer is keyed `{key}-dialog`. No two forms share it.
     pub key: &'static str,
-    /// What is lost, as one sentence.
-    pub lost: &'static str,
+    /// The question: a new thing goes as a whole, and of a saved one only what was changed.
+    pub title: fn(&State) -> &'static str,
+    /// What is lost, or what stays, as one sentence.
+    pub lost: fn(&State) -> String,
     /// Whether the form on screen holds something a person put in. A save on its way still lands,
     /// so then nothing would be thrown away.
     pub filled: fn(&State) -> bool,
@@ -45,7 +53,7 @@ pub(super) fn question(s: &State, t: &'static Tokens, form: &'static Form, phone
     if s.crew_ui.throw_away.is_none_or(|asked| asked.key != form.key) {
         return;
     }
-    ConfirmDialog::new(form.key, "Throw this away?", form.lost)
+    ConfirmDialog::new(form.key, (form.title)(s), (form.lost)(s))
         .variant(ConfirmVariant::Danger)
         .cancel_label("Keep writing")
         .confirm_label("Throw away")

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use model::crew::{CrewPage, WorkspaceMode};
 use model::crew_groups::{CrewGroupView, asks_first};
 use model::crew_handoffs::{self, HandOffs, LISTED};
-use model::crew_requests::unknown_command;
+use model::crew_requests::{Heard, unknown_command};
 use model::crew_room_words::{self as words, AskedBy};
 use model::crew_rooms::{Cause, Turn};
 use serde_json::{Value, json};
@@ -60,6 +60,8 @@ struct List {
     sent: u32,
     /// Something changed that the host's number does not count.
     stale: bool,
+    /// It was read over a link that dropped since, and the host's number may have moved.
+    old: bool,
     tries: u8,
     again_at: f64,
 }
@@ -77,6 +79,8 @@ pub(crate) struct HandOffsUi {
     lists: BTreeMap<Of, List>,
     /// The host's number of changes. None until it says one.
     rev: Option<i64>,
+    /// Whether the host has said that number, or that it has none.
+    heard: Heard,
     unsupported: bool,
     reads: u32,
     /// Which reads of the two lists a member's own chat has.
@@ -97,6 +101,34 @@ impl HandOffsUi {
             list.read_at = None;
             list.tries = 0;
         }
+    }
+
+    /// The link came back. The host's next frame says whether the lists still hold.
+    pub(super) fn link_back(&mut self) {
+        self.heard.link_back();
+        for list in self.lists.values_mut() {
+            list.old = true;
+        }
+    }
+
+    /// What a scene's host has said of the hand-offs.
+    pub(super) fn hear(&mut self, heard: Heard) {
+        self.heard = heard;
+    }
+
+    /// The host refused to say how many changes there were. `unknown` when it does not know of any.
+    pub(super) fn refused(&mut self, unknown: bool) {
+        if unknown {
+            self.heard = Heard::HasNone;
+        } else {
+            self.heard.refuse();
+        }
+    }
+
+    /// Whether `of` can be counted: read over the link that is live, or known to be empty.
+    pub(super) fn known(&self, of: &Of) -> bool {
+        let read = || self.lists.get(of).is_some_and(|list| list.read_at.is_some() && !list.old);
+        self.heard.known() && (self.rev.is_none() || self.unsupported || read() && !self.failed(of))
     }
 
     pub fn rows(&self, of: &Of) -> &[Turn] {
@@ -153,6 +185,7 @@ impl HandOffsUi {
     fn take(&mut self, of: Of, rows: Vec<Turn>, whole: bool, rev: i64) {
         let list = self.lists.entry(of).or_default();
         (list.rows, list.whole, list.read_at, list.read, list.tries) = (rows, whole, Some(rev), list.sent, 0);
+        list.old = false;
         for row in &list.rows {
             let last = self.listed.entry(row.id.clone()).or_default();
             *last = list.read.max(*last);
@@ -203,6 +236,7 @@ impl State {
     /// deleted one are gone, and its number tells only when the newest was among them.
     pub(super) fn hand_offs_changed(&mut self, frame: &Value) {
         let ui = &mut self.crew_ui.hand_offs;
+        ui.heard = Heard::Answer;
         let rev = crew_handoffs::rev(frame);
         if rev != ui.rev {
             ui.rev = rev;
@@ -219,6 +253,9 @@ impl State {
             }
         }
         ui.groups = groups;
+        for list in ui.lists.values_mut().filter(|list| list.read_at == rev && !list.stale) {
+            list.old = false;
+        }
     }
 
     /// Read what is on screen and changed. True when a member's chat has something new to show.

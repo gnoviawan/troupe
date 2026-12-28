@@ -287,3 +287,11 @@ pub fn activity_hand_offs_scene(s: &mut State) {
     hand_offs(s, rows);
     s.crew.enter(CrewPage::Activity);
 }
+
+/// `--scene crew-today-runs-failed`: what was handed on is read and today's runs are not, so there is
+/// no number of what was done.
+pub fn today_runs_failed_scene(s: &mut State) {
+    activity_hand_offs_scene(s);
+    s.crew_ui.routines.fail(super::routines::RunsOf::Today);
+    s.crew.enter(CrewPage::Today);
+}

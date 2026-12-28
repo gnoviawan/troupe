@@ -156,6 +156,7 @@ crew-hire-no-apps
 crew-hire-reconnected
 crew-hire-refused
 crew-hire-signed-out
+crew-hire-throw-away
 crew-idea-marker
 crew-ideas
 crew-ideas-edit
@@ -220,6 +221,7 @@ crew-routine-proposal
 crew-routine-rename
 crew-routine-sign-in
 crew-routine-throw-away
+crew-routine-throw-changes
 crew-routines
 crew-routines-empty
 crew-routines-failing
@@ -235,6 +237,8 @@ crew-settings-approvals
 crew-settings-approvals-empty
 crew-settings-approvals-free
 crew-settings-approvals-rule
+crew-settings-approvals-sometimes
+crew-settings-approvals-waiting
 crew-settings-initiative
 crew-settings-list 390x844 320x640
 crew-shell
@@ -251,6 +255,7 @@ crew-today-first
 crew-today-first-day
 crew-today-hello
 crew-today-ideas 320x844
+crew-today-link-back
 crew-today-menu 390x844
 crew-today-paused
 crew-today-quiet
@@ -258,6 +263,7 @@ crew-today-routines
 crew-today-routines-all
 crew-today-routines-failed
 crew-today-routines-loading
+crew-today-runs-failed
 crew-today-waiting
 crew-unavailable
 crew-welcome

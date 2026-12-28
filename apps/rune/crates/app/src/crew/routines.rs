@@ -54,12 +54,19 @@ pub(crate) struct Runs {
     call: Option<u64>,
     /// Something changed since the last read began.
     stale: bool,
+    /// They were read over a link that dropped since.
+    old: bool,
 }
 
 impl Runs {
     /// Read, and nothing has changed since.
     pub(super) fn current(&self) -> bool {
         self.loaded && !self.failed && self.call.is_none() && !self.stale
+    }
+
+    /// Read over the link that is live, so they can be counted.
+    pub(super) fn known(&self) -> bool {
+        self.loaded && !self.failed && !self.old
     }
 }
 
@@ -159,6 +166,14 @@ impl RoutinesUi {
         }
         if self.list.status != Status::Ready {
             self.list.status = Status::Loading;
+        }
+    }
+
+    /// The link came back: a run may have ended meanwhile, so each list is read again.
+    pub(super) fn link_back(&mut self) {
+        for runs in self.runs.values_mut() {
+            runs.stale = true;
+            runs.old = true;
         }
     }
 
@@ -394,6 +409,7 @@ impl State {
     pub(crate) fn crew_routines_watched(&mut self, value: &Value) {
         match self.crew_ui.routines.list.replace(value) {
             Ok(proposals) => {
+                self.drop_landed_routines();
                 self.routines_changed(proposals);
                 for (old, revision) in std::mem::take(&mut self.crew_ui.routines.unanswered) {
                     self.drop_replaced(old, revision, true);
@@ -567,6 +583,7 @@ impl State {
             Ok(value) => {
                 runs.rows = routines::parse_runs(&value.unwrap_or(Value::Null));
                 runs.loaded = true;
+                runs.old = false;
             }
             Err(e) if e.code == CLOSED => runs.stale = true,
             Err(e) => {

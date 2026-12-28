@@ -11,6 +11,17 @@ pub(super) struct Undo {
     toast: u64,
     group: String,
     back: Change,
+    title: String,
+    more: Option<&'static str>,
+}
+
+/// The ways back that were pressed and are not known to be saved.
+#[derive(Default)]
+pub(super) struct Pressed {
+    /// On their way to the host.
+    sent: Vec<Undo>,
+    /// A link dropped with them. The next Crew frame says whether they are still needed.
+    lost: Vec<Undo>,
 }
 
 impl State {
@@ -32,13 +43,14 @@ impl State {
     }
 
     /// Says what was done, unless nothing came of the press.
-    fn offer_group_undo(&mut self, id: &str, back: Change, title: &str, more: Option<&str>) {
+    fn offer_group_undo(&mut self, id: &str, back: Change, title: &str, more: Option<&'static str>) {
         if !self.can_undo(id, &back) {
             return;
         }
         let toast = self.toasts.push(self.now, ToastKind::Message, title, more);
         self.toasts.action(toast, "Undo");
-        self.crew_ui.groups.undos.push(Undo { toast, group: id.to_owned(), back });
+        let undo = Undo { toast, group: id.to_owned(), back, title: title.to_owned(), more };
+        self.crew_ui.groups.undos.push(undo);
     }
 
     /// Whether `back` would still bring anything back.
@@ -64,7 +76,35 @@ impl State {
         }
         let undo = self.crew_ui.groups.undos.remove(at);
         self.toasts.dismiss(toast);
-        self.change_group(&undo.group, undo.back);
+        let (group, back) = (undo.group.clone(), undo.back.clone());
+        self.crew_ui.groups.pressed.sent.push(undo);
+        self.change_group(&group, back);
+    }
+
+    /// The host answered a change. Only what was pressed after it still waits for an answer.
+    pub(super) fn group_undos_answered(&mut self) {
+        let ui = &mut self.crew_ui.groups;
+        ui.pressed.sent.retain(|undo| ui.waiting.iter().any(|(id, change)| *id == undo.group && *change == undo.back));
+    }
+
+    /// The link dropped with a pressed Undo. Its notice comes back at once where the group still
+    /// shows the change it takes back, and else once the crew is read.
+    pub(super) fn group_undos_lost(&mut self) {
+        let sent = std::mem::take(&mut self.crew_ui.groups.pressed.sent);
+        for undo in sent {
+            if self.can_undo(&undo.group, &undo.back) {
+                self.offer_group_undo(&undo.group, undo.back, &undo.title, undo.more);
+            } else {
+                self.crew_ui.groups.pressed.lost.push(undo);
+            }
+        }
+    }
+
+    /// The crew was read, so it is known which of the lost ones came through.
+    pub(super) fn offer_lost_group_undos(&mut self) {
+        for undo in std::mem::take(&mut self.crew_ui.groups.pressed.lost) {
+            self.offer_group_undo(&undo.group, undo.back, &undo.title, undo.more);
+        }
     }
 
     /// A notice goes once it is not true any more: the host refused the change, or somebody else
@@ -84,6 +124,7 @@ impl State {
 
     /// Another computer opens, and its groups can have the same ids.
     pub(super) fn forget_group_undos(&mut self) {
+        self.crew_ui.groups.pressed = Pressed::default();
         for undo in std::mem::take(&mut self.crew_ui.groups.undos) {
             self.toasts.dismiss(undo.toast);
         }

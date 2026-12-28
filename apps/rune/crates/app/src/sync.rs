@@ -1148,6 +1148,7 @@ impl State {
                     self.unread_reconnected();
                     self.reread_lost_writes();
                     self.sidebar_reconnected();
+                    self.crew_link_back();
                     // Authentication has established the device partition. A legacy copy
                     // finishes before its first snapshot is read.
                     if self.session.sync.legacy_migration.is_none() {

@@ -107,7 +107,7 @@ fn a_group_that_landed_after_all_takes_the_question_with_it() {
 
 #[test]
 fn delete_says_what_stops_and_who_works_now() {
-    let rest = "Work under way here stops. Its conversation is deleted. What teammates did in other chats stays.";
+    let rest = "Work under way here stops. The conversation and what each teammate did for it are deleted. Their own chats stay.";
     let mut s = live(crew::group_chat_scene);
     s.open_group_about("shop-team");
     s.crew_ui.groups.delete = Some("shop-team".into());
@@ -151,6 +151,51 @@ fn undo_waits_for_the_change_it_takes_back() {
     let saved = view(&s, &json!([shop(json!({"members": ["nina", "raka", "bima"]}))]));
     answer(&mut s, UPSERT, Ok(saved));
     assert_eq!(sent(&s, 1)["members"], json!(["nina", "raka", "mia", "bima"]));
+}
+
+#[test]
+fn undo_comes_back_when_the_link_dropped_with_it() {
+    let without = |s: &State| view(s, &json!([shop(json!({"members": ["nina", "raka", "bima"]}))]));
+    let press = |s: &mut State| {
+        let toast = s.toasts.visible().iter().find(|t| t.action.is_some()).expect("the notice").id;
+        s.run_group_undo(toast);
+        assert!(!undo_offered(s));
+    };
+    let offered: (String, Option<String>, _) = ("Mia left Shop team".to_owned(), None, Some("Undo".to_owned()));
+    // The removal is saved, and the link is gone when Undo is pressed.
+    let removed = || {
+        let mut s = about();
+        s.remove_from_group("shop-team", "mia");
+        let saved = without(&s);
+        answer(&mut s, UPSERT, Ok(saved));
+        press(&mut s);
+        answer(&mut s, UPSERT, Err((CLOSED, "")));
+        assert_eq!(notice(&s), offered);
+        s
+    };
+    let mut s = removed();
+    press(&mut s);
+    assert_eq!(sent(&s, 2)["members"], json!(["nina", "raka", "mia", "bima"]), "it can be pressed again");
+
+    let mut s = removed();
+    frame(&mut s, &json!([shop(json!({}))]));
+    assert!(!undo_offered(&s), "it had come through");
+
+    // Both presses went with the link: the next list says that she left after all.
+    let mut s = about();
+    s.remove_from_group("shop-team", "mia");
+    press(&mut s);
+    answer(&mut s, UPSERT, Err((CLOSED, "")));
+    assert!(!undo_offered(&s), "she is still in the group as far as anybody knows");
+    frame(&mut s, &json!([shop(json!({"members": ["nina", "raka", "bima"]}))]));
+    assert_eq!(notice(&s), offered);
+
+    // A refusal is an answer: what it says stands.
+    let mut s = removed();
+    press(&mut s);
+    answer(&mut s, UPSERT, Err(("STORE_FAILED", "Disk full")));
+    frame(&mut s, &json!([shop(json!({"members": ["nina", "raka", "bima"]}))]));
+    assert!(!undo_offered(&s));
 }
 
 #[test]

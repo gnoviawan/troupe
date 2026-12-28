@@ -126,11 +126,15 @@ impl State {
     }
 
     /// The browser is at the root now: show the tab that was there last. With no project the group
-    /// or page over the panes closes.
+    /// or page over the panes closes, and a filled hire asks first.
     pub(crate) fn code_root_arrived(&mut self) {
         let mut over = false;
         // Closing one shows the one it was opened over.
         while let Some(view) = self.new_chat.quick.as_ref().and_then(view_id) {
+            if view == CrewTab::Hire.tab_id() && self.hire_filled() {
+                self.leave_hire();
+                return;
+            }
             self.leave_code_tab(&view);
             over = true;
         }
