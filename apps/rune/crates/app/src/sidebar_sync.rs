@@ -281,10 +281,12 @@ impl State {
         // reorder made after the first.
         let recovered = std::mem::replace(&mut self.session.sidebar.prefs_unread, false);
         if recovered {
+            self.prefs_fill_projects(record.as_ref());
             self.sidebar_merge_recovered(record.as_ref());
         }
         self.projects_step(model::projects::Event::LoadProjectPrefs(record));
         self.hydrate_project_secrets();
+        self.prefs_save_owed();
         self.sidebar_settle();
     }
 
