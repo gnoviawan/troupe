@@ -1,5 +1,6 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.core.data.workspace.FsEntry
 import dev.usetroupe.android.core.data.workspace.GitCommitContext
 import dev.usetroupe.android.core.data.workspace.GitDiffStat
 import dev.usetroupe.android.core.data.workspace.LineCounts
@@ -169,6 +170,14 @@ class FilesMappingTest {
             FilesMapping.unread(WorkspaceResult.Failed("not_implemented", "unknown request"), "Studio"),
         )
         assertEquals(FilesMapping.NOT_A_REPO, FilesMapping.unread(WorkspaceResult.Failed("GIT_ERROR", "fatal: not a git repository"), "Studio"))
+    }
+
+    @Test
+    fun allFilesLeavesGitsOwnFolderOutAndKeepsTheOtherDotFiles() {
+        fun entry(name: String, isDirectory: Boolean = true) = FsEntry(name, "/w/alpha-app/$name", isDirectory, size = 10, modifiedAt = 0)
+        val entries = listOf(entry(".github"), entry("src"), entry(".env", isDirectory = false), entry(".gitignore", isDirectory = false), entry(".git").copy(ignored = true))
+        assertEquals(listOf(".github", "src", ".env", ".gitignore"), FilesMapping.rows(checkout, entries, GitSnapshot(), 0).map { it.name })
+        assertEquals("a worktree has a file there", emptyList<String>(), FilesMapping.rows(checkout, listOf(entry(".git", isDirectory = false)), GitSnapshot(), 0).map { it.name })
     }
 
     @Test
