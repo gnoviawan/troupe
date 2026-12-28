@@ -132,3 +132,57 @@ fn a_stale_group_edit_answers_the_revision_the_group_is_at() {
     let gone = handle_crew_group_upsert("g".into(), &gone, None);
     assert_eq!(code(&gone), "not_found");
 }
+
+/// A model and an option picked over the socket are the chat's own: a change of
+/// the member from before them does not take them away at the next turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pick_over_the_socket_is_kept_from_the_change_before_it() {
+    use crate::acp::claude_limit::real_loop_tests::Host;
+    use crate::web::prompt_turn::{run_prompt_turn, PromptTurnRequest, TurnOrigin};
+    let Some(host) = Host::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    let store = crate::crew::installed_for_test();
+    let mut member = crate::crew::test_member("ws-picks");
+    store.upsert_member(member.clone(), None).unwrap();
+    let config = host.mock_agent_config(&[
+        ("MOCK_SESSION_IDS", "unique"),
+        ("MOCK_MODES", "default;default,acceptEdits"),
+        ("MOCK_MODEL", "small;small,big,huge"),
+        ("MOCK_EFFORT", "low;low,medium,high"),
+    ]);
+    let resolve = move |_: &str| Some(config.clone());
+    let chat = crate::crew::chat::open_member_chat(&host.acp, &store, &member.id, &resolve);
+    let chat = SessionId(chat.await.unwrap());
+    let agent = host.acp.launch_recipe(&chat).unwrap().agent_id;
+
+    member.brain.model = Some("big".into());
+    member.brain.config_options.insert("effort".into(), "medium".into());
+    let change = json!({ "member": member });
+    let reply = handle_crew_member_upsert("change".into(), &change, &host.acp, None).await;
+    assert!(reply.ok);
+    let model = json!({ "agentId": agent, "sessionId": chat, "modelId": "huge" });
+    assert!(handle_set_model("model".into(), &model, &host.acp).await.ok);
+    let effort = json!({ "agentId": agent, "sessionId": chat, "configId": "effort", "valueId": "high" });
+    assert!(handle_set_config_option("effort".into(), &effort, &host.acp).await.ok);
+
+    let text = serde_json::from_value(json!([{ "type": "text", "text": "mode" }]));
+    let content: Vec<agent_client_protocol::schema::v1::ContentBlock> = text.unwrap();
+    let request = PromptTurnRequest {
+        agent_id: agent.clone(),
+        session_id: chat.clone(),
+        content: content.clone(),
+        record_content: content,
+        turn_id: Some("client-turn-ws-picks".into()),
+        origin: TurnOrigin::User,
+    };
+    run_prompt_turn(&host.acp, &host.relay, request).await.unwrap();
+    let now = host.acp.reported_controls(&agent, chat).await.unwrap().unwrap();
+    let options = now.options.unwrap();
+    let options = options.as_array().unwrap().iter();
+    let values: Vec<&str> = options.map(|option| option["currentValue"].as_str().unwrap()).collect();
+    assert_eq!(values, ["high", "huge"]);
+    for agent in host.acp.list_agents() {
+        let _ = host.acp.kill(&agent).await;
+    }
+}

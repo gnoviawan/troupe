@@ -7,8 +7,8 @@
 
 use super::*;
 use crate::acp::config::AgentConfig;
-use crate::acp::AntigravitySignInCheck;
 use crate::acp::worker_chats::Provider;
+use crate::acp::AntigravitySignInCheck;
 use crate::crew::picks::picked_sign_in;
 
 #[derive(Debug, Deserialize)]

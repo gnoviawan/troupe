@@ -6,8 +6,8 @@
 
 use super::*;
 use crate::acp::claude_accounts::RemovedAccount;
-use crate::acp::{LinkCodeError, SignInCheck};
 use crate::acp::worker_chats::Provider;
+use crate::acp::{LinkCodeError, SignInCheck};
 use crate::crew::picks::picked_sign_in;
 
 #[derive(Debug, Deserialize)]
