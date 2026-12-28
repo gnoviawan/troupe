@@ -188,7 +188,8 @@ impl Card {
         }
     }
 
-    /// The field and its Send, then Skip. None when a press on a chip is all there is to do.
+    /// The field and its Send, then Skip. A phone has room for them only under the field. None when
+    /// a press on a chip is all there is to do.
     fn foot(&self, s: &State, t: &'static Tokens) -> Option<El> {
         let collects = self.free_text || self.multi;
         if !collects && self.skip.is_none() {
@@ -219,16 +220,25 @@ impl Card {
                 .on_press(aim.press(move |s| skip(s)))
         });
         let field = self.free_text.then(|| self.field(s, t));
-        Some(
+        let line = |field: Option<El>| {
             row()
-                .key("answer")
                 .w_full()
                 .gap(8.0)
                 .items_center()
                 .children(field)
                 .children(send)
-                .children(skip),
-        )
+                .children(skip)
+        };
+        Some(if self.phone {
+            col()
+                .key("answer")
+                .w_full()
+                .gap(8.0)
+                .children(field.map(|field| row().w_full().child(field)))
+                .child(line(None))
+        } else {
+            line(field).key("answer")
+        })
     }
 
     /// The card; `more` stands under it.

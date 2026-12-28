@@ -52,6 +52,7 @@ pub(super) fn layer(s: &State, t: &'static Tokens, phone: Option<f32>, layer: &m
     let rail = if s.layout.record.rail_expanded { s.layout.record.rail_width as f32 } else { ui::shell::COLLAPSED_RAIL };
     let mut sheet = Sheet::new("crew-rule-sheet", "Without asking")
         .pane(phone.unwrap_or(WIDTH))
+        .touch(touch)
         .page(if touch { 0.0 } else { rail }, ui::shell::TOP_ROW)
         .child(about)
         .child(change);

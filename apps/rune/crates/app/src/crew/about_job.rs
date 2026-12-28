@@ -69,29 +69,34 @@ fn room_words(bytes: usize) -> Option<&'static str> {
     }
 }
 
-/// The line under the field: what became of the text, and how much more fits.
-fn role_foot(s: &State, t: &Tokens, phone: bool) -> El {
+/// What stands under the field: what became of the text, and how much more fits. "Saved" is there
+/// for a moment, so it takes no room of its own: it stands in the middle of the space before the next
+/// part, and nothing moves when it comes or goes. A job that is almost full keeps a line.
+fn role_foot(s: &State, t: &Tokens, phone: bool) -> Option<El> {
     let (size, high) = if phone { (15.0, 20.0) } else { (12.0, 16.0) };
-    let room = room_words(s.crew_ui.role.edit.text.len()).map(|words| {
-        text(words)
-            .key("crew-about-role-room")
-            .role("status")
-            .font(sans(size, 400.0, high))
-            .color(t.colors.warning)
-            .wrap()
-            .shrink()
-            .min_w(0.0)
-    });
-    // It keeps its height, so nothing under it moves when a word comes or goes.
-    row()
-        .key("crew-about-role-foot")
-        .w_full()
-        .min_h(high)
-        .gap(12.0)
-        .items_center()
-        .children(about_saved::under_job(s, t, phone))
-        .child(el().grow(1.0))
-        .children(room)
+    let saved = about_saved::under_job(s, t, phone);
+    let Some(words) = room_words(s.crew_ui.role.edit.text.len()) else {
+        return saved.map(|saved| saved.pin(None, None, Some(0.0), Some(-(super::GAP + high) / 2.0)));
+    };
+    let room = text(words)
+        .key("crew-about-role-room")
+        .role("status")
+        .font(sans(size, 400.0, high))
+        .color(t.colors.warning)
+        .wrap()
+        .shrink()
+        .min_w(0.0);
+    Some(
+        row()
+            .key("crew-about-role-foot")
+            .w_full()
+            .min_h(high)
+            .gap(12.0)
+            .items_center()
+            .children(saved)
+            .child(el().grow(1.0))
+            .child(room),
+    )
 }
 
 /// ROLE.md as a multiline field. The poll loop saves it on blur; Ctrl+Enter saves at once.
@@ -111,7 +116,7 @@ fn role_editor(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -
     out = out.child(
         Textarea::new(&role.edit)
             .label(format!("What {} does", m.name))
-            .rows(8)
+            .rows(if phone { 4 } else { 8 })
             .coarse(phone)
             .disabled(locked || role.locked)
             .build(t)
@@ -138,7 +143,7 @@ fn role_editor(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -
     if s.about_role_conflict() {
         out = out.child(conflict(t, phone, locked || role.locked));
     }
-    out.child(role_foot(s, t, phone))
+    out.children(role_foot(s, t, phone))
 }
 
 /// The computer sends only the start of a job this long, so a change here would lose the rest.

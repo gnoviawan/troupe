@@ -22,6 +22,7 @@ code-crew-groups
 code-crew-hire-profile
 code-crew-home
 code-crew-home-empty
+code-crew-home-light
 code-crew-menu
 code-crew-new-group
 code-crew-palette
@@ -39,16 +40,19 @@ crew-about-brain-none
 crew-about-brain-other-ai
 crew-about-brain-signed-out
 crew-about-job-full
+crew-about-job-saved
 crew-about-memory
 crew-about-memory-detailed
 crew-about-memory-empty
 crew-about-memory-alike
 crew-about-memory-from
+crew-about-memory-light
 crew-about-older
 crew-about-routines 390x844
 crew-activity
 crew-activity-failed
 crew-activity-handoffs
+crew-activity-light
 crew-activity-needs-you
 crew-activity-no-match
 crew-activity-requests-refused
@@ -80,6 +84,7 @@ crew-approval-two
 crew-approval-unseen
 crew-apps
 crew-apps-all
+crew-apps-all-light
 crew-apps-connect
 crew-apps-connect-details
 crew-apps-empty
@@ -135,6 +140,7 @@ crew-first-meet
 crew-first-refused
 crew-first-refused-all
 crew-first-suggested
+crew-first-suggested-light
 crew-from-code 1440x900
 crew-group
 crew-group-about
@@ -206,6 +212,7 @@ crew-hire-apps
 crew-hire-form
 crew-hire-instead
 crew-hire-jobs
+crew-hire-light
 crew-hire-no-agent
 crew-hire-no-apps
 crew-hire-reconnected
@@ -222,6 +229,7 @@ crew-ideas-starting
 crew-initiative
 crew-initiative-failing
 crew-initiative-hours
+crew-initiative-light
 crew-initiative-limit
 crew-initiative-limits
 crew-initiative-look
@@ -229,6 +237,7 @@ crew-initiative-muted
 crew-initiative-own
 crew-initiative-plan-unknown
 crew-initiative-quiet
+crew-initiative-unasked
 crew-let-go
 crew-looking-around
 crew-member-arrived
@@ -253,6 +262,7 @@ crew-question-explained
 crew-question-light
 crew-rail 1440x900
 crew-rail-folded 1440x900
+crew-rail-light 1440x900
 crew-rail-phone 390x844 320x640
 crew-routine-31st
 crew-routine-31st-saved
@@ -280,6 +290,7 @@ crew-routine-throw-changes
 crew-routines
 crew-routines-empty
 crew-routines-failing
+crew-routines-light
 crew-routines-paused
 crew-routines-proposal
 crew-routines-runs
@@ -288,6 +299,7 @@ crew-schedule
 crew-schedule-all
 crew-schedule-empty
 crew-schedule-failed
+crew-schedule-light
 crew-settings-approvals
 crew-settings-approvals-empty
 crew-settings-approvals-free
@@ -305,6 +317,7 @@ crew-stopped-signed-out
 crew-switch
 crew-today-ask 1440x900
 crew-today-busy 1440x900 390x844 1024x768
+crew-today-busy-light
 crew-today-checking
 crew-today-first
 crew-today-first-day

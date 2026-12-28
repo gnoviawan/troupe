@@ -28,7 +28,7 @@ pub(super) fn rows(s: &State, t: &'static Tokens, collapsed: bool, side: f32, ph
         Some(why) => add.focusable(false).opacity(0.4).help(why),
         None => add.on_press(|s: &mut State| s.new_group()),
     };
-    let mut out = vec![section(t, "Groups", add, phone)];
+    let mut out = vec![section(t, "Groups", add, collapsed, phone)];
     let groups = shown(s);
     let (listed, archived) = split_archived(&groups);
     if listed.is_empty() {

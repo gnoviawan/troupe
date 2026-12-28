@@ -4,6 +4,7 @@
 
 use model::crew::CrewMemberView;
 use model::crew_app_source::{AppSource, plain, readable};
+use model::crew_asks::acts_unasked;
 use model::crew_initiative::{CrewLook, HoldReason, Level, LookOutcome, LookRun, MemberInitiative, Status};
 use model::crew_initiative_settings::{
     DAYS, Field, LOOK_EVERY, MAX_LOOKS, MAX_LOOKS_PER_DAY, MIN_LOOKS_PER_DAY, PERCENTS, Setting,
@@ -32,6 +33,9 @@ const EVERY: &str = "crew-initiative-every";
 const STOP: &str = "crew-initiative-stop";
 const MODEL: &str = "crew-initiative-model";
 const LOOK_MENU: &str = "crew-look-menu";
+
+/// What always asks, in the few words this page has room for.
+const ASKS_FIRST: &str = "Paying, deleting and writing to many people always asks you first.";
 
 /// What a level's card says under its name.
 fn level_words(level: Level) -> &'static str {
@@ -67,11 +71,11 @@ struct Draw<'a> {
 pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, layer: &mut Vec<El>) -> Vec<El> {
     let x = match (&s.crew_ui.initiative.list.status, s.member_initiative(&m.id)) {
         (Status::Ready, Some(x)) => x,
-        (status, _) => return vec![alone(t, m, phone, vec![not_ready(t, status, phone)])],
+        (status, _) => return vec![alone(s, t, m, phone, vec![not_ready(t, status, phone)])],
     };
     let d = Draw { s, t, m, x: &x, locked: s.ideas_locked(), phone };
     let quiet = x.level == Level::Quiet;
-    let mut out = vec![alone(t, m, phone, d.level())];
+    let mut out = vec![alone(s, t, m, phone, d.level())];
     // One who looks at nothing has nothing to set.
     if !quiet {
         out.push(d.looks(layer));
@@ -85,9 +89,11 @@ pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone:
     out
 }
 
-fn alone(t: &Tokens, m: &CrewMemberView, phone: bool, content: Vec<El>) -> El {
+fn alone(s: &State, t: &Tokens, m: &CrewMemberView, phone: bool, content: Vec<El>) -> El {
     let name = &m.name;
-    part(t, phone, "crew-initiative", &format!("How much {name} does alone"), "", ALWAYS_ASKS, content)
+    // The short words would be untrue of an AI that is known not to ask.
+    let asks = if acts_unasked(s.crew.asks.as_ref(), m) { ALWAYS_ASKS } else { ASKS_FIRST };
+    part(t, phone, "crew-initiative", &format!("How much {name} does alone"), "", asks, content)
 }
 
 /// What stands in for the settings until the host has sent them.
@@ -164,18 +170,11 @@ impl Draw<'_> {
         out
     }
 
-    /// What the picked level comes to: "Looks every 30 minutes, Mon to Sat, 08 to 20".
+    /// What Quiet comes to. For one who looks around the page says when, further down.
     fn in_a_sentence(&self) -> Option<El> {
         let name = &self.m.name;
-        let words = match self.x.level {
-            Level::Quiet => format!("{name} does only what you ask and {name}'s routines."),
-            Level::Suggest | Level::Act if self.x.looks_somewhere() && !self.is_paused() => {
-                let every = every_words(u64::try_from(self.x.every_ms).unwrap_or_default());
-                format!("Looks every {every}, {}", self.x.hours.words())
-            }
-            _ => return None,
-        };
-        Some(detail(self.t, &words, self.phone).key("crew-initiative-sentence"))
+        let words = format!("{name} does only what you ask and {name}'s routines.");
+        (self.x.level == Level::Quiet).then(|| detail(self.t, &words, self.phone).key("crew-initiative-sentence"))
     }
 
     fn level_card(&self, level: Level) -> El {
@@ -363,7 +362,8 @@ impl Draw<'_> {
             move |s| s.toggle_hours(&id),
         );
         let mut first = if self.phone {
-            let hours = self.line("Days and hours").child(hours);
+            // Beside a longer title the days and hours would be cut.
+            let hours = self.line("On").child(hours);
             col().w_full().child(self.line("Looks every").child(every)).children(self.field_fault(Field::Every)).child(hours)
         } else {
             let both = self.line("Looks every").child(every).child(self.quiet_words("on")).child(hours);
@@ -378,7 +378,7 @@ impl Draw<'_> {
             "crew-initiative-when",
             &format!("When {} looks around", self.m.name),
             "",
-            "Only when something changed. Nothing new uses no plan.",
+            "Only when something changed. When nothing did, it uses none of your AI plan.",
             vec![card(self.t, "crew-initiative-when-card", vec![first])],
         )
     }
@@ -511,6 +511,8 @@ impl Draw<'_> {
         };
         let glyph = if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT };
         shell("crew-initiative-limits-fold", self.phone)
+            // As `line` has it, whose rows it stands over.
+            .px(14.0)
             .role("button")
             .label(format!("Limits: {words}"))
             .expanded(open)

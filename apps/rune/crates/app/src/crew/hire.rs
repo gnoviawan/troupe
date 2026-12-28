@@ -14,7 +14,7 @@ use theme::icons as i;
 use ui::ThinBar as _;
 use ui::crew_face::Motion;
 use ui::mobile;
-use ui::settings::{StatusTone, card, letter_tile, status_word};
+use ui::settings::{StatusTone, card, status_word};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Switch};
 
@@ -334,18 +334,18 @@ fn app_row(
             Tone::Muted => StatusTone::Muted,
         };
         Some(if phone {
-            text(status.label)
+            text(super::apps_view::said(&status))
                 .key("status")
                 .role("status")
                 .font(sans(15.0, 400.0, 20.0))
                 .color(t.colors.muted_foreground)
         } else {
-            status_word(t, "status", tone, status.label, status.pending)
+            status_word(t, "status", tone, super::apps_view::said(&status), status.pending)
         })
     };
     let toggle = id.clone();
     line(&format!("crew-hire-app-{id}"))
-        .child(letter_tile(t, &name, if phone { 24.0 } else { 18.0 }))
+        .child(super::apps_view::tile(s, t, &name, Some(&id), if phone { 24.0 } else { 18.0 }))
         .child(
             text(name.clone())
                 .font(sans(if phone { 15.0 } else { 12.0 }, 500.0, 20.0))

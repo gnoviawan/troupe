@@ -24,7 +24,7 @@ pub static SHELF: [ShelfApp; 8] = [
     ShelfApp {
         listing: "com.zapier/mcp",
         title: "Zapier",
-        line: "Reach Gmail, Google Sheets, Google Calendar and thousands more",
+        line: "Reach Gmail, Google Sheets, Calendar and more",
         jobs: &[
             "inbox", "email", "mail", "sheet", "calendar", "admin", "bookkeep",
         ],

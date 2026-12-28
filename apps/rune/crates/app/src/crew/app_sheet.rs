@@ -63,11 +63,13 @@ fn sheet(s: &State, t: &'static Tokens, server: &Object, phone: Option<f32>, lay
     let remove = pressed(remove, off, |s| s.crew_apps.asking = Some(Asking::Remove));
     Sheet::new("crew-app-sheet", name.clone())
         .pane(phone.unwrap_or(SHEET))
+        .touch(touch)
         .page(if touch { 0.0 } else { rail }, ui::shell::TOP_ROW)
         .child(sheet_section(t, "crew-app-sheet-about").child(head).child(status_line(s, t, server, touch)).children(trouble(s, t, server, &name, touch)))
         .child(who)
         .child(sheet_section(t, "crew-app-sheet-remove").items_start().child(remove))
-        .footer(more)
+        // Its words start where the page's do.
+        .footer(more.ml(if touch { -16.0 } else { -8.0 }))
         .open(true)
         .on_close(State::close_app_sheet)
         .build(t, layer);

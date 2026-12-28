@@ -75,6 +75,21 @@ fn a_question_is_a_card_under_the_last_message_and_a_chip_answers_it() {
     }
 }
 
+/// On a phone the hint of the field is read whole, and Send stands under it.
+#[test]
+fn the_field_of_an_answer_has_a_phones_width_to_itself() {
+    let places = |size| {
+        let rt = runtime_with(scene(crew::first_chat_scene), size);
+        let of = |key: &str| rect(&rt, key);
+        (of("crew-chat-question-q-sari"), of("crew-chat-answer-q-sari"), of("crew-chat-answer-send-q-sari"))
+    };
+    let (card, field, send) = places(SIZES[1]);
+    assert!((field[2] - (card[2] - 32.0)).abs() <= 2.5, "{field:?} fills {card:?}");
+    assert!(send[1] >= field[1] + field[3] + 8.0 - 0.5, "{send:?} under {field:?}");
+    let (_, field, send) = places(SIZES[0]);
+    assert!(send[0] >= field[0] + field[2], "{send:?} beside {field:?}");
+}
+
 #[test]
 fn several_answers_go_out_together_and_skip_goes_on_without_one() {
     for size in SIZES {

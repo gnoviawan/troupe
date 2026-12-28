@@ -70,15 +70,10 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
     let ui = &s.crew_ui.approval_settings;
     let free = free_rows(s, t, phone);
     let count = (ui.rules_support == Support::Yes && s.crew.loaded).then(|| free.len() + ui.shown_rules().count()).filter(|n| *n > 0);
+    let first = section(t, phone, "Without asking", count, rules_note(s), rules_card(s, t, phone, free));
     page = page
-        .child(section(
-            t,
-            phone,
-            "Without asking",
-            count,
-            rules_note(s),
-            rules_card(s, t, phone, free),
-        ))
+        // Every page of Settings starts at one height under a phone's bar.
+        .child(if phone { first.pt(16.0) } else { first })
         .child(section(
             t,
             phone,
@@ -325,9 +320,8 @@ pub(super) fn rule_meta(s: &State, rule: &Rule) -> String {
 /// is, where the page does not. A press on the row opens the rule's sheet, which can delete it.
 pub(super) fn rule_row(s: &State, t: &'static Tokens, phone: bool, rule: &Rule, on: bool, face: bool) -> El {
     let ui = &s.crew_ui.approval_settings;
-    let meta = rule_meta(s, rule);
     // The label can be one command, and the rule every command: say so.
-    let detail = rule.covers().into_iter().chain((!meta.is_empty()).then_some(meta)).collect::<Vec<_>>().join(" · ");
+    let detail = crew_rules::line(rule.covers(), rule_meta(s, rule));
     let title = rule.title();
     let words = label(t, phone, 400.0, &title, Some(&detail), ui.rule_errors.get(&rule.id).map(|error| &error.why));
     let out = row()

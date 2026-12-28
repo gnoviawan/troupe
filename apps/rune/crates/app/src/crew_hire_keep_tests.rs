@@ -207,6 +207,7 @@ fn another_page_of_crew_leaves_a_filled_hire_waiting() {
         assert!(s.crew_ui.editor.is_none(), "{page} is on screen");
         assert!(told(&s, KEPT), "{page}");
         s.edit_crew_member(None);
+        assert!(!told(&s, KEPT), "{page}: it is back, so nothing says that it waits");
         assert_eq!(written(&s), Some(("Sari", ROLE, 1)), "{page}");
         assert_eq!(s.crew_ui.editor.as_ref().and_then(|e| e.job), Some("Writer"), "{page}");
         // It is the form again, and no second copy waits.

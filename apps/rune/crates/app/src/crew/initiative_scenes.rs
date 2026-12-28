@@ -2,6 +2,7 @@
 //! its own answer: nothing is read from a host.
 
 use model::crew::CrewPage;
+use model::crew_asks::AsksView;
 use serde_json::{Value, json};
 
 use super::about_state::AboutTab;
@@ -76,6 +77,18 @@ pub fn suggest_scene(s: &mut State) {
         ended("d", "mail", 100, "failed", &json!({"reason": "agent_timeout"})),
     ]);
     leo(s, &json!({"looks": two_looks(), "lastLooks": last}));
+}
+
+/// `--scene crew-initiative-light`: the same in the light theme.
+pub fn light_scene(s: &mut State) {
+    suggest_scene(s);
+    s.dark = false;
+}
+
+/// `--scene crew-initiative-unasked`: the computer says that Leo's AI does some things unasked.
+pub fn unasked_scene(s: &mut State) {
+    suggest_scene(s);
+    s.crew.asks = AsksView::read(Some(&json!({"members": {"leo": {"level": "some", "mode": "auto"}}, "agents": {}})));
 }
 
 /// `--scene crew-initiative-hours`: the days and times, unfolded.

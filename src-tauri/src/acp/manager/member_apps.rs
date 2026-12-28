@@ -13,10 +13,10 @@ use agent_client_protocol::schema::v1::McpServer;
 
 use super::*;
 
-/// What the agent of a live chat was given; `None` while the host opens the
-/// session there again, and after that failed or was left: nobody knows then
-/// which list the agent goes by.
-pub(super) type OpenedApps = Option<Vec<String>>;
+/// The lists that the agent of a live chat may go by. It is one, but while the
+/// host opens the session there again, and after that failed or was left, nobody
+/// knows whether the agent has the new one yet.
+pub(super) type OpenedApps = Vec<Vec<String>>;
 
 /// What a live chat has of the apps of its member.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,7 +69,10 @@ impl AcpManager {
         apps: Option<Vec<String>>,
     ) -> Option<OpeningApps> {
         let apps = apps?;
-        let before = self.put_opened_apps(agent, chat, None);
+        let before = self.opened_apps_of(agent, chat);
+        let mut may_have = before.clone().unwrap_or_default();
+        may_have.push(apps.clone());
+        self.put_opened_apps(agent, chat, Some(may_have));
         Some(OpeningApps { apps, before })
     }
 
@@ -93,63 +96,66 @@ impl AcpManager {
             .iter()
             .any(|refusal| error.starts_with(refusal)),
         };
-        match (outcome, before) {
-            (Ok(_), _) if !never_asked => {
-                self.put_opened_apps(agent, chat, Some(apps));
-            }
-            (_, Some(before)) if never_asked => {
-                self.put_opened_apps(agent, chat, before);
-            }
-            _ => {}
+        if never_asked {
+            self.put_opened_apps(agent, chat, before);
+        } else if outcome.is_ok() {
+            self.put_opened_apps(agent, chat, Some(vec![apps]));
         }
     }
 
     /// `agent` opened `chat` for a member with `apps`.
     pub(crate) fn note_opened_apps(&self, agent: &AgentId, chat: &SessionId, apps: &[String]) {
-        self.put_opened_apps(agent, chat, Some(apps.to_vec()));
+        self.put_opened_apps(agent, chat, Some(vec![apps.to_vec()]));
     }
 
-    /// Another opening of `chat` on `agent` may have ended after the last one.
-    pub(super) fn doubt_opened_apps(&self, agent: &AgentId, chat: &SessionId) {
+    /// The lists `chat` on `agent` may go by; `None` when the host did not open
+    /// it there for a member.
+    pub(super) fn opened_apps_of(&self, agent: &AgentId, chat: &SessionId) -> Option<OpenedApps> {
+        let all = self.opened_apps.lock();
+        all.get(&(agent.clone(), chat.clone())).cloned()
+    }
+
+    /// Another opening of `chat` on `agent` may have ended after the last one, so
+    /// it may still go by one of the lists from `before` that.
+    pub(super) fn doubt_opened_apps(&self, agent: &AgentId, chat: &SessionId, before: OpenedApps) {
         let mut all = self.opened_apps.lock();
-        if let Some(apps) = all.get_mut(&(agent.clone(), chat.clone())) {
-            *apps = None;
+        if let Some(lists) = all.get_mut(&(agent.clone(), chat.clone())) {
+            lists.extend(before);
         }
     }
 
-    fn put_opened_apps(
-        &self,
-        agent: &AgentId,
-        chat: &SessionId,
-        apps: OpenedApps,
-    ) -> Option<OpenedApps> {
+    fn put_opened_apps(&self, agent: &AgentId, chat: &SessionId, apps: Option<OpenedApps>) {
         let agents = self.agents.lock();
         let mut all = self.opened_apps.lock();
         all.retain(|(held_by, _), _| agents.contains_key(held_by));
-        all.insert((agent.clone(), chat.clone()), apps)
+        let of_chat = (agent.clone(), chat.clone());
+        let Some(mut apps) = apps else {
+            all.remove(&of_chat);
+            return;
+        };
+        apps.sort();
+        apps.dedup();
+        all.insert(of_chat, apps);
     }
 
     /// Whether `chat` on `agent` has the apps its member has now.
     pub(crate) fn apps_now(&self, agent: &AgentId, chat: &SessionId) -> AppsNow {
-        let opened = {
-            let all = self.opened_apps.lock();
-            all.get(&(agent.clone(), chat.clone())).cloned()
-        };
+        let opened = self.opened_apps_of(agent, chat);
         let (Some(opened), Some(wanted)) = (opened, self.member_apps(&chat.0)) else {
             return AppsNow::Same;
         };
-        let Some(opened) = opened else {
-            return AppsNow::Taken;
-        };
-        let opened: HashSet<&str> = opened.iter().map(String::as_str).collect();
         let wanted: HashSet<&str> = wanted.iter().map(String::as_str).collect();
-        if !opened.is_subset(&wanted) {
-            AppsNow::Taken
-        } else if opened.len() < wanted.len() {
-            AppsNow::Added
-        } else {
-            AppsNow::Same
+        let mut now = AppsNow::Same;
+        for list in &opened {
+            let list: HashSet<&str> = list.iter().map(String::as_str).collect();
+            if !list.is_subset(&wanted) {
+                return AppsNow::Taken;
+            }
+            if list.len() < wanted.len() {
+                now = AppsNow::Added;
+            }
         }
+        now
     }
 
     /// The live agents that hold `chat` with other apps than its member has

@@ -131,6 +131,12 @@ pub fn job_full_scene(s: &mut State) {
     super::about_saved::saved_for_scene(s, "mia", true);
 }
 
+/// `--scene crew-about-job-saved`: a change of the job was just saved.
+pub fn job_saved_scene(s: &mut State) {
+    mia(s, AboutTab::Job);
+    super::about_saved::saved_for_scene(s, "mia", true);
+}
+
 fn remembers(s: &mut State, notes: &[(&str, f64)]) {
     let now = crate::ids::now_ms();
     let notes = notes.iter().enumerate().map(|(n, (text, ago))| MemoryNote {
@@ -156,6 +162,12 @@ pub fn memory_scene(s: &mut State) {
             ("Refunds over 200 thousand rupiah are for you to decide.", 20.0),
         ],
     );
+}
+
+/// `--scene crew-about-memory-light`: the same in the light theme.
+pub fn memory_light_scene(s: &mut State) {
+    memory_scene(s);
+    s.dark = false;
 }
 
 /// `--scene crew-about-memory-detailed`: the same with the names of the files.

@@ -155,7 +155,9 @@ fn a_row_keeps_its_button_in_reach_and_off_its_words() {
         let apart = if size == PHONE { why[3] <= fix[1] && fix[0] <= why[0] + 1.0 } else { why[2] <= fix[0] };
         assert!(apart && fix[2] <= row[2] && fix[3] <= row[3], "{size:?}: {why:?} {fix:?} {row:?}");
         let field = sides(&rt, "crew-activity-search");
-        assert!(field[2] <= sides(&rt, "crew-activity-member")[0], "the search is left of whose it is: {size:?}");
+        let whose = sides(&rt, "crew-activity-member");
+        assert!(field[2] <= whose[0], "the search is left of whose it is: {size:?}");
+        assert!((field[1] - whose[1]).abs() < 0.5 && (field[3] - whose[3]).abs() < 0.5, "and as tall: {field:?} {whose:?} {size:?}");
     }
 }
 

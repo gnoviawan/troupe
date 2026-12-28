@@ -519,7 +519,7 @@ pub(super) fn picker_button(s: &State, t: &'static Tokens, key: &'static str, me
         .items_center()
         .radius(8.0)
         .fill(t.colors.card)
-        .border(1.0, t.colors.border.alpha(0.6))
+        .border(1.0, if locked { t.colors.border } else { t.colors.field_border })
         .hover(t.colors.row_hover)
         .on_press(move |s: &mut State| {
             let open = s.overlays.is_open(menu);

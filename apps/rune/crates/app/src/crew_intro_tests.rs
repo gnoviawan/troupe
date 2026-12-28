@@ -557,6 +557,17 @@ fn new_gives_way_to_a_badge_that_says_more() {
 }
 
 #[test]
+fn an_app_of_a_hire_is_on_as_it_is_in_settings() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = State::default();
+        crew::hire_apps_scene(&mut s);
+        let rt = runtime_with(s, size);
+        let words = |want: &str| rt.elements().iter().filter(|e| e.path.contains("crew-hire-app-drive") && e.text.as_deref() == Some(want)).count();
+        assert_eq!((words("On"), words("Connected")), (1, 0), "{size:?}");
+    }
+}
+
+#[test]
 fn every_scene_draws_on_a_desktop_and_a_phone() {
     let scenes: [(fn(&mut State), &str); 5] = [
         (crew::hire_apps_scene, "crew-hire-app-drive"),

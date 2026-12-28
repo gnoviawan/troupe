@@ -645,6 +645,14 @@ fn phone_cards_stack_and_keep_every_control() {
     for key in ["crew-approval-send-perm-leo", "crew-approval-edit-perm-leo", "crew-approval-reject-perm-leo"] {
         assert!(present(&rt, key), "missing {key}");
     }
+    // The ones that are folded look like something to press.
+    let drawn = rt.elements();
+    for key in ["crew-approval-row-perm-raka", "crew-approval-row-perm-bima"] {
+        let row = drawn.iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).expect(key);
+        let words = drawn.iter().find(|e| e.path.starts_with(&row.path) && e.text.as_deref().is_some_and(|w| w.contains(" wants to "))).expect(key);
+        let room = row.rect[0] + row.rect[2] - words.rect[0] - words.rect[2];
+        assert!((27.0..=29.0).contains(&room), "a chevron stands at the end of {key}: {room}");
+    }
     let mut s = State::default();
     crate::crew::approval_long_scene(&mut s);
     let mut rt = runtime_with(s, PHONE);

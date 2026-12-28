@@ -16,7 +16,7 @@ use super::local_time;
 use super::routine_app::{count_today, failing_line, failing_reason, offers_edit};
 use super::routine_commands::run_now;
 use super::routine_parts::{
-    ASLEEP, MISSED_LABELS, last_failure, missed_at, paused_note, picker, runs_failed, time, when_words,
+    ASLEEP, MISSED_LABELS, last_failure, missed_at, panel_when_words, paused_note, picker, runs_failed, time,
 };
 use super::routines::RunsOf;
 use crate::State;
@@ -47,6 +47,7 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
         .disabled(s.routines_locked());
     Sheet::new("crew-routine-panel", "Routine")
         .pane(phone.map_or(WIDTH, |window| window.0))
+        .touch(touch)
         // The design dims the page's content, not the rail or the title bar.
         .page(if touch { 0.0 } else { rail }, ui::shell::TOP_ROW)
         .child(about(s, t, routine, member, touch))
@@ -55,6 +56,8 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
         .footer(
             small_button(t, remove, touch)
                 .key("crew-routine-panel-delete")
+                // Its words start where the page's do.
+                .ml(if touch { -16.0 } else { -8.0 })
                 .on_press(move |s: &mut State| s.crew_ui.routines.delete = Some(delete.clone())),
         )
         .open(true)
@@ -130,7 +133,7 @@ fn about(s: &State, t: &'static Tokens, routine: &CrewRoutine, m: &CrewMemberVie
     }
     let (run, edit) = (routine.id.clone(), routine.id.clone());
     let running = s.routine_busy("crew_routine_run_now", &run_now(&routine.id, routine.revision));
-    let when = [Some(when_words(routine)), count_today(s, routine)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    let when = [Some(panel_when_words(s, routine)), count_today(s, routine)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let last_failed = routine.last_run.as_ref().is_some_and(|run| run.status == RunStatus::Failed);
     let out = section(t, "crew-routine-panel-about")
         .child(

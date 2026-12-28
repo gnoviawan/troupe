@@ -7,10 +7,11 @@ use rune::{El, col, icon, row};
 use serde_json::Value;
 use theme::Tokens;
 use ui::overlay::{Menu, MenuItem};
-use ui::settings::{StatusTone, card, letter_tile};
+use ui::settings::{StatusTone, card};
 use ui::{Button, ButtonSize, ButtonVariant};
 
-use super::first_run_view::{button_size, footer, heading, named, note, state_word};
+use super::apps_view::{said, tile};
+use super::first_run_view::{button_size, footer, heading, named, note, phone_foot, state_word};
 use crate::State;
 use crate::notify::Permission;
 use crate::push_state::PushStatus;
@@ -28,7 +29,8 @@ fn small_button(t: &'static Tokens, key: &str, label: &str, phone: bool, press: 
     button.on_press(move |s: &mut State| press(s))
 }
 
-pub(super) fn step(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
+/// The step, and its way on: on a phone that is the page's foot.
+pub(super) fn step(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> (El, Option<El>) {
     who_menu(s, t, phone, layer);
     // Moving push from another computer asks first; the settings page that asks is not here.
     crate::push_view::move_confirm(s, t, layer);
@@ -49,12 +51,12 @@ pub(super) fn step(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     if !alerts.is_empty() {
         below = below.child(card(t, "crew-alerts-card", alerts));
     }
-    col()
+    let page = col()
         .gap(18.0)
         .child(head)
         .child(card(t, "crew-apps-card", app_rows(s, t, phone)))
-        .child(below.child(note(t, awake, phone).key("crew-alerts-awake").w_full().px(14.0)))
-        .child(footer().child(open))
+        .child(below.child(note(t, awake, phone).key("crew-alerts-awake").w_full().px(14.0)));
+    if phone { (page, Some(phone_foot(None, [open]))) } else { (page.child(footer().child(open)), None) }
 }
 
 /// Icon or tile, two lines of words, and a control: every row of this step. On a phone the control
@@ -120,7 +122,7 @@ fn app_row(s: &State, t: &'static Tokens, server: &mcp::Object, phone: bool) -> 
         Tone::Danger => StatusTone::Danger,
         Tone::Muted => StatusTone::Muted,
     };
-    let word = state_word(t, tone, status.label, status.pending, phone);
+    let word = state_word(t, tone, said(&status), status.pending, phone);
     let mut end = row().key("end").gap(12.0).items_center().child(if phone { word.grow(1.0) } else { word });
     if on && probe == Some("authRequired") {
         let connecting = s.mcp_flag(&acp.mcp_oauth_connecting, &id);
@@ -139,7 +141,7 @@ fn app_row(s: &State, t: &'static Tokens, server: &mcp::Object, phone: bool) -> 
     .label(format!("Choose who may use {name}"));
     line(
         &format!("crew-apps-{id}"),
-        Some(letter_tile(t, &name, 24.0)),
+        Some(tile(s, t, &name, Some(&id), 24.0)),
         named(t, name, phone).single_line().truncate(),
         Some(note(t, who, phone).key("who")),
         Some(end.child(pick)),

@@ -15,6 +15,7 @@ use crate::State;
 use crate::crew::about_folder::{Entry, changed_words};
 use crate::crew::about_state::{AboutTab, MemoryStatus};
 use crate::crew::form_rows::pressed;
+use crate::crew::local_time;
 
 use super::rows::{blank, button, detail, leads, older, part, says, shell, words};
 use super::{folder_actions_offered, folder_label, member_file_path, member_home_path};
@@ -182,7 +183,7 @@ fn note_row(
         .child(pressed(remove, pending, move |s| s.remove_about_memory(&member, &id)))
 }
 
-/// "Today", "Yesterday" or the short date, in the user's zone.
+/// "Today", "Yesterday" or "8 Dec", in the user's zone.
 fn note_date(added_at: Option<f64>, now_ms: f64) -> String {
     let Some(ms) = added_at.filter(|ms| ms.is_finite() && *ms > 0.0) else {
         return String::new();
@@ -193,7 +194,7 @@ fn note_date(added_at: Option<f64>, now_ms: f64) -> String {
     } else if ms >= days.yesterday {
         "Yesterday".to_owned()
     } else {
-        crate::ids::short_date(ms, now_ms)
+        local_time::ended(ms as i64, now_ms as i64)
     }
 }
 
@@ -230,17 +231,20 @@ fn item(t: &Tokens, key: impl Into<String>, glyph: &'static rune::Icon, name: &s
 /// The folder in the person's words. The names of the files behind them are for Detailed.
 fn folder_card(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
     let home = member_home_path(s, m);
-    let named = |file: &'static str| if s.crew.detailed { file } else { "" };
-    let job = item(t, "crew-memory-file-role", &i::FILE, "The job", named("ROLE.md"), phone);
+    let file = if s.crew.detailed { "ROLE.md" } else { "" };
+    let job = item(t, "crew-memory-file-role", &i::FILE, "The job", file, phone);
     let mut rows = vec![leads(t, job, "The job", false, |s| s.select_about_tab(AboutTab::Job))];
-    if let MemoryStatus::Ready(view) = &s.crew_ui.memory.status {
+    // The notes are a list above, so only the file is worth a row.
+    if s.crew.detailed
+        && let MemoryStatus::Ready(view) = &s.crew_ui.memory.status
+    {
         let count = match view.notes.len() {
             1 => "1 note".to_owned(),
             n => format!("{n} notes"),
         };
         let words = format!("What {} remembers: {count}", m.name);
-        let row = item(t, "crew-memory-file-memory", &i::BRAIN, &words, named("MEMORY.md"), phone);
-        let path = home.as_ref().filter(|_| s.crew.detailed).map(|home| member_file_path(home, &view.file));
+        let row = item(t, "crew-memory-file-memory", &i::BRAIN, &words, "MEMORY.md", phone);
+        let path = home.as_ref().map(|home| member_file_path(home, &view.file));
         rows.push(match path {
             Some(path) => leads(t, row, &format!("Open {words} in Code"), false, move |s| super::open_path_in_code(s, &path)),
             None => row,

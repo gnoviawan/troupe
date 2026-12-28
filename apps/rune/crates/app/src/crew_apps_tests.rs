@@ -594,6 +594,35 @@ fn a_search_with_no_hit_offers_the_link() {
     assert!(rt.state.mcp_ui.dialog.is_some());
 }
 
+/// The line of an empty search has the button, so the page's last line does not say it again.
+#[test]
+fn a_search_with_no_hit_offers_the_link_once() {
+    for size in [DESKTOP, PHONE] {
+        let rt = runtime_with(scene(crew::apps_nothing_scene), size);
+        assert!(present(&rt, "crew-apps-nothing-link") && !present(&rt, "crew-apps-by-link"), "{size:?}");
+        let rt = runtime_with(scene(crew::apps_all_scene), size);
+        assert!(present(&rt, "crew-apps-by-link"), "a list with apps keeps it at {size:?}");
+    }
+}
+
+/// The words of a banner and of an empty list are as large as the rest of a phone's page.
+#[test]
+fn a_phone_reads_a_banner_and_an_empty_list_in_its_own_size() {
+    let cases: [(fn(&mut State), &str, f32, f32); 3] = [
+        (crew::apps_empty_scene, "No apps yet", 16.0, 14.0),
+        (crew::apps_empty_scene, "Add one, then choose who can use it.", 15.0, 12.0),
+        (crew::apps_who_scene, "It works. ", 15.0, 12.0),
+    ];
+    for (build, words, phone, desktop) in cases {
+        for (size, want) in [(PHONE, phone), (DESKTOP, desktop)] {
+            let rt = runtime_with(scene(build), size);
+            let line = rt.elements().into_iter().find(|e| e.text.as_deref().is_some_and(|text| text.starts_with(words)));
+            let line = line.unwrap_or_else(|| panic!("no {words:?} at {size:?}: {:?}", texts(&rt)));
+            assert_eq!(line.text_style.map(|style| style.size), Some(want), "{words:?} at {size:?}");
+        }
+    }
+}
+
 /// Only the sample that comes with Troupe is here, and the download of the rest is off.
 fn nothing_in_the_sample(s: &mut State) {
     crew::apps_nothing_scene(s);

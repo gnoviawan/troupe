@@ -144,6 +144,8 @@ pub(super) fn open_project_in_code(s: &mut State, project: &str) {
 
 /// The design's column on a desktop window, and its space from the rail.
 pub(super) const COLUMN: f32 = 900.0;
+/// The space between the page's parts.
+const GAP: f32 = 24.0;
 /// The tab strip, which scrolls sideways on a phone.
 pub(super) const TABS: &str = "crew-about-tabs";
 pub(super) const PAD: f32 = 56.0;
@@ -193,8 +195,8 @@ pub(super) fn page(
         .w_full()
         .max_w(if phone { 900.0 } else { COLUMN + 2.0 * PAD })
         .px(if phone { 16.0 } else { PAD })
-        .py(24.0)
-        .gap(24.0)
+        .py(GAP)
+        .gap(GAP)
         .child(
             col()
                 .key("crew-about-top")
@@ -239,7 +241,7 @@ fn bar(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
         .focus_ring(2.0, 0.0, c.focus_ring)
         .hover(c.row_hover)
         .press(c.row_hover)
-        .child(icon(&i::CHEVRON_LEFT, 16.0).color(c.muted_foreground).a11y_hidden())
+        .child(icon(&i::CHEVRON_LEFT, 16.0).color(if phone { c.foreground } else { c.muted_foreground }).a11y_hidden())
         .child(
             text(m.name.clone())
                 .font(if phone { sans(16.0, 500.0, 24.0) } else { sans(12.0, 500.0, 16.0) })
@@ -304,21 +306,22 @@ fn head(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
 }
 
 /// The strip starts a tab's own side room before the column, so its words start with the page's,
-/// and its hairline is as wide as the column.
+/// and its hairline is as wide as the column. On a phone the tabs stand close enough that the start of
+/// the sixth is in view and says that there is more.
 fn tabs(s: &State, t: &Tokens, phone: bool) -> El {
     let c = &t.colors;
-    let side = 12.0;
+    let (side, gap, fade) = if phone { (8.0, 0.0, 16.0) } else { (12.0, 2.0, 24.0) };
     let high = if phone { 44.0 } else { 36.0 };
     let mut strip = row()
         .key(TABS)
         .role("tablist")
         .label("About")
         .h(high)
-        .gap(2.0)
+        .gap(gap)
         .ml(-side)
         .mr(-side)
         .scroll_x()
-        .scroll_edge_fade(24.0)
+        .scroll_edge_fade(fade)
         // More than fits: whatever tab is brought into view stands in the middle.
         .scroll_margin(COLUMN);
     for tab in AboutTab::ALL {

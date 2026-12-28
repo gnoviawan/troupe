@@ -29,7 +29,7 @@ pub(crate) mod app_shelf;
 pub(crate) mod apps_install;
 mod apps_scenes;
 pub use apps_scenes::{
-    all_scene as apps_all_scene, connect_details_scene as apps_connect_details_scene, connect_scene as apps_connect_scene,
+    all_light_scene as apps_all_light_scene, all_scene as apps_all_scene, connect_details_scene as apps_connect_details_scene, connect_scene as apps_connect_scene,
     empty_scene as apps_empty_scene, failed_scene as apps_failed_scene, found_scene as apps_found_scene,
     hidden_scene as apps_hidden_scene, installed_scene as apps_scene, nothing_scene as apps_nothing_scene,
     searching_scene as apps_searching_scene, sheet_refused_scene as apps_sheet_refused_scene, sheet_scene as apps_sheet_scene,
@@ -71,7 +71,9 @@ pub use about_scenes::{
     abilities_empty_scene as about_abilities_empty_scene, abilities_scene as about_abilities_scene,
     brain_none_scene as about_brain_none_scene, brain_other_ai_scene as about_brain_other_ai_scene, brain_scene as about_brain_scene,
     brain_signed_out_scene as about_brain_signed_out_scene, job_full_scene as about_job_full_scene,
+    job_saved_scene as about_job_saved_scene,
     memory_detailed_scene as about_memory_detailed_scene, memory_empty_scene as about_memory_empty_scene,
+    memory_light_scene as about_memory_light_scene,
     memory_scene as about_memory_scene, older_scene as about_older_scene, runs_scene as routines_runs_scene,
 };
 pub(crate) mod about_state;
@@ -113,7 +115,7 @@ pub use code_rail::section as code_rail_section;
 mod code_scenes;
 pub use code_scenes::{
     code_chat_group_scene, code_first_chat_scene, code_group_scene, code_group_settings_scene, code_groups_scene, code_hire_profile_scene,
-    code_home_empty_scene, code_home_scene, code_menu_scene, code_new_group_scene,
+    code_home_empty_scene, code_home_light_scene, code_home_scene, code_menu_scene, code_new_group_scene,
 };
 mod doing;
 pub(crate) mod done_alone;
@@ -128,7 +130,7 @@ mod first_run_apps;
 mod first_run_scenes;
 pub use first_run_scenes::{
     ai_failed_scene, ai_installing_scene, ai_other_scene, ai_ready_scene, ai_why_scene, first_apps_empty_scene, apps_step_scene, hiring_scene,
-    meet_scene, refused_all_scene, refused_scene, suggested_scene, unavailable_scene, welcome_code_scene, welcome_off_scene, welcome_scene, zero_scene,
+    meet_scene, refused_all_scene, refused_scene, suggested_light_scene, suggested_scene, unavailable_scene, welcome_code_scene, welcome_off_scene, welcome_scene, zero_scene,
 };
 pub(crate) mod first_run_view;
 mod group_composer;
@@ -185,9 +187,10 @@ mod initiative_page;
 mod initiative_scenes;
 pub use initiative_scenes::{
     failing_scene as initiative_failing_scene, hours_scene as initiative_hours_scene, limit_scene as initiative_limit_scene,
-    limits_scene as initiative_limits_scene,
+    light_scene as initiative_light_scene, limits_scene as initiative_limits_scene,
     look_scene as initiative_look_scene, muted_scene as initiative_muted_scene, quiet_scene as initiative_quiet_scene,
-    settings_scene as initiative_settings_scene, suggest_scene as initiative_scene, unknown_scene as initiative_unknown_scene,
+    settings_scene as initiative_settings_scene, suggest_scene as initiative_scene, unasked_scene as initiative_unasked_scene,
+    unknown_scene as initiative_unknown_scene,
 };
 pub(crate) mod initiative_settings;
 pub(crate) mod intro;
@@ -232,7 +235,7 @@ mod rail;
 mod rail_marks;
 mod rail_scenes;
 pub use rail_scenes::{
-    code_rail_folded_scene, code_rail_scene, rail_folded_scene, rail_phone_scene, rail_scene,
+    code_rail_folded_scene, code_rail_scene, rail_folded_scene, rail_phone_scene, rail_light_scene, rail_scene,
 };
 mod refusals;
 mod remembered;
@@ -272,7 +275,7 @@ pub use routine_scenes::{
     dialog_new_scene, dialog_off_scene, dialog_proposal_scene, dialog_rename_scene, dialog_throw_away_scene,
     dialog_throw_changes_scene,
     marker_detailed_scene, marker_simple_scene, once_failed_scene, panel_late_date_scene, panel_scene, panel_sign_in_scene, routine_delete_scene,
-    routines_empty_scene, routines_failing_scene, routines_paused_scene,
+    routines_empty_scene, routines_failing_scene, routines_light_scene, routines_paused_scene,
     routines_proposal_scene, routines_scene, routines_unsupported_scene, today_all_scene,
     today_columns_scene,
 };
@@ -281,8 +284,8 @@ mod schedule;
 mod schedule_daily;
 mod schedule_scenes;
 pub use schedule_scenes::{
-    activity_failed_scene, activity_needs_you_scene, activity_no_match_scene, activity_requests_refused_scene, activity_scene,
-    activity_search_scene, activity_times_scene, activity_unread_scene, schedule_all_scene, schedule_empty_scene, schedule_failed_scene, schedule_scene,
+    activity_failed_scene, activity_light_scene, activity_needs_you_scene, activity_no_match_scene, activity_requests_refused_scene, activity_scene,
+    activity_search_scene, activity_times_scene, activity_unread_scene, schedule_all_scene, schedule_empty_scene, schedule_failed_scene, schedule_light_scene, schedule_scene,
 };
 mod scenes;
 pub use scenes::{
@@ -290,7 +293,7 @@ pub use scenes::{
     approval_settings_sometimes_scene, approval_settings_waiting_scene, code_collapsed_scene,
     code_expanded_scene, detailed_scene, faces_done_scene,
     edit_brain_scene, edit_name_scene, faces_idle_scene, faces_working_scene, first_scene, hire_form_scene, hire_jobs_scene,
-    hire_instead_scene, hire_reconnected_scene, hire_refused_scene, hire_scene, hire_signed_out_scene, hire_throw_away_scene,
+    hire_instead_scene, hire_reconnected_scene, hire_refused_scene, hire_light_scene, hire_scene, hire_signed_out_scene, hire_throw_away_scene,
     let_go_scene, member_window_buttons_scene, members_scene,
     pause_scene, paused_scene, phone_scene, simple_scene, switch_scene,
     working_scene,
@@ -320,8 +323,8 @@ mod today_routines;
 mod today_rows;
 mod today_scenes;
 pub use today_scenes::{
-    today_busy_scene, today_checking_scene, today_link_back_scene, today_menu_scene, today_paused_scene, today_quiet_scene,
-    today_routines_failed_scene, today_routines_loading_scene,
+    today_busy_light_scene, today_busy_scene, today_checking_scene, today_link_back_scene, today_menu_scene, today_paused_scene, today_quiet_scene,
+    today_routines_failed_scene, today_routines_loading_scene, today_waiting_day_scene,
 };
 mod transcript;
 mod transcript_hand_offs;

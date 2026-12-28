@@ -40,6 +40,8 @@ pub(crate) struct CodeTabs {
     pub(super) aside: Vec<Editor>,
     /// Code's filled hire is on no page. "Hire someone" goes on with it.
     pub(super) loose: bool,
+    /// The message that says so, while it can be on screen.
+    pub(super) kept_told: Option<u64>,
     /// Crew's own filled hire, left for another page. "Hire someone" goes on with it.
     pub(super) left: Option<Editor>,
 }
@@ -688,29 +690,13 @@ fn phone_bar(s: &State, t: &'static Tokens, page: &CrewTab) -> El {
         CrewTab::About { .. } => "About",
     };
     let id = page.tab_id();
-    row()
+    let back = mobile::icon_button(t, &i::CHEVRON_LEFT, &format!("Back from {name}"))
+        .key("code-crew-close")
+        .shrink_by(0.0)
+        .on_press(move |s: &mut State| s.leave_code_tab(id));
+    super::shell::phone_bar(t, name, Some(back), true)
         .key("code-crew-bar")
-        .w_full()
-        .h(mobile::HEADER)
-        .px(8.0)
-        .gap(4.0)
-        .items_center()
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)
-        .child(
-            mobile::icon_button(t, &i::ARROW_LEFT, &format!("Back from {name}"))
-                .key("code-crew-close")
-                .on_press(move |s: &mut State| s.leave_code_tab(id)),
-        )
-        .child(
-            text(name)
-                .role("heading")
-                .font(sans(16.0, 500.0, 24.0))
-                .color(t.colors.foreground)
-                .single_line()
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        )
+        .pr(8.0)
         .children((*page == CrewTab::Home).then(|| code_home::page_add_button(s, t)))
 }
 

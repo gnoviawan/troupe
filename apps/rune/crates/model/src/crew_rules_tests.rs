@@ -10,6 +10,11 @@ fn meta_joins_the_parts_the_host_sent() {
     assert_eq!(meta(Some("15 Dec"), Some(22), None, None), "Since 15 Dec · used 22 times");
     assert_eq!(meta(Some("15 Dec"), Some(1), None, None), "Since 15 Dec · used 1 time");
     assert_eq!(meta(Some("15 Dec"), Some(0), None, None), "Since 15 Dec · not used yet");
+    let covers = || Some("Covers every command".to_owned());
+    assert_eq!(line(covers(), meta(Some("15 Dec"), Some(0), None, None)), "Covers every command · since 15 Dec · not used yet");
+    assert_eq!(line(covers(), meta(None, Some(1), None, None)), "Covers every command · used 1 time");
+    assert_eq!(line(covers(), String::new()), "Covers every command");
+    assert_eq!(line(None, meta(Some("15 Dec"), None, None, None)), "Since 15 Dec");
     assert_eq!(meta(None, None, None, Some("this computer")), "allowed on this computer");
     assert_eq!(meta(None, None, None, None), "");
 }

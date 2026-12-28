@@ -16,7 +16,7 @@ use ui::settings::card;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Segmented, Textarea};
 
-use super::form_rows::{choices_for, error, line, more, note, ringed, small_button, under, value};
+use super::form_rows::{choices_for, error, line, more, note, pressed, ringed, small_button, under, value};
 use super::keep_draft::{self, CHANGES, Form, NEW};
 use super::routine_draft::{Draft, Field};
 use super::routine_parts::{ASLEEP, MISSED_LABELS, device_zone, missed_at, picker};
@@ -416,12 +416,15 @@ fn edit_message(s: &mut State) -> &mut TextEdit {
     edit(s, |d| &mut d.message)
 }
 
+/// An app's trigger that this client can't read: it has only the host's words.
+fn unread(draft: &Draft) -> bool {
+    draft.from_app && !draft.event.picker.picked() && !draft.when_label.is_empty()
+}
+
 /// The schedule in words, or what the host calls it.
 fn when_words(draft: &Draft) -> String {
     if draft.from_app {
-        // A trigger this client can't read has only the host's words.
-        let unread = !draft.event.picker.picked() && !draft.when_label.is_empty();
-        return if unread { draft.when_label.clone() } else { draft.event.short_words() };
+        return if unread(draft) { draft.when_label.clone() } else { draft.event.short_words() };
     }
     match draft.picked() {
         Ok(when) => when.words(&device_zone(), local_time::date_at).unwrap_or_else(|| {
@@ -439,9 +442,8 @@ fn next_words(draft: &Draft) -> Option<String> {
     if slots.is_empty() {
         return Some("No runs in the next 7 days".to_owned());
     }
-    let slots: Vec<String> = slots.into_iter().map(|at| local_time::slot(at, now)).collect();
     let lead = if draft.off() { "Once it's on" } else { "Next" };
-    Some(format!("{lead}: {}", slots.join(", then ")))
+    Some(format!("{lead}: {}", local_time::slots_ahead(&slots, now)))
 }
 
 /// "At a time" or "From an app". Each side keeps what was typed until the dialog closes.
@@ -477,11 +479,23 @@ fn when_part(
     } else if !draft.fresh {
         // What an app is checked for can be looked at from a device that can't change it.
         let still = locked && !draft.from_app;
-        head = head.child(picker(t, "crew-routine-when", "When", &words, draft.when_open, still, touch, |s: &mut State| {
+        let toggle = |s: &mut State| {
             if let Some(draft) = &mut s.crew_ui.routines.dialog {
                 draft.toggle_when();
             }
-        }));
+        };
+        // Unfolded, the rows under it say it. A trigger only the host can read is said nowhere else.
+        head = head.child(if draft.when_open && !unread(draft) {
+            let fold = Button::icon_only(&i::CHEVRONS_UP_DOWN, format!("When: {words}"), ButtonSize::IconSm)
+                .variant(ButtonVariant::Ghost)
+                .side(if touch { 44.0 } else { 28.0 })
+                .glyph(14.0)
+                .disabled(still)
+                .build(t);
+            pressed(fold.key("crew-routine-when").expanded(true), still, toggle)
+        } else {
+            picker(t, "crew-routine-when", "When", &words, draft.when_open, still, touch, toggle)
+        });
     }
     let mut out = col().key("crew-routine-when-row").w_full().child(head);
     let mut folded = Vec::new();

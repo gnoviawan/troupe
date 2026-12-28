@@ -496,7 +496,9 @@ fn compact_row(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) 
         .child(words);
     let open = move |s: &mut State| s.crew_ui.approval.expanded = Some(id.clone());
     if phone {
+        let chevron = icon(&i::CHEVRON_RIGHT, 16.0).color(t.colors.muted_foreground).a11y_hidden();
         return line
+            .child(chevron)
             .role("button")
             .label(format!("{look}: {title}"))
             .focusable(true)

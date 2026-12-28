@@ -5,6 +5,7 @@ use client::http::HttpError;
 use serde_json::Value;
 
 use super::about_state::AboutTab;
+use super::local_time;
 use crate::State;
 
 /// The files Troupe keeps in every member's folder. About shows what they hold.
@@ -71,7 +72,7 @@ pub(super) fn changed_words(changed: f64, now: f64) -> Option<String> {
     } else if changed >= days.yesterday {
         "changed yesterday".to_owned()
     } else {
-        format!("changed {}", crate::ids::short_date(changed, now))
+        format!("changed {}", local_time::ended(changed as i64, now as i64))
     })
 }
 

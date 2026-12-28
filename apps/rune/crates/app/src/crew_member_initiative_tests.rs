@@ -603,7 +603,7 @@ fn the_page_says_why_nothing_looks_and_when_the_plan_cannot_be_read() {
     let mut s = State::default();
     crew::initiative_limit_scene(&mut s);
     let rt = runtime_with(s, DESKTOP);
-    assert_eq!(text_of(&rt, "crew-initiative-holding").as_deref(), Some("Plan is above 80%"));
+    assert_eq!(text_of(&rt, "crew-initiative-holding").as_deref(), Some("Not looking now: your AI plan is past 80%"));
     let mut s = State::default();
     crew::initiative_unknown_scene(&mut s);
     let rt = runtime_with(s, DESKTOP);
@@ -636,6 +636,12 @@ fn settings_list_the_crew_and_send_a_member_without_a_look_to_their_page() {
             assert!(present(&rt, &format!("crew-initiative-row-{id}")));
             assert!(says(&rt, hint), "{hint} at {size:?}");
         }
+        let boxes = ["leo", "raka", "bima"].map(|id| {
+            let key = format!("crew-initiative-of-{id}");
+            let rect = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key.as_str())).expect("the level").rect;
+            (rect[0], rect[2])
+        });
+        assert!(boxes[0] == boxes[1] && boxes[1] == boxes[2], "one column at {size:?}: {boxes:?}");
         pick(&mut rt, "crew-initiative-of-leo", "crew-initiative-level-item0");
         assert_eq!(sent(&rt.state, SET), [json!({"memberId": "leo", "baseRevision": 1, "level": "quiet"})]);
         assert_eq!(rt.state.crew.crew_page, CrewPage::Settings);

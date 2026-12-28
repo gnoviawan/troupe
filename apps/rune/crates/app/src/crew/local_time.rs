@@ -1,6 +1,7 @@
 //! Times of day and days as Crew writes them ("08:05", "Tomorrow 08:00", "Thu 10 Dec"), in the
 //! user's local zone on both targets.
 
+use model::crew_room_words::name_list;
 use model::crew_routine_when::When;
 use ui::overlay::Minute;
 
@@ -237,6 +238,20 @@ pub(super) fn slot(ms: i64, now: i64) -> String {
         None if time.is_empty() => time,
         None => format!("Today {time}"),
     }
+}
+
+/// Slots ahead inside a sentence, each day named once: "tomorrow at 08:00 and 09:00, then Wed at 08:00".
+pub(super) fn slots_ahead(ahead: &[i64], now: i64) -> String {
+    let day = |at: i64| match days_from(at, now) {
+        1 => "tomorrow".to_owned(),
+        _ => slot_day(at, now).unwrap_or_else(|| "today".to_owned()),
+    };
+    let days = ahead.chunk_by(|a, b| day(*a) == day(*b)).map(|same| {
+        let times: Vec<String> = same.iter().map(|at| clock(*at)).collect();
+        let times: Vec<&str> = times.iter().map(String::as_str).collect();
+        format!("{} at {}", day(same[0]), name_list(&times))
+    });
+    days.collect::<Vec<_>>().join(", then ")
 }
 
 /// When something goes on: "at 08:00" within a day, else as [`slot`] says it.

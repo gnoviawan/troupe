@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::code_hire::{Profiles, Start};
 use super::code_home::ADD_MENU;
-use super::intro_scenes::first_chat_scene;
+use super::intro_scenes::first_chat;
 use super::scenes::{code_expanded_scene, hire_scene};
 use super::routines::RunsOf;
 use super::{approval_scenes, routine_scenes};
@@ -58,6 +58,10 @@ pub fn code_home_scene(s: &mut State) {
     let mia = json!({"id": "mia", "name": "Mia", "avatar": "mia", "title": "Newsletter", "chatId": "crew-mia",
                      "brain": {"agentId": "acp-registry:claude-acp"}});
     s.crew.members.push(serde_json::from_value(mia).expect("scene member"));
+    for (id, agent) in [("leo", "claude-acp"), ("raka", "codex-acp"), ("bima", "gemini")] {
+        let member = s.crew.members.iter_mut().find(|m| m.id == id).expect("a scene member");
+        member.rest.insert("brain".into(), json!({"agentId": format!("acp-registry:{agent}")}));
+    }
     let hour = 3_600_000;
     let next = |id: &str, member: &str, name: &str, at: i64| {
         routine_scenes::routine(id, member, name, "0 8 * * *", routine_scenes::today(at * hour))
@@ -96,6 +100,12 @@ pub fn code_home_scene(s: &mut State) {
         .replace(json!({"sessions": {"crew-raka": {"busy": true}}}))
         .expect("scene activity");
     s.open_crew_home();
+}
+
+/// `--scene code-crew-home-light`: the same in light mode.
+pub fn code_home_light_scene(s: &mut State) {
+    code_home_scene(s);
+    s.dark = false;
 }
 
 /// `--scene code-crew-groups`: the crew and its groups in Code's rail, with one group at work.
@@ -181,7 +191,7 @@ pub fn code_chat_group_scene(s: &mut State) {
 /// `--scene code-crew-first-chat`: Sari's first chat as a Code tab.
 pub fn code_first_chat_scene(s: &mut State) {
     with_project(s);
-    first_chat_scene(s);
+    first_chat(s);
     s.crew.mode = WorkspaceMode::Code;
     s.crew_ui.place_loaded = true;
     s.show_home_chat_in_code("crew-sari");

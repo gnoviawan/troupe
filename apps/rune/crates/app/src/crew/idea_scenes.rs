@@ -42,6 +42,7 @@ fn looks(member: &str, app: &str, extra: &Value) -> Value {
 fn today(s: &mut State, members: &[Value], ideas: &[Value]) {
     super::today_waiting_scene(s);
     s.crew_ui.approvals.apply(&json!({"requests": []})).expect("scene requests");
+    super::today_scenes::a_day(s);
     s.crew_initiative_watched(&json!({ "members": members, "ideas": ideas }));
 }
 

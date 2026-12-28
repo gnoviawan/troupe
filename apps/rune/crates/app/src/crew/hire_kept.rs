@@ -133,8 +133,16 @@ impl State {
     }
 
     fn say_hire_kept(&mut self) {
+        self.hire_is_back();
         let how = "Press Hire someone to go on where you were.";
-        self.toasts.push(self.now, ToastKind::Info, "Your changes are kept", Some(how));
+        self.crew_ui.code_tabs.kept_told = Some(self.toasts.push(self.now, ToastKind::Info, "Your changes are kept", Some(how)));
+    }
+
+    /// No hire waits any more, so nothing says that one does.
+    fn hire_is_back(&mut self) {
+        if let Some(told) = self.crew_ui.code_tabs.kept_told.take() {
+            self.toasts.dismiss(told);
+        }
     }
 
     /// Tell the panes whether the hire's tab holds words, so that nothing closes it without a
@@ -174,7 +182,11 @@ impl State {
         let filled = ui.editor.iter().chain(&ui.code_tabs.aside).any(|e| e.in_code && e.filled());
         let loose = filled && !page;
         let was = std::mem::replace(&mut self.crew_ui.code_tabs.loose, loose);
-        match (hiring, page) {
+        let back = was && !loose;
+        if back {
+            self.hire_is_back();
+        }
+        let changed = match (hiring, page) {
             _ if loose => {
                 if !was {
                     log::info!("[crew] keeping the hire whose page closed");
@@ -185,7 +197,8 @@ impl State {
             (true, false) => self.close_code_hire(),
             (false, true) => self.drop_hire_tab(),
             _ => false,
-        }
+        };
+        back || changed
     }
 
     /// Close Code's hire for good. Whether there was one to close.
@@ -247,6 +260,7 @@ impl State {
         }
         let Some(mut left) = self.crew_ui.code_tabs.left.take() else { return false };
         left.instead = None;
+        self.hire_is_back();
         self.read_agents();
         editor::close_editor(self);
         self.crew_ui.editor = Some(left);
@@ -283,6 +297,7 @@ impl State {
         let members = &self.crew.members;
         let landed = |e: &mut Editor| e.sent.as_ref().is_some_and(|id| members.iter().any(|m| m.id == *id));
         let Some(hired) = self.crew_ui.code_tabs.left.take_if(landed) else { return };
+        self.hire_is_back();
         let words = format!("{} joined your crew", hired.name.text.trim());
         self.toasts.push(self.now, ToastKind::Success, words, None);
     }

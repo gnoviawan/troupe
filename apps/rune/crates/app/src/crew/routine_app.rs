@@ -196,7 +196,7 @@ pub(super) fn failing_reason(s: &State, name: &str, routine: &CrewRoutine) -> Op
     routine.is_failing().then(|| problem().map_or_else(|| NO_REASON.to_owned(), |problem| problem.words(name)))
 }
 
-/// [`failing_reason`] as a line.
+/// [`failing_reason`] as a line, its mark beside the first line of the words.
 pub(super) fn failing_words(s: &State, t: &'static Tokens, m: &CrewMemberView, routine: &CrewRoutine, key: &str, phone: bool) -> Option<El> {
     let words = failing_reason(s, &m.name, routine)?;
     let c = &t.colors;
@@ -206,8 +206,8 @@ pub(super) fn failing_words(s: &State, t: &'static Tokens, m: &CrewMemberView, r
             .role("status")
             .w_full()
             .gap(6.0)
-            .items_center()
-            .child(icon(&i::ALERT_TRIANGLE, 14.0).color(c.warning).a11y_hidden())
+            .items_start()
+            .child(icon(&i::ALERT_TRIANGLE, 14.0).color(c.warning).mt(if phone { 3.0 } else { 1.0 }).a11y_hidden())
             .child(
                 text(words)
                     .key(format!("{key}-why"))
@@ -244,5 +244,6 @@ pub(super) fn failing_line(
     key: &str,
     phone: bool,
 ) -> Option<El> {
-    Some(failing_words(s, t, m, routine, key, phone)?.children(failing_fix(s, t, routine, key, phone)))
+    let why = failing_words(s, t, m, routine, key, phone)?;
+    Some(row().w_full().gap(6.0).items_center().child(why.grow(1.0).min_w(0.0)).children(failing_fix(s, t, routine, key, phone)))
 }

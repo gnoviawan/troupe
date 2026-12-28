@@ -1,6 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! What is changed for a member reaches its open chats at their next turn. A
-//! scripted agent writes down the requests it gets.
+//! scripted agent writes down the requests it gets. A turn starts in a task of
+//! its own, so a test where it matters what the groups say of the turn runs on
+//! one thread, where they are installed.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -196,7 +198,7 @@ async fn a_pick_in_the_chat_stays_until_the_member_gets_another_one() {
     crew.stop_agents().await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn an_app_taken_away_is_gone_from_the_next_turn_but_not_from_a_running_one() {
     let Some(crew) = Crew::start().await else {
         return;
@@ -239,6 +241,42 @@ async fn an_app_taken_away_is_gone_from_the_next_turn_but_not_from_a_running_one
     save(&crew, id, |member| apps(member, &["tasks-id"])).await;
     crew.turn(&group, "mode").await.unwrap();
     assert_eq!(reopened_with(&crew, &group), [["notes"], ["tasks"]]);
+    crew.stop_agents().await;
+}
+
+/// Nobody knows then whether the agent still has the old list.
+#[tokio::test]
+async fn a_chat_that_could_not_change_its_apps_in_place_opens_on_another_agent() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let _rooms = crew.install_rooms();
+    install_apps(&crew);
+    let id = "picks-apps-refused";
+    let fails = crew.host.state().join("resume-fails");
+    let env = [("MOCK_RESUME_FAIL", fails.to_str().unwrap())];
+    let both = |member: &mut CrewMember| {
+        just_does_it(member);
+        apps(member, &["notes-id", "tasks-id"]);
+    };
+    let chat = crew.hire(id, &env, both).await;
+    crew.turn(&chat, "mode").await.unwrap();
+    let (acp, agent) = (&crew.host.acp, crew.agent(&chat).await);
+    soon(async || !acp.agent_activity(&agent).await.unwrap().has_evidence()).await;
+
+    std::fs::write(&fails, "").unwrap();
+    save(&crew, id, |member| apps(member, &["notes-id"])).await;
+    let refused = crew.turn(&chat, "mode").await;
+    assert!(
+        matches!(refused, Err(PromptTurnError::NotOwned)),
+        "{refused:?}"
+    );
+    std::fs::remove_file(&fails).unwrap();
+    for _ in 0..2 {
+        crew.turn(&chat, "mode").await.unwrap();
+        assert_eq!(reopened_with(&crew, &chat), [["notes"]; 2]);
+    }
+    assert_ne!(crew.agent(&chat).await, agent);
     crew.stop_agents().await;
 }
 
@@ -489,7 +527,7 @@ fn another_agent(crew: &Crew) -> AgentConfig {
 /// After all of it: the session that is opened for the apps has the rules that
 /// make the agent ask, and the mode that asks is set before the turn. An option
 /// saved for the member that turns the questions off does not reach the chat.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn a_member_that_asks_first_still_does_after_everything_was_changed() {
     let Some(crew) = Crew::start().await else {
         return;

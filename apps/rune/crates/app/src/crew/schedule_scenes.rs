@@ -7,7 +7,7 @@ use rune::TextEdit;
 use serde_json::{Value, json};
 
 use super::approval_scenes::{request, today_waiting_scene};
-use super::routine_scenes::{propose, routine, run, show, today};
+use super::routine_scenes::{GMAIL, looks_into, propose, routine, run, show, today};
 use super::routines::RunsOf;
 use crate::State;
 
@@ -23,9 +23,7 @@ fn crew(s: &mut State) {
 
 fn event(id: &str, member: &str, name: &str) -> Value {
     let mut out = routine(id, member, name, "0 8 * * *", 0);
-    out["when"] = json!({"kind": "app_items"});
-    out["whenLabel"] = json!("Within 10 minutes, 08:00 to 20:00");
-    out["upcoming"] = json!([]);
+    looks_into(&mut out, GMAIL);
     out
 }
 
@@ -66,7 +64,7 @@ fn runs() -> Vec<Value> {
     out.push(run("r1", ("sweep", "Morning inbox sweep"), "leo", "succeeded", today(7), json!("42 emails, 1 needs you")));
     out.push(run("r2", ("stock", "Stock update to regulars"), "raka", "cancelled", today(8), Value::Null));
     let mut failed = run("r3", emails, "leo", "failed", today(-10 * HOUR), Value::Null);
-    failed["stopReason"] = json!("app_sign_in_needed: WhatsApp");
+    failed["stopReason"] = json!("app_sign_in_needed: Gmail");
     out.push(failed);
     let mut stuck = run("r4", ("sales", "December sales so far"), "bima", "failed", today(-3 * DAY), Value::Null);
     stuck["stopReason"] = json!("turn_failed");
@@ -80,6 +78,11 @@ pub fn schedule_scene(s: &mut State) {
     show(s, week());
     s.crew_ui.routines.fill(RunsOf::Week, &json!({ "runs": runs() }));
     s.crew.enter(CrewPage::Schedule);
+}
+
+pub fn schedule_light_scene(s: &mut State) {
+    schedule_scene(s);
+    s.dark = false;
 }
 
 pub fn schedule_all_scene(s: &mut State) {
@@ -131,6 +134,11 @@ pub fn activity_scene(s: &mut State) {
     all.push(slept);
     s.crew_ui.routines.fill(RunsOf::Week, &json!({ "runs": all }));
     s.crew.enter(CrewPage::Activity);
+}
+
+pub fn activity_light_scene(s: &mut State) {
+    activity_scene(s);
+    s.dark = false;
 }
 
 pub fn activity_needs_you_scene(s: &mut State) {

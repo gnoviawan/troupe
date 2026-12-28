@@ -414,6 +414,22 @@ fn the_hire_form_shows_the_job_and_no_model_without_a_choice() {
     assert_eq!(label_of(&rt, "crew-runs-on").as_deref(), Some("Thinks with Assistant"));
 }
 
+/// The field that opens a menu looks as ready as the ones to type in.
+#[test]
+fn every_field_of_the_hire_form_has_one_edge() {
+    for size in [(1440.0, 900.0), (390.0, 844.0)] {
+        let mut s = State::default();
+        crew::hire_scene(&mut s);
+        let rt = runtime_with(s, size);
+        let edge = |key: &str| {
+            let field = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key));
+            field.unwrap_or_else(|| panic!("no {key} at {size:?}")).border_color
+        };
+        assert!(edge("crew-hire-name").is_some());
+        assert_eq!(edge("crew-runs-on"), edge("crew-hire-name"), "{size:?}");
+    }
+}
+
 #[test]
 fn a_pause_lasts_as_long_as_was_picked() {
     let mut s = State::default();

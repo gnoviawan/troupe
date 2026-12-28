@@ -168,6 +168,12 @@ impl CrewRoutine {
         once && gone && !self.proposed && !self.armed
     }
 
+    /// What of its app is used to look for something new: "Search mail".
+    #[must_use]
+    pub fn tool_words(&self) -> Option<String> {
+        event::tool_words(&self.when, &self.when_label)
+    }
+
     /// When it runs: plain words where the schedule has them, else the host's label. A date that
     /// short months do not have is said behind it.
     #[must_use]
@@ -524,28 +530,65 @@ pub(crate) fn posted<'a>(marker: &str, text: &'a str) -> Option<(&'a str, &'a st
     (!name.is_empty()).then_some((name, body.trim()))
 }
 
-/// A new routine's name, from what it does: the first line, cut at a word.
+/// A new routine's name, from what it does: its first line. A long one gives its first sentence, else its last whole
+/// clause, else the words that fit and "…": a name that breaks off says so.
 #[must_use]
 pub fn name_from(message: &str) -> String {
     const WANT: usize = 48;
-    let line = message.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    const LEAST: usize = 12;
     // The host refuses control characters in a name, a tab included.
-    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-    let line = line.trim_end_matches(['.', '!', ',', ';', ':']);
-    if line.chars().count() <= WANT {
-        return line.to_owned();
+    let one_line = |line: &str| {
+        let words = line.split(|c: char| c.is_whitespace() || c.is_control()).filter(|word| !word.is_empty());
+        words.collect::<Vec<_>>().join(" ")
+    };
+    // A bullet or the comma of an unfinished thought is no part of a name.
+    let bare = |line: &str| {
+        let line = one_line(line);
+        let line = line.trim_start_matches([' ', ',', ';', ':', '.', '-', '*', '•', '，', '、']);
+        without_end_marks(line).to_owned()
+    };
+    let line = message.lines().map(bare).find(|line| !line.is_empty());
+    let line = line.or_else(|| message.lines().map(one_line).find(|line| !line.is_empty())).unwrap_or_default();
+    // Where the character with this number starts, in bytes. None past the end.
+    let at = |n: usize| line.char_indices().nth(n).map(|(at, _)| at);
+    let (Some(least), Some(most), Some(cut)) = (at(LEAST), at(WANT), at(WANT - 1)) else { return line };
+    let part = sentence_end(&line, least, most).or_else(|| clause_end(&line, least, most));
+    if let Some(name) = part.map(|end| without_end_marks(&line[..end])).filter(|name| !name.is_empty()) {
+        return name.to_owned();
     }
-    let mut out = String::new();
-    for word in line.split_whitespace() {
-        if !out.is_empty() && out.chars().count() + 1 + word.chars().count() > WANT {
-            break;
+    // A word longer than the name, an address or a language without spaces, is cut where it is.
+    let fits = if line[cut..].starts_with(' ') { Some(cut) } else { line[..cut].rfind(' ') };
+    format!("{}…", without_end_marks(&line[..fits.filter(|&end| end >= least).unwrap_or(cut)]))
+}
+
+fn without_end_marks(words: &str) -> &str {
+    words.trim_end_matches([' ', '.', '!', ',', ';', ':', '，', '；', '：', '。', '、', '،'])
+}
+
+/// Where the first sentence of `line` ends, between two bytes. "Mr. Budi" and "2.5" do not end one.
+fn sentence_end(line: &str, least: usize, most: usize) -> Option<usize> {
+    let marks = line.match_indices(['.', '!', '?']).filter(|(at, _)| (least..=most).contains(at));
+    let ends = marks.filter(|&(at, _)| {
+        let word = line[..at].rsplit(' ').next().unwrap_or("");
+        let mut after = line[at + 1..].chars();
+        word.chars().count() > 3 && after.next() == Some(' ') && after.next().is_some_and(|c| c.is_alphabetic() && !c.is_lowercase())
+    });
+    // A question keeps its mark.
+    ends.map(|(at, mark)| if mark == "?" { at + 1 } else { at }).next()
+}
+
+/// Where the last clause of `line` ends, between two bytes. "1,000" and "08:00" do not end one.
+fn clause_end(line: &str, least: usize, most: usize) -> Option<usize> {
+    let ends = line.char_indices().filter(|(at, _)| (least..=most).contains(at)).filter(|&(at, mark)| {
+        let rest = &line[at + mark.len_utf8()..];
+        match mark {
+            ',' | ';' | ':' => rest.starts_with(' '),
+            '，' | '；' | '：' | '。' | '、' | '،' => true,
+            ' ' => rest.starts_with("and "),
+            _ => false,
         }
-        if !out.is_empty() {
-            out.push(' ');
-        }
-        out.push_str(word);
-    }
-    out.chars().take(MAX_NAME_CHARS).collect()
+    });
+    ends.map(|(at, _)| at).next_back()
 }
 
 /// The longest whole-character prefix of `text` within `max` bytes.

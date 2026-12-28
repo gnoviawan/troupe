@@ -1314,7 +1314,7 @@ async function run() {
     const before = looks()
     await clickKey('crew-routine-save')
     await pollGone('the routine dialog', { key: 'crew-routine-dialog' }, 60_000)
-    const words = 'When Fake shop has something new (Search orders), within 5 minutes'
+    const words = 'New in Fake shop, checked every 5 minutes'
     const line = { keyPrefix: 'crew-routine-line-', contains: words }
     const row = await poll('the new routine in plain words', line, 15_000)
     orderRoutine = row.key.slice('crew-routine-line-'.length)

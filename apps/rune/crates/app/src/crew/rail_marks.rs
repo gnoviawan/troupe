@@ -34,11 +34,9 @@ pub(super) struct Marks {
 
 impl Marks {
     pub fn of_member(s: &State, member: &CrewMemberView) -> Marks {
-        let now = crate::ids::now_ms();
         let activity = &s.rail.live.activity;
         let chat = member.chat_id.as_deref();
         let record = chat.and_then(|chat| activity.get(chat));
-        let paused = is_paused(s, member);
         Marks {
             key: format!("crew-member-{}", member.id),
             name: member.name.clone(),
@@ -46,13 +44,9 @@ impl Marks {
             working: record.is_some_and(|r| r.busy) || s.works_apart(&member.id),
             unread: record.is_some_and(|r| r.unread)
                 && chat.is_some_and(|chat| !s.viewing().contains(chat)),
-            paused,
-            fresh: !paused && model::crew_intro::is_new(member, activity, now as u64),
-            // The host opens a chat with both times the same, so a later one means that somebody wrote.
-            at: chat
-                .and_then(|chat| s.session.chats.get(chat))
-                .filter(|chat| chat.last_activity_at > chat.created_at)
-                .map(|chat| chat.last_activity_at as i64),
+            paused: is_paused(s, member),
+            fresh: just_hired(s, member),
+            at: written_at(s, member),
         }
     }
 
@@ -195,6 +189,20 @@ pub(super) fn dot(fill: Color, ground: Color, side: f32) -> El {
         .fill(fill)
         .border(RING, ground)
         .a11y_hidden()
+}
+
+/// When somebody last wrote in a member's own chat. The host opens a chat with both times the same,
+/// so a later one means that somebody wrote.
+fn written_at(s: &State, member: &CrewMemberView) -> Option<i64> {
+    let chat = s.session.chats.get(member.chat_id.as_deref()?)?;
+    (chat.last_activity_at > chat.created_at).then_some(chat.last_activity_at as i64)
+}
+
+/// Whether a member is called new: hired today, not paused, and nobody wrote in their chat yet. The
+/// host forgets that a turn ended once it was read, so the times of the chat say it too.
+pub(super) fn just_hired(s: &State, member: &CrewMemberView) -> bool {
+    let now = crate::ids::now_ms() as u64;
+    !is_paused(s, member) && written_at(s, member).is_none() && model::crew_intro::is_new(member, &s.rail.live.activity, now)
 }
 
 /// Whether a member is paused, alone or with the whole crew.

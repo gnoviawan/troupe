@@ -247,11 +247,15 @@ fn examples(t: &'static Tokens, phone: bool) -> El {
 }
 
 /// The start of the box's foot: who sets it up, and the way to pick another. While the foot tells
-/// how a sentence went, it is only their name.
+/// how a sentence went, it is only their name. A phone's foot has no room for the rest of the sentence.
 fn whom(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     let note = &s.crew_ui.routines.ask_note;
-    let words = if note.is_some() { m.name.clone() } else { first_words(m) };
+    let words = match note {
+        Some(_) => m.name.clone(),
+        None if phone => format!("{} sets it up", m.name),
+        None => first_words(m),
+    };
     let label = format!("Who gets this: {}", m.name);
     let out = row()
         .gap(8.0)
@@ -426,11 +430,11 @@ pub(super) fn end(parts: impl IntoIterator<Item = El>, phone: bool) -> El {
     out.shrink_by(0.0).children(parts)
 }
 
-/// `line` with its right edge. The button that puts it right is the last thing there, and on a
-/// phone it has a line of its own under the words.
+/// `line` with its right edge. The button that puts it right stands before the words there, so that
+/// the words of all rows end under one another. On a phone it has a line of its own under them.
 pub(super) fn ended(line: El, parts: impl IntoIterator<Item = El>, fix: Option<El>, phone: bool) -> El {
     if !phone {
-        return line.child(end(parts.into_iter().chain(fix), false));
+        return line.child(end(fix.into_iter().chain(parts), false));
     }
     let line = line.child(end(parts, true));
     match fix {
