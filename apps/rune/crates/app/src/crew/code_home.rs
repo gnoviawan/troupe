@@ -209,7 +209,7 @@ pub fn code_page_phone(s: &State, t: &'static Tokens) -> Option<El> {
     let page = s.code_page_on()?;
     let body = match page.kind {
         Kind::Home => code_home_view::page(s, t, page, true),
-        Kind::Hire => hire::page(s, t, true),
+        Kind::Hire => hire::page(s, t, true).phone(s, t),
     };
     let back = row().w_full().h(48.0).px(4.0).items_center().child(
         Button::new("Back")

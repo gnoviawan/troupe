@@ -14,6 +14,7 @@ use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
 
 use super::about::routines::routine_row;
 use super::local_time;
+use super::page::Page;
 use super::routine_ask::{AskNote, ask};
 use super::routine_parts::{FADE, choices, held, picker, runs_failed, time, try_again};
 use super::routines::RunsOf;
@@ -28,7 +29,7 @@ const UNSUPPORTED: &str = "Schedule needs a newer Troupe server";
 const COLUMN: f32 = 860.0;
 const PAD: f32 = 72.0;
 
-pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
+pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Page {
     let list = &s.crew_ui.routines.list;
     let ready = list.status == Status::Ready;
     let views = ready.then(|| views(s, t));
@@ -71,14 +72,14 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
 
 /// A page of one column under its title bar. `side` is the bar's control on the right; a phone
 /// has no title bar, so it leads the column there.
-pub(super) fn frame(t: &'static Tokens, key: &str, title: &str, side: Option<El>, body: Vec<El>, phone: bool, gap: f32) -> El {
+pub(super) fn frame(t: &'static Tokens, key: &'static str, title: &str, side: Option<El>, body: Vec<El>, phone: bool, gap: f32) -> Page {
     let mut content = col().w_full().gap(gap);
-    let mut out = col().key(key.to_owned()).grow(1.0).w_full().min_h(0.0);
+    let mut out = Page::new(key);
     if phone {
         content = content.px(16.0).pt(16.0).children(side.map(|side| row().w_full().child(side)));
     } else {
         content = content.max_w(COLUMN + 2.0 * PAD).px(PAD).pt(28.0);
-        out = out.child(super::today::top_bar(t, title, None).pr(8.0).children(side));
+        out = out.bar(super::today::top_bar(t, title, None).pr(8.0).children(side));
     }
     out.child(
         col()

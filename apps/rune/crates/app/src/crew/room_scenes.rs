@@ -95,6 +95,13 @@ pub fn group_chat_phone_scene(s: &mut State) {
     group_chat_scene(s);
 }
 
+/// `--scene crew-group-window-buttons`: the window's own buttons over the panel beside the
+/// conversation, as Windows draws them.
+pub fn group_window_buttons_scene(s: &mut State) {
+    group_chat_scene(s);
+    s.draws_caption = true;
+}
+
 /// `--scene crew-group-detailed`: agents, tools, hand-offs and one the host refused.
 pub fn group_detailed_scene(s: &mut State) {
     let mut entries = promo(&json!({"text": "Draft for Saturday 10:00, with Bima's cap in the caption.", "finishedAt": at(4)}));

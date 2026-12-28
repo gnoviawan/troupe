@@ -1,6 +1,7 @@
 //! Hiring stays in the main pane: job cards on the left, the member's setup on the right,
 //! each under its own title bar ("Hire someone" | the job).
 use super::code_hire::Start;
+use super::page::Page;
 use crate::State;
 use model::settings::mcp::{self as rules, Tone};
 use rune::{El, col, el, row, text};
@@ -34,7 +35,7 @@ fn job_line(title: &str) -> &'static str {
     }
 }
 
-pub fn page(s: &State, t: &'static Tokens, phone: bool) -> El {
+pub(super) fn page(s: &State, t: &'static Tokens, phone: bool) -> Page {
     let e = s.crew_ui.editor.as_ref().expect("hire page");
     let room = (s.crew_ui.pane_width.get() - SETUP - 2.0 * PAD).min(MAX_GRID);
     let cell = (room - GAP * (COLUMNS - 1) as f32) / COLUMNS as f32;
@@ -93,47 +94,26 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> El {
         .child(body)
         .child(footer);
     let job = e.job.or(e.profile.as_ref().map(|p| p.id.as_str())).unwrap_or("New teammate");
+    let page = Page::new("crew-hire-dialog");
     if phone {
-        return col()
-            .key("crew-hire-dialog")
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .child(
-                col()
-                    .w_full()
-                    .grow(1.0)
-                    .min_h(0.0)
-                    .scroll(rune::ScrollSpec {
-                        stick_bottom: false,
-                    })
-                    .child(jobs)
-                    .child(bar(t, job, "crew-hire-job-bar"))
-                    .child(details.grow(0.0))
-                    .thin_bar(t),
-            );
-    }
-    row()
-        .key("crew-hire-dialog")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .child(
+        return page.child(
             col()
+                .w_full()
                 .grow(1.0)
-                .min_w(0.0)
-                .h_full()
-                .child(bar(t, "Hire someone", "crew-hire-bar"))
-                .child(jobs.grow(1.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t)),
-        )
-        .child(
-            col()
-                .w(SETUP)
-                .h_full()
-                .border_sides([0.0, 0.0, 0.0, 1.0], t.colors.border)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(jobs)
                 .child(bar(t, job, "crew-hire-job-bar"))
-                .child(details),
-        )
+                .child(details.grow(0.0))
+                .thin_bar(t),
+        );
+    }
+    let setup = col().key("crew-hire-setup").w(SETUP).h_full().border_sides([0.0, 0.0, 0.0, 1.0], t.colors.border);
+    page.bar(bar(t, "Hire someone", "crew-hire-bar"))
+        .child(jobs.grow(1.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t))
+        .side(setup, bar(t, job, "crew-hire-job-bar"), details)
 }
 
 fn bar(t: &Tokens, title: &str, key: &str) -> El {
@@ -149,7 +129,8 @@ fn bar(t: &Tokens, title: &str, key: &str) -> El {
                 .font(sans(12.0, 500.0, 16.0))
                 .color(t.colors.foreground)
                 .single_line()
-                .truncate(),
+                .truncate()
+                .min_w(0.0),
         )
         .child(el().grow(1.0).h_full().window_drag())
 }

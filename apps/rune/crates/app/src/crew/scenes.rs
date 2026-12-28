@@ -59,6 +59,14 @@ pub fn detailed_scene(s: &mut State) {
     simple_scene(s);
     s.crew.detailed = true;
 }
+
+/// `--scene crew-member-window-buttons`: the same chat with the window's own buttons over its bar,
+/// as Windows draws them.
+pub fn member_window_buttons_scene(s: &mut State) {
+    simple_scene(s);
+    s.draws_caption = true;
+}
+
 pub fn phone_scene(s: &mut State) {
     simple_scene(s);
 }

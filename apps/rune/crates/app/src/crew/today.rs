@@ -9,6 +9,7 @@ use ui::ThinBar as _;
 use ui::type_::sans;
 
 use super::apps::SettingsPage;
+use super::page::Page;
 use crate::State;
 
 /// The synthetic tab `chat_view::tab_body` needs to draw a chat outside the Code tabs.
@@ -22,7 +23,7 @@ pub fn chat_tab(session_id: &str) -> Tab {
 }
 
 /// Today, a chat, a member, a group, or Settings.
-pub fn main_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
+pub(super) fn main_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Page {
     if s.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none()) {
         return super::hire::page(s, t, phone);
     }
@@ -41,7 +42,7 @@ pub fn main_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
     }
 }
 
-fn chat_pane(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> El {
+fn chat_pane(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Page {
     let tab = chat_tab(session_id);
     let place = if phone {
         ui::composer::view::Place::Phone
@@ -49,9 +50,9 @@ fn chat_pane(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> El
         ui::composer::view::Place::Chat
     };
     let title = crate::chat_view::tab_title(s, &tab).unwrap_or_else(|| "Chat".to_owned());
-    let mut pane = col().key("crew-chat").grow(1.0).w_full().min_h(0.0);
+    let mut pane = Page::new("crew-chat");
     if !phone {
-        pane = pane.child(top_bar(t, &title, Some(session_id)));
+        pane = pane.bar(top_bar(t, &title, Some(session_id)));
     }
     pane.children(crate::chat_view::tab_body(s, t, &tab, place))
 }
@@ -78,19 +79,15 @@ pub(super) fn board(s: &State) -> crew::TodayBoard {
     board
 }
 
-fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
+fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> Page {
     if phone && s.crew_ui.done.page {
         return super::done_alone_view::page(s, t);
     }
+    let page = Page::new("crew-today");
+    let page = if phone { page } else { page.bar(today_bar(s, t)) };
     // The people Nina suggests, opened from the empty Today, until they are hired.
     if let Some(meet) = super::first_run_view::in_crew(s, t, phone) {
-        return col()
-            .key("crew-today")
-            .grow(1.0)
-            .w_full()
-            .min_h(0.0)
-            .child(if phone { col() } else { today_bar(s, t) })
-            .child(meet);
+        return page.child(meet);
     }
     let board = board(s);
     let waiting_group = super::approval_card::today_group(s, t, phone);
@@ -144,21 +141,15 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
         && board.working.is_empty()
         && waiting_group.is_none()
     {
-        return col()
-            .key("crew-today")
-            .grow(1.0)
-            .w_full()
-            .min_h(0.0)
-            .child(if phone { col() } else { today_bar(s, t) })
-            .child(
-                super::zero::view(s, t, phone, pad)
-                    .grow(1.0)
-                    .min_h(0.0)
-                    .scroll(rune::ScrollSpec {
-                        stick_bottom: false,
-                    })
-                    .thin_bar(t),
-            );
+        return page.child(
+            super::zero::view(s, t, phone, pad)
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .thin_bar(t),
+        );
     }
 
     body = body.child(super::intro::today_ask(s, t, phone));
@@ -206,27 +197,21 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
         );
     }
     body = body.children(hello).children(super::intro::or_try(s, t, phone));
-    col()
-        .key("crew-today")
-        .grow(1.0)
-        .w_full()
-        .min_h(0.0)
-        .child(if phone { col() } else { today_bar(s, t) })
-        .child(if phone {
-            body.child(super::today_routines::columns(s, t, true))
-                .scroll(rune::ScrollSpec {
-                    stick_bottom: false,
-                })
-                .thin_bar(t)
-        } else {
-            row()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                // The design's 640 px column, 48 px from the routine columns.
-                .child(body.pr(48.0).max_w(760.0).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t))
-                .child(super::today_routines::columns(s, t, false))
-        })
+    page.child(if phone {
+        body.child(super::today_routines::columns(s, t, true))
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            })
+            .thin_bar(t)
+    } else {
+        row()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            // The design's 640 px column, 48 px from the routine columns.
+            .child(body.pr(48.0).max_w(760.0).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t))
+            .child(super::today_routines::columns(s, t, false))
+    })
 }
 
 pub(super) fn section(
@@ -314,7 +299,10 @@ pub(super) fn top_bar(t: &'static Tokens, title: &str, session: Option<&str>) ->
         .child(
             text(title.to_owned())
                 .font(sans(12.0, 500.0, 16.0))
-                .color(t.colors.foreground),
+                .color(t.colors.foreground)
+                .single_line()
+                .truncate()
+                .min_w(0.0),
         );
     if session.is_some() {
         bar = bar.child(
@@ -323,6 +311,7 @@ pub(super) fn top_bar(t: &'static Tokens, title: &str, session: Option<&str>) ->
                 .size(ui::ButtonSize::Sm)
                 .build(t)
                 .key("crew-back-today")
+                .shrink_by(0.0)
                 .on_press(|s: &mut State| s.open_crew_page(CrewPage::Today)),
         );
     }
@@ -346,16 +335,16 @@ fn chat_title(s: &State, session_id: &str) -> String {
 fn today_bar(s: &State, t: &'static Tokens) -> El {
     row()
         .w_full()
-        .h(44.0)
+        .h(ui::shell::TOP_ROW)
         .px(16.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], t.colors.border)
         .child(
             text("Today")
                 .font(sans(12.0, 500.0, 16.0))
-                .color(t.colors.foreground)
-                .grow(1.0),
+                .color(t.colors.foreground),
         )
+        .child(el_drag())
         .child(
             ui::Button::new("Pause crew")
                 .variant(ui::ButtonVariant::Ghost)
