@@ -1,6 +1,6 @@
 //! The place of a picture in a talk: a square among others, or a larger one when it is all there
-//! is. The place is there before the picture is and stays as high when it comes, so nothing under
-//! it moves. A picture on its way, one that is here and one that cannot be read each look
+//! is. The place is there before the picture is, as high as a photo needs, so nothing under it moves
+//! when one comes. A picture on its way, one that is here and one that cannot be read each look
 //! different, and a press on the last asks for it again.
 
 use std::rc::Rc;
@@ -10,7 +10,7 @@ use rune::{El, col, el, icon, text};
 use theme::Tokens;
 use theme::icons as i;
 
-use super::attachments::{OnImageOpen, Stands};
+use super::attachments::OnImageOpen;
 use super::playable::Clips;
 use crate::composer::attach::humanize_name;
 use crate::markdown::{Hooks, Images};
@@ -86,13 +86,20 @@ impl<'a, S> Pictures<'a, S> {
     }
 }
 
-/// The width and height of the place for a picture of `size`, or for one that is not here yet.
+/// The width and height of the place for a picture of `size`, or for one that is not here yet. A
+/// small one that is alone keeps its own size: with a ground around it, it would look like a frame
+/// that is too large, and what it leaves empty would be a hole in the talk.
 pub fn place(size: Option<[u32; 2]>, alone: bool) -> [f32; 2] {
     if !alone {
         return [TILE, TILE];
     }
     let Some([w, h]) = size.map(points) else { return [COMING, HEIGHT] };
-    [(w * HEIGHT / h).min(w).clamp(TILE, WIDEST).round(), HEIGHT]
+    if w < TINY && h < TINY {
+        return [TILE, TILE];
+    }
+    let widest = (w * HEIGHT / h).min(w).clamp(TILE, WIDEST);
+    let scale = (widest / w).max(HEIGHT / h).min(1.0);
+    [(w * scale).clamp(TINY, widest).round(), (h * scale).clamp(TINY, HEIGHT).round()]
 }
 
 fn points(size: [u32; 2]) -> [f32; 2] {
@@ -110,16 +117,6 @@ fn drawn(size: [u32; 2], place: [f32; 2]) -> [f32; 4] {
         if over > 0.0 && is_long { 0.0 } else { (-over / 2.0).round() }
     };
     [at(w, place[0], w > LONG * h), at(h, place[1], h > LONG * w), w * scale, h * scale]
-}
-
-/// What a picture that is alone takes of its place. A smaller one keeps its own size, and the rest of
-/// the place stays empty: with a ground there it would look like a frame that is too large.
-fn taken(size: [u32; 2], place: [f32; 2]) -> [f32; 2] {
-    let [_, _, w, h] = drawn(size, place);
-    if w < TINY && h < TINY {
-        return [TILE, TILE];
-    }
-    [w.clamp(TINY, place[0]), h.clamp(TINY, place[1])]
 }
 
 /// A place with nothing in it yet.
@@ -143,8 +140,8 @@ pub(super) fn marked(t: &Tokens, key: &str, place: [f32; 2], glyph: &'static run
 }
 
 /// The picture `at` of `set`, a button that opens the viewer on the set there. `alone` is for one
-/// that is all its message has, and says where that stands.
-pub fn picture<S: 'static>(t: &Tokens, key: &str, set: &Rc<[ChatImage]>, at: usize, from: Pictures<'_, S>, alone: Option<Stands>) -> El {
+/// that is all its message has.
+pub fn picture<S: 'static>(t: &Tokens, key: &str, set: &Rc<[ChatImage]>, at: usize, from: Pictures<'_, S>, alone: bool) -> El {
     let image = &set[at];
     let name = humanize_name(&image.name);
     let source = image.source.key();
@@ -152,32 +149,21 @@ pub fn picture<S: 'static>(t: &Tokens, key: &str, set: &Rc<[ChatImage]>, at: usi
     let Some((shown, size)) = picture.as_ref().filter(|p| p.is_ready() && p.error().is_none()).and_then(|p| Some((p, p.size()?))) else {
         let failed = picture.as_ref().is_some_and(|p| p.error().is_some()) || from.again.is_some_and(|again| (again.failed)(source));
         if failed {
-            return not_read(t, key, &name, source, from, alone.is_some());
+            return not_read(t, key, &name, source, from, alone);
         }
-        return marked(t, key, place(None, alone.is_some()), &i::IMAGE_ICON, name);
+        return marked(t, key, place(None, alone), &i::IMAGE_ICON, name);
     };
-    let room = place(Some(size), alone.is_some());
-    let (tile_key, tile) = if alone.is_some() { (format!("{key}-tile"), taken(size, room)) } else { (key.to_owned(), room) };
-    let [x, y, w, h] = drawn(size, tile);
-    let tile = frame(t, &tile_key, tile)
+    let place = place(Some(size), alone);
+    let [x, y, w, h] = drawn(size, place);
+    let tile = frame(t, key, place)
         .help(name.clone())
         .cursor(rune::Cursor::ZoomIn)
         .child(el().key(format!("{key}-picture")).pin(Some(x), Some(y), None, None).size(w, h).pixels(shown.pixels()))
         .child(hairline(t, CORNER));
-    let tile = match from.open {
-        None => tile.role("image").label(name),
-        Some(open) => {
-            // One shared set per message; the viewer gets its own copy only when it opens.
-            let (open, set) = (open.clone(), set.clone());
-            tile.role("button").label(format!("Open image: {name}")).on_press(move |s: &mut S| open(s, set.to_vec(), at))
-        }
-    };
-    let Some(stands) = alone else { return tile };
-    // The place stays as high as it was. What a smaller one leaves of it is on the side away from
-    // the words.
-    let room = col().key(key.to_owned()).size(room[0], room[1]).max_w_full();
-    let room = if stands == Stands::Own { room.items_end().justify_end() } else { room.items_start() };
-    room.child(tile)
+    let Some(open) = from.open else { return tile.role("image").label(name) };
+    // One shared set per message; the viewer gets its own copy only when it opens.
+    let (open, set) = (open.clone(), set.clone());
+    tile.role("button").label(format!("Open image: {name}")).on_press(move |s: &mut S| open(s, set.to_vec(), at))
 }
 
 /// The place of a picture that did not come. It says so in words: a phone has nothing to hover.

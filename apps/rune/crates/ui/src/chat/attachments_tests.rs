@@ -159,18 +159,17 @@ fn keyed(rt: &Runtime<S>, key: &str) -> [f32; 4] {
 }
 
 #[test]
-fn a_picture_that_is_alone_keeps_its_height_when_it_comes() {
+fn a_photo_that_is_alone_keeps_its_height_when_it_comes_and_a_small_one_has_its_own() {
     assert_eq!(keyed(&run(one(None)), "m1-att0")[2..], [224.0, 168.0], "before it is here");
     let photo = run(one(Some([400, 300])));
     assert_eq!(keyed(&photo, "m1-att0")[2..], [224.0, 168.0]);
     assert_eq!(keyed(&run(one(Some([300, 400]))), "m1-att0")[2..], [126.0, 168.0]);
     let tiny = run(one(Some([20, 20])));
     let (place, shown) = (keyed(&tiny, "m1-att0"), keyed(&tiny, "m1-att0-picture"));
-    assert_eq!((place[2..].to_vec(), shown[2..].to_vec()), (vec![96.0, 168.0], vec![20.0, 20.0]), "never blown up");
-    assert_eq!([shown[0] - place[0], shown[1] - place[1]], [38.0, 38.0], "in the middle of a square at the words");
+    assert_eq!((place[2..].to_vec(), shown[2..].to_vec()), (vec![96.0, 96.0], vec![20.0, 20.0]), "never blown up");
+    assert_eq!([shown[0] - place[0], shown[1] - place[1]], [38.0, 38.0], "in the middle of a square");
     let small = run(one(Some([160, 120])));
-    let (place, tile) = (keyed(&small, "m1-att0"), keyed(&small, "m1-att0-tile"));
-    assert_eq!((place[2..].to_vec(), tile), (vec![160.0, 168.0], [place[0], place[1], 160.0, 120.0]), "no ground above or below it");
+    assert_eq!(keyed(&small, "m1-att0")[2..], [160.0, 120.0], "nothing above or below it");
 }
 
 #[test]
