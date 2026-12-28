@@ -410,7 +410,9 @@ pub(super) fn member_row(
                 .single_line()
                 .truncate()
         });
-        e.child(face)
+        marks
+            .explained(e)
+            .child(face)
             .child(col().grow(1.0).min_w(0.0).child(name_line(t, &member.name, &marks, phone)).children(job))
             .children(marks.trail(t, phone))
     };
@@ -427,7 +429,8 @@ pub(super) fn code_member_row(
     on_press: impl Fn(&mut State) + 'static,
 ) -> El {
     let marks = Marks::of_member(s, member);
-    row()
+    marks
+        .explained(row())
         .key(format!("crew-member-{}", member.id))
         .role("button")
         .label(marks.label())

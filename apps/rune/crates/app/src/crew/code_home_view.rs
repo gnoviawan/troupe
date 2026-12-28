@@ -6,6 +6,7 @@ use model::crew::CrewMemberView;
 use model::crew_asks::Level;
 use model::crew_profile::Profile;
 use model::crew_routines::{RunStatus, runs_cut};
+use model::crew_works_told::how_far;
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -17,6 +18,7 @@ use ui::{Button, ButtonSize, ButtonVariant};
 use super::code_hire::{Profiles, Start};
 use super::code_home::crew_shortcut;
 use super::routines::RunsOf;
+use super::works_today::Whose;
 use super::{approval_card, code_home_parts, member_view, rail, rail_marks, today, today_routines};
 use crate::State;
 use crate::ids::now_ms;
@@ -251,12 +253,11 @@ enum Doing {
 }
 
 fn doing(s: &State, m: &CrewMemberView) -> Doing {
-    let busy = m.chat_id.as_deref().and_then(|chat| s.rail.live.activity.get(chat)).is_some_and(|a| a.busy);
     if m.paused || s.crew.paused_at(now_ms() as u64) {
         Doing::Paused
     } else if rail::member_waiting(s, m) > 0 {
         Doing::NeedsYou
-    } else if busy {
+    } else if s.member_works(m) {
         Doing::Working
     } else {
         Doing::Free
@@ -442,7 +443,10 @@ fn finished(s: &State, member: &str) -> Option<String> {
 fn happening(s: &State, m: &CrewMemberView, doing: Doing) -> String {
     match doing {
         Doing::Paused => "Starts nothing while paused".to_owned(),
-        Doing::Working => "Working in the chat".to_owned(),
+        Doing::Working => match s.job_running(Whose::Member(&m.id)) {
+            Some(work) => format!("Working on {}", how_far(work)),
+            None => "Working in the chat".to_owned(),
+        },
         Doing::NeedsYou => s
             .crew_ui
             .approvals

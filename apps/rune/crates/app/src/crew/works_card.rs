@@ -377,7 +377,7 @@ impl<'a> Card<'a> {
 }
 
 /// "at 15:00", "tomorrow at 08:00", "on Mon 4 Jan at 08:00".
-fn when(at: i64, now: i64) -> String {
+pub(super) fn when(at: i64, now: i64) -> String {
     let clock = local_time::clock(at);
     match local_time::slot_day(at, now) {
         None => format!("at {clock}"),
@@ -387,7 +387,7 @@ fn when(at: i64, now: i64) -> String {
 }
 
 /// What the teammate thinks with, by the name its user knows. None for one this app does not know.
-fn ai_name(s: &State, member: &CrewMemberView) -> Option<String> {
+pub(super) fn ai_name(s: &State, member: &CrewMemberView) -> Option<String> {
     let id = super::about::brain_agent(member);
     let agent = s.session.composer.agents.iter().find(|agent| agent.id == id)?;
     Some(model::setup::agents::crew_name(id, &agent.name))

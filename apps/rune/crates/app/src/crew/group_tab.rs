@@ -145,7 +145,8 @@ impl State {
         let Some(group) = self.group_named(id) else {
             return 0;
         };
-        match self
+        let jobs = self.jobs_waiting(Some(super::works_today::Whose::Group(id)));
+        jobs + match self
             .crew_ui
             .rooms
             .group(id)
