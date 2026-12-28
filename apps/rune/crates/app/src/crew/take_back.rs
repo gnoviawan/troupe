@@ -2,6 +2,10 @@
 //! while nobody has read the message it leaves the group everywhere, and else it stays and only
 //! the work on it can be stopped. Either way the words are back in the box, or offered over it
 //! when something else is being written.
+//!
+//! The host forgets the text with the message, so it is in this device's store before the host is
+//! asked (`group_drafts`). An app that ends in between finds out from the conversation, the next
+//! time it is open: the words of a message that is gone are offered.
 
 use model::crew_box_words as words;
 use model::crew_rooms::Message;
@@ -27,10 +31,19 @@ const REFUSED: &str = "Could not take it back";
 
 /// The message whose words somebody wants, until the host answers.
 pub(super) struct Taking {
-    id: String,
-    words: String,
+    pub(super) id: String,
+    pub(super) words: String,
+    answer: Answer,
+}
+
+/// The host's answer about [`Taking`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    Awaited,
     /// The link dropped first. The next page of the conversation tells what became of it.
-    unanswered: bool,
+    Lost,
+    /// The app ended first, and it is told in the same way.
+    Missed,
 }
 
 /// The message that somebody has read, as the host said.
@@ -103,8 +116,9 @@ impl State {
         room.taking = words.map(|words| Taking {
             id: request.clone(),
             words,
-            unanswered: false,
+            answer: Answer::Awaited,
         });
+        self.group_draft_save_now(id);
         if *pressed == LastMessage::TakeBack {
             let call = RoomCall::TakeBack {
                 group: id.to_owned(),
@@ -160,7 +174,7 @@ impl State {
             }
             Err(e) if e.code == CLOSED => {
                 if let Some(taking) = &mut room.taking {
-                    taking.unanswered = true;
+                    taking.answer = Answer::Lost;
                 }
             }
             Err(e) => {
@@ -217,12 +231,37 @@ impl State {
         }
     }
 
-    /// The conversation was read again after the link dropped. A message that was asked back and
-    /// is still there was not taken back.
+    /// The conversation was read again after the link dropped or the app ended. A message that was
+    /// asked back and is still there was not taken back, and has its words. Those of any other are
+    /// offered.
     pub(super) fn settle_take_back(&mut self, id: &str) {
         let room = self.crew_ui.rooms.group_mut(id);
-        if room.taking.take_if(|taking| taking.unanswered).is_some() {
+        let Some(taking) = room
+            .taking
+            .take_if(|taking| taking.answer != Answer::Awaited)
+        else {
+            return;
+        };
+        if room.room.message(&taking.id).is_none() {
+            room.offer(&taking.words);
+        } else if taking.answer == Answer::Lost {
             self.toast_error(REFUSED, NOT_ANSWERED);
+        }
+    }
+
+    /// The saved draft has the words of `message`, which was asked back when the app ended.
+    pub(super) fn take_back_missed(&mut self, id: &str, message: String, words: String) {
+        let room = self.crew_ui.rooms.group_mut(id);
+        if room.taking.is_some() {
+            return;
+        }
+        room.taking = Some(Taking {
+            id: message,
+            words,
+            answer: Answer::Missed,
+        });
+        if room.fresh {
+            self.settle_take_back(id);
         }
     }
 

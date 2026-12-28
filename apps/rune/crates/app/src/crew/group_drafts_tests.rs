@@ -288,3 +288,91 @@ fn words_that_come_back_before_the_draft_is_read_leave_the_draft_alone() {
         assert_eq!(room.back.as_ref(), Some(&offered));
     }
 }
+
+/// What the store has of `asking` with "Ask Raka" in the field, once "Take it back" was pressed.
+fn asked_back() -> Value {
+    let mut s = asking();
+    s.group_drafts_tick();
+    reply(&mut s, WsRequestType::StoreRead, Ok(None));
+    write(&mut s, "Ask Raka");
+    s.session.sync.sent.clear();
+    s.press_last_message(GROUP, &LastMessage::TakeBack);
+    let is_command = |c: &Command| matches!(c, Command::RawCall { kind, .. } if kind == "crew_message_take_back");
+    let is_save = |c: &Command| {
+        matches!(
+            c,
+            Command::Call {
+                kind: WsRequestType::StoreWrite,
+                ..
+            }
+        )
+    };
+    let all = &s.session.sync.sent;
+    let saved = all.iter().position(is_save).expect("a save");
+    let asked = all.iter().position(is_command).expect("the command");
+    assert!(saved < asked, "the host forgets the words with the message");
+    assert!(s.crew_ui.rooms.unsaved(), "nobody said that they are saved");
+    let value = sent(&s, WsRequestType::StoreWrite)[0].1["value"].clone();
+    reply(&mut s, WsRequestType::StoreWrite, Ok(None));
+    assert!(!s.crew_ui.rooms.unsaved());
+    value
+}
+
+/// The app starts again with `value` in the store, on the group as `scene` has it.
+fn started(mut s: State, value: &Value, page_first: bool) -> State {
+    s.crew_ui.rooms.group_mut(GROUP).fresh = page_first;
+    s.group_drafts_tick();
+    reply(
+        &mut s,
+        WsRequestType::StoreRead,
+        Ok(Some(json!({"revision": 3, "value": value}))),
+    );
+    s
+}
+
+fn offered(s: &State) -> Option<&str> {
+    let room = s.crew_ui.rooms.group(GROUP).expect("the room");
+    room.back.as_deref()
+}
+
+/// The conversation is read, with or without the message.
+fn page(s: &mut State, with_it: bool) {
+    let mut entries = Vec::new();
+    if with_it {
+        entries.push(json!({"kind": "message", "id": "m9", "seq": 40, "rev": 40, "at": 2, "text": ORDER, "mentions": ["bima"]}));
+    }
+    let page = json!({"groupId": GROUP, "entries": entries, "hasMore": false, "canTakeBack": true});
+    s.crew_room_watched("group:shop-team", &page, false);
+}
+
+#[test]
+fn the_words_of_a_message_that_left_while_the_app_was_closed_are_offered() {
+    let value = asked_back();
+    let s = started(open(), &value, true);
+    assert_eq!(draft(&s), "Ask Raka");
+    assert_eq!(offered(&s), Some(ORDER));
+
+    // The draft can also be read before the conversation is.
+    let mut s = started(open(), &value, false);
+    assert_eq!(offered(&s), None, "nobody knows yet");
+    page(&mut s, false);
+    assert_eq!(offered(&s), Some(ORDER));
+    page(&mut s, false);
+    assert_eq!(offered(&s), Some(ORDER), "once");
+}
+
+#[test]
+fn the_words_of_a_message_that_stayed_are_not_offered() {
+    let value = asked_back();
+    let mut s = started(asking(), &value, true);
+    assert_eq!((draft(&s), offered(&s)), ("Ask Raka", None));
+    pause(&mut s);
+    let writes = sent(&s, WsRequestType::StoreWrite);
+    let saved = writes.last().expect("the draft alone").1["value"].to_string();
+    assert!(!saved.contains("green beans"), "not kept either");
+
+    let mut s = started(asking(), &value, false);
+    page(&mut s, true);
+    assert_eq!((draft(&s), offered(&s)), ("Ask Raka", None));
+    assert!(s.toasts.visible().is_empty(), "nothing happened to it");
+}
