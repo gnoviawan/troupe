@@ -1,8 +1,9 @@
-//! Runs the keys in `fixtures/codemirror.jsonl` in [`Editor`] and checks the
+//! Runs the keys in `fixtures/codemirror.jsonl` and the searches in `fixtures/codemirror-find.jsonl` in [`Editor`] and checks the
 //! text and the selection after each against what the real CodeMirror had
 //! (`tools/parity/depth/editor-random.ts`).
 
 use serde_json::Value;
+use troupe_editor::find::{self, Query};
 use troupe_editor::{Command, Editor, Motion, Selection, Spot};
 
 fn command(step: &Value, lang: Option<&'static str>) -> Command {
@@ -84,4 +85,45 @@ fn the_keys_do_what_codemirror_did() {
         }
     }
     assert!(failures.is_empty(), "{} cases differ\n{}", failures.len(), failures.iter().take(20).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+#[test]
+fn searches_find_and_replace_what_codemirror_did() {
+    let path = std::env::var("CODEMIRROR_SEARCHES").unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/codemirror-find.jsonl").into());
+    let cases = std::fs::read_to_string(path).expect("cases");
+    let mut failures = Vec::new();
+    assert!(cases.lines().count() >= 500, "the recordings are cut off");
+    for case in cases.lines() {
+        let case: Value = serde_json::from_str(case).expect("json");
+        let flag = |name: &str| case["query"][name].as_bool().expect("a flag");
+        let string = |name: &str| case["query"][name].as_str().expect("a text").to_owned();
+        let query = Query { text: string("search"), case_sensitive: flag("caseSensitive"), whole_word: flag("wholeWord"), regex: flag("regexp") };
+        let mut editor = Editor::new(case["doc"].as_str().expect("a text"));
+        let found: Vec<_> = case["found"].as_array().expect("matches").iter().map(|m| selection(m).range()).collect();
+        let got = find::matches(editor.rope(), &query).ranges;
+        if (query.is_valid(), &got) != (case["valid"] == true, &found) {
+            failures.push(format!("{query:?} in {:?}: {got:?}, want {found:?}", case["doc"]));
+            continue;
+        }
+        editor.apply(Command::Select(selection(&case["selection"])), 0.0);
+        for step in case["steps"].as_array().expect("steps") {
+            let before = (editor.text(), editor.selection());
+            let key = step["key"].as_str().expect("a key");
+            match key {
+                "replace" => _ = find::replace_next(&mut editor, &query, &string("replace"), 0.0),
+                "all" => _ = find::replace_all(&mut editor, &query, &string("replace"), 0.0),
+                _ => {
+                    if let Some(range) = find::next_match(&editor, &query, key == "previous") {
+                        editor.apply(Command::Select(Selection { anchor: range.start, head: range.end }), 0.0);
+                    }
+                }
+            }
+            let (got, want) = ((editor.text(), editor.selection()), (step["text"].as_str().expect("a text").to_owned(), selection(&step["selection"])));
+            if got != want {
+                failures.push(format!("{key} {query:?} with {:?} in {before:?}: {got:?}, want {want:?}", string("replace")));
+                break;
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{} searches differ\n{}", failures.len(), failures.iter().take(20).cloned().collect::<Vec<_>>().join("\n"));
 }

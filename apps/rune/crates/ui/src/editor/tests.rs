@@ -53,6 +53,27 @@ fn ctrl_f_seeds_find_with_the_selection_and_enter_steps_through_matches() {
 }
 
 #[test]
+fn find_opens_again_with_the_last_query() {
+    let mut e = loaded("one\ntwo one", None, 1.0);
+    e.key(PATH, &ctrl('f'));
+    *e.field(PATH, super::Field::Query) = rune::TextEdit::new("two".to_owned());
+    e.panes.get_mut(PATH).and_then(|p| p.find.as_mut()).expect("find").whole_word = true;
+    e.close_find(PATH);
+    e.docs.docs.get_mut(PATH).expect("the file").editor.apply(troupe_editor::Command::Select(troupe_editor::Selection::caret(1)), 0.0);
+    e.key(PATH, &ctrl('f'));
+    e.follow_find();
+    let bar = e.panes[PATH].find.as_ref().expect("find opens");
+    assert_eq!((bar.query.text.as_str(), bar.whole_word), ("two", true));
+    assert_eq!(e.docs.docs[PATH].editor.selection().range(), 1..1, "nothing is selected yet");
+
+    e.close_find(PATH);
+    e.key(PATH, &ctrl('a'));
+    e.key(PATH, &ctrl('f'));
+    let bar = e.panes[PATH].find.as_ref().expect("find opens");
+    assert_eq!((bar.query.text.as_str(), bar.whole_word), ("one\\ntwo one", true), "the selection comes first");
+}
+
+#[test]
 fn copy_and_paste_go_through_the_window() {
     let mut e = loaded("hello", None, 1.0);
     e.key(PATH, &ctrl('a'));

@@ -28,6 +28,7 @@ mod lines;
 mod motion;
 mod pointer;
 mod recut;
+mod search;
 pub mod wrap;
 
 #[cfg(test)]
@@ -283,21 +284,6 @@ impl Editor {
     /// it: a find match's replace.
     pub fn replace(&mut self, range: Range<usize>, text: &str, now: f64) {
         self.put(range, normalize(text), false, now);
-    }
-
-    /// Replaces each of `ranges` (sorted, not overlapping) with its text, as one undo step.
-    pub fn replace_many(&mut self, edits: Vec<(Range<usize>, String)>, now: f64) {
-        if edits.is_empty() {
-            return;
-        }
-        let edits: Vec<(Range<usize>, String)> = edits.into_iter().map(|(r, t)| (r, normalize(&t))).collect();
-        let (mut shift, mut end) = (0isize, 0usize);
-        for (range, text) in &edits {
-            let n = text.chars().count();
-            end = range.start.saturating_add_signed(shift) + n;
-            shift += n as isize - range.len() as isize;
-        }
-        self.commit(&edits, Selection::caret(end), false, now);
     }
 
     /// Swaps the whole text for `text` (a reload from disk) as one undo step, keeping the

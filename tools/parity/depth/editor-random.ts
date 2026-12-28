@@ -13,7 +13,7 @@
  */
 
 import { writeFileSync } from 'node:fs'
-import { JSDOM } from 'jsdom'
+import { points, randomFrom, window } from './codemirror-random'
 
 async function writeExtendingTable(out: string): Promise<void> {
   const { isExtendingChar } = await import('@marijn/find-cluster-break')
@@ -49,21 +49,6 @@ if (!target) {
   process.exit(2)
 }
 
-const { window } = new JSDOM('<!doctype html><body></body>', { pretendToBeVisual: true })
-for (const name of [
-  'document',
-  'MutationObserver',
-  'Node',
-  'HTMLElement',
-  'Window',
-  'getComputedStyle',
-  'requestAnimationFrame',
-  'cancelAnimationFrame'
-]) {
-  Object.defineProperty(globalThis, name, { value: window[name], configurable: true })
-}
-Object.defineProperty(globalThis, 'window', { value: window, configurable: true })
-
 const commands = await import('@codemirror/commands')
 const { EditorState, findClusterBreak } = await import('@codemirror/state')
 const { EditorView } = await import('@codemirror/view')
@@ -77,16 +62,7 @@ type Language = keyof typeof LANGUAGES
 // jsdom measures nothing: no selection has a place on the screen.
 window.Range.prototype.getClientRects = () => [] as unknown as DOMRectList
 
-let seed = Number(seedArg)
-/** mulberry32: the same seed gives the same file. */
-function random(): number {
-  seed = (seed + 0x6d2b79f5) | 0
-  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
-  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-}
-const below = (n: number): number => Math.floor(random() * n)
-const pick = <T>(from: readonly T[]): T => from[below(from.length)]
+const { below, pick } = randomFrom(Number(seedArg))
 
 const PARTS = [
   ...['a', 'foo', 'bar_1', ' ', ' ', '  ', '    ', '\t', '\n', '\n', '{', ')', '.', '=>', ';'],
@@ -134,8 +110,6 @@ function characterStarts(text: string): number[] {
   }
   return starts
 }
-
-const points = (text: string, at: number): number => [...text.slice(0, at)].length
 
 /**
  * Whether Rune does more here than CodeMirror: it keeps tabs, indents after a bracket in a file

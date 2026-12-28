@@ -46,7 +46,7 @@ pub(crate) fn group(text: &Rope, from: usize, to: usize) -> Group {
 }
 
 /// The caret one character on from `at`, over a line break too (`moveByChar`).
-fn step(text: &Rope, at: usize, forward: bool) -> usize {
+pub(crate) fn step(text: &Rope, at: usize, forward: bool) -> usize {
     let to = if forward { clusters::next(text, at) } else { clusters::previous(text, at) };
     match (to == at, forward) {
         (false, _) => to,
