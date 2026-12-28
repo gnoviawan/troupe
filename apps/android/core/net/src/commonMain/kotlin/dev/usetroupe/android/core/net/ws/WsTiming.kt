@@ -68,7 +68,8 @@ data class WsTiming(
         "authenticate" -> handshakeMs
         "watch", "unwatch" -> watchMs
         "create_session", "load_session", "resume_session", "list_acp_catalog" -> 90_000
-        "spawn_agent", "import_agent_session" -> 150_000
+        "spawn_agent", "import_agent_session", "start_antigravity_account_login" -> 150_000
+        "check_antigravity_usage" -> 210_000
         "http.invoke" -> 200_000
         else -> requestMs
     }
