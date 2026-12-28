@@ -173,7 +173,8 @@ fn a_groups_line_follows_the_draft() {
             "{words}"
         );
     }
-    assert!(!says(&rt, "picks who answers"));
+    // The panel beside it goes on saying who leads.
+    assert!(!says(&rt, "Nina picks who answers"));
 }
 
 #[test]

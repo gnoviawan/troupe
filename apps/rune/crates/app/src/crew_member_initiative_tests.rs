@@ -233,7 +233,8 @@ fn a_change_made_elsewhere_wins_and_says_so_at_its_field() {
     s.set_initiative("leo", Setting::LooksPerDay(20));
     answer(&mut s, SET, Err(("REVISION_CONFLICT", "it is at revision 9")));
     assert_eq!(sent(&s, SET).len(), 1, "what waited was picked over old values");
-    answer(&mut s, "crew_initiative", Ok(json!({"members": [member("leo", &json!({"stopAtPercent": 60}))], "ideas": []})));
+    let now = member("leo", &json!({"level": "suggest", "stopAtPercent": 60}));
+    answer(&mut s, "crew_initiative", Ok(json!({"members": [now], "ideas": []})));
     assert_eq!(s.member_initiative("leo").expect("Leo").stop_at_percent, 60);
     for field in [Field::StopAt, Field::LooksPerDay] {
         assert_eq!(fault(&s, &Spot::Field(field)).as_deref(), Some(CHANGED));

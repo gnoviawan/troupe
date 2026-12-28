@@ -922,7 +922,8 @@ fn every_scene_draws_on_a_desktop_and_a_phone() {
     let scenes: [(fn(&mut State), &str); 4] = [
         (crew::code_home_empty_scene, "code-crew-start-profile"),
         (crew::code_home_scene, "code-crew-row-leo"),
-        (crew::code_hire_profile_scene, "crew-profile-reviewer"),
+        // A phone goes on to the form once a profile is picked.
+        (crew::code_hire_profile_scene, "crew-hire-copied"),
         (crew::code_first_chat_scene, "code-crew-card-sari"),
     ];
     for size in [DESKTOP, PHONE] {

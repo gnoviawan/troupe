@@ -152,6 +152,7 @@ fn a_hire_with_no_word_on_the_work_starts_from_the_job() {
     let e = s.crew_ui.editor.as_mut().unwrap();
     e.name = rune::TextEdit::new("Ana");
     e.title = rune::TextEdit::new("Florist");
+    e.agent = "assistant".into();
     s.save_crew_member(false);
     assert_eq!(last_upsert(&s)["role"], json!(model::crew_first_run::custom_role("Florist")));
 }

@@ -115,6 +115,7 @@ fn at_consent(mut rt: Runtime<State>) -> Runtime<State> {
     answer(&mut rt, CatalogFetch::Install(InstallFetch::Describe(1)), json!({ "outcome": "form", "form": form }));
     answer(&mut rt, CatalogFetch::Install(InstallFetch::Plan(1)), json!({ "outcome": "plan", "plan": plan() }));
     rt.settle_all();
+    rt.frame(0.048);
     rt
 }
 

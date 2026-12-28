@@ -4,6 +4,7 @@
 
 use client::ws::Output;
 use model::crew::{CrewPage, MemberChat, WorkspaceMode};
+use model::crew_activity::Filter;
 use rune::Runtime;
 use serde_json::json;
 use troupe_protocol::ws::WsWatchName;
@@ -35,6 +36,11 @@ fn says(rt: &Runtime<State>, words: &str) -> bool {
     rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|text| text.contains(words)))
 }
 
+/// Where it will stay. The two sums can differ in their last bits.
+fn at_rest(e: &rune::ElementInfo) -> bool {
+    e.rect.iter().zip(e.target).all(|(now, then)| (now - then).abs() < 0.05)
+}
+
 /// `act` swaps the page holding `gone` for the one holding `shown`, in one frame.
 fn lands(rt: &mut Runtime<State>, act: impl FnOnce(&mut State), shown: &str, gone: &str) {
     // Whatever the page before still animates is not this switch.
@@ -49,7 +55,7 @@ fn lands(rt: &mut Runtime<State>, act: impl FnOnce(&mut State), shown: &str, gon
         let page = all(rt, shown);
         assert_eq!(page.len(), 1, "frame {frame}: {shown} is mounted once");
         assert_eq!(page[0].opacity, 1.0, "frame {frame}: {shown} shows whole, no fade in");
-        assert_eq!(page[0].rect, page[0].target, "frame {frame}: {shown} does not slide in");
+        assert!(at_rest(&page[0]), "frame {frame}: {shown} does not slide in");
         assert!(all(rt, gone).is_empty(), "frame {frame}: {gone} left at once, no fade out");
         let leaving: Vec<_> = rt.elements().into_iter().filter(|e| e.exiting).map(|e| e.path).collect();
         assert!(leaving.is_empty(), "frame {frame}: after {gone}, on {shown}, still leaving: {leaving:?}");
@@ -98,6 +104,26 @@ fn a_phones_page_of_what_was_done_alone_opens_in_one_frame() {
 fn all_that_was_done_alone_opens_in_one_frame() {
     everywhere(crew::done_alone_scene, |rt| {
         lands(rt, State::open_done_in_activity, "crew-activity", "crew-today");
+    });
+}
+
+/// A tap never lands on a row that is still on its way.
+#[test]
+fn another_filter_shows_its_rows_in_one_frame() {
+    everywhere(crew::activity_hand_offs_scene, |rt| {
+        for filter in [Filter::Failed, Filter::All, Filter::NeedsYou, Filter::All] {
+            rt.settle_all();
+            rt.frame(0.016);
+            rt.update(|s, _| s.crew_ui.feeds.filter = filter);
+            rt.frame(0.016);
+            let listed = |key: &str| key.starts_with("crew-activity-") && !key.starts_with("crew-activity-filter");
+            let rows: Vec<_> = rt.elements().into_iter().filter(|e| e.key.as_deref().is_some_and(listed)).collect();
+            assert!(rows.len() > 1, "{filter:?} lists something or says why not");
+            for row in rows {
+                let what = format!("{filter:?}: {}", row.path);
+                assert!(!row.exiting && row.opacity == 1.0 && at_rest(&row), "{what}");
+            }
+        }
     });
 }
 
@@ -255,7 +281,12 @@ fn a_member_never_read_swaps_the_waiting_line_for_the_conversation_in_one_frame(
             };
             rt.update(|s, _| opened(s));
             rt.frame(0.016);
-            assert!(all(rt, "crew-member-opening").is_empty(), "the waiting line leaves with no fade");
+            let line = all(rt, "crew-member-opening");
+            assert!(line.len() == 1 && line[0].opacity == 1.0, "it stays until the words are here");
+            let read = |s: &mut State| {
+                s.session.chat.loaded.insert("crew-mia".into());
+            };
+            lands(rt, read, "chat-transcript-crew-mia", "crew-member-opening");
         },
     );
 }

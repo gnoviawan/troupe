@@ -25,11 +25,6 @@ use super::talk::{self, Look, Said};
 use super::talk_seen::Marks;
 use crate::State;
 
-/// The conversation's column, Simple and Detailed.
-pub(super) fn column(s: &State) -> f32 {
-    if s.crew.detailed { 680.0 } else { 640.0 }
-}
-
 /// How near the top the page before this one is read.
 const NEAR_TOP: f32 = 240.0;
 /// The portrait beside a 16 px name.
@@ -219,7 +214,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
     let mut content = col()
         .key("crew-group-entries")
         .w_full()
-        .max_w(column(s))
+        .max_w(talk::COLUMN)
         .gap(look.gap())
         .pt(if phone { 14.0 } else { 24.0 })
         .pb(24.0)

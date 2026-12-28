@@ -32,6 +32,7 @@ pub(crate) fn place(s: &State) -> String {
         return format!("hire {form}");
     }
     let loaded = s.crew.loaded;
+    let read = |chat: &str| s.session.chat.loaded.contains(chat);
     if let Some(list) = ui.phone_list {
         return format!("list {list:?} {loaded}");
     }
@@ -39,7 +40,7 @@ pub(crate) fn place(s: &State) -> String {
         CrewPage::Today => format!("today {loaded} {} {}", run.crew.in_crew, ui.done.page),
         CrewPage::Schedule => format!("routines {}", ui.feeds.all_routines),
         CrewPage::Activity => "activity".to_owned(),
-        CrewPage::Chat { session_id } => format!("chat {session_id}"),
+        CrewPage::Chat { session_id } => format!("chat {session_id} {}", read(session_id)),
         CrewPage::Settings if s.crew_apps.page == SettingsPage::Initiative => {
             format!("settings initiative {loaded} {:?}", ui.initiative.list.status)
         }
@@ -48,7 +49,7 @@ pub(crate) fn place(s: &State) -> String {
         CrewPage::Member { id } => {
             let chat = super::member_view::shown_chat(s, id);
             let failed = matches!(&s.crew.member_chat, MemberChat::Error { member_id, .. } if member_id == id);
-            format!("member {id} {loaded} {} {chat:?} {failed}", s.crew.detailed)
+            format!("member {id} {loaded} {} {chat:?} {} {failed}", s.crew.detailed, chat.is_some_and(read))
         }
         CrewPage::Group { id } => group(s, id),
     }

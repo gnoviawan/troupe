@@ -129,8 +129,8 @@ fn teammates_section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: b
         );
     }
     if rows.is_empty() {
-        let none = "No teammates yet. Hire someone and they can work together.";
-        rows.push(says(t, "crew-about-teammates-empty", none, phone));
+        let none = format!("No teammates yet. Hire someone for {} to work with.", m.name);
+        rows.push(says(t, "crew-about-teammates-empty", &none, phone));
     }
     part(
         t,

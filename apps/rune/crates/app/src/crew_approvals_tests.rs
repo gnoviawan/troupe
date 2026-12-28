@@ -392,6 +392,7 @@ fn an_edit_whose_follow_up_was_not_delivered_says_so() {
             result: err(model::crew_requests::FOLLOW_UP_NOT_DELIVERED, "the chat's agent is not running"),
         };
         s.session.chat.acp.pending_permissions.remove("perm-mia");
+        s.rail.live.activity.replace(json!({"sessions": {}})).expect("nobody waits");
         if ledger_first {
             s.apply(frame);
             s.apply(reply);

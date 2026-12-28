@@ -14,6 +14,9 @@ use model::crew_intro::Idea;
 
 use crate::State;
 
+/// The widest a talk goes, with a teammate or in a group, Simple or Detailed.
+pub(super) const COLUMN: f32 = 680.0;
+
 /// The words and the sizes of one talk, on a desktop or on a phone.
 #[derive(Clone, Copy)]
 pub(super) struct Look {

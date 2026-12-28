@@ -15,7 +15,7 @@ use ui::settings::{self, card};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Textarea};
 
-use super::about::{COLUMN, PAD, column_width, section, section_meta};
+use super::about::{COLUMN, PAD, column_width, in_place, section, section_meta};
 use super::group_parts::{
     ACTS, ACTS_NOTE, ANSWERS as WHO_ANSWERS, ANSWERS_NOTE, Answerers, HOPS as ASK_AFTER, HOPS_NOTE, Note, asks_notes, at_once,
     before_acting, fold, hop_labels, setting,
@@ -64,6 +64,7 @@ pub(super) fn page(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: 
         .gap(24.0)
         .children(note)
         .children(sections);
+    let content = if phone { content } else { in_place(s, content) };
     Page::new("crew-group-about-page").bar(top(s, t, group, off, phone)).child(
         col()
             .w_full()

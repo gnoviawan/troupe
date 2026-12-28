@@ -140,9 +140,10 @@ fn read_again(s: &mut State, rev: i64, turns: Vec<Value>) {
     s.crew_rooms_tick();
 }
 
-/// Nina's chat with the three hand-offs of its scene, and what a new list makes of one.
+/// Nina's chat with the three hand-offs of its scene, and what a new list makes of one. Simple says
+/// what she did in the group in one line.
 fn still_there(turns: Vec<Value>) -> bool {
-    let mut s = scene(crew::chat_hand_offs_scene);
+    let mut s = scene(crew::chat_hand_offs_detailed_scene);
     read_again(&mut s, 2, turns);
     present(&runtime_with(s, TALL), "crew-group-asked-t-bima")
 }

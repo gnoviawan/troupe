@@ -83,7 +83,9 @@ impl Page {
             Banner::Card => {
                 let card = super::member_view::banner_card(s, t, false)?;
                 let (pad, width) = column(self.key);
-                Some(row().w_full().max_w(width + 2.0 * pad).px(pad).pt(16.0).child(card))
+                let card = row().w_full().max_w(width + 2.0 * pad).px(pad).pt(16.0).child(card);
+                let about = matches!(self.key, "crew-about-page" | "crew-group-about-page");
+                Some(if about { super::about::in_place(s, card) } else { card })
             }
         }
     }

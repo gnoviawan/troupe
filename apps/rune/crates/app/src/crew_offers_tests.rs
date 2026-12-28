@@ -330,7 +330,7 @@ fn a_members_own_rules_say_what_they_cover_and_share_their_switch_with_settings(
         crew::own_rules_scene(&mut s);
         s.session.status = client::link::Status::Live;
         let mut rt = runtime_with(s, size);
-        assert!(says(&rt, "On Leo's own"));
+        assert!(says(&rt, "What Leo does without asking"));
         assert!(says(&rt, "Covers every command"), "the label names one command");
         assert!(says(&rt, "Covers changing files in the folder of the chat"));
         assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Changing files")), "as Today names it");

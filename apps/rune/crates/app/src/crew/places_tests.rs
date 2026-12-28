@@ -77,12 +77,17 @@ fn shop_deleted(s: &mut State) {
     view(s, |view| without(&mut view["groups"], GROUP));
 }
 
+/// Raka's chat for the group, which the host keeps when he leaves.
+fn left_behind(view: &mut Value) {
+    view["retainedChats"] = json!([
+        {"chatId": CHAT, "memberId": "raka", "home": null, "name": "Raka", "place": {"kind": "group", "id": GROUP}},
+    ]);
+}
+
 fn raka_left(s: &mut State) {
     view(s, |view| {
         without(&mut view["members"], "raka");
-        view["retainedChats"] = json!([
-            {"chatId": CHAT, "memberId": "raka", "home": null, "name": "Raka", "place": {"kind": "group", "id": GROUP}},
-        ]);
+        left_behind(view);
     });
 }
 
@@ -163,7 +168,12 @@ fn a_request_is_drawn_once_wherever_the_group_is() {
     assert!(present(&rt, CARD), "and on Today");
 
     // The group is gone too.
-    update(&mut rt, shop_deleted);
+    update(&mut rt, |s| {
+        view(s, |view| {
+            without(&mut view["groups"], GROUP);
+            left_behind(view);
+        })
+    });
     assert!(present(&rt, CARD), "Today still has it");
     assert_eq!(rt.state.way_to_chat(CHAT), Some(Way::Alone(CHAT.into())));
 }

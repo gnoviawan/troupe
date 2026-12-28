@@ -2,7 +2,7 @@
 //! (mockup 14), and a question is the last row. Never expose raw transport errors as conversation text.
 use super::doing::{self, Doing};
 use super::group_runs;
-use super::talk::{self, Look, NameLine, Said, Step, Went};
+use super::talk::{self, COLUMN, Look, NameLine, Said, Step, Went};
 use super::talk_seen::Marks;
 use crate::State;
 use model::acp::types::{Object, Role};
@@ -15,8 +15,6 @@ use theme::icons as i;
 use ui::ThinBar as _;
 use ui::{Button, ButtonSize, ButtonVariant};
 
-/// The widest the words of a teammate's chat go.
-const COLUMN: f32 = 680.0;
 /// The face beside what a teammate said.
 const FACE: f32 = 32.0;
 
@@ -61,6 +59,8 @@ pub fn view(
     let shown: Vec<_> = messages.iter().filter(|m| model::crew::simple_message(&m.role)).collect();
     let mut item = super::approval_card::chat_item(s, t, session, phone);
     let mut asks = item.as_ref().map_or_else(String::new, |i| i.shape.clone());
+    // How many messages and steps stand over the card.
+    let mut over = (0, 0);
     // Whether the last row drawn is the member's own, so that a card under it needs no face.
     let mut theirs = false;
     // What was said in a group is in the group: here one line opens it. Detailed shows all of it.
@@ -97,6 +97,9 @@ pub fn view(
         let with = steps.split_off(alone);
         if let Some(first) = steps.first() {
             content = content.children(marks.before(tool_at(first), None)).child(steps_alone(s, look, member, session, &steps));
+        }
+        if card.is_some() {
+            over = (n, next_tool - with.len());
         }
         content = content.children(card.map(|i| asked(s, t, member, phone, i, true)));
         theirs = message.role != Role::User && folded.is_none();
@@ -206,6 +209,7 @@ pub fn view(
     content = content.children(handed.rest());
     if item.is_some() {
         asks.push_str(if theirs { " under their words" } else { " under their name" });
+        over = (shown.len(), tools.len() - later.len());
     }
     // The waiting card is the last row there is, and the one with an answer on its way until the
     // teammate goes on.
@@ -237,7 +241,7 @@ pub fn view(
         return talk::nothing_yet("crew-chat-nothing-yet", face, [hello].into_iter().chain(ideas));
     }
     // Nothing that holds a card grows or fades: it and the rows by it take their places at once.
-    let content = if ui::workspace::swapped("crew-chat-asks", format!("{session} {asks}")) { content.instant_changes() } else { content };
+    let content = if ui::workspace::swapped("crew-chat-asks", format!("{session} {asks} {over:?}")) { content.instant_changes() } else { content };
     let id = session.to_owned();
     let list = col()
         .key(ui::chat::scroll_key(session))

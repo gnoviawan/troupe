@@ -21,9 +21,10 @@ use ui::pointer::TOUCH_TARGET;
 use ui::type_::{TEXT_BASE, TEXT_TOUCH, TEXT_XS};
 use ui::{Button, ButtonSize, ButtonVariant};
 
-use super::group_transcript::{column, portrait};
+use super::group_transcript::portrait;
 use super::rooms::GroupRoom;
 use super::take_back::{self, LastMessage};
+use super::talk::COLUMN;
 use crate::State;
 
 /// The @ menu at the caret.
@@ -147,7 +148,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         .items_center()
         .px(if phone { 16.0 } else { 24.0 })
         .pb(if phone { 12.0 } else { 18.0 })
-        .child(col().w_full().max_w(column(s)).children(menu(s, group, room).map(|menu| mention_menu(s, t, group, room, menu, phone))).child(boxed))
+        .child(col().w_full().max_w(COLUMN).children(menu(s, group, room).map(|menu| mention_menu(s, t, group, room, menu, phone))).child(boxed))
 }
 
 /// Which earlier message shows, or else the words that are offered.

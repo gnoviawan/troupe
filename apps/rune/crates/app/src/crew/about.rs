@@ -157,6 +157,11 @@ pub(super) fn column_width(pane: f32) -> f32 {
 /// The pane from which the column stands in its middle. Narrower, it starts [`PAD`] from the rail.
 const CENTRED_FROM: f32 = 1100.0;
 
+/// `column` of a page about a teammate or a group, or its banner, where it stands on a desktop window.
+pub(super) fn in_place(s: &State, column: El) -> El {
+    if s.crew_ui.pane_width.get() > CENTRED_FROM { column.self_center() } else { column }
+}
+
 pub(super) fn page(
     s: &State,
     t: &'static Tokens,
@@ -200,7 +205,7 @@ pub(super) fn page(
                 .child(tabs(s, t, phone)),
         )
         .children(sections);
-    let content = if !phone && pane > CENTRED_FROM { content.self_center() } else { content };
+    let content = if phone { content } else { in_place(s, content) };
     Page::new("crew-about-page").bar(bar(s, t, m, phone)).child(
         col()
             .w_full()

@@ -22,6 +22,8 @@ use crate::State;
 /// Overlay key of the member menu.
 const WHOSE: &str = "crew-activity-whose";
 const EVERYONE: &str = "Everyone";
+/// Between the parts of the page.
+const GAP: f32 = 16.0;
 
 pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> Page {
     let routines = &s.crew_ui.routines;
@@ -31,7 +33,7 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     let no_routines = routines.list.status == Status::Unsupported;
     if no_routines && approvals.unsupported {
         let empty = older(t, "crew-activity-unsupported", "Update it to see what your crew did.", phone);
-        return frame(t, "crew-activity", "Activity", None, vec![empty], phone, 16.0);
+        return frame(t, "crew-activity", "Activity", None, vec![empty], phone, GAP);
     }
     // A member who left since takes their filter with them.
     let whose = s.crew_ui.feeds.member.as_deref().filter(|id| s.crew.members.iter().any(|m| m.id == *id));
@@ -56,7 +58,8 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     let filter = Some(s.crew_ui.feeds.filter).filter(|f| filters.contains(f)).unwrap_or_default();
     let shown = activity::shown(&rows, filter);
     let show = segments(t, &rows, &filters, filter, cut || handed_cut, phone);
-    let mut body = vec![filters_bar(s, t, show, whose, phone, layer)];
+    let bar = filters_bar(s, t, show, whose, phone, layer);
+    let mut body = Vec::new();
     if read.is_some_and(|runs| runs.failed) {
         body.push(runs_failed(t, "crew-activity-runs-failed", RunsOf::Week, phone));
     } else if let Status::Error(_) = routines.list.status {
@@ -114,7 +117,11 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
         let words = format!("Shows the last {} requests, counting those from Code chats.", activity::RESOLVED_LISTED);
         body.push(quiet(t, "crew-activity-requests-cut", &words, phone));
     }
-    frame(t, "crew-activity", "Activity", None, body, phone, 16.0)
+    // Another choice swaps what is listed whole, or a tap could land on a row still on its way.
+    let found = col().key("crew-activity-found").w_full().gap(GAP).children(body);
+    let another = ui::workspace::swapped("crew-activity-found", format!("{filter:?} {whose:?} {query}"));
+    let found = if another { found.instant_changes() } else { found };
+    frame(t, "crew-activity", "Activity", None, vec![bar, found], phone, GAP)
 }
 
 /// What to show of `rows`, with how many need something.
