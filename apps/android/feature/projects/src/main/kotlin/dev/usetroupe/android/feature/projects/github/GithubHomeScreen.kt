@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -72,6 +71,7 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.WordsField
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.feature.projects.shell.ScopeHeader
 import dev.usetroupe.android.feature.projects.shell.ScopeUi
@@ -159,7 +159,7 @@ private fun SearchField(value: String, onValueChange: (String) -> Unit, modifier
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(TroupeIcons.Search, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(18.dp))
-        BasicTextField(
+        WordsField(
             value = value,
             onValueChange = onValueChange,
             singleLine = true,
@@ -280,15 +280,13 @@ private fun ItemRow(row: GithubRowUi, away: Boolean, onClick: () -> Unit) {
     )
 }
 
-/** "Review asked, Checks failed", the failure in [failed]. */
+/** "Review asked, Checks passed". A failure comes first, in [failed]: the end of the line can fade. */
 internal fun GithubRowUi.quiet(failed: Color): AnnotatedString? {
     if (words == null && checks == null) return null
+    if (checks != ChecksTone.Failed) return AnnotatedString(listOfNotNull(words, checks?.words).joinToString(", "))
     return buildAnnotatedString {
-        words?.let(::append)
-        checks?.let { tone ->
-            if (words != null) append(", ")
-            withStyle(if (tone == ChecksTone.Failed) SpanStyle(color = failed) else SpanStyle()) { append(tone.words) }
-        }
+        withStyle(SpanStyle(color = failed)) { append(ChecksTone.Failed.words) }
+        words?.let { append(", $it") }
     }
 }
 

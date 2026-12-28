@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
@@ -52,6 +51,7 @@ import dev.usetroupe.android.core.design.RowNote
 import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.WordsField
 import dev.usetroupe.android.core.design.keyCovered
 import dev.usetroupe.android.core.design.largeText
 import kotlin.time.Duration.Companion.seconds
@@ -132,7 +132,7 @@ internal fun ConnectorField(
     val covered = coversKey && !(typing && LocalWindowInfo.current.isWindowFocused)
     Column(modifier.fillMaxWidth()) {
         FieldLabel(label, Modifier.clearAndSetSemantics {})
-        BasicTextField(
+        WordsField(
             value = value,
             onValueChange = onValueChange,
             enabled = enabled,

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
@@ -51,6 +50,7 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.WordsField
 import dev.usetroupe.android.core.design.annotated
 import dev.usetroupe.android.core.design.largeText
 import dev.usetroupe.android.core.design.mirrorInRtl
@@ -293,7 +293,7 @@ fun SheetSearchField(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(TroupeIcons.Search, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(16.dp))
-        BasicTextField(
+        WordsField(
             value = value,
             onValueChange = onValueChange,
             singleLine = true,
