@@ -335,14 +335,16 @@ fn a_teammates_request_is_one_card_in_code_and_in_crew() {
         let rt = runtime_with(s, size);
         assert_eq!(askers(&rt), (true, false), "in Crew at {size:?}");
 
-        // A chat opened from Today has no reading view.
+        // A chat shown by its own address has no reading view.
         let mut s = rt.state;
-        s.open_crew_chat("crew-mia");
+        s.open_crew_page(CrewPage::Chat {
+            session_id: "crew-mia".into(),
+        });
         let rt = runtime_with(s, size);
         assert_eq!(
             askers(&rt),
             (true, false),
-            "in a chat from Today at {size:?}"
+            "in a chat of its own at {size:?}"
         );
     }
 }

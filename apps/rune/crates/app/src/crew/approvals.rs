@@ -326,7 +326,7 @@ impl State {
     }
 
     /// The request of a teammate's own chat where Crew's reading view does not draw it: in Code, and
-    /// in a chat opened from Today. Its card stands over the message box there, in place of the
+    /// where Crew shows the chat by its own address. Its card stands over the message box there, in place of the
     /// chat's own prompt.
     pub(crate) fn crew_dock_request(&self, session: &str) -> Option<&ApprovalRequest> {
         self.crew_home_member(session).filter(|_| self.crew_member_for_chat(session).is_none())?;
