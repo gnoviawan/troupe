@@ -805,8 +805,8 @@ fn agent_kind(acp: &AcpManager, agent: &AgentId, member: &CrewMember) -> String 
 
 /// Call right before the agent gets the turn `turn`, with the turn claimed, so
 /// no other turn runs in the chat. A turn that is for a group that asks, goes
-/// on with one, or runs beside a helper of one needs an asking mode whatever
-/// the member is set to, and leaves the member's own mode to come back at the
+/// on with one, runs beside a helper of one, or runs in the chat for one needs
+/// an asking mode whatever the member is set to, and leaves the member's own mode to come back at the
 /// next turn that is not. Keep what it answers until the turn runs. A chat that
 /// is no member's costs one index lookup.
 pub async fn before_turn(
@@ -822,7 +822,8 @@ pub async fn before_turn(
     let Some(member) = store.member_working_in(&chat.0) else {
         return Ok(None);
     };
-    let asks_for = turn_asks_for(&chat.0, turn, origin);
+    let asks_for =
+        turn_asks_for(&chat.0, turn, origin).or_else(|| store.place_asks_for(&chat.0));
     let starts = asks_for
         .is_some()
         .then(|| AskingTurn::begin(&store, &chat.0));

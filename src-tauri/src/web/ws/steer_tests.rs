@@ -67,3 +67,17 @@ async fn malformed_payload_and_unknown_agent_are_refused() {
     .await;
     assert_eq!(reply.err.unwrap().code, "not_found");
 }
+
+/// Refused before the agent is even looked for, so no words reach the turn.
+#[tokio::test]
+async fn nobody_steers_a_members_turn_for_a_group() {
+    crate::crew::place::test_place_chat("steer-raka", "chat-steer-raka");
+    let reply = handle_steer_prompt(
+        "r1".into(),
+        &json!({ "agentId": "a", "sessionId": "chat-steer-raka", "text": "hi" }),
+        &Arc::new(AcpManager::new(vec![])),
+        &Arc::new(WsRelaySink::new()),
+    )
+    .await;
+    assert_eq!(reply.err.unwrap().code, "not_the_personal_chat");
+}

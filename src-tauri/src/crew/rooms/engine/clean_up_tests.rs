@@ -153,3 +153,38 @@ async fn a_host_that_stopped_while_it_deleted_goes_on_with_it() {
     host.crew.delete_group(GROUP).unwrap();
     until_deleted(&crew, &saved).await;
 }
+
+/// The member's own chat may run on the same agent, in the middle of a turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleting_a_group_ends_only_its_own_chat_on_a_shared_agent() {
+    let (host, saved) = with_a_chat_for_the_group().await;
+    let (agent, own) = (agent_of("ana"), chat_of("ana"));
+    host.acp
+        .install_agent_with_chats(agent.clone(), &[&own, FOR_GROUP], true);
+    host.crew.delete_group(GROUP).unwrap();
+    host.engine.start_queue(&tokio::runtime::Handle::current());
+    until_deleted(&host.crew, &saved).await;
+    assert_eq!(host.acp.agent_session_ids(&agent).await, Ok(vec![own]));
+}
+
+/// The agent can still act there, so the host has to know whose chat it is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_a_shared_agent_cannot_close_stays_known_until_that_agent_stops() {
+    let (host, saved) = with_a_chat_for_the_group().await;
+    let (agent, own) = (agent_of("ana"), chat_of("ana"));
+    let cancelled = host
+        .acp
+        .install_agent_with_chats(agent.clone(), &[&own, FOR_GROUP], false);
+    host.crew.delete_group(GROUP).unwrap();
+    host.engine.start_queue(&tokio::runtime::Handle::current());
+    let began = std::time::Instant::now();
+    while !cancelled.lock().iter().any(|chat| chat == FOR_GROUP) {
+        assert!(began.elapsed() < ROUND, "its turn goes on");
+        tokio::time::sleep(A_MOMENT).await;
+    }
+    tokio::time::sleep(A_MOMENT * 20).await;
+    assert!(host.crew.asks_for_its_place(FOR_GROUP));
+    assert!(saved.metadata(FOR_GROUP).is_ok());
+    assert!(host.acp.list_agents().contains(&agent));
+    assert!(!cancelled.lock().contains(&own));
+}
