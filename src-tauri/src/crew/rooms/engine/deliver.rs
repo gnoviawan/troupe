@@ -34,7 +34,8 @@ use crate::acp::{AgentId, SessionId};
 use crate::crew::asking::CannotAsk;
 use crate::crew::place::Place;
 use crate::crew::post::{self, StartError, Started};
-use crate::crew::rooms::model::{chat_turn_id, End, Turn, Wait, Waiting};
+use crate::crew::rooms::model::{chat_turn_id, Cause, End, Turn, Wait, Waiting};
+use crate::crew::skills::own_words;
 use crate::crew::MemberId;
 use crate::web::prompt_turn::complete_prompt_turn;
 
@@ -186,6 +187,7 @@ impl RoomsEngine {
             turn_id: chat_turn_id(&turn.id),
             origin: turn.cause.origin(),
             sent_for: Some(turn.sent_for()),
+            said: self.said(turn),
             max_wait: Duration::ZERO,
             still_wanted: None,
         };
@@ -200,6 +202,22 @@ impl RoomsEngine {
         )
         .await
         .map_err(refused)
+    }
+
+    /// What the user wrote for `turn`, when it answers a message of the user.
+    fn said(&self, turn: &Turn) -> Option<String> {
+        if turn.cause != Cause::Message || turn.group_id.is_none() {
+            return None;
+        }
+        let written = self.store.typed_text(&turn.request_id);
+        let written = written.unwrap_or_else(|error| {
+            log::warn!(
+                "[crew-rooms] who wrote turn {} is not known: {error}",
+                turn.id
+            );
+            None
+        });
+        written.as_deref().map(own_words)
     }
 
     /// Saves that `turn` begins, before any agent starts for it. When that

@@ -78,6 +78,7 @@ pub async fn ask(
         turn_id: format!("routine-ask-{}", uuid::Uuid::new_v4()),
         origin: TurnOrigin::User,
         sent_for: None,
+        said: None,
         max_wait,
         still_wanted: None,
     };
@@ -132,6 +133,7 @@ impl HostMemberChats {
                 kind: PromptOriginKind::Routine,
                 id: post.routine_id.to_string(),
             }),
+            said: None,
             max_wait: ROUTINE_BUSY_WAIT,
             still_wanted: None,
         };
