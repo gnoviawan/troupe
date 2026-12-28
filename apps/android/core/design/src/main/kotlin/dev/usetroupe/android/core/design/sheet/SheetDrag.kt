@@ -14,11 +14,14 @@ object SheetDrag {
     /** Pulled up past the rest edge, the sheet follows a fifth of the finger. */
     const val RUBBER_BAND = 0.2f
 
-    /** A release faster than this (dp/ms, downward) dismisses on its own. */
-    const val DISMISS_VELOCITY_DP_PER_MS = 0.11f
+    /** A release faster than this, downward, dismisses on its own. */
+    const val FLICK_DP_PER_S = 500f
 
-    /** A last move older than this at release is a hold, not a flick. */
-    const val STALE_VELOCITY_MS = 100L
+    /** A flick on the body counts from here: a quick scroll back to the top ends with a small pull. */
+    const val BODY_FLICK_FROM_DP = 24f
+
+    /** Past the distance, but on the way back up this fast: it stays. */
+    const val TURN_BACK_DP_PER_S = 150f
 
     /** The pull that dismisses: min(64dp, 15% of the sheet height). */
     const val DISMISS_DISTANCE_MAX_DP = 64f
@@ -41,21 +44,20 @@ object SheetDrag {
      *
      * @param offsetDp the sheet's offset at release (positive is down)
      * @param sheetHeightDp the sheet's height when the drag started
-     * @param velocityDpPerMs speed of the last move sample (positive is down)
-     * @param msSinceLastMove time from the last move sample to the release
+     * @param velocityDpPerS the finger's speed at release (positive is down); 0 after a hold
      * @param cancelled the gesture was cancelled by the system, never a dismiss
+     * @param flickFromDp the pull from which a flick counts
      */
     fun shouldDismiss(
         offsetDp: Float,
         sheetHeightDp: Float,
-        velocityDpPerMs: Float,
-        msSinceLastMove: Long,
+        velocityDpPerS: Float,
         cancelled: Boolean = false,
+        flickFromDp: Float = 0f,
     ): Boolean {
-        if (cancelled) return false
-        val velocity = if (msSinceLastMove > STALE_VELOCITY_MS) 0f else velocityDpPerMs
-        return offsetDp > dismissDistance(sheetHeightDp) ||
-            (velocity > DISMISS_VELOCITY_DP_PER_MS && offsetDp > 0f)
+        if (cancelled || offsetDp <= 0f) return false
+        return (velocityDpPerS > FLICK_DP_PER_S && offsetDp > flickFromDp) ||
+            (offsetDp > dismissDistance(sheetHeightDp) && velocityDpPerS > -TURN_BACK_DP_PER_S)
     }
 
     /** Scrim opacity factor while dragged: fades out as the sheet travels its own height. */
