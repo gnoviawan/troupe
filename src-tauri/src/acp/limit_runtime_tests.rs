@@ -76,3 +76,32 @@ fn a_session_is_gone_only_when_no_later_try_can_open_it() {
         "the log reads as before"
     );
 }
+
+#[test]
+fn only_an_answer_of_the_agent_may_mean_that_the_session_is_lost() {
+    let is_unexplained = |resume: &str, load: &str| {
+        let failed = ReopenFailure {
+            resume: resume.to_string(),
+            load: load.to_string(),
+        };
+        failed.is_unexplained()
+    };
+    let refused = "Internal error";
+    let no_resume = "agent does not support session/resume";
+    let missing = "ACP_RESOURCE_NOT_FOUND: Resource not found";
+    assert!(is_unexplained(refused, refused));
+    assert!(is_unexplained(no_resume, refused));
+    assert!(is_unexplained(missing, refused));
+    for other in [
+        "session/load timed out after 60s",
+        "agent thread is no longer running",
+        "agent thread dropped the reply",
+        "Incoming transport closed",
+        "unknown agent: a-1",
+        "ACP_PROVIDER_SESSION_LIMIT: Try again later",
+        "ACP_AUTH_REQUIRED: Authentication required",
+    ] {
+        assert!(!is_unexplained(refused, other), "{other}");
+        assert!(!is_unexplained(other, refused), "{other}");
+    }
+}

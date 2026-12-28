@@ -390,10 +390,13 @@ async fn a_chat_that_keeps_failing_to_open_gets_a_new_one() {
     let chat = shop.turn("ana", opened).await;
     shop.stop_agents().await;
 
-    // A sign-in says nothing about the session, however often it is asked for.
-    std::fs::write(&shop.refusal, "-32000").unwrap();
-    for _ in 0..3 {
-        assert!(shop.open("ana", &place).await.is_err());
+    // A sign-in says nothing about the session, however often it is asked for,
+    // and an agent that ends says nothing at all.
+    for refusal in ["-32000", "exit"] {
+        std::fs::write(&shop.refusal, refusal).unwrap();
+        for _ in 0..3 {
+            assert!(shop.open("ana", &place).await.is_err(), "{refusal}");
+        }
     }
     std::fs::write(&shop.refusal, "-32603").unwrap();
     for _ in 0..2 {

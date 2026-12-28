@@ -76,15 +76,18 @@ fn is_tombstone(db: &Connection, column: &str, value: &str) -> Result<bool> {
 /// Who may know the message: every member with a turn that started after it was
 /// posted, on this message or on another, because a turn is told what is new in
 /// the group ([`RoomStore::recent`]). A member who still has this message to
-/// answer was not told it with anything else. A turn that was taken and then
-/// failed counts, also when its chat may not have got it: nobody can tell.
+/// answer for the first time was not told it with anything else. A turn that
+/// began and then failed counts, also when its chat may not have got it: nobody
+/// can tell. One that ended before it began does not.
 fn readers(tx: &Transaction<'_>, group: &str, message: &str, posted: i64) -> Result<Vec<PostedBy>> {
     let mut query = tx.prepare_cached(
         "SELECT member_id, member_name FROM entry
-         WHERE group_id = ?1 AND kind = 'turn' AND start_rev > ?2 AND state <> 'queued'
+         WHERE group_id = ?1 AND kind = 'turn' AND start_rev > ?2
+         AND (state = 'running' OR (state <> 'queued' AND started_at IS NOT NULL))
          AND member_id NOT IN (
              SELECT member_id FROM entry
-             WHERE request_id = ?3 AND kind = 'turn' AND state = 'queued')
+             WHERE request_id = ?3 AND kind = 'turn' AND state = 'queued'
+             AND cause = 'message' AND retry_of IS NULL)
          GROUP BY member_id ORDER BY MIN(seq)",
     )?;
     let readers = query

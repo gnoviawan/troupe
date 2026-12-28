@@ -12,7 +12,7 @@ use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
 use crate::acp::claude_limit::decide::{first_with_room, rank_alternatives, Candidate};
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::manager::{
-    is_reopen_unsupported, HostMove, LaunchRecipe, ACP_RESOURCE_NOT_FOUND_PREFIX,
+    is_reopen_unsupported, is_unanswered, HostMove, LaunchRecipe, ACP_RESOURCE_NOT_FOUND_PREFIX,
 };
 use crate::acp::{AcpManager, LaunchChat, SpawnScope};
 use crate::logging::redact_session_id;
@@ -243,6 +243,17 @@ impl ReopenFailure {
     pub(crate) fn session_is_gone(&self) -> bool {
         [&self.resume, &self.load].into_iter().all(|error| {
             error.starts_with(ACP_RESOURCE_NOT_FOUND_PREFIX) || is_reopen_unsupported(error)
+        })
+    }
+
+    /// Whether the agent refused without a reason that the host knows, so it may
+    /// have lost the session. A call without an answer does not say that, nor
+    /// does a reason with a tag of its own, a service at its limit for example.
+    pub(crate) fn is_unexplained(&self) -> bool {
+        [&self.resume, &self.load].into_iter().all(|error| {
+            let has_other_reason =
+                error.starts_with("ACP_") && !error.starts_with(ACP_RESOURCE_NOT_FOUND_PREFIX);
+            !has_other_reason && !is_unanswered(error)
         })
     }
 }

@@ -25,7 +25,7 @@ use std::time::Duration;
 use agent_client_protocol::schema::v1::StopReason;
 use tokio_util::sync::CancellationToken;
 
-use super::{log_turn, Outcome, RoomsEngine, MAX_RUN};
+use super::{log_turn, now, Outcome, RoomsEngine, MAX_RUN};
 use crate::acp::host_mcp::chat_reader::turn_reply;
 use crate::acp::{AgentId, SessionId};
 use crate::crew::asking::CannotAsk;

@@ -169,7 +169,7 @@ pub(super) async fn open(
         let is_lost = match owner_for_send(acp, &chat).await {
             Ok(_) => false,
             Err(RecoverError::SessionGone) => true,
-            Err(RecoverError::NotRestored(_))
+            Err(RecoverError::NotRestored)
                 if store.failed_opens.failed(&chat.0, Instant::now()) =>
             {
                 true
@@ -202,7 +202,7 @@ pub(super) async fn open(
 fn no_agent(error: &RecoverError) -> StartError {
     match error {
         RecoverError::NoRoom => StartError::NoRoom,
-        RecoverError::SessionGone | RecoverError::NotRestored(_) | RecoverError::Failed(_) => {
+        RecoverError::SessionGone | RecoverError::NotRestored | RecoverError::Failed(_) => {
             StartError::Unavailable("chat_unavailable")
         }
     }

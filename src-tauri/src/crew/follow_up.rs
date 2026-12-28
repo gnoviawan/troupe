@@ -109,7 +109,9 @@ fn is_opened_for_edits(store: &CrewStore, session: &str) -> bool {
 /// Gives `chat` an agent again, when there is a free place for it.
 async fn open_for_an_edit(acp: &AcpManager, store: &CrewStore, chat: &SessionId) -> Result<(), RecoverError> {
     let _room = store.room_of_chat(acp, &chat.0).await.map_err(|NoRoom| RecoverError::NoRoom)?;
-    owner_for_send(acp, chat).await.map(|_| ())
+    owner_for_send(acp, chat).await?;
+    store.failed_opens.forget(&chat.0);
+    Ok(())
 }
 
 /// Hand the edit to its chat as soon as the chat can take a turn. `None` when
@@ -141,7 +143,7 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
                 // The work the edit belongs to cannot go on.
                 Err(RecoverError::SessionGone) => return Some(FollowUp::NotDelivered),
                 Err(RecoverError::NoRoom) => open_at = Instant::now() + PLACE_RETRY,
-                Err(RecoverError::NotRestored(_) | RecoverError::Failed(_)) => {
+                Err(RecoverError::NotRestored | RecoverError::Failed(_)) => {
                     open_at = Instant::now() + OPEN_RETRY;
                     if !refused {
                         refused = true;

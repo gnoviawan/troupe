@@ -78,8 +78,8 @@ mod discard_empty;
 mod end_chat;
 mod exit;
 pub(crate) use gates::{
-    gate_mcp_servers, is_claude_agent_acp, is_reopen_unsupported, ApiKey, AuthCredential, ConfigOptionValue,
-    GatewayAuthInput, SubagentSessions,
+    gate_mcp_servers, is_claude_agent_acp, is_reopen_unsupported, is_unanswered, ApiKey, AuthCredential,
+    ConfigOptionValue, GatewayAuthInput, SubagentSessions,
 };
 mod handover;
 mod history;
