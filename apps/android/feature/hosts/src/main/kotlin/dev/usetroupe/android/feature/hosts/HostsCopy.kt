@@ -39,7 +39,6 @@ object HostsCopy {
     // --- Host picker ----------------------------------------------------------
     /** `remote-access-copy.ts` `picker.title`. */
     const val PICKER_TITLE = "Computers"
-    const val RESUMING_CHAT = "Resuming chat…"
 
     /** `remote-access-copy.ts` `picker.thisWindow`. */
     const val PICKER_THIS_WINDOW = "This window"

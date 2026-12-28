@@ -1,5 +1,5 @@
-# U02: the shell. The app opens on Home (the Chats tab): the computer chip, search, the
-# avatar, the project chips, one chat list across projects, the composer and the tab
+# U02: the shell. The app opens on Home (the Chats tab): the header (what it shows
+# and the computer), search, the avatar, the project chips, one chat list across projects, the composer and the tab
 # bar (Chats, Terminal, Files, GitHub). A chat opens full screen under its own top bar.
 # Pass screenshots:
 # - shell-home; tab-terminal (the Terminal tab, U07b, with its New terminal button),
@@ -40,27 +40,27 @@ appId: ${APP_ID}
 - startRecording: U02-review
 - takeScreenshot: shell-home
 
-# Tabs: Terminal, Files and GitHub each open their own tab under the active project's chip
+# Tabs: Terminal, Files and GitHub each open their own tab under the active project's header
 # (terminal, files-git and github cover them). Chats is Home again.
 - tapOn: "Terminal"
 - extendedWaitUntil:
     visible: "New terminal"
     timeout: 15000
-- assertVisible: "Project .*, switch project"
+- assertVisible: "(?s).+\\. .+\\. Change"
 - takeScreenshot: tab-terminal
 - tapOn: "Files"
 - extendedWaitUntil:
-    visible: "More file actions"
+    visible: "More for files"
     timeout: 10000
 - takeScreenshot: tab-files
 - tapOn: "GitHub"
 - extendedWaitUntil:
-    visible: "More GitHub actions"
+    visible: "More for GitHub"
     timeout: 10000
 - takeScreenshot: tab-github
 - tapOn: "Chats.*"
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 10000
 - takeScreenshot: tab-chats
 
@@ -72,7 +72,7 @@ appId: ${APP_ID}
 - takeScreenshot: settings-avatar
 - back
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 10000
 
 # Needs you: the fixture's chat waits on a permission. Its row heads Home and the Chats tab
@@ -91,7 +91,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "More options"
     timeout: 30000
-- assertNotVisible: "(?s).*switch computer.*"
+- assertNotVisible: "Search chats"
 - extendedWaitUntil:
     visible: "Allow once"
     timeout: 30000
@@ -154,22 +154,22 @@ appId: ${APP_ID}
     commands:
       - back
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 10000
 - assertNotVisible: "More options"
 - takeScreenshot: back-chat
 - tapOn: "Files"
 - extendedWaitUntil:
-    visible: "More file actions"
+    visible: "More for files"
     timeout: 10000
 - back
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 10000
 - takeScreenshot: back-tab
 - back
 - extendedWaitUntil:
-    notVisible: "(?s).*switch computer.*"
+    notVisible: "Search chats"
     timeout: 10000
 - takeScreenshot: back-exit
 # A relaunch comes back on the shell. The app reopens the last chat it showed (the restored

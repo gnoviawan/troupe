@@ -128,6 +128,9 @@ class AgentsRepository(
         openedOn[chat] = agent
     }
 
+    /** Whether this phone started or opened [chat] on an agent, which may be gone by now. */
+    internal fun hasOpened(chat: SessionId): Boolean = chat in openedOn
+
     /** The account [agent] runs on, when this phone knows it. It never changes while the agent lives. */
     internal fun accountOf(agent: AgentId): AccountId? = accounts.value[agent]
 

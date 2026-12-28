@@ -2,7 +2,6 @@ package dev.usetroupe.android.feature.hosts
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -144,13 +143,6 @@ class HostsScreensScreenshotTest {
 
     @Test
     fun aPairedConnecting() = capture("a_paired_connecting_dark") { PairedScreen(HostsFakes.pairedConnecting) {} }
-
-    @Test
-    fun aReconnectingStrip() = capture("a_reconnecting_strip_dark") {
-        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)) {
-            ReconnectStrip(HostsFakes.reconnectStrip, {})
-        }
-    }
 
     @Test
     fun aOffline() = capture("a_offline_dark") { OfflineHostScreen(HostsFakes.offlineScreen) {} }

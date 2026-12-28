@@ -202,7 +202,7 @@ class AppRoutesScreenshotTest {
     fun projectsSheet() {
         val (hosts, sessions) = connected()
         val app = App(hosts, sessions)
-        show(app, "05_projects_sheet_dark") { app.vms.shell.onEvent(ShellEvent.OpenProjects) }
+        show(app, "05_projects_sheet_dark") { app.vms.shell.onEvent(ShellEvent.OpenScope()) }
     }
 
     @Test
