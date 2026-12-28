@@ -16,7 +16,7 @@ const HOUR: i64 = 60 * MIN;
 const DAY: i64 = 24 * HOUR;
 
 /// Six teammates who have worked here for a while, and Shop team.
-fn crew(s: &mut State) {
+pub(super) fn crew(s: &mut State) {
     super::shell_scene(s);
     s.layout.record.rail_width = 248.0;
     let member = |id: &str, name: &str, face: &str, job: &str| {

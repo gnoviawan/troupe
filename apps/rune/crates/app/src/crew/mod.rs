@@ -365,6 +365,11 @@ mod work_view;
 mod works;
 mod works_card;
 mod works_scenes;
+mod works_today;
+mod works_today_scenes;
+pub use works_today_scenes::{today_until_light_scene, today_until_needs_scene, today_until_scene};
+#[cfg(test)]
+pub(crate) use works_today_scenes::{cafes as until_cafes, day_of as until_day};
 pub use works_scenes::{
     code_until_scene, group_until_scene, until_between_scene, until_done_scene, until_done_unchecked_scene, until_last_look_scene,
     until_left_scene, until_offer_light_scene, until_offer_rounds_scene, until_offer_scene, until_proof_scene, until_working_many_scene,
@@ -642,6 +647,7 @@ pub fn shell_scene(s: &mut State) {
     s.crew.groups.clear();
     s.crew_ui.approvals.heard = model::crew_requests::Heard::Answer;
     s.rail.live.heard = model::crew_requests::Heard::Answer;
+    s.crew_ui.works.heard = model::crew_requests::Heard::Answer;
     s.crew_ui.hand_offs.hear(model::crew_requests::Heard::Answer);
     s.crew.enter(CrewPage::Today);
 }
