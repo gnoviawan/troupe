@@ -772,7 +772,7 @@ fn both_questions_name_the_routines_that_look_into_the_app() {
     let asked = |build: fn(&mut State), names: &[&str]| {
         let mut s = scene(build);
         crew::checks_gmail(&mut s, names);
-        texts(&runtime_with(s, PHONE)).into_iter().find(|t| t.contains("your chats in Code")).expect("the question")
+        texts(&runtime_with(s, PHONE)).into_iter().find(|t| t.starts_with("This ") && t.contains("your chats in Code")).expect("the question")
     };
     let remove = |names: &[&str]| asked(crew::apps_remove_scene, names);
     assert!(remove(&[]).ends_with("may still use it for a while."), "a routine without an app is not named");
