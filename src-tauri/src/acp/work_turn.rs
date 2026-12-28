@@ -39,6 +39,20 @@ impl WorkTurn {
     pub fn becomes(&self, turn: String) {
         *self.0.lock() = Some(turn);
     }
+
+    /// What a sub-agent works for that was done with this and got `more` to do.
+    /// It cannot refuse that here, but when this has it ask, it does not stop
+    /// asking. Changes nothing: another sub-agent that still runs may share
+    /// this.
+    pub(crate) fn then(&self, more: &Self) -> Self {
+        let takes = match More::of(self.get().as_deref(), more.get().as_deref()) {
+            More::Same => false,
+            More::Replaces => true,
+            More::Apart => more.asking().is_some() || self.asking().is_none(),
+        };
+        let work = if takes { more } else { self };
+        work.clone()
+    }
 }
 
 /// What more to do makes of the work a sub-agent has. That counts for one turn

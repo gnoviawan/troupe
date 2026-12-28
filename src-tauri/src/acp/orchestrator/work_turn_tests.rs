@@ -22,7 +22,7 @@ pub(super) fn rooms(dir: &std::path::Path, chat: &str) -> (Arc<RoomsEngine>, Arc
 }
 
 /// The same for `crew`, which gets that member: `ana`.
-pub(super) fn rooms_of(
+pub(crate) fn rooms_of(
     crew: &Arc<CrewStore>,
     dir: &std::path::Path,
     chat: &str,
@@ -244,7 +244,7 @@ async fn a_run_on_an_unknown_agent_gets_no_work_a_member_began_by_itself() {
 }
 
 /// A turn of `group`, as the chat of `ana` names it.
-fn turn_of(crew: &CrewStore, rooms: &RoomsEngine, group: &str) -> String {
+pub(crate) fn turn_of(crew: &CrewStore, rooms: &RoomsEngine, group: &str) -> String {
     let hire = crew.state().member("ana").unwrap().created_at;
     let target = Target {
         member_id: "ana".to_string(),

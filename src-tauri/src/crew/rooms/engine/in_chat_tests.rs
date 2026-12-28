@@ -222,14 +222,18 @@ async fn a_helper_works_for_the_turn_that_started_it() {
     // group asks or not.
     host.chat_ends("own-1");
     sink.note_prompt_accepted(&chat, Some(&in_group), TurnOrigin::Host);
-    for (helper, approvals) in [
-        ("of-own", SubagentApprovals::Ask),
-        ("also-own", SubagentApprovals::AllowAll),
+    for (helper, approvals, for_group) in [
+        ("of-own", SubagentApprovals::Ask, 3),
+        ("also-own", SubagentApprovals::AllowAll, 4),
     ] {
         host.set_group_approvals(approvals);
         same.end_subagent(helper).unwrap();
         same.resume_subagent(helper).unwrap();
         assert_eq!(same.subagent_work(helper), group, "{helper}");
+        // With `native` and `nested`, which still run.
+        let mut at_work = sink.helpers_of(&chat);
+        at_work.retain(|turn| *turn == in_group);
+        assert_eq!(at_work.len(), for_group, "{helper}");
     }
 
     // Then the group does not ask, but the member's own idea does. Once the

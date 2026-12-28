@@ -2405,7 +2405,10 @@ in the group. It stays that turn:
   - One that works for a group or in such work keeps counting for it when the member's own
     chat gives it more.
   - A `subagent_start` one that still works for one of them takes nothing that is for another
-    (`busy`). A native one takes it, and counts for it unless it would then no longer ask.
+    (`busy`).
+  - A native one that runs again after it was done takes any work, and counts for it unless it
+    would then no longer ask. One that another sub-agent started counts for what that one works
+    for, not for what the chat does by then, and never changes what that one works for.
   - A `subagent_start` one that was done counts for the turn that gives it more, whatever that
     is for;
 - in the turn that delivers an edited draft (`crew_request_edit`).

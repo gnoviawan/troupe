@@ -151,6 +151,8 @@ mod legacy_model_switch_tests;
 #[cfg(test)]
 mod native_subagents_loop_tests;
 #[cfg(test)]
+mod native_subagent_work_tests;
+#[cfg(test)]
 mod native_subagents_tests;
 #[cfg(test)]
 mod subagent_settle_tests;

@@ -42,7 +42,7 @@ mod wake;
 mod worktree;
 
 #[cfg(test)]
-mod work_turn_tests;
+pub(crate) mod work_turn_tests;
 
 #[cfg(test)]
 pub(crate) use engine::engine_with_installed;
