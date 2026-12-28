@@ -74,6 +74,18 @@ impl State {
             })
     }
 
+    /// The model drops the words of a closed chat, and the host does not say when it opens one
+    /// again: for a routine, an idea or another device. The prompt is the first sign of it.
+    pub(crate) fn follow_host_turn(&mut self, event: &WsEvent) {
+        let Some(id) = event.sid.as_deref().filter(|_| event.kind == WsEventType::UserPrompt) else { return };
+        let chat = &self.session.chat;
+        let closed = chat.acp.sessions.get(id).is_some_and(|s| s.status == SessionStatus::Closed && s.replaying().is_none());
+        let shown = chat.acp.book.history_watermarks.get(id).copied().unwrap_or(0.0);
+        if closed && chat.loaded.contains(id) && !self.chat_reopening(id) && event.seq as f64 > shown {
+            self.open_for_host_turn(id);
+        }
+    }
+
     /// Keeps an event that has to wait for the reopen of its chat; any other comes back.
     pub(crate) fn hold_for_reopen(&mut self, event: WsEvent) -> Option<WsEvent> {
         let held = &self.session.chat.held_events;

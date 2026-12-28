@@ -35,6 +35,10 @@ pub struct OpenHistoryOptions {
     /// Reload: never reuse the agent the chat ran on.
     #[serde(default)]
     pub force_new_agent: bool,
+    /// Start no agent. The chat is live again only when an agent on the host has it. With none
+    /// it shows its history and stays stopped.
+    #[serde(default)]
+    pub attach_only: bool,
     /// The MCP servers to reopen with; `None` picks the registry's.
     #[serde(default)]
     pub mcp_servers: Option<Vec<Value>>,
@@ -259,6 +263,8 @@ impl State {
             .and_then(|id| book.opens.get_mut(id))
             .filter(|open| open.generation == current)
         {
+            // Who wants to write needs an agent, also in an open that began without one.
+            open.options.attach_only &= options.is_some_and(|options| options.attach_only);
             return open.waiters.push(waiter);
         }
         self.invalidate_session_reopen(&session_id);

@@ -262,7 +262,7 @@ impl State {
                 self.suppress_queue_flush.insert(session_id.clone(), Value::Bool(true));
             }
         }
-        let options = OpenHistoryOptions { force_new_agent: true, mcp_servers: None };
+        let options = OpenHistoryOptions { force_new_agent: true, ..Default::default() };
         self.open_history_for(session_id, Some(options), OpenWaiter::Restart(run.id), fx);
     }
 

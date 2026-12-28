@@ -473,6 +473,7 @@ impl State {
         {
             self.first_send_accepted(turn);
         }
+        self.follow_host_turn(&event);
         if let Some(event) = self.hold_for_reopen(event) {
             self.apply_chat_event(event);
         }

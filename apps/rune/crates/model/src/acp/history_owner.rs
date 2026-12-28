@@ -31,11 +31,11 @@ impl State {
         }
         let meta = &open.payload["metadata"];
         // An idle chat of Code asks nobody: opening it again puts it back on its own model.
-        if !open.options.force_new_agent
+        let asks = !open.options.force_new_agent
             && (open.turn_live || open.owner_refused || meta["crew"] == json!(true))
             && text(meta, "agentConfigId").is_some()
-            && text(meta, "cwd").is_some_and(|cwd| !cwd.trim().is_empty())
-        {
+            && text(meta, "cwd").is_some_and(|cwd| !cwd.trim().is_empty());
+        if asks || open.options.attach_only {
             fx.push(Effect::ListHostAgents { open: id });
         } else {
             self.finish_history_owner_lookup(id, false, false, fx);
@@ -206,6 +206,11 @@ impl State {
         if let Some(open) = self.book.history.opens.get_mut(&id) {
             open.owner_connected = owner_connected;
             open.live_agent = agent_id;
+        }
+        // A message that waits for the chat needs an agent after all.
+        let queue = self.prompt_queues.get(&open.session_id);
+        if open.options.attach_only && !owner_connected && queue.is_none_or(Vec::is_empty) {
+            return self.finish_open(id, None, fx);
         }
         match (
             owner_connected,

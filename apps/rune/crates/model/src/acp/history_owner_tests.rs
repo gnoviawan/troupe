@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 use super::history::OpenId;
 use super::reuse_key::agent_reuse_key;
-use super::{step, Effect, Env, Event, OpenHistoryRequest, State};
+use super::{step, Effect, Env, Event, OpenHistoryOptions, OpenHistoryRequest, State};
 use crate::Ids;
 
 struct Counter;
@@ -61,6 +61,12 @@ fn answer_read(state: &mut State, fx: Vec<Effect>, payload: Value) -> Vec<Effect
 }
 /// The open of a chat with this in its metadata, up to the answer with its history.
 fn open_chat(extra: Value, options: Value) -> (State, Vec<Effect>) {
+    open_chat_how(None, extra, options)
+}
+fn attach_only() -> Option<OpenHistoryOptions> {
+    Some(OpenHistoryOptions { attach_only: true, ..Default::default() })
+}
+fn open_chat_how(how: Option<OpenHistoryOptions>, extra: Value, options: Value) -> (State, Vec<Effect>) {
     let mut state = State::default();
     state.agent_configs.push(
         serde_json::from_value(json!({
@@ -70,7 +76,7 @@ fn open_chat(extra: Value, options: Value) -> (State, Vec<Effect>) {
     );
     let fx = run(
         &mut state,
-        Event::OpenHistorySession(OpenHistoryRequest("s1".into(), None, 7)),
+        Event::OpenHistorySession(OpenHistoryRequest("s1".into(), how, 7)),
     );
     let fx = answer_read(&mut state, fx, payload(extra, options, json!([])));
     (state, fx)
@@ -268,6 +274,59 @@ fn finish_spawn_and_expect_resume(state: &mut State, fx: Vec<Effect>) -> Effect 
 #[test]
 fn no_owner_falls_back_to_resume() {
     let (mut state, id) = opening(false);
+    let fx = listed(&mut state, id, json!([]));
+    finish_spawn_and_expect_resume(&mut state, fx);
+}
+/// The open of a chat outside Crew that starts no agent, up to the owner lookup.
+fn attaching(turn_live: bool) -> (State, OpenId) {
+    let (state, fx) = open_chat_how(attach_only(), json!({ "turnActive": turn_live }), json!([]));
+    let id = lookup(&fx).expect("the host is asked who has it, also when it is idle");
+    (state, id)
+}
+#[test]
+fn an_attach_takes_the_agent_that_has_the_chat() {
+    for turn_live in [true, false] {
+        let (mut state, id) = attaching(turn_live);
+        let fx = listed(&mut state, id, owners("config"));
+        assert_attached(&state, &fx);
+        assert_eq!(state.sessions["s1"].active_turn, turn_live);
+    }
+}
+#[test]
+fn an_attach_without_an_owner_starts_no_agent() {
+    for turn_live in [true, false] {
+        let (mut state, id) = attaching(turn_live);
+        let fx = listed(&mut state, id, json!([]));
+        assert!(
+            !fx.iter().any(|e| matches!(
+                e,
+                Effect::SpawnAgent { .. } | Effect::ResumeSession { .. } | Effect::LoadSession { .. }
+            )),
+            "{fx:?}"
+        );
+        assert!(fx.iter().any(|e| matches!(e, Effect::ActionResolved { request: 7, .. })));
+        assert!(!state.history_opening("s1"));
+        let chat = &state.sessions["s1"];
+        assert_eq!(chat.status, super::types::SessionStatus::Closed);
+        assert_eq!((chat.active_turn, &chat.last_error), (false, &Some(None)), "it is no failure");
+    }
+}
+#[test]
+fn a_message_sent_during_an_attach_gets_an_agent() {
+    let (mut state, id) = attaching(false);
+    run(&mut state, Event::SendPrompt("s1".into(), "hello".into()));
+    let fx = listed(&mut state, id, json!([]));
+    finish_spawn_and_expect_resume(&mut state, fx);
+}
+#[test]
+fn an_open_to_write_gets_its_agent_whichever_of_the_two_came_first() {
+    let (mut state, id) = attaching(false);
+    run(&mut state, Event::OpenHistorySession(OpenHistoryRequest("s1".into(), None, 8)));
+    let fx = listed(&mut state, id, json!([]));
+    finish_spawn_and_expect_resume(&mut state, fx);
+
+    let (mut state, id) = opening(false);
+    run(&mut state, Event::OpenHistorySession(OpenHistoryRequest("s1".into(), attach_only(), 8)));
     let fx = listed(&mut state, id, json!([]));
     finish_spawn_and_expect_resume(&mut state, fx);
 }

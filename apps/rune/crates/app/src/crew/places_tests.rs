@@ -1,16 +1,22 @@
 //! Where a chat of the crew shows: with a chat per group in the crew view, and as before without.
 
+use client::ws::{Command, Output};
 use model::crew::{CrewPage, WorkspaceMode};
 use model::notify::chat::Event as ChatEvent;
 use model::notify::Target;
 use rune::Runtime;
 use serde_json::{json, Value};
+use troupe_protocol::ws::WsRequestType;
 
 use super::Way;
+use crate::chat_follows_tests::hear;
+use crate::chat_restore_tests::{read_of, row};
 use crate::crew::rail_marks::member_waiting;
 use crate::crew::today::things_waiting;
 use crate::crew::work_scenes::{asking, brought, waiting};
 use crate::crew_approvals_tests::{ledger, requests_frame};
+use crate::history_relink_tests::owner_call;
+use crate::host::Host;
 use crate::tests::{present, runtime_with, tap, tap_settled};
 use crate::{crew, State};
 
@@ -311,6 +317,37 @@ fn a_members_work_is_read_and_answered_and_leads_back_to_its_turn() {
         assert!(!present(&rt, "crew-work") && present(&rt, "crew-group-turn-t-raka"));
         assert_eq!(rt.state.work_chat(), None);
     }
+}
+
+/// How many agents the app starts to open this chat, which has none on the host.
+fn agents_to_open(chat: &str) -> usize {
+    let mut s = scene(asking);
+    s.session.host = Some(Host::quiet());
+    let held = &mut s.session.chat;
+    held.loaded.remove(chat);
+    held.acp.sessions.remove(chat);
+    held.acp.messages.remove(chat);
+    let config = json!({"id": "claude", "name": "Claude", "command": "claude"});
+    held.acp.agent_configs = vec![config.as_object().cloned().expect("a config")];
+    s.restore_chat(chat);
+    let call = read_of(&s, chat).expect("its history is read");
+    let history = json!({
+        "metadata": {"id": chat, "crew": true, "agentId": "gone", "agentConfigId": "claude", "cwd": "/work",
+            "lastSeq": 2, "logEpoch": "e1", "turnActive": false},
+        "messages": [row("m1", "user", 1), row("m2", "agent", 2)],
+    });
+    hear(&mut s, Output::Reply { call, result: Ok(Some(history)) });
+    let call = owner_call(&s).expect("the host is asked who has it");
+    hear(&mut s, Output::Reply { call, result: Ok(Some(json!([]))) });
+    assert_eq!(s.session.chat.acp.messages[chat].len(), 2, "it can be read");
+    let started = |c: &&Command| matches!(c, Command::Call { kind: WsRequestType::SpawnAgent, .. });
+    s.session.sync.sent.iter().filter(started).count()
+}
+
+#[test]
+fn a_chat_that_is_only_to_read_opens_without_an_agent() {
+    assert_eq!(agents_to_open(CHAT), 0, "Raka's work in the group");
+    assert_eq!(agents_to_open("crew-raka"), 1, "his own chat, where the person writes");
 }
 
 /// The chat's own prompt, which offers the AI's own "Always allow".

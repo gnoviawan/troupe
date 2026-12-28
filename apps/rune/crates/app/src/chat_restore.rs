@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::acp::types::SessionStatus;
-use model::acp::{Effect, Event, OpenHistoryRequest};
+use model::acp::{Effect, Event, OpenHistoryOptions, OpenHistoryRequest};
 use model::workspace::{PaneNode, Tab};
 use rune::{El, col, text};
 use theme::Tokens;
@@ -63,6 +63,8 @@ enum Why {
     AutoResume(String),
     /// A press that opens a stopped chat.
     Open,
+    /// A turn that began in a stopped chat on the host.
+    HostTurn,
 }
 
 #[derive(Default)]
@@ -265,9 +267,8 @@ impl State {
         self.session.chat.requested.insert(session_id.to_owned());
         self.session.chat.restore.errors.remove(session_id);
         self.session.chat.restore.started.insert(session_id.to_owned(), self.now);
-        let request = self.open_request(Why::Restore(session_id.to_owned()));
         log::info!("[chat] restore a chat tab");
-        self.acp_step(Event::OpenHistorySession(OpenHistoryRequest(session_id.to_owned(), None, request)));
+        self.open_on_screen(session_id, Why::Restore(session_id.to_owned()));
     }
 
     /// The failed restore's Retry (`retryRehydrate`).
@@ -307,6 +308,12 @@ impl State {
                 if let Some(message) = rejected {
                     log::warn!("[chat] opening a stopped chat failed: {message}");
                     self.toasts.push(self.now, ui::overlay::ToastKind::Error, OPEN_FAILED, None);
+                }
+            }
+            // Nobody here asked for it, so nobody is told.
+            Some(Why::HostTurn) => {
+                if let Some(message) = rejected {
+                    log::warn!("[chat] a turn of a stopped chat cannot be followed: {message}");
                 }
             }
             None => {}
@@ -413,8 +420,25 @@ impl State {
             return;
         }
         log::info!("[chat] reopen a stopped chat on open");
-        let request = self.open_request(Why::Open);
-        self.acp_step(Event::OpenHistorySession(OpenHistoryRequest(session_id.to_owned(), None, request)));
+        self.open_on_screen(session_id, Why::Open);
+    }
+
+    /// Opens a chat for whoever looks at it. One that is only to read needs no agent for that.
+    fn open_on_screen(&mut self, session_id: &str, why: Why) {
+        self.open_from_history(session_id, self.crew.only_to_read(session_id), why);
+    }
+
+    /// A turn began on the host in a chat that is stopped here. The chat goes on with the agent
+    /// that runs it. It starts none, because the turn can be an old one that a new link replays.
+    pub(crate) fn open_for_host_turn(&mut self, session_id: &str) {
+        log::info!("[chat] the host began a turn in a stopped chat; opening it again");
+        self.open_from_history(session_id, true, Why::HostTurn);
+    }
+
+    fn open_from_history(&mut self, session_id: &str, attach_only: bool, why: Why) {
+        let request = self.open_request(why);
+        let options = OpenHistoryOptions { attach_only, ..Default::default() };
+        self.acp_step(Event::OpenHistorySession(OpenHistoryRequest(session_id.to_owned(), Some(options), request)));
     }
 
     /// `startAutoResume`: the first keystroke or a send into a resumable stopped chat reopens
@@ -430,8 +454,7 @@ impl State {
         // An open already in flight (a rail click) takes this request as one more waiter, so
         // its end settles the automatic resume too and nothing is read twice.
         log::info!("[chat] resume a stopped chat on user input");
-        let request = self.open_request(Why::AutoResume(session_id.to_owned()));
-        self.acp_step(Event::OpenHistorySession(OpenHistoryRequest(session_id.to_owned(), None, request)));
+        self.open_from_history(session_id, false, Why::AutoResume(session_id.to_owned()));
     }
 
     /// The automatic resume's open ended: a chat still stopped records why, so the stopped
