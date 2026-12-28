@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,6 +37,7 @@ import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeColors
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.largeText
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.SheetSwitchRow
 import dev.usetroupe.android.feature.chat.composer.ChangesRequest
@@ -114,7 +116,7 @@ private fun ConnectorRow(row: ConnectorRowUi, movable: Boolean, canRepair: Boole
             }
             else -> null
         },
-        modifier = Modifier.testTag("connector-${row.name}"),
+        modifier = Modifier.heightIn(min = 56.dp).testTag("connector-${row.name}"),
     )
 }
 
@@ -192,15 +194,13 @@ internal fun RestartFooter(restart: RestartUi, onEvent: (ConnectorEvent) -> Unit
         }
         return
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        FooterText(
-            when (restart) {
-                is RestartUi.Ready -> KEEPS_OLD
-                is RestartUi.Blocked -> "$KEEPS_OLD ${restart.reason}"
-                RestartUi.Restarting -> "Restarting this chat…"
-            },
-            Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-        )
+    val words = when (restart) {
+        is RestartUi.Ready -> KEEPS_OLD
+        is RestartUi.Blocked -> "$KEEPS_OLD ${restart.reason}"
+        RestartUi.Restarting -> "Restarting this chat…"
+    }
+    val spoken = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+    val button = @Composable {
         if (restart is RestartUi.Ready) {
             TroupeButton(
                 text = "Restart chat",
@@ -209,6 +209,17 @@ internal fun RestartFooter(restart: RestartUi, onEvent: (ConnectorEvent) -> Unit
                 size = TroupeButtonSize.PhoneSmall,
                 modifier = Modifier.testTag("connectors-restart"),
             )
+        }
+    }
+    if (largeText()) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FooterText(words, spoken)
+            button()
+        }
+    } else {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            FooterText(words, spoken.weight(1f))
+            button()
         }
     }
 }

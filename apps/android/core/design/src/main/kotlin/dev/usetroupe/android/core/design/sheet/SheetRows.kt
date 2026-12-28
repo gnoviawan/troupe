@@ -263,7 +263,7 @@ fun SheetRow(
  * words with On or Off. [reason] says why it does not move ("This phone can only watch").
  *
  * @param dimmed what it switches does nothing here; [subtitle] says why, and the switch still moves
- * @param action a small button before the switch that repairs what is wrong: "Sign in"
+ * @param action a small button that repairs what is wrong ("Sign in"): before the switch, or under the words when the text is large
  */
 @Composable
 fun SheetSwitchRow(
@@ -297,10 +297,8 @@ fun SheetSwitchRow(
         icon = icon,
         leading = leading,
         enabled = enabled && !dimmed,
-        end = {
-            action?.invoke()
-            SwitchTrack(checked, enabled, interaction)
-        },
+        action = action,
+        end = { SwitchTrack(checked, enabled, interaction) },
     )
 }
 
@@ -318,6 +316,7 @@ private fun RowBody(
     chevron: Boolean = false,
     enabled: Boolean = true,
     danger: Boolean = false,
+    action: (@Composable () -> Unit)? = null,
     end: (@Composable () -> Unit)? = null,
 ) {
     val colors = TroupeTheme.colors
@@ -339,13 +338,15 @@ private fun RowBody(
         else -> colors.secondaryForeground
     }
     val hasLeading = leading != null || icon != null
-    val valueUnder = !inGroup && value != null && largeText()
+    val under = !inGroup && largeText()
+    val valueUnder = under && value != null
     BoxWithConstraints(
         modifier
             .layoutId(if (hasLeading) DividerAfterIcon else DividerPlain)
             .fillMaxWidth()
             .background(fill)
             .then(touch),
+        contentAlignment = Alignment.CenterStart,
     ) {
         val valueMax = maxWidth * 0.45f
         Row(
@@ -371,6 +372,7 @@ private fun RowBody(
                     }
                 }
                 if (valueUnder && value != null) Text(value.annotated(), style = sizes.value, color = colors.mutedForeground)
+                if (under && action != null) Box(Modifier.padding(top = 8.dp)) { action() }
             }
             if (value != null && !valueUnder) {
                 Text(
@@ -382,6 +384,7 @@ private fun RowBody(
                     modifier = Modifier.widthIn(max = valueMax),
                 )
             }
+            if (!under) action?.invoke()
             end?.invoke()
             if (chevron) {
                 Icon(

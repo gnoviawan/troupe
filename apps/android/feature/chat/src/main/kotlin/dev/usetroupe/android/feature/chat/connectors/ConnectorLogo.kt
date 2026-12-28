@@ -1,8 +1,9 @@
 package dev.usetroupe.android.feature.chat.connectors
 
 import androidx.compose.foundation.Image
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -19,17 +20,20 @@ import dev.usetroupe.android.feature.chat.transcript.media.parseDataUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** The logo of a connector from its `data:` address [logo]; a plug without one, and until it is drawn. */
+/** A logo on its way; [image] is null when it cannot be drawn. */
+private class DrawnLogo(val image: ImageBitmap?)
+
+/** The logo of a connector from its `data:` address [logo]; a plug without one. Its place stays empty while it is drawn. */
 @Composable
 fun ConnectorLogo(logo: String?, size: Dp, modifier: Modifier = Modifier, tint: Color = TroupeTheme.colors.secondaryForeground) {
     val px = with(LocalDensity.current) { size.roundToPx() }
     val ink = tint.copy(alpha = 1f)
-    val image by produceState<ImageBitmap?>(null, logo, px, ink) { value = logo?.let { draw(it, px, ink) } }
-    val drawn = image
-    if (drawn == null) {
-        Icon(TroupeIcons.Plug, contentDescription = null, tint = tint, modifier = modifier.size(size))
-    } else {
-        Image(drawn, contentDescription = null, modifier = modifier.size(size), alpha = tint.alpha)
+    val drawn by produceState<DrawnLogo?>(null, logo, px, ink) { value = DrawnLogo(logo?.let { draw(it, px, ink) }) }
+    val image = drawn?.image
+    when {
+        image != null -> Image(image, contentDescription = null, modifier = modifier.size(size), alpha = tint.alpha)
+        logo != null && drawn == null -> Spacer(modifier.size(size))
+        else -> Icon(TroupeIcons.Plug, contentDescription = null, tint = tint, modifier = modifier.size(size))
     }
 }
 
