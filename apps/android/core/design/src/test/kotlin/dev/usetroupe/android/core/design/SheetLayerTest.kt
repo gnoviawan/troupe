@@ -40,6 +40,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.sheet.ConfirmSheet
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.SheetLayer
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
@@ -80,10 +81,10 @@ class SheetLayerTest {
         SheetHost(sheet.value) { title ->
             TroupeMobileSheet(visible = true, onDismissRequest = { sheet.value = null }, title = title) {
                 Box(Modifier.fillMaxWidth().height(300.dp).onGloballyPositioned { body = it }) { Text("Body") }
-                TroupePhoneModal(
+                ConfirmSheet(
                     visible = confirm.value,
                     onDismissRequest = { confirm.value = false },
-                    title = "Stop agent?",
+                    question = "Stop agent?",
                     confirmLabel = "Stop",
                     onConfirm = {},
                 )
@@ -158,7 +159,7 @@ class SheetLayerTest {
         show {
             SheetLayer {
                 Page {
-                    TroupePhoneModal(visible = first.value, onDismissRequest = { first.value = false }, title = "Leave?", confirmLabel = "Leave", onConfirm = {})
+                    ConfirmSheet(visible = first.value, onDismissRequest = { first.value = false }, question = "Leave?", confirmLabel = "Leave", onConfirm = {})
                     TroupeMobileSheet(visible = second.value, onDismissRequest = { second.value = false }, title = "Queue") { Text("Body") }
                 }
             }
@@ -288,7 +289,7 @@ class SheetLayerTest {
         assertEquals("the sheet itself is under the navigation bar", listOf(true, false), listOf(bars.status, bars.navigation))
         confirm.value = true
         composeRule.waitForIdle()
-        assertEquals(listOf(true, true), listOf(bars.status, bars.navigation))
+        assertEquals("a question over it is a sheet too", listOf(true, false), listOf(bars.status, bars.navigation))
         confirm.value = false
         sheet.value = null
         composeRule.waitForIdle()

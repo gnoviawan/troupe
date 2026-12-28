@@ -65,7 +65,7 @@ class ChatHeaderTest {
         assertEquals("a running turn hides the last turn's error", ChatHeaderStatus.Working, status(idle.copy(busy = true, notice = error)))
         assertEquals("a dropped link makes the rest stale", ChatHeaderStatus.Reconnecting, status(idle.copy(question = question), drop = Stage.Reconnecting))
         val viewOnly = idle.copy(question = question, viewOnly = ViewOnlyCard(hostName = "Studio"))
-        assertNull("a view-only phone cannot answer, so nothing waits on it", status(viewOnly))
+        assertEquals("a view-only phone cannot answer, but the chat has not finished", ChatHeaderStatus.WaitsForAnswer, status(viewOnly))
     }
 
     @Test

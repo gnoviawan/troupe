@@ -40,7 +40,7 @@ abstract class WhileItWorksScreenshots(private val look: String, private val dar
 
     private val turn = ChatWorkUiState(
         status = StripStatus.Working("Editing"),
-        working = WorkingLine("Working", sinceMs = WorkFakes.NOW - 134_000, files = 3, added = 42, removed = 7),
+        working = WorkingLine("Working", sinceMs = WorkFakes.NOW - 134_000),
         changes = ChangesUiState(
             files = listOf(
                 ChangedFile("routes/upload.ts", "routes", 24, 3, ChangedFileStatus.Modified),

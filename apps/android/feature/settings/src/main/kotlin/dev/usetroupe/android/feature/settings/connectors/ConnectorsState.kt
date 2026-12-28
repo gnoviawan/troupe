@@ -254,7 +254,7 @@ object ConnectorsCopy {
     const val ADDRESS = "Address and keys"
     const val TOOLS = "Tools"
     const val REMOVE = "Remove"
-    const val TOO_OLD = "{name} cannot say how a connector does. If this one needs a sign-in, do it on {name}, or update Troupe there."
+    const val TOO_OLD = "Troupe on {name} is too old to check this connector. Update it there. If this one needs a sign-in, do it on {name}."
     const val COMMAND = "Runs on {name}"
     const val COMMAND_HOW = "A command can be changed only on {name}."
     const val WANTS_SIGN_IN = "{name} wants you to sign in."

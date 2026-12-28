@@ -188,6 +188,27 @@ class ConnectorTest {
         assertEquals(listOf("mcp-github", "mcp-linear"), reply("""["mcp-github","mcp-linear"]""").serverIds)
     }
 
+    /** Names as the public registry had them on 2026-12-28. */
+    @Test
+    fun aConnectorIsCalledByItsMakerWhenItsOwnNameSaysNothing() {
+        fun label(name: String, title: String? = null) = CatalogItem(name = name, title = title, version = "1", state = "installable").label
+        assertEquals("Notion", label("com.notion/mcp"))
+        assertEquals("Stripe", label("com.stripe/mcp"))
+        assertEquals("Vercel", label("com.vercel/vercel-mcp"))
+        assertEquals("Hooka", label("to.hooka/mcp"))
+        assertEquals("Piracysentry", label("com.piracysentry/mcp-server"))
+        assertEquals("Agent svg registry", label("app.vercel.agent-svg-registry/mcp"))
+        // A copy by somebody else keeps the name it has: it must not read as the maker's own.
+        assertEquals("notion-mcp-server", label("io.github.awkoy/notion-mcp-server"))
+        assertEquals("stripe-mcp", label("io.github.mrfentmen/stripe-mcp"))
+        assertEquals("notion", label("com.mcparmory/notion"))
+        // The title always wins, also over a maker whose last part says nothing.
+        assertEquals("Figma MCP Server", label("com.figma.mcp/mcp", "Figma MCP Server"))
+        assertEquals("Figma", label("com.figma.mcp/mcp"))
+        assertEquals("Linear", label("app.linear/linear", "Linear"))
+        assertEquals("mcp", label("mcp"))
+    }
+
     /** `src/renderer/lib/mcp-catalog-api.test.ts` `page` and `status`. */
     @Test
     fun theCatalogReadsAPageAndItsStatus() {
@@ -201,7 +222,7 @@ class ConnectorTest {
                 ),
             ),
         )
-        assertEquals("mcp", page.items.single().label)
+        assertEquals("Hooka", page.items.single().label)
         assertEquals(CatalogReason("needs-runtime", runtime = "npx"), page.items.single().reason)
         assertEquals(InstallChoice("package", 0), page.items.single().defaultOption)
         assertEquals("1", page.nextCursor)

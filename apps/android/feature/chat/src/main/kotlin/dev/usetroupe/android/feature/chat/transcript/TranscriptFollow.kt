@@ -2,7 +2,6 @@ package dev.usetroupe.android.feature.chat.transcript
 
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.gestures.scrollBy
 
 /**
  * The stick-to-bottom rules of `components/ui/message-scroller.tsx` as pure functions:
@@ -116,11 +115,13 @@ internal object TranscriptFollow {
 
 internal enum class OlderRow { Loading, Error, StartOfChat, LoadMore }
 
-/** Brings the end of the last row into view: no animation, for following a stream. */
-internal suspend fun LazyListState.scrollToEnd() {
-    val last = layoutInfo.totalItemsCount - 1
-    if (last < 0) return
-    if (layoutInfo.visibleItemsInfo.none { it.index == last }) scrollToItem(last)
-    val distance = TranscriptFollow.distanceFromEnd(layoutInfo)
-    if (distance in 1 until Int.MAX_VALUE) scrollBy(distance.toFloat())
+/** Further than any row is high. The list stops at its end; half, for it adds its own height to it. */
+private const val PAST_THE_END = Int.MAX_VALUE / 2
+
+/**
+ * Brings the end of the last row into view with the next measure, so before the next frame: no animation, for following a
+ * stream. A `scrollBy` measures at once, which is an error for a caller that something woke while the page is laid out.
+ */
+internal fun LazyListState.requestEnd() {
+    if (canScrollForward) requestScrollToItem(layoutInfo.totalItemsCount - 1, PAST_THE_END)
 }
