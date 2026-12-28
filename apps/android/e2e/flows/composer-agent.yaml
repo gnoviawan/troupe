@@ -1,6 +1,6 @@
-# V11: the model sheet from the model chip. The user's own agents are on top and the plus
-# leads to all others; the models, the effort and the context of the current one are on the same page,
-# and a model closes it. The mode chip opens the modes.
+# V59: the model sheet from the model chip. The user's own agents stand at the side and the plus
+# leads to all others; the models of the current one are beside them, with their effort and the context at the bottom.
+# A model leaves the sheet open, and its effort closes it. The mode chip opens the modes.
 # Then the mic, with the microphone revoked: refusing the system prompt shows the
 # warning banner with Allow. The chat runs in a `composer-row-e2e` folder, where the fake agent
 # offers two modes, a model and an effort option, and `[CONTROLS]` has the host hold the model and
@@ -51,11 +51,12 @@ appId: ${APP_ID}
       AGENT: "Fake Longrun"
       TILE: "Fake Second"
 - waitForAnimationToEnd
-- tapOn: "High"
-- waitForAnimationToEnd
-- takeScreenshot: b1-effort-high
-# A model is the second tap, and it closes the sheet.
 - tapOn: "Opus 5.5"
+- waitForAnimationToEnd
+- assertVisible: "Fake Second"
+- takeScreenshot: b1-model-opus
+# Its effort is the second tap, and it closes the sheet.
+- tapOn: "High"
 - extendedWaitUntil:
     notVisible: "Fake Second"
     timeout: 5000
@@ -95,6 +96,10 @@ appId: ${APP_ID}
     timeout: 10000
 - waitForAnimationToEnd
 - tapOn: "Sonnet 5.5"
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "Fake Second"
+    timeout: 5000
 - extendedWaitUntil:
     visible: "Sonnet 5\\.5\\. High\\. Fake Longrun"
     timeout: 10000
