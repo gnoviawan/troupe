@@ -80,7 +80,7 @@ const pick = <T>(from: readonly T[]): T => from[below(from.length)]
 
 const PARTS = [
   ...['a', 'foo', 'bar_1', ' ', ' ', '  ', '    ', '\t', '\n', '\n', '{', ')', '.', '=>', ';'],
-  ...['中', 'é', 'e\u0301', '👍🏽', '👨‍👩‍👧', 'क\u0903', '❤️', '🇮🇩', '🇮🇩🇳🇱', '1️⃣']
+  ...['中', 'é', 'e\u0301', '👍🏽', '👨‍👩‍👧', 'क\u0903', ' \u0301', '❤️', '🇮🇩', '🇮🇩🇳🇱', '1️⃣']
 ]
 const KEYS = {
   Backspace: commands.deleteCharBackward,

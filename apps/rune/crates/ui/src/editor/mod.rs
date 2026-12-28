@@ -23,6 +23,8 @@ mod document_tests;
 #[cfg(test)]
 mod fold_tests;
 #[cfg(test)]
+mod press_tests;
+#[cfg(test)]
 mod frontmatter_tests;
 #[cfg(test)]
 mod keymap_tests;

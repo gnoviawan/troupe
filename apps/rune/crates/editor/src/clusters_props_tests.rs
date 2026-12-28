@@ -106,6 +106,34 @@ fn a_move_gives_up_the_selection_at_its_side() {
     }
 }
 
+#[test]
+fn a_character_is_one_column_for_clicks_and_moves_by_row() {
+    let ed = Editor::new("e\u{301}👨\u{200d}👩\u{200d}👧🇮🇩🇳🇱x");
+    let starts = [0, 2, 7, 9, 11, 12];
+    for (column, &at) in starts.iter().enumerate() {
+        assert_eq!(ed.columns_between(0, at), column);
+        assert_eq!(ed.at_column(0, column, 12), at);
+    }
+    assert_eq!((ed.at_column(0, 9, 12), ed.at_column(0, 9, 7)), (12, 7), "not past the row's end");
+
+    // Rows of three columns: the caret stays in the second one.
+    let mut ed = editor("e\u{301}abc1234", 2);
+    ed.set_wrap(3);
+    ed.apply(Command::Move { motion: Motion::Down, extend: false }, 0.0);
+    assert_eq!(ed.selection().head, 5);
+    ed.apply(Command::Move { motion: Motion::Up, extend: false }, 0.0);
+    assert_eq!(ed.selection().head, 2);
+}
+
+#[test]
+fn an_accent_on_a_space_belongs_to_it() {
+    let mut ed = editor(" \u{301}x", 3);
+    ed.apply(Command::Move { motion: Motion::LineStart, extend: false }, 0.0);
+    assert_eq!(ed.selection().head, 0, "Home");
+    ed.apply(Command::DeleteWordForward, 0.0);
+    assert_eq!(ed.text(), "x");
+}
+
 /// Each step looks at the code points before the caret once.
 #[test]
 fn a_very_long_character_is_passed_at_once() {

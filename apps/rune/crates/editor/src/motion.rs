@@ -87,7 +87,7 @@ pub(crate) fn delete_group(text: &Rope, head: usize, forward: bool) -> usize {
         if run.is_some_and(|run| run != next) {
             break;
         }
-        if at != head || text.char(at.min(to)) != ' ' {
+        if at != head || at.abs_diff(to) != 1 || text.char(at.min(to)) != ' ' {
             run = Some(next);
         }
         at = to;
@@ -143,6 +143,8 @@ pub fn target(ed: &mut Editor, motion: Motion) -> usize {
             let start = text.line_to_char(line);
             let indent = text.line(line).chars().take_while(|c| *c == ' ' || *c == '\t').count();
             let indent = start + indent.min(line_len(text, line));
+            // An accent can stand on the last space.
+            let indent = ed.whole_character(indent);
             if head == indent { start } else { indent }
         }
         Motion::LineEnd => {
@@ -163,7 +165,8 @@ fn vertical(ed: &mut Editor, rows: isize) -> usize {
     let line_start = text.line_to_char(line);
     let starts = row_starts(ed, line);
     let row = starts.iter().rposition(|s| *s <= head - line_start).unwrap_or(0);
-    let goal = *ed.goal.get_or_insert(head - line_start - starts[row]);
+    let column = ed.columns_between(line_start + starts[row], head);
+    let goal = *ed.goal.get_or_insert(column);
     let (mut line, mut row) = (line, row as isize + rows);
     loop {
         if row < 0 {
@@ -187,8 +190,8 @@ fn vertical(ed: &mut Editor, rows: isize) -> usize {
     let starts = row_starts(ed, line);
     let row = row as usize;
     let row_end = starts.get(row + 1).map_or(line_len(&ed.text, line), |next| next.saturating_sub(1).max(starts[row]));
-    let at = ed.text.line_to_char(line) + (starts[row] + goal).min(row_end);
-    ed.whole_character(at)
+    let start = ed.text.line_to_char(line);
+    ed.whole_character(ed.at_column(start + starts[row], goal, start + row_end))
 }
 
 fn row_starts(ed: &Editor, line: usize) -> Vec<usize> {

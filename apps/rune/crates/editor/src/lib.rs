@@ -302,6 +302,19 @@ impl Editor {
         clusters::around(&self.text, at.min(self.text.len_chars())).start
     }
 
+    /// How many columns `from..to` takes on its row, where a character is one column. `from`
+    /// starts a character.
+    #[must_use]
+    pub fn columns_between(&self, from: usize, to: usize) -> usize {
+        clusters::starts(&self.text, from, to.max(from)).count()
+    }
+
+    /// The offset `columns` after `from` on its row, which ends at `to`.
+    #[must_use]
+    pub fn at_column(&self, from: usize, columns: usize, to: usize) -> usize {
+        clusters::starts(&self.text, from, to.max(from)).nth(columns).unwrap_or(to.max(from))
+    }
+
     fn clamp(&self, sel: Selection) -> Selection {
         let len = self.text.len_chars();
         Selection { anchor: sel.anchor.min(len), head: sel.head.min(len) }

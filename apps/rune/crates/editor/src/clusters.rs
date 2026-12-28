@@ -66,6 +66,17 @@ pub(crate) fn around(text: &Rope, at: usize) -> Range<usize> {
     if at > start && at < end && joined(text, at, start, true) { previous(text, at)..next(text, at) } else { at..at }
 }
 
+/// Where each character in `from..to` starts. `from` starts one, and both are on one line.
+pub(crate) fn starts(text: &Rope, from: usize, to: usize) -> impl Iterator<Item = usize> + '_ {
+    let (mut prev, mut flags) = (None, 0);
+    text.slice(from..to).chars().enumerate().filter_map(move |(i, c)| {
+        let joined = prev.is_some_and(|prev| joins(prev, c, || flags, true));
+        flags = if regional(c) { flags + 1 } else { 0 };
+        prev = Some(c);
+        (!joined).then_some(from + i)
+    })
+}
+
 /// How far a Backspace at `at` reaches on its line: an accent or a skin tone goes alone, the
 /// sign that makes a symbol an emoji goes with the symbol.
 pub(crate) fn backspace(text: &Rope, at: usize) -> usize {
