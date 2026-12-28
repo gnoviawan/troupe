@@ -62,7 +62,7 @@ internal data class AssistLook(val draft: ComposerDraft, val local: AssistLocal)
     val query: String?
         get() = when (local.page) {
             AddPage.Mention -> local.sheetQuery.trim()
-            null -> draft.caret?.let { findMentionTrigger(draft.triggerText, it) }?.query
+            null -> draft.caret?.takeUnless { local.untouched }?.let { findMentionTrigger(draft.triggerText, it) }?.query
             else -> null
         }
 }

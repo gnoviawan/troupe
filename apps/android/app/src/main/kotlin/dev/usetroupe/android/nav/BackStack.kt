@@ -34,9 +34,14 @@ object BackStack {
 
     private fun belowChat(stack: List<Route>): List<Route> = stack.dropLastWhile { it is ChatsRoute.Launcher || it.chatOnScreen != null }
 
-    /** Shows the new chat [startId] in place of the launcher it was sent from, or over Home. */
-    fun openStart(stack: List<Route>, startId: String): List<Route> =
-        belowChat(stack) + ChatsRoute.Starting(startId, from = stack.lastOrNull() as? ChatsRoute.Launcher)
+    /**
+     * Shows the new chat [startId] in [projectId], the project picked in the launcher, in place of the
+     * launcher it was sent from, or over Home.
+     */
+    fun openStart(stack: List<Route>, startId: String, projectId: String? = launcherOn(stack)?.projectId): List<Route> =
+        belowChat(stack) + ChatsRoute.Starting(startId, from = launcherOn(stack)?.copy(projectId = projectId))
+
+    private fun launcherOn(stack: List<Route>): ChatsRoute.Launcher? = stack.lastOrNull() as? ChatsRoute.Launcher
 
     /**
      * Each [ChatsRoute.Starting] whose chat exists by now ([starts], by start id) becomes that chat; one

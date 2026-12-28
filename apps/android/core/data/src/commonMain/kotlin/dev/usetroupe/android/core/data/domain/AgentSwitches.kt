@@ -489,7 +489,7 @@ class AgentSwitches(
         when (result) {
             is SubmitResult.Sent -> dispatched[chatId.value] = result.turnId
             is SubmitResult.Queued -> dispatched[chatId.value] = TurnId(result.id)
-            is SubmitResult.Rejected -> Unit
+            is SubmitResult.Steering, is SubmitResult.Rejected -> Unit
         }
     }
 
