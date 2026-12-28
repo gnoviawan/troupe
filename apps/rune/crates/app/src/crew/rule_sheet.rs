@@ -34,7 +34,12 @@ pub(super) fn layer(s: &State, t: &'static Tokens, phone: Option<f32>, layer: &m
         .child(label(t, touch, 500.0, &title, rule.covers().as_deref(), None));
     let facts = Some(rule_meta(s, rule)).filter(|meta| !meta.is_empty());
     let about = part(t, "crew-rule-sheet-about").child(head).children(facts.map(|line| quiet(t, touch, line).wrap()));
-    let now = if on { "Turn it off, and the next one waits for your yes." } else { "It is off, so each one waits for your yes." };
+    // A teammate set to act without asking does so with this rule or without it.
+    let now = match (member.is_some_and(|m| m.just_does_it()), on) {
+        (false, true) => "Turn it off, and the next one waits for your yes.".to_owned(),
+        (false, false) => "It is off, so each one waits for your yes.".to_owned(),
+        (true, _) => format!("{name} is set to \"Without asking\" for everything, so this counts only in groups that ask first."),
+    };
     let switch = row()
         .w_full()
         .min_h(44.0)
