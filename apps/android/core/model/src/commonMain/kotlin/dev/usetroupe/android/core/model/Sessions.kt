@@ -146,8 +146,23 @@ data class MaterializedSessionPayload(
     val modes: SessionModeState? = null,
     val models: SessionModelState? = null,
     val controlsSeq: Long? = null,
+    /**
+     * A [SessionUsageReport], kept raw as [commands] is: one odd value must not cost the whole page. Absent when the
+     * log has no report, on a `_before` page, and from a computer that does not send it.
+     */
+    val usage: JsonElement? = null,
+    /** A [SessionPlanReport], raw and absent as [usage] is. A plan the agent took back is there without entries. */
+    val plan: JsonElement? = null,
     val exhausted: Boolean? = null,
 )
+
+/** The newest `usage_update` with tokens in the log, and its place there (`session_payload/progress.rs` `ContextUsage`). */
+@Serializable
+data class SessionUsageReport(val used: Long, val size: Long, val cost: UsageCost? = null, val seq: Long)
+
+/** The newest `plan_update` in the log, and its place there (`session_payload/progress.rs` `SessionPlan`). */
+@Serializable
+data class SessionPlanReport(val entries: List<PlanEntry>, val seq: Long)
 
 /**
  * `session_payload.rs` `SessionPayloadMetadata`. A `_before` page trims it to
