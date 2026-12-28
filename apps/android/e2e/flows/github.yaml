@@ -135,7 +135,7 @@ appId: ${APP_ID}
 # There are 750 letters, so they go in one stroke and not one by one.
 - longPressOn: "(?s).*Work on GitHub issue.*"
 - tapOn: "Select all"
-- eraseText: 1
+- pressKey: Backspace
 - extendedWaitUntil:
     visible: "New task in alpha-app.*"
     timeout: 10000

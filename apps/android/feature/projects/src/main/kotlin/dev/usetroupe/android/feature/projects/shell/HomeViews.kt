@@ -247,7 +247,7 @@ private fun cardKey(chat: HomeChatUi) = "${chat.row.status == RowStatus.Working}
 private fun FocusCard(
     chat: HomeChatUi,
     first: Boolean,
-    place: Any,
+    place: Any?,
     onOpen: () -> Unit,
     onLongClick: () -> Unit,
     onAnswer: (String, Boolean) -> Unit,
