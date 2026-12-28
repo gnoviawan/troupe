@@ -37,6 +37,7 @@ import dev.usetroupe.android.feature.hosts.OfflineHostChatsEvent
 import dev.usetroupe.android.feature.hosts.OfflineHostEvent
 import dev.usetroupe.android.feature.hosts.HostPickerEvent
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
+import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
 import dev.usetroupe.android.feature.projects.shell.HomeSectionKind
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.projects.shell.ShellSheet
@@ -221,7 +222,7 @@ class ViewModelsTest {
         sessions.setLink(LinkState.Reconnecting(attempt = 1))
         advanceTimeBy(29_000)
         runCurrent()
-        assertEquals("under 30 s the strip shows over the shell", HostCover.None, vm.cover.value)
+        assertEquals("under 30 s the header says it", HostCover.None, vm.cover.value)
 
         advanceTimeBy(1_001)
         runCurrent()
@@ -701,23 +702,21 @@ class ViewModelsTest {
     }
 
     @Test
-    fun reconnectingShowsThePillOnlyAfterAGrace() = runTest(main.dispatcher) {
-        val ws = FakeWorkspace()
-        val sessions = FakeSessions(ws)
-        val vm = ChatViewModel(sessions, InMemoryLastPlaceStore(), reconnectGraceMs = 1_000, compute = main.dispatcher)
-        backgroundScope.launch { vm.banner.collect {} }
+    fun theChatHeaderSaysADropAfterASecondAndOfflineAfter30() = runTest(main.dispatcher) {
+        val sessions = FakeSessions(FakeWorkspace())
+        val vm = ChatViewModel(sessions, InMemoryLastPlaceStore(), compute = main.dispatcher)
+        backgroundScope.launch { vm.status.collect {} }
         runCurrent()
-        assertNull(vm.banner.value.transport)
         sessions.setLink(LinkState.Reconnecting(1))
-        runCurrent()
-        assertTrue(vm.banner.value.resuming)
-        assertNull(vm.banner.value.transport)
-        advanceTimeBy(1_001)
-        assertTrue(vm.banner.value.transport != null)
+        advanceTimeBy(900)
+        assertNull(vm.status.value)
+        advanceTimeBy(200)
+        assertEquals(ChatHeaderStatus.Reconnecting, vm.status.value)
+        advanceTimeBy(29_000)
+        assertEquals(ChatHeaderStatus.Offline, vm.status.value)
         sessions.setLink(LinkState.Connected(write = true))
         runCurrent()
-        assertNull(vm.banner.value.transport)
-        assertFalse(vm.banner.value.resuming)
+        assertNull(vm.status.value)
     }
 
     @Test

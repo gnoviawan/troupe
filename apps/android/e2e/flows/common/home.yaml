@@ -1,9 +1,9 @@
-# Ends on Home (the computer chip is on screen). A cold start puts the last chat back on
+# Ends on Home (its "Search chats" is on screen). A cold start puts the last chat back on
 # screen, so a chat on top is left with its Back.
 appId: ${APP_ID}
 ---
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*|More options"
+    visible: "Search chats|More options"
     timeout: 30000
 - waitForAnimationToEnd
 - runFlow:
@@ -12,5 +12,5 @@ appId: ${APP_ID}
     commands:
       - tapOn: "Back"
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 15000

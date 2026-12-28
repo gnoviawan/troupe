@@ -4,8 +4,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.feature.projects.shell.ShellSamples
 import dev.usetroupe.android.feature.projects.shell.Tab
 import dev.usetroupe.android.feature.projects.shell.TroupeTabBar
+import dev.usetroupe.android.feature.projects.shell.scope
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -30,7 +32,7 @@ class GithubHomeScreenshotTest {
             TroupeTheme(dark = dark, reducedMotion = true) {
                 GithubHomeScreen(
                     state = state,
-                    project = GithubHomeSamples.project,
+                    scope = ShellSamples.home().scope(Tab.GitHub),
                     onEvent = {},
                     tabBar = { TroupeTabBar(current = Tab.GitHub, attentionCount = 1, onSelect = {}) },
                 )
