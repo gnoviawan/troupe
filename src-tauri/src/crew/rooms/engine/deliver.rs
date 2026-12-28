@@ -121,7 +121,10 @@ impl RoomsEngine {
         let member = MemberId::parse(&turn.member_id).map_err(|_| failed("member_gone"))?;
         let refused = |error| self.not_started(error);
         let place = self.place_for(turn).map_err(|error| {
-            log::warn!("[crew-rooms] where turn {} runs is not known: {error}", turn.id);
+            log::warn!(
+                "[crew-rooms] where turn {} runs is not known: {error}",
+                turn.id
+            );
             Outcome::Wait(Waiting::Busy.into())
         })?;
         let _place = post::hold_place(&self.acp, &self.crew, &member, &place)

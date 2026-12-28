@@ -175,9 +175,9 @@ pub(crate) async fn find_turn(
 async fn turn_in(history: &Arc<SessionPersistence>, chat: String, turn_id: &str) -> StartOutcome {
     match history.replay_after_async(chat.clone(), 0).await {
         Ok(records) => {
-            let held = records.iter().any(|record| {
-                record.type_ == "user_prompt" && record.payload["turnId"] == turn_id
-            });
+            let held = records
+                .iter()
+                .any(|record| record.type_ == "user_prompt" && record.payload["turnId"] == turn_id);
             if held {
                 StartOutcome::Found(chat)
             } else {
@@ -318,15 +318,7 @@ async fn reach_chat(
     };
     let never = CancellationToken::new();
     let member = &idea.hire.member;
-    let opened = open(
-        &host.acp,
-        &host.crew,
-        member,
-        &place,
-        &host_agent,
-        origin,
-    )
-    .await?;
+    let opened = open(&host.acp, &host.crew, member, &place, &host_agent, origin).await?;
     let started = send(
         &host.acp,
         &host.relay,
