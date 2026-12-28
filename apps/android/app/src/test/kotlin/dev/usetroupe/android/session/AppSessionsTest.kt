@@ -30,20 +30,20 @@ class AppSessionsTest {
         val now: Long get() = NOW + test.testScheduler.currentTime
         val shown: ShownLink get() = sessions.shownLink.value
 
-        fun wait(ms: Long) {
+        fun pass(ms: Long) {
             test.advanceTimeBy(ms)
             test.runCurrent()
         }
 
         fun show(hostId: String) {
             computers.manager.selectHost(hostId)
-            wait(1)
+            pass(1)
         }
 
         /** Cuts [hostId] off and says when. */
         fun cutOff(hostId: String): Long {
             computers.cutOff(hostId)
-            return now.also { wait(1) }
+            return now.also { pass(1) }
         }
     }
 
@@ -53,13 +53,13 @@ class AppSessionsTest {
             phone.body()
         } finally {
             phone.computers.manager.close()
-            phone.wait(50)
+            phone.pass(50)
         }
     }
 
     private fun Phone.connectTo(hostId: String) {
         show(hostId)
-        wait(2_000)
+        pass(2_000)
         assertTrue("$hostId is connected, but the link is $shown", shown.link is LinkState.Connected)
     }
 
@@ -67,18 +67,18 @@ class AppSessionsTest {
     fun aDropInThePocketIsNotOfflineWhenTheAppComesBack() = phone(HOST_A) {
         connectTo(HOST_A)
         val left = cutOff(HOST_A)
-        wait(5_000)
+        pass(5_000)
         assertEquals(Stage.Reconnecting, shown.stage)
 
         computers.onScreen.value = false
-        wait(60_000)
+        pass(60_000)
         val seen = mutableListOf<Stage?>()
         test.backgroundScope.launch(UnconfinedTestDispatcher(test.testScheduler)) { sessions.shownLink.collect { seen += it.stage } }
         computers.onScreen.value = true
-        wait(29_000)
+        pass(29_000)
         assertEquals("no page over the app in the first 30 seconds", listOf(Stage.Quiet, Stage.Reconnecting), seen.distinct())
 
-        wait(1_500)
+        pass(1_500)
         assertEquals("then the count is over", Stage.Offline, shown.stage)
         assertEquals("and it still says when the computer went", left, shown.since)
     }
@@ -88,14 +88,14 @@ class AppSessionsTest {
         connectTo(HOST_A)
         connectTo(HOST_B)
         val left = cutOff(HOST_A)
-        wait(5_000)
+        pass(5_000)
         assertTrue("the shown computer is still there", shown.link is LinkState.Connected)
 
         show(HOST_A)
         assertEquals(Stage.Reconnecting to left, shown.stage to shown.since)
-        wait(24_000)
+        pass(24_000)
         assertEquals(Stage.Reconnecting, shown.stage)
-        wait(1_500)
+        pass(1_500)
         assertEquals("30 seconds after it went, not after the switch", Stage.Offline to left, shown.stage to shown.since)
     }
 
@@ -103,10 +103,10 @@ class AppSessionsTest {
     fun aComputerThatWasNeverReachedLeavesTheOthersHistoryAlone() = phone(HOST_A) {
         connectTo(HOST_A)
         val left = cutOff(HOST_A)
-        wait(5_000)
+        pass(5_000)
 
         show(HOST_B)
-        wait(5_000)
+        pass(5_000)
         assertEquals("never reached, so it went nowhere", Stage.Reconnecting to null, shown.stage to shown.since)
 
         show(HOST_A)
