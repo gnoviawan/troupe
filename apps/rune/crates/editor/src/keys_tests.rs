@@ -233,6 +233,12 @@ fn a_drag_after_the_text_changed_stays_inside_it() {
     ed.apply(Command::Drag(Spot { at: 1, after: true }), 0.2);
     assert_eq!(ed.selection(), Selection { anchor: 3, head: 1 });
 
+    let mut ed = editor("abc", 1);
+    ed.apply(Command::Press { spot: Spot { at: 0, after: true }, clicks: 1, shift: true }, 0.0);
+    ed.reset("e\u{301}x", 0.1);
+    ed.apply(Command::Drag(Spot { at: 3, after: true }), 0.2);
+    assert_eq!(ed.selection(), Selection { anchor: 0, head: 3 }, "and doesn't cut a character");
+
     // Loaded again: the editor is a new one, with the selection but without the press.
     let mut ed = editor("a long line", 4);
     ed.apply(Command::Drag(Spot { at: 7, after: true }), 0.0);
@@ -247,4 +253,12 @@ fn a_language_adds_characters_to_words() {
         ed.apply(Command::Press { spot: Spot { at: 0, after: true }, clicks: 2, shift: false }, 0.0);
         assert_eq!(ed.selection().range(), want, "{lang}");
     }
+}
+
+#[test]
+fn a_double_click_beside_a_very_long_character_is_quick() {
+    let text = format!("!{}{}", "\u{301}".repeat(30_000), "!".repeat(30_000));
+    let mut ed = Editor::new(&text);
+    ed.apply(Command::Press { spot: Spot { at: 0, after: true }, clicks: 2, shift: false }, 0.0);
+    assert_eq!(ed.selection().range(), 0..60_001);
 }
