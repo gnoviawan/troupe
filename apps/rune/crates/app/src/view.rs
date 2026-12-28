@@ -216,6 +216,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         // Settings opens here, and About's Install asks first.
         crate::updater_toast::confirm(s, t, layer);
         s.sync_card_pages(cx, true);
+        toaster(s, t, phone, layer);
         return root.child(banded(screen, caption));
     }
     if let Route::NotFound(path) = &s.route {

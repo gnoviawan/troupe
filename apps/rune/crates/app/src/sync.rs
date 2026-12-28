@@ -820,6 +820,10 @@ impl State {
         let fetched = host.fetched();
         let streamed = host.streamed();
         let changed = self.apply_all(outputs) || !fetched.is_empty() || !streamed.is_empty();
+        // After the outputs: one of them may have moved the host to another address.
+        if let Some(host) = &mut self.session.host {
+            host.send_released();
+        }
         for (tag, frame) in streamed {
             if let crate::host::Fetch::Worktree(tag) = tag {
                 self.worktree_frame(&tag, &frame);
@@ -1032,6 +1036,7 @@ impl State {
                     self.fs_ended(&scope);
                 }
             }
+            Output::Route { host_id, base_url } => self.route_adopted(&host_id, &base_url),
             Output::Authenticated(reply) => {
                 self.adopt_host_device_id(&reply);
                 self.device_trust_authenticated(&reply);

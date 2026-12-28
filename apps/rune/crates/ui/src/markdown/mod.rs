@@ -34,6 +34,8 @@ mod links_tests;
 #[cfg(test)]
 mod links_props_tests;
 #[cfg(test)]
+mod path_links_props_tests;
+#[cfg(test)]
 mod mermaid_tests;
 #[cfg(test)]
 mod rendered_tests;
