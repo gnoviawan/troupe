@@ -217,6 +217,7 @@ class NotificationsOnPhoneTest {
         studio.readMs = 3_000
         studio.replies["get_session_payload_tail"] = page()
         ended("e1")
+        scope.runCurrent()
     }
 
     @Test
