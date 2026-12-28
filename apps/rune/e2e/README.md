@@ -37,7 +37,7 @@ The app's data dir is not uploaded: it holds the run's throwaway device key.
 CI is the supported gate. On a Linux checkout with the two binaries already built, the equivalent invocation is:
 
 ```bash
-sudo apt-get install xvfb xdotool mesa-vulkan-drivers
+sudo apt-get install xvfb xdotool xclip mesa-vulkan-drivers
 icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
 VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1280x900x24' \
   apps/rune/e2e/run-crew-e2e.sh \

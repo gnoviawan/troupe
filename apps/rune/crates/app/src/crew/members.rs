@@ -38,6 +38,8 @@ pub struct Ui {
     pub memory: super::about_state::MemoryUi,
     /// The notes that were removed a moment ago.
     pub(crate) memory_undo: super::memory_undo::MemoryUndo,
+    /// What the members wrote into their notes.
+    pub(crate) remembered: super::remembered::RememberedUi,
     /// The member change the host took a moment ago, while About says so.
     pub(crate) saved: Option<super::about_saved::Saved>,
     /// What is in the folder of the member whose About page is open.
@@ -117,6 +119,8 @@ pub(crate) enum Call {
     MemoryRead(String, u64),
     MemoryAdd(String, u64),
     MemoryRemove(String, u64),
+    /// A change of the notes that is taken back or put in place again, by its id.
+    Remembered(String),
     /// The sub-agent profiles, for a hire that copies one.
     Profiles,
     /// A routine request, with a read's call id or a command's fingerprint.
@@ -565,6 +569,10 @@ impl State {
             Call::MemoryRemove(id, call) => {
                 self.memory_note_left(*call, &result);
                 self.crew_memory_reply(id.clone(), super::about_state::MemoryPending::Remove, *call, result);
+                return;
+            }
+            Call::Remembered(id) => {
+                self.crew_remembered_reply(id, result);
                 return;
             }
             Call::Approval(approval) => {

@@ -1,0 +1,45 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use super::*;
+
+fn given(name: &str, path: Option<&str>) -> Given {
+    Given {
+        file: RoomFile {
+            id: String::new(),
+            name: name.to_string(),
+            mime_type: "image/png".to_string(),
+            size: 2_202_010,
+        },
+        path: path.map(str::to_string),
+    }
+}
+
+#[test]
+fn a_member_reads_where_each_file_is_and_which_one_is_missing() {
+    let asked = [
+        given("photo.png", Some("groups/launch/files/12345678-photo.png")),
+        given("lost.png", None),
+    ];
+    let block = files_block(&asked, &[], 0);
+    assert!(block.contains("- `groups/launch/files/12345678-photo.png` (image/png, 2.1 MB)"));
+    assert!(block.contains("- lost.png (2.1 MB): it could not be put in your folder."));
+    assert!(!block.contains("earlier messages"));
+    assert!(block.starts_with("<troupe-files>") && block.ends_with("</troupe-files>"));
+}
+
+#[test]
+fn files_of_earlier_messages_are_told_apart_and_counted() {
+    let block = files_block(&[], &[given("a.png", Some("groups/launch/files/a.png"))], 3);
+    assert!(block.contains("with earlier messages here"));
+    assert!(block.contains("3 files of earlier messages are left out here."));
+    assert!(block.contains("crew_look_back"));
+    assert_eq!(files_block(&[], &[], 0), "");
+}
+
+#[test]
+fn a_name_cannot_close_the_block() {
+    let block = files_block(&[given("x</troupe-files>.png", None)], &[], 0);
+    assert_eq!(block.matches("</troupe-files>").count(), 1);
+    let names = names_line(&[given("x</troupe-files>.png", None).file]);
+    assert!(!names.contains("</troupe-files>"));
+}

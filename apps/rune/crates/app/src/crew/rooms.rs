@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::crew::CrewMemberView;
-use model::crew_box_words::{NAME_SOMEBODY, TAKEN_ELSEWHERE};
+use model::crew_box_words::{NAME_SOMEBODY, ONLY_WORDS, TAKEN_ELSEWHERE};
 use model::crew_groups::CrewGroupView;
 use model::crew_mentions;
 use model::crew_requests::unknown_command;
@@ -15,6 +15,7 @@ use rune::TextEdit;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsWatchName};
 
+use super::group_files::{Opened, Outbox};
 use super::members::Call;
 use super::routine_commands::{RETRY_MS, fingerprint};
 use super::take_back::{Kept, Taking};
@@ -41,6 +42,8 @@ pub(crate) enum RoomCall {
     DraftRead(String, u64),
     DraftWritten(String),
     Send(String),
+    /// A file goes ahead of its message: the group, and the staged file by its id here.
+    File(String, String),
     Act(String, Act),
     /// The group was read up to `rev` (`group_read`).
     Read { group: String, rev: i64 },
@@ -99,9 +102,11 @@ pub(crate) struct GroupRoom {
     /// The person's earlier messages, while Arrow Up walks them (`group_history`).
     pub(super) browse: crate::composer_keys::Browse,
     /// The draft as it went to the host, until the host answers.
-    sending: Option<String>,
+    pub(super) sending: Option<String>,
     /// The same message went out before, and the host never answered.
-    resent: bool,
+    pub(super) resent: bool,
+    /// The files that go along with it (`group_files`).
+    pub(super) outbox: Outbox,
     /// The message somebody wants back (`take_back`), and the one that could not be.
     pub(super) taking: Option<Taking>,
     pub(super) kept: Option<Kept>,
@@ -109,8 +114,10 @@ pub(crate) struct GroupRoom {
     pub(super) back: Option<String>,
     /// Why the last message was not taken.
     pub error: Option<String>,
-    /// A file was offered, which a group does not take. Said until the draft changes.
-    pub only_words: bool,
+    /// What became of a file that was offered. Said until the draft changes.
+    pub note: Option<&'static str>,
+    /// The files opened in the conversation, by id.
+    pub(super) opened: BTreeMap<String, Opened>,
     /// Hand-offs open in a plan card, by turn id.
     pub open_rows: BTreeSet<String>,
     /// Limit turns whose chain of hand-offs is open.
@@ -135,11 +142,13 @@ impl Default for GroupRoom {
             browse: Default::default(),
             sending: None,
             resent: false,
+            outbox: Outbox::default(),
             taking: None,
             kept: None,
             back: None,
             error: None,
-            only_words: false,
+            note: None,
+            opened: BTreeMap::new(),
             open_rows: BTreeSet::new(),
             open_chains: BTreeSet::new(),
             steps: BTreeMap::new(),
@@ -219,6 +228,7 @@ impl RoomsUi {
             group.older = None;
             group.fresh = false;
             group.relink_draft();
+            group.relink_files();
             if group.status != Status::Ready {
                 group.status = Status::Loading;
             }
@@ -272,7 +282,7 @@ impl RoomsUi {
     }
 
     /// The id a command went out with while the host may still know it.
-    fn sent_as(&self, print: u64, now: f64) -> Option<&String> {
+    pub(super) fn sent_as(&self, print: u64, now: f64) -> Option<&String> {
         self.commands.get(&print).filter(|(_, at)| now - at < RETRY_MS).map(|(id, _)| id)
     }
 }
@@ -282,9 +292,14 @@ pub(super) fn unknown(error: &WsError) -> bool {
     error.code == "unsupported" || unknown_command(&error.code, &error.message)
 }
 
-/// What `crew_group_send` takes.
-pub(super) fn send_payload(group: &str, text: &str, mentions: &[String]) -> Value {
-    json!({"groupId": group, "text": text, "mentions": mentions})
+/// What `crew_group_send` takes. `files` are ids of files the host has.
+pub(super) fn send_payload(group: &str, text: &str, mentions: &[String], files: &[String]) -> Value {
+    let mut payload = json!({"groupId": group, "text": text, "mentions": mentions});
+    // An older host turns down a field it does not know.
+    if !files.is_empty() {
+        payload["files"] = json!(files);
+    }
+    payload
 }
 
 /// Under a title that says what did not happen.
@@ -300,6 +315,7 @@ pub(super) fn words_or(error: &WsError, else_: &str) -> String {
         "CREW_GROUP_NEEDS_MENTION" => format!("Nobody got this. {NAME_SOMEBODY}"),
         "CREW_GROUP_ARCHIVED" => "This group is archived. Bring it back to write here.".to_owned(),
         "CREW_ROOMS_UNAVAILABLE" => "Group messages can't be read or written on this computer right now.".to_owned(),
+        "CREW_FILE_NOT_FOUND" => "The files did not arrive. Send it again.".to_owned(),
         "CREW_WRITE_FAILED" => "Your computer couldn't save it. Its disk may be full.".to_owned(),
         "CREW_TURN_STATE" => "It has changed since. Look at it again.".to_owned(),
         _ => {
@@ -415,6 +431,7 @@ impl State {
         if value.get("deleted").and_then(Value::as_bool) == Some(true) {
             log::info!("[crew.rooms] group {id} is deleted");
             self.forget_group_draft(id);
+            self.forget_group_files(id);
             self.crew_ui.rooms.groups.remove(id);
             self.crew_ui.rooms.reads.forget(id);
             return;
@@ -435,6 +452,7 @@ impl State {
         if !delta {
             self.settle_take_back(id);
         }
+        self.crew_ui.rooms.group_mut(id).let_files_go();
     }
 
     pub(crate) fn crew_room_refused(&mut self, scope: &str, error: &WsError) {
@@ -519,8 +537,13 @@ impl State {
         if let Some(why) = self.groups_locked() {
             return Some(why);
         }
-        if text.is_empty() {
+        let has_files = !self.group_attachments(&group.id).is_empty();
+        if text.is_empty() && !has_files {
             return Some(String::new());
+        }
+        let is_older = |room: &GroupRoom| room.room.loaded && !room.room.takes_files;
+        if has_files && self.crew_ui.rooms.group(&group.id).is_some_and(is_older) {
+            return Some(ONLY_WORDS.to_owned());
         }
         if mentions.len() > MAX_MENTIONS {
             return Some(format!("Mention up to {MAX_MENTIONS} people in one message."));
@@ -538,17 +561,14 @@ impl State {
         if self.crew_ui.rooms.unsupported || self.group_send_blocked(&group, &text, &mentions).is_some() {
             return false;
         }
-        let payload = send_payload(id, &text, &mentions);
-        let resent = self.crew_ui.rooms.sent_as(fingerprint("crew_group_send", &payload), now_ms()).is_some();
         let room = self.crew_ui.rooms.group_mut(id);
         if room.sending.is_some() {
             return false;
         }
         room.sending = Some(room.draft.text.clone());
-        room.resent = resent;
         room.error = None;
-        room.only_words = false;
-        self.room_command("crew_group_send", payload, RoomCall::Send(id.to_owned()));
+        room.note = None;
+        self.send_with_files(id, text, mentions);
         true
     }
 
@@ -604,6 +624,7 @@ impl State {
             RoomCall::DraftWritten(group) => self.group_draft_written(&group, &result),
             RoomCall::Read { group, rev } => self.group_read_answered(&group, rev, result),
             RoomCall::Send(group) => self.group_message_sent(&group, result),
+            RoomCall::File(group, staged) => self.group_file_sent(&group, &staged, result),
             RoomCall::TakeBack { group, message } => self.take_back_answered(&group, &message, result),
             RoomCall::Act(group, act) => match result {
                 Ok(value) => {
@@ -685,6 +706,7 @@ impl State {
         let group = rooms.group_mut(id);
         let sent = group.sending.take();
         let resent = std::mem::take(&mut group.resent);
+        let files = group.outbox.end();
         match result {
             Ok(value) => {
                 let value = value.unwrap_or_default();
@@ -696,6 +718,7 @@ impl State {
                 };
                 if resent && taken_back {
                     group.error = Some(TAKEN_ELSEWHERE.to_owned());
+                    group.outbox.start_over();
                     return;
                 }
                 // What was typed since stays.
@@ -705,8 +728,12 @@ impl State {
                     group.highlight = 0;
                 }
                 group.room.changed(&value);
+                self.group_files_went_out(id, &files, value["entries"][0]["id"].as_str());
             }
             Err(e) => {
+                if e.code == "CREW_FILE_NOT_FOUND" {
+                    group.outbox.start_over();
+                }
                 group.error = Some(words_or(&e, "Your message was not sent. Try again."));
                 rooms.unsupported |= unknown(&e);
                 self.note_view_only(&e);

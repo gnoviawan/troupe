@@ -337,6 +337,12 @@ impl RoomsSink {
         Some(chats.works.get(chat)?.works_for().to_string())
     }
 
+    /// The newest turn of a member's chat, also once it is over.
+    fn newest_turn(&self, chat: &str) -> Option<String> {
+        let chats = self.chats.lock();
+        Some(chats.works.get(chat)?.turn.clone())
+    }
+
     /// Whether the group waits for what `chat` does now.
     pub(super) fn is_waited_for(&self, chat: &str) -> bool {
         let chats = self.chats.lock();
@@ -773,6 +779,7 @@ impl EventSink for RoomsSink {
             return;
         };
         crate::crew::told::hears(chat, event);
+        crate::crew::remembered::hears(chat, event, || self.newest_turn(chat));
         match event.type_ {
             events::EVENT_PROMPT_COMPLETE => {
                 let text = |key: &str| event.payload.get(key).and_then(Value::as_str);

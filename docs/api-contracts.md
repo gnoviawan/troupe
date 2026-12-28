@@ -640,7 +640,8 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_group_delete` | idempotent | Payload `{ groupId }`. Stops the group's work and deletes its conversation. The chats its members have for the group are deleted too, after the reply (see [A member's chats](#a-members-chats)). A group already gone is not an error. Replies the new view. |
 | `crew_group_messages` | read | `{groupId, before?, limit?}` → `{entries, hasMore}`, oldest first; `limit` is 1 to 100, default 50. See Crew group chats below. |
 | `crew_turn_steps` | read | `{turnId}` → `{steps}`: the tools the member used in that turn, at most the newest 100, oldest first. |
-| `crew_group_send` | command | Write access and `command_id`; `{groupId, text, mentions}` posts a person's message and returns `{entries}`: the message and the turns it began. |
+| `crew_group_file` | idempotent | Write access; `{groupId, fileId, name, mimeType, data}` keeps one file for a message that is still to be sent and returns `{file}`. See [Files in a group](#files-in-a-group). |
+| `crew_group_send` | command | Write access and `command_id`; `{groupId, text, mentions, files?}` posts a person's message and returns `{entries}`: the message and the turns it began. |
 | `crew_group_mark_read` | idempotent | View access; `{groupId, rev}` says that a person has read the group up to `rev` and returns `{groupId, readRev}`, the mark as it stands. See [Reading a group](#reading-a-group). |
 | `crew_message_take_back` | idempotent | Write access; `{groupId, messageId}` takes a person's message out of the group while no member has read it and returns `{takenBack, readBy}`. See [Taking a message back](#taking-a-message-back). |
 | `crew_turn_stop` | idempotent | Write access; exactly one of `{turnId}` and `{requestId}`; returns `{stopped}`, how many turns were still open. |
@@ -648,9 +649,10 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_turn_continue` | command | Write access and `command_id`; `{turnId}` of a turn with `canContinue` lets the members hand off again after they reached the limit and returns the new `{turn}`. |
 | `crew_handoffs` | read | `{memberId?, before?, limit?}` → `{turns}`: hand-offs and reached limits, in groups and outside them, newest first; `before` is epoch ms, `limit` is 1 to 100, default 50. |
 | `crew_set_paused` | idempotent | Payload `{ pausedUntil }` (epoch ms, or `null` to resume). Replies the new view. Every Crew change also reaches each `crew` watcher; a change to a read-only record is `CREW_READ_ONLY`, a failed write `CREW_WRITE_FAILED`. |
-| `crew_member_memory` | read | `{memberId}`: reads MEMORY.md afresh as `{notes:[{id,text,addedAt?}],file:"MEMORY.md",truncated}`. `addedAt` is Unix seconds. Unmarked nonblank lines (including headings) are notes with a stable text-derived id and no timestamp. Ids are normalized in one pass over the file, so every id in the view is unique; a repeated marker or text-derived id receives the first free `<id>#<n>` suffix. Reads and injected memory are capped at 64 KiB; when the file is longer, `truncated` is true and the view and injection use its newest end. Bytes that are not UTF-8 read as replacement characters. Unknown members return `not_found`; unsafe files return `CREW_WRITE_FAILED`. |
+| `crew_member_memory` | read | `{memberId}`: reads MEMORY.md afresh as `{notes:[{id,text,addedAt?,from?}],file:"MEMORY.md",truncated}`. `addedAt` is Unix seconds. `from` (`CrewNoteFrom`) says who wrote the note as it is now, when and in which chat; it is left out when the host did not see it written, and by older hosts (see [What a member remembers](#what-a-member-remembers)). Unmarked nonblank lines (including headings) are notes with a stable text-derived id and no timestamp. Ids are normalized in one pass over the file, so every id in the view is unique; a repeated marker or text-derived id receives the first free `<id>#<n>` suffix. Reads and injected memory are capped at 64 KiB; when the file is longer, `truncated` is true and the view and injection use its newest end. Bytes that are not UTF-8 read as replacement characters. Unknown members return `not_found`; unsafe files return `CREW_WRITE_FAILED`. |
 | `crew_member_memory_add` | command, payload | `{memberId,text}`: appends the line `- <text> <!-- crew-note:<id> added:<unix secs> -->` to the file as it is, so a line the member writes at the same moment stays; returns the memory view. Text is trimmed, 1..=500 characters, and control characters, CR/LF and Unicode line/paragraph separators are rejected. Files that are oversized or not UTF-8 refuse edits rather than losing text; an add that would cross 64 KiB returns `VALIDATION_ERROR` and leaves the file unchanged. Requires write access. |
-| `crew_member_memory_remove` | command, payload | `{memberId,noteId}`: removes exactly the line whose normalized view id matches, preserving every other byte; returns the memory view. When the member changes the file meanwhile the host starts over, at most 3 times, then answers `CREW_WRITE_FAILED`. Unknown or ambiguous note ids return `VALIDATION_ERROR`. Requires write access. Files and homes must pass Crew containment and regular-file checks; links are refused. Host memory changes announce the existing `crew` watch. Agent edits to MEMORY.md do not notify clients, so clients reread memory when the tab opens. |
+| `crew_member_memory_remove` | command, payload | `{memberId,noteId}`: removes exactly the line whose normalized view id matches, preserving every other byte; returns the memory view with `changeId`, which `crew_remembered_set` takes to put the note back where it was, with its id and date. When the member changes the file meanwhile the host starts over, at most 3 times, then answers `CREW_WRITE_FAILED`. Unknown or ambiguous note ids return `VALIDATION_ERROR`. Requires write access. Files and homes must pass Crew containment and regular-file checks; links are refused. Host memory changes announce the existing `crew` watch. What an agent wrote reaches the `remembered` scope of that watch when its turn is over; clients reread memory then, and when the tab opens. |
+| `crew_remembered_set` | idempotent | `{changeId,undone}` (`CrewRememberedSetPayload`): takes one change of a member's notes back, or puts it in place again, and returns the `CrewRemembered` as it is then. `CREW_NOTE_CHANGED`, with nothing written, when the note is gone or no longer as that change left it, and when the host has lost the words. An oversized file or one that is not UTF-8 is `VALIDATION_ERROR`. Requires write access. |
 | `crew_member_open_chat` | idempotent | Payload `{ memberId }`. Replies `{ memberId, chatId }`, the member's personal chat. When the member's `chatId` names a chat that an agent owns, or a saved chat with at least one message or tool call, that chat is the answer. A saved chat with neither and no live agent (opened, never used, and its agent since stopped, for example by a restart or an account switch) holds nothing an agent can resume, so the host opens a new chat and records it instead; the unused chat is not deleted, is bound to no member and is listed with `kind: "crew"`, so no quick chat list shows it. A read that fails keeps the recorded chat. Otherwise the host starts the member's `brain.agentId` (a launchable agent key), opens a chat in the member's home folder `<data dir>/crew/<id>/` with no project, applies `brain.model`, `brain.mode` and `brain.configOptions` as a sub-agent profile does, titles it with the member's name and records its id as the member's `chatId` (announced to `crew` watchers; upserts keep it). The chat is stored as a quick chat (`kind: "quick"`, project `__unassigned__`) and listed with `kind: "crew"` with no quick-chat folder, so deleting it never deletes the home folder. One open runs at a time for a member and a place, so a repeat never starts a second chat, and two members never wait for each other. The open is bound to the hire it started for (the member's `createdAt`; a rehire always gets a new one): when the member is let go while the agent starts, even if the id is hired again (possible only when the member left no chat and no folder), the chat is recorded on no one, deleted and its agent stopped, and the reply is `not_found`. The home folder must be a real folder directly in the crew folder (not a link) before the agent starts, the chat registers only if its folder still resolves to that path, and every reopen checks it again. A stopped home chat reopens, and an account move relaunches it, in its member's home; a let-go member's chat reopens or relaunches in its parked folder; a chat recorded in the crew folder that neither owns does not reopen. Only crew chats read the disk for this, on a blocking thread, and the folder stays bound to the owner it was worked out for: when the member is let go before the chat is restored there, the reopen or move is refused and a resend reopens it in the parked folder. For every turn of a member's chat, sent by a client or started by the host (Troupe MCP threads, a sub-agent wake, a continuation after an account move), the host reads the member's `ROLE.md` and `MEMORY.md` (on a blocking thread, up to 64 KiB each, regular files only: a link or a pipe adds no role; the turn is bound to the member's hire when admitted, and what is read after that hire ended is dropped). What the session was not told yet goes with the turn as an extra text block the agent reads (see [What a member's session is told](#what-a-members-session-is-told)); the durable `user_prompt` keeps only what was sent. While the member is `paused`, or `pausedUntil` is ahead, a host-started turn is refused with `CREW_PAUSED`, the code Troupe MCP thread tools answer too; a client's `send_prompt` still runs. `send_to_chat` reaches only chats the calling chat started, so it never reaches a member's home chat (`not_your_chat`). A let-go member's chat stays and its turns carry no role. An unknown or let-go member and an unknown agent are `not_found`, a read-only record `CREW_READ_ONLY`, an agent that does not start or a chat that does not open `CREW_CHAT_FAILED`. View-only connections are refused. |
 | `set_config_option` | idempotent | Sets one session config option. From a device that may not approve, a value that lets the agent ask less is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). |
 | `set_mode` | idempotent | Sets the session mode. From a device that may not approve, a mode that lets the agent ask less is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). |
@@ -1104,6 +1106,27 @@ A crew member's own chat (`chatId` in the crew view) does not hold what the memb
 
 **`read_chat`** refuses an agent of the crew every chat of the crew but the one it is in, also another one of the same member. A sub-agent reads what the chat it works for may read. Ordinary chats read what they read before.
 
+#### What a member remembers
+
+The host finds out by itself what a member wrote into its `MEMORY.md`: it reads the file before a turn of the member and after it, however that ended, and compares. It asks no agent and reads no tool call, so this works with every agent.
+
+`watch {watch:"crew", scope:"remembered"}` starts with `{changes: CrewRemembered[]}`, the newest 300 of the whole crew, the oldest of them first. A delta has the same shape with only the changes that are new or were taken back; of two with one `id` the higher `rev` counts. Older hosts refuse the scope as `unsupported`.
+
+```json
+{ "id": "change-1", "rev": 2, "memberId": "ana", "kind": "added",
+  "text": "Invoices go out on Fridays", "secret": false,
+  "from": { "by": "member", "at": 1766106003000, "chatId": "chat-ana-shop",
+            "turnId": "crew-5b0c…", "place": { "kind": "group", "id": "shop" } },
+  "undone": false, "canUndo": true }
+```
+
+- `kind` is `added`, `changed` (then `before` has the old words) or `removed` (then `text` has the words it had). Headings, rules and a note that only moved or got another date are no change. One reading finds at most 100 changes.
+- `from.by` is `member` with the chat, its turn and its place; `user` for a change through `crew_member_memory_add` or `_remove`; or `unclear`.
+- **Whose a change is:** the file is read at every begin and end of work, and what changed between two readings belongs to the only chat the member worked in meanwhile. When there were two, or when the host did not see one end, it is `unclear` and only `at` is known. What is written while no chat works is in no change. Work of an agent without a turn (`agent_working`) counts with the turn before it. `goesOnWith` names the earlier turn whose work a wake goes on with.
+- `secret` is set for a note that looks like a password or a key. Its words are not sent and not saved. The host keeps them in memory to put the note back; after a restart `canUndo` is false for that direction.
+- Files up to 1 MiB are compared. Over 64 KiB a change is still told, but not taken back.
+- The changes are in `crew-remembered.json` in the data dir, the newest 500 of each member and at most 2 MiB. Those of a member who is let go are removed. No words of a note go into a log.
+
 ### One seq authority per session log
 
 `WsRelaySink` (`src-tauri/src/web/sink/`) numbers every record of a session log. Relay events and host-authored records (`local_title_generated` for a background title, `agent_switch`) take seqs from the same counter; the session writer never assigns one. Assign + durable enqueue + ring append + per-client enqueue run in one critical section, so a subscription never has a gap between its replay and its live events and receives each event it is given in seq order, once. Replay skips seqs that are absent from disk (events that are not durable); the cursor work that follows adds drop handling for slow peers. The critical section only queues the durable write: the disk write is asynchronous and never ordered before delivery. A replay or snapshot that reads from disk first waits for the writer queue (the writer barrier) and registers under the same lock; subscriptions without persistence read the in-memory log only. The shutdown `interrupted` marker takes its seq from the relay through `SeqAuthority`. A host record is durable and live under one seq (`record_host_event`); `local_title_generated` is relay-only (desktop keeps getting the `session_info_update` twin).
@@ -1129,7 +1152,7 @@ Every session subscription holds a bounded channel (256 items, plus room for the
 
 The project list, the chat-history index, the agent roster, a project's file changes, shared store keys and a project's terminal set are state, not session logs. They reach a client through `watch` instead of `seq = 0` broadcasts, which a client could miss, receive twice or never receive on a socket without a session subscription.
 
-- `watch{watch, scope?}` with `watch` one of `projects`, `chat_history`, `agents`, `chat_activity`, `crew` (scope `""` for the crew itself, `requests`, `routines`, `groups` or `group:<groupId>`), `fs` and `terminals` (scope = a project id) or `store` (scope = a store key: `shared/...`, or `device/<deviceId>/...` of the connection's own device; any other key is refused with `STORE_KEY_SCOPE`). The host queues one top-level frame `{"type":"watch","watch","scope","revision":{"hostEpoch","n":1},"reset":true,"state":...}` and then replies `{watch, scope, revision}`, so the client holds the state when the reply arrives. `unwatch{watch, scope?}` is idempotent. View-only connections may watch. An unknown watch or scope is `unsupported`; an `fs` watch of an unknown or archived project is `not_found`; a `store` watch on a host without a store is `STORE_UNAVAILABLE`; a full connection queue is `rate_limited`. `watch_project` and `unwatch_project` no longer exist.
+- `watch{watch, scope?}` with `watch` one of `projects`, `chat_history`, `agents`, `chat_activity`, `crew` (scope `""` for the crew itself, `requests`, `routines`, `initiative`, `remembered`, `groups` or `group:<groupId>`), `fs` and `terminals` (scope = a project id) or `store` (scope = a store key: `shared/...`, or `device/<deviceId>/...` of the connection's own device; any other key is refused with `STORE_KEY_SCOPE`). The host queues one top-level frame `{"type":"watch","watch","scope","revision":{"hostEpoch","n":1},"reset":true,"state":...}` and then replies `{watch, scope, revision}`, so the client holds the state when the reply arrives. `unwatch{watch, scope?}` is idempotent. View-only connections may watch. An unknown watch or scope is `unsupported`; an `fs` watch of an unknown or archived project is `not_found`; a `store` watch on a host without a store is `STORE_UNAVAILABLE`; a full connection queue is `rate_limited`. `watch_project` and `unwatch_project` no longer exist.
 - Each change is a delta frame `{"type":"watch","watch","scope","revision":{"hostEpoch","n"},"delta":...}`. `n` counts per connection and watch, and a socket receives each watch once, whatever sessions it subscribed to. A second `watch` of the same watch replaces the subscription and restarts at `n = 1` with fresh state.
 - State and deltas: `projects` — state `{projects, defaultProjectId}` (what `GET /projects` returns), delta the replacement state; `chat_history` — state the persisted-session index (what `list_persisted_sessions` returns, empty without durable history), delta `{changed: [sessionId]}` (empty list: changed in bulk) which the client answers by refetching; `agents` — state the live agent summaries, delta `{event, payload}` for `agent_spawned`, `agent_crashed`, `agent_error` and `agent_disconnected` (a kill or an idle reap arrives as `agent_disconnected` with a `reason`; applying one is idempotent). `agents` also carries the transient `{event: "browser_open_request", payload: {agentId, url}}`, which is not roster state, so a delta lost to a gap is lost. `chat_history` also carries `{changed: [], event: "worktree_branch_renamed", payload: {worktreePath, oldBranch, newBranch}}` for a branch rename. `fs` — state `{root}` (a state after the first one tells the client to refresh its trees), delta `{root, paths}` for one debounced batch of changes, and a last delta `{ended: true, reason}` when the project is no longer watchable (the host then releases the subscription; the client asks again). `store` — state and delta `{exists, value?}`, the value the key holds after a write or delete from any connection. `terminals` — state and delta `{terminals: [{terminalId, projectId, cwd, attached}]}`, the project's terminals including detached ones, replaced after each spawn, kill, reap, first attach or last detach, with no claim credential (`list_preserved` still issues claims). `chat_activity` — state `{sessions: {sessionId: {busy, needsYou, unread, turnEnd, projectId}}}`, delta `{sessionId, busy, needsYou, unread, turnEnd, projectId}`, one chat's record as it stands. The relay derives the record from the session events it numbers, so a connection with no subscription to the session gets it too: `busy` while a prompt turn is open (`user_prompt` without its `prompt_complete`) or `agent_working` is true, cleared by `session_closed` and by the agent's `agent_crashed` or `agent_disconnected`; `needsYou` while the relay holds a pending permission, question or elicitation of the session (host `host:` tickets are not counted); `unread` while the newest `prompt_complete` the host saw (`turnEnd`, `{seq, logEpoch}`) is past the session's last-read marker (`mark_chat_read`), and never for a chat a crew member has besides its personal one; `projectId` is the project in the session's persisted record (`null` without one), so a surface counts a chat it never opened under its project. A record with every flag false means the chat has nothing to show and leaves the state (a read turn end is not kept, so `turnEnd` is `null` then). Records live in memory, and a deleted session's record is dropped along with any later event of it. A host restart starts with no records: the agents it ran are gone, so nothing is busy or needs the user, and the New activity of turns that ended before the restart is lost, because the last-read markers it is compared with live in memory too (rebuilding the turn ends from the session logs without them would flag every chat ever answered). Every chat list (the desktop Chats panel and tab chrome, the phone drawer) and every project-level count (the rail's Needs you badges and activity marks, the status bar pill, the phone's Needs you count and its screen-reader announcements) reads this watch; a surface showing an unread chat sends `mark_chat_read` at `turnEnd`. `crew` — state and delta the Crew view (what `crew_list` returns), the whole view after each change.
 - The host never waits to queue a delta. A delta that finds the connection queue full is dropped but keeps its `n`, so the next frame shows the hole. A `{"resync":true}` marker then takes the next `n` and is queued as soon as there is room, so a hole shows even when no later change comes.
@@ -1914,9 +1937,14 @@ An entry is a message or a turn. `seq` orders a conversation and never changes.
 ```json
 {
   "kind": "message", "id": "<uuid>", "seq": 1, "rev": 1, "groupId": "launch",
-  "at": 1766102400000, "text": "Draft the launch post, please.", "mentions": ["ben"]
+  "at": 1766102400000, "text": "Draft the launch post, please.", "mentions": ["ben"],
+  "files": [{ "id": "<uuid>", "name": "photo.png", "mimeType": "image/png", "size": 20480 }]
 }
 ```
+
+`files` is left out when the message has none. `onlyFiles: true` says that the person wrote
+nothing: `text` is then words like `1 picture` for a client that does not know files, and one
+that does shows only the files.
 
 ```json
 {
@@ -2199,7 +2227,7 @@ Members hand work to each other:
   says for the answers whether the user has read them: in a group yes, outside one no.
 
 Errors: `VALIDATION_ERROR`, `not_found` (group, turn or request),
-`CREW_GROUP_NEEDS_MENTION`, `CREW_GROUP_ARCHIVED`, `CREW_TURN_STATE` (a retry of a turn
+`CREW_FILE_NOT_FOUND` (see [Files in a group](#files-in-a-group)), `CREW_GROUP_NEEDS_MENTION`, `CREW_GROUP_ARCHIVED`, `CREW_TURN_STATE` (a retry of a turn
 that is not `failed` or `stopped`, of one with `follows`, of one from a member's own chat, or
 at a limit as above;
 a continue of a turn without `canContinue`), `CREW_READ_ONLY`, `CREW_WRITE_FAILED` and
@@ -2235,7 +2263,7 @@ most 160 characters, with `memberId: null` for a person. A group with no message
 not read its mark: say nothing about a group then.
 
 `watch {watch:"crew", scope:"group:<groupId>"}` starts with the newest 50 entries,
-`{groupId, entries, hasMore, canTakeBack, live}`. A delta is `{groupId, entries}` with only new and
+`{groupId, entries, hasMore, canTakeBack, takesFiles, live}`. A delta is `{groupId, entries}` with only new and
 changed entries, and `removed` when a message was taken back. When the group is deleted the watch ends with one last delta
 `{groupId, entries: [], deleted: true}`. An unknown group is `not_found`.
 
@@ -2254,6 +2282,53 @@ is held back until it is whole, and nothing more is sent once the words hold som
 looks like a secret. All turns of a group share one delta, at most one every 400 ms, with
 `entries: []` for a client that does not know `live`. When the entry of a turn is no longer
 `running`, drop its words: the host sends no `live` for that. The words are never stored.
+
+#### Files in a group
+
+The state of the `group:<groupId>` scope has `takesFiles: true` on a host that takes files. One
+that leaves it out refuses `files` and does not know `crew_group_file`.
+
+Each file goes to the host first, in a request of its own, and the message then names them:
+
+```json
+{
+  "id": "req-8", "type": "crew_group_file",
+  "payload": {
+    "groupId": "launch", "fileId": "<uuid>", "name": "photo.png",
+    "mimeType": "image/png", "data": "<base64>"
+  }
+}
+```
+
+```json
+{
+  "id": "req-9", "type": "crew_group_send", "command_id": "cmd-9",
+  "payload": { "groupId": "launch", "text": "", "mentions": [], "files": ["<uuid>"] }
+}
+```
+
+- `fileId` is a UUID in lower case that the client makes for this send. The same one again
+  stores nothing twice and answers the same `{file}`.
+- A file may hold 10 MB, and a message may have 8 of them. `text` may be empty when there is one.
+- The host reads the size and the type from the bytes. `mimeType` starts with `image/` only when
+  the bytes are a picture. `name` is a label: the host drops folders, control characters and what
+  a file name may not have, and shortens a long one. Show the name it answers.
+- `CREW_FILE_NOT_FOUND` for `crew_group_send` means that one of the files is not here, or went
+  with another message. Send them again under new ids.
+- A file that no message has after a day is deleted. One that was sent goes with its message:
+  when it is taken back, when its group is deleted, and when the oldest entries of a long
+  conversation go. While a turn that was given it runs it stays on the host, but is no longer
+  served.
+
+`GET /fs/group-file?group=<groupId>&file=<fileId>` answers the bytes, with `offset` and `length`
+for one window as in `GET /fs/raw`, behind the same sign-in. Only a file that a message of that
+group has is found. A picture has its own type; everything else is `application/octet-stream`
+with `Content-Disposition: attachment`.
+
+Every member that is asked gets a copy in its home folder, `groups/<groupId>/files/`, and an agent
+that takes pictures gets those of the message with its prompt. A member that is asked later is told
+of the files of the messages it missed and gets copies of the newest 8. A hand-off brings the files
+of the message it is about. A copy the member changed is its own and is never deleted.
 
 #### Reading a group
 
@@ -2593,7 +2668,8 @@ a valid envelope `command_id` (the client API calls it `commandId`); replay uses
 `watch {watch:"crew", scope:"requests"}` sends the same `{requests}` as its
 initial state and each replacement delta, with the existing watch revisions.
 Changes publish only at permission lifecycle boundaries. Scope `routines` is
-described under Crew routines, and `initiative` under Crew initiative. The unscoped `crew`
+described under Crew routines, `initiative` under Crew initiative, and `remembered` under
+[What a member remembers](#what-a-member-remembers). The unscoped `crew`
 watch continues to publish the Crew view, now schema 2 with `rules` in
 `crew.json`. Version 1 records load with an empty rules list.
 

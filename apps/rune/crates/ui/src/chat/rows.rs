@@ -70,7 +70,8 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
     let mut out = col()
         .w_full()
         .children(speaker.map(|speaker| row().key(format!("speaker-{}", r.key)).w_full().pt(8.0).child(speaker)))
-        .child(body.unwrap_or_else(el));
+        .child(body.unwrap_or_else(el))
+        .children(noted(ctx, s, n));
     // A row holding the source of a live excerpt note wears a quiet tint of its hue
     // (`useThreadNoteHighlights`): the saved excerpt reads as noted while it is on screen.
     if let Some(&color) = ctx.marks.get(&r.key) {
@@ -91,6 +92,24 @@ fn answers_first(rows: &[Row], n: usize, complete: impl FnOnce() -> bool) -> boo
     let talk = |r: &&Row| matches!(r.kind, RowKind::User(_) | RowKind::Activity(_) | RowKind::Reply { .. });
     rows.get(n).is_some_and(|r| talk(&r) && !matches!(r.kind, RowKind::User(_)))
         && rows[..n].iter().rev().find(talk).map_or_else(complete, |r| matches!(r.kind, RowKind::User(_)))
+}
+
+/// What the answer that ends with row `n` left behind. Input the agent took into its turn does not
+/// end the answer.
+fn noted<S>(ctx: &Ctx<S>, s: &S, n: usize) -> Option<El> {
+    let draw = ctx.hooks.noted.as_ref()?;
+    let messages = ctx.messages(s);
+    let asks = |r: &Row| match r.kind {
+        RowKind::User(index) => messages.get(index).filter(|m| !is_steered(m)),
+        _ => None,
+    };
+    let answers = |r: &Row| matches!(r.kind, RowKind::Activity(_) | RowKind::Reply { .. });
+    let more = ctx.rows[n + 1..].iter().find(|r| answers(r) || asks(r).is_some());
+    if !answers(&ctx.rows[n]) || more.is_some_and(answers) {
+        return None;
+    }
+    let asked = ctx.rows[..n].iter().rev().find_map(asks)?;
+    draw(s, ctx.t, &asked.id, ctx.phone).map(|line| col().key(format!("noted-{}", ctx.rows[n].key)).w_full().child(line))
 }
 
 /// The id of the message on the user's side that row `n` answers.

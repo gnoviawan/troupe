@@ -2914,6 +2914,21 @@
           {
             "id": "line-note",
             "text": "Earlier note"
+          },
+          {
+            "id": "note-2",
+            "text": "Invoices go out on Fridays",
+            "addedAt": 1766106000,
+            "from": {
+              "by": "member",
+              "at": 1766106003000,
+              "chatId": "chat-ana-shop",
+              "turnId": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+              "place": {
+                "kind": "group",
+                "id": "shop"
+              }
+            }
           }
         ],
         "file": "MEMORY.md",
@@ -2981,7 +2996,52 @@
       "payload": {
         "notes": [],
         "file": "MEMORY.md",
-        "truncated": false
+        "truncated": false,
+        "changeId": "change-2"
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_remembered_set",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew_remembered_set",
+      "type": "crew_remembered_set",
+      "payload": {
+        "changeId": "change-1",
+        "undone": true
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_remembered_set",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew.rs",
+    "frame": {
+      "id": "req-crew_remembered_set",
+      "ok": true,
+      "payload": {
+        "id": "change-1",
+        "rev": 2,
+        "memberId": "ana",
+        "kind": "added",
+        "text": "Invoices go out on Fridays",
+        "secret": false,
+        "from": {
+          "by": "member",
+          "at": 1766106003000,
+          "chatId": "chat-ana-shop",
+          "turnId": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+          "place": {
+            "kind": "group",
+            "id": "shop"
+          }
+        },
+        "undone": true,
+        "canUndo": true
       }
     }
   },
@@ -4030,6 +4090,23 @@
   },
   {
     "file": "ws-request.json",
+    "name": "crew_group_file",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_group_file",
+      "type": "crew_group_file",
+      "payload": {
+        "groupId": "launch",
+        "fileId": "0b9f3f0a-6a55-4c6a-8a0e-2f6c1f1c9a11",
+        "name": "photo.png",
+        "mimeType": "image/png",
+        "data": "iVBORw0KGgo="
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
     "name": "crew_group_send",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_rooms.rs",
@@ -4039,7 +4116,8 @@
       "payload": {
         "groupId": "launch",
         "text": "Draft the launch post, please.",
-        "mentions": ["ben"]
+        "mentions": ["ben"],
+        "files": ["0b9f3f0a-6a55-4c6a-8a0e-2f6c1f1c9a11"]
       },
       "command_id": "cmd-crew_group_send"
     }
@@ -4216,6 +4294,24 @@
   },
   {
     "file": "ws-reply.json",
+    "name": "crew_group_file",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_group_file",
+      "ok": true,
+      "payload": {
+        "file": {
+          "id": "0b9f3f0a-6a55-4c6a-8a0e-2f6c1f1c9a11",
+          "name": "photo.png",
+          "mimeType": "image/png",
+          "size": 8
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
     "name": "crew_group_send",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_rooms.rs",
@@ -4232,7 +4328,15 @@
             "groupId": "launch",
             "at": 1766102400000,
             "text": "Draft the launch post, please.",
-            "mentions": ["ben"]
+            "mentions": ["ben"],
+            "files": [
+              {
+                "id": "0b9f3f0a-6a55-4c6a-8a0e-2f6c1f1c9a11",
+                "name": "photo.png",
+                "mimeType": "image/png",
+                "size": 8
+              }
+            ]
           },
           {
             "kind": "turn",
@@ -5329,6 +5433,98 @@
         "details": {
           "state": "started"
         }
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.remembered.state",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/remembered.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "remembered",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 1
+      },
+      "reset": true,
+      "state": {
+        "changes": [
+          {
+            "id": "change-0",
+            "rev": 1,
+            "memberId": "ana",
+            "kind": "removed",
+            "secret": true,
+            "from": {
+              "by": "unclear",
+              "at": 1766105003000
+            },
+            "undone": false,
+            "canUndo": false
+          },
+          {
+            "id": "change-1",
+            "rev": 2,
+            "memberId": "ana",
+            "kind": "added",
+            "text": "Invoices go out on Fridays",
+            "secret": false,
+            "from": {
+              "by": "member",
+              "at": 1766106003000,
+              "chatId": "chat-ana-shop",
+              "turnId": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+              "place": {
+                "kind": "group",
+                "id": "shop"
+              }
+            },
+            "undone": false,
+            "canUndo": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.remembered.delta",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/remembered.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "remembered",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 2
+      },
+      "delta": {
+        "changes": [
+          {
+            "id": "change-1",
+            "rev": 3,
+            "memberId": "ana",
+            "kind": "added",
+            "text": "Invoices go out on Fridays",
+            "secret": false,
+            "from": {
+              "by": "member",
+              "at": 1766106003000,
+              "chatId": "chat-ana-shop",
+              "turnId": "crew-5b0c7c1e-4a3f-4a56-8f0e-2f3f0c1f7a11",
+              "place": {
+                "kind": "group",
+                "id": "shop"
+              }
+            },
+            "undone": true,
+            "canUndo": true
+          }
+        ]
       }
     }
   },

@@ -258,6 +258,8 @@ mod crew_member_initiative_tests;
 #[cfg(test)]
 mod crew_knows_tests;
 #[cfg(test)]
+mod crew_remembered_tests;
+#[cfg(test)]
 mod crew_look_hours_tests;
 #[cfg(test)]
 mod crew_offers_tests;
@@ -1499,6 +1501,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_initiative_poll(tx);
     state.about_tab_poll(tx);
     changed |= state.crew_rooms_tick();
+    state.crew_remembered_tick();
     let (talk_changed, next_talk) = state.crew_talk_tick(now);
     changed |= talk_changed;
     let (read_changed, next_group_read) = state.crew_groups_read_tick(now, tx);
@@ -1626,7 +1629,8 @@ fn window_spec() -> AppSpec<State> {
         setup: Some(setup),
         poll: Some(poll),
         on_key: Some(on_key),
-        scenes: &[
+        // Only the tools draw these, and a browser has none of them.
+        scenes: if cfg!(target_arch = "wasm32") { &[] } else { &[
             ("rail-archived", rail_archive::archived_scene),
             ("rail-empty", rail_archive::empty_scene),
             ("crew-today-first", crew::first_scene),
@@ -1873,6 +1877,10 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-nobody", crew::group_nobody_scene),
             ("crew-group-only-words", crew::group_only_words_scene),
             ("crew-group-send-failed", crew::group_send_failed_scene),
+            ("crew-group-files", crew::group_files_scene),
+            ("crew-group-files-box", crew::group_files_box_scene),
+            ("crew-group-files-missing", crew::group_files_missing_scene),
+            ("crew-group-files-sending", crew::group_files_sending_scene),
             ("crew-group-take-back", crew::group_take_back_scene),
             ("crew-group-read-already", crew::group_read_already_scene),
             ("crew-group-words-back", crew::group_words_back_scene),
@@ -1912,6 +1920,12 @@ fn window_spec() -> AppSpec<State> {
             ("crew-chat-knows-many", crew::chat_knows_many_scene),
             ("crew-chat-knows-detailed", crew::chat_knows_detailed_scene),
             ("code-crew-chat-knows", crew::code_chat_knows_scene),
+            ("crew-chat-remembered", crew::chat_remembered_scene),
+            ("crew-chat-remembered-undone", crew::chat_remembered_undone_scene),
+            ("code-crew-chat-remembered", crew::code_chat_remembered_scene),
+            ("crew-group-remembered", crew::group_remembered_scene),
+            ("crew-work-remembered", crew::work_remembered_scene),
+            ("crew-about-memory-from", crew::memory_from_scene),
             ("crew-group-kept", crew::group_kept_scene),
             ("crew-group-looked", crew::group_looked_scene),
             ("crew-chat-handoff", crew::chat_hand_offs_scene),
@@ -1932,7 +1946,7 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-palette", crew::code_palette_scene),
             ("code-crew-settings", crew::code_settings_scene),
             ("code-crew-working", crew::code_working_scene),
-        ],
+        ] },
         min_size: Some((360.0, 400.0)),
         ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, view)
     }

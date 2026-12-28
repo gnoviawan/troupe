@@ -20,6 +20,7 @@ fn draw(words: &str, phone: bool, one_row: bool, failed: bool) -> Runtime<App> {
             phone: s.phone,
             one_row: s.one_row,
             busy: false,
+            files: None,
             above: None,
             field: text_input(&s.edit, TEXT_BASE)
                 .key("b-field")

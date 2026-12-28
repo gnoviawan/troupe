@@ -356,6 +356,7 @@ async fn an_agent_that_cannot_change_its_apps_is_closed_between_the_turns() {
     let opened = post::open(acp, &store, &member, &place, &resolve, origin).await;
     let turn = post::Turn {
         content: "ok".into(),
+        pictures: Vec::new(),
         record: "ok".into(),
         turn_id: format!("client-turn-{}", uuid::Uuid::new_v4()),
         origin,

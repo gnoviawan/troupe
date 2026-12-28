@@ -412,6 +412,7 @@ async fn a_turn_the_crew_starts_waits_for_the_edit_of_its_chat() {
     let cancel = CancellationToken::new();
     let group_turn = |max_wait| post::Turn {
         content: "Group turn".into(),
+        pictures: Vec::new(),
         record: "Group turn".into(),
         turn_id: "group-turn-1".into(),
         origin: TurnOrigin::User,

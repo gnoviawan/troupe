@@ -74,6 +74,8 @@ pub(super) struct Opened {
 pub(super) struct Turn {
     /// What the agent reads.
     pub(super) content: String,
+    /// Goes with it to an agent that takes pictures.
+    pub(super) pictures: Vec<ContentBlock>,
     /// What the transcript keeps.
     pub(super) record: String,
     pub(super) turn_id: String,
@@ -242,10 +244,14 @@ pub(super) async fn send(
         if is_taken_back() {
             return Err(NOT_WANTED);
         }
+        let mut content = text_blocks(turn.content.clone());
+        if !turn.pictures.is_empty() && acp.takes_pictures(&agent) {
+            content.extend(turn.pictures.iter().cloned());
+        }
         let request = PromptTurnRequest {
             agent_id: agent.clone(),
             session_id: chat.clone(),
-            content: text_blocks(turn.content.clone()),
+            content,
             record_content: text_blocks(turn.record.clone()),
             turn_id: Some(turn.turn_id.clone()),
             origin: turn.origin,

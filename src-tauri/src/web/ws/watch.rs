@@ -151,6 +151,9 @@ pub(super) fn handle_watch(id: String, payload: &Value, env: &HandlerEnv) -> WsR
                         crate::crew::routine_watch::watch_value(service, &crew.state())
                     }
                     None if scope == "requests" => Ok(crew.requests.view()),
+                    None if scope == crate::crew::remembered::REMEMBERED_SCOPE => {
+                        Ok(crew.remembered.value())
+                    }
                     None => Ok(crate::crew::view_value(&crew.view())),
                 };
                 read.inspect_err(|error| log::warn!("[ws] watch crew could not be read: {error}"))

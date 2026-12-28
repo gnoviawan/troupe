@@ -143,6 +143,8 @@ impl State {
     fn draft_store_key(&self, host: &Host) -> Option<Option<String>> {
         match host {
             Host::Launcher(project) => Some(Some(launch_draft_key(project))),
+            // Its words are saved with the group (`crew::group_drafts`).
+            Host::Group(_) => None,
             Host::Chat(session) => {
                 // A quick chat is filed under `__unassigned__` from its first frame, as
                 // React's launch placeholder is, before the host's chat list names it.

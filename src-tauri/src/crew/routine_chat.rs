@@ -72,6 +72,7 @@ pub async fn ask(
 ) -> Result<String, StartError> {
     let turn = Turn {
         content: ask_text(sentence),
+        pictures: Vec::new(),
         record: sentence.to_string(),
         turn_id: format!("routine-ask-{}", uuid::Uuid::new_v4()),
         origin: TurnOrigin::User,
@@ -122,6 +123,7 @@ impl HostMemberChats {
         let turn_id = format!("routine-{}", post.run_id);
         let turn = Turn {
             content: text.clone(),
+            pictures: Vec::new(),
             record: text,
             turn_id: turn_id.clone(),
             origin: TurnOrigin::Host,

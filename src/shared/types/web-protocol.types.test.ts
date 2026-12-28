@@ -96,8 +96,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
     expect(WS_REQUEST_TYPES).toContain('get_session_payload')
   })
 
-  it('exports exactly 203 request types, including Crew approvals, routines, group chats and taking a message back, hand-offs, initiative and per-device approve', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(203)
+  it('exports exactly 206 request types, including Crew approvals, routines, group chats and taking a message back, hand-offs, initiative and per-device approve', () => {
+    expect(WS_REQUEST_TYPES).toHaveLength(206)
     const expected = [
       'connect.status',
       'connect.link',
@@ -248,6 +248,7 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'crew_group_delete',
       'crew_group_messages',
       'crew_turn_steps',
+      'crew_group_file',
       'crew_group_send',
       'crew_group_mark_read',
       'crew_message_take_back',
@@ -260,6 +261,7 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'crew_member_memory',
       'crew_member_memory_add',
       'crew_member_memory_remove',
+      'crew_remembered_set',
       // Claude Accounts: view, choose, add, rename, remove and link sign-in.
       'list_claude_accounts',
       'list_claude_usage',

@@ -457,6 +457,18 @@ async function writeInGroup(member, words, field = 'crew-group-field') {
   await clickKey('crew-group-send')
 }
 
+/** Puts a picture on the clipboard. xclip stays behind to hand it out, so only its start counts. */
+function copyPicture(path) {
+  const args = ['-selection', 'clipboard', '-t', 'image/png', '-i', path]
+  const xclip = spawn('xclip', args, { stdio: 'ignore' })
+  return new Promise((done, fail) => {
+    xclip.once('error', fail)
+    xclip.once('exit', (code) =>
+      code === 0 ? done() : fail(new Error(`xclip ended with ${code}`))
+    )
+  })
+}
+
 const groupAtRest = () => pollGone('the Stop button', { key: 'crew-group-stop-all' }, 60_000)
 
 /** Fails when the chat on screen has a line for a group, or one of `words`. */
@@ -932,6 +944,24 @@ async function run() {
     return await snapSettled('group-looked-elsewhere')
   })
 
+  await step(
+    'see what Bo remembered in the group, take it back and put it in place again',
+    async () => {
+      const undo = { keyPrefix: 'crew-remembered-undo-' }
+      const note = '\u{201c}Invoices go out on Fridays\u{201d}'
+      await writeInGroup('bo', '[REMEMBER:Invoices go out on Fridays]')
+      await poll('what Bo remembered', { text: `Remembered: ${note}` }, 60_000)
+      await groupAtRest()
+      const told = await snapSettled('group-remembered')
+      await clickElement(await poll('Undo', undo, 10_000))
+      await poll('that it is forgotten', { text: `Forgotten: ${note}` }, 15_000)
+      const forgotten = await snapSettled('group-forgotten')
+      await clickElement(await poll('Undo again', undo, 10_000))
+      await poll('the note in its place', { text: `Remembered: ${note}` }, 15_000)
+      return `${told}, ${forgotten}`
+    }
+  )
+
   await step('show the group in detail', async () => {
     await clickKey('crew-rail-group-shop-team')
     await poll('the conversation again', { keyPrefix: 'crew-group-turn-' }, 15_000)
@@ -971,6 +1001,30 @@ async function run() {
       return `${unread}, ${opened}`
     }
   )
+
+  await step('paste a picture into the group, send it alone and open it', async () => {
+    const chip = { keyPrefix: 'crew-group-box-shop-team-attachment-0' }
+    await copyPicture(resolve(import.meta.dirname, '../crates/app/src/crew/scene-label.png'))
+    await clickKey('crew-group-field')
+    await keyPress('v', ['ctrl'])
+    await poll('the picture in the box', chip, 10_000)
+    const box = await snapSettled('group-picture-box')
+    const before = await countElements(GROUP_TURN)
+    await clickKey('crew-group-send')
+    await pollGone('the picture in the box', chip, 20_000)
+    // Its label says so once the picture is read; the place alone is called by its name.
+    const picture = { keyPrefix: 'crew-file-', contains: 'Open image' }
+    await poll('the picture in the conversation', picture, 20_000)
+    await pollCount("Ana's turn on it", GROUP_TURN, before + 1, 60_000)
+    await groupAtRest()
+    await clickKey('crew-nav-Today')
+    await clickKey('crew-rail-group-shop-team')
+    await clickElement(await poll('the picture when the group is opened again', picture, 20_000))
+    await sleep(1_000)
+    const opened = await snapSettled('group-picture-open')
+    await keyPress('Escape')
+    return `${box}, ${opened}`
+  })
 
   // The fake agent calls the hand-off tool without asking for a permission first. These steps show
   // what the host and the app do with a hand-off, not that a real agent makes one without a card.

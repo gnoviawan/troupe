@@ -15,12 +15,13 @@
 //! written ([`live`]).
 //!
 //! Clients read and change it over `/ws` (`crew_group_messages`,
-//! `crew_group_send`, `crew_group_mark_read`, `crew_message_take_back`,
-//! `crew_turn_stop`, `crew_turn_retry`, `crew_turn_continue`,
+//! `crew_group_file`, `crew_group_send`, `crew_group_mark_read`,
+//! `crew_message_take_back`, `crew_turn_stop`, `crew_turn_retry`, `crew_turn_continue`,
 //! `crew_handoffs`; see `web::ws::crew_rooms`) and follow it on the `groups` and `group:<id>`
 //! scopes of the `crew` watch ([`watch`]).
 
 pub mod engine;
+pub mod files;
 mod live;
 pub mod model;
 pub mod sink;
@@ -33,7 +34,7 @@ pub(crate) mod who_first;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-pub use engine::{HandOffError, LookBack, LookBackError, RoomsEngine};
+pub use engine::{HandOffError, LookBack, LookBackError, RoomsEngine, Upload};
 pub(crate) use sink::goes_on;
 pub use sink::RoomsSink;
 
@@ -46,6 +47,7 @@ pub(crate) use engine::{
 
 use crate::acp::AcpManager;
 use crate::automation::service::AutomationService;
+use crate::web::prompt_turn::TurnOrigin;
 use crate::web::WsRelaySink;
 
 static INSTALLED: OnceLock<Arc<RoomsEngine>> = OnceLock::new();
@@ -110,6 +112,13 @@ pub fn installed() -> Option<Arc<RoomsEngine>> {
         return Some(engine);
     }
     INSTALLED.get().cloned()
+}
+
+/// The earlier turn that the turn `turn`, about to start in the member's chat
+/// `chat`, goes on with.
+pub(crate) fn goes_on_with(chat: &str, turn: &str, origin: TurnOrigin) -> Option<String> {
+    let began = installed()?.sink.will_work_for(chat, turn, origin);
+    (began != turn).then_some(began)
 }
 
 /// An installed engine for one test, seen only on the test's own thread. Use

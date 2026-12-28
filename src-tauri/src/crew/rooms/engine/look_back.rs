@@ -441,13 +441,14 @@ impl RoomsEngine {
         self.say_where(looker, vec![piece.place.clone()])?;
         log::info!("[crew-rooms] {} read {id} again", looker.member.id);
         let words = words(ask.query.as_deref());
-        Ok(piece_text(
-            &looker.crew,
-            &looker.place,
-            &piece,
-            &words,
-            now(),
-        ))
+        let mut text = piece_text(&looker.crew, &looker.place, &piece, &words, now());
+        if let (PieceId::Entry(seq), Some(group)) = (id, looker.place.group()) {
+            let files = self.files_of_piece(&looker.member.id, &looker.chat, group, seq)?;
+            if !files.is_empty() {
+                text.push_str(&format!("\n{files}"));
+            }
+        }
+        Ok(text)
     }
 
     /// Has the turn of a group say that its member looked in `places`. Fails

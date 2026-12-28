@@ -19,6 +19,8 @@ impl RoomsEngine {
         }
         watch::send_removed(&self.relay, group, id, turns);
         self.groups_changed();
+        // The next look removes its files.
+        self.wake();
         Ok(Vec::new())
     }
 }

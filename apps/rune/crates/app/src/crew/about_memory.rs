@@ -2,7 +2,7 @@
 //! folder: the job, the memory and the files made there.
 
 use model::crew::{self, CrewMemberView};
-use rune::{El, icon, row, text};
+use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::overlay::FieldMenu;
@@ -79,7 +79,7 @@ fn ready_card(s: &State, t: &'static Tokens, m: &CrewMemberView, view: &crew::Me
         rows.push(says(t, "crew-memory-empty", &none, phone));
     }
     for note in shown {
-        rows.push(note_row(t, m, note, pending, now_ms, phone));
+        rows.push(note_row(s, t, m, note, pending, now_ms, phone));
     }
     if view.truncated {
         let path = member_home_path(s, m).map(|home| member_file_path(&home, &view.file));
@@ -107,10 +107,13 @@ fn ready_card(s: &State, t: &'static Tokens, m: &CrewMemberView, view: &crew::Me
     card(t, "crew-memory-card", rows)
 }
 
-fn note_row(t: &'static Tokens, m: &CrewMemberView, note: &crew::MemoryNote, pending: bool, now_ms: f64, phone: bool) -> El {
+fn note_row(s: &State, t: &'static Tokens, m: &CrewMemberView, note: &crew::MemoryNote, pending: bool, now_ms: f64, phone: bool) -> El {
     let c = &t.colors;
+    let look = crate::crew::talk::Look { t, phone };
+    let from = note.from.as_ref().and_then(|from| crate::crew::remembered::origin(s, look, &note.id, from, now_ms as i64));
     let (member, id) = (m.id.clone(), note.id.clone());
-    let date = note_date(note.added_at, now_ms);
+    // The line under the note says when, too.
+    let date = if from.is_some() { String::new() } else { note_date(note.added_at, now_ms) };
     let side = if phone { 44.0 } else { 28.0 };
     let remove = Button::icon_only(&i::X, format!("Remove \u{201c}{}\u{201d}", note.text), ButtonSize::IconXs)
         .variant(ButtonVariant::Ghost)
@@ -122,12 +125,17 @@ fn note_row(t: &'static Tokens, m: &CrewMemberView, note: &crew::MemoryNote, pen
         .min_h(side);
     shell(format!("crew-memory-note-{}", note.id), phone)
         .child(
-            text(note.text.clone())
-                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 22.0 } else { 18.0 }))
-                .color(c.foreground)
-                .wrap()
+            col()
                 .grow(1.0)
-                .min_w(0.0),
+                .min_w(0.0)
+                .child(
+                    text(note.text.clone())
+                        .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 22.0 } else { 18.0 }))
+                        .color(c.foreground)
+                        .wrap()
+                        .min_w(0.0),
+                )
+                .children(from),
         )
         .children((!date.is_empty()).then(|| {
             text(date).font(sans(if phone { 13.0 } else { 12.0 }, 400.0, 18.0)).color(c.muted_foreground).single_line()

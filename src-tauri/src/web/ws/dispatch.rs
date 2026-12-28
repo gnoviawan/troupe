@@ -545,6 +545,7 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_member_memory_remove" => {
             handle_crew_member_memory(id, &req.type_, &req.payload)
         }
+        "crew_remembered_set" => handle_crew_remembered_set(id, &req.payload).await,
         "crew_member_let_go" => handle_crew_member_let_go(id, &req.payload),
         "crew_group_upsert" => {
             let refusal = approve_capability_refusal(&id, env);
@@ -553,6 +554,7 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_group_delete" => handle_crew_group_delete(id, &req.payload),
         "crew_turn_steps" => super::crew_steps::handle_crew_turn_steps(id, &req.payload).await,
         "crew_group_messages" => super::crew_rooms::handle_crew_rooms(id, &req),
+        "crew_group_file" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_group_send" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_group_mark_read" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_message_take_back" => super::crew_rooms::handle_crew_rooms(id, &req),

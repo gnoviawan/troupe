@@ -215,6 +215,7 @@ impl State {
         let project = match host {
             Host::Launcher(project) => project,
             Host::Chat(session) => return self.start_pick_act(session, act),
+            Host::Group(_) => return,
         };
         // A pending launch keeps the checkout it began with; only closing a menu goes through.
         if self.session.composer.launching.is_some() && act != WorkspaceAct::Open(None) {
