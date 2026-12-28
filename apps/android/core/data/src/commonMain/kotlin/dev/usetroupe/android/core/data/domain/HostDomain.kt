@@ -47,7 +47,8 @@ import kotlinx.coroutines.launch
  * The wiring that is not obvious: the picker's per-chat controls are fed by the transcript's live
  * events and history pages (they are not in `SessionControls`' own stream), the prompt queue is
  * released by the transcript's turn ends, an answered question leaves the transcript through the
- * actions, an open chat stops working when the chat list's activity watch says so, and the
+ * actions, an open chat stops working when the chat list's activity watch says so, the agents are
+ * read again when a chat starts to work (the host does not say when an agent gets a chat), and the
  * connector list is read again when the agent of an open chat installed one. Doing that here keeps
  * the classes independently testable.
  */
@@ -153,6 +154,13 @@ class HostDomain(
             transcript.liveEvents.filter { it.event is SessionEvent.ConnectorsChanged }.conflate().collect { connectorList.refresh() }
         }
         scope.launch { chats.busyChats.collect(transcript::onHostActivity) }
+        scope.launch {
+            var working = emptySet<String>()
+            chats.busyChats.filterNotNull().collect { busy ->
+                if (!working.containsAll(busy)) agents.refresh()
+                working = busy
+            }
+        }
         if (snapshots != null) scope.launch { keepList(hostId, snapshots) }
     }
 
