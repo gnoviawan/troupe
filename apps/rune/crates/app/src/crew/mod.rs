@@ -223,6 +223,10 @@ impl State {
         self.close(SWITCH_MENU);
         self.close_drawer_raw();
         self.persist_crew();
+        if let Some(chat) = self.crew_chat_session().filter(|chat| !self.session.chat.acp.messages.contains_key(chat)) {
+            // The host stopped it while Code showed, and its messages went.
+            self.open_stopped_chat(&chat);
+        }
         if mode == WorkspaceMode::Crew && self.crew.loaded {
             if let CrewPage::Member { id } = self.crew.crew_page.clone() {
                 self.show_crew_member(&id);
