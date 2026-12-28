@@ -235,6 +235,32 @@ class ChatActionsTest : PlatformTest() {
     }
 
     @Test
+    fun `what waits since a refused prompt goes out before the next one`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val gate = PromptGate()
+        val done = link.promptReply
+        link.promptReply = {
+            gate.await()
+            WsResult.Err(WsError(WsErrorCode("not_found"), "That agent is gone."))
+        }
+        val actions = actions(link)
+        runCurrent()
+        actions.submit(chat, agent, "first")
+        runCurrent()
+        actions.submit(chat, agent, "second")
+        gate.release()
+        runCurrent()
+        assertEquals(listOf("second"), actions.prompt(chat).value.queued.map { it.text })
+
+        link.promptReply = done
+        actions.submit(chat, agent, "third")
+        runCurrent()
+
+        assertEquals(listOf("first", "second", "third"), link.sentPrompts.map { it.text })
+        assertTrue(actions.prompt(chat).value.queued.isEmpty())
+    }
+
+    @Test
     fun `a turn end releases a prompt requeued after rate_limited`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         var refusals = 1
