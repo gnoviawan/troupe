@@ -98,8 +98,9 @@ onFlowComplete:
 - tapOn: "Start a task"
 - inputText: "[REPLY:40] V08C while away"
 - tapOn: "Start chat"
+# A chat that has not started has no menu yet.
 - extendedWaitUntil:
-    visible: "Chat menu"
+    visible: "Waiting for the connection…"
     timeout: 20000
 - takeScreenshot: never-lost-away
 - stopApp
