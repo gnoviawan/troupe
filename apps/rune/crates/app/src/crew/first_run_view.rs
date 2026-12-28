@@ -388,7 +388,7 @@ fn foot(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
         return None;
     } else if let Some(agent) = s.new_hire_agent() {
         let ai = model::setup::agents::crew_name(&agent.id, &agent.name);
-        // It stays on screen there, over the list.
+        // On a phone it takes room from the list over it.
         if phone {
             format!("Everyone thinks with {ai} and asks you first.")
         } else {
