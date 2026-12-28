@@ -78,31 +78,33 @@ class ModelSheetScreenshotTest(private val dark: Boolean) {
         ViewCompat.dispatchApplyWindowInsets(view, WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, dp * 2)).setVisible(WindowInsetsCompat.Type.ime(), true).build())
     }
 
-    @Test fun list() = shoot("b-devin", ModelSheetFakes.devin)
+    @Test fun list() = shoot("b-list", ModelSheetFakes.devin)
 
-    @Test fun page() = shoot("b-devin-page", ModelSheetFakes.devin.page())
+    @Test fun direct() = shoot("b-direct", ModelSheetFakes.devin.copy(sheetOpen = false)) { tap("effort-picker") }
 
     @Test fun asking() = shoot("b-asking", ModelSheetFakes.asking.page())
 
-    @Test fun threeLevels() = shoot("b-devin-3-levels", ModelSheetFakes.devinThreeLevels.page())
+    @Test fun threeLevels() = shoot("b-3-levels", ModelSheetFakes.devinThreeLevels.page())
 
-    @Test fun nothing() = shoot("b-nothing", ModelSheetFakes.devinNothing.page())
+    @Test fun nothing() = shoot("b-none", ModelSheetFakes.devinNothing.page())
 
-    @Test fun end() = shoot("b-devin-end", ModelSheetFakes.devinThreeLevels) {
+    @Test fun end() = shoot("b-list-end", ModelSheetFakes.devinThreeLevels) {
         composeRule.onNodeWithTag("picker-models").performScrollToNode(hasTestTag("picker-model-DeepSeek V4 Pro")).performTouchInput { swipeUp() }
     }
 
-    @Test fun claude() = shoot("b-claude", ModelSheetFakes.claude)
+    @Test fun claude() = shoot("b-list-claude", ModelSheetFakes.claude)
 
-    @Test fun claudePage() = shoot("b-claude-page", ModelSheetFakes.claude.page())
+    @Test fun sixLevels() = shoot("b-6-levels", ModelSheetFakes.claude.page())
 
-    @Test fun codexPage() = shoot("b-codex-page", ModelSheetFakes.codex.page())
+    @Test fun codex() = shoot("b-list-codex", ModelSheetFakes.codex)
 
-    @Test fun cursor() = shoot("b-cursor", ModelSheetFakes.cursor)
+    @Test fun codexLevels() = shoot("b-codex-levels", ModelSheetFakes.codex.page())
 
-    @Test fun openCode() = shoot("b-opencode", ModelSheetFakes.openCode)
+    @Test fun cursor() = shoot("b-list-cursor", ModelSheetFakes.cursor)
 
-    @Test fun sevenLevels() = shoot("b-opencode-7", ModelSheetFakes.openCodeSevenLevels.page())
+    @Test fun openCode() = shoot("x-opencode", ModelSheetFakes.openCode)
+
+    @Test fun sevenLevels() = shoot("b-7-levels", ModelSheetFakes.openCodeSevenLevels.page())
 
     @Test fun recent() = shoot("b-recent", ModelSheetFakes.devin) { tap("picker-recent") }
 

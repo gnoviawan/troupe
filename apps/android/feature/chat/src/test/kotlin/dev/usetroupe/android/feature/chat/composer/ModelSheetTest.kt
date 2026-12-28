@@ -7,6 +7,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -26,6 +28,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -370,6 +373,29 @@ class ModelSheetTest {
         node("agent-picker").assertContentDescriptionEquals("Model, SWE-2.1, Devin").performClick()
         node("picker-model-SWE-2.1").assertIsDisplayed()
         assertEquals(listOf(ModelPickerEvent.OpenModel, ModelPickerEvent.Back, ModelPickerEvent.Open), events)
+    }
+
+    @Test
+    fun eachTargetOfTheChipTakesTheTapsUpToItsEdge() {
+        val closed = ModelSheetFakes.devin.copy(sheetOpen = false)
+        show(closed)
+        node("effort-picker").performTouchInput { click(centerLeft + Offset(1f, 0f)) }
+        composeRule.runOnIdle { state = ComposerUiState(picker = closed) }
+        node("agent-picker").performTouchInput { click(centerRight - Offset(2f, 0f)) }
+        assertEquals(listOf(ModelPickerEvent.OpenModel, ModelPickerEvent.Open), events)
+    }
+
+    @Test
+    fun thePageOfTheLevelComesUpWithTheSheet() {
+        show(ModelSheetFakes.devin.copy(sheetOpen = false), still = false)
+        composeRule.mainClock.autoAdvance = false
+        node("effort-picker").performClick()
+        settled()
+        composeRule.mainClock.advanceTimeBy(80)
+        assertFalse("no list goes away first", there("picker-models"))
+        val left = place("picker-choice-high").left
+        composeRule.mainClock.advanceTimeBy(1_000)
+        assertEquals("it does not come from the side", place("picker-choice-high").left, left, 0.5f)
     }
 
     @Test

@@ -72,7 +72,7 @@ private const val NOTHING_MS = 900L
 private const val WAIT_SWEEP_MS = 1_100
 
 /** Five rows is what most models have, so the answer seldom moves what stands under them. */
-private val WaitingWords = listOf(40.dp, 64.dp, 44.dp, 56.dp, 36.dp)
+private val WaitingWords = listOf(72.dp, 96.dp, 56.dp, 96.dp, 72.dp)
 
 /** The height of a line of the sheet, for one line of [text] and what goes round it. */
 @Composable

@@ -105,6 +105,9 @@ internal fun ModelSheet(picker: ModelPickerState, context: ContextMeter?, onEven
     var place by remember(last.agentId) { mutableStateOf(ListPlace()) }
     // What the agents at the side change is there at once.
     var still by remember { mutableStateOf(false) }
+    // The level in the chip opens the sheet on the page: that comes up with it, and does not slide in over the list.
+    if (open && !shown.open) still = true
+    shown.open = open
     var touches by remember { mutableIntStateOf(0) }
     val focus = LocalFocusManager.current
     /** Only what the sheet itself holds. Each tap sends one event: the state under a second one may still be the old. */
@@ -230,7 +233,7 @@ internal fun ModelSheet(picker: ModelPickerState, context: ContextMeter?, onEven
     }
 }
 
-private class Shown(var picker: ModelPickerState)
+private class Shown(var picker: ModelPickerState, var open: Boolean = false)
 
 /** A page comes in from the side over the list it belongs to, or is there at once when [still]. The agents stand still. */
 @Composable
