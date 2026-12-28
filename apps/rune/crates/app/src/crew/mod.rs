@@ -301,6 +301,9 @@ pub use scenes::{
 mod rule_sheet;
 mod settings_rail;
 mod skills;
+mod skill_calls;
+mod skill_form;
+mod skill_sheet;
 mod shell;
 mod suggested;
 mod suggested_scenes;

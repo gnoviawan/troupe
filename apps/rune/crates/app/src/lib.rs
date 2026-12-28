@@ -1513,6 +1513,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= files_changed;
     state.crew_remembered_tick();
     state.crew_skills_tick();
+    state.skill_sheets_tick();
     let (talk_changed, next_talk) = state.crew_talk_tick(now);
     changed |= talk_changed;
     let (read_changed, next_group_read) = state.crew_groups_read_tick(now, tx);

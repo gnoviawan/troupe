@@ -42,6 +42,8 @@ pub struct Ui {
     pub(crate) remembered: super::remembered::RememberedUi,
     /// What the members know how to do.
     pub(crate) skills: super::skills::SkillsUi,
+    /// What a person changes about it.
+    pub(crate) skill_work: super::skill_calls::SkillWork,
     /// The member change the host took a moment ago, while About says so.
     pub(crate) saved: Option<super::about_saved::Saved>,
     /// What is in the folder of the member whose About page is open.
@@ -125,6 +127,8 @@ pub(crate) enum Call {
     MemoryRemove(String, u64),
     /// A change of the notes that is taken back or put in place again, by its id.
     Remembered(String),
+    /// A teammate's skills.
+    Skill(super::skill_calls::SkillCall),
     /// The sub-agent profiles, for a hire that copies one.
     Profiles,
     /// A routine request, with a read's call id or a command's fingerprint.
@@ -580,6 +584,10 @@ impl State {
             }
             Call::Remembered(id) => {
                 self.crew_remembered_reply(id, result);
+                return;
+            }
+            Call::Skill(call) => {
+                self.crew_skill_reply(call.clone(), result);
                 return;
             }
             Call::Approval(approval) => {
