@@ -394,6 +394,7 @@ impl State {
     pub(crate) fn crew_routines_watched(&mut self, value: &Value) {
         match self.crew_ui.routines.list.replace(value) {
             Ok(proposals) => {
+                self.drop_landed_routines();
                 self.routines_changed(proposals);
                 for (old, revision) in std::mem::take(&mut self.crew_ui.routines.unanswered) {
                     self.drop_replaced(old, revision, true);

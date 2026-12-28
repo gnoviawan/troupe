@@ -53,6 +53,7 @@ fn lost(s: &State) -> String {
     match draft.proposal_of() {
         Some(member) => format!("{}'s proposal stays.", s.crew_name(member)),
         None if draft.routine.is_some() => "The routine stays as it was.".to_owned(),
+        None if draft.unanswered => "It may be saved already. What is in this form is lost.".to_owned(),
         None => "It isn't saved yet, and what you filled in is lost.".to_owned(),
     }
 }

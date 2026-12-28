@@ -78,6 +78,9 @@ pub(super) const CHANGED: &str = "This routine just changed. This is the newest 
 /// What it says when the proposal it was moving to another member was approved meanwhile.
 const STAYS: &str = "This routine was just approved, so it stays with its teammate. Check it, then try again.";
 
+/// What it says when the link took the answer to a save with it: the host may have it.
+pub(super) const MAY_BE_SAVED: &str = "The connection dropped. This routine may be saved already.";
+
 /// Said by the buttons for what is wrong further up.
 const ABOVE: &str = "Check the part marked above, then try again.";
 
@@ -120,6 +123,17 @@ fn with_moment(mut when: When, since: i64) -> When {
         when.at = (since / HOUR + 2) * HOUR;
     }
     when
+}
+
+/// Whether the host has everything of `sent`. It adds what this client left out.
+fn within(sent: &Value, stored: &Value) -> bool {
+    match sent {
+        Value::Null => true,
+        Value::Object(fields) => {
+            fields.iter().all(|(name, field)| within(field, stored.get(name).unwrap_or(&Value::Null)))
+        }
+        _ => sent == stored,
+    }
 }
 
 pub(crate) struct Draft {
@@ -170,6 +184,8 @@ pub(crate) struct Draft {
     /// this dialog.
     pub saving: Option<Then>,
     pub sent: u64,
+    /// The link took the answer to its last save with it.
+    pub unanswered: bool,
     pub error: Option<(Field, String)>,
     /// What the host has at `revision`, to tell an edit from a look.
     opened: Option<Stored>,
@@ -212,6 +228,7 @@ impl Draft {
             stored: false,
             saving: None,
             sent: 0,
+            unanswered: false,
             error: None,
             opened: None,
             upcoming: None,
@@ -318,7 +335,7 @@ impl Draft {
         self.when_open = true;
         self.waits = None;
         self.resumed = true;
-        self.error = None;
+        self.error = self.unanswered.then(|| (Field::Form, MAY_BE_SAVED.to_owned()));
         self.event.picker.resume();
     }
 
@@ -456,12 +473,26 @@ impl Draft {
         self.saving.is_some() && self.sent == tag
     }
 
+    /// Whether `routine` is what a new form sent before the link dropped: the same teammate, name,
+    /// words and start. Words changed here since then make it another routine, which waits.
+    pub(super) fn landed_as(&self, routine: &CrewRoutine) -> bool {
+        if !self.unanswered || self.routine.is_some() || self.saving.is_some() {
+            return false;
+        }
+        let Ok(sent) = self.payload(Then::Try, &user_timezone(), i64::MIN) else { return false };
+        sent["memberId"] == routine.member_id
+            && sent["name"] == routine.name
+            && sent["message"] == routine.message
+            && within(&sent["when"], &routine.when)
+    }
+
     /// The routine this dialog saved to try it out: what it holds is now what the host has.
     pub fn saved(&mut self, routine: &CrewRoutine) {
         self.routine = Some(routine.id.clone());
         self.home = routine.member_id.clone();
         self.member = routine.member_id.clone();
         self.saving = None;
+        self.unanswered = false;
         self.naming = false;
         self.error = None;
         self.resumed = false;

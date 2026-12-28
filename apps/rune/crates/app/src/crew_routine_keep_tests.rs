@@ -9,7 +9,8 @@ use crate::chat_strips::{device_timezone, user_timezone};
 use crate::crew::about_state::AboutTab;
 use crate::crew::routine_ask::AskNote;
 use crate::crew::routines::Then;
-use crate::crew_routines_tests::{answer, calls, dialog, proposal, routine, set_message, with};
+use crate::crew_routines_tests::{answer, calls, dialog, frame, proposal, routine, set_message, with};
+use crate::sync::CLOSED;
 use crate::tests::{present, runtime_with, tap_settled};
 use crate::{State, crew};
 
@@ -196,6 +197,89 @@ fn a_refusal_after_the_dialog_was_closed_keeps_the_words() {
     answer(&mut s, "crew_routine_save", Ok(json!({ "routine": routine("new") })));
     s.new_routine("mia");
     assert!(dialog(&s).message.text.is_empty(), "a saved one is not brought back");
+}
+
+/// A new routine for Mia whose save went out on a link that dropped before the answer.
+fn unanswered(aside: bool) -> State {
+    let mut s = filled();
+    s.submit_routine(Then::Close);
+    if aside {
+        let mut rt = runtime_with(s, DESKTOP);
+        settle(&mut rt);
+        tap_settled(&mut rt, "crew-routine-cancel");
+        s = rt.state;
+    }
+    answer(&mut s, "crew_routine_save", Err((CLOSED, "")));
+    s
+}
+
+/// The routine the host made of the last save.
+fn landed(s: &State) -> serde_json::Value {
+    let sent = calls(s, "crew_routine_save").pop().expect("a save").1;
+    let mut out = routine("new");
+    for part in ["memberId", "name", "message", "when"] {
+        out[part] = sent[part].clone();
+    }
+    out
+}
+
+#[test]
+fn a_save_the_link_dropped_says_it_may_be_saved_already() {
+    const MAY_BE: &str = "The connection dropped. This routine may be saved already.";
+    for size in [DESKTOP, PHONE] {
+        let mut rt = runtime_with(unanswered(false), size);
+        settle(&mut rt);
+        assert!(says(&rt, MAY_BE), "{size:?}");
+        rt.update_if(|s, _| s.close_crew_sheet());
+        settle(&mut rt);
+        assert!(says(&rt, "It may be saved already. What is in this form is lost."), "{size:?}");
+    }
+    let s = unanswered(true);
+    let toast = s.toasts.visible().last().map(|t| (t.title.clone(), t.description.clone()));
+    assert_eq!(toast, Some(("What you wrote is kept".to_owned(), Some(MAY_BE.to_owned()))));
+}
+
+#[test]
+fn a_form_whose_routine_was_saved_after_all_goes_with_the_next_list() {
+    for aside in [false, true] {
+        let mut s = unanswered(aside);
+        let saved = landed(&s);
+        frame(&mut s, &[routine("a"), saved]);
+        assert!(s.crew_ui.routines.dialog.is_none() && s.crew_ui.routines.parked.is_empty(), "aside: {aside}");
+        let toast = s.toasts.visible().last().map(|t| t.title.clone());
+        assert_eq!(toast.as_deref(), Some("Total this week's sales is on"), "aside: {aside}");
+
+        s.new_routine("mia");
+        assert!(dialog(&s).message.text.is_empty(), "aside: {aside}: it is not brought back to be saved twice");
+        set_message(&mut s, WORDS);
+        s.submit_routine(Then::Close);
+        let sent = calls(&s, "crew_routine_save");
+        assert_ne!(sent[0].2, sent[1].2, "aside: {aside}: a second one like it is a new one");
+    }
+}
+
+#[test]
+fn a_form_that_did_not_reach_the_host_or_says_something_else_waits() {
+    let mut s = unanswered(true);
+    let mut other = landed(&s);
+    other["when"]["expr"] = json!("0 9 * * *");
+    frame(&mut s, &[routine("a"), other]);
+    s.new_routine("mia");
+    assert_eq!(dialog(&s).message.text, WORDS, "at another time it is another routine");
+
+    let mut s = unanswered(false);
+    let saved = landed(&s);
+    set_message(&mut s, "Words typed after the link dropped.");
+    frame(&mut s, &[routine("a"), saved]);
+    assert_eq!(dialog(&s).message.text, "Words typed after the link dropped.");
+
+    // Only a form that was sent is about a routine in the list.
+    let mut s = filled();
+    s.submit_routine(Then::Close);
+    let same = landed(&s);
+    answer(&mut s, "crew_routine_save", Err(("CREW_ROUTINES_UNAVAILABLE", "")));
+    frame(&mut s, &[routine("a"), same]);
+    assert_eq!(dialog(&s).message.text, WORDS);
 }
 
 #[test]
