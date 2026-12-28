@@ -12,7 +12,13 @@ appId: ${APP_ID}
       PATH_AND_QUERY: /phone?do=clock24
 - runFlow: workspace.yaml
 - runFlow: open-settings.yaml
+# The second tour of a run finds System picked already.
+- scrollUntilVisible:
+    element: "Appearance.*"
+    direction: DOWN
 - runFlow:
+    when:
+      notVisible: "System"
     file: pick-theme.yaml
     env:
       THEME: System
