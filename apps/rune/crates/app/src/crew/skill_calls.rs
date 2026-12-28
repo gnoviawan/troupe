@@ -151,6 +151,12 @@ impl State {
         self.crew_ui.skill_work.sheets.iter().rev().find(|sheet| sheet.member == member)
     }
 
+    /// Who a skill is a copy from, by name.
+    pub(super) fn skill_giver(&self, id: &str) -> String {
+        let giver = self.crew.members.iter().find(|member| member.id == id);
+        giver.map_or_else(|| "a teammate who left".to_owned(), |giver| giver.name.clone())
+    }
+
     fn put_skill_sheet(&mut self, make: impl FnOnce(u64) -> SkillSheet) {
         let work = &mut self.crew_ui.skill_work;
         work.next += 1;
