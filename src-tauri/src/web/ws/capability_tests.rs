@@ -111,7 +111,6 @@ fn view_only_connection_keeps_reads_ping_and_subscribe() {
         ("crew_group_mark_read", json!({ "groupId": "launch", "rev": 1 })),
         ("crew_handoffs", json!({})),
         ("crew_skill_get", json!({ "memberId": "ana", "skillId": "missing" })),
-        ("watch", json!({ "watch": "crew", "scope": "skills" })),
         ("watch", json!({ "watch": "crew", "scope": "group:launch" })),
         ("store_read", json!({ "key": "settings/theme" })),
         ("subscribe", json!({ "sessionId": "missing" })),

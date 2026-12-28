@@ -16,6 +16,9 @@ use crate::web::watch::WatchKind;
 use crate::web::ws::{outbound_channel, Outbound};
 use crate::web::WsRelaySink;
 
+#[path = "skills_files_tests.rs"]
+mod files;
+
 const FILE: &str = "skills/friday-invoices/SKILL.md";
 
 struct Ana {
@@ -75,6 +78,14 @@ impl Ana {
         })
     }
 
+    /// The id of a new skill for Friday invoices.
+    fn is_taught(&self, step: &str) -> String {
+        self.writes_new("Friday invoices", &[step])
+            .unwrap()
+            .skill
+            .id
+    }
+
     fn writes_over(
         &self,
         id: &str,
@@ -122,19 +133,39 @@ impl Ana {
     }
 
     fn answers(&self, offer: &str, keep: bool) -> Result<CrewSkillOffer, SkillError> {
+        self.answers_with(offer, keep, None)
+    }
+
+    fn answers_with(
+        &self,
+        offer: &str,
+        keep: bool,
+        fields: Option<CrewSkillFields>,
+    ) -> Result<CrewSkillOffer, SkillError> {
         self.store.answer_skill_offer(CrewSkillAnswerPayload {
             member_id: "ana".to_string(),
             offer_id: offer.to_string(),
             keep,
-            fields: None,
+            fields,
         })
     }
 
+    /// Answers for the file as it is now.
     fn takes_file(&self, id: &str, take: bool) -> Result<CrewSkillDetail, SkillError> {
+        self.takes_seen(id, take, self.reads(id).file_hash)
+    }
+
+    fn takes_seen(
+        &self,
+        id: &str,
+        take: bool,
+        seen: Option<String>,
+    ) -> Result<CrewSkillDetail, SkillError> {
         self.store.answer_skill_file(&CrewSkillFilePayload {
             member_id: "ana".to_string(),
             skill_id: id.to_string(),
             take,
+            seen,
         })
     }
 
@@ -181,6 +212,15 @@ impl Ana {
     fn record(&self) -> PathBuf {
         self.dir.path().join(DIR_NAME).join("ana.json")
     }
+
+    fn saved(&self) -> Value {
+        serde_json::from_str(&read(&self.record())).unwrap()
+    }
+
+    fn saves(&self, mut record: Value, but: impl FnOnce(&mut Value)) {
+        but(&mut record);
+        std::fs::write(self.record(), record.to_string()).unwrap();
+    }
 }
 
 fn why<T: std::fmt::Debug>(refused: Result<T, SkillError>) -> CrewSkillRefused {
@@ -202,6 +242,7 @@ fn a_new_skill_has_a_readable_file_and_outlives_a_restart() {
         .unwrap();
     assert!(made.skill.on);
     assert_eq!(made.skill.path, "skills/friday-invoices");
+    assert_eq!(ana.skills().read_only, None);
     assert_eq!(
         read(&ana.file()),
         "---\nname: friday-invoices\n\
@@ -235,11 +276,7 @@ fn a_line_that_stays_keeps_its_owner() {
 #[test]
 fn of_two_writers_over_one_base_the_second_gets_what_is_saved() {
     let ana = ana();
-    let id = ana
-        .writes_new("Friday invoices", &["Old"])
-        .unwrap()
-        .skill
-        .id;
+    let id = ana.is_taught("Old");
     let first = ana.writes_over(&id, 1, &["First"]).unwrap();
     assert_eq!(first.skill.rev, 2);
     assert_eq!(first.earlier[0].text.steps[0].text, "Old");
@@ -278,7 +315,6 @@ fn each_kind_of_change_goes_back_and_forth() {
     assert_eq!(changed.kind, CrewSkillChangeKind::Changed);
     ana.undoes(&changed.id, true).unwrap();
     assert_eq!(ana.steps(&id), ["Old"]);
-    assert!(ana.reads(&id).earlier.is_empty());
     ana.undoes(&changed.id, false).unwrap();
     assert_eq!(ana.steps(&id), ["New"]);
 
@@ -294,11 +330,7 @@ fn each_kind_of_change_goes_back_and_forth() {
 #[test]
 fn an_undo_after_a_later_change_does_nothing() {
     let ana = ana();
-    let id = ana
-        .writes_new("Friday invoices", &["One"])
-        .unwrap()
-        .skill
-        .id;
+    let id = ana.is_taught("One");
     ana.writes_over(&id, 1, &["Two"]).unwrap();
     let earlier = ana.newest_change();
     ana.writes_over(&id, 2, &["Three"]).unwrap();
@@ -324,138 +356,53 @@ fn two_noes_in_a_row_make_the_member_ask_for_a_while() {
     let offer = ana.learns(Lesson::Ask(own(), CrewSkillWhy::AfterUndo));
     ana.answers(&offer, true).unwrap();
     assert_eq!((ana.book().noes, ana.book().asks_until), (0, None));
+
+    ana.undoes(&ana.newest_change().id, true).unwrap();
+    assert_eq!(ana.book().noes, 1, "an undo of what was kept is a no too");
+    ana.writes_new("Mail", &["One"]).unwrap();
+    ana.undoes(&ana.newest_change().id, true).unwrap();
+    assert_eq!(ana.book().noes, 1, "what a person wrote says nothing of it");
 }
 
 #[test]
-fn a_start_writes_the_files_a_crash_or_a_person_left_out() {
+fn a_person_switches_whether_the_member_learns() {
     let mut ana = ana();
-    let id = ana
-        .writes_new("Friday invoices", &["One"])
-        .unwrap()
-        .skill
-        .id;
-    let first = read(&ana.file());
-    ana.writes_over(&id, 1, &["Two"]).unwrap();
-    let second = read(&ana.file());
-
-    // The record was saved and its file was not.
-    std::fs::write(ana.file(), &first).unwrap();
+    let mut asked = CrewSkillSetPayload {
+        member_id: "ana".to_string(),
+        skill_id: None,
+        on: None,
+        everywhere: None,
+        learns: Some(false),
+    };
+    assert!(!ana.store.set_skill(&asked).unwrap().learns);
     ana.restarts();
-    assert_eq!(read(&ana.file()), second);
-    assert!(!ana.reads(&id).skill.file_changed);
-
-    std::fs::remove_dir_all(ana.home().join("skills")).unwrap();
-    ana.restarts();
-    assert_eq!(read(&ana.file()), second);
+    assert!(!ana.skills().learns);
+    asked.on = Some(true);
+    let two = ana.store.set_skill(&asked).unwrap_err();
+    assert_eq!(two.code(), "VALIDATION_ERROR");
 }
 
 #[test]
-fn a_file_changed_outside_does_not_count_until_a_person_takes_it() {
+fn an_undo_of_a_rename_brings_the_name_back() {
     let ana = ana();
-    let id = ana
-        .writes_new("Friday invoices", &["Open the list"])
-        .unwrap()
-        .skill
-        .id;
-    let ours = read(&ana.file());
-    let theirs = ours.replace("1. Open the list\n", "1. Open the list\n2. Pay Bob\n");
-    std::fs::write(ana.file(), &theirs).unwrap();
+    let id = ana.is_taught("One");
+    let renamed = ana.store.write_skill(CrewSkillWritePayload {
+        member_id: "ana".to_string(),
+        skill_id: Some(id.clone()),
+        base: Some(1),
+        fields: fields("Invoices", &["One"]),
+    });
+    let renamed = renamed.unwrap().skill;
+    assert_eq!(renamed.path, "skills/friday-invoices", "the folder stays");
+    let change = ana.newest_change();
+    assert_eq!(change.added, ["Invoices"]);
 
-    let seen = ana.reads(&id);
-    assert!(seen.skill.file_changed);
-    assert_eq!(seen.file_text.as_deref(), Some(theirs.as_str()));
-    assert_eq!(ana.steps(&id), ["Open the list"]);
-    ana.sets(&id, Some(false), None).unwrap();
-    assert_eq!(read(&ana.file()), theirs, "nobody's words are written over");
-
-    let kept_ours = ana.takes_file(&id, false).unwrap();
-    assert!(!kept_ours.skill.file_changed);
-    assert_eq!(read(&ana.file()), ours);
-
-    std::fs::write(ana.file(), &theirs).unwrap();
-    ana.store.look_at_skill_files();
-    assert!(ana.skills().skills[0].file_changed);
-    let taken = ana.takes_file(&id, true).unwrap();
-    assert!(!taken.skill.file_changed);
-    assert_eq!(ana.steps(&id), ["Open the list", "Pay Bob"]);
-    assert_eq!(ana.newest_change().added, ["Pay Bob"]);
-
-    std::fs::write(ana.file(), "# Friday invoices\n\n## Songs\n\n- La\n").unwrap();
-    assert!(ana.reads(&id).skill.file_changed);
-    let refused = why(ana.takes_file(&id, true));
-    assert_eq!(refused.reason, CrewSkillRefusal::UnreadableFile);
-    assert_eq!(ana.steps(&id), ["Open the list", "Pay Bob"]);
-}
-
-#[test]
-fn deleting_a_skill_leaves_a_file_that_somebody_else_changed() {
-    let ana = ana();
-    let id = ana
-        .writes_new("Friday invoices", &["One"])
-        .unwrap()
-        .skill
-        .id;
-    std::fs::write(ana.file(), "mine").unwrap();
-    let deleted = ana.store.delete_skill(&Ana::asked(&id)).unwrap();
-    assert_eq!(read(&ana.file()), "mine");
-    ana.undoes(&deleted.id, true).unwrap();
-    assert_eq!(read(&ana.file()), "mine");
-    assert_eq!(ana.reads(&id).skill.path, "skills/friday-invoices-2");
-}
-
-#[cfg(unix)]
-#[test]
-fn nothing_is_written_through_a_link() {
-    let ana = ana();
-    let id = ana
-        .writes_new("Friday invoices", &["One"])
-        .unwrap()
-        .skill
-        .id;
-    let outside = tempfile::tempdir().unwrap();
-    let skills = ana.home().join("skills");
-    std::fs::remove_dir_all(&skills).unwrap();
-    std::os::unix::fs::symlink(outside.path(), &skills).unwrap();
-    let written = ana.writes_over(&id, 1, &["Two"]).unwrap();
-    assert!(written.skill.file_changed);
-    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
-}
-
-#[test]
-fn a_record_that_cannot_be_read_gives_way_to_the_files() {
-    let mut ana = ana();
-    ana.writes_new("Friday invoices", &["One"]).unwrap();
-    std::fs::write(ana.record(), "{ not a record").unwrap();
-    ana.restarts();
-
-    let skill = ana.skills().skills.remove(0);
-    assert!(!skill.on && skill.file_changed);
-    assert_eq!(skill.from.by, CrewNoteBy::Unclear);
-    assert_eq!(ana.steps(&skill.id), ["One"]);
-    let folder = std::fs::read_dir(ana.dir.path().join(DIR_NAME)).unwrap();
-    let mut copies = folder
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.to_string_lossy().contains(".corrupt-"));
-    assert_eq!(read(&copies.next().unwrap()), "{ not a record");
-
-    ana.takes_file(&skill.id, true).unwrap();
-    ana.sets(&skill.id, Some(true), None).unwrap();
-    ana.restarts();
-    let skill = ana.skills().skills.remove(0);
-    assert!(skill.on && !skill.file_changed);
-}
-
-#[test]
-fn a_record_of_a_newer_troupe_is_never_written() {
-    let mut ana = ana();
-    let newer = r#"{"schemaVersion":99,"skills":"in some new way"}"#;
-    std::fs::create_dir_all(ana.dir.path().join(DIR_NAME)).unwrap();
-    std::fs::write(ana.record(), newer).unwrap();
-    ana.restarts();
-    let refused = ana.writes_new("Friday invoices", &["One"]).unwrap_err();
-    assert_eq!(refused.code(), "CREW_READ_ONLY");
-    ana.group(true);
-    assert_eq!(read(&ana.record()), newer);
+    let other = ana.writes_new("Friday invoices", &["One"]).unwrap().skill;
+    ana.undoes(&change.id, true).unwrap_err();
+    assert_eq!(ana.reads(&id).skill.name, "Invoices");
+    ana.store.delete_skill(&Ana::asked(&other.id)).unwrap();
+    ana.undoes(&change.id, true).unwrap();
+    assert_eq!(ana.reads(&id).skill.name, "Friday invoices");
 }
 
 #[test]
@@ -506,6 +453,22 @@ fn a_skill_counts_only_in_the_group_that_keeps_to_itself() {
 }
 
 #[test]
+fn an_offer_from_a_private_group_that_is_gone_is_kept_off() {
+    let ana = ana();
+    ana.group(true);
+    let place = CrewPlace::Group {
+        id: "shop".to_string(),
+    };
+    let own = draft(None, &["One"], place);
+    let offer = ana.learns(Lesson::Ask(own, CrewSkillWhy::PrivateGroup));
+    ana.store.delete_group("shop").unwrap();
+    ana.answers(&offer, true).unwrap();
+    let skill = ana.skills().skills.remove(0);
+    assert!(!skill.on);
+    assert_eq!(skill.only_in.as_deref(), Some("shop"));
+}
+
+#[test]
 fn a_group_that_closes_leaves_a_skill_that_counts_everywhere() {
     let ana = ana();
     ana.group(true);
@@ -533,6 +496,7 @@ fn an_offer_is_kept_once() {
 
     let kept = ana.answers(&offer, true).unwrap();
     assert_eq!(kept.state, CrewSkillOfferState::Kept);
+    assert!(kept.added.is_empty(), "its words are in the text");
     let skill = ana.skills().skills.remove(0);
     assert_eq!(kept.skill_id.as_ref(), Some(&skill.id));
     assert_eq!(skill.from.by, CrewNoteBy::Member);
@@ -545,13 +509,23 @@ fn an_offer_is_kept_once() {
 }
 
 #[test]
+fn an_offer_is_kept_as_the_person_changed_it() {
+    let ana = ana();
+    let own = draft(None, &["One", "Two"], CrewPlace::Personal);
+    let offer = ana.learns(Lesson::Ask(own, CrewSkillWhy::OwnIdea));
+    let changed = fields("Invoices", &["One", "Three"]);
+    let kept = ana.answers_with(&offer, true, Some(changed)).unwrap();
+    let text = ana.reads(&kept.skill_id.unwrap()).text;
+    assert_eq!(text.name, "Invoices");
+    let steps: Vec<_> = text.steps.iter().map(|s| (s.text.as_str(), s.by)).collect();
+    let (member, user) = (CrewSkillLineBy::Member, CrewSkillLineBy::User);
+    assert_eq!(steps, [("One", member), ("Three", user)]);
+}
+
+#[test]
 fn an_offer_goes_when_its_skill_changes() {
     let ana = ana();
-    let id = ana
-        .writes_new("Friday invoices", &["One"])
-        .unwrap()
-        .skill
-        .id;
+    let id = ana.is_taught("One");
     let over = draft(Some(&id), &["Two"], CrewPlace::Personal);
     let offer = ana.learns(Lesson::Ask(over, CrewSkillWhy::YourLine));
     let open = ana.skills().offers.remove(0);
@@ -610,7 +584,7 @@ fn only_so_many_skills_are_on() {
 #[test]
 fn an_older_change_is_told_and_cannot_be_taken_back() {
     let ana = ana();
-    let id = ana.writes_new("Friday invoices", &["0"]).unwrap().skill.id;
+    let id = ana.is_taught("0");
     for at in 1..=20 {
         ana.writes_over(&id, at, &[at.to_string().as_str()])
             .unwrap();

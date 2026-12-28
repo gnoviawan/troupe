@@ -10,7 +10,7 @@ use crate::crew::memory::{MemoryChange, MemoryView};
 use crate::crew::{CrewError, CrewGroupEdit, CrewMember, CrewStore, CrewView};
 use troupe_protocol::ws::CrewRememberedSetPayload;
 
-fn no_crew(id: String) -> WsReply {
+pub(super) fn no_crew(id: String) -> WsReply {
     WsReply::err(
         id,
         WsErrorCode::Unsupported,
