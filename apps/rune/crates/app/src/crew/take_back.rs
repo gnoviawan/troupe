@@ -39,6 +39,9 @@ pub(super) struct Taking {
 /// The host's answer about [`Taking`].
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Answer {
+    /// The host is not asked before the group's saved draft is read, because only then the words
+    /// can be saved. `stops` when the press was on "Stop and edit".
+    Held { stops: bool },
     Awaited,
     /// The link dropped first. The next page of the conversation tells what became of it.
     Lost,
@@ -71,6 +74,16 @@ impl GroupRoom {
         self.back = Some(before.unwrap_or_default() + words);
     }
 
+    /// The link was replaced under a press that waits for the saved draft. The person presses
+    /// again: nothing goes out by itself on the new link.
+    pub(super) fn relink_take_back(&mut self) {
+        if let Some(taking) = &mut self.taking
+            && matches!(taking.answer, Answer::Held { .. })
+        {
+            taking.answer = Answer::Lost;
+        }
+    }
+
     /// None when nothing waits and nobody works.
     pub(super) fn last_message(&self) -> Option<LastMessage> {
         let request = self.room.running_request()?;
@@ -99,45 +112,86 @@ impl State {
         if self.groups_locked().is_some() || self.last_message_busy(id, &request) {
             return;
         }
-        let stop = json!({"requestId": request});
         if *pressed == LastMessage::Stop {
             self.room_command(
                 Act::Stop.kind(),
-                stop,
+                json!({"requestId": request}),
                 RoomCall::Act(id.to_owned(), Act::Stop),
             );
             return;
         }
+        let stops = *pressed != LastMessage::TakeBack;
         let room = self.crew_ui.rooms.group_mut(id);
         let words = room
             .room
             .message(&request)
             .map(|message| message.text.clone());
+        let held = words.is_some() && room.saved.reading;
         room.taking = words.map(|words| Taking {
             id: request.clone(),
             words,
-            answer: Answer::Awaited,
+            answer: if held {
+                Answer::Held { stops }
+            } else {
+                Answer::Awaited
+            },
         });
-        self.group_draft_save_now(id);
-        if *pressed == LastMessage::TakeBack {
-            let call = RoomCall::TakeBack {
-                group: id.to_owned(),
-                message: request.clone(),
-            };
-            self.room_command(TAKE_BACK, payload(id, &request), call);
-        } else {
-            self.room_command(
-                Act::StopAndEdit.kind(),
-                stop,
-                RoomCall::Act(id.to_owned(), Act::StopAndEdit),
-            );
+        if !held {
+            self.ask_last_message(id, &request, stops);
         }
     }
 
-    /// The host was asked about the last message and has not answered yet.
+    /// Save the words, then ask the host for the message or to stop the work on it.
+    fn ask_last_message(&mut self, id: &str, request: &str, stops: bool) {
+        self.group_draft_save_now(id);
+        if stops {
+            self.room_command(
+                Act::StopAndEdit.kind(),
+                json!({"requestId": request}),
+                RoomCall::Act(id.to_owned(), Act::StopAndEdit),
+            );
+        } else {
+            let call = RoomCall::TakeBack {
+                group: id.to_owned(),
+                message: request.to_owned(),
+            };
+            self.room_command(TAKE_BACK, payload(id, request), call);
+        }
+    }
+
+    /// The saved draft was asked for and is not on its way any more, so a press that waited for it
+    /// goes on. After a lost link it does not: the next page says what became of the message.
+    pub(super) fn ask_held_take_back(&mut self, id: &str, closed: bool) {
+        let Some(room) = self.crew_ui.rooms.groups.get_mut(id) else {
+            return;
+        };
+        if room.saved.reading {
+            return;
+        }
+        if closed {
+            room.relink_take_back();
+            return;
+        }
+        let Some(taking) = &mut room.taking else {
+            return;
+        };
+        let Answer::Held { stops } = taking.answer else {
+            return;
+        };
+        taking.answer = Answer::Awaited;
+        let request = taking.id.clone();
+        self.ask_last_message(id, &request, stops);
+    }
+
+    /// The host is asked about the last message, or will be, and has not answered yet.
     pub(super) fn last_message_busy(&self, id: &str, request: &str) -> bool {
         let rooms = &self.crew_ui.rooms;
-        rooms.busy(Act::Stop.kind(), &json!({"requestId": request}))
+        let taking = rooms.group(id).and_then(|room| room.taking.as_ref());
+        let held = |taking: &Taking| {
+            taking.id == request && matches!(taking.answer, Answer::Held { .. })
+        };
+        taking.is_some_and(held)
+            || rooms.busy(Act::Stop.kind(), &json!({"requestId": request}))
             || rooms.busy(TAKE_BACK, &payload(id, request))
     }
 
@@ -238,7 +292,7 @@ impl State {
         let room = self.crew_ui.rooms.group_mut(id);
         let Some(taking) = room
             .taking
-            .take_if(|taking| taking.answer != Answer::Awaited)
+            .take_if(|taking| matches!(taking.answer, Answer::Lost | Answer::Missed))
         else {
             return;
         };
@@ -252,7 +306,11 @@ impl State {
     /// The saved draft has the words of `message`, which was asked back when the app ended.
     pub(super) fn take_back_missed(&mut self, id: &str, message: String, words: String) {
         let room = self.crew_ui.rooms.group_mut(id);
-        if room.taking.is_some() {
+        if let Some(taking) = &room.taking {
+            // Another message was asked back since. The older words have no other place.
+            if taking.id != message && room.room.message(&message).is_none() {
+                room.offer(&words);
+            }
             return;
         }
         room.taking = Some(Taking {
