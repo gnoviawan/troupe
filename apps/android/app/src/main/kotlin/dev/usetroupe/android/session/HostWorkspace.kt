@@ -11,6 +11,7 @@ import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.ControlResult
 import dev.usetroupe.android.core.data.domain.DeleteResult
+import dev.usetroupe.android.core.data.domain.DevicesApi
 import dev.usetroupe.android.core.data.domain.ElicitationReply
 import dev.usetroupe.android.core.data.domain.ElicitationResult
 import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
@@ -123,6 +124,9 @@ interface HostWorkspace {
 
     /** False when the computer did not save it. */
     suspend fun setCards(on: Boolean): Boolean
+
+    /** Who may open this computer; null where no host answers it. */
+    val devices: DevicesApi? get() = null
 
     /** What each chat asks, does and last said, while someone collects it; empty on an older computer. */
     val chatDetails: StateFlow<Map<SessionId, ChatDetail>> get() = MutableStateFlow(emptyMap())
@@ -337,6 +341,8 @@ class DomainWorkspace(
 
     override suspend fun setCards(on: Boolean): Boolean = domain.settings.setCards(on)
 
+    override val devices: DevicesApi get() = domain.devices
+
     override val chatDetails: StateFlow<Map<SessionId, ChatDetail>> get() = domain.chatDetails.details
 
     override fun changesIn(folder: String): StateFlow<GitDiffStat?> = domain.changes.of(folder)
@@ -359,6 +365,7 @@ class DomainWorkspace(
         domain.chats.refresh()
         domain.agents.refresh()
         domain.picker.refresh()
+        domain.devices.refresh()
     }
 
     override suspend fun openTranscript(chatId: SessionId): StateFlow<TranscriptModel> =

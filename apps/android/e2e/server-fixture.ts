@@ -10,6 +10,10 @@
  *
  *   POST /pair?access=view-only   a fresh pairing link for the emulator: {link, code, hostId, key}
  *                          (access is full-control unless the query says view-only)
+ *   POST /devices/ask?name=N   another device pairs while the server asks first, so it waits for the
+ *                          phone: {name, code} with the six digits it shows, as "482 913"
+ *   POST /devices/standing?name=N   that device connects again: {approval, access}, and `refused`
+ *                          with the reason when it is not let in
  *   GET  /chats            the host's chat list: {chats: [{sessionId, title, projectId, ...}]}
  *   POST /chats/create?prompt=&project=&subdir=   one more chat, made as the seeded one, in the project with
  *                          that id (alpha-app without one): {sessionId, title}. A turn that
@@ -103,6 +107,7 @@ import { promisify } from 'node:util'
 import { WS_PROTOCOL_VERSION } from '../../../src/shared/types/generated/protocol'
 import { seededServerArgs } from '../../../tests/e2e/seeded-server-args'
 import { freshState, type Mode } from './fake-gh/scenario'
+import { SecondDevice } from './second-device'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..')
 const SERVER_BIN = resolve(REPO_ROOT, required('TROUPE_SERVER_BIN'))
@@ -620,6 +625,33 @@ class Fixture {
       ws.close()
     }
   }
+  private readonly devices = new Map<string, SecondDevice>()
+
+  /** The setting is on only while this device pairs, so the phone's own next pairing is not held. */
+  async deviceAsks(name: string): Promise<{ name: string; code: string }> {
+    const { code } = await this.pairingLink('view-only')
+    await this.askFirst(true)
+    try {
+      const paired = await SecondDevice.pair(`ws://127.0.0.1:${PORT}/ws`, name, code)
+      this.devices.set(name, paired.device)
+      note(`${name} waits for approval`)
+      const digits = paired.approvalCode
+      return { name, code: `${digits.slice(0, 3)} ${digits.slice(3)}` }
+    } finally {
+      await this.askFirst(false)
+    }
+  }
+
+  device(name: string): SecondDevice | undefined {
+    return this.devices.get(name)
+  }
+
+  /** `troupe-server devices approval on|off` (`src-tauri/src/server_devices.rs`), which the running server applies. */
+  private async askFirst(on: boolean): Promise<void> {
+    const setting = on ? 'on' : 'off'
+    await run(SERVER_BIN, ['devices', 'approval', setting, '--state-dir', this.stateDir])
+  }
+
   /**
    * One more chat, made the way `seed` makes the seeded one, in [projectId] (the first project
    * when absent or unknown). `send_prompt` answers only when the turn ends, so a turn still
@@ -1030,6 +1062,16 @@ async function main(): Promise<void> {
                 url.searchParams.get('access') === 'view-only' ? 'view-only' : 'full-control'
               )
             )
+          case 'POST /devices/ask': {
+            const name = url.searchParams.get('name') ?? ''
+            if (!name) return json({ error: 'name is required' }, 400)
+            return json(await fixture.deviceAsks(name))
+          }
+          case 'POST /devices/standing': {
+            const device = fixture.device(url.searchParams.get('name') ?? '')
+            if (!device) return json({ error: 'no such device' }, 404)
+            return json(await device.standing())
+          }
           case 'POST /chats/create': {
             const prompt = url.searchParams.get('prompt') ?? ''
             if (!prompt) return json({ error: 'prompt is required' }, 400)

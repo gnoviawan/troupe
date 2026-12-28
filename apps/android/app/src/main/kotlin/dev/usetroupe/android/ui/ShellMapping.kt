@@ -23,6 +23,9 @@ import dev.usetroupe.android.feature.settings.ComputerStatus
 import dev.usetroupe.android.feature.settings.SettingsComputer
 import dev.usetroupe.android.hosts.FleetSnapshot
 import dev.usetroupe.android.session.LinkState
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import dev.usetroupe.android.feature.projects.shell.HostStatus as ShellHostStatus
 
@@ -193,13 +196,13 @@ object ShellMapping {
             needsPairing = link is LinkState.NeedsPairing,
             statusDetail = statusDetail(link),
             routeDetail = routeDetail(host, online = word == HostStatusWord.Online),
-            lastSeenDetail = if (word == HostStatusWord.Online) "Now" else lastSeenLong(host.lastSeenAt, nowMs),
+            lastSeenDetail = lastSeenLong(host.lastSeenAt, nowMs),
             pairedLabel = host.addedAt.takeIf { it > 0 }?.let { shortDate(it, nowMs) },
         )
     }
 
     /**
-     * The Computers card's Route line: the kind of the route that last signed in on any network
+     * A computer page's Route line: the kind of the route that last signed in on any network
      * (`SavedHost.lastRouteByNetwork`), else the first stored route; `(last time)` while offline.
      */
     fun routeDetail(host: SavedHost, online: Boolean): String? {
@@ -215,27 +218,30 @@ object ShellMapping {
         return if (online) label else "$label (last time)"
     }
 
-    /** `Now`, `2 minutes ago`, `3 hours ago`, `Yesterday`, then a short date. */
-    fun lastSeenLong(atMs: Long, nowMs: Long): String? {
+    /** When a computer was last there, after "last seen": `today, 09:12`, `yesterday, 18:40`, `3 Dec`. */
+    fun lastSeenLong(atMs: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): String? {
         if (atMs <= 0L) return null
-        val minutes = (nowMs - atMs).coerceAtLeast(0L) / 60_000L
-        return when {
-            minutes < 1 -> "Now"
-            minutes == 1L -> "1 minute ago"
-            minutes < 60 -> "$minutes minutes ago"
-            minutes < 120 -> "1 hour ago"
-            minutes < 24 * 60 -> "${minutes / 60} hours ago"
-            minutes < 48 * 60 -> "Yesterday"
-            else -> shortDate(atMs, nowMs)
+        val at = Instant.ofEpochMilli(atMs).atZone(zone)
+        val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+        val day = when (at.toLocalDate()) {
+            today -> "today"
+            today.minusDays(1) -> "yesterday"
+            else -> return shortDate(atMs, nowMs, zone)
         }
+        return "$day, ${DateTimeFormatter.ofPattern("HH:mm", Locale.US).format(at)}"
     }
 
-    /** `Dec 2`, with the year when it is not this year. */
-    fun shortDate(atMs: Long, nowMs: Long, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
-        val date = java.time.Instant.ofEpochMilli(atMs).atZone(zone).toLocalDate()
-        val sameYear = date.year == java.time.Instant.ofEpochMilli(nowMs).atZone(zone).year
-        val pattern = if (sameYear) "MMM d" else "MMM d, yyyy"
-        return java.time.format.DateTimeFormatter.ofPattern(pattern, Locale.US).format(date)
+    /** When a device was last there, at the end of its row: `now`, `5m`, `2h`, then `3 Dec`. */
+    fun lastSeenShort(atMs: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+        if (atMs > 0 && nowMs - atMs >= DAY_MS) shortDate(atMs, nowMs, zone) else HostsLogic.relativeAge(atMs, nowMs)
+
+    private const val DAY_MS = 86_400_000L
+
+    /** `3 Dec`, with the year when it is not this year. */
+    fun shortDate(atMs: Long, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+        val date = Instant.ofEpochMilli(atMs).atZone(zone).toLocalDate()
+        val sameYear = date.year == Instant.ofEpochMilli(nowMs).atZone(zone).year
+        return DateTimeFormatter.ofPattern(if (sameYear) "d MMM" else "d MMM yyyy", Locale.US).format(date)
     }
 
     /** Why the host is not up, after the status word: the last failed attempt, or the refusal. */

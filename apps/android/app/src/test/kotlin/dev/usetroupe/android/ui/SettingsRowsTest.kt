@@ -1,16 +1,22 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.core.data.domain.ComputerDevice
+import dev.usetroupe.android.core.data.domain.DeviceAsk
+import dev.usetroupe.android.core.data.domain.DevicesState
 import dev.usetroupe.android.core.data.domain.ProjectsState
+import dev.usetroupe.android.core.data.session.InMemoryAppearanceSettings
+import dev.usetroupe.android.core.data.session.InMemoryConnectionSettings
 import dev.usetroupe.android.core.data.workspace.AgentSkill
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
+import dev.usetroupe.android.core.model.DeviceAccess
+import dev.usetroupe.android.core.model.DeviceId
 import dev.usetroupe.android.core.model.ProjectId
+import dev.usetroupe.android.fakes.FakeDevices
 import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.FakeWorkspaceApi
 import dev.usetroupe.android.fakes.Fixtures
-import dev.usetroupe.android.core.data.session.InMemoryAppearanceSettings
-import dev.usetroupe.android.core.data.session.InMemoryConnectionSettings
 import dev.usetroupe.android.feature.settings.SettingsLink
 import dev.usetroupe.android.feature.settings.SettingsRow
 import dev.usetroupe.android.nav.computerRows
@@ -185,6 +191,27 @@ class SettingsRowsTest {
             mapOf(SettingsLink.Agents to { error("bad reply") }, SettingsLink.Devices to { flowOf(SettingsRow("2")) }),
         )
         assertEquals(mapOf(SettingsLink.Agents to SettingsRow(), SettingsLink.Devices to SettingsRow("2")), rows())
+    }
+
+    @Test
+    fun devicesSaysHowManyWaitAndElseHowManyThereAre() = runTest(main.dispatcher) {
+        val devices = FakeDevices()
+        val phone = ComputerDevice(DeviceId("phone"), "Pixel 9", "android", lastSeen = 0, access = DeviceAccess.FullControl)
+        val browser = ComputerDevice(DeviceId("browser"), "Firefox on Linux", "web", lastSeen = 0, access = DeviceAccess.ViewOnly, ask = DeviceAsk.Connect)
+        val rows = shown(FakeSessions(FakeWorkspace().apply { this.devices = devices }))
+
+        devices.show(phone, browser)
+        assertEquals(SettingsRow("1 waiting", needsYou = true), rows()[SettingsLink.Devices])
+        devices.show(phone, browser.copy(ask = null))
+        assertEquals(SettingsRow("2"), rows()[SettingsLink.Devices])
+    }
+
+    @Test
+    fun aPhoneThatMayNotManageDevicesHasNoDevicesRow() = runTest(main.dispatcher) {
+        val devices = FakeDevices().apply { state.value = DevicesState.NotAllowed }
+        assertFalse(SettingsLink.Devices in shown(FakeSessions(FakeWorkspace().apply { this.devices = devices }))())
+        devices.state.value = DevicesState.Unsupported
+        assertFalse(SettingsLink.Devices in shown(FakeSessions(FakeWorkspace().apply { this.devices = devices }))())
     }
 
     @Test

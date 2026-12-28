@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.hosts
 
+
 /**
  * Realistic fake states for previews, screenshots and tests. They mirror the PWA captures in
  * `/root/mobile-research/evidence/ui` and the flows in `connect-relay.md` sections 5 and 6.
@@ -153,26 +154,17 @@ object HostsFakes {
 
     val offlineNeedsPairing: OfflineHostUiState = offlineCantReach.copy(why = OfflineWhy.NeedsPairing, logCopied = false)
 
-    val changesAvailable: DeviceChangesBannerUi = DeviceChangesBannerUi(
-        status = ChangesRequestStatus.Available,
-        hostName = "webapp-16bf",
-    )
-
-    val changesRequested: DeviceChangesBannerUi = DeviceChangesBannerUi(
-        status = ChangesRequestStatus.Requested,
-        code = "482913",
-        hostName = "webapp-16bf",
-    )
-
-    val changesAsking: DeviceChangesBannerUi = DeviceChangesBannerUi(
-        status = ChangesRequestStatus.Asking,
-        hostName = "webapp-16bf",
-    )
-
-    val changesRefused: DeviceChangesBannerUi = DeviceChangesBannerUi(
-        status = ChangesRequestStatus.Refused,
-        refusal = ChangesRefusal.HostViewOnly,
-        hostName = "webapp-16bf",
+    val offlineReading: OfflineHostUiState = offlineCantReach.copy(
+        chats = offlineCantReach.chats.copy(
+            reader = CachedChatReaderUi(
+                id = "chat-1",
+                title = "Review the auth flow with two reviewers",
+                messages = listOf(
+                    CachedMessageUi(CachedRole.User, "Review the auth flow with two reviewers."),
+                    CachedMessageUi(CachedRole.Agent, "Both reviewers finished. The store has one stale selector."),
+                ),
+            ),
+        ),
     )
 
     val welcome: FirstRunUiState = FirstRunUiState()
