@@ -322,17 +322,19 @@ private fun BackgroundCommandRow(row: BackgroundRow, nowMs: Long) {
     var open by rememberSaveable(command.toolCallId) { mutableStateOf(false) }
     val lines = remember(row.output) { row.output.lineSequence().map { it.trimEnd() }.filter { it.isNotBlank() }.toList() }
     val detail = row.detail(nowMs)
-    SheetRow(
-        title = command.command?.takeIf { it.isNotBlank() } ?: command.title.ifBlank { "Command" },
-        subtitle = buildAnnotatedString {
-            if (row.outcome() == CommandOutcome.Failed) withStyle(SpanStyle(color = colors.destructive)) { append(detail) } else append(detail)
-        },
-        icon = TroupeIcons.Terminal,
-        end = if (lines.isEmpty()) null else ({ DisclosureChevron(open, size = 18.dp, tint = colors.mutedForeground) }),
-        modifier = Modifier.semantics { if (lines.isNotEmpty()) stateDescription = if (open) "Expanded" else "Collapsed" },
-        onClick = if (lines.isEmpty()) null else ({ open = !open }),
-    )
-    ChatCollapse(open) { CommandOutput(command.toolCallId, lines) }
+    Column {
+        SheetRow(
+            title = command.command?.takeIf { it.isNotBlank() } ?: command.title.ifBlank { "Command" },
+            subtitle = buildAnnotatedString {
+                if (row.outcome() == CommandOutcome.Failed) withStyle(SpanStyle(color = colors.destructive)) { append(detail) } else append(detail)
+            },
+            icon = TroupeIcons.Terminal,
+            end = if (lines.isEmpty()) null else ({ DisclosureChevron(open, size = 18.dp, tint = colors.mutedForeground) }),
+            modifier = Modifier.semantics { if (lines.isNotEmpty()) stateDescription = if (open) "Expanded" else "Collapsed" },
+            onClick = if (lines.isEmpty()) null else ({ open = !open }),
+        )
+        ChatCollapse(open) { CommandOutput(command.toolCallId, lines) }
+    }
 }
 
 @Composable

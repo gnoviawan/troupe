@@ -89,7 +89,7 @@ import org.junit.Rule
 import org.junit.Test
 import dev.usetroupe.android.fakes.FakeWorkspaceApi
 import dev.usetroupe.android.feature.chat.work.ChangesSource
-import dev.usetroupe.android.feature.chat.work.SegmentCount
+import dev.usetroupe.android.feature.chat.work.workLine
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ViewModelsTest {
@@ -874,7 +874,7 @@ class ViewModelsTest {
         runCurrent()
         val work = vm.work.value
         assertEquals(4, work.plan.size)
-        assertEquals(SegmentCount(1, running = true), work.strip.subagents)
+        assertEquals(1, work.workLine()?.subagents)
         val row = work.subagents.single()
         assertEquals(SubagentStatus.Running, row.status)
         assertTrue(row.canStop)
@@ -943,7 +943,7 @@ class ViewModelsTest {
         vm.show(WorkFixtures.CHAT)
         runCurrent()
         assertEquals(listOf("dev"), vm.work.value.background.map { it.command.toolCallId })
-        assertEquals(SegmentCount(1, running = true), vm.work.value.strip.background)
+        assertEquals("1 command running", vm.work.value.workLine()?.text)
 
         // A newer live event from the same agent replaces the snapshot; an older one does not.
         val live = HeldBackgroundCommands(agent, 4, listOf(command("dev", BackgroundCommandState.Ended)))
