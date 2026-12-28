@@ -123,11 +123,12 @@ class HostSessionManager(
     private val hosts = LinkedHashMap<String, Host>()
 
     /**
-     * [startHost] suspends (the directory read, the plan) before a host is in [hosts], and
-     * pairing starts a host twice in a row (`start` with the link's route, then `selectHost`).
-     * Without this, both calls create a host and the first one's socket is left running.
+     * Starts, stops and forgets run one after the other, in the order they were asked for. Each
+     * suspends halfway (the directory read, a socket that closes), and pairing asks for a stop and
+     * two starts in a row: a start in the middle of another would create a second host, and one in
+     * the middle of a stop would take the closing socket for its own.
      */
-    private val starting = Mutex()
+    private val turn = Mutex()
     private val liveConnections = ConcurrentMap<String, HostConnection>()
 
     private val _states = MutableStateFlow<Map<String, HostSessionState>>(emptyMap())
@@ -177,7 +178,7 @@ class HostSessionManager(
 
     /** Stops the host's socket; its state goes [HostStatus.Offline]. Unanswered commands stay journaled. */
     fun stop(hostId: String) {
-        scope.launch { hosts[hostId]?.let { stopHost(it) } }
+        scope.launch { turn.withLock { hosts[hostId]?.let { stopHost(it) } } }
     }
 
     /** Makes [hostId] the shown host and starts it; `null` clears the selection. Other hosts keep running. */
@@ -188,9 +189,9 @@ class HostSessionManager(
 
     /** Stops [hostId] and forgets it, for a removed host. Its journal and cursors are dropped by the row cascade. */
     fun forget(hostId: String) {
+        _activeHostId.compareAndSet(hostId, null)
         scope.launch {
-            if (!dropHost(hostId)) return@launch
-            if (_activeHostId.value == hostId) _activeHostId.value = null
+            turn.withLock { dropHost(hostId) }
         }
     }
 
@@ -200,17 +201,16 @@ class HostSessionManager(
      * when it is closed, also one that was only starting.
      */
     suspend fun release(hostId: String) {
-        scope.launch { starting.withLock { if (_activeHostId.value != hostId) dropHost(hostId) } }.join()
+        scope.launch { turn.withLock { if (_activeHostId.value != hostId) dropHost(hostId) } }.join()
     }
 
-    private fun dropHost(hostId: String): Boolean {
-        val host = hosts.remove(hostId) ?: return false
+    private suspend fun dropHost(hostId: String) {
+        val host = hosts.remove(hostId) ?: return
         stopHost(host)
         host.stateJob?.cancel()
         host.connection.close()
         liveConnections.remove(hostId)
         _states.update { it - hostId }
-        return true
     }
 
     /**
@@ -338,6 +338,9 @@ class HostSessionManager(
         var plainRoutesOff: List<StoredRoute> = emptyList()
         var racing: Job? = null
 
+        /** The session socket on its way to a route ([restartOn]). */
+        var opening: Job? = null
+
         /** When the last race started or ended, whichever is later. */
         var lastRaceAt = Long.MIN_VALUE / 2
         var lastRerouteAt = Long.MIN_VALUE / 2
@@ -349,7 +352,7 @@ class HostSessionManager(
     }
 
     private suspend fun startHost(hostId: String, preferredRouteUrl: String?) {
-        starting.withLock { startHostLocked(hostId, preferredRouteUrl) }
+        turn.withLock { startHostLocked(hostId, preferredRouteUrl) }
     }
 
     private suspend fun startHostLocked(hostId: String, preferredRouteUrl: String?) {
@@ -430,14 +433,16 @@ class HostSessionManager(
         return host
     }
 
-    private fun stopHost(host: Host) {
+    /** Comes back once the socket is closed: a start after it reads the connection's state, not the old socket's. */
+    private suspend fun stopHost(host: Host) {
         host.running = false
         host.racing?.cancel()
         host.standby?.cancel()
+        host.opening?.cancel()
         host.rerouting = false
-        host.connection.stop()
         scope.launch { flushCursors(host) }
         publish(host)
+        host.connection.stop().join()
     }
 
     private suspend fun onConnectionState(host: Host, state: ConnectionState) {
@@ -489,14 +494,15 @@ class HostSessionManager(
     }
 
     private fun onForeground() {
-        hosts.values.filter { it.running }.forEach { host ->
+        hosts.values.forEach { host ->
+            // Also one that is stopped just now: its next start goes on with what it was told last.
             host.connection.foreground()
-            if (host.connection.state.value !is ConnectionState.Connected) wake(host)
+            if (host.running && host.connection.state.value !is ConnectionState.Connected) wake(host)
         }
     }
 
     private suspend fun onBackground() {
-        hosts.values.filter { it.running }.forEach { it.connection.background() }
+        hosts.values.forEach { it.connection.background() }
         flushCursors()
     }
 
@@ -669,7 +675,8 @@ class HostSessionManager(
 
     /** Rebuilds the session socket's target for [route] under the current settings and starts it. */
     private fun restartOn(host: Host, route: StoredRoute) {
-        scope.launch {
+        host.opening?.cancel()
+        host.opening = scope.launch {
             val bearer = relayBearer()
             host.connection.switchRoute(route.toHostRoute(host.hostId, bearer, cleartext))
             host.connection.start()

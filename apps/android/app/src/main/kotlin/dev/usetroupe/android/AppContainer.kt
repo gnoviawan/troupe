@@ -22,6 +22,7 @@ import dev.usetroupe.android.core.data.session.ConnectivityNetworkMonitor
 import dev.usetroupe.android.core.data.session.DataStoreAppearanceSettings
 import dev.usetroupe.android.core.data.session.DataStoreConnectionSettings
 import dev.usetroupe.android.core.data.session.DataStoreDictationSettings
+import dev.usetroupe.android.core.data.session.DataStoreLaunchPicksStore
 import dev.usetroupe.android.core.data.session.HostConnectionFactory
 import dev.usetroupe.android.core.data.session.HostSessionManager
 import dev.usetroupe.android.core.data.session.ProcessForegroundSignal
@@ -94,6 +95,7 @@ class AppContainer(context: Context) : AppGraph {
     /** Read before the manager starts, so the first socket already follows the user's choice. */
     override val settings = runBlocking(Dispatchers.IO) { DataStoreConnectionSettings.create(app) }
     override val dictation = runBlocking(Dispatchers.IO) { DataStoreDictationSettings.create(app) }
+    override val launchPicks = runBlocking(Dispatchers.IO) { DataStoreLaunchPicksStore.create(app) }
 
     private val credentials = RepositoryHostCredentialStore(hostRepository, db, hostKeys, installId)
     val enrollments = PendingEnrollments()

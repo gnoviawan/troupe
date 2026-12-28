@@ -26,3 +26,7 @@ suspend fun DataStoreDictationSettings.Companion.create(context: Context): DataS
 /** `PushSettings` in `files/datastore/push.preferences_pb`. */
 suspend fun DataStorePushSettings.Companion.create(context: Context): DataStorePushSettings =
     load(TroupeDataStores.preferences(context, TroupeDataStores.PUSH))
+
+/** [LaunchPicksStore] in `files/datastore/settings.preferences_pb`. */
+suspend fun DataStoreLaunchPicksStore.Companion.create(context: Context): DataStoreLaunchPicksStore =
+    load(TroupeDataStores.preferences(context, TroupeDataStores.SETTINGS))

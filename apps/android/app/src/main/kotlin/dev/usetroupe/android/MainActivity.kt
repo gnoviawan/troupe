@@ -86,6 +86,7 @@ class MainActivity : ComponentActivity() {
                     LauncherViewModel(
                         c.sessions,
                         computerName = combine(c.hosts.hosts, c.sessions.activeHostId) { hosts, id -> hosts?.firstOrNull { it.hostId == id }?.name },
+                        lastPicks = c.launchPicks,
                     )
                 }
                 val shellVm = viewModel { ShellViewModel(c.sessions, c.hosts, c.appState, starts = launcherVm.starts) }

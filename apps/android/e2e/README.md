@@ -67,9 +67,8 @@ The flows run on four emulators at once, so each job stays under its 20 minute b
 `shards.txt` says which job runs each flow, one line per flow: `<flow> <shard> <seconds>`.
 The `plan` job turns it into the job matrix (`shards.py plan`). Each shard has its own
 emulator, server fixture and fresh app install, so a flow should not depend on another
-flow having run first. Two exceptions live in `shards.py`, and `balance` keeps them:
-dead-ui runs right after chat-actions on the same fixture (`RUNS_AFTER`), and chat-open runs
-first on its shard, before any flow sends into the seeded chat (`RUNS_FIRST`). The
+flow having run first. One exception lives in `shards.py`, and `balance` keeps it: chat-open
+runs first on its shard, before any flow sends into the seeded chat (`RUNS_FIRST`). The
 `Maestro flows summary` job merges every shard into one table and fails when any shard
 failed or left no results.
 
@@ -121,6 +120,7 @@ Flows after the lanes:
 | `connect`      | U05: Welcome, pairing by link, the connected screen, a forced disconnect (strip after 10 s, recovered), 30 s out of reach (saved chats), back online | `connect-welcome`, `connect-pair-code`, `connect-paired`, `connect-reconnecting`, `connect-recovered`, `connect-offline`, `connect-back`; video `U05-review.mp4` in the logs artifact |
 | `notifications` | V16: the Notifications page asks Android when a switch goes on; with the app's process gone and the screen off, a real push shows on the lock screen without the command; a tap opens its chat; with the lock screen switches on, the banner and the shade offer Review and Reject and nothing that allows, and Reject answers the agent; a phone with a PIN that hides content shows neither title nor command | `notif-page`, `notif-permission`, `notif-on`, `lock-screen`, `shade`, `opened`, `banner`, `shade-buttons`, `answered`, `lock-hidden` |
 | `connectors-chat` | V04: a chat started on Home gets the host's connector that is on and that its agent can use, and opens again with the list as it is then | `connectors-chat`, `connectors-chat-reopened` |
+| `launch-worktree` | V07: a chat starts in a new worktree from main, names its branch in the header, and the next New chat lists that worktree with the chat that uses it | `launch-work-on`, `launch-new-worktree`, `launch-worktree-chat`, `launch-worktree-listed` |
 
 ### Terminal flow
 
