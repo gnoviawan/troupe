@@ -633,6 +633,7 @@ impl State {
             editor: hiring,
             code_page,
             from_code: self.crew_ui.from_code.take().filter(|_| kept),
+            phone_list: self.crew_ui.phone_list.filter(|_| kept),
             profiles,
             ..Default::default()
         };

@@ -15,12 +15,15 @@
 //! - The app's route changes are written once per poll, at its end
 //!   ([`State::chat_route_sync`]), after the store effects ran, so a chat route and the route
 //!   it leaves never write two entries.
+//! - The pages of the Crew workspace have addresses of their own (`#/crew/…`, `crew::address`).
+//!   While one is on screen, only that page decides the URL.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
 use model::chat_route::{self, Write};
+use model::crew_route::Place;
 use model::workspace::Tab;
 
 use crate::new_chat::QuickView;
@@ -115,7 +118,7 @@ fn decode(text: &str) -> String {
 
 impl State {
     /// The chat on screen: the quick chat view's, else the visible pane's active chat tab.
-    fn routed_chat(&self) -> Option<String> {
+    pub(crate) fn routed_chat(&self) -> Option<String> {
         if self.route != Route::Workspace {
             return None;
         }
@@ -146,6 +149,7 @@ impl State {
             self.session.chat_route.hash = hash.to_owned();
             self.route = Route::from_hash(hash);
             self.session.chat_route.pending = chat_route::session_of(hash);
+            self.crew_address.launch = Place::of(hash);
             if self.session.chat_route.pending.is_some() {
                 log::info!("[route] the page opened on a chat route");
             }
@@ -172,9 +176,21 @@ impl State {
     /// The hash the URL is headed to: a write waiting for an overlay to close, else the URL's.
     fn target_hash(&self) -> String {
         match &self.session.chat_route.queued {
-            Some(Write::Push(hash) | Write::Replace(hash)) => hash.clone(),
+            Some(write) => write.hash().to_owned(),
+            // The browser is on its way to the address this app has already.
+            None if self.crew_address.leaving(self.now) => self.session.chat_route.hash.clone(),
             None => self.url_hash(),
         }
+    }
+
+    /// A write now would land on the wrong entry: an overlay's own, or the one Back is leaving.
+    pub(crate) fn address_held(&self) -> bool {
+        self.on_sentinel() || self.crew_address.leaving(self.now)
+    }
+
+    /// Whether the URL belongs to a page of Crew, on screen or being left for Code.
+    fn address_is_crews(&self) -> bool {
+        self.in_crew() || self.route == Route::Workspace && Place::of(&self.session.chat_route.hash).is_some()
     }
 
     fn on_sentinel(&self) -> bool {
@@ -186,9 +202,9 @@ impl State {
     }
 
     /// One URL change, now.
-    fn url_write(&mut self, write: Write) {
-        let (Write::Push(hash) | Write::Replace(hash)) = &write;
-        self.session.chat_route.hash = hash.clone();
+    pub(crate) fn url_write(&mut self, write: Write) {
+        let left = std::mem::replace(&mut self.session.chat_route.hash, write.hash().to_owned());
+        self.crew_address.wrote(&write, left, self.now);
         web::write(&write);
         #[cfg(test)]
         self.session.chat_route.writes.push(write);
@@ -197,7 +213,7 @@ impl State {
     /// One URL change, once no overlay sentinel is the current entry.
     fn chat_route_write(&mut self, write: Option<Write>) {
         let Some(write) = write else { return };
-        if self.on_sentinel() {
+        if self.address_held() {
             self.session.chat_route.queued = Some(write);
             return;
         }
@@ -215,7 +231,14 @@ impl State {
             log::info!("[route] a chat route left the routed page");
             self.route = Route::Workspace;
         }
-        let write = chat_route::navigate(&self.target_hash(), session_id, replace_if_on);
+        if self.address_is_crews() {
+            return;
+        }
+        let write = match chat_route::navigate(&self.target_hash(), session_id, replace_if_on) {
+            // Back left Crew for an entry of Code's: the tab that comes back adds none.
+            Some(Write::Push(hash)) if self.crew_address.settle => Some(Write::Replace(hash)),
+            write => write,
+        };
         self.chat_route_write(write);
     }
 
@@ -226,6 +249,9 @@ impl State {
             log::info!("[route] a project switch cancelled the routed chat");
         }
         if self.session.chat_route.quiet.is_some() && self.session.chat.open_when_shown.as_ref().map(|(_, id)| id) == self.session.chat_route.quiet.as_ref() {
+            return;
+        }
+        if self.address_is_crews() {
             return;
         }
         let write = chat_route::clear(&self.target_hash(), None);
@@ -239,6 +265,7 @@ impl State {
             // overlay's pick navigated to, which is queued and goes out once it settles.
             return;
         }
+        self.crew_address.landed();
         let hash = arrival.hash;
         if let Some(token) = token_of(&hash) {
             let back = if self.session.chat_route.hash.is_empty() { route_hash(&self.route) } else { self.session.chat_route.hash.clone() };
@@ -248,6 +275,19 @@ impl State {
         }
         if hash == self.session.chat_route.hash {
             return;
+        }
+        let here = self.session.chat_route.hash.clone();
+        self.crew_address.followed(&here, &hash);
+        // Back closes what is open over a page of Crew first, and the page keeps its address.
+        if self.in_crew() && self.close_crew_sheet() {
+            self.session.chat_route.hash = hash;
+            self.url_write(Write::Push(here));
+            return;
+        }
+        let place = Place::of(&hash);
+        if place.is_none() && self.in_crew() && Route::from_hash(&hash) == Route::Workspace {
+            self.crew_address.settle = true;
+            self.leave_crew_for_code();
         }
         self.session.chat_route.hash = hash.clone();
         self.session.chat_route.queued = None;
@@ -265,7 +305,7 @@ impl State {
                 self.session.chat_route.pending = None;
                 // Back to the root closes the quick chat on screen; the quick launcher stays
                 // (`useQuickChatRouteSync`).
-                if quick_chat(self).is_some() {
+                if place.is_none() && quick_chat(self).is_some() {
                     self.leave_quick_view("route");
                 }
             }
@@ -274,6 +314,11 @@ impl State {
             self.open_snapshots();
         } else {
             self.route = route;
+        }
+        self.crew_address.launch = None;
+        if let Some(place) = place {
+            self.crew_address.settle = true;
+            self.open_crew_place(place);
         }
         self.session.chat_route.shown = self.route.clone();
         self.session.chat_route.quick = quick_chat(self);
@@ -293,6 +338,7 @@ impl State {
         for arrival in moved {
             self.chat_route_arrived(arrival);
         }
+        changed |= self.crew_address_launch();
         if let Some(id) = self.session.chat_route.pending.clone()
             && self.session.chats.is_loaded
         {
@@ -335,7 +381,16 @@ impl State {
     /// and the quick chat view's open or close go on the URL, and a write an overlay held goes
     /// out once its sentinels are gone.
     pub(crate) fn chat_route_sync(&mut self) {
-        if self.session.chat_route.queued.is_some() && !self.on_sentinel() {
+        if self.address_is_crews() {
+            // A write of Code's that still waits is for a chat that is not on screen.
+            self.session.chat_route.queued = None;
+            self.session.chat_route.quick = quick_chat(self);
+            self.session.chat_route.shown = self.route.clone();
+            self.crew_address_sync();
+            return;
+        }
+        self.crew_address.settle = false;
+        if self.session.chat_route.queued.is_some() && !self.address_held() {
             let write = self.session.chat_route.queued.take();
             self.chat_route_write(write);
         }
@@ -441,6 +496,7 @@ mod web {
         let done = match write {
             Write::Push(hash) => history.push_state_with_url(&JsValue::NULL, "", Some(&url(hash))),
             Write::Replace(hash) => history.replace_state_with_url(&JsValue::NULL, "", Some(&url(hash))),
+            Write::Back(_) => history.back(),
         };
         if done.is_err() {
             log::warn!("[route] the URL could not change");

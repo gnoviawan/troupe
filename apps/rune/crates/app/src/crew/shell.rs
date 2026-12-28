@@ -1,14 +1,13 @@
-//! Crew desktop frame (rail | main) and the phone frame whose rail is the existing drawer.
+//! Crew desktop frame (rail | main) and the phone frame, whose rail is the Crew tab's page.
 
 use model::crew::CrewPage;
+use model::crew_route::Place;
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use ui::mobile::{self, TOUCH};
-use ui::overlay::ModalSurface;
 use ui::shell::{self, COLLAPSED_RAIL};
 use ui::type_::sans;
 
-use super::apps::SettingsPage;
 use super::rail;
 use super::today;
 use crate::State;
@@ -82,33 +81,31 @@ pub(crate) fn desktop_frame(s: &State, t: &'static Tokens, window: f32, caption:
     vec![nav, shell_row]
 }
 
-/// Phone Crew: one header, the page, the tab bar, and the rail as the drawer. A chat and the
-/// hire form take the whole screen: they have a way back in the header and no tab bar.
+/// Phone Crew: a header, the page, and on Today, Crew and Schedule the tab bar. Every other page
+/// has a way back in its header.
 pub fn phone_frame(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<El>) -> El {
-    let chat = in_chat(s);
     let header = phone_header(s, t, layer);
     // A page with its own header draws the banner under it.
     let banner = header.is_some().then(|| super::member_view::banner(s, t, true));
-    let mut frame = col()
-        .key("crew-phone")
-        .w_full()
-        .h_full()
-        .children(header)
-        .children(banner)
-        .child(today::main_pane(s, t, true, layer).phone(s, t));
-    if !chat && !hiring(s) {
-        frame = frame.child(phone_tabs(s, t));
-    }
-    if s.overlays.is_open(crate::DRAWER) {
-        frame = frame.child(phone_drawer(s, t, layer));
-    }
+    let page = match s.crew_ui.phone_list.filter(|_| !hiring(s)) {
+        Some(list) => super::phone_lists::page(s, t, list, layer),
+        None => today::main_pane(s, t, true, layer),
+    };
+    let tabs = matches!(s.crew_place(), Place::Today | Place::People | Place::Schedule);
     super::editor::layer(s, t, true, layer);
     super::routine_panel::layer(s, t, Some(window), layer);
     super::today_ideas::layer(s, t, Some(window), layer);
     super::done_alone_view::layer(s, t, true, layer);
     super::look_dialog::layer(s, t, Some(window), layer);
     s.group_layer(t, Some(window), layer);
-    frame
+    col()
+        .key("crew-phone")
+        .w_full()
+        .h_full()
+        .children(header)
+        .children(banner)
+        .child(page.phone(s, t))
+        .children(tabs.then(|| phone_tabs(s, t)))
 }
 
 /// The hire page covers whichever page is open under it.
@@ -124,58 +121,39 @@ fn open_member(s: &State) -> Option<&model::crew::CrewMemberView> {
     s.crew.members.iter().find(|m| &m.id == id)
 }
 
-/// A conversation is on screen, and not a member's About page.
-fn in_chat(s: &State) -> bool {
-    match &s.crew.crew_page {
-        CrewPage::Chat { .. } => true,
-        CrewPage::Member { .. } => !(s.crew_ui.about && open_member(s).is_some()),
-        CrewPage::Group { id } => s.crew_ui.groups.about.as_ref() != Some(id) && s.open_group().is_some(),
-        _ => false,
-    }
+/// The phone's header, or none where the page draws its own: a chat, a teammate, a group, the hire
+/// form and the lists of `phone_lists`.
+fn phone_header(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El> {
+    let (title, key) = match s.crew_place() {
+        Place::Today => return Some(today_header(s, t, layer)),
+        Place::Schedule => return Some(phone_bar(t, "Schedule", None, true)),
+        Place::Hire | Place::People | Place::Settings | Place::Chat(_) => return None,
+        Place::Member { .. } if open_member(s).is_some() => return None,
+        Place::Group { .. } if s.open_group().is_some() => return None,
+        Place::Member { .. } => ("Teammate", "crew-phone-back"),
+        Place::Group { .. } => ("Group", "crew-phone-back"),
+        Place::Done => (super::done_alone_view::TITLE, "crew-done-back"),
+        Place::Activity => ("Activity", "crew-phone-back"),
+        Place::Approvals => ("Approvals", "crew-phone-back"),
+        Place::Apps => ("Apps", "crew-phone-back"),
+        Place::Initiative => ("Initiative", "crew-phone-back"),
+    };
+    Some(phone_bar(t, title, Some(super::member_view::back_button(s, t, key)), true))
 }
 
-/// The phone's header, or none where the page draws its own (a member's or a group's).
-fn phone_header(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El> {
-    if hiring(s) || open_member(s).is_some() || s.open_group().is_some() {
-        return None;
-    }
-    if in_chat(s) {
-        let back = mobile::icon_button(t, &theme::icons::CHEVRON_LEFT, "Back to Today")
-            .key("crew-phone-back")
-            .on_press(|s: &mut State| s.open_crew_page(CrewPage::Today));
-        return Some(phone_bar(t, &phone_title(s), Some(back), true));
-    }
-    if s.crew.crew_page == CrewPage::Today && s.crew_ui.done.page {
-        let back = mobile::icon_button(t, &theme::icons::CHEVRON_LEFT, "Back to Today")
-            .key("crew-done-back")
-            .on_press(|s: &mut State| s.show_done_page(false));
-        return Some(phone_bar(t, super::done_alone_view::TITLE, Some(back), true));
-    }
-    if s.crew.crew_page != CrewPage::Today {
-        return Some(phone_bar(t, &phone_title(s), None, true));
-    }
-    // The drawer over this page has the workspace menu while it is open.
-    let mark = if s.overlays.is_open(crate::DRAWER) {
-        el().size(TOUCH, TOUCH)
-    } else {
-        rail::mark_button(s, t, layer, true)
-    };
+fn today_header(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
     let waiting = today::things_waiting(s);
-    Some(
-        row()
-            .key("crew-phone-header")
-            .w_full()
-            .h(mobile::HEADER)
-            .items_center()
-            .pl(8.0)
-            .pr(16.0)
-            .child(mark)
-            .child(rail::switch_name(t, "Crew", true))
-            .child(el().grow(1.0))
-            .children(
-                (waiting > 0).then(|| rail::count_pill(t, waiting, "crew-phone-count", true)),
-            ),
-    )
+    row()
+        .key("crew-phone-header")
+        .w_full()
+        .h(mobile::HEADER)
+        .items_center()
+        .pl(8.0)
+        .pr(16.0)
+        .child(rail::mark_button(s, t, layer, true))
+        .child(rail::switch_name(t, "Crew", true))
+        .child(el().grow(1.0))
+        .children((waiting > 0).then(|| rail::count_pill(t, waiting, "crew-phone-count", true)))
 }
 
 pub(super) fn phone_bar(t: &'static Tokens, title: &str, lead: Option<El>, line: bool) -> El {
@@ -200,12 +178,9 @@ pub(super) fn phone_bar(t: &'static Tokens, title: &str, lead: Option<El>, line:
         )
 }
 
-/// Today, Crew and Schedule. Crew opens the member list, which is the drawer, so it is also the
-/// current tab on every page reached from there.
+/// Today, Crew and Schedule.
 fn phone_tabs(s: &State, t: &'static Tokens) -> El {
-    let page = &s.crew.crew_page;
-    let today = *page == CrewPage::Today;
-    let schedule = *page == CrewPage::Schedule;
+    let here = s.crew_place();
     let tab = |label: &str, glyph: &'static rune::Icon, on: bool| {
         let ink = if on {
             t.colors.foreground
@@ -241,79 +216,42 @@ fn phone_tabs(s: &State, t: &'static Tokens) -> El {
         .py(8.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], t.colors.border)
         .child(
-            tab("Today", &theme::icons::SUN, today)
+            tab("Today", &theme::icons::SUN, here == Place::Today)
                 .on_press(|s: &mut State| s.open_crew_page(CrewPage::Today)),
         )
         .child(
-            tab("Crew", &theme::icons::USERS, !today && !schedule)
-                .on_press(|s: &mut State| s.open_drawer()),
+            tab("Crew", &theme::icons::USERS, here == Place::People).on_press(|s: &mut State| s.open_phone_people()),
         )
         .child(
-            tab("Schedule", &theme::icons::CALENDAR_CLOCK, schedule)
+            tab("Schedule", &theme::icons::CALENDAR_CLOCK, here == Place::Schedule)
                 .on_press(|s: &mut State| s.open_crew_page(CrewPage::Schedule)),
         )
 }
 
-fn phone_drawer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
-    col()
-        .key("crew-drawer")
-        .role("dialog")
-        .label("Crew")
-        .absolute(0.0, 0.0)
-        .w_full()
-        .h_full()
-        .fill(t.colors.background)
-        .children(shell::caption_band())
-        .child(rail::body(s, t, false, 0.0, None, layer, true))
-        .modal_surface(true, |s: &mut State| s.close(crate::DRAWER))
-}
+/// Hugeicons ArrowUpRight01, which the generated catalog lacks: the row leaves this workspace.
+static ARROW_UP_RIGHT: rune::Icon = rune::Icon {
+    name: "ArrowUpRight",
+    view: 24.0,
+    body: r##"<g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 7L6 18"></path><path d="M11 6.5H17.5V13"></path></g>"##,
+};
 
-fn phone_title(s: &State) -> String {
-    match &s.crew.crew_page {
-        model::crew::CrewPage::Chat { session_id } => {
-            let tab = today::chat_tab(session_id);
-            crate::chat_view::tab_title(s, &tab).unwrap_or_else(|| "Chat".to_owned())
-        }
-        model::crew::CrewPage::Settings => match s.crew_apps.page {
-            SettingsPage::Approvals => "Approvals",
-            SettingsPage::Apps => "Apps",
-            SettingsPage::Initiative => "Initiative",
-        }
-        .to_owned(),
-        model::crew::CrewPage::Member { id } => s
-            .crew
-            .members
-            .iter()
-            .find(|m| &m.id == id)
-            .map_or_else(|| "Teammate".to_owned(), |m| m.name.clone()),
-        model::crew::CrewPage::Group { .. } => s.open_group().map_or_else(|| "Group".to_owned(), |group| group.name),
-        model::crew::CrewPage::Today => "Today".to_owned(),
-        model::crew::CrewPage::Schedule => "Schedule".to_owned(),
-        model::crew::CrewPage::Activity => "Activity".to_owned(),
-    }
-}
-
-/// A Code / Crew row for the Code phone drawer, so a phone can switch without a keyboard.
+/// The Crew row of the Code phone drawer, so a phone can switch without a keyboard.
 pub fn phone_code_switch_row(_s: &State, t: &'static Tokens) -> El {
+    const WORDS: &str = "Open the Crew workspace";
+    let c = &t.colors;
     row()
         .key("phone-open-crew")
         .role("button")
-        .label("Open Crew")
+        .label(WORDS)
         .w_full()
         .h(TOUCH)
         .px(16.0)
         .items_center()
         .gap(8.0)
-        .child(
-            text("Crew")
-                .font(sans(16.0, 500.0, 24.0))
-                .color(t.colors.foreground)
-                .grow(1.0),
-        )
-        .child(
-            text("Your helpers")
-                .font(sans(14.0, 400.0, 20.0))
-                .color(t.colors.muted_foreground),
-        )
+        .focusable(true)
+        .focus_ring(2.0, -2.0, c.focus_ring)
+        .press(c.row_hover)
+        .child(text(WORDS).font(sans(15.0, 500.0, 24.0)).color(c.foreground).grow(1.0).min_w(0.0).single_line().truncate())
+        .child(icon(&ARROW_UP_RIGHT, 16.0).color(c.muted_foreground).a11y_hidden())
         .on_press(|s: &mut State| s.switch_workspace(model::crew::WorkspaceMode::Crew))
 }
