@@ -34,9 +34,11 @@ onFlowComplete:
     timeout: 10000
 - tapOn: "Search the catalog"
 - inputText: "abmeter"
+# After its start the server reads the whole registry once, more than 100,000 entries, before it answers
+# the first search. That took 26 s on a runner. The waits after this one stay short.
 - extendedWaitUntil:
     visible: "Add ABMeter"
-    timeout: 20000
+    timeout: 90000
 - hideKeyboard
 - takeScreenshot: conns-catalog
 - tapOn: "Add ABMeter"

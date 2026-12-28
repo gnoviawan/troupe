@@ -121,6 +121,22 @@ class ConnectorCatalogViewModelTest {
     }
 
     @Test
+    fun aSlowSearchKeepsTheListAndNeverLoadsOverIt() = runTest(main.dispatcher) {
+        catalog { query, _ -> page(item("io.example/${query ?: "all"}")) }
+        open()
+        val seen = mutableListOf<CatalogListUi>()
+        backgroundScope.launch { vm.state.collect { seen += it.list } }
+        studio.holds["search_mcp_catalog"] = CompletableDeferred()
+        vm.onEvent(CatalogEvent.Search("web"))
+        advanceTimeBy(26_000)
+        assertEquals("io.example/all", list().items.single().id)
+        studio.holds.getValue("search_mcp_catalog").complete(Unit)
+        runCurrent()
+        assertEquals("io.example/web", list().items.single().id)
+        assertFalse(CatalogListUi.Loading in seen)
+    }
+
+    @Test
     fun theNextPageComesOnceAndAddsNoItemTwice() = runTest(main.dispatcher) {
         catalog { _, cursor -> if (cursor == null) page(item("a/1"), item("a/2"), next = "2") else page(item("a/2"), item("a/3")) }
         open()

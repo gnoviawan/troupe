@@ -68,7 +68,7 @@ fun CatalogScreen(state: CatalogUi, onBack: () -> Unit, onAddLink: () -> Unit, o
             if (computer?.watch != null) item(key = "watch") { WatchOnlyCard(computer.watch, onAskForAccess) }
             item(key = "link") { SheetRow(ConnectorsCopy.WITH_LINK, icon = TroupeIcons.Link2, chevron = true, enabled = canAdd, onClick = onAddLink) }
             when (val list = state.list) {
-                CatalogListUi.Loading -> Unit
+                CatalogListUi.Loading -> if (computer != null) item(key = "coming") { Coming(ConnectorsCopy.LOADING_CATALOG, ConnectorsCopy.WAITS_CATALOG.of(computer.name)) }
                 is CatalogListUi.Failed -> {
                     item(key = "failed") { RowNote(list.words) }
                     item(key = "retry") { SheetRow(ConnectorsCopy.TRY_AGAIN, onClick = { onEvent(CatalogEvent.Retry) }) }

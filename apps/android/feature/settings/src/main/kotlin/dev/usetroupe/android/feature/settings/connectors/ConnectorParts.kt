@@ -17,6 +17,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -36,13 +41,39 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.LocalTextEdge
 import dev.usetroupe.android.core.design.RaisedCard
+import dev.usetroupe.android.core.design.RowNote
 import dev.usetroupe.android.core.design.TroupeLayout
+import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.largeText
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.delay
 
 /** The sides of a form: its fields start 20dp from the edge, their labels 8dp further in. */
 internal val FormSides = PaddingValues(horizontal = 20.dp)
+
+private val LONG_WAIT = 4.seconds
+
+/** A list on its way: a spinner that is read out as [spoken], and after a while [waits], for whom. */
+@Composable
+internal fun Coming(spoken: String, waits: String) {
+    var long by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(LONG_WAIT)
+        long = true
+    }
+    Column {
+        TroupeSpinner(
+            Modifier.padding(start = LocalTextEdge.current, top = 12.dp, bottom = 6.dp).semantics {
+                contentDescription = spoken
+                liveRegion = LiveRegionMode.Polite
+            },
+        )
+        if (long) RowNote(waits, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    }
+}
 
 /** What is wrong with a connector and the button that repairs it. */
 @Composable
