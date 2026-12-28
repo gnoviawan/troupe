@@ -104,6 +104,41 @@ pub fn today_ideas_scene(s: &mut State) {
     }
 }
 
+/// `--scene crew-today-hello`: ten people hired in one go, a long name and a long job among them.
+pub fn today_hello_scene(s: &mut State) {
+    super::shell_scene(s);
+    s.layout.record.rail_width = 248.0;
+    let hired = (now_ms() - 30.0 * MINUTE) as u64;
+    let people = [
+        ("nina", "Nina", "Chief of staff"),
+        ("leo", "Leo", "Inbox"),
+        ("maha", "Maharani Kusumawardhani", "Bookings, reminders and the calendar of both shops"),
+        ("raka", "Raka", "Instagram"),
+        ("bima", "Bima", "Bookkeeping"),
+        ("mia", "Mia", "Customer chat"),
+        ("sari", "Sari", "Writer"),
+        ("dodi", "Dodi", "Orders"),
+        ("tara", "Tara", "Designer"),
+        ("edo", "Edo", "Researcher"),
+    ];
+    let members: Vec<Value> = people
+        .iter()
+        .enumerate()
+        .map(|(n, (id, name, job))| {
+            let face = format!("face2:{}.{}.0.1.{}", n % 5, n % 3, n % 5);
+            json!({"id": id, "name": name, "avatar": face, "title": job, "createdAt": hired})
+        })
+        .collect();
+    s.crew.apply_watch(json!({ "members": members })).expect("scene crew");
+}
+
+/// `--scene crew-today-ask`: who gets the words, picked under the field.
+pub fn today_ask_scene(s: &mut State) {
+    today_hello_scene(s);
+    s.crew_ui.intro.ask = rune::TextEdit::new("Ask the couriers why the Bandung orders are late");
+    s.overlays.open(super::intro::ASK_MENU);
+}
+
 /// `--scene crew-today-first-day`: everyone is new, one already asks something.
 pub fn today_first_day_scene(s: &mut State) {
     super::shell_scene(s);

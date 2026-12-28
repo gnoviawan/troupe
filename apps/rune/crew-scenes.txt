@@ -179,9 +179,11 @@ crew-shell
 crew-stopped
 crew-stopped-failed
 crew-switch
+crew-today-ask 1440x900
 crew-today-busy 1440x900 390x844 1024x768
 crew-today-first
 crew-today-first-day
+crew-today-hello
 crew-today-ideas 320x844
 crew-today-menu 390x844
 crew-today-paused

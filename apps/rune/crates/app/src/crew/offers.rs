@@ -1,4 +1,4 @@
-//! "Should Leo just do it from now on?", in the app: what a yes or a "keep asking" sends, and what
+//! "Should Leo do it without asking from now on?", in the app: what a yes or a "keep asking" sends, and what
 //! the row says after it. The offers come with the crew's `initiative` view. A yes makes a
 //! standing rule, so an answered row stays where it is until Today is left: no other question
 //! comes under a press that was meant for it. Drawing is in `today_offers`.
@@ -42,7 +42,7 @@ pub(crate) enum Stand {
     },
     /// On the wire, with its command id.
     Sending(Answer, String),
-    /// The member does it alone now.
+    /// The member does it without asking now.
     Allowed,
     /// The member goes on asking.
     Asking,

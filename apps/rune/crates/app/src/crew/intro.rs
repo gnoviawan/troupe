@@ -6,22 +6,29 @@ use model::acp::prompt::SendOptions;
 use model::acp::types::{Session, SessionStatus};
 use model::crew::{CrewMemberView, CrewPage, MemberChat};
 use model::crew_intro::{self, Idea};
+use model::crew_mentions;
 use rune::{El, TextEdit, col, icon, row, text};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use theme::Tokens;
 use theme::icons as i;
 use ui::crew_face::Motion;
-use ui::overlay::FieldMenu;
+use ui::overlay::{FieldMenu, Menu, MenuItem};
 use ui::paint::shadows;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Input};
 
+use super::today_routines::{button, under};
 use crate::State;
 use crate::composer::Host;
 use crate::ids::now_ms;
 
 const ASK_FIELD: &str = "crew-today-ask";
+/// Who gets what is typed there.
+pub(super) const ASK_MENU: &str = "crew-today-ask-menu";
+const ASK_WHO: &str = "crew-today-ask-who";
+/// How many new teammates Today lists before "Show more".
+const HELLO: usize = 3;
 
 /// The first thing a member's chat is sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,6 +57,21 @@ pub(crate) struct Sent {
     accepted: bool,
 }
 
+/// Who the words on Today are for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AskTo {
+    member: String,
+    /// The user picked them. Else an idea from their job did, and an emptied field ends that.
+    picked: bool,
+}
+
+/// The lists the user unfolded on Today, until the page is left.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct All {
+    pub hello: bool,
+    pub ideas: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct IntroUi {
     /// One at a time: every start costs tokens, and the host opens one member chat at a time.
@@ -57,9 +79,10 @@ pub(crate) struct IntroUi {
     pub sent: BTreeMap<String, Sent>,
     /// The field on Today. It keeps its words until they are sent.
     pub ask: TextEdit,
-    /// Who the words go to when an idea from their job put them there, until the field empties.
-    ask_to: Option<String>,
+    /// None for whoever fits.
+    ask_to: Option<AskTo>,
     pub ask_failed: bool,
+    pub all: All,
 }
 
 impl IntroUi {
@@ -67,6 +90,11 @@ impl IntroUi {
     pub(super) fn keep_words(old: &mut IntroUi) -> IntroUi {
         IntroUi { ask: std::mem::take(&mut old.ask), ..IntroUi::default() }
     }
+}
+
+/// The words end in an "@" that starts a name.
+fn asks_for_a_name(words: &str) -> bool {
+    words.strip_suffix('@').is_some_and(|before| before.chars().next_back().is_none_or(char::is_whitespace))
 }
 
 fn text_block(words: String) -> Value {
@@ -111,13 +139,39 @@ impl State {
         self.start_first(member, First::Hello);
     }
 
-    /// Who the words on Today go to: whoever the idea came from, and nobody else once they left.
-    /// Words that came from no idea go to the crew's own target.
+    /// Who the words on Today go to: whoever they name with "@", else whoever was picked or the
+    /// idea came from, and nobody else once that one left. Other words go to the crew's own target.
     fn ask_target(&self) -> Option<&CrewMemberView> {
-        match &self.crew_ui.intro.ask_to {
-            Some(id) => self.crew.members.iter().find(|m| m.id == *id),
+        self.ask_named().or_else(|| match &self.crew_ui.intro.ask_to {
+            Some(to) => self.crew.members.iter().find(|m| m.id == to.member),
             None => crew_intro::today_target(&self.crew),
+        })
+    }
+
+    fn ask_named(&self) -> Option<&CrewMemberView> {
+        let members: Vec<&CrewMemberView> = self.crew.members.iter().collect();
+        crew_mentions::find(&self.crew_ui.intro.ask.text, &members).first().map(|(_, m)| *m)
+    }
+
+    /// The menu under Today's field: these words go to `member`, or to whoever fits. A name in
+    /// the words loses its "@", so it does not say otherwise.
+    fn pick_ask(&mut self, member: Option<String>) {
+        self.close(ASK_MENU);
+        let members: Vec<&CrewMemberView> = self.crew.members.iter().collect();
+        let mut words = self.crew_ui.intro.ask.text.clone();
+        let named: Vec<usize> = crew_mentions::find(&words, &members).iter().map(|(at, _)| at.start).collect();
+        for at in named.into_iter().rev() {
+            words.remove(at);
         }
+        if asks_for_a_name(&words) {
+            words.pop();
+        }
+        let intro = &mut self.crew_ui.intro;
+        if words != intro.ask.text {
+            intro.ask.replace_text(words);
+        }
+        intro.ask_to = member.map(|member| AskTo { member, picked: true });
+        intro.ask_failed = false;
     }
 
     /// Today's field: open the chat of whoever it goes to, and send the words once it has loaded.
@@ -259,7 +313,7 @@ impl State {
             self.crew_ui.intro.ask_failed = true;
             if self.crew_ui.intro.ask.text.trim().is_empty() {
                 // Theirs even when they have left since: the field then says so.
-                self.crew_ui.intro.ask_to = Some(sent.member);
+                self.crew_ui.intro.ask_to = Some(AskTo { member: sent.member, picked: false });
                 self.crew_ui.intro.ask.replace_text(words);
             }
             return;
@@ -339,8 +393,9 @@ pub(super) fn hello_list(s: &State, t: &'static Tokens, phone: bool) -> Option<E
     if quiet.is_empty() {
         return None;
     }
+    let shown = if s.crew_ui.intro.all.hello { quiet.len() } else { HELLO.min(quiet.len()) };
     let mut list = col().w_full();
-    for m in &quiet {
+    for m in &quiet[..shown] {
         let id = m.id.clone();
         list = list.child(
             row()
@@ -350,16 +405,7 @@ pub(super) fn hello_list(s: &State, t: &'static Tokens, phone: bool) -> Option<E
                 .gap(if phone { 12.0 } else { 10.0 })
                 .items_center()
                 .child(super::member_view::avatar(s, m, if phone { 32.0 } else { 24.0 }, Motion::Still))
-                .child(
-                    text(format!("{} {}", m.name, m.job))
-                        .spans(vec![rune::Span::new(0, m.name.len()).weight(500.0)])
-                        .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
-                        .color(t.colors.foreground)
-                        .single_line()
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
-                )
+                .child(who(t, m, phone))
                 .child(
                     Button::new("Say hello")
                         .variant(ButtonVariant::Secondary)
@@ -371,14 +417,33 @@ pub(super) fn hello_list(s: &State, t: &'static Tokens, phone: bool) -> Option<E
                 ),
         );
     }
+    let more = (shown < quiet.len()).then(|| {
+        let more = button(t, "crew-today-hello-more", &format!("Show {} more", quiet.len() - shown), phone);
+        under(more.on_press(|s: &mut State| s.crew_ui.intro.all.hello = true), phone)
+    });
     Some(
         col()
             .key("crew-today-hello")
             .w_full()
             .gap(10.0)
             .child(section_head(t, "Say hello to your crew", quiet.len(), phone))
-            .child(list),
+            .child(list.children(more)),
     )
+}
+
+/// "Leo · Inbox", on two lines on a phone.
+fn who(t: &Tokens, m: &CrewMemberView, phone: bool) -> El {
+    let c = &t.colors;
+    let size = if phone { 15.0 } else { 14.0 };
+    let words = |words: String, weight: f32| text(words).font(sans(size, weight, 20.0)).single_line().truncate();
+    let name = words(m.name.clone(), 500.0).color(c.foreground);
+    let job = Some(m.job.trim()).filter(|job| !job.is_empty());
+    if phone {
+        let job = job.map(|job| words(job.to_owned(), 400.0).color(c.muted_foreground));
+        return col().key("words").grow(1.0).min_w(0.0).child(name).children(job);
+    }
+    let job = job.map(|job| words(format!("· {job}"), 400.0).color(c.muted_foreground).shrink().min_w(0.0));
+    row().key("words").grow(1.0).min_w(0.0).gap(4.0).child(name.shrink_by(0.0).max_w(320.0)).children(job)
 }
 
 /// What to ask for, on the first day and whenever the page is `quiet`. A chip fills the field, or
@@ -436,7 +501,7 @@ fn chip(s: &State, t: &'static Tokens, n: usize, idea: Idea, member: &CrewMember
                 return;
             }
             s.crew_ui.intro.ask.replace_text(idea.words);
-            s.crew_ui.intro.ask_to = Some(to.clone());
+            s.crew_ui.intro.ask_to = Some(AskTo { member: to.clone(), picked: false });
             s.crew_ui.intro.ask_failed = false;
             tx.focus(ASK_FIELD, true);
         });
@@ -445,7 +510,7 @@ fn chip(s: &State, t: &'static Tokens, n: usize, idea: Idea, member: &CrewMember
 
 /// Today's field: a raised card over a foot that names who gets it. A phone has none: a person
 /// writes to someone on that one's page.
-pub(super) fn today_ask(s: &State, t: &'static Tokens) -> El {
+pub(super) fn today_ask(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     let ui = &s.crew_ui.intro;
     let target = s.ask_target();
@@ -470,7 +535,10 @@ pub(super) fn today_ask(s: &State, t: &'static Tokens) -> El {
             let intro = &mut s.crew_ui.intro;
             intro.ask_failed = false;
             if intro.ask.text.trim().is_empty() {
-                intro.ask_to = None;
+                intro.ask_to.take_if(|to| !to.picked);
+            }
+            if asks_for_a_name(&intro.ask.text) && s.crew.members.len() > 1 {
+                s.overlays.open(ASK_MENU);
             }
         })
         .on_submit(|s: &mut State, _tx: &mut rune::Tx| s.send_today_ask());
@@ -496,29 +564,6 @@ pub(super) fn today_ask(s: &State, t: &'static Tokens) -> El {
             .child(row().w_full().justify_end().child(send)),
         &t.shadows.shadow_control,
     );
-    let (words, ink) = match target {
-        Some(_) if ui.ask_failed => ("Not sent. Your words are still here.".to_owned(), c.destructive),
-        Some(m) => (format!("Goes to {}", m.name), c.muted_foreground),
-        None if left => ("They left the crew. Clear the field to ask someone else.".to_owned(), c.muted_foreground),
-        None => ("Hire someone first.".to_owned(), c.muted_foreground),
-    };
-    let foot = row()
-        .w_full()
-        .min_h(36.0)
-        .px(16.0)
-        .gap(6.0)
-        .items_center()
-        .children(target.map(|m| super::member_view::avatar(s, m, 16.0, Motion::Still)))
-        .child(
-            text(words)
-                .key("crew-today-ask-foot")
-                .role("status")
-                .font(sans(12.0, 400.0, 18.0))
-                .color(ink)
-                .wrap()
-                .grow(1.0)
-                .min_w(0.0),
-        );
     col()
         .key("crew-today-ask-box")
         .w_full()
@@ -526,5 +571,75 @@ pub(super) fn today_ask(s: &State, t: &'static Tokens) -> El {
         .border(0.5, c.border)
         .fill(c.muted)
         .child(card)
-        .child(foot)
+        .child(ask_foot(s, t, target, left, layer))
+}
+
+/// Who gets the words, as a button that lists the others, and why nothing went out.
+fn ask_foot(s: &State, t: &'static Tokens, target: Option<&CrewMemberView>, left: bool, layer: &mut Vec<El>) -> El {
+    let c = &t.colors;
+    let choice = !s.routines_locked() && (left || s.crew.members.len() > 1);
+    let who = target.map(|m| (Some(super::member_view::avatar(s, m, 16.0, Motion::Still)), format!("Goes to {}", m.name)));
+    let who = who.or_else(|| left.then(|| (None, "Pick someone".to_owned())));
+    let who = who.map(|(face, words)| {
+        if !choice {
+            let words = text(words).font(sans(12.0, 400.0, 18.0)).color(c.muted_foreground);
+            return row().gap(6.0).items_center().children(face).child(words);
+        }
+        let mut pick = Button::new(words)
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Xs)
+            .rest_ink(c.muted_foreground)
+            .trailing(icon(&i::CHEVRON_DOWN, 12.0).color(c.muted_foreground).a11y_hidden());
+        if let Some(face) = face {
+            pick = pick.leading(face);
+        }
+        let open = s.overlays.is_open(ASK_MENU);
+        let pick = pick.build(t).key(ASK_WHO).ml(-8.0).shrink_by(0.0).expanded(open);
+        let pick = if ui::pointer::coarse() { pick.min_h(44.0) } else { pick };
+        pick.on_press(|s: &mut State| s.overlays.open(ASK_MENU))
+    });
+    if choice {
+        ask_menu(s, t, target, layer);
+    }
+    let said = match target {
+        Some(_) if s.crew_ui.intro.ask_failed => Some(("Not sent. Your words are still here.", c.destructive)),
+        Some(_) => None,
+        None if left => Some(("Whoever you asked left the crew.", c.muted_foreground)),
+        None => Some(("Hire someone first.", c.muted_foreground)),
+    };
+    let said = said.map(|(words, ink)| {
+        let words = text(words.to_owned()).key("crew-today-ask-foot").role("status");
+        words.font(sans(12.0, 400.0, 18.0)).color(ink).wrap().grow(1.0).min_w(0.0)
+    });
+    row().w_full().min_h(36.0).px(16.0).py(4.0).gap(8.0).items_center().children(said).children(who)
+}
+
+/// Whoever fits first, when somebody passes work on, then everyone.
+fn ask_menu(s: &State, t: &'static Tokens, target: Option<&CrewMemberView>, layer: &mut Vec<El>) {
+    let chief = crew_intro::chief(&s.crew);
+    let fits = s.crew_ui.intro.ask_to.is_none() && s.ask_named().is_none();
+    let pick = |item: MenuItem, id: Option<String>| {
+        item.on_select_tx(move |s: &mut State, tx: &mut rune::Tx| {
+            s.pick_ask(id.clone());
+            tx.focus(ASK_FIELD, true);
+        })
+    };
+    let mut menu = Menu::new(ASK_MENU)
+        .name("Who gets this")
+        .open(s.overlays.is_open(ASK_MENU))
+        .min_width(220.0)
+        .max_height(360.0)
+        .on_close(|s: &mut State| s.close(ASK_MENU));
+    if let Some(chief) = chief {
+        let item = MenuItem::new("Whoever fits").description(format!("{} passes it on", chief.name)).picked(fits);
+        menu = menu.item(pick(item, None)).separator();
+    }
+    for m in &s.crew.members {
+        let on = target.is_some_and(|to| to.id == m.id) && !(fits && chief.is_some());
+        let face = super::member_view::avatar(s, m, 20.0, Motion::Still);
+        let item = MenuItem::new(m.name.clone()).leading(face).picked(on);
+        let item = if m.job.trim().is_empty() { item } else { item.description(m.job.clone()) };
+        menu = menu.item(pick(item, Some(m.id.clone())));
+    }
+    menu.overlay(t, layer, ASK_WHO);
 }

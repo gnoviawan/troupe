@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::crew_requests::humanize;
 use crate::crew_rules::Rule;
 
-/// "Should Leo just do it from now on?", as the host offers it.
+/// "Should Leo do it without asking from now on?", as the host offers it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuleOffer {
@@ -63,7 +63,7 @@ impl RuleOffer {
 
     #[must_use]
     pub fn question(&self, name: &str) -> String {
-        format!("You said yes {} times to {}. Should {name} just do it from now on?", self.yeses, self.work())
+        format!("You said yes {} times to {}. Should {name} do it without asking from now on?", self.yeses, self.work())
     }
 
     /// Exactly what a yes covers, for a member called `name`.
