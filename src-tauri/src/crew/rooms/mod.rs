@@ -28,6 +28,7 @@ pub mod steps;
 pub mod store;
 pub mod text;
 pub mod watch;
+pub(crate) mod who_first;
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
