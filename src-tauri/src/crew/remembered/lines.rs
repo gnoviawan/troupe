@@ -1,7 +1,7 @@
 //! What differs between two readings of MEMORY.md, and one difference put
 //! back or taken out.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -101,13 +101,24 @@ pub(super) fn changes(was: &str, now: &str) -> Vec<Change> {
         }
     }
     gone.reverse();
+    // Only the id that is written in a line is the same under other words.
+    let mut under: HashMap<String, usize> = HashMap::new();
+    for at in new.iter().rev() {
+        let found = note(now[*at]);
+        if found.added_at.is_some() {
+            under.insert(found.id, *at);
+        }
+    }
+    let mut taken = HashSet::new();
     let mut changes = Vec::new();
     for at in gone {
         let old = was[at];
-        let id = note(old).id;
-        let changed = new.iter().position(|new| note(now[*new]).id == id);
-        let after = changed.map(|found| now[new.remove(found)]);
-        if after.is_some_and(|after| note(after).text == note(old).text) || !is_note(old) {
+        let known = note(old);
+        let after = under.remove(&known.id).map(|at| {
+            taken.insert(at);
+            now[at]
+        });
+        if after.is_some_and(|after| note(after).text == known.text) || !is_note(old) {
             continue;
         }
         changes.push(Change {
@@ -116,7 +127,8 @@ pub(super) fn changes(was: &str, now: &str) -> Vec<Change> {
             below: above(&was, at),
         });
     }
-    let added = new.into_iter().filter(|at| is_note(now[*at]));
+    let is_new = |at: &usize| !taken.contains(at) && is_note(now[*at]);
+    let added = new.into_iter().filter(is_new);
     changes.extend(added.map(|at| Change {
         before: None,
         after: Some(Line::of(now[at])),
