@@ -1,4 +1,3 @@
-
 # S2: switch a chat from Fake Longrun to Fake Second on the phone, the way the PWA does.
 # Tapping the second agent's tile arms the switch: the pill reads "→ Fake Second". The next
 # message runs it (spawn, create, record_agent_switch, the handoff send), the new chat takes the
