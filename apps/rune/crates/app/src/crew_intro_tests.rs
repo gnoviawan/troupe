@@ -467,7 +467,7 @@ fn an_idea_goes_to_nobody_else_when_its_member_leaves() {
         true
     });
     rt.frame(0.1);
-    assert!(shows(&rt, "They left the crew. Clear the field to ask someone else."));
+    assert!(shows(&rt, "Whoever you asked left the crew."));
     let _ = rt.try_click("crew-today-ask-send");
     rt.state.send_today_ask();
     assert!(opens(&rt.state).is_empty(), "Nina does not get what was meant for Raka");
@@ -575,7 +575,7 @@ fn words_given_back_after_their_member_left_go_to_nobody_else() {
 
     s.open_crew_page(CrewPage::Today);
     let mut rt = runtime_with(s, DESKTOP);
-    let left = "They left the crew. Clear the field to ask someone else.";
+    let left = "Whoever you asked left the crew.";
     assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(left)));
     let asked = opens(&rt.state).len();
     rt.state.send_today_ask();

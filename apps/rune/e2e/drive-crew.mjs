@@ -323,15 +323,10 @@ async function openHire() {
   for (;;) {
     const elements = await tree()
     if (findElement(elements, { key: 'crew-hire-dialog' })) return
-    // The rail's + is always there; the zero state's "Hire your first
-    // teammate" only while the crew is empty. Both stay disabled until the
-    // crew record loads, so the click is retried until one lands.
-    const key = findElement(elements, { key: 'crew-hire-add' })
-      ? 'crew-hire-add'
-      : findElement(elements, { key: 'crew-hire-first' })
-        ? 'crew-hire-first'
-        : null
-    if (key) {
+    // The rail's + is always there. It stays disabled until the crew record
+    // loads, so the click is retried until one lands.
+    const key = 'crew-hire-add'
+    if (findElement(elements, { key })) {
       try {
         await cmd({ cmd: 'click', key })
         clicks += 1
@@ -1221,7 +1216,6 @@ async function run() {
     const turns = await countElements(TURN_END)
     await clickKey('crew-nav-Today')
     await poll('the idea', { key: `crew-idea-start-${ideas.start}` }, 20_000)
-    await poll("why Ana doesn't look around", { key: 'crew-looking-ana-2' }, 10_000)
     const shown = await snapSettled('ideas')
     await clickKey(`crew-idea-dismiss-${ideas.away}`)
     await clickKey(`crew-idea-undo-${ideas.away}`)
@@ -1384,7 +1378,7 @@ async function run() {
       await sleep(1_000)
       const offered = await snapSettled('offer')
       await clickKey(yes.key)
-      const done = { key: `crew-offer-title-${offer}`, contains: 'You can stop this in About Ana' }
+      const done = { key: `crew-offer-said-${offer}`, contains: 'You can stop this in About Ana' }
       await poll('that she may', done, 15_000)
       const taken = await snapSettled('offer-taken')
       await ask()
@@ -1396,7 +1390,7 @@ async function run() {
       const more = await poll('its menu button', { keyPrefix: 'crew-done-more-' }, 5_000)
       await openMenu(more.key, 'crew-done-menu-menu')
       const menu = await snapSettled('done-alone-menu')
-      await clickElement(await poll('the way to stop', { text: 'Stop allowing this' }, 5_000))
+      await clickElement(await poll('the way to stop', { text: 'Ask me again' }, 5_000))
       await pollGone('the menu', { key: 'crew-done-menu-menu' }, 10_000)
       await sleep(1_000)
       await openMenu(more.key, 'crew-done-menu-menu')

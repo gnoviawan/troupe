@@ -1,9 +1,10 @@
 //! "Ideas from your crew" on Today (mockups 73, 77), its menu and edit dialog, and "Looking
 //! around". The words of an idea are a model's, so they are drawn whole and as plain text, with
-//! a word longer than the line broken over lines: Start sends exactly what the row shows. State and commands are in `initiative`.
+//! a word longer than the line broken over lines: Start sends exactly what the row shows. State and
+//! commands are in `initiative`.
 
 use model::crew::CrewMemberView;
-use model::crew_initiative::{CrewIdea, IdeaState, MAX_TEXT_BYTES, Status};
+use model::crew_initiative::{CrewIdea, IdeaState, Looked, MAX_TEXT_BYTES, MemberInitiative, Status};
 use rune::{El, TextEdit, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -13,12 +14,15 @@ use ui::{Button, ButtonSize, ButtonVariant, Textarea};
 
 use super::initiative::{Answer, Doing, Edit, IDEAS, Said};
 use super::routine_parts::time;
+use super::today_routines::{self, button, under};
 use super::{local_time, member_view};
 use crate::State;
 
 const MENU: &str = "crew-idea-menu";
 const DIALOG: &str = "crew-idea-edit";
 const DIALOG_TITLE: &str = "Edit before starting";
+/// How many a phone shows before "Show more": they are not what a person came for.
+const ON_A_PHONE: usize = 3;
 
 fn member<'a>(s: &'a State, id: &str) -> Option<&'a CrewMemberView> {
     s.crew.members.iter().find(|m| m.id == id)
@@ -49,7 +53,7 @@ pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> 
                 note_row(s, t, idea, m, said, phone)
             }
             // Its member just left the crew, or it was here before and nobody can answer it.
-            _ if ui.places.seen(id) => gone_row(s, t, id, phone),
+            _ if ui.places.seen(id) => gone_row(s, t, id, idea, phone),
             _ => continue,
         });
     }
@@ -57,6 +61,12 @@ pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> 
     if !live {
         return None;
     }
+    let more = if phone && !s.crew_ui.intro.all.ideas { rows.len().saturating_sub(ON_A_PHONE) } else { 0 };
+    rows.truncate(rows.len() - more);
+    let more = (more > 0).then(|| {
+        let more = button(t, "crew-ideas-more", &format!("Show {more} more"), phone);
+        under(more.on_press(|s: &mut State| s.crew_ui.intro.all.ideas = true), phone)
+    });
     let size = if phone { 15.0 } else { 14.0 };
     let head = row()
         .w_full()
@@ -73,6 +83,7 @@ pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> 
             .gap(8.0)
             .child(head)
             .children(rows)
+            .children(more)
             .on_any_press(|s: &mut State, _, p, tx| {
                 let inside = (0.0..=p.w).contains(&p.x) && (0.0..=p.h).contains(&p.y);
                 s.crew_ui.initiative.places.press(p.touch(), inside, tx.clock());
@@ -112,7 +123,7 @@ fn error_text(s: &State, t: &Tokens, id: &str, phone: bool) -> Option<El> {
         text(why.clone())
             .key(format!("crew-idea-error-{id}"))
             .role("alert")
-            .font(sans(if phone { 13.0 } else { 12.0 }, 400.0, 18.0))
+            .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 18.0 }))
             .color(t.colors.destructive)
             .wrap_anywhere()
             .pt(4.0),
@@ -122,18 +133,19 @@ fn error_text(s: &State, t: &Tokens, id: &str, phone: bool) -> Option<El> {
 fn idea_row(s: &State, t: &'static Tokens, idea: &CrewIdea, m: &CrewMemberView, phone: bool) -> El {
     let c = &t.colors;
     let id = &idea.id;
+    let (title, more) = idea.lines();
     let mut words = col()
         .key("words")
         .grow(1.0)
         .min_w(0.0)
         .child(
-            text(idea.title.clone())
+            text(title.to_owned())
                 .key(format!("crew-idea-title-{id}"))
                 .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
                 .color(c.foreground)
                 .wrap_anywhere(),
         )
-        .children(idea.more_than_title().map(|more| {
+        .children(more.map(|more| {
             text(more.to_owned())
                 .key(format!("crew-idea-text-{id}"))
                 .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
@@ -144,7 +156,7 @@ fn idea_row(s: &State, t: &'static Tokens, idea: &CrewIdea, m: &CrewMemberView, 
         .child(
             text(from_line(idea, &m.name))
                 .key(format!("crew-idea-from-{id}"))
-                .font(sans(if phone { 13.0 } else { 12.0 }, 400.0, if phone { 18.0 } else { 16.0 }))
+                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
                 .color(c.muted_foreground)
                 .wrap_anywhere()
                 .pt(if phone { 2.0 } else { 0.0 }),
@@ -215,18 +227,29 @@ fn note_frame(s: &State, t: &Tokens, id: &str, phone: bool) -> El {
     if phone { out.justify_center() } else { out }
 }
 
-fn note_text(t: &Tokens, id: &str, words: String, phone: bool) -> El {
-    text(words)
+/// Which idea it was, muted, over what became of it. One the host lists no more has no title.
+fn note_words(t: &Tokens, id: &str, idea: Option<&CrewIdea>, words: String, phone: bool) -> El {
+    let c = &t.colors;
+    let title = idea.map(|idea| {
+        text(idea.lines().0.to_owned())
+            .key(format!("crew-idea-title-{id}"))
+            .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
+            .color(c.muted_foreground)
+            .wrap_anywhere()
+    });
+    let said = text(words)
         .key(format!("crew-idea-note-{id}"))
         .role("status")
-        .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
-        .color(t.colors.secondary_foreground)
-        .wrap_anywhere()
+        .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
+        .color(c.secondary_foreground)
+        .wrap_anywhere();
+    col().key("words").grow(1.0).min_w(0.0).children(title).child(said)
 }
 
 /// An idea nobody can answer any more, until its place may close.
-fn gone_row(s: &State, t: &Tokens, id: &str, phone: bool) -> El {
-    let words = note_text(t, id, "This idea is gone".to_owned(), phone).color(t.colors.muted_foreground);
+fn gone_row(s: &State, t: &Tokens, id: &str, idea: Option<&CrewIdea>, phone: bool) -> El {
+    // On a phone the frame is a column, where only a row lets the words take the width.
+    let words = row().w_full().child(note_words(t, id, idea, "This idea is gone".to_owned(), phone));
     note_frame(s, t, id, phone).child(words)
 }
 
@@ -238,7 +261,7 @@ fn note_row(s: &State, t: &'static Tokens, idea: &CrewIdea, m: &CrewMemberView, 
         Said::Away { muted: false } => "Put away".to_owned(),
         Said::Away { muted: true } => format!("{name} won't suggest this kind again"),
         Said::Elsewhere => "Already answered on another device".to_owned(),
-        Said::Gone => return gone_row(s, t, &idea.id, phone),
+        Said::Gone => return gone_row(s, t, &idea.id, Some(idea), phone),
     };
     let id = idea.id.clone();
     let button = |label: &str, slug: &str| {
@@ -256,12 +279,7 @@ fn note_row(s: &State, t: &'static Tokens, idea: &CrewIdea, m: &CrewMemberView, 
         }
         Said::Elsewhere | Said::Gone => None,
     };
-    let line = col()
-        .key("words")
-        .grow(1.0)
-        .min_w(0.0)
-        .child(note_text(t, &idea.id, words, phone))
-        .children(error_text(s, t, &idea.id, phone));
+    let line = note_words(t, &idea.id, Some(idea), words, phone).children(error_text(s, t, &idea.id, phone));
     let body = row().w_full().gap(12.0).items_center().child(face(s, m, phone)).child(line).children(act);
     note_frame(s, t, &idea.id, phone).child(body)
 }
@@ -275,7 +293,7 @@ pub(super) fn layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
     if let Some(idea) = ui.menu.as_ref().and_then(|id| ui.list.idea(id))
         && let Some(m) = member(s, &idea.member_id)
     {
-        menu(t, idea, m, phone.is_some(), layer);
+        menu(t, idea, m, phone, layer);
     }
     if let Some(edit) = &ui.edit
         && let Some(idea) = ui.list.idea(&edit.idea)
@@ -285,16 +303,47 @@ pub(super) fn layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
     }
 }
 
-fn menu(t: &'static Tokens, idea: &CrewIdea, m: &CrewMemberView, touch: bool, layer: &mut Vec<El>) {
+/// A row of the phone's sheet, as a menu has it on a computer.
+fn sheet_row(t: &Tokens, n: usize, label: String) -> El {
+    let c = &t.colors;
+    row()
+        .key(format!("{MENU}-row{n}"))
+        .role("button")
+        .label(label.clone())
+        .w_full()
+        .min_h(48.0)
+        .px(16.0)
+        .items_center()
+        .focusable(true)
+        .focus_ring(2.0, -2.0, c.focus_ring)
+        .press(c.row_hover)
+        .child(text(label).font(sans(15.0, 400.0, 20.0)).color(c.foreground).wrap())
+}
+
+/// On a phone the menu would lie over the idea it is about, so it is a sheet with its title.
+fn menu(t: &'static Tokens, idea: &CrewIdea, m: &CrewMemberView, phone: Option<(f32, f32)>, layer: &mut Vec<El>) {
     let (edit, mute, about) = (idea.id.clone(), idea.id.clone(), m.id.clone());
-    let mut menu = Menu::new(MENU)
-        .name("Idea")
-        .open(true)
-        .touch(touch)
-        .on_close(|s: &mut State| s.crew_ui.initiative.menu = None);
-    if !idea.why.trim().is_empty() {
-        // The tooltip's words, for a finger and a screen reader.
-        menu = menu.width(260.0).note(idea.why.clone()).separator();
+    let close = |s: &mut State| s.crew_ui.initiative.menu = None;
+    let why = Some(idea.why.trim()).filter(|why| !why.is_empty()).map(str::to_owned);
+    if let Some(window) = phone {
+        let why = why.map(|why| text(why).font(sans(15.0, 400.0, 20.0)).color(t.colors.muted_foreground).wrap_anywhere().px(16.0).pb(8.0));
+        let rows = col()
+            .w_full()
+            .pb(12.0)
+            .children(why)
+            .child(sheet_row(t, 0, DIALOG_TITLE.to_owned()).on_press(move |s: &mut State| s.edit_idea(&edit)))
+            .child(
+                sheet_row(t, 1, "Don't suggest this kind".to_owned())
+                    .on_press(move |s: &mut State| s.answer_idea(&mute, Answer::Mute)),
+            )
+            .child(sheet_row(t, 2, format!("Open About {}", m.name)).on_press(move |s: &mut State| s.open_member_initiative(&about)));
+        MobileSheet::new(MENU, idea.title.clone()).open(true).child(rows).on_close(close).build(t, window, layer);
+        return;
+    }
+    let mut menu = Menu::new(MENU).name("Idea").open(true).on_close(close);
+    if let Some(why) = why {
+        // The tooltip's words, for a screen reader.
+        menu = menu.width(260.0).note(why).separator();
     }
     menu.item(MenuItem::new(DIALOG_TITLE).on_select(move |s: &mut State| s.edit_idea(&edit)))
         .item(MenuItem::new("Don't suggest this kind").on_select(move |s: &mut State| s.answer_idea(&mute, Answer::Mute)))
@@ -335,7 +384,7 @@ fn dialog(
     let line = |words: String, ink: rune::Color| text(words).font(sans(size, 400.0, 18.0)).color(ink).wrap_anywhere();
     let field = Textarea::new(&edit.text)
         .label(format!("What {} will do", m.name))
-        .placeholder("What should they do?")
+        .placeholder(format!("What should {} do?", m.name))
         .rows(5)
         .coarse(touch)
         .disabled(starting)
@@ -352,13 +401,7 @@ fn dialog(
             }
             send
         });
-    let hint = if over {
-        Some(line(format!("Too long: {bytes} / {MAX_TEXT_BYTES} bytes"), c.destructive))
-    } else if bytes * 4 >= MAX_TEXT_BYTES * 3 {
-        Some(line(format!("{bytes} / {MAX_TEXT_BYTES} bytes"), c.muted_foreground))
-    } else {
-        None
-    };
+    let hint = over.then(|| line("This is too long. Make it shorter to start.".to_owned(), c.destructive).role("alert"));
     let error = ui.errors.get(&edit.idea).map(|why| line(why.clone(), c.destructive).role("alert").key("crew-idea-edit-error"));
     let note = line(format!("{} gets the first line and your words as your next message", m.name), c.muted_foreground);
     // The host puts this line before the words, whatever they are changed to.
@@ -402,94 +445,97 @@ fn dialog(
     }
 }
 
-/// "Looking around": when each member who may suggest last looked, or why nobody looks now.
+/// "Looking around": who looked at what, or who stopped at the limit the user set. None while
+/// there is no such thing to say. A phone has one line for all of it.
 pub(super) fn looking_around(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     let c = &t.colors;
     let list = &s.crew_ui.initiative.list;
-    let size = if phone { 15.0 } else { 12.0 };
     let now = crate::ids::now_ms() as i64;
+    let looked = |x: &MemberInitiative| {
+        let m = member(s, &x.member_id)?;
+        Some((m, x.looked(&m.name, now)?))
+    };
     let rows: Vec<El> = match &list.status {
-        Status::Error(_) => vec![
-            row()
-                .key("crew-looking-failed")
-                .role("status")
-                .w_full()
-                .min_h(if phone { 44.0 } else { 36.0 })
-                .gap(8.0)
-                .items_center()
-                .child(
-                    text("Could not read your crew's ideas.")
-                        .font(sans(size, 400.0, 16.0))
-                        .color(c.muted_foreground)
-                        .wrap()
-                        .shrink()
-                        .min_w(0.0),
-                )
-                .child(
-                    Button::new("Try again")
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Xs)
-                        .build(t)
-                        .key("crew-looking-retry")
-                        .min_h(if phone { 44.0 } else { 28.0 })
-                        .on_press(|s: &mut State| s.retry_initiative()),
-                ),
-        ],
-        Status::Ready => list.members().iter().filter_map(|x| looking_row(s, t, x, now, phone)).collect(),
+        Status::Error(_) => {
+            let retry = button(t, "crew-looking-retry", "Try again", phone).on_press(|s: &mut State| s.retry_initiative());
+            let words = text("Could not read your crew's ideas.")
+                .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
+                .color(c.muted_foreground)
+                .wrap()
+                .shrink()
+                .min_w(0.0);
+            let out = row().key("crew-looking-failed").role("status").w_full().min_h(if phone { 44.0 } else { 36.0 });
+            vec![out.gap(8.0).items_center().child(words).child(retry)]
+        }
+        Status::Ready if phone => {
+            let today = crate::ids::day_start(now as f64) as i64;
+            let who = list.members().iter().filter_map(looked).filter(|(_, said)| said.at.is_some_and(|at| at >= today));
+            let who: Vec<&CrewMemberView> = who.map(|(m, _)| m).collect();
+            return (!who.is_empty()).then(|| looked_today(s, t, &who));
+        }
+        Status::Ready => list.members().iter().filter_map(looked).map(|(m, said)| looking_row(s, t, m, said, now)).collect(),
         Status::Loading | Status::Unsupported => return None,
     };
-    if rows.is_empty() {
-        return None;
-    }
-    let title = text("Looking around")
-        .font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0))
-        .color(c.foreground)
-        .role("heading");
-    Some(col().key("crew-looking").w_full().child(row().w_full().pb(6.0).child(title)).children(rows))
+    (!rows.is_empty()).then(|| today_routines::section(t, "crew-looking", "Looking around", 0, phone).children(rows))
 }
 
-fn looking_row(
-    s: &State,
-    t: &'static Tokens,
-    x: &model::crew_initiative::MemberInitiative,
-    now: i64,
-    phone: bool,
-) -> Option<El> {
+fn looking_row(s: &State, t: &'static Tokens, m: &CrewMemberView, said: Looked, now: i64) -> El {
     let c = &t.colors;
-    let m = member(s, &x.member_id)?;
-    let said = x.looked(&m.name, s.crew_ui.initiative.list.waiting(&m.id), now, |at| local_time::soon(at, now))?;
-    let at = said.at.map(|at| local_time::ended(at, now));
-    let lead = if said.held {
-        row().w(20.0).justify_center().child(icon(&i::MOON, 16.0).color(c.muted_foreground).a11y_hidden())
-    } else {
-        member_view::avatar(s, m, 20.0, ui::crew_face::Motion::Still)
-    };
-    let label = at.as_ref().map_or_else(|| said.words.clone(), |at| format!("{}, {at}", said.words));
     let id = m.id.clone();
-    Some(
-        row()
+    if said.stopped {
+        let words = text(said.words).font(sans(12.0, 400.0, 16.0)).color(c.secondary_foreground).wrap();
+        // The limit is on the same tab as what they look at.
+        let change = button(t, &format!("crew-looking-change-{id}"), "Change", false)
+            .label(format!("Change when {} stops looking", m.name))
+            .shrink_by(0.0)
+            .on_press(move |s: &mut State| s.open_member_initiative(&id));
+        return row()
             .key(format!("crew-looking-{}", m.id))
-            .role("button")
-            .label(label)
             .w_full()
-            .min_h(if phone { 44.0 } else { 36.0 })
+            .min_h(36.0)
             .py(4.0)
             .gap(10.0)
             .items_center()
-            .radius(8.0)
-            .focusable(true)
-            .focus_ring(2.0, 0.0, c.focus_ring)
-            .hover(c.row_hover)
-            .child(lead)
-            .child(
-                text(said.words)
-                    .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
-                    .color(if said.held { c.muted_foreground } else { c.secondary_foreground })
-                    .wrap()
-                    .grow(1.0)
-                    .min_w(0.0),
-            )
-            .children(at.map(|at| time(t, at, phone)))
-            .on_press(move |s: &mut State| s.open_member_initiative(&id)),
-    )
+            .child(member_view::avatar(s, m, 20.0, ui::crew_face::Motion::Still))
+            .child(words.grow(1.0).min_w(0.0))
+            .child(change);
+    }
+    let key = format!("crew-looking-{id}");
+    let at = said.at.map(|at| local_time::ended(at, now));
+    let label = at.as_ref().map_or_else(|| said.words.clone(), |at| format!("{}, {at}", said.words));
+    let line = today_routines::Line { words: said.words, under: None, at: at.unwrap_or_default() };
+    let out = today_routines::line(s, t, key, m, line, false).label(label);
+    out.on_press(move |s: &mut State| s.open_member_initiative(&id))
+}
+
+/// "Leo, Mia and 3 more looked around today", with their faces. A press opens what each looks at.
+fn looked_today(s: &State, t: &'static Tokens, who: &[&CrewMemberView]) -> El {
+    let c = &t.colors;
+    let names: Vec<&str> = who.iter().map(|m| m.name.as_str()).collect();
+    let names = match names[..] {
+        [one] => one.to_owned(),
+        [one, two] => format!("{one} and {two}"),
+        [one, two, three] => format!("{one}, {two} and {three}"),
+        _ => format!("{}, {} and {} more", names[0], names[1], names.len() - 2),
+    };
+    let words = format!("{names} looked around today");
+    let faces = who.iter().take(3).map(|m| member_view::avatar(s, m, 24.0, ui::crew_face::Motion::Still));
+    row()
+        .key("crew-looking")
+        .role("button")
+        .label(words.clone())
+        .min_h(52.0)
+        .py(4.0)
+        .gap(12.0)
+        .items_center()
+        .mx(-8.0)
+        .px(8.0)
+        .radius(8.0)
+        .press(c.row_hover)
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .child(row().gap(4.0).shrink_by(0.0).children(faces))
+        .child(text(words).font(sans(15.0, 400.0, 20.0)).color(c.secondary_foreground).wrap().max_lines(2).grow(1.0).min_w(0.0))
+        .child(icon(&i::CHEVRON_RIGHT, 16.0).color(c.muted_foreground).a11y_hidden())
+        .on_press(|s: &mut State| s.open_crew_initiative())
 }

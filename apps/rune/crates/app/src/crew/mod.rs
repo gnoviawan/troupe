@@ -74,11 +74,12 @@ mod editor;
 mod face_picker;
 mod form_rows;
 pub(crate) mod first_run;
+mod first_run_ai;
 mod first_run_apps;
 mod first_run_scenes;
 pub use first_run_scenes::{
-    ai_failed_scene, ai_installing_scene, ai_ready_scene, first_apps_empty_scene, apps_step_scene, hiring_scene, meet_scene,
-    suggested_scene, welcome_code_scene, welcome_off_scene, welcome_scene, zero_scene,
+    ai_failed_scene, ai_installing_scene, ai_other_scene, ai_ready_scene, first_apps_empty_scene, apps_step_scene, hiring_scene, meet_scene,
+    refused_scene, suggested_scene, unavailable_scene, welcome_code_scene, welcome_off_scene, welcome_scene, zero_scene,
 };
 pub(crate) mod first_run_view;
 mod group_composer;
@@ -124,8 +125,8 @@ pub(crate) mod initiative_settings;
 pub(crate) mod intro;
 mod intro_scenes;
 pub use intro_scenes::{
-    first_chat_scene, hire_apps_scene, hire_no_agent_scene, hire_no_apps_scene, today_first_day_scene,
-    today_ideas_scene,
+    first_chat_scene, hire_apps_scene, hire_no_agent_scene, hire_no_apps_scene, today_ask_scene, today_first_day_scene,
+    today_hello_scene, today_ideas_scene,
 };
 mod local_time;
 pub(crate) mod look_dialog;
