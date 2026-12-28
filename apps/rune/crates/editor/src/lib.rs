@@ -211,12 +211,7 @@ impl Editor {
     /// Sets which language's words the keys and the pointer go by (a
     /// [`highlight::language_for_path`] name).
     pub fn set_language(&mut self, lang: Option<&str>) {
-        self.words = match lang {
-            Some("css") => "-",
-            Some("html") => "-_",
-            Some("javascript" | "typescript") => "$",
-            _ => "",
-        };
+        self.words = word_characters(lang);
     }
 
     pub fn set_wrap(&mut self, columns: usize) {
@@ -460,6 +455,18 @@ impl Editor {
         }
         let head = motion::target(self, motion);
         self.sel = if extend { Selection { anchor: self.sel.anchor, head } } else { Selection::caret(head) };
+    }
+}
+
+/// What `lang` (a [`highlight::language_for_path`] name) counts to a word besides letters, digits
+/// and `_`: CodeMirror's `wordChars`.
+#[must_use]
+pub fn word_characters(lang: Option<&str>) -> &'static str {
+    match lang {
+        Some("css") => "-",
+        Some("html") => "-_",
+        Some("javascript" | "typescript") => "$",
+        _ => "",
     }
 }
 

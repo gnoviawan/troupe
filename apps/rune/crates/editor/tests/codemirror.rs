@@ -98,7 +98,7 @@ fn searches_find_and_replace_what_codemirror_did() {
         let case: Value = serde_json::from_str(case).expect("json");
         let flag = |name: &str| case["query"][name].as_bool().expect("a flag");
         let string = |name: &str| case["query"][name].as_str().expect("a text").to_owned();
-        let query = Query { text: string("search"), case_sensitive: flag("caseSensitive"), whole_word: flag("wholeWord"), regex: flag("regexp") };
+        let query = Query { text: string("search"), case_sensitive: flag("caseSensitive"), whole_word: flag("wholeWord"), regex: flag("regexp"), words: "" };
         let mut editor = Editor::new(case["doc"].as_str().expect("a text"));
         let found: Vec<_> = case["found"].as_array().expect("matches").iter().map(|m| selection(m).range()).collect();
         let got = find::matches(editor.rope(), &query).ranges;

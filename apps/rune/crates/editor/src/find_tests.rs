@@ -187,3 +187,11 @@ fn go_to_line_reads_codemirrors_grammar() {
     assert_eq!(find::go_to_line(&ed, "abc"), None);
     assert_eq!(find::go_to_line(&ed, ""), None);
 }
+
+#[test]
+fn a_whole_word_is_what_the_language_says() {
+    let ed = Editor::new("border-radius: radius");
+    let whole = |lang| Query { whole_word: true, words: crate::word_characters(lang), ..query("radius") };
+    assert_eq!(find::matches(ed.rope(), &whole(Some("css"))).ranges.first(), Some(&(15..21)));
+    assert_eq!(find::matches(ed.rope(), &whole(None)).ranges, [7..13, 15..21]);
+}

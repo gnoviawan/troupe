@@ -20,6 +20,8 @@ pub struct Query {
     pub case_sensitive: bool,
     pub whole_word: bool,
     pub regex: bool,
+    /// What else is part of a word: [`crate::word_characters`] of the file's language.
+    pub words: &'static str,
 }
 
 /// The matches of a query, in document order.

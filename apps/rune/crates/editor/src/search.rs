@@ -74,7 +74,8 @@ impl Pattern {
 pub(crate) struct Cursor<'a> {
     pattern: &'a Pattern,
     text: &'a str,
-    whole_word: Option<&'a Rope>,
+    /// The text and what its words have besides letters, when only whole words are wanted.
+    whole_word: Option<(&'a Rope, &'static str)>,
     /// Matches of a string can overlap.
     overlap: bool,
     at: usize,
@@ -87,7 +88,7 @@ pub(crate) struct Cursor<'a> {
 impl<'a> Cursor<'a> {
     /// `rope` has the same text, of which `text` can leave out the end.
     pub fn new(pattern: &'a Pattern, query: &Query, rope: &'a Rope, text: &'a str, from: usize) -> Self {
-        Self { pattern, text, whole_word: query.whole_word.then_some(rope), overlap: false, at: from, last: None, begun: Vec::new() }
+        Self { pattern, text, whole_word: query.whole_word.then_some((rope, query.words)), overlap: false, at: from, last: None, begun: Vec::new() }
     }
 
     pub fn overlapping(self) -> Self {
@@ -96,10 +97,10 @@ impl<'a> Cursor<'a> {
 
     /// `stringWordTest` and `regexpWordTest`: neither end is in the middle of a word.
     fn is_wanted(&self, range: &Range<usize>, empty: bool) -> bool {
-        let Some(rope) = self.whole_word else { return true };
+        let Some((rope, words)) = self.whole_word else { return true };
         let inside = |at: usize| {
             let at = rope.byte_to_char(at);
-            let word = |other: usize| group(rope, at.min(other), at.max(other)) == Group::Word;
+            let word = |other: usize| group(words, rope, at.min(other), at.max(other)) == Group::Word;
             word(step(rope, at, false)) && word(step(rope, at, true))
         };
         empty || !(inside(range.start) || inside(range.end))

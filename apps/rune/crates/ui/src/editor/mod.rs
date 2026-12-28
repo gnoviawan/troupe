@@ -63,6 +63,8 @@ pub struct FindBar {
     pub case_sensitive: bool,
     pub whole_word: bool,
     pub regex: bool,
+    /// [`Query::words`] of the file.
+    words: &'static str,
     /// The replace row shows (Ctrl+H).
     pub replacing: bool,
     /// The query the selection last followed (find as you type).
@@ -79,6 +81,7 @@ impl FindBar {
             case_sensitive: self.case_sensitive,
             whole_word: self.whole_word,
             regex: self.regex,
+            words: self.words,
         }
     }
 
@@ -614,6 +617,7 @@ impl Editors {
         };
         pane.goto = None;
         let mut bar = pane.find.take().or_else(|| pane.closed_find.take()).unwrap_or_default();
+        bar.words = troupe_editor::word_characters(troupe_editor::highlight::language_for_path(path));
         bar.replacing |= replacing;
         if !seed.is_empty() {
             bar.query.replace_text(seed);
