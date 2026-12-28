@@ -1,5 +1,6 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.core.design.PhoneClock
 import dev.usetroupe.android.core.terminal.TerminalKey
 import dev.usetroupe.android.core.terminal.TerminalLinkState
 import dev.usetroupe.android.core.terminal.TerminalStatus
@@ -408,6 +409,21 @@ class TerminalViewModelTest {
         assertEquals("\$ bun run dev\r\nready in 412 ms\r\n", hub.spawned.last().third)
         assertEquals(listOf("dev server"), vm.list.value.rows.map { it.name })
         assertEquals(1, vm.snapshots.value.snapshots.size)
+    }
+
+    @Test
+    fun aTimeOnTheScreenFollowsTheClockSettingWhenItChanges() = runTest(main.dispatcher) {
+        val vm = vm()
+        openedAndShown(vm).screen.value = screen("terminal-1", status = TerminalStatus.Exited(0, null))
+        runCurrent()
+        assertEquals("12:00, Just now", vm.session.value?.exited?.whenLabel)
+        try {
+            PhoneClock.set(hours24 = false)
+            runCurrent()
+            assertEquals("12:00 pm, just now", vm.session.value?.exited?.whenLabel?.lowercase())
+        } finally {
+            PhoneClock.set(hours24 = true)
+        }
     }
 
     /** Two terminals, saved as "Two", with nothing saved before a restore. */

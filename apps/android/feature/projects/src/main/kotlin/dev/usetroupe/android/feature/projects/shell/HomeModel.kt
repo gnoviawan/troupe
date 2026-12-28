@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.projects.shell
 
+import dev.usetroupe.android.core.design.clockTime
 import dev.usetroupe.android.core.model.ChatAsk
 import dev.usetroupe.android.core.model.ChatAskKind
 import dev.usetroupe.android.core.model.ChatLastMessage
@@ -9,7 +10,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import java.util.Locale
 
 /**
@@ -303,7 +303,7 @@ fun rowTime(at: Long, now: Long, zone: ZoneId = ZoneId.systemDefault(), locale: 
         minutes < 1 -> "now"
         minutes < 60 -> "${minutes}m"
         date == today -> "${minutes / 60}h"
-        date == today.minusDays(1) -> DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(time)
+        date == today.minusDays(1) -> clockTime(time, locale)
         date > today.minusDays(7) -> of("EEE")
         date.year == today.year -> of("d MMM")
         else -> of("d MMM yyyy")

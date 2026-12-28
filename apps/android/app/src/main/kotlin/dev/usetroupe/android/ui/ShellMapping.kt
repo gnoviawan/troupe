@@ -6,6 +6,7 @@ import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.host.SavedHost
+import dev.usetroupe.android.core.design.clockTime
 import dev.usetroupe.android.core.model.ChatTurnEnd
 import dev.usetroupe.android.core.model.PersistedSessionStatus
 import dev.usetroupe.android.core.model.SessionId
@@ -252,7 +253,7 @@ object ShellMapping {
             today.minusDays(1) -> "yesterday"
             else -> return shortDate(atMs, nowMs, zone)
         }
-        return "$day, ${DateTimeFormatter.ofPattern("HH:mm", Locale.US).format(at)}"
+        return "$day, ${clockTime(at, Locale.US)}"
     }
 
     /** When a device was last there, at the end of its row: `now`, `5m`, `2h`, then `3 Dec`. */

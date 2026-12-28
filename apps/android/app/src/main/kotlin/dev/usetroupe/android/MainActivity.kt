@@ -22,6 +22,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.usetroupe.android.core.design.PhoneClock
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.composer.LocalDictationSettings
 import dev.usetroupe.android.feature.chat.composer.dictationLanguageName
@@ -189,6 +190,11 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         NoticeTap.placeOf(intent)?.let(noticeTaps::tap)
         handleLink(intent)
+    }
+
+    override fun onStart() {
+        PhoneClock.read(this)
+        super.onStart()
     }
 
     override fun onResume() {

@@ -7,6 +7,7 @@ import dev.usetroupe.android.connect.SignInState
 import dev.usetroupe.android.core.data.domain.OfflineChat
 import dev.usetroupe.android.core.data.domain.OfflineChats
 import dev.usetroupe.android.core.data.host.SavedHost
+import dev.usetroupe.android.core.design.againWithPhoneClock
 import dev.usetroupe.android.core.net.log.ConnectionLog
 import dev.usetroupe.android.feature.hosts.AddComputerTab
 import dev.usetroupe.android.feature.hosts.AddHostEvent
@@ -174,7 +175,7 @@ class HostsViewModel(
     private val pickerLocal = MutableStateFlow(HostPickerUiState())
 
     val picker: StateFlow<HostPickerUiState> = combine(
-        hosts.hosts,
+        hosts.hosts.againWithPhoneClock(),
         hosts.fleet,
         sessions.links,
         sessions.activeHostId,

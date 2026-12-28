@@ -21,6 +21,7 @@ import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.data.workspace.Worktree
 import dev.usetroupe.android.core.data.workspace.WorktreeApi
+import dev.usetroupe.android.core.design.againWithPhoneClock
 import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.drafts.DraftKeeper
@@ -349,6 +350,7 @@ class LauncherViewModel(
         HostFacts(computer, branch, last, catalog, places)
     }.combine(accounts) { facts, accounts -> facts.copy(accounts = accounts) }
         .combine(branches.onStart { emit(null) }) { facts, branches -> facts.copy(branches = branches) }
+        .againWithPhoneClock()
 
     /** The agents asked what they offer, by computer and config id. One that has answered is in the catalogs instead. */
     private val asks = MutableStateFlow<Map<Pair<String, String>, Ask>>(emptyMap())

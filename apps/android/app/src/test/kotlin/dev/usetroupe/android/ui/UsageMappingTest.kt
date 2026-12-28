@@ -11,6 +11,7 @@ import dev.usetroupe.android.core.data.domain.SwitchStep
 import dev.usetroupe.android.core.data.domain.SwitchTarget
 import dev.usetroupe.android.core.data.domain.TranscriptError
 import dev.usetroupe.android.core.data.domain.UsageWindow
+import dev.usetroupe.android.core.design.PhoneClock
 import dev.usetroupe.android.core.model.AccountEntry
 import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AccountProvider
@@ -88,6 +89,17 @@ class UsageMappingTest {
         assertEquals("5-hour limit, 5% used, resets Mon 09:00", row(accounts(session(5.0, "2026-12-28T09:00:00Z"))).words)
         assertEquals("5-hour limit, 5% used, resets Jan 4", row(accounts(session(5.0, "2027-01-04T09:00:00Z"))).words)
         assertEquals("5-hour limit, 5% used", row(accounts(session(5.0, null))).words)
+    }
+
+    @Test
+    fun aPhoneWithATwelveHourClockSaysResetsThatWay() {
+        PhoneClock.set(hours24 = false)
+        try {
+            val use = UsageWords(now, ZoneOffset.UTC, Locale.US).use(AccountsState.Loaded(accounts(session(71.0, "2026-12-24T18:40:00Z"))), project = null)
+            assertEquals("5-hour limit, 71% used, resets 6:40 PM", use?.words)
+        } finally {
+            PhoneClock.set(hours24 = true)
+        }
     }
 
     @Test

@@ -145,7 +145,7 @@ class TerminalMappingTest {
         assertEquals("5m ago", TerminalMapping.ago(now - 5 * 60_000, now))
         assertEquals("2h ago", TerminalMapping.ago(now - 2 * 3_600_000, now))
         assertEquals("3d ago", TerminalMapping.ago(now - 3 * 86_400_000L, now))
-        assertEquals("Today 9:12", TerminalMapping.snapshotWhen(now - (2 * 60 + 48) * 60_000L, now, utc, Locale.UK))
+        assertEquals("Today 09:12", TerminalMapping.snapshotWhen(now - (2 * 60 + 48) * 60_000L, now, utc, Locale.UK))
         assertEquals("Yesterday 18:40", TerminalMapping.snapshotWhen(now - (17 * 60 + 20) * 60_000L, now, utc, Locale.UK))
         assertEquals("12 Dec", TerminalMapping.snapshotWhen(now - 8 * 86_400_000L, now, utc, Locale.UK))
     }

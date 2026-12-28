@@ -1,5 +1,6 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.core.design.clockTime
 import dev.usetroupe.android.core.model.TerminalSetEntry
 import dev.usetroupe.android.core.terminal.ScreenLine
 import dev.usetroupe.android.core.terminal.TerminalKey
@@ -110,11 +111,9 @@ object TerminalMapping {
         return ExitedUi(s.exitCode, s.signal, exitedAtMs?.let { exitedWhen(it, now, zone, locale) }, lastError)
     }
 
-    /** "9:38, 3m ago". */
-    fun exitedWhen(at: Long, now: Long, zone: ZoneId, locale: Locale): String {
-        val clock = DateTimeFormatter.ofPattern("H:mm", locale).format(Instant.ofEpochMilli(at).atZone(zone))
-        return "$clock, ${ago(at, now)}"
-    }
+    /** "09:38, 3m ago". */
+    fun exitedWhen(at: Long, now: Long, zone: ZoneId, locale: Locale): String =
+        "${clockTime(Instant.ofEpochMilli(at).atZone(zone), locale)}, ${ago(at, now)}"
 
     /** "Just now", "<n>m ago", "<n>h ago", "<n>d ago" (the web's command history words). */
     fun ago(at: Long, now: Long): String {
@@ -127,11 +126,11 @@ object TerminalMapping {
         }
     }
 
-    /** "Today 9:12", "Yesterday 18:40", "12 Dec". */
+    /** "Today 09:12", "Yesterday 18:40", "12 Dec". */
     fun snapshotWhen(at: Long, now: Long, zone: ZoneId, locale: Locale): String {
         val time = Instant.ofEpochMilli(at).atZone(zone)
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        val clock = DateTimeFormatter.ofPattern("H:mm", locale).format(time)
+        val clock = clockTime(time, locale)
         return when (time.toLocalDate()) {
             today -> "Today $clock"
             today.minusDays(1) -> "Yesterday $clock"
@@ -148,9 +147,11 @@ object TerminalMapping {
     fun snapshots(list: List<Snapshot>, now: Long, zone: ZoneId, locale: Locale): List<SnapshotUi> =
         list.map { s -> SnapshotUi(s.id, oneLine(s.name), snapshotWhen(s.createdAtMs, now, zone, locale), s.terminals.map { oneLine(it.name) }) }
 
-    /** The name of saved screens nobody named: "28 Dec, 9:12". It is read on other days, so it holds the date. */
-    fun savedName(now: Long, zone: ZoneId, locale: Locale): String =
-        DateTimeFormatter.ofPattern("d MMM, H:mm", locale).format(Instant.ofEpochMilli(now).atZone(zone))
+    /** The name of saved screens nobody named: "28 Dec, 09:12". It is read on other days, so it holds the date. */
+    fun savedName(now: Long, zone: ZoneId, locale: Locale): String {
+        val time = Instant.ofEpochMilli(now).atZone(zone)
+        return "${DateTimeFormatter.ofPattern("d MMM", locale).format(time)}, ${clockTime(time, locale)}"
+    }
 
     /** The newest saved screens, as the list shows them under the terminals. */
     fun saved(list: List<Snapshot>, now: Long, zone: ZoneId, locale: Locale): List<SavedScreenUi> =
