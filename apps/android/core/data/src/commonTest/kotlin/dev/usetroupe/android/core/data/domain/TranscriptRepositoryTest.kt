@@ -186,6 +186,62 @@ class TranscriptRepositoryTest : PlatformTest() {
     }
 
     @Test
+    fun `a chat shorter than a page has nothing older to load`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_WHOLE))
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, compute = UnconfinedTestDispatcher(testScheduler))
+        repo.open(chat)
+        runCurrent()
+
+        assertFalse(repo.observe(chat)!!.value.canLoadOlder)
+        assertEquals(OlderResult.NoMore, repo.older(chat))
+        assertTrue(link.callsOf(WsRequestType.GetSessionPayloadBefore).isEmpty())
+    }
+
+    @Test
+    fun `a short page that starts inside a turn is not the start of the chat`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
+        link.respond(WsRequestType.GetSessionPayloadBefore, Fixtures.history(Fixtures.HISTORY_BEFORE_LAST))
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, compute = UnconfinedTestDispatcher(testScheduler))
+        repo.open(chat)
+        runCurrent()
+
+        assertTrue(repo.observe(chat)!!.value.canLoadOlder)
+        assertEquals(OlderResult.Loaded(1), repo.older(chat))
+        assertFalse(repo.observe(chat)!!.value.canLoadOlder)
+    }
+
+    @Test
+    fun `a chat this phone stored the end of opens whole`() = runTest(UnconfinedTestDispatcher()) {
+        fun event(seq: Long, type: String, more: String) = CachedEvent(
+            seq,
+            WsCodec.encodeServerFrame(
+                Fixtures.wire("""{"sid":"${chat.value}","seq":$seq,"type":"$type","payload":{"agentId":"${Fixtures.AGENT}","sessionId":"${Fixtures.CHAT}",$more}}"""),
+            ).toString(),
+        )
+        val epoch = "e07754a6-7529-42cf-9d37-1f82a4298cc2"
+        val link = FakeHostLink()
+        link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_WHOLE))
+        val cache = FakeTranscriptCache()
+        cache.chats[chat.value] = cache.cachedChat(chat.value, lastSeq = 70, epoch = epoch)
+        // The end of the answer, which the page has whole, and an event the log does not keep.
+        cache.events[chat.value] = mutableListOf(
+            event(60, "message_chunk", """"role":"agent","content":{"type":"text","text":" answer"}"""),
+            event(70, "agent_working", """"working":true"""),
+        )
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, cache, compute = UnconfinedTestDispatcher(testScheduler))
+
+        val model = repo.open(chat).value
+        runCurrent()
+
+        assertEquals(listOf("user:seq-3", "snapshot:agent:55"), model.items.map { it.key })
+        assertFalse(model.fromCache)
+        assertFalse(model.canLoadOlder)
+        assertEquals(SessionCursor(epoch, 70, 0), link.subscribeCursor)
+    }
+
+    @Test
     fun `an older page brings its tool calls in place of the bare summaries`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
