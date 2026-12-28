@@ -180,7 +180,7 @@ fn notes<'a>(
         let words = "Your computer has an older Troupe, so teammates in a group may not ask you first. Update it.";
         return vec![Note { about: About::Older, words: words.to_owned(), who: Vec::new() }];
     };
-    let of = |m: &CrewMemberView| match reach(asks, m) {
+    let of = |m: &'a CrewMemberView| match reach(asks, m) {
         Some(reach) if reach.level == Level::Never => Some(About::Cannot),
         Some(reach) if reach.read_only => Some(About::OnlyAnswers),
         Some(reach) if reach.level == Level::First => None,
@@ -189,7 +189,7 @@ fn notes<'a>(
     [About::Cannot, About::OnlyAnswers, About::Unsure]
         .into_iter()
         .filter_map(|about| {
-            let who: Vec<&CrewMemberView> = people.iter().copied().filter(|m| of(m) == Some(about)).collect();
+            let who: Vec<&CrewMemberView> = people.iter().copied().filter(|m| of(*m) == Some(about)).collect();
             let first = who.first()?;
             let one = who.len() == 1;
             let names: Vec<&str> = who.iter().map(|m| m.name.as_str()).collect();

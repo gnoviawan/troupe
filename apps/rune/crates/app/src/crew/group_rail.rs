@@ -12,7 +12,8 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::group_faces::faces;
-use super::rail::{CODE_FACE, CODE_ROW, count_pill, section, zero_row};
+use super::rail::{CODE_FACE, CODE_ROW, folded, name_line, section, zero_row};
+use super::rail_marks::Marks;
 use crate::State;
 
 const ARCHIVED: &str = "Archived groups";
@@ -36,7 +37,7 @@ pub(super) fn rows(s: &State, t: &'static Tokens, collapsed: bool, side: f32, ph
     out.extend(listed.into_iter().map(|group| {
         let open = !super::shell::hiring(s) && matches!(&s.crew.crew_page, CrewPage::Group { id } if *id == group.id);
         let id = group.id.clone();
-        group_row(s, t, group, open, 0, collapsed, phone, false)
+        group_row(s, t, group, open, collapsed, phone, false)
             .on_press(move |s: &mut State| s.open_crew_page(CrewPage::Group { id: id.clone() }))
     }));
     if !archived.is_empty() && !collapsed {
@@ -64,8 +65,9 @@ fn line(t: &Tokens, label: &str, collapsed: bool, phone: bool) -> El {
         .items_center()
         .radius(8.0)
         .hover(t.colors.row_hover)
-        .focusable(true);
-    if collapsed { out.justify_center() } else { out.px(12.0) }
+        .focusable(true)
+        .focus_ring(2.0, -2.0, t.colors.focus_ring);
+    if collapsed { folded(out) } else { out.px(12.0) }
 }
 
 fn words(label: &str, weight: f32, ink: rune::Color, phone: bool) -> El {
@@ -78,40 +80,28 @@ fn words(label: &str, weight: f32, ink: rune::Color, phone: bool) -> El {
         .min_w(0.0)
 }
 
-/// One group with its faces, and how many things in it wait for the user. `code` is a row of Code's
+/// One group with its faces, saying the same things as a member's row. `code` is a row of Code's
 /// desktop rail, in step with its members.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn group_row(
     s: &State,
     t: &'static Tokens,
     group: &CrewGroupView,
     open: bool,
-    waiting: usize,
     collapsed: bool,
     phone: bool,
     code: bool,
 ) -> El {
-    let mut out = line(t, &group.name, collapsed, phone);
-    if code {
-        out = out.h(CODE_ROW).px(10.0).gap(6.0);
-    }
-    let mut out = out
-        .key(format!("crew-rail-group-{}", group.id))
-        .child(faces(s, group, if code { CODE_FACE } else { 24.0 }, if phone { t.colors.background } else { t.colors.rail_ground }));
-    if !collapsed {
-        out = out.child(words(&group.name, 500.0, t.colors.foreground, phone));
-    }
-    if !collapsed && waiting > 0 {
-        out = out.child(count_pill(t, waiting, &format!("crew-rail-group-{}-count", group.id), phone));
-    } else if !collapsed && s.crew_ui.rooms.running(&group.id) > 0 {
-        out = out.child(
-            ui::Spinner::new()
-                .size(12.0)
-                .label(format!("{} is working", group.name))
-                .build(t.colors.muted_foreground, false)
-                .key(format!("crew-rail-group-{}-busy", group.id)),
-        );
-    }
+    let marks = Marks::of_group(s, group);
+    let ground = if phone { t.colors.background } else { t.colors.rail_ground };
+    let side = if code { CODE_FACE } else { 24.0 };
+    let faces = faces(s, group, side, ground);
+    let out = line(t, &marks.label(), collapsed, phone).key(format!("crew-rail-group-{}", group.id));
+    let out = if code { out.h(CODE_ROW).px(10.0).pr(12.0).gap(6.0) } else { out };
+    let out = if collapsed {
+        out.help(marks.help()).help_side(rune::Side::Right).child(marks.on_face(t, faces, side))
+    } else {
+        out.child(faces).child(name_line(t, &group.name, &marks, phone).grow(1.0)).children(marks.trail(t, phone))
+    };
     if open { out.fill(t.colors.foreground.alpha(0.10)) } else { out }
 }
 
@@ -190,7 +180,7 @@ fn archived_group(s: &State, t: &'static Tokens, group: &CrewGroupView, touch: b
         .child(
             Button::new("Bring back")
                 .variant(ButtonVariant::Secondary)
-                .size(ButtonSize::Xs)
+                .size(if touch { ButtonSize::Touch } else { ButtonSize::Xs })
                 .disabled(s.groups_locked().is_some() || s.group_deleting(&id))
                 .build(t)
                 .label(format!("Bring back {}", group.name))

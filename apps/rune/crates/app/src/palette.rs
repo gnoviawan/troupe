@@ -582,7 +582,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
     let card = ui::paint::shadows(card, &t.shadows.elevation_2xl).modal_surface(true, |s: &mut State| s.close(KEY));
     layer.push(el().key("palette-scrim").absolute(0.0, 0.0).w_full().h_full().fill(c.overlay.alpha(0.4)).backdrop_blur(4.0).a11y_hidden());
     let placed = col().key("palette-layer").absolute(0.0, 0.0).w_full().h_full().items_center();
-    layer.push(if phone { placed.justify_end().px(12.0).pb(32.0).child(card) } else { placed.pt(window.1 * 0.07).child(card) });
+    layer.push(if phone { placed.justify_end().px(12.0).pb(32.0).child(card) } else { placed.pt((window.1 * 0.07).max(ui::shell::caption_height())).child(card) });
 }
 
 impl State {

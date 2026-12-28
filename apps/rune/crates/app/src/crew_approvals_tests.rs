@@ -1,4 +1,4 @@
-//! Crew approvals (U9): the `requests` watch drives Today's "Waiting on you" group and the
+//! Crew approvals (U9): the `requests` watch drives Today's "Needs you" group and the
 //! member chat's card; answers go through `respond_permission`, a rule or an edit; an older
 //! host hides what it does not know.
 

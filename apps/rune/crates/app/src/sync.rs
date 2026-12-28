@@ -630,7 +630,6 @@ impl State {
             intro,
             approvals,
             approval,
-            more_open: hiring.is_some() && self.crew_ui.more_open,
             editor: hiring,
             code_page,
             from_code: self.crew_ui.from_code.take().filter(|_| kept),

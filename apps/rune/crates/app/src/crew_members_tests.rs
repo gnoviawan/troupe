@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType, WsWatchName};
 
 use crate::State;
-use crate::tests::{connected, present, runtime_with, tap};
+use crate::tests::{connected, present, runtime_with, tap, tap_settled};
 use model::crew::{CrewPage, MemberChat, WorkspaceMode};
 
 fn last_upsert(s: &State) -> Value {
@@ -53,14 +53,14 @@ fn reselecting_the_same_agent_keeps_a_custom_model() {
     crate::crew::hire_scene(&mut s);
     let mut rt = runtime_with(s, (1280.0, 800.0));
     rt.update(|s, _| {
-        s.crew_ui.editor.as_mut().unwrap().model = rune::TextEdit::new("custom-model");
+        s.crew_ui.editor.as_mut().unwrap().model = "custom-model".into();
     });
     tap(&mut rt, "crew-runs-on");
     tap(&mut rt, "crew-runs-on-menu-item0");
     assert_eq!(
-        rt.state.crew_ui.editor.as_ref().unwrap().model.text,
+        rt.state.crew_ui.editor.as_ref().unwrap().model,
         "custom-model",
-        "the unchanged agent keeps the typed model"
+        "the unchanged agent keeps its model"
     );
     rt.state
         .crew_ui
@@ -68,14 +68,13 @@ fn reselecting_the_same_agent_keeps_a_custom_model() {
         .as_mut()
         .unwrap()
         .pick_agent("other-agent");
-    assert_eq!(rt.state.crew_ui.editor.as_ref().unwrap().model.text, "");
+    assert_eq!(rt.state.crew_ui.editor.as_ref().unwrap().model, "");
 }
 
 #[test]
 fn a_role_at_the_host_byte_limit_saves() {
     let mut s = State::default();
-    crate::crew::members_scene(&mut s);
-    s.edit_crew_member(Some("mia"));
+    crate::crew::hire_scene(&mut s);
     let role = "r".repeat(model::crew::MAX_ROLE_BYTES);
     s.crew_ui.editor.as_mut().unwrap().role = rune::TextEdit::new(&role);
     s.save_crew_member(false);
@@ -85,8 +84,7 @@ fn a_role_at_the_host_byte_limit_saves() {
 #[test]
 fn over_limit_role_input_clips_at_a_whole_character() {
     let mut s = State::default();
-    crate::crew::members_scene(&mut s);
-    s.edit_crew_member(Some("mia"));
+    crate::crew::hire_scene(&mut s);
     let mut role = "r".repeat(model::crew::MAX_ROLE_BYTES - 1);
     role.push('é');
     role.push_str("more");
@@ -100,8 +98,7 @@ fn over_limit_role_input_clips_at_a_whole_character() {
 #[test]
 fn the_role_byte_counter_shows_only_near_the_cap() {
     let mut s = State::default();
-    crate::crew::members_scene(&mut s);
-    s.edit_crew_member(Some("mia"));
+    crate::crew::hire_scene(&mut s);
     let rt = runtime_with(s, (1280.0, 800.0));
     assert!(!present(&rt, "crew-hire-role-counter"));
     let mut s = rt.state;
@@ -119,39 +116,123 @@ fn the_role_byte_counter_shows_only_near_the_cap() {
 }
 
 #[test]
-fn editing_only_the_title_sends_no_role() {
+fn an_edit_of_the_name_writes_nothing_else() {
     let mut s = State::default();
     crate::crew::members_scene(&mut s);
     s.edit_crew_member(Some("mia"));
-    s.crew_ui.editor.as_mut().unwrap().title = rune::TextEdit::new("Support lead");
+    let e = s.crew_ui.editor.as_mut().unwrap();
+    e.name = rune::TextEdit::new("Mia Chen");
+    e.title = rune::TextEdit::new("Support lead");
+    // Their AI changed on another device meanwhile.
+    s.crew.members[0].rest.insert("brain".into(), json!({"agentId": "other", "model": "large"}));
     s.save_crew_member(false);
     let sent = last_upsert(&s);
-    assert_eq!(sent["member"]["title"], json!("Support lead"));
+    assert_eq!((&sent["member"]["name"], &sent["member"]["title"]), (&json!("Mia Chen"), &json!("Support lead")));
+    assert_eq!(sent["member"]["brain"], json!({"agentId": "other", "model": "large"}));
     assert_eq!(sent.get("role"), None);
 }
 
 #[test]
-fn a_changed_role_is_sent() {
+fn an_edit_of_what_they_think_with_leaves_the_name_alone() {
     let mut s = State::default();
-    crate::crew::members_scene(&mut s);
-    s.edit_crew_member(Some("mia"));
-    s.crew_ui.editor.as_mut().unwrap().role = rune::TextEdit::new("Answer every ticket.");
-    s.save_crew_member(false);
-    assert_eq!(last_upsert(&s)["role"], json!("Answer every ticket."));
+    crate::crew::edit_brain_scene(&mut s);
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    assert!(!present(&rt, "crew-hire-name"));
+    tap_settled(&mut rt, "crew-hire-model");
+    tap_settled(&mut rt, "crew-hire-model-menu-item2");
+    tap(&mut rt, "crew-hire-save");
+    let sent = last_upsert(&rt.state);
+    assert_eq!((&sent["member"]["name"], &sent["member"]["brain"]["model"]), (&json!("Mia"), &json!("small")));
 }
 
 #[test]
-fn editing_a_member_without_a_role_never_shows_the_template() {
+fn a_hire_with_no_word_on_the_work_starts_from_the_job() {
     let mut s = State::default();
-    crate::crew::members_scene(&mut s);
-    s.edit_crew_member(Some("leo"));
-    assert_eq!(s.crew_ui.editor.as_ref().unwrap().role.text, "");
+    crate::crew::hire_form_scene(&mut s);
+    let e = s.crew_ui.editor.as_mut().unwrap();
+    e.name = rune::TextEdit::new("Ana");
+    e.title = rune::TextEdit::new("Florist");
     s.save_crew_member(false);
-    assert_eq!(last_upsert(&s).get("role"), None);
+    assert_eq!(last_upsert(&s)["role"], json!(model::crew_first_run::custom_role("Florist")));
 }
 
 #[test]
-fn a_truncated_role_can_still_be_renamed() {
+fn nobody_is_hired_without_a_name() {
+    let mut s = State::default();
+    crate::crew::hire_form_scene(&mut s);
+    let mut rt = runtime_with(s, (1280.0, 800.0));
+    let save = |rt: &rune::Runtime<State>| rt.elements().iter().find(|e| e.key.as_deref() == Some("crew-hire-save")).map(|e| e.disabled);
+    assert_eq!(save(&rt), Some(true));
+    // Enter in the empty field says why.
+    rt.update(|s, _| s.save_crew_member(false));
+    rt.frame(0.016);
+    assert_eq!(rt.state.crew_ui.editor.as_ref().unwrap().error.as_deref(), Some("Give them a name."));
+    rt.update(|s, _| s.crew_ui.editor.as_mut().unwrap().name = rune::TextEdit::new("Ana"));
+    rt.frame(0.032);
+    assert_eq!(save(&rt), Some(false));
+}
+
+fn says(rt: &rune::Runtime<State>, words: &str) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(words))
+}
+
+#[test]
+fn a_phone_picks_a_job_and_then_shows_the_whole_form() {
+    let mut s = State::default();
+    crate::crew::hire_jobs_scene(&mut s);
+    let mut rt = runtime_with(s, (390.0, 844.0));
+    assert!(says(&rt, "Hire someone") && !present(&rt, "crew-hire-name"));
+    tap(&mut rt, "crew-job-Writer");
+    assert!(says(&rt, "Writer") && !present(&rt, "crew-job-Orders"), "the list has gone");
+    let rect = |rt: &rune::Runtime<State>, key: &str| {
+        let found = rt.elements().iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).map(|e| e.rect);
+        found.unwrap_or_else(|| panic!("{key} is on the page"))
+    };
+    let name = rect(&rt, "crew-hire-name");
+    assert!(name[3] >= 44.0 && name[1] + name[3] < 400.0, "the name field is there to press: {name:?}");
+    for key in ["crew-hire-title", "crew-hire-role", "crew-runs-on"] {
+        assert!(rect(&rt, key)[3] >= 44.0, "{key}");
+    }
+    assert!(present(&rt, "crew-hire-apps"));
+    let save = rect(&rt, "crew-hire-save");
+    assert!(save[3] >= 44.0 && save[1] + save[3] <= 844.0, "Hire stays on screen: {save:?}");
+
+    rt.update(|s, _| s.crew_ui.editor.as_mut().unwrap().name = rune::TextEdit::new("Rani"));
+    rt.frame(0.1);
+    tap(&mut rt, "crew-phone-hire-back");
+    assert!(present(&rt, "crew-job-Orders"));
+    tap(&mut rt, "crew-job-Orders");
+    assert!(says(&rt, "Hire Rani"), "what was typed stays");
+    assert_eq!(rt.state.crew_ui.editor.as_ref().unwrap().title.text, "Orders");
+}
+
+#[test]
+fn a_card_and_the_form_show_the_same_face() {
+    let mut s = State::default();
+    crate::crew::hire_jobs_scene(&mut s);
+    let taken = s.faces_in_use();
+    for (job, face, _) in model::crew::JOBS {
+        s.crew_job(job);
+        assert_eq!(s.crew_ui.editor.as_ref().unwrap().face, face.free(&taken), "{job}");
+    }
+}
+
+#[test]
+fn every_job_is_on_screen_at_once() {
+    for size in [(1440.0, 900.0), (390.0, 844.0)] {
+        let mut s = State::default();
+        crate::crew::hire_jobs_scene(&mut s);
+        let rt = runtime_with(s, size);
+        for (job, ..) in model::crew::JOBS {
+            let key = format!("crew-job-{job}");
+            let card = rt.elements().iter().find(|e| e.key.as_deref() == Some(key.as_str())).map(|e| e.rect).expect("a card");
+            assert!(card[1] + card[3] <= size.1, "{job} ends at {} of {}", card[1] + card[3], size.1);
+        }
+    }
+}
+
+#[test]
+fn a_member_with_a_long_role_can_still_be_renamed() {
     let mut s = State::default();
     crate::crew::members_scene(&mut s);
     s.crew
@@ -164,12 +245,6 @@ fn a_truncated_role_can_still_be_renamed() {
     s.edit_crew_member(Some("mia"));
     assert!(s.crew_ui.editor.is_some(), "the sheet opens");
     s.crew_ui.editor.as_mut().unwrap().name = rune::TextEdit::new("Mia Chen");
-    let rt = runtime_with(s, (1280.0, 800.0));
-    assert!(
-        present(&rt, "crew-hire-role-locked"),
-        "the Role field says why it is off"
-    );
-    let mut s = rt.state;
     s.save_crew_member(false);
     let sent = last_upsert(&s);
     assert_eq!(sent["member"]["name"], json!("Mia Chen"));
@@ -233,7 +308,7 @@ fn an_unanswered_let_go_after_a_host_replacement_says_it_may_not_have_finished()
         "{titles:?}"
     );
     assert!(
-        !titles.iter().any(|t| t == "Could not update the member"),
+        !titles.iter().any(|t| t.contains("let go")),
         "{titles:?}"
     );
     assert!(!s.crew_ui.mutation_pending);
@@ -306,33 +381,9 @@ fn a_save_cut_off_by_a_closed_link_leaves_the_sheet_usable() {
 }
 
 #[test]
-fn a_sheet_opened_from_a_truncated_role_never_sends_the_role() {
-    let mut s = State::default();
-    crate::crew::members_scene(&mut s);
-    let member = json!([{"id":"mia","name":"Mia","title":"Care","brain":{"agentId":"assistant"}}]);
-    s.crew
-        .apply_watch(
-            json!({"members": member, "roles": {"mia": "Help"}, "truncatedRoles": ["mia"]}),
-        )
-        .unwrap();
-    s.edit_crew_member(Some("mia"));
-    s.crew
-        .apply_watch(json!({"members": member, "roles": {"mia": "Short role"}}))
-        .unwrap();
-    s.crew_ui.editor.as_mut().unwrap().role = rune::TextEdit::new("Help with everything.");
-    s.save_crew_member(false);
-    assert_eq!(last_upsert(&s).get("role"), None);
-}
-
-#[test]
-fn today_names_an_unavailable_crew_even_with_activity_rows() {
+fn today_names_an_unavailable_crew() {
     let mut s = State::default();
     crate::crew::shell_scene(&mut s);
-    s.rail
-        .live
-        .activity
-        .replace(json!({"sessions":{"chat-1":{"busy":true,"needsYou":true}}}))
-        .unwrap();
     s.apply(Output::WatchRefused {
         watch: WsWatchName::Crew,
         scope: String::new(),
@@ -343,9 +394,5 @@ fn today_names_an_unavailable_crew_even_with_activity_rows() {
         },
     });
     let rt = runtime_with(s, (1280.0, 800.0));
-    assert!(
-        present(&rt, "crew-today-needs-you"),
-        "the activity rows stay"
-    );
-    assert!(present(&rt, "crew-unavailable"), "and the reason shows");
+    assert!(present(&rt, "crew-unavailable"));
 }

@@ -180,7 +180,17 @@ impl State {
         members
             .iter()
             .find(|m| Some(&m.id) == r.member_id.as_ref())
-            .or_else(|| members.iter().find(|m| m.chat_id.as_deref() == Some(r.session_id.as_str())))
+            .or_else(|| self.crew.crew_chat(&r.session_id).map(|chat| chat.member))
+    }
+
+    /// Whether a teammate made this request. The ledger has those of every other chat too.
+    fn crew_made(&self, r: &ApprovalRequest) -> bool {
+        r.member_id.is_some() || self.crew.crew_chat(&r.session_id).is_some()
+    }
+
+    /// The crew's requests that wait for an answer, newest first.
+    pub(crate) fn crew_requests(&self) -> impl Iterator<Item = &ApprovalRequest> {
+        self.crew_ui.approvals.pending().filter(|r| self.crew_made(r))
     }
 
     /// An edit already queued when this client first saw it (it reloaded, say) shows no line,
@@ -275,12 +285,12 @@ impl State {
     pub(crate) fn crew_today_open(&self) -> Option<&ApprovalRequest> {
         let a = &self.crew_ui.approvals;
         let ui = &self.crew_ui.approval;
-        let waits = |id: &String| a.get(id).filter(|r| r.is_pending());
+        let waits = |id: &String| a.get(id).filter(|r| r.is_pending() && self.crew_made(r));
         let pinned = ui.expanded.as_ref().and_then(waits);
         if pinned.is_some() || ui.opened {
             return pinned;
         }
-        ui.editing.iter().find_map(waits).or_else(|| a.pending().next())
+        ui.editing.iter().find_map(waits).or_else(|| self.crew_requests().next())
     }
 
     /// The results Today still shows, newest first.
@@ -292,6 +302,7 @@ impl State {
             .rev()
             .filter(|x| x.was_pending && !x.dismissed && (x.failed || !x.expired))
             .filter_map(|x| self.crew_ui.approvals.get(&x.id))
+            .filter(|r| self.crew_made(r))
     }
 
     /// The newest result in a chat, until its conversation moves on.
