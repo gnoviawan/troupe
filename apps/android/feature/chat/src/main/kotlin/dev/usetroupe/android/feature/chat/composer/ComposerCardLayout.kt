@@ -40,7 +40,7 @@ internal class ComposerCardParts(
     val count: @Composable () -> Unit,
     /** Open only: the model and the mode, or the waveform. */
     val chips: @Composable () -> Unit,
-    /** Left of the microphone: Steer, and Stop when Send has its place. */
+    /** Left of the microphone: Steer or Stop, when Send has the last place. */
     val more: @Composable () -> Unit,
     val microphone: @Composable () -> Unit,
     /** Send, Stop or Use, at the end. */

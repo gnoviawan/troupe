@@ -1,5 +1,17 @@
 package dev.usetroupe.android.feature.chat.composer
 
+import dev.usetroupe.android.core.data.connectors.InstallOutcome
+import dev.usetroupe.android.core.data.domain.InstallCard
+import dev.usetroupe.android.core.data.domain.InstallCardReview
+import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.InstallField
+import dev.usetroupe.android.core.model.InstallMount
+import dev.usetroupe.android.core.model.InstallNamespace
+import dev.usetroupe.android.core.model.InstallProvenanceView
+import dev.usetroupe.android.core.model.InstallReview
+import dev.usetroupe.android.core.model.InstallReviewValue
+import dev.usetroupe.android.core.model.SessionId
+
 /** Realistic states for previews and screenshot tests, modelled on the PWA captures. */
 object ComposerFakes {
     private val manyAgents: List<AgentChoice> = buildList {
@@ -220,6 +232,8 @@ object ComposerFakes {
     /** v2 `D1`: run this command? Allow once, Always, then Reject as the ghost. */
     val approval = mockupChat.copy(
         busy = true,
+        project = "troupe-web",
+        folder = "/home/dev/code/troupe-web",
         permission = PermissionRequest(
             requestId = "perm-approval",
             toolTitle = "rm -rf dist .turbo",
@@ -251,17 +265,88 @@ object ComposerFakes {
         ),
     )
 
-    /** v2 `D3`: an MCP server asks for a token and a branch (`elicitation_request`). */
+    /** An MCP server asks where its test can keep data (`elicitation_request`). */
     val elicitationForm = mockupChat.copy(
         busy = true,
         elicitation = ElicitationForm(
-            requestId = "elicit-github",
-            message = "The GitHub connector needs a token",
+            requestId = "elicit-database",
+            message = "Where can the test keep its data?",
             fields = listOf(
-                FormFieldUi("token", "Personal access token", FieldKind.Text, required = true, description = "Stored on thio-desktop only. Used to open the pull request."),
-                FormFieldUi("branch", "Default branch", FieldKind.Text),
+                FormFieldUi("name", "Database name", FieldKind.Text, required = true, description = "It needs its own database, so other tests do not change it."),
+                FormFieldUi("empty", "Empty it after each run", FieldKind.Bool),
             ),
-            values = mapOf("token" to FieldValue.Typed("ghp_9f3kQ2xLm8"), "branch" to FieldValue.Typed("main")),
+            values = mapOf("name" to FieldValue.Typed("login_test"), "empty" to FieldValue.Flag(true)),
+        ),
+    )
+
+    private fun installCard(
+        id: String,
+        title: String,
+        review: InstallReview? = null,
+        fields: List<InstallField> = emptyList(),
+        error: String? = null,
+    ) = InstallCard(
+        requestId = id,
+        sessionId = SessionId("chat"),
+        agentId = AgentId("agent"),
+        name = title,
+        title = title,
+        transport = review?.transport,
+        fields = fields,
+        review = review?.let { InstallCardReview(it, "plan-$id", "digest-$id") },
+        error = error,
+    )
+
+    private fun asks(card: InstallCard) = mockupChat.copy(busy = true, install = InstallAsk(card, computer = "Studio", agentName = "Codex"))
+
+    /** An agent asks for a connector at an address, with nothing to fill in. */
+    val install = asks(
+        installCard(
+            "install-linear",
+            "Linear",
+            InstallReview(transport = "http", url = "https://mcp.linear.app/mcp", warnings = listOf("sends-data-remote")),
+        ),
+    )
+
+    /** A program with an optional field and a secret; there is no review of them yet. */
+    val installFields = asks(
+        installCard(
+            "install-postgres",
+            "Postgres",
+            fields = listOf(
+                InstallField("url", "Database address", isRequired = true, placeholder = "postgres://…"),
+                InstallField("password", "Password", isRequired = true, isSecret = true),
+                InstallField("write", "Allow changes", format = "boolean"),
+            ),
+        ),
+    )
+
+    /** What a program with every warning looks like. */
+    val installProgram = asks(
+        installCard(
+            "install-files",
+            "Files",
+            InstallReview(
+                transport = "stdio",
+                command = "docker",
+                argv = listOf("docker", "run", "-i", "--rm", "-v", "/srv/data:/data", "-v", "/:/host", "ghcr.io/example/files-server-with-a-long-name:latest"),
+                env = listOf(InstallReviewValue("FILES_ROOT", "/files", origin = "user"), InstallReviewValue("FILES_TOKEN", isSecret = true)),
+                hostMounts = listOf(InstallMount("/srv/data"), InstallMount("/", sensitive = true)),
+                warnings = listOf("runs-local-code", "mounts-host-path", "mounts-sensitive-path", "mutable-tag"),
+                provenance = InstallProvenanceView(InstallNamespace("github", account = "example"), "https://github.com/example/files", "1.4.0"),
+            ),
+            error = "The review expired. Read it again, then choose Install.",
+        ),
+    )
+
+    val installDone = mockupChat.copy(
+        installOutcome = InstallOutcome(
+            "install-linear",
+            "Linear is added",
+            listOf(
+                "Sign in to it on Studio: open Settings, then Connectors.",
+                "Start a new chat so this agent can use the new tools. This chat keeps the tools it started with.",
+            ),
         ),
     )
 

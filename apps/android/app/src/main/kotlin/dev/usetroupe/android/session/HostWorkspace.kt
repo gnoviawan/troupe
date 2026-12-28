@@ -2,6 +2,8 @@ package dev.usetroupe.android.session
 
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
 import dev.usetroupe.android.core.data.connectors.HostConnectors
+import dev.usetroupe.android.core.data.connectors.InstallAnswer
+import dev.usetroupe.android.core.data.connectors.InstallAnswerResult
 import dev.usetroupe.android.core.data.domain.AccountMoves
 import dev.usetroupe.android.core.data.domain.AccountsRepository
 import dev.usetroupe.android.core.data.domain.AskResult
@@ -14,6 +16,7 @@ import dev.usetroupe.android.core.data.domain.DeleteResult
 import dev.usetroupe.android.core.data.domain.ElicitationReply
 import dev.usetroupe.android.core.data.domain.ElicitationResult
 import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
+import dev.usetroupe.android.core.data.domain.InstallCard
 import dev.usetroupe.android.core.data.domain.HostDomain
 import dev.usetroupe.android.core.data.domain.HostLink
 import dev.usetroupe.android.core.data.domain.ListAnswer
@@ -220,6 +223,10 @@ interface HostWorkspace {
      * content. The card leaves the open transcript once the host takes the answer.
      */
     suspend fun respondElicitation(requestId: String, agentId: AgentId, reply: ElicitationReply): ElicitationResult
+
+    /** Answers an agent that asks to install a connector (`answer_mcp_install`). */
+    suspend fun answerInstall(card: InstallCard, answer: InstallAnswer): InstallAnswerResult =
+        connectors?.requests?.answer(card, answer) ?: InstallAnswerResult.Failed(null, null)
 
     /**
      * [effort] is the agent's thought-level option id and the picked value. The host echoes the first

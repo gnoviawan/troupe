@@ -8,11 +8,20 @@ import dev.usetroupe.android.core.data.composer.chatsToRead
 import dev.usetroupe.android.core.data.composer.composePrompt
 import dev.usetroupe.android.core.data.composer.promptTitleText
 import dev.usetroupe.android.core.data.composer.resendPrompt
+import dev.usetroupe.android.core.data.connectors.ANSWERED_ELSEWHERE
+import dev.usetroupe.android.core.data.connectors.ANSWERED_ELSEWHERE_WHY
+import dev.usetroupe.android.core.data.connectors.InstallAnswer
+import dev.usetroupe.android.core.data.connectors.InstallAnswerResult
+import dev.usetroupe.android.core.data.connectors.InstallOutcome
+import dev.usetroupe.android.core.data.connectors.answeredElsewhere
+import dev.usetroupe.android.core.data.connectors.problem
+import dev.usetroupe.android.core.data.connectors.words
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.ElicitationReply
 import dev.usetroupe.android.core.data.domain.ElicitationResult
 import dev.usetroupe.android.core.data.domain.OlderResult
+import dev.usetroupe.android.core.data.domain.PermissionResult
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QueuedPrompt
@@ -39,6 +48,7 @@ import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.drafts.DraftKey
+import dev.usetroupe.android.drafts.sameAs
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
 import dev.usetroupe.android.feature.chat.composer.AgentQuestion
 import dev.usetroupe.android.feature.chat.composer.AssistLocal
@@ -48,9 +58,13 @@ import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
 import dev.usetroupe.android.feature.chat.composer.ComposerSheet
 import dev.usetroupe.android.feature.chat.composer.ComposerUiState
+import dev.usetroupe.android.feature.chat.composer.FileSearch
+import dev.usetroupe.android.feature.chat.composer.InstallAsk
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.feature.chat.composer.ModelPickerState
 import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
+import dev.usetroupe.android.feature.chat.composer.PermissionAnswer
+import dev.usetroupe.android.feature.chat.composer.PermissionKind
 import dev.usetroupe.android.feature.chat.composer.QuestionEvent
 import dev.usetroupe.android.feature.chat.composer.ElicitationEvent
 import dev.usetroupe.android.feature.chat.composer.ElicitationForm
@@ -169,7 +183,7 @@ data class SubagentScreenState(
 )
 
 /** The composer state this device owns: the draft and the sheet/picker navigation. */
-private data class LinkView(val link: LinkState?, val changes: DeviceChangesBannerUi?)
+private data class LinkView(val link: LinkState?, val changes: DeviceChangesBannerUi?, val computer: String?)
 
 private data class ComposerLocal(
     val draft: ComposerDraft = ComposerDraft(),
@@ -185,11 +199,23 @@ private data class ComposerLocal(
     val question: AgentQuestion? = null,
     /** The open elicitation's answers so far and its submit state. */
     val elicitation: ElicitationForm? = null,
+    /** The open install request with what was typed into it. */
+    val install: InstallAsk? = null,
+    /** An install request another device answered first, until it is put away. */
+    val installGone: InstallOutcome? = null,
+    /** The ended install request that was put away. */
+    val installSeen: String? = null,
+    /** The chats whose words go out once the computer has the no to the request in their way. */
+    val answering: Set<String> = emptySet(),
+    /** The answers to permission requests that are on their way, by request. */
+    val permissionsSent: Map<String, PermissionAnswer> = emptyMap(),
     val assist: AssistLocal = AssistLocal(),
     /** The chat's own draft while a sent message is back in [draft] for Edit and resend (v2 G2). */
     val setAside: ComposerDraft? = null,
     /** Whose draft [own] is on disk; null until that one has been read. */
     val draftOf: DraftKey? = null,
+    /** Another one each time a chat is opened. */
+    val page: Any = Any(),
 ) {
     val editing: Boolean get() = setAside != null
 
@@ -213,6 +239,10 @@ private data class ComposerLocal(
     /** A message that did not go out is back, ahead of what was typed since. A sent one being edited stays in the field. */
     fun with(back: Returned): ComposerLocal =
         (back.draft?.let { withOwn(it.backBefore(own)) } ?: this).copy(localError = back.message, localErrorTitle = back.title)
+
+    /** An answer goes out: that one before it did not is no news any more. */
+    fun answersAgain(): ComposerLocal =
+        if (ChatViewModel.QUESTION_FAILED == localErrorTitle || ChatViewModel.QUESTION_FAILED == localError) copy(localError = null) else this
 }
 
 /** The work surface state this device owns: which diffs the user opened, stops in flight. */
@@ -361,8 +391,8 @@ class ChatViewModel(
     private val link: Flow<LinkState?> = combine(sessions.links, sessions.activeHostId) { links, id -> id?.let { links[it] } }
 
     /** The shown host's link with this device's request to make changes on it. */
-    private val linkView: Flow<LinkView> = combine(link, sessions.deviceChanges, sessions.activeHostId) { link, changes, id ->
-        LinkView(link, id?.let { changes[it] })
+    private val linkView: Flow<LinkView> = combine(link, sessions.deviceChanges, sessions.activeHostId, computerName) { link, changes, id, computer ->
+        LinkView(link, id?.let { changes[it] }, computer)
     }
 
     /** The transcript's link cards ask the shown host (`POST /link/preview`). */
@@ -722,7 +752,9 @@ class ChatViewModel(
         if (previous != null && previous != id) sessions.workspace.value?.closeTranscript(SessionId(previous))
         chatId.value = id
         val back = id?.let { returned.remove(it) }
-        val kept = if (continuing) local.value else ComposerLocal(dismissedError = id?.let(refused::get))
+        val kept = if (continuing) local.value else with(local.value) {
+            ComposerLocal(dismissedError = id?.let(refused::get), permissionsSent = permissionsSent, answering = answering)
+        }
         local.value = if (back == null) kept else kept.with(back)
         workLocal.update { it.copy(stopping = emptySet()) }
         older.value = OlderHistoryPhase.Idle
@@ -923,7 +955,7 @@ class ChatViewModel(
 
     fun onComposer(event: ComposerEvent) {
         // The first tap took the draft; the state behind a second one can still show it.
-        if ((event == ComposerEvent.Send || event == ComposerEvent.Steer) && local.value.draft.isBlank) return
+        if ((event == ComposerEvent.Send || event == ComposerEvent.Steer) && (local.value.draft.isBlank || chatId.value in local.value.answering)) return
         if (event is ComposerEvent.Assist) assistSource.onEvent(event.event)
         val current = composer.value
         val next = current.reduce(event)
@@ -943,26 +975,33 @@ class ChatViewModel(
                 localError = if (event == ComposerEvent.DismissError) null else l.localError,
                 question = next.question ?: l.question,
                 elicitation = next.elicitation ?: l.elicitation,
+                install = next.install ?: l.install,
+                installGone = l.installGone?.takeIf { event != ComposerEvent.CloseOutcome(it.requestId) },
+                // How it ended can still come after "Already answered" was put away.
+                installSeen = if (event is ComposerEvent.CloseOutcome && current.installOutcome != l.installGone) event.requestId else l.installSeen,
                 assist = next.assist.local,
             ).let { if (event == ComposerEvent.CancelEdit) it.editEnded() else it }
         }
         val ws = sessions.workspace.value ?: return
         val id = chatId.value?.let(::SessionId) ?: return
         when (event) {
-            ComposerEvent.Send -> {
-                // A waiting question that takes free text: the draft is the answer in your own words (v2 `D2`).
-                val ownWords = current.question?.takeIf { current.draft.attachments.isEmpty() }?.answerInOwnWords(current.draft.readableText())
+            ComposerEvent.Send, ComposerEvent.Steer -> {
+                val steer = event == ComposerEvent.Steer
+                // A question that shows and takes free text: the draft is the answer in your own words (v2 `D2`).
+                val ownWords = current.question?.takeIf { current.permission == null && current.draft.attachments.isEmpty() }?.answerInOwnWords(current.draft.readableText())
                 when {
-                    ownWords == null -> sendComposed(ws, id, current.draft.prompt(current.assist.skills), restore = current.draft)
+                    ownWords == null -> sendInstead(ws, id, current, steer)
                     ownWords.submit -> {
-                        local.update { it.copy(draft = ComposerDraft()) }
-                        onQuestion(ws, id, ownWords.question, QuestionEvent.Submit)
+                        leaveComposer(ws, id, current.draft)
+                        onQuestion(ws, id, ownWords.question, QuestionEvent.Submit, typed = current.draft)
                     }
-                    else -> local.update { it.copy(draft = ComposerDraft(), question = ownWords.question) }
+                    else -> {
+                        leaveComposer(ws, id, current.draft)
+                        local.update { it.copy(question = ownWords.question) }
+                    }
                 }
             }
             ComposerEvent.Stop -> viewModelScope.launch { ws.stop(id) }
-            ComposerEvent.Steer -> sendComposed(ws, id, current.draft.prompt(current.assist.skills), restore = current.draft, steer = true)
             ComposerEvent.Compact -> sendText(ws, id, "/$COMPACT_COMMAND")
             // Steer it into the turn. An agent that takes no steering is stopped instead, with this prompt at the
             // head of the queue, which goes out when the turn ends (`onSendNow`, `PromptQueuePanel.tsx`).
@@ -982,12 +1021,10 @@ class ChatViewModel(
             is ComposerEvent.EditQueued -> unqueue(ws, id, event.id)
             is ComposerEvent.RemoveQueued -> unqueue(ws, id, event.id)
             ComposerEvent.ClearQueue -> current.queue.forEach { unqueue(ws, id, it.id) }
-            is ComposerEvent.RespondPermission -> viewModelScope.launch {
-                val card = transcriptModel()?.pendingPermissions?.firstOrNull { it.requestId == event.requestId }
-                ws.answerPermission(event.requestId, card?.agentId ?: ws.agentFor(id), event.optionId)
-            }
+            is ComposerEvent.RespondPermission -> if (event.requestId !in local.value.permissionsSent) onPermission(ws, id, event)
             is ComposerEvent.Question -> onQuestion(ws, id, next.question ?: return, event.event)
             is ComposerEvent.Elicitation -> onElicitation(ws, id, next.elicitation ?: return, event.event)
+            is ComposerEvent.Install -> if (current.install?.step == null) next.install?.let { onInstall(ws, id, it) }
             ComposerEvent.AskToMakeChanges -> sessions.activeHostId.value?.let(sessions::askToMakeChanges)
             ComposerEvent.RetryTurn -> when {
                 local.value.localError == null -> retryLastTurn()
@@ -1002,25 +1039,134 @@ class ChatViewModel(
         }
     }
 
-    /** Submit sends every step's answers in one `answer_question`; Cancel sends none (`questions.rs`). */
-    private fun onQuestion(ws: HostWorkspace, id: SessionId, question: AgentQuestion, event: QuestionEvent) {
+    /**
+     * Send. Words typed under a request answer it with no first, so the agent does not wait on, and then go out
+     * the way every message does, or into the turn with [steer]. A question with choices only keeps waiting: the
+     * message is no answer to it.
+     */
+    private fun sendInstead(ws: HostWorkspace, id: SessionId, current: ComposerUiState, steer: Boolean) {
+        if (current.permission?.sent != null) return
+        val composed = current.draft.prompt(current.assist.skills)
+        val refuse = refusal(ws, id, current)
+        if (refuse == null || composed !is ComposeResult.Ready) return sendComposed(ws, id, composed, restore = current.draft, steer)
+        val page = local.value.page
+        local.update { it.answersAgain().copy(answering = it.answering + id.value) }
+        viewModelScope.launch {
+            val refusal = refuse()
+            local.update { it.copy(answering = it.answering - id.value) }
+            // A chat that was left kept them as its draft, but not the sent message that was being edited.
+            var draft = current.draft.takeIf { local.value.page !== page && refusal != Refusal.Taken }
+            if (draft != null && drafts != null) {
+                if (current.editing) drafts.giveBack(DraftKey.Chat(ws.hostId, id.value), draft)
+                draft = null
+            }
+            when (refusal) {
+                Refusal.Taken -> sendComposed(ws, id, composed, restore = current.draft, steer)
+                Refusal.TooLate -> giveBack(id.value, Returned(ANSWERED_ELSEWHERE, "$ANSWERED_ELSEWHERE_WHY $WORDS_NOT_SENT", draft))
+                Refusal.Failed -> giveBack(id.value, Returned(SEND_FAILED, QUESTION_FAILED, draft))
+            }
+        }
+    }
+
+    /** A no before the reader's own words. [TooLate] may have been a yes from somewhere else, so the words stay here. */
+    private enum class Refusal { Taken, TooLate, Failed }
+
+    /** Says no to the request that shows. Null when there is none to refuse. */
+    private fun refusal(ws: HostWorkspace, id: SessionId, current: ComposerUiState): (suspend () -> Refusal)? {
+        val permission = current.permission
+        val form = current.elicitation
+        val install = current.install
+        return when {
+            permission != null -> suspend {
+                // No for good is a choice of its own: without a no for this once, the request is cancelled.
+                val option = permission.options.firstOrNull { it.kind == PermissionKind.RejectOnce }?.optionId
+                when (answerPermission(ws, id, permission.requestId, option)) {
+                    PermissionResult.Answered -> Refusal.Taken
+                    PermissionResult.AlreadyResolved -> Refusal.TooLate
+                    is PermissionResult.Failed -> Refusal.Failed
+                }
+            }
+            current.question != null -> null
+            form != null -> suspend {
+                val card = transcriptModel()?.pendingElicitations?.firstOrNull { it.requestId == form.requestId }
+                val agent = card?.agentId ?: ws.agentFor(id)
+                val result = agent?.let { ws.respondElicitation(form.requestId, it, ElicitationReply.Decline) }
+                if (result == null || result is ElicitationResult.Failed) Refusal.Failed else Refusal.Taken
+            }
+            install != null -> suspend {
+                when (ws.answerInstall(install.card, InstallAnswer.Decline)) {
+                    InstallAnswerResult.Sent -> Refusal.Taken
+                    InstallAnswerResult.AlreadyAnswered -> Refusal.TooLate
+                    else -> Refusal.Failed
+                }
+            }
+            else -> null
+        }
+    }
+
+    private fun onPermission(ws: HostWorkspace, id: SessionId, event: ComposerEvent.RespondPermission) {
+        viewModelScope.launch {
+            when (val result = answerPermission(ws, id, event.requestId, event.optionId)) {
+                PermissionResult.Answered -> Unit
+                PermissionResult.AlreadyResolved -> giveBack(id.value, Returned(ANSWERED_ELSEWHERE, ANSWERED_ELSEWHERE_WHY))
+                is PermissionResult.Failed -> giveBack(id.value, Returned(QUESTION_FAILED, result.message ?: TRY_AGAIN))
+            }
+        }
+    }
+
+    /** Answers a permission request. Its buttons are off until the computer has it, also when the chat is left in between. */
+    private suspend fun answerPermission(ws: HostWorkspace, id: SessionId, requestId: String, optionId: String?): PermissionResult {
+        val card = transcriptModel()?.pendingPermissions?.firstOrNull { it.requestId == requestId }
+        local.update { it.answersAgain().copy(permissionsSent = it.permissionsSent + (requestId to PermissionAnswer(optionId))) }
+        val result = ws.answerPermission(requestId, card?.agentId ?: ws.agentFor(id), optionId)
+        local.update { it.copy(permissionsSent = it.permissionsSent - requestId) }
+        return result
+    }
+
+    /** Sends [ask]'s answer. The card changes or leaves by the computer's own event; without one it can be used again. */
+    private fun onInstall(ws: HostWorkspace, id: SessionId, ask: InstallAsk) {
+        val answer = ask.answer ?: return
+        viewModelScope.launch {
+            val result = ws.answerInstall(ask.card, answer)
+            if (result == InstallAnswerResult.Sent) delay(INSTALL_WAIT_MS)
+            if (id.value != chatId.value) {
+                if (result == InstallAnswerResult.AlreadyAnswered) giveBack(id.value, Returned(ANSWERED_ELSEWHERE, ANSWERED_ELSEWHERE_WHY))
+                return@launch
+            }
+            local.update { l ->
+                val gone = if (result == InstallAnswerResult.AlreadyAnswered) ask.card.answeredElsewhere() else l.installGone
+                val waits = transcriptModel()?.pendingInstalls.orEmpty().any { it.requestId == ask.requestId }
+                val now = l.install
+                val install = when {
+                    now?.requestId != ask.requestId -> now
+                    // Its secrets go with it.
+                    !waits -> null
+                    now.card == ask.card && now.step == ask.step -> now.copy(step = null, failure = result.problem(ask.computer))
+                    else -> now
+                }
+                l.copy(install = install, installGone = gone)
+            }
+        }
+    }
+
+    /**
+     * Submit sends every step's answers in one `answer_question`; Cancel sends none (`questions.rs`). When that
+     * fails, [typed] is in the question again, or back in the field when the question does not hold it any more.
+     */
+    private fun onQuestion(ws: HostWorkspace, id: SessionId, question: AgentQuestion, event: QuestionEvent, typed: ComposerDraft? = null) {
         val values = when (event) {
             QuestionEvent.Submit -> question.steps.flatMap { it.answers() }
             QuestionEvent.Cancel -> null
             else -> return
         }
-        local.update { it.copy(question = question.copy(submitting = true)) }
+        local.update { it.answersAgain().copy(question = question.copy(submitting = true)) }
         viewModelScope.launch {
             val card = transcriptModel()?.pendingQuestions?.firstOrNull { it.questionId == question.requestId }
             val result = ws.answerQuestion(question.requestId, card?.agentId ?: ws.agentFor(id), values)
             if (result is QuestionResult.Failed) {
-                local.update { l ->
-                    l.copy(
-                        question = l.question?.takeIf { it.requestId == question.requestId }?.copy(submitting = false),
-                        localError = result.message ?: QUESTION_FAILED,
-                        localErrorTitle = QUESTION_FAILED,
-                    )
-                }
+                val held = local.value.question?.takeIf { it.requestId == question.requestId && it.submitting }
+                if (held != null) local.update { it.copy(question = held.copy(submitting = false)) }
+                giveBack(id.value, Returned(QUESTION_FAILED, result.message ?: TRY_AGAIN, typed.takeIf { held == null }))
             }
         }
     }
@@ -1036,19 +1182,14 @@ class ChatViewModel(
             }
             else -> return
         }
-        local.update { it.copy(elicitation = form.copy(submitting = true)) }
+        local.update { it.answersAgain().copy(elicitation = form.copy(submitting = true)) }
         viewModelScope.launch {
             val card = transcriptModel()?.pendingElicitations?.firstOrNull { it.requestId == form.requestId }
             val agent = card?.agentId ?: ws.agentFor(id)
             val result = agent?.let { ws.respondElicitation(form.requestId, it, reply) } ?: ElicitationResult.Failed(null, null)
             if (result is ElicitationResult.Failed) {
-                local.update { l ->
-                    l.copy(
-                        elicitation = l.elicitation?.takeIf { it.requestId == form.requestId }?.copy(submitting = false),
-                        localError = result.message ?: QUESTION_FAILED,
-                        localErrorTitle = QUESTION_FAILED,
-                    )
-                }
+                local.update { l -> l.copy(elicitation = l.elicitation?.let { if (it.requestId == form.requestId) it.copy(submitting = false) else it }) }
+                giveBack(id.value, Returned(QUESTION_FAILED, result.message ?: TRY_AGAIN))
             }
         }
     }
@@ -1141,7 +1282,9 @@ class ChatViewModel(
 
     /** [back] for the composer of [id]: now when that chat is on screen, else when it opens. */
     private fun giveBack(id: String, back: Returned) {
-        if (id == chatId.value) local.update { it.with(back) } else returned[id] = back
+        if (id == chatId.value) return local.update { it.with(back) }
+        val before = returned[id]?.draft
+        returned[id] = if (before == null) back else back.copy(draft = back.draft?.let(before::backBefore) ?: before)
     }
 
     /** Sends plain [text] (a retry, "ask to fix" or a card's button), which comes back into the composer if it does not go out. */
@@ -1158,15 +1301,23 @@ class ChatViewModel(
         }
     }
 
-    /** [sent] is on its way: the composer empties, except of what was typed since. */
-    private fun leaveComposer(sent: ComposerDraft) = local.update {
-        it.copy(
-            // A resend leaves the draft being typed alone.
-            draft = if (it.draft == sent) ComposerDraft() else it.draft,
-            localError = null,
-            dismissedError = null,
-            localErrorTitle = SEND_FAILED,
-        ).editEnded()
+    /**
+     * [sent] is on its way: the composer of [id] empties, except of what was typed since. Words that waited for a
+     * request can go out after their chat was left; then they leave the draft it kept.
+     */
+    private fun leaveComposer(ws: HostWorkspace, id: SessionId, sent: ComposerDraft) {
+        val key = DraftKey.Chat(ws.hostId, id.value)
+        if (drafts != null && local.value.draftOf != key) viewModelScope.launch { if (drafts.load(key)?.sameAs(sent) == true) drafts.take(key) }
+        if (id.value != chatId.value) return
+        local.update {
+            it.copy(
+                // A resend leaves the draft being typed alone.
+                draft = if (it.draft.sameAs(sent)) ComposerDraft() else it.draft,
+                localError = null,
+                dismissedError = null,
+                localErrorTitle = SEND_FAILED,
+            ).editEnded()
+        }
     }
 
     /**
@@ -1182,7 +1333,7 @@ class ChatViewModel(
         refused.remove(id.value)
         val gate = switch.armedTarget?.let { gateInputs(ws, id) }
         val message = Message(PendingSend.newTurn(), prompt, restore, gate, steer)
-        leaveComposer(restore)
+        leaveComposer(ws, id, restore)
         if (prompt.chatsToRead.isEmpty()) return handOver(ws, id, message)
         val queued = busy && gate == null
         if (!queued) showPending(id, message, PendingSend.Stage.Reading)
@@ -1355,11 +1506,14 @@ class ChatViewModel(
         val entry = agentEntry(i)
         val agentKey = entry?.configId ?: chat?.agentConfigId ?: ""
         val agentName = entry?.name ?: "Agent"
+        val computer = view.computer ?: SOME_COMPUTER
         val viewOnly = link is LinkState.Connected && !link.write
         // A view-only device cannot stop a turn: the button stays a disabled Send, not Stop.
         val busy = !viewOnly && (i.prompt.running || i.model?.busy == true || chat?.busy == true)
         val notice = (
-            l.localError?.let { ComposerNotice.TurnError(message = it, title = l.localErrorTitle) }
+            l.localError?.let {
+                ComposerNotice.TurnError(message = it, title = l.localErrorTitle, canRetry = l.localErrorTitle != QUESTION_FAILED && l.localErrorTitle != ANSWERED_ELSEWHERE)
+            }
                 ?: ChatMapping.notice(i.model, i.prompt)?.takeIf { i.pending == null && (it as? ComposerNotice.TurnError)?.message != l.dismissedError }
             ).let { if (it is ComposerNotice.TurnError) it.copy(detailsOpen = l.errorDetailsOpen) else it }
         val emptyChat = i.pending == null && i.model?.items?.none { it is TranscriptItem.UserMessage } != false
@@ -1376,6 +1530,8 @@ class ChatViewModel(
                     p.copy(label = "→ ${armed.name}", note = ARMED_HINT, agentLogo = target?.let(ChatMapping::logo) ?: p.agentLogo)
                 }
             }
+        val permission = i.model?.pendingPermissions?.firstOrNull()?.let { ChatMapping.permission(it, agentName).copy(sent = l.permissionsSent[it.requestId]) }
+        val ended = i.model?.installEnded?.takeIf { it.requestId != l.installSeen }
         return ComposerUiState(
             draft = l.draft,
             picker = picker,
@@ -1383,14 +1539,21 @@ class ChatViewModel(
             disabledPlaceholder = if (viewOnly) VIEW_ONLY else "Composer unavailable",
             busy = busy,
             sending = i.pending != null || i.switch is SwitchState.Running,
+            answering = i.id in l.answering || permission?.sent != null,
             queue = ChatMapping.queue(i.prompt, i.reading),
-            permission = i.model?.pendingPermissions?.firstOrNull()?.let { ChatMapping.permission(it, agentName) },
+            permission = permission,
             question = i.model?.pendingQuestions?.firstOrNull()?.let { card ->
                 l.question?.takeIf { it.requestId == card.questionId } ?: ChatMapping.question(card)
             },
             elicitation = i.model?.pendingElicitations?.firstOrNull()?.let { card ->
                 l.elicitation?.takeIf { it.requestId == card.requestId } ?: ChatMapping.elicitation(card)
             },
+            install = i.model?.pendingInstalls?.firstOrNull()?.let { card ->
+                l.install?.takeIf { it.requestId == card.requestId }?.of(card) ?: InstallAsk(card, computer, agentName)
+            },
+            installOutcome = l.installGone?.takeIf { it.requestId != ended?.requestId } ?: ended?.words(computer),
+            folder = chat?.cwd?.takeIf { it.isNotBlank() },
+            project = projectOf(i)?.name.takeIf { chat?.quick != true },
             notice = notice,
             sheet = l.sheet,
             agentName = armed?.name ?: agentName,
@@ -1426,7 +1589,7 @@ class ChatViewModel(
             drop == ReconnectEscalation.Stage.Offline -> ChatHeaderStatus.Offline
             drop != null -> ChatHeaderStatus.Reconnecting
             phase is ChatPhase.RestoreFailed || phase == ChatPhase.SessionGone -> ChatHeaderStatus.Failed
-            composer.viewOnly == null && (composer.permission != null || composer.question != null || composer.elicitation != null) -> ChatHeaderStatus.NeedsYou
+            composer.viewOnly == null && composer.asks -> ChatHeaderStatus.NeedsYou
             composer.busy || composer.sending -> ChatHeaderStatus.Working
             composer.notice is ComposerNotice.TurnError -> ChatHeaderStatus.Failed
             composer.notice is ComposerNotice.Stopped -> ChatHeaderStatus.Stopped
@@ -1456,9 +1619,12 @@ class ChatViewModel(
 
         const val VIEW_ONLY = "Messages are off on this phone"
         const val VIEW_ONLY_HOST = "this computer"
+        const val SOME_COMPUTER = "your computer"
         const val READ_ONLY = "This agent cannot resume chats, so this chat is read only."
         const val SEND_FAILED = "The message was not sent."
         const val QUESTION_FAILED = "The answer was not sent."
+        const val TRY_AGAIN = "Try again."
+        const val WORDS_NOT_SENT = "Your words were not sent."
         const val STOP_FAILED = "Couldn't stop the subagent"
         const val DISCARD_FAILED = "Couldn't discard the changes"
         const val SUBAGENT_GONE = "This subagent is not in the part of the chat loaded on this phone."
@@ -1477,6 +1643,9 @@ class ChatViewModel(
         const val ECHO_DRAWN_MS = 2_000L
         const val START_READY_MS = 500L
         const val REOPEN_READY_MS = 200L
+
+        /** After an approval the computer asks the new address whether it needs a sign-in, for up to 10 s, before it says how it ended. */
+        const val INSTALL_WAIT_MS = 15_000L
         const val STOP_CONFIRM_TIMEOUT_MS = 15_000L
 
         fun emptyPicker() = ModelPickerState(agentId = "", agentName = "Agent", label = "Agent")

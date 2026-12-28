@@ -101,6 +101,8 @@ class ComposerLookTest {
     @Test fun workingRest() = chat("c-work", chat.copy(busy = true), open = false)
     @Test fun workingSteer() = chat("c-steer", chat.copy(busy = true, canSteer = true, draft = ComposerDraft("Use 429, not 503")), open = true)
     @Test fun workingSteerLight() = chat("c-steer-light", chat.copy(busy = true, canSteer = true, draft = ComposerDraft("Use 429, not 503")), open = true, dark = false)
+    @Test fun wordsUnderARequest() =
+        chat("d-type-open", ComposerFakes.approval.copy(picker = picker, context = chat.context, draft = ComposerDraft("Only check the pages I changed")), open = true)
     @Test fun nearlyFull() =
         chat("chat-context-full", chat.copy(picker = PickerFakes.bypass, context = ContextMeter(used = 184_000, size = 200_000)), open = true)
 

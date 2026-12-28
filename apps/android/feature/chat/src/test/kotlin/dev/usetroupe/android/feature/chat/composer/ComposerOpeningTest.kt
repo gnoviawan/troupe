@@ -189,10 +189,37 @@ class ComposerOpeningTest {
         composeRule.runOnIdle { state = state.copy(busy = true, canSteer = true) }
         composeRule.onNodeWithContentDescription("Queue message").assertIsEnabled()
         composeRule.onNodeWithText("Steer").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Cancel turn").assertDoesNotExist()
+        composeRule.runOnIdle { back() }
+        composeRule.onNodeWithText("Steer").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Cancel turn").assertIsDisplayed()
+        field().performClick()
+        composeRule.runOnIdle { state = state.copy(canSteer = false) }
         composeRule.onNodeWithContentDescription("Cancel turn").assertIsDisplayed()
         composeRule.runOnIdle { state = state.copy(draft = ComposerDraft()) }
         composeRule.onNodeWithTag("composer-send").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("Cancel turn").assertIsDisplayed()
+    }
+
+    @Test
+    fun underARequestThereIsOnlySend() {
+        state = ComposerFakes.question.copy(busy = true, canSteer = true, draft = ComposerDraft("Keep both"))
+        chat()
+        field().performClick()
+        assertTrue(isOpen())
+        composeRule.onNodeWithContentDescription("Send message").assertIsEnabled()
+        composeRule.onNodeWithText("Steer").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Cancel turn").assertDoesNotExist()
+    }
+
+    /** Its answers are read and tapped while words are typed. */
+    @Test
+    fun aTapOnTheRequestLeavesTheCardOpen() {
+        state = ComposerFakes.question.copy(busy = true)
+        chat()
+        field().performClick()
+        composeRule.onNodeWithTag("question-card").performTouchInput { click(Offset(width / 2f, 4f)) }
+        assertTrue(isOpen())
     }
 
     private fun opensThenCloses(close: () -> Unit) {

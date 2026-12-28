@@ -1,7 +1,7 @@
 # C5: the "needs you" cards, the chat menu with its delete confirm, and the offline chat.
 # Against the fake agent (tests/e2e/fake-longrun-agent.ts):
-# - `[ASK:permission]` asks for a tool permission (D1). Allow once is the primary, Always
-#   the secondary and Reject the ghost; the composer offers "Or tell it what to do instead".
+# - `[ASK:permission]` asks for a tool permission (D1). Allow once is the wide
+#   primary, with Always and Reject beside it; the field says "Or tell it what to do instead".
 #   The agent writes `[ANSWERED permission allow-once]`.
 # - `[ASK:question]` asks "Which test suite should run?" (D2); Answer is the one primary, and
 #   with no free text allowed the card has no "Answer in my own words" row.
