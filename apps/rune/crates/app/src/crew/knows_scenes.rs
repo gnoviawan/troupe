@@ -58,6 +58,29 @@ pub fn chat_knows_text_scene(s: &mut State) {
     s.session.chat.reader.toggle_tool("crew-knows-turn:u1");
 }
 
+/// `--scene crew-chat-knows-many`: what Raka was told came from five groups.
+pub fn chat_knows_many_scene(s: &mut State) {
+    chat_knows_scene(s);
+    let since = crate::ids::now_ms() as i64 - DAY;
+    let places = [("shop-team", "Shop team"), ("launch", "Launch"), ("month-end", "Month-end"), ("fair", "Coffee fair"), ("site", "New site")];
+    let places = places.map(|(id, name)| json!({"groupId": id, "name": name, "count": 2, "since": since}));
+    knew(s, "crew-raka", &json!({"text": TOLD, "places": places}));
+}
+
+/// `--scene crew-chat-knows-detailed`: the same chat in Detailed, with what Raka was told open.
+pub fn chat_knows_detailed_scene(s: &mut State) {
+    chat_knows_text_scene(s);
+    s.crew.detailed = true;
+}
+
+/// The first message in this chat came with what the teammate was told.
+pub(crate) fn knew(s: &mut State, chat: &str, knows: &Value) {
+    let first = &mut s.session.chat.acp.messages.get_mut(chat).expect("the chat")[0];
+    let mut message = json!(first);
+    message["knows"] = knows.clone();
+    *first = serde_json::from_value(message).expect("scene message");
+}
+
 /// `--scene code-crew-chat-knows`: the same chat as a Code tab.
 pub fn code_chat_knows_scene(s: &mut State) {
     super::code_scenes::with_project(s);

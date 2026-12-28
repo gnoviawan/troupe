@@ -253,6 +253,43 @@ fn a_job_on_the_empty_today_opens_a_kept_hire_as_it_was() {
     assert_eq!(job(&rt.state), Some("Orders"), "nothing was kept, so the press picks it");
 }
 
+/// The form that opens is not the one that was asked for, so it says why, with the way to the other.
+#[test]
+fn a_kept_hire_says_why_it_opened_and_can_be_thrown_away_for_the_job_that_was_pressed() {
+    let job = |s: &State| s.crew_ui.editor.as_ref().and_then(|e| e.job);
+    for size in [DESKTOP, PHONE] {
+        let mut s = filled();
+        s.crew.members.clear();
+        s.open_crew_page(CrewPage::Today);
+        let mut rt = runtime_with(s, size);
+        settle(&mut rt);
+        tap_settled(&mut rt, "crew-zero-job-Orders");
+        assert!(present(&rt, "crew-hire-name"), "a phone is on the form at once: {size:?}");
+        assert!(says(&rt, "You were hiring Sari. Finish or throw this away first."));
+        tap_settled(&mut rt, "crew-hire-instead-throw");
+        assert_eq!(job(&rt.state), Some("Orders"));
+        assert!(present(&rt, "crew-hire-name") && !present(&rt, "crew-hire-instead") && !present(&rt, QUESTION));
+        assert_eq!(written(&rt.state).map(|(name, _, apps)| (name, apps)), Some(("", 0)), "nothing of Sari is left");
+    }
+
+    // Without a name, and gone once "Hire someone" was pressed for it.
+    let mut s = filled();
+    s.crew_ui.editor.as_mut().expect("the hire").name = TextEdit::new("");
+    s.crew.members.clear();
+    s.open_crew_page(CrewPage::Today);
+    let mut rt = runtime_with(s, DESKTOP);
+    settle(&mut rt);
+    tap_settled(&mut rt, "crew-zero-job-Orders");
+    assert!(says(&rt, "You were hiring somebody. Finish or throw this away first."));
+    rt.update_if(|s, _| {
+        s.open_crew_page(CrewPage::Today);
+        s.edit_crew_member(None);
+        true
+    });
+    settle(&mut rt);
+    assert!(present(&rt, "crew-hire-dialog") && !present(&rt, "crew-hire-instead"));
+}
+
 #[test]
 fn a_look_at_code_and_back_leaves_the_hire_over_a_teammates_page() {
     let mut s = filled();

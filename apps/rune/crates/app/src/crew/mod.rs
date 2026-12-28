@@ -18,7 +18,10 @@ mod apart_bar;
 pub(crate) use apart_bar::top as apart_top;
 mod apart_row;
 mod apart_scenes;
-pub use apart_scenes::{apart_code_scene, apart_ideas_scene, apart_open_code_scene, apart_open_scene, apart_scene, apart_waiting_scene};
+pub use apart_scenes::{
+    apart_asks_scene, apart_code_scene, apart_earlier_scene, apart_ideas_scene, apart_left_scene, apart_open_code_scene, apart_open_scene,
+    apart_scene, apart_waiting_scene,
+};
 pub(crate) mod apps;
 mod app_sheet;
 pub(crate) use app_sheet::layer as apps_layer;
@@ -182,8 +185,10 @@ mod keep_draft;
 mod knows;
 mod knows_scenes;
 pub use knows_scenes::{
-    chat_knows_scene, chat_knows_text_scene, code_chat_knows_scene, group_kept_scene, group_looked_scene,
+    chat_knows_detailed_scene, chat_knows_many_scene, chat_knows_scene, chat_knows_text_scene, code_chat_knows_scene, group_kept_scene, group_looked_scene,
 };
+#[cfg(test)]
+pub(crate) use knows_scenes::knew;
 mod local_time;
 pub(crate) mod look_dialog;
 mod member_view;
@@ -260,7 +265,7 @@ pub use scenes::{
     approval_settings_sometimes_scene, approval_settings_waiting_scene, code_collapsed_scene,
     code_expanded_scene, detailed_scene, faces_done_scene,
     edit_brain_scene, edit_name_scene, faces_idle_scene, faces_working_scene, first_scene, hire_form_scene, hire_jobs_scene,
-    hire_reconnected_scene, hire_refused_scene, hire_scene, hire_signed_out_scene, hire_throw_away_scene,
+    hire_instead_scene, hire_reconnected_scene, hire_refused_scene, hire_scene, hire_signed_out_scene, hire_throw_away_scene,
     let_go_scene, member_window_buttons_scene, members_scene,
     pause_scene, paused_scene, phone_scene, simple_scene, switch_scene,
     working_scene,

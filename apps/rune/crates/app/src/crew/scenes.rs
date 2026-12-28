@@ -114,6 +114,14 @@ pub fn hire_throw_away_scene(s: &mut State) {
     s.leave_hire();
 }
 
+/// `--scene crew-hire-instead`: Orders was pressed on the empty Today while Sari's form was kept.
+pub fn hire_instead_scene(s: &mut State) {
+    hire_scene(s);
+    s.crew.members.clear();
+    s.open_crew_page(CrewPage::Today);
+    s.hire_for("Orders");
+}
+
 /// The one AI is Claude, and nobody is signed in to it.
 pub(super) fn claude_signed_out(s: &mut State) {
     s.session.composer.agents = vec![crate::composer::AgentConfig {

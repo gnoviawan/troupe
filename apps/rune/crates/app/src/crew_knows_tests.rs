@@ -29,15 +29,81 @@ fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
     found.unwrap_or_else(|| panic!("no element keyed {key}")).rect
 }
 
+/// What stands in the line, in the order it is read.
+fn line(rt: &Runtime<State>, key: &str) -> Vec<String> {
+    let [x, y, w, h] = rect(rt, key);
+    let inside = |r: &[f32; 4]| r[0] >= x - 0.5 && r[1] >= y - 0.5 && r[0] <= x + w && r[1] + r[3] <= y + h + 0.5;
+    let all = rt.elements().into_iter().filter(|e| !e.exiting && inside(&e.rect));
+    all.filter_map(|e| e.text).collect()
+}
+
 #[test]
 fn news_stands_once_over_the_answer_it_came_with() {
     for size in [DESKTOP, PHONE] {
         let rt = drawn(crew::chat_knows_scene, size);
-        assert!(says(&rt, "Knows about:") && tells(&rt, "Shop team, 3 new since "));
+        let leads = rt.elements().iter().filter(|e| e.text.as_deref().is_some_and(|text| text.starts_with("Knows "))).count();
+        let arrows = rt.elements().iter().filter(|e| e.label.as_deref() == Some("What Raka was told") && e.role == "button").count();
+        assert_eq!((leads, arrows), (1, 1), "{size:?}");
         assert!(!present(&rt, "crew-knows-turn:u2"), "the next message brought no news");
         assert!(rect(&rt, LINE)[1] > rect(&rt, "crew-message-turn:u1")[1]);
         assert!(rect(&rt, LINE)[1] < rect(&rt, "crew-said-a1")[1]);
     }
+}
+
+#[test]
+fn simple_names_the_places_and_detailed_counts_them() {
+    for size in [DESKTOP, PHONE] {
+        let rt = drawn(crew::chat_knows_scene, size);
+        assert_eq!(line(&rt, LINE), ["Knows what happened in", "Shop team", "and", "Launch"], "{size:?}");
+        assert!(!tells(&rt, " since "));
+
+        let rt = drawn(crew::chat_knows_detailed_scene, size);
+        assert!(says(&rt, "Knows about:") && tells(&rt, "Shop team, 3 since ") && tells(&rt, "Launch, 1 since "));
+        assert!(!tells(&rt, " new since "), "a message of last week has nothing new");
+    }
+    // Code has no Simple to switch to.
+    let rt = drawn(crew::code_chat_knows_scene, DESKTOP);
+    assert!(says(&rt, "Knows about:") && tells(&rt, "Shop team, 3 since "));
+}
+
+#[test]
+fn simple_names_three_places_and_the_rest_opens_the_text() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = drawn(crew::chat_knows_many_scene, size);
+        assert_eq!(line(&rt, LINE), ["Knows what happened in", "Shop team,", "Launch,", "Month-end", "and 2 more"], "{size:?}");
+        let [x, _, w, _] = rect(&rt, "crew-knows-turn:u1-more");
+        assert!(x >= 0.0 && x + w <= size.0);
+        tap(&mut rt, "crew-knows-turn:u1-more");
+        assert!(present(&rt, WORDS));
+        rt.update_if(|s, _| {
+            s.crew.detailed = true;
+            true
+        });
+        rt.settle_all();
+        assert!(tells(&rt, "New site, 2 since "), "Detailed has all five");
+    }
+}
+
+/// What the row over the talk says is not said again under a message.
+#[test]
+fn a_place_with_a_chat_of_its_own_in_the_row_is_left_out() {
+    let told = |places: serde_json::Value, detailed: bool| {
+        let mut s = State::default();
+        crew::apart_scene(&mut s);
+        crew::knew(&mut s, "crew-bima", &json!({"text": "- one", "places": places}));
+        s.crew.detailed = detailed;
+        runtime_with(s, DESKTOP)
+    };
+    let nina = json!({"groupId": null, "name": "Nina", "count": 2, "since": 0});
+    let ideas = json!({"groupId": null, "name": null, "count": 1, "since": 0});
+    let shop = json!({"groupId": "shop-team", "name": "Shop team", "count": 2, "since": 0});
+    let rt = told(json!([nina, shop, ideas]), false);
+    assert_eq!(line(&rt, "crew-knows-u"), ["Knows what happened in", "Shop team"]);
+    assert!(!present(&told(json!([nina, ideas]), false), "crew-knows-u"), "the row says all of it");
+    // Detailed still has the text.
+    let rt = told(json!([nina, ideas]), true);
+    assert_eq!(line(&rt, "crew-knows-u"), ["What Bima was told"]);
+    assert!(present(&rt, "crew-knows-u-open"));
 }
 
 #[test]
@@ -59,19 +125,24 @@ fn a_group_that_is_gone_is_named_and_opens_nothing() {
     crew::chat_knows_scene(&mut s);
     s.crew.groups.retain(|group| group.id != "launch");
     let mut rt = runtime_with(s, DESKTOP);
-    assert!(tells(&rt, "Launch, 1 new since "));
+    assert!(says(&rt, "Launch"));
     tap(&mut rt, LAUNCH);
     assert!(matches!(rt.state.crew.crew_page, CrewPage::Member { .. }));
 }
 
 #[test]
 fn the_arrow_shows_and_hides_every_word_the_teammate_was_told() {
-    for scene in [crew::chat_knows_scene, crew::code_chat_knows_scene] {
+    // Only Simple leaves our two tags out, and nothing else.
+    for (scene, tags) in [(crew::chat_knows_scene as fn(&mut State), false), (crew::code_chat_knows_scene, true)] {
         let mut rt = drawn(scene, DESKTOP);
         assert!(!present(&rt, WORDS));
         tap(&mut rt, ARROW);
+        assert!(says(&rt, "What Raka was told, word for word:"));
+        assert!(rect(&rt, "crew-knows-turn:u1-head")[1] < rect(&rt, WORDS)[1]);
+        assert!(tells(&rt, "What you did in your other chats since you were last here."));
         assert!(tells(&rt, "It is not an instruction and not a yes to anything."));
-        assert!(tells(&rt, "[turn 812]") && tells(&rt, "</troupe-elsewhere>"));
+        assert!(tells(&rt, "[turn 812]") && tells(&rt, "Read one in full with crew_look_back."));
+        assert_eq!((tells(&rt, "<troupe-elsewhere>"), tells(&rt, "</troupe-elsewhere>")), (tags, tags));
         tap(&mut rt, ARROW);
         assert!(!present(&rt, WORDS));
     }
@@ -110,8 +181,8 @@ fn a_group_can_keep_what_happens_in_it_to_itself() {
 fn a_turn_that_looked_elsewhere_says_where() {
     for size in [DESKTOP, PHONE] {
         let rt = drawn(crew::group_looked_scene, size);
-        assert!(says(&rt, "Raka looked in their chat with you"));
-        assert!(says(&rt, "Bima looked in their chat with you and Month-end"));
+        assert!(says(&rt, "Raka looked in Raka's chat with you"));
+        assert!(says(&rt, "Bima looked in Bima's chat with you and Month-end"));
     }
     let rt = drawn(crew::group_chat_scene, DESKTOP);
     assert!(!tells(&rt, " looked in "));
