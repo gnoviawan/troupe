@@ -52,6 +52,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.usetroupe.android.core.data.composer.PendingAttachment
 import dev.usetroupe.android.core.data.composer.sent
 import dev.usetroupe.android.core.design.LocalOnRaised
@@ -187,6 +189,8 @@ private fun ComposerCard(
     val shown = rememberOpenParts(opening)
     val style = TroupeTheme.typography.field
     val use = { voice.use().takeIf { it.isNotBlank() }?.let { onEvent(ComposerCardEvent.DraftChanged(state.draft.insertDictation(it))) } }
+    // The page can be made anew after this (a turned phone) or never come back, and the words are only here.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (!listening?.words.isNullOrEmpty()) use() }
     var refocus by remember { mutableStateOf(false) }
     LaunchedEffect(listening == null, refocus) {
         // The field is back once dictation has ended, with the words in it.

@@ -173,7 +173,16 @@ data class QueuedPrompt(
     val editText: String = summary,
     /** Not in the queue yet: the chats it names are being read. It joins behind the others, so it cannot move or go first. */
     val reading: Boolean = false,
-)
+    /** It is not on its way, as after the app was closed. It waits for the person, ahead of the others. */
+    val held: Boolean = false,
+    /** [held], and the computer has not said yet whether it has the message. */
+    val asking: Boolean = false,
+    /** [held], and the computer cannot say whether it has the message. */
+    val doubt: Boolean = false,
+) {
+    /** It is in the queue, so it can move there. */
+    val waits: Boolean get() = !reading && !held
+}
 
 /** A tool approval waiting on the user (`PermissionPrompt`), drawn as the decision card. */
 @Immutable

@@ -10,7 +10,6 @@ import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
-import dev.usetroupe.android.core.net.ws.WsResult
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -113,15 +112,11 @@ class HostDomain(
         clock = clock,
         idFactory = idFactory,
         turnEnds = transcript.turnEnds,
-        hostBusy = { chatId -> chats.chats.value.any { it.id == chatId && it.busy } },
+        // Not the rows of [chats]: those are a moment behind, and what is queued in that moment would miss the end below.
+        hostBusy = { chatId -> chatId.value in chats.busyChats.value.orEmpty() },
         steerLanded = { chatId, steerId ->
             val key = TranscriptFold.steerKey(steerId)
-            if (transcript.shows(chatId, key)) {
-                true
-            } else {
-                val page = link.readTail(chatId)
-                if (page is WsResult.Failed) null else page.okOrNull()?.messages.orEmpty().any { it.id == key }
-            }
+            if (transcript.shows(chatId, key)) Recorded(setOf(key)) else link.recorded(chatId, setOf(key), sinceMs = clock() - LOOK_BACK_MS)
         },
         chats = chats,
         onPermissionSettled = transcript::settlePermission,
@@ -169,7 +164,9 @@ class HostDomain(
         scope.launch {
             var working = emptySet<String>()
             chats.busyChats.filterNotNull().collect { busy ->
-                if (!working.containsAll(busy)) agents.refresh()
+                // Not waited for: a chat that stops working meanwhile would be missed.
+                if (!working.containsAll(busy)) scope.launch { agents.refresh() }
+                (working - busy).forEach { actions.idle(SessionId(it)) }
                 working = busy
             }
         }

@@ -555,10 +555,16 @@ class ShellViewModel(
             return
         }
         leave(chatId, before)
+        // They stay in the chat until its person sends them or takes them away.
+        val kept = when (val waiting = workspace.prompt(SessionId(chatId)).value.queued.size) {
+            0 -> ""
+            1 -> ". Its waiting message is kept."
+            else -> ". Its $waiting waiting messages are kept."
+        }
         viewModelScope.launch {
             val result = workspace.closeChat(SessionId(chatId))
             val lost = result is CloseResult.Failed && result.code == null
-            toast(if (lost) CLOSE_FAILED else "Chat closed", error = lost, about = workspace)
+            toast(if (lost) CLOSE_FAILED else "Chat closed$kept", error = lost, about = workspace)
         }
     }
 

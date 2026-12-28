@@ -4,6 +4,8 @@ import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.data.workspace.WritePrecondition
+import dev.usetroupe.android.drafts.DraftKeeper
+import dev.usetroupe.android.drafts.FileDraftStore
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.FakeWorkspaceApi
@@ -30,6 +32,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,6 +42,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class FilesViewModelTest {
@@ -832,5 +837,23 @@ class FilesViewModelTest {
         backgroundScope.launch { vm.state.collect {} }
         vm.open()
         assertEquals(LoadPhase.NoProject, vm.state.value.tree.phase)
+    }
+
+    @Test
+    fun aCommitMessageOutlivesTheApp() = runTest(main.dispatcher) {
+        val temp = TemporaryFolder().apply { create() }
+        val api = FakeWorkspaceApi()
+        fun open(): FilesViewModel {
+            val keeper = DraftKeeper(FileDraftStore(temp.root, clock = { 0L }, io = main.dispatcher), backgroundScope)
+            val vm = FilesViewModel(FakeSessions(FakeWorkspace(files = api)), clock = { 0L }, drafts = keeper)
+            backgroundScope.launch { vm.state.collect {} }
+            vm.open()
+            runCurrent()
+            return vm
+        }
+        open().onEvent(FilesEvent.Message("Edit the docs"))
+        advanceTimeBy(1_000)
+        assertEquals("Edit the docs", open().state.value.changes.message)
+        temp.delete()
     }
 }

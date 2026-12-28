@@ -121,6 +121,26 @@ class ProjectsChatsTest : PlatformTest() {
     }
 
     @Test
+    fun `an empty list of a host that cannot open its chats is no word on what is gone`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val repo = ChatsRepository(link, backgroundScope)
+        runCurrent()
+        assertFalse(repo.complete.value)
+
+        link.watchFlow(WsWatchName.ChatHistory).emit(WatchUpdate.ChatHistoryState(Fixtures.sessions(Fixtures.LIST_SESSIONS)))
+        assertTrue(repo.complete.value)
+        link.keepsChats = false
+        link.watchFlow(WsWatchName.ChatHistory).emit(WatchUpdate.ChatHistoryState(emptyList()))
+        assertFalse(repo.complete.value)
+
+        // Connected again, it is asked for the list.
+        link.keepsChats = true
+        link.respond(WsRequestType.ListPersistedSessions, Fixtures.sessions(Fixtures.LIST_SESSIONS))
+        repo.refresh()
+        assertTrue(repo.complete.value)
+    }
+
+    @Test
     fun `a chat history delta refetches the index`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         link.respond(WsRequestType.ListPersistedSessions, Fixtures.sessions(Fixtures.LIST_SESSIONS))

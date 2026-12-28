@@ -38,7 +38,6 @@ import dev.usetroupe.android.core.net.ws.EnrollmentSource
 import dev.usetroupe.android.core.net.ws.HostConnection
 import dev.usetroupe.android.core.net.ws.OkHttpSocketFactory
 import dev.usetroupe.android.drafts.DraftKeeper
-import dev.usetroupe.android.drafts.DraftKey
 import dev.usetroupe.android.drafts.FileDraftStore
 import dev.usetroupe.android.hosts.HostsController
 import dev.usetroupe.android.nav.AppStateStore
@@ -55,7 +54,6 @@ import dev.usetroupe.android.terminal.DataStoreTerminalNotes
 import dev.usetroupe.android.terminal.HostTerminals
 import dev.usetroupe.android.terminal.TerminalNotes
 import dev.usetroupe.android.terminal.TerminalPort
-import dev.usetroupe.android.ui.draft
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -158,7 +156,7 @@ class AppContainer(context: Context) : AppGraph {
         scope = appScope,
     )
 
-    override val drafts = DraftKeeper(FileDraftStore(File(app.noBackupFilesDir, "drafts")), appScope).also { it.follow(sessions.workspace) }
+    override val drafts = DraftKeeper(FileDraftStore(File(app.noBackupFilesDir, "drafts")), appScope, drop = manager::drop).also { it.follow(sessions.workspace) }
 
     override val hosts = HostsController(
         repository = hostRepository,
@@ -195,9 +193,6 @@ class AppContainer(context: Context) : AppGraph {
         }
         appScope.launch { hostRepository.followLastSeen(sessions.links.map { links -> links.filterValues { it is LinkState.Connected }.keys }) }
         drafts.followComputers(hosts.hosts.filterNotNull().map { saved -> saved.mapTo(HashSet()) { it.hostId } })
-        appScope.launch {
-            manager.returnedSteers.collect { drafts.giveBack(DraftKey.Chat(it.hostId, it.steer.sessionId.value), it.steer.draft()) }
-        }
     }
 
     override val signIn = SignInCoordinator(gateway = gateway, sink = hosts, scope = appScope)

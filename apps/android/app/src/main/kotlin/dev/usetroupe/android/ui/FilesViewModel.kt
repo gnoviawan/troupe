@@ -15,6 +15,7 @@ import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.data.workspace.WritePrecondition
 import dev.usetroupe.android.core.data.workspace.isReadOnly
 import dev.usetroupe.android.core.design.ToastMessage
+import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.feature.chat.files.CommitEvent
 import dev.usetroupe.android.feature.chat.files.CommitFileUi
 import dev.usetroupe.android.feature.chat.files.CommitRowUi
@@ -219,6 +220,8 @@ class FilesViewModel(
     private val sessions: SessionPort,
     private val computerName: () -> String? = { null },
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Keeps each checkout's commit message while the app is closed. */
+    drafts: DraftKeeper? = null,
 ) : ViewModel() {
     private val model = MutableStateFlow(FilesModel())
     private var searchJob: Job? = null
@@ -253,6 +256,7 @@ class FilesViewModel(
 
             override fun switched() = afterBranch()
         },
+        keeper = drafts,
     )
 
     private val online: StateFlow<Boolean> = sessions.shownLink.map { it.inHeader(null, 0).state == ScopeLink.Online }
@@ -297,6 +301,7 @@ class FilesViewModel(
     private fun start(checkout: Checkout?) {
         if (checkout == model.value.checkout) return
         model.value = FilesModel(checkout = checkout, changes = git.start(checkout))
+        checkout?.let(git::recall)
         if (checkout != null && opened) reload()
     }
 
