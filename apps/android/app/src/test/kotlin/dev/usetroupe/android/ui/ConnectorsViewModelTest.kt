@@ -64,12 +64,16 @@ class ConnectorsViewModelTest {
     /** The browser, as a test plays it: it comes back with [comesBackWith]. */
     private inner class Browser(var comesBackWith: String? = "http://127.0.0.1:41999/oauth/callback?code=c-1&state=s-1") : SignInCallback {
         var listens = true
+
+        /** Set to have the person stay in the browser until it is completed. */
+        var stays: CompletableDeferred<Unit>? = null
         val states = mutableListOf<String>()
 
         override suspend fun receive(redirectUri: String, state: String, listening: () -> Unit): String? {
             if (!listens) return null
             states += state
             listening()
+            stays?.await()
             return comesBackWith
         }
     }
@@ -233,6 +237,64 @@ class ConnectorsViewModelTest {
         runCurrent()
         assertEquals(emptyList<String>(), host.finished)
         assertNull(vm.toast.value)
+    }
+
+    @Test
+    fun aPageThatDidNotComeBackIsFinishedWithItsAddress() = runTest(main.dispatcher) {
+        backgroundScope.launch { vm.shownInSettings(ws.hostId) }
+        browser.stays = CompletableDeferred()
+        vm.onEvent(ConnectorEvent.SignIn("id-linear"))
+        runCurrent()
+        assertEquals(true, vm.signIn.value?.inBrowser)
+
+        vm.paste("https://sign.in/authorize?state=s-1&code=c-9")
+        runCurrent()
+        vm.paste("http://127.0.0.1:41999/oauth/callback?code=c-9&state=another")
+        runCurrent()
+        assertEquals("That is not where this sign-in ended. Copy the whole address of the page.", vm.toast.value?.text)
+        assertEquals(emptyList<String>(), host.finished)
+
+        vm.paste(" http://127.0.0.1:41999/oauth/callback?code=c-9&state=s-1 ")
+        runCurrent()
+        assertEquals(listOf("http://127.0.0.1:41999/oauth/callback?code=c-9&state=s-1"), host.finished)
+        assertEquals(listOf("Linear"), host.again)
+        assertNull(vm.signIn.value)
+    }
+
+    @Test
+    fun aPortThatIsTakenStillOpensThePageInSettings() = runTest(main.dispatcher) {
+        val pages = mutableListOf<String>()
+        backgroundScope.launch { vm.signInPages.collect { pages += it } }
+        backgroundScope.launch { vm.shownInSettings(ws.hostId) }
+        browser.listens = false
+        vm.onEvent(ConnectorEvent.SignIn("id-linear"))
+        runCurrent()
+        assertEquals(listOf("https://sign.in/authorize?state=s-1&x=1"), pages)
+        vm.paste("http://127.0.0.1:41999/oauth/callback?code=c-9&state=s-1")
+        runCurrent()
+        assertEquals(1, host.finished.size)
+        assertNull(vm.toast.value)
+    }
+
+    /** An address that was pasted for one sign-in is not for the next. */
+    @Test
+    fun anAddressFromBeforeEndsNoLaterSignIn() = runTest(main.dispatcher) {
+        backgroundScope.launch { vm.shownInSettings(ws.hostId) }
+        vm.paste("http://127.0.0.1:41999/oauth/callback?code=old&state=s-1")
+        browser.stays = CompletableDeferred()
+        vm.onEvent(ConnectorEvent.SignIn("id-linear"))
+        runCurrent()
+        assertEquals(emptyList<String>(), host.finished)
+    }
+
+    @Test
+    fun theGearAndAddOpenThePagesInSettings() = runTest(main.dispatcher) {
+        val asked = mutableListOf<ConnectorEvent>()
+        backgroundScope.launch { vm.pages.collect { asked += it } }
+        vm.onEvent(ConnectorEvent.Manage)
+        vm.onEvent(ConnectorEvent.Add)
+        runCurrent()
+        assertEquals(listOf(ConnectorEvent.Manage, ConnectorEvent.Add), asked)
     }
 
     @Test

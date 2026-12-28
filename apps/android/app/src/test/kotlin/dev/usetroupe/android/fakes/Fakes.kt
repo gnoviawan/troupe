@@ -3,6 +3,7 @@ package dev.usetroupe.android.fakes
 import dev.usetroupe.android.connect.SignInPort
 import dev.usetroupe.android.connect.SignInState
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
+import dev.usetroupe.android.core.data.connectors.HostConnectors
 import dev.usetroupe.android.core.data.connectors.InstallAnswer
 import dev.usetroupe.android.core.data.connectors.InstallAnswerResult
 import dev.usetroupe.android.core.data.domain.AgentStatus
@@ -90,6 +91,7 @@ import dev.usetroupe.android.hosts.Account
 import dev.usetroupe.android.hosts.FleetSnapshot
 import dev.usetroupe.android.hosts.HostsPort
 import dev.usetroupe.android.hosts.OpenHostResult
+import dev.usetroupe.android.session.ComposerConnectors
 import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
@@ -508,7 +510,8 @@ class FakeWorkspace(
     override val chatsLoaded = MutableStateFlow(true)
     override val agentEntries = MutableStateFlow(entries)
     override val cards = MutableStateFlow(false)
-    override var composerConnectors: FakeConnectors? = null
+    override var composerConnectors: ComposerConnectors? = null
+    override var connectors: HostConnectors? = null
     override var devices: DevicesApi? = null
     override val cardsKnown = MutableStateFlow(true)
 
