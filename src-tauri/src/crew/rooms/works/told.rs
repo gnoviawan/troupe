@@ -1,0 +1,304 @@
+//! The member offers a job, or says how far one is.
+
+use troupe_protocol::ws::{work_progress, CrewWorkFound, CrewWorkPart, CrewWorkState, CrewWorkWhy};
+
+use super::{Counts, LastLook, Wish, Work, ROUNDS, WORK_MS};
+use crate::crew::secrets::contains_secret;
+
+const MAX_PARTS: usize = 20;
+/// In characters, as the tool names them to the member.
+const MAX_GOAL: usize = 120;
+const MAX_TEXT: usize = 200;
+const MAX_PROOF: usize = 500;
+
+/// What a member told of a job in one call.
+#[derive(Debug, Clone)]
+pub struct Told {
+    /// The chat of the call and the turn that runs there.
+    pub chat: String,
+    pub turn: String,
+    pub by: TurnBy,
+    pub goal: String,
+    pub total: Option<u32>,
+    /// All parts, with what the host found of each proof in `found`. Of a part
+    /// that is not proven to be missing, `None` stands for unchecked.
+    pub parts: Vec<CrewWorkPart>,
+    pub next: Wish,
+    /// Only with [`Wish::Wait`].
+    pub wait_ms: Option<u64>,
+    /// One sentence for the person.
+    pub why: Option<String>,
+}
+
+/// Who began the turn of a call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TurnBy {
+    /// `words` are what the member quotes of this message to start, change or
+    /// stop a job. They have to be in it: who makes this has looked.
+    Person {
+        words: Option<String>,
+    },
+    /// A routine or another start of the host, which is no round.
+    Host,
+    Round,
+}
+
+/// Whose chat a call came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seat {
+    pub member_id: String,
+    pub hire: i64,
+    pub group_id: Option<String>,
+}
+
+/// The job as it stands after the call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Heard {
+    pub work: Work,
+    /// Parts the member no longer named. They count as open.
+    pub left_out: Vec<String>,
+}
+
+/// Why a call changed nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkRefused {
+    /// Another job goes on in the chat.
+    OneAtATime,
+    /// Only the person's words stop a job or change how much it is.
+    NeedsWords,
+    /// No part is open, so there is nothing to go on with.
+    NothingOpen,
+    /// The job of this round is over.
+    Over,
+    /// Too many parts, or a text that is too long.
+    TooMuch,
+    Secret,
+}
+
+impl WorkRefused {
+    /// The code for the member's tool.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::OneAtATime => "one_at_a_time",
+            Self::NeedsWords => "needs_user_words",
+            Self::NothingOpen => "nothing_open",
+            Self::Over => "job_over",
+            Self::TooMuch => "too_much",
+            Self::Secret => "looks_like_a_secret",
+        }
+    }
+}
+
+impl Told {
+    fn words(&self) -> Option<&String> {
+        match &self.by {
+            TurnBy::Person { words } => words.as_ref(),
+            TurnBy::Host | TurnBy::Round => None,
+        }
+    }
+
+    fn check(&self) -> Result<(), WorkRefused> {
+        let parts = self.parts.iter();
+        let texts = [(Some(&self.goal), MAX_GOAL), (self.why.as_ref(), MAX_TEXT)]
+            .into_iter()
+            .chain([(self.words(), MAX_PROOF)])
+            .chain(parts.flat_map(|part| {
+                [
+                    (Some(&part.text), MAX_TEXT),
+                    (part.proof.as_ref(), MAX_PROOF),
+                ]
+            }))
+            .filter_map(|(text, max)| Some((text?, max)));
+        for (text, max) in texts {
+            if text.chars().count() > max {
+                return Err(WorkRefused::TooMuch);
+            }
+            if contains_secret(text) {
+                return Err(WorkRefused::Secret);
+            }
+        }
+        let is_countable = |total: u32| (1..=MAX_PARTS).contains(&(total as usize));
+        if self.parts.len() > MAX_PARTS || !self.total.is_none_or(is_countable) {
+            return Err(WorkRefused::TooMuch);
+        }
+        Ok(())
+    }
+}
+
+/// Changes `works`, all jobs of the chat that are not over, by one call.
+/// Answers which of them it was about, and the parts the member left out.
+pub(super) fn hear(
+    works: &mut Vec<Work>,
+    told: Told,
+    seat: &Seat,
+    now: u64,
+) -> Result<(usize, Vec<String>), WorkRefused> {
+    told.check()?;
+    let is_same_goal = |work: &Work| key(&work.goal) == key(&told.goal);
+    let is_for = |work: &Work| {
+        work.is_running() || (work.is_asking() && (told.words().is_some() || is_same_goal(work)))
+    };
+    if let Some(at) = works.iter().position(is_for) {
+        let left_out = works[at].hear(told, now)?;
+        return Ok((at, left_out));
+    }
+    if told.by == TurnBy::Round {
+        return Err(WorkRefused::Over);
+    }
+    let words = told.words().cloned();
+    // A second call of the same answer changes its card.
+    let same = |work: &Work| work.state == CrewWorkState::Offered && work.turn_id == told.turn;
+    let at = works.iter().position(same);
+    let mut work = Work {
+        id: at.map_or_else(
+            || uuid::Uuid::new_v4().to_string(),
+            |at| works[at].id.clone(),
+        ),
+        rev: 0,
+        chat_id: told.chat,
+        group_id: seat.group_id.clone(),
+        member_id: seat.member_id.clone(),
+        hire: seat.hire,
+        turn_id: told.turn,
+        goal: told.goal,
+        total: told.total,
+        parts: Vec::new(),
+        before: Vec::new(),
+        state: if words.is_some() {
+            CrewWorkState::Working
+        } else {
+            CrewWorkState::Offered
+        },
+        phase: None,
+        why: None,
+        said: None,
+        words,
+        wish: None,
+        wait_ms: None,
+        rounds: 0,
+        rounds_max: ROUNDS,
+        round_turns: Vec::new(),
+        open_round: None,
+        ended_turn: None,
+        worked_ms: 0,
+        worked_max_ms: WORK_MS,
+        working_since: None,
+        counts: Counts::default(),
+        last_look: LastLook::No,
+        next_at: None,
+        command_id: None,
+        created_at: at.map_or(now, |at| works[at].created_at),
+        changed_at: now,
+        ended_at: None,
+    };
+    work.set_parts(told.parts, true, now);
+    work.set_wish(told.next, told.wait_ms, told.why);
+    work.before = work.parts.clone();
+    let (done, of) = work_progress(&work.parts, work.total);
+    if done == of || told.next == Wish::UserStopped {
+        return Err(WorkRefused::NothingOpen);
+    }
+    for (other, old) in works.iter_mut().enumerate() {
+        if at != Some(other) {
+            old.end(CrewWorkWhy::Replaced, now);
+        }
+    }
+    let at = at.unwrap_or(works.len());
+    if at == works.len() {
+        works.push(work);
+    } else {
+        works[at] = work;
+    }
+    Ok((at, Vec::new()))
+}
+
+impl Work {
+    /// A call about this job. Without the person's words it can neither end nor
+    /// get smaller.
+    fn hear(&mut self, told: Told, now: u64) -> Result<Vec<String>, WorkRefused> {
+        let has_words = told.words().is_some();
+        let is_allowed = match told.by {
+            TurnBy::Person { .. } => has_words || key(&self.goal) == key(&told.goal),
+            TurnBy::Host => false,
+            TurnBy::Round if self.open_round.as_ref() == Some(&told.turn) => true,
+            TurnBy::Round => return Err(WorkRefused::Over),
+        };
+        if !is_allowed {
+            return Err(WorkRefused::OneAtATime);
+        }
+        let changes_total = told.total.is_some() && told.total != self.total;
+        if !has_words && (changes_total || told.next == Wish::UserStopped) {
+            return Err(WorkRefused::NeedsWords);
+        }
+        if has_words {
+            self.goal = told.goal;
+        }
+        self.total = told.total.or(self.total);
+        let left_out = self.set_parts(told.parts, has_words, now);
+        if self.parts.len() > MAX_PARTS {
+            return Err(WorkRefused::TooMuch);
+        }
+        self.set_wish(told.next, told.wait_ms, told.why);
+        if told.next == Wish::UserStopped {
+            self.end(CrewWorkWhy::Stopped, now);
+        }
+        Ok(left_out)
+    }
+
+    fn set_wish(&mut self, wish: Wish, wait_ms: Option<u64>, why: Option<String>) {
+        self.wish = Some(wish);
+        self.wait_ms = wait_ms;
+        self.said = why.filter(|_| matches!(wish, Wish::AskUser | Wish::Wait | Wish::Cannot));
+    }
+
+    /// Takes the member's list. What it no longer names stays as open, unless
+    /// it `may_drop` it: a part that was done, and in a job without a number
+    /// any part. Answers those.
+    fn set_parts(&mut self, told: Vec<CrewWorkPart>, may_drop: bool, now: u64) -> Vec<String> {
+        let mut parts: Vec<CrewWorkPart> = Vec::with_capacity(told.len());
+        for mut part in told {
+            if find(&parts, &part.text).is_some() {
+                continue;
+            }
+            if part.done {
+                part.found.get_or_insert(CrewWorkFound::Unchecked);
+                part.done = part.found != Some(CrewWorkFound::Missing);
+            }
+            let done_at = find(&self.before, &part.text).and_then(|before| before.done_at);
+            part.done_at = part.done.then(|| done_at.unwrap_or(now));
+            parts.push(part);
+        }
+        let mut left_out = Vec::new();
+        for old in &self.before {
+            let counts = old.done || self.total.is_none();
+            if !may_drop && counts && find(&parts, &old.text).is_none() {
+                left_out.push(old.text.clone());
+                parts.push(CrewWorkPart {
+                    text: old.text.clone(),
+                    done: false,
+                    proof: None,
+                    found: None,
+                    done_at: None,
+                });
+            }
+        }
+        self.parts = parts;
+        left_out
+    }
+}
+
+/// The part named `text`, whatever its case and spaces.
+pub(super) fn find<'a>(parts: &'a [CrewWorkPart], text: &str) -> Option<&'a CrewWorkPart> {
+    let text = key(text);
+    parts.iter().find(|part| key(&part.text) == text)
+}
+
+fn key(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    words.join(" ").to_lowercase()
+}
+
+#[cfg(test)]
+#[path = "told_tests.rs"]
+mod tests;

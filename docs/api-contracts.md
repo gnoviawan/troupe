@@ -2504,8 +2504,8 @@ over answers as it is.
 - `rounds` is 5, 10 or 25, counted from here on, and only read with `go_on`. Without it a work gets
   10, or keeps what is left of the rounds it had. Each `go_on` allows 3 more hours of work.
 - A chat has one work that is `working` or `waiting`. `go_on` on another one is
-  `CREW_WORK_OTHER_RUNS` with the one that goes on in `err.details.work`. A new offer ends the ones
-  that nobody answered, as `replaced`.
+  `CREW_WORK_OTHER_RUNS` with the one that goes on in `err.details.work`. A new offer and `go_on`
+  end the others that nobody answered, as `replaced`.
 - The same command sent again, also after a host restart, starts nothing twice.
 - An offer or a halted work that nobody answers for 7 days ends as `declined`.
 - Errors: `VALIDATION_ERROR`, `not_found`, `CREW_WORK_CHANGED`, `CREW_WORK_OTHER_RUNS`,

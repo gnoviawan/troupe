@@ -1,0 +1,111 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! What a member's call does to the jobs of its chat.
+
+use super::*;
+use crate::crew::rooms::works::tests::{by_words, new_work, part, seat, seen, told};
+use crate::crew::rooms::works::TurnEnd;
+
+const CHAT: &str = "chat";
+
+fn offered(turn: &str) -> Told {
+    told(CHAT, turn, TurnBy::Person { words: None })
+}
+
+fn call(works: &mut Vec<Work>, told: Told) -> Result<(usize, Vec<String>), WorkRefused> {
+    hear(works, told, &seat("ana", 1), 0)
+}
+
+fn refusal(works: &[Work], told: Told) -> WorkRefused {
+    call(&mut works.to_vec(), told).unwrap_err()
+}
+
+#[test]
+fn only_the_words_of_the_person_start_a_job_without_a_press() {
+    let started = new_work(told(CHAT, "answer", by_words()));
+    assert_eq!(started.state, CrewWorkState::Working);
+    assert_eq!(started.words.as_deref(), Some("until you have all three"));
+    for by in [TurnBy::Person { words: None }, TurnBy::Host] {
+        let offer = new_work(told(CHAT, "answer", by));
+        assert_eq!(offer.state, CrewWorkState::Offered);
+    }
+}
+
+#[test]
+fn a_new_offer_replaces_a_halted_job_and_not_a_running_one() {
+    let mut works = vec![new_work(told(CHAT, "first", by_words()))];
+    let mut other = offered("second");
+    other.goal = "Another job".to_string();
+    assert_eq!(refusal(&works, other.clone()), WorkRefused::OneAtATime);
+
+    works[0].turn_over(TurnEnd::HandOffLimit, 0);
+    assert_eq!(works[0].state, CrewWorkState::Halted);
+    let (at, _) = call(&mut works, other.clone()).unwrap();
+    assert_eq!(works[at].state, CrewWorkState::Offered);
+    let replaced = (CrewWorkState::Ended, Some(CrewWorkWhy::Replaced));
+    assert_eq!((works[0].state, works[0].why), replaced);
+
+    // The same answer calls again: its card changes, there is no second one.
+    let mut open = works.split_off(1);
+    other.parts.push(part("Four", false));
+    call(&mut open, other).unwrap();
+    assert_eq!((open.len(), open[0].parts.len()), (1, 4));
+}
+
+#[test]
+fn without_the_persons_words_a_job_neither_ends_nor_gets_smaller() {
+    let mut works = vec![new_work(told(CHAT, "answer", by_words()))];
+    works[0].begin_round("round");
+    let round = |parts: Vec<CrewWorkPart>| Told {
+        parts,
+        ..told(CHAT, "round", TurnBy::Round)
+    };
+    let mut fewer = round(vec![seen("One")]);
+    fewer.total = Some(1);
+    assert_eq!(refusal(&works, fewer), WorkRefused::NeedsWords);
+    let mut stop = round(vec![seen("One")]);
+    stop.next = Wish::UserStopped;
+    assert_eq!(refusal(&works, stop), WorkRefused::NeedsWords);
+
+    let (_, left_out) = call(&mut works, round(vec![seen("TWO")])).unwrap();
+    assert_eq!(left_out, ["One", "Three"]);
+    let done: Vec<bool> = works[0].parts.iter().map(|part| part.done).collect();
+    assert_eq!(done, [true, false, false]);
+    // A second call of the round is compared with the start of the round.
+    let all = vec![seen("One"), seen("Two"), part("Three", false)];
+    assert!(call(&mut works, round(all)).unwrap().1.is_empty());
+
+    let mut two = told(CHAT, "message", by_words());
+    (two.total, two.parts) = (Some(2), vec![seen("One"), seen("Two")]);
+    call(&mut works, two).unwrap();
+    assert_eq!((works[0].total, works[0].parts.len()), (Some(2), 2));
+    let mut stop = told(CHAT, "message", by_words());
+    stop.next = Wish::UserStopped;
+    call(&mut works, stop).unwrap();
+    assert_eq!(works[0].why, Some(CrewWorkWhy::Stopped));
+}
+
+#[test]
+fn a_part_whose_proof_is_missing_is_not_done() {
+    let mut told = offered("answer");
+    told.parts[0].found = Some(CrewWorkFound::Missing);
+    told.parts.push(part("Four", true));
+    let work = new_work(told);
+    assert!(!work.parts[0].done);
+    let unchecked = (true, Some(CrewWorkFound::Unchecked));
+    assert_eq!((work.parts[3].done, work.parts[3].found), unchecked);
+}
+
+#[test]
+fn a_call_that_makes_no_job_is_refused() {
+    let mut done = offered("answer");
+    done.parts = vec![seen("One")];
+    assert_eq!(refusal(&[], done), WorkRefused::NothingOpen);
+    let mut many = offered("answer");
+    many.parts = (0..21).map(|n| part(&n.to_string(), false)).collect();
+    assert_eq!(refusal(&[], many), WorkRefused::TooMuch);
+    let mut secret = offered("answer");
+    secret.parts[0].proof = Some("https://ana:hunter22@example.com/list".to_string());
+    assert_eq!(refusal(&[], secret), WorkRefused::Secret);
+    let round = told(CHAT, "round", TurnBy::Round);
+    assert_eq!(refusal(&[], round), WorkRefused::Over);
+}

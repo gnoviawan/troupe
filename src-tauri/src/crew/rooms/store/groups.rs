@@ -69,7 +69,8 @@ impl RoomStore {
             "SELECT group_id FROM entry WHERE group_id IS NOT NULL
              UNION SELECT group_id FROM request WHERE group_id IS NOT NULL
              UNION SELECT group_id FROM group_read
-             UNION SELECT group_id FROM file WHERE message_id IS NULL",
+             UNION SELECT group_id FROM file WHERE message_id IS NULL
+             UNION SELECT group_id FROM work WHERE group_id IS NOT NULL",
         )?;
         let groups = query.query_map([], |row| row.get(0))?.collect();
         groups

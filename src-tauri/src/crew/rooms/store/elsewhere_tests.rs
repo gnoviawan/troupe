@@ -414,6 +414,7 @@ fn a_store_from_before_the_mark_opens_and_an_older_host_reads_it_after() {
             "entry.only_files INTEGER 1",
             "entry.waits_for TEXT 0",
             "entry.waits_in_json TEXT 0",
+            "entry.work_id TEXT 0",
             "entry.working INTEGER 0"
         ]
     );

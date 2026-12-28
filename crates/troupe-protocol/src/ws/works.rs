@@ -2,8 +2,9 @@
 //! card under the answer that began it, and a press on one of its buttons.
 //!
 //! The sets of words here grow. Each reads a word it does not know as
-//! `unknown`, which the host never sends. Such a card still says how far the
-//! job is, and [`CrewWork::answers`] says which buttons it has.
+//! `unknown`. The host itself has such a word only when a newer one kept the
+//! job. The card still says how far the job is, and [`CrewWork::answers`] says
+//! which buttons it has.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

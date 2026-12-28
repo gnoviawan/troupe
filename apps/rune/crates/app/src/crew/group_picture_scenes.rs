@@ -7,7 +7,7 @@ use super::group_file_scenes::{GROUP, file, picture, with_files};
 use super::room_scenes::{message, show, turn};
 use crate::State;
 
-const SHELF: &[u8] = include_bytes!("scene-shelf.png");
+pub(super) const SHELF: &[u8] = include_bytes!("scene-shelf.png");
 const SALES: &[u8] = include_bytes!("scene-sales.png");
 const RECEIPT: &[u8] = include_bytes!("scene-receipt.png");
 const ICON: &[u8] = include_bytes!("scene-icon.png");

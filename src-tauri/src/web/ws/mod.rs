@@ -84,6 +84,7 @@ mod crew_offers;
 mod crew_rooms;
 mod crew_routines;
 mod crew_steps;
+mod crew_works;
 mod devices;
 mod http_invoke;
 mod push;

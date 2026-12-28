@@ -130,6 +130,9 @@ pub(super) fn handle_watch(id: String, payload: &Value, env: &HandlerEnv) -> WsR
             if group.is_some() || scope == crate::crew::rooms::watch::GROUPS_SCOPE {
                 return watch_rooms(id, &scope, group, &crew, env);
             }
+            if scope == crate::crew::rooms::works::WORKS_SCOPE {
+                return super::crew_works::watch_works(id, env);
+            }
             let of_automations = [
                 crate::crew::routine_watch::ROUTINES_SCOPE,
                 crate::crew::initiative::INITIATIVE_SCOPE,
@@ -214,7 +217,7 @@ fn watch_rooms(
     watch_reply(id, kind, scope, subscribed)
 }
 
-fn watch_reply(
+pub(super) fn watch_reply(
     id: String,
     kind: WatchKind,
     scope: &str,
