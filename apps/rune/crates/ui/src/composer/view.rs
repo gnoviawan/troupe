@@ -24,7 +24,7 @@ use super::actions::{add_button, send_button, send_hint};
 pub use super::attachments::picture;
 use super::attachments::{attachments, drop_overlay};
 pub use super::glyphs::STOP;
-pub use super::input::{chat_field_style, phone_newline};
+pub use super::input::phone_newline;
 use super::input::{field, field_font, history_hint, placeholder_line, resuming_line, suggestion_hint};
 use super::menu::{Item, Section};
 use super::menu_view::menu_surface;
@@ -82,9 +82,6 @@ pub struct Hooks<S> {
     /// The composer's laid-out width in points, after layout: below [`NARROW_PX`] it lays the
     /// toolbar out as React's narrow mode does.
     pub measured: OnWidth<S>,
-    /// The field's laid-out width in points, after layout. Prompt recall reads it to tell a
-    /// soft-wrapped line from the first and last visual line.
-    pub field_width: OnWidth<S>,
     pub paste: OnPaste<S>,
     pub pick: OnPick<S>,
     pub hover: OnIndex<S>,
@@ -126,7 +123,6 @@ impl<S> Clone for Hooks<S> {
             key: self.key.clone(),
             history: self.history.clone(),
             measured: self.measured.clone(),
-            field_width: self.field_width.clone(),
             paste: self.paste.clone(),
             pick: self.pick.clone(),
             hover: self.hover.clone(),

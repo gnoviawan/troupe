@@ -11,8 +11,9 @@ use rune::{El, Key, KeyEvent, Mods, col, el, row, text, text_input};
 use theme::Tokens;
 use theme::icons as i;
 use ui::ThinBar as _;
+use ui::base::bubble::BUBBLE_TEXT;
 use ui::composer::field::{Trigger, TriggerKind, trigger};
-use ui::composer::view::{STOP, card_surface, chat_field_style, phone_newline};
+use ui::composer::view::{STOP, card_surface, phone_newline};
 use ui::overlay::FieldMenu;
 use ui::overlay::menu::{MENU_HIGHLIGHT, PANEL_PAD, PANEL_ROW_PX, PANEL_ROW_RADIUS, panel_label};
 use ui::paint::pad;
@@ -172,7 +173,7 @@ fn field(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom,
     let placeholder =
         if phone { format!("Message {}", group.name) } else { format!("Message {} · @ to ask someone", group.name) };
     let (changed, keys, submit) = (group.id.clone(), group.id.clone(), group.id.clone());
-    let input = text_input(&room.draft, if phone { TEXT_BASE } else { chat_field_style() })
+    let input = text_input(&room.draft, if phone { TEXT_BASE } else { BUBBLE_TEXT })
         .key(FIELD)
         .label(format!("Message {}", group.name))
         .placeholder(placeholder, c.muted_foreground)

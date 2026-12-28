@@ -86,6 +86,63 @@ fn a_closed_session_is_persisted_before_its_transcript_is_freed() {
     assert!(!state.tool_calls.contains_key("s1"));
 }
 
+/// #3570: an open tab showed only the error, without the chat's messages.
+#[test]
+fn a_crashed_chat_keeps_its_transcript_while_a_tab_shows_it() {
+    let message =
+        json!({ "id": "u1", "role": "user", "blocks": [], "streaming": false, "timestamp": 1 });
+    let mut state = state(
+        json!({ "s1": session("s1", json!({ "status": "error" })) }),
+        json!({ "s1": [message] }),
+        json!({}),
+    );
+    let close = json!({ "_onSessionClosed": { "agentId": "agent-1", "sessionId": "s1" } });
+    state.book.open_chat_tabs.insert("s1".into());
+    let effects = apply(&mut state, close.clone());
+    assert_eq!(persist_then_drop(&effects, "s1").1, None, "{effects:?}");
+    assert_eq!(state.messages["s1"].len(), 1);
+
+    state.book.open_chat_tabs.clear();
+    let effects = apply(&mut state, close);
+    assert!(persist_then_drop(&effects, "s1").1.is_some(), "no tab shows it");
+}
+
+/// #3652: the tab of a project off screen kept nothing, and a closed tab freed nothing.
+#[test]
+fn a_stopped_chat_keeps_its_transcript_until_its_last_tab_in_any_project_closes() {
+    let message =
+        json!({ "id": "u1", "role": "user", "blocks": [], "streaming": false, "timestamp": 1 });
+    let kept_after_tab_closes = |fields: Value| {
+        let mut state = state(
+            json!({ "s1": session("s1", fields) }),
+            json!({ "s1": [message] }),
+            json!({}),
+        );
+        state.book.chat_tabs_anywhere.insert("s1".into());
+        let close = json!({ "_onSessionClosed": { "agentId": "agent-1", "sessionId": "s1" } });
+        let effects = apply(&mut state, close);
+        assert_eq!(persist_then_drop(&effects, "s1").1, None, "a tab off screen shows it");
+        state.book.chat_tabs_anywhere.clear();
+        apply(&mut state, json!({ "chatTabsClosed": "s1" }));
+        state.messages.contains_key("s1")
+    };
+    assert!(!kept_after_tab_closes(json!({})), "a stopped chat");
+    assert!(!kept_after_tab_closes(json!({ "status": "error" })), "a crashed chat");
+    let failed_launch = json!({ "status": "error", "launchConfigId": "claude" });
+    assert!(kept_after_tab_closes(failed_launch), "its prompt exists nowhere else");
+}
+
+#[test]
+fn a_live_chat_keeps_its_transcript_when_its_tab_closes() {
+    let mut state = state(
+        json!({ "s1": session("s1", json!({})) }),
+        json!({ "s1": [] }),
+        json!({}),
+    );
+    apply(&mut state, json!({ "chatTabsClosed": "s1" }));
+    assert!(state.messages.contains_key("s1"));
+}
+
 #[test]
 fn a_disconnect_persists_an_empty_chat_before_freeing_it() {
     let mut state = state(

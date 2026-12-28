@@ -278,6 +278,8 @@ impl State {
     /// Open a chat inside the Crew shell, without adding a Code workspace tab.
     pub fn open_crew_chat(&mut self, session_id: &str) {
         self.chat_open_asked(session_id);
+        // A stopped chat reopens from its history, as a press on its row in Code does.
+        self.open_stopped_chat(session_id);
         self.open_crew_page(CrewPage::Chat {
             session_id: session_id.to_owned(),
         });
@@ -289,6 +291,13 @@ impl State {
         self.in_crew()
             .then(|| self.crew.open_chat().map(str::to_owned))
             .flatten()
+    }
+
+    /// Whether Crew comes back to this stopped chat without opening it again, so that its messages
+    /// stay: a member's page shows them at once, and Crew's own page waits while Code shows.
+    pub(crate) fn crew_keeps_chat(&self, session: &str) -> bool {
+        let page = matches!(&self.crew.crew_page, CrewPage::Chat { session_id } if session_id == session);
+        page || self.crew_home_member(session).is_some()
     }
 
     fn active_code_tab_id(&self) -> Option<String> {

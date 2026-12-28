@@ -1242,7 +1242,7 @@ fn block_text(block: &Value) -> &str {
 
 /// True for a text block whose text is absent or empty (the renderer ignores
 /// such a chunk when it would open a new bubble).
-fn is_empty_text_block(block: &Value) -> bool {
+pub(crate) fn is_empty_text_block(block: &Value) -> bool {
     is_text_block(block) && block_text(block).is_empty()
 }
 

@@ -481,7 +481,7 @@ impl State {
         let session = self.sessions.get(&session_id);
         let live = session.is_some_and(|session| {
             session.status == SessionStatus::Active
-                && self.agent_status.get(&session.agent_id) == Some(&json!("connected"))
+                && self.agent_ready(&session.agent_id)
         });
         if live && self.prepared_launch_is_current(key, &session_id) {
             return Some(session_id);
@@ -675,3 +675,7 @@ impl State {
 #[cfg(test)]
 #[path = "warm_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "warm_props_tests.rs"]
+mod props_tests;

@@ -41,6 +41,9 @@ export type RelayClientAdmission =
   | 'address_too_many_channels'
   | 'address_rate_limited'
 
+/** One counted open, compact enough for a WebSocket attachment (16 KiB) at full budgets. */
+export type RelayOpen = [atMs: number, clientClass: RelayClientClass, address: string | null]
+
 /** Bound on tracked addresses; idle entries are swept when it is reached. */
 const MAX_TRACKED_ADDRESSES = 4096
 
@@ -75,6 +78,7 @@ export class RelayClientAdmissions {
   }
   private readonly addresses = new Map<string, Bucket>()
   private readonly channels = new Map<string, RelayClientOrigin>()
+  private recent: RelayOpen[] = []
 
   /** Whether one more channel from `origin` may open now. Read-only. */
   check(origin: RelayClientOrigin, nowMs: number): RelayClientAdmission {
@@ -92,20 +96,45 @@ export class RelayClientAdmissions {
 
   /** Count an admitted channel against its budgets until `release`. */
   admit(channelId: string, origin: RelayClientOrigin, nowMs: number): void {
+    this.hold(channelId, origin, nowMs)
+    this.countOpen([nowMs, origin.clientClass, origin.address], nowMs)
+  }
+
+  /** Opens still inside the rate window, for `restoreOpens` after hibernation. */
+  recentOpens(nowMs: number): RelayOpen[] {
+    const cutoff = nowMs - RELAY_CLIENT_OPEN_WINDOW_MS
+    this.recent = this.recent.filter(([atMs]) => atMs > cutoff)
+    return this.recent
+  }
+
+  restoreOpens(opens: RelayOpen[], nowMs: number): void {
+    for (const open of opens) this.countOpen(open, nowMs)
+  }
+
+  /** Occupy a slot without counting an open: the channel was admitted before hibernation. */
+  hold(channelId: string, origin: RelayClientOrigin, nowMs: number): void {
     this.channels.set(channelId, origin)
-    const cls = this.classes[origin.clientClass]
-    cls.open.add(channelId)
-    cls.opens.push(nowMs)
-    if (origin.clientClass === 'anonymous' && origin.address !== null) {
-      let bucket = this.addresses.get(origin.address)
-      if (!bucket) {
-        if (this.addresses.size >= MAX_TRACKED_ADDRESSES) this.sweep(nowMs)
-        bucket = new Bucket()
-        this.addresses.set(origin.address, bucket)
-      }
+    for (const bucket of this.buckets(origin.clientClass, origin.address, nowMs)) {
       bucket.open.add(channelId)
-      bucket.opens.push(nowMs)
     }
+  }
+
+  private countOpen(open: RelayOpen, nowMs: number): void {
+    const [atMs, clientClass, address] = open
+    this.recentOpens(nowMs).push(open)
+    for (const bucket of this.buckets(clientClass, address, nowMs)) bucket.opens.push(atMs)
+  }
+
+  private buckets(clientClass: RelayClientClass, address: string | null, nowMs: number): Bucket[] {
+    const cls = this.classes[clientClass]
+    if (clientClass !== 'anonymous' || address === null) return [cls]
+    let bucket = this.addresses.get(address)
+    if (!bucket) {
+      if (this.addresses.size >= MAX_TRACKED_ADDRESSES) this.sweep(nowMs)
+      bucket = new Bucket()
+      this.addresses.set(address, bucket)
+    }
+    return [cls, bucket]
   }
 
   release(channelId: string): void {

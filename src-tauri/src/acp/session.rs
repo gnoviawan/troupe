@@ -1172,6 +1172,8 @@ mod tests;
 
 #[cfg(test)]
 mod replay_import_tests;
+#[cfg(test)]
+mod replay_window_props_tests;
 
 #[cfg(test)]
 mod subagents_tests;

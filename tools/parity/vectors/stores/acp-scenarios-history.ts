@@ -6,6 +6,7 @@
 // `tick` step: the replay window closes on a timer the step does not wait for.
 import type { Scenario } from '../record'
 import { AGENT, ev, message } from './acp-fixtures'
+import { effort, modelOption, permission, speed } from './acp-scenarios-picks'
 
 const NUL = '\u0000'
 const GEMINI = { id: 'gemini', name: 'Gemini', command: 'gemini-acp' }
@@ -54,6 +55,33 @@ function live(capabilities: unknown, extra: Record<string, unknown> = {}) {
 const LOADS = { loadSession: true }
 const RESUMES = { sessionCapabilities: { resume: {} } }
 const PROJECTS = [{ id: 'p1', name: 'Work', path: '/work' }]
+
+/** What the chat last ran on, and what the agent opens it on. */
+const OWN = {
+  configOptions: [modelOption('m2'), effort('high'), speed('fast'), permission('auto')]
+}
+const DEFAULTS = { configOptions: [modelOption(), effort(), speed(), permission()] }
+/** The pick made last in another chat of the agent. */
+const ELSEWHERE = { modelId: 'm1', configValues: { model: 'm1', perm: 'auto' } }
+const optionsUpdate = (configOptions: unknown[]) =>
+  ev('_onConfigOptionsUpdate', { agentId: AGENT, sessionId: 's1', configOptions })
+const NATIVE = (currentModelId: string, currentModeId: string) => ({
+  modes: { currentModeId, availableModes: [{ id: 'ask' }, { id: 'code' }] },
+  models: {
+    currentModelId,
+    availableModels: [
+      { modelId: 'm1', name: 'M1' },
+      { modelId: 'm2', name: 'M2' }
+    ]
+  }
+})
+const reopened = (extra: Record<string, unknown> = {}, own: Record<string, unknown> = OWN) => ({
+  payloads: { s1: payload({}, own) },
+  agentReplies: [DEFAULTS],
+  composerOptions: ELSEWHERE,
+  projects: PROJECTS,
+  ...extra
+})
 
 export const historyScenarios: Scenario[] = [
   {
@@ -529,5 +557,38 @@ export const historyScenarios: Scenario[] = [
       open({ mcpServers: [{ type: 'stdio', name: 'x', command: 'x', args: [], env: [] }] }),
       tick
     ]
+  },
+  {
+    name: 'history_open_puts_the_chat_back_on_its_own_model_and_values',
+    context: reopened(),
+    initial: live(LOADS),
+    steps: [open(), tick, optionsUpdate(OWN.configOptions), tick]
+  },
+  {
+    name: 'history_open_puts_a_resumed_chat_back_on_its_native_model',
+    context: reopened(
+      { agentReplies: [NATIVE('m1', 'ask')], composerOptions: { modelId: 'm1' } },
+      NATIVE('m2', 'code')
+    ),
+    initial: live(RESUMES),
+    steps: [open(), tick]
+  },
+  {
+    name: 'history_open_keeps_the_agents_model_when_the_chats_is_gone',
+    context: reopened({}, { configOptions: [{ ...modelOption('m0') }, effort('high')] }),
+    initial: live(LOADS),
+    steps: [open(), tick, optionsUpdate([modelOption('m2'), effort()]), tick]
+  },
+  {
+    name: 'history_open_with_a_refused_model_sends_no_values',
+    context: reopened({ configReplies: [{ reject: 'no such model' }] }),
+    initial: live(LOADS),
+    steps: [open(), tick, optionsUpdate([modelOption('m2'), effort()]), tick]
+  },
+  {
+    name: 'history_open_of_a_running_turn_leaves_its_model_alone',
+    context: reopened({ agentReplies: [{ reject: 'ACP_REOPEN_TURN_ACTIVE: running' }] }),
+    initial: live(LOADS),
+    steps: [open(), tick, optionsUpdate(OWN.configOptions), tick]
   }
 ]

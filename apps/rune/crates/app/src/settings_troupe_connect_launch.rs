@@ -749,6 +749,7 @@ impl State {
                 worktree: None,
                 handoff: None,
                 replaces: None,
+                saved: None,
             });
             self.troupe_connect_begin_repo_prep(
                 seq,
@@ -775,6 +776,7 @@ impl State {
             worktree: None,
             handoff: None,
             replaces: None,
+            saved: None,
         });
         self.troupe_connect.waiting_workspace_launch = Some(WaitingWorkspaceLaunch {
             seq,
