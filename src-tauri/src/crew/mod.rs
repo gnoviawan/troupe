@@ -18,7 +18,9 @@
 //! stopped crew chat reopens in its member's home, or in the parked folder
 //! of a member who was let go ([`reopen`]). Chat lists keep a member's chats
 //! apart from quick chats ([`listing`]). The member's MCP server list is
-//! resolved on launch and saved on its chat for host reopens.
+//! resolved on launch and saved on its chats for host reopens. What is
+//! changed for the member reaches each open chat before its next turn
+//! ([`picks`]).
 //!
 //! A member's routines are automations in its scope
 //! (`crate::automation::routines`); [`routine_chat`] starts their turns
@@ -39,6 +41,7 @@ pub mod requests;
 pub mod chat;
 pub mod draft;
 mod failed_opens;
+mod given;
 mod gone;
 mod harmless;
 pub mod host_tools;
@@ -53,6 +56,7 @@ pub mod model;
 pub mod memory;
 pub mod offers;
 mod open_agents;
+pub(crate) mod picks;
 pub mod place;
 pub mod post;
 pub mod reopen;

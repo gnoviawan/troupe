@@ -1645,6 +1645,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-about-abilities-empty", crew::about_abilities_empty_scene),
             ("crew-about-brain", crew::about_brain_scene),
             ("crew-about-brain-none", crew::about_brain_none_scene),
+            ("crew-about-brain-other-ai", crew::about_brain_other_ai_scene),
             ("crew-about-brain-signed-out", crew::about_brain_signed_out_scene),
             ("crew-about-job-full", crew::about_job_full_scene),
             ("crew-about-memory", crew::about_memory_scene),

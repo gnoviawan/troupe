@@ -15,7 +15,8 @@ use crate::acp::manager::AgentLaunch;
 use crate::acp::{AcpManager, AntigravitySignInCheck, CodexSignInCheck, SignInCheck};
 
 /// The provider of the managed Account a caller runs on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Provider {
     Claude,
     Codex,
@@ -136,7 +137,7 @@ impl Provider {
 
     /// Write `account_id` as the chat's own Account, so the limit supervisor
     /// moves the chat alone.
-    pub(super) async fn pin(
+    pub(crate) async fn pin(
         self,
         acp: &AcpManager,
         project_id: &str,

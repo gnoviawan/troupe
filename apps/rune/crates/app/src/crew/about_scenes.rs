@@ -74,6 +74,13 @@ pub fn brain_scene(s: &mut State) {
     super::about_saved::saved_for_scene(s, "mia", false);
 }
 
+/// `--scene crew-about-brain-other-ai`: another AI was picked, and Mia's own chat is on the old one.
+pub fn brain_other_ai_scene(s: &mut State) {
+    mia(s, AboutTab::Brain);
+    brain(s);
+    s.session.composer.namespaces.insert("crew-mia".into(), "config:second-assistant".into());
+}
+
 /// `--scene crew-about-brain-signed-out`: the AI Mia thinks with needs a sign-in.
 pub fn brain_signed_out_scene(s: &mut State) {
     mia(s, AboutTab::Brain);

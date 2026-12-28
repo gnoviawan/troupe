@@ -78,7 +78,7 @@ pub(super) struct MemberUpsertPayload {
 pub(super) async fn handle_crew_member_upsert(
     id: String,
     payload: &Value,
-    acp: &AcpManager,
+    acp: &Arc<AcpManager>,
     refusal: Option<WsReply>,
 ) -> WsReply {
     let parsed: MemberUpsertPayload =
@@ -100,9 +100,7 @@ pub(super) async fn handle_crew_member_upsert(
     let member = store.state().member(&member_id).cloned();
     if result.is_ok() {
         if let Some(member) = member {
-            if let Some(chat) = member.chat_id.as_deref() {
-                crate::crew::chat::save_member_apps(acp, &member, chat).await;
-            }
+            crate::crew::picks::member_changed(acp, &store, &member).await;
         }
     }
     view_reply(id, result, "crew_member_upsert")

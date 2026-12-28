@@ -82,6 +82,7 @@ pub struct CrewStore {
     last_hire: Mutex<u64>,
     committed_view: Mutex<CrewView>,
     pub(super) asking: Asking,
+    pub(super) given: super::given::GivenChats,
     listeners: Mutex<Vec<Listener>>,
     /// Fields because the store that tests share has room for all of them.
     pub(super) max_members: usize,
@@ -143,6 +144,7 @@ impl CrewStore {
         let committed_view = Mutex::new(build_view(&state, &homes, &read_only, asks));
         Self {
             asking,
+            given: super::given::GivenChats::open(data_dir, &state),
             committed_view,
             requests: super::requests::RequestStore::open(data_dir),
             path,

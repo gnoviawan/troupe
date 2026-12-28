@@ -242,12 +242,7 @@ impl AcpManager {
         agent: &AgentId,
         chat: &SessionId,
     ) -> Result<Option<AskRules>, String> {
-        // The host keeps no launch of a sub-agent's own agent.
-        let claude = match self.agent_launch(agent) {
-            Some(launch) => is_claude_agent_acp(&launch.config),
-            None => self.agent_config_id(agent).as_deref() == Some("acp-registry:claude-acp"),
-        };
-        if !claude {
+        if !self.is_claude(agent) {
             return Ok(None);
         }
         let tx = self.command_tx(agent)?;
@@ -259,8 +254,22 @@ impl AcpManager {
         .map(Some)
     }
 
+    /// Whether `agent` is Claude, which takes ask rules and a new session in
+    /// place of a live one.
+    pub(crate) fn is_claude(&self, agent: &AgentId) -> bool {
+        // The host keeps no launch of a sub-agent's own agent.
+        match self.agent_launch(agent) {
+            Some(launch) => is_claude_agent_acp(&launch.config),
+            None => self.agent_config_id(agent).as_deref() == Some("acp-registry:claude-acp"),
+        }
+    }
+
     /// What the agent of `chat` does in the background.
-    async fn background_work_of(&self, agent: &AgentId, chat: &SessionId) -> BackgroundWork {
+    pub(super) async fn background_work_of(
+        &self,
+        agent: &AgentId,
+        chat: &SessionId,
+    ) -> BackgroundWork {
         let Ok(tx) = self.command_tx(agent) else {
             return BackgroundWork::default();
         };
@@ -288,14 +297,9 @@ impl AcpManager {
         let mut rules = has;
         let mut starts_with = None;
         if has != wanted {
-            let mark = self.begin_in_place(agent, chat)?;
-            let picks = mark.picks.clone();
-            let kept = self.lost_in_reopen.lock().get(chat).cloned();
-            self.note_lost(chat, &picks).await?;
             let started = std::time::Instant::now();
-            match self.reopen_with(agent, chat, wanted, mark).await {
-                Ok(outcome) => {
-                    self.change_lost(chat, |lost| lost.replace_picked(&picks));
+            match self.reopen_in_place(agent, chat, wanted).await {
+                Ok(options) => {
                     log::info!(
                         "[acp] session {} reopened in {} ms to ask about {wanted:?}, was {has:?}",
                         crate::logging::redact_session_id(&chat.0),
@@ -305,15 +309,9 @@ impl AcpManager {
                         return Err(NoAskRules::Reopening);
                     }
                     rules = wanted;
-                    starts_with = outcome.config_options;
+                    starts_with = options;
                 }
                 Err(error) => {
-                    // The record still has what the session had.
-                    let kept = kept.map(|mut lost| {
-                        lost.replace_picked(&picks);
-                        lost
-                    });
-                    self.put_lost(chat, kept);
                     if !error.starts_with(ACP_SESSION_WORKING) {
                         return Err(error.into());
                     }
@@ -335,6 +333,41 @@ impl AcpManager {
         lost.get(chat).and_then(|lost| lost.mode.clone())
     }
 
+    /// Reopen the live session of `chat` on the agent that has it, with the ask
+    /// rules `rules` and what its record says now. The mode and options it had
+    /// are kept for [`Self::lost_mode`] and [`Self::set_lost_options`]. Answers
+    /// the options it starts with.
+    pub(super) async fn reopen_in_place(
+        &self,
+        agent: &AgentId,
+        chat: &SessionId,
+        rules: AskRules,
+    ) -> Result<Option<Vec<SessionConfigOption>>, String> {
+        let mark = self.begin_in_place(agent, chat)?;
+        let picks = mark.picks.clone();
+        let kept = self.lost_in_reopen.lock().get(chat).cloned();
+        self.note_lost(chat, &picks).await?;
+        match self.reopen_with(agent, chat, rules, mark).await {
+            Ok(outcome) => {
+                self.change_lost(chat, |lost| lost.replace_picked(&picks));
+                // Another reopen, which a stopped turn began, is not over yet.
+                if self.ask_rules_of(agent, chat).await? != Some(rules) {
+                    self.doubt_opened_apps(agent, chat);
+                }
+                Ok(outcome.config_options)
+            }
+            Err(error) => {
+                // The record still has what the session had.
+                let kept = kept.map(|mut lost| {
+                    lost.replace_picked(&picks);
+                    lost
+                });
+                self.put_lost(chat, kept);
+                Err(error)
+            }
+        }
+    }
+
     async fn reopen_with(
         &self,
         agent: &AgentId,
@@ -349,11 +382,16 @@ impl AcpManager {
         gate_resume_session(&caps)?;
         let additional_directories =
             filter_additional_directories(&caps, &recipe.cwd, &recipe.additional_directories);
-        let saved = self.mcp_servers_for_chat(&chat.0, Some(agent)).await;
+        let apps = self.member_apps(&chat.0);
+        let saved = match &apps {
+            Some(apps) => Some(self.servers_of_apps(&chat.0, apps, Some(agent)).await),
+            None => self.mcp_servers_for_chat(&chat.0, Some(agent)).await,
+        };
         let tx = self.command_tx(agent)?;
         let (mcp_servers, token) = self
             .prepare_reopen_mcp(agent, &chat.0, &caps, saved.or(recipe.mcp_servers))
             .await?;
+        let opening = self.begin_opening(agent, chat, apps);
         let outcome = send_command(&tx, |reply| AcpCommand::ResumeSession {
             session_id: chat.clone(),
             cwd: recipe.cwd,
@@ -365,6 +403,7 @@ impl AcpManager {
         })
         .await;
         self.settle_reopen_plan_token(&chat.0, token.as_deref(), reached_agent(&outcome));
+        self.end_opening(agent, chat, opening, &outcome);
         outcome
     }
 
@@ -483,7 +522,7 @@ impl AcpManager {
 
     /// Set the options a reopen in place lost. `now` is what the session starts
     /// with, where that is known.
-    async fn set_lost_options(
+    pub(super) async fn set_lost_options(
         &self,
         agent: &AgentId,
         chat: &SessionId,
