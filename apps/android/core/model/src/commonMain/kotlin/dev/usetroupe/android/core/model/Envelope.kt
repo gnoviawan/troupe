@@ -68,13 +68,11 @@ sealed interface WsReply : WsServerFrame {
 data class WsError(
     val code: WsErrorCode,
     val message: String,
-    /** Set on `project_busy`: the live entities bound to the project. */
-    val details: ProjectBusyDetails? = null,
-)
-
-/** `err.details` of a `project_busy` refusal (`payloads.rs` `ProjectBusyDetails`). */
-@Serializable
-data class ProjectBusyDetails(val sessions: List<String>, val terminals: List<String>)
+    /** Shaped by [code], and newer computers add shapes, so any JSON is read: a refusal that cannot be read looks like no answer at all. */
+    val details: JsonElement? = null,
+) {
+    override fun toString(): String = "WsError($code, $message)"
+}
 
 /**
  * A session log or host control event (`frames.rs` `WsEvent`). [sid] is `null` and [seq]

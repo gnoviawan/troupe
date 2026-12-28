@@ -815,5 +815,8 @@ fn hold_real_folders(root: &Path, dir: &Path) -> std::io::Result<Vec<std::fs::Fi
     Ok(held)
 }
 
+// Its links are Unix ones.
+#[cfg(all(test, unix))]
+mod path_props_tests;
 #[cfg(test)]
 mod tests;

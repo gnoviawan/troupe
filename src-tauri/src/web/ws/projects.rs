@@ -79,9 +79,29 @@ pub(super) async fn handle_create_session(
             "a quick chat cannot be ephemeral",
         );
     }
-    // A quick chat never uses a client cwd. The host mints
-    // `~/.troupe/quick-chats/<id>` and the session runs there.
-    let prepared_quick = if quick {
+    // A new quick chat never uses a client cwd. The host mints
+    // `~/.troupe/quick-chats/<id>` and the session runs there. An in-chat
+    // agent switch sends the chat's current folder instead: the new session
+    // keeps that folder (and its files) when it is a real quick-chat folder.
+    let reuse_quick = quick && !parsed.cwd.trim().is_empty();
+    let prepared_quick = if reuse_quick {
+        match crate::acp::quick_chat::existing_chat_dir(&parsed.cwd) {
+            Ok(found) => {
+                info!(
+                    target: "termul::web::ws",
+                    "create_session: a quick chat continues in its folder"
+                );
+                Some(found)
+            }
+            Err(message) => {
+                warn!(
+                    target: "termul::web::ws",
+                    "create_session: quick chat folder cannot be reused: {message}"
+                );
+                return WsReply::err(id, WsErrorCode::Unsupported, message);
+            }
+        }
+    } else if quick {
         match crate::acp::quick_chat::prepare_new_chat_dir() {
             Ok((chat_id, dir)) => Some((
                 chat_id,
@@ -162,7 +182,7 @@ pub(super) async fn handle_create_session(
     };
     // A project being removed or archived takes no new sessions.
     if registry.is_removing(&project_id) {
-        if let Some((chat_id, _)) = &prepared_quick {
+        if let Some((chat_id, _)) = prepared_quick.as_ref().filter(|_| !reuse_quick) {
             let _ = crate::acp::quick_chat::remove_chat_dir(chat_id);
         }
         warn!(
@@ -218,7 +238,8 @@ pub(super) async fn handle_create_session(
             ok_with_payload(id, &outcome)
         }
         Err(e) => {
-            if let Some((chat_id, _)) = &prepared_quick {
+            // A reused folder belongs to the chat being switched: keep it.
+            if let Some((chat_id, _)) = prepared_quick.as_ref().filter(|_| !reuse_quick) {
                 let _ = crate::acp::quick_chat::remove_chat_dir(chat_id);
             }
             acp_err_to_reply(id, e)

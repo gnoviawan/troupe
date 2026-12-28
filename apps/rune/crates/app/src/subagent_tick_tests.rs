@@ -59,6 +59,19 @@ fn running(session: &str, id: &str, ago: f64) -> Value {
     }, 20] })
 }
 
+/// Expands `session`'s agents tray: its rows, and so their timers, are on screen only then.
+fn open_tray(rt: &mut Runtime<State>, session: &str) {
+    rt.update_if(|s, tx| {
+        s.set_tray_open(session, true, tx);
+        true
+    });
+    // The rows' first frames rasterize their glyphs; let them pass here so the timing checks below
+    // never meet it.
+    for dt in [0.1, 0.15, 0.2, 0.2] {
+        rt.frame(dt);
+    }
+}
+
 fn elapsed(rt: &Runtime<State>, id: &str) -> Option<String> {
     let key = format!("subagent-elapsed-call-{id}");
     rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key.as_str())).and_then(|e| e.text)
@@ -70,7 +83,7 @@ fn poll(rt: &mut Runtime<State>, now: f64) -> bool {
 
 /// Milliseconds until chat-1's next timer turnover.
 fn turnover(rt: &Runtime<State>) -> u64 {
-    ui::chat::subagents::clock(&rt.state.session.chat.acp, "chat-1", ui::chat::subagents::now_ms()).1.expect("a ticking timer") as u64
+    ui::chat::agents_tray::clock(&rt.state.session.chat.acp, "chat-1", ui::chat::subagents::now_ms(), true).1.expect("a ticking timer") as u64
 }
 
 #[test]
@@ -78,6 +91,7 @@ fn a_quiet_chat_repaints_its_running_subagents_elapsed_time_each_second() {
     let mut rt = chat_at((1280.0, 800.0));
     ask(&mut rt, prompt("chat-1"));
     ask(&mut rt, running("chat-1", "a", 2_000.0));
+    open_tray(&mut rt, "chat-1");
     assert_eq!(rt.state.drawn_chats(), ["chat-1"]);
     // Start just past a turnover, so the quiet poll below cannot straddle one.
     std::thread::sleep(std::time::Duration::from_millis(turnover(&rt) + 20));
@@ -99,6 +113,7 @@ fn quick_chat_covers_the_workspace_chats_timers() {
     let mut rt = chat_at((1280.0, 800.0));
     ask(&mut rt, prompt("chat-1"));
     ask(&mut rt, running("chat-1", "a", 2_000.0));
+    open_tray(&mut rt, "chat-1");
     assert!(rt.state.subagent_clock_tick(1.0, true).1.is_some(), "the workspace chat's timer ticks");
     rt.update_if(|s, _| {
         s.install_new_chat("chat-q", "agent-1");
@@ -115,6 +130,7 @@ fn every_split_panes_chat_ticks_not_only_the_active_panes() {
     let mut rt = chat_at((1280.0, 800.0));
     ask(&mut rt, prompt("chat-1"));
     ask(&mut rt, running("chat-1", "a", 2_000.0));
+    open_tray(&mut rt, "chat-1");
     rt.update_if(|s, _| {
         s.install_new_chat("chat-2", "agent-1");
         let pane = s.session.workspace.tree().active_pane_id.clone();
@@ -139,6 +155,7 @@ fn a_subagent_whose_agent_has_no_icon_wears_bot_not_a_letter() {
     let mut rt = chat_at((1280.0, 800.0));
     ask(&mut rt, prompt("chat-1"));
     ask(&mut rt, running("chat-1", "a", 2_000.0));
+    open_tray(&mut rt, "chat-1");
     let row = rt
         .elements()
         .into_iter()
@@ -167,6 +184,7 @@ fn quick_chat_running(rt: &mut Runtime<State>) {
     rt.frame(0.2);
     ask(rt, prompt("chat-q"));
     ask(rt, running("chat-q", "q", 3_000.0));
+    open_tray(rt, "chat-q");
     assert_eq!(rt.state.drawn_chats(), ["chat-q"], "the quick chat is drawn");
     assert!(rt.state.subagent_clock_tick(1.0, true).1.is_some(), "and its timer ticks");
 }
@@ -214,6 +232,12 @@ fn the_phone_launcher_over_a_running_chat_stops_its_tick() {
     let mut rt = chat_at((390.0, 844.0));
     ask(&mut rt, prompt("chat-1"));
     ask(&mut rt, running("chat-1", "a", 2_000.0));
+    // The phone's sheet shows the rows (and their timers) while it is open.
+    rt.update_if(|s, _| {
+        s.open_agents_sheet("chat-1");
+        true
+    });
+    rt.frame(0.1);
     assert_eq!(rt.state.drawn_chats(), ["chat-1"], "the phone shows the chat");
     assert!(rt.state.subagent_clock_tick(1.0, true).1.is_some(), "and its timer ticks");
     rt.update_if(|s, _| {
@@ -232,6 +256,7 @@ fn a_hidden_window_stops_the_tick_until_it_shows_again() {
     let mut rt = chat_at((1280.0, 800.0));
     ask(&mut rt, prompt("chat-1"));
     ask(&mut rt, running("chat-1", "a", 2_000.0));
+    open_tray(&mut rt, "chat-1");
     poll(&mut rt, 1.0);
     rt.frame(0.2);
     rt.set_live_visible(false);
@@ -257,7 +282,7 @@ fn a_hidden_window_stops_the_tick_until_it_shows_again() {
 
 /// The web client's CPU canvas refuses a frame only the GPU draws and leaves the last one up
 /// (`rune::render::cpu_boot::Scene::needs_gpu`). A turn that runs subagents shows the composer's
-/// beam, the rows' spinners and timers and the status pill for as long as they run: one frame it
+/// glow, the rows' spinners and timers and the status pill for as long as they run: one frame it
 /// refused froze the page on the frame before Send until they all ended (#2523).
 #[test]
 fn the_cpu_canvas_draws_a_chat_while_its_subagents_run() {
@@ -266,13 +291,14 @@ fn the_cpu_canvas_draws_a_chat_while_its_subagents_run() {
     ask(&mut rt, prompt("chat-1"));
     ask(&mut rt, running("chat-1", "a", 2_000.0));
     ask(&mut rt, running("chat-1", "b", 1_000.0));
+    open_tray(&mut rt, "chat-1");
     for _ in 0..20 {
         rt.frame(0.05);
     }
     assert!(elapsed(&rt, "a").is_some(), "the running row is on screen");
     assert!(
-        rt.elements().iter().any(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.ends_with("-beam"))),
-        "the running turn's composer shows its beam"
+        rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some("esc to stop")),
+        "the running turn's composer is lit"
     );
     // The web build keeps the chevrons upright and swaps their glyphs (`ui::chat::turn::TURNS`);
     // natively they turn in a turned layer. Count those as the web draws them.
@@ -287,4 +313,38 @@ fn the_cpu_canvas_draws_a_chat_while_its_subagents_run() {
         .fade_stops(rt.fade_stops())
         .needs_gpu();
     assert_eq!(refused, None, "the CPU canvas would leave the frame before Send up");
+}
+
+/// #2951: an OpenCode retry counting down on the "Working…" line wakes the app at each second
+/// turnover until the retry time, then stops.
+#[test]
+fn an_opencode_retry_countdown_wakes_each_second_until_the_retry() {
+    let mut rt = chat_at((1280.0, 800.0));
+    ask(&mut rt, prompt("chat-1"));
+    rt.frame(0.2);
+    assert_eq!(rt.state.drawn_chats(), ["chat-1"]);
+    assert_eq!(rt.state.subagent_clock_tick(1.0, true).1, None, "no countdown, no wake");
+
+    let at = ui::chat::subagents::now_ms() + 3_500.0;
+    rt.update_if(|s, _| {
+        let session = s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat's session");
+        session.opencode_notice = Some(model::acp::types::OpencodeNotice {
+            retry_attempt: Some(1.0),
+            retry_at: Some(at),
+            ..Default::default()
+        });
+        true
+    });
+    let (changed, wake) = rt.state.subagent_clock_tick(1.0, true);
+    assert!(changed, "the countdown appeared: the view rebuilds");
+    let wake = wake.expect("a wake at the next turnover");
+    assert!(wake > 1.0 && wake <= 2.01, "the wake lands within the next second: {wake}");
+    assert!(!rt.state.subagent_clock_tick(1.0, true).0, "the same second: no rebuild");
+
+    rt.update_if(|s, _| {
+        let session = s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat's session");
+        session.opencode_notice = Some(model::acp::types::OpencodeNotice { retry_attempt: Some(1.0), retry_at: Some(1.0), ..Default::default() });
+        true
+    });
+    assert_eq!(rt.state.subagent_clock_tick(2.0, true).1, None, "a past retry time does not wake the app");
 }

@@ -12,7 +12,7 @@ use rune::{El, TextEdit, col, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
 use ui::settings::{Heading, Layout, StatusTone, card, described, empty_state, filter, group, group_with_meta, letter_tile, section, status_word, toned_notice};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TITLE_LG};
 use ui::{Button, ButtonSize, ButtonVariant, Switch};
 
 use crate::State;
@@ -322,7 +322,7 @@ fn server_card(s: &State, t: &'static Tokens, server: &Object) -> El {
     let probing = s.mcp_flag(&s.session.chat.acp.mcp_probing, &id);
     let open = id.clone();
     let name = text(name_of(server).to_owned())
-        .font(sans(14.0, 500.0, 20.0))
+        .font(TEXT_SM_MEDIUM)
         .color(if on { c.foreground } else { c.muted_foreground })
         .single_line()
         .truncate()
@@ -333,12 +333,12 @@ fn server_card(s: &State, t: &'static Tokens, server: &Object) -> El {
         .focusable(true)
         .on_press(move |s: &mut State| s.open_mcp_detail(&open));
     let head = row().key("head").w_full().gap(10.0).items_center().child(letter_tile(t, name_of(server), 32.0)).child(name).child(switch(t, server));
-    let target = text(rules::target(server).to_owned()).font(mono(12.0, 400.0, 16.0)).color(c.secondary_foreground).wrap().min_h(32.0).max_lines(2).key("target");
+    let target = text(rules::target(server).to_owned()).font(MONO_XS).color(c.secondary_foreground).wrap().min_h(32.0).max_lines(2).key("target");
     let mut foot = row().key("foot").w_full().h(24.0).gap(8.0).items_center().child(status_word(t, "status", tone(status.tone), status.label, status.pending));
     if status.tone == Tone::Success
         && let Some(tools) = s.session.chat.acp.mcp_tools.get(&id).and_then(Value::as_array)
     {
-        foot = foot.child(text(format!("· {}", rules::tool_count(tools.len()))).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line());
+        foot = foot.child(text(format!("· {}", rules::tool_count(tools.len()))).font(TEXT_XS).color(c.muted_foreground).single_line());
     }
     foot = foot.child(rune::el().key("spacer").grow(1.0));
     if on && probe == Some("authRequired") {
@@ -351,7 +351,6 @@ fn server_card(s: &State, t: &'static Tokens, server: &Object) -> El {
                 .disabled(connecting)
                 .build(t)
                 .key("connect")
-                .h(24.0)
                 .on_press(move |s: &mut State| s.connect_mcp(&target)),
         );
     }
@@ -364,7 +363,6 @@ fn server_card(s: &State, t: &'static Tokens, server: &Object) -> El {
                 .icon(glyph("RefreshCw"))
                 .build(t)
                 .key("retry")
-                .h(24.0)
                 .on_press(move |s: &mut State| s.acp_step(Event::ProbeMcpServer(target.clone()))),
         );
     }
@@ -396,7 +394,7 @@ fn detail_row(t: &Tokens, key: &str, label: &str, value: El, action: Option<El>)
         .py(10.0)
         .gap(12.0)
         .items_center()
-        .child(text(label).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).w(96.0))
+        .child(text(label).font(TEXT_XS).color(c.muted_foreground).w(96.0))
         .child(value.min_w(0.0).grow(1.0));
     if let Some(action) = action {
         r = r.child(action);
@@ -423,20 +421,20 @@ fn detail(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> Vec<El
         .gap(6.0)
         .items_center()
         .child(rune::icon(glyph("ArrowLeft"), 14.0).color(c.secondary_foreground).a11y_hidden())
-        .child(text("MCP servers").font(sans(12.0, 500.0, 16.0)).color(c.secondary_foreground))
+        .child(text("MCP servers").font(TEXT_XS_MEDIUM).color(c.secondary_foreground))
         .on_press(|s: &mut State| s.mcp_ui.detail = None);
     let word = if on && status.tone == Tone::Success { format!("{} · offered to new chats", status.label) } else { status.label.to_owned() };
     let title = col()
         .key("title")
         .min_w(0.0)
         .grow(1.0)
-        .child(text(name_of(server).to_owned()).font(sans(20.0, 500.0, 28.0)).color(c.foreground).single_line().truncate().role("heading"))
+        .child(text(name_of(server).to_owned()).font(TITLE_LG).color(c.foreground).single_line().truncate().role("heading"))
         .child(status_word(t, "status", tone(status.tone), &word, status.pending));
     let mut top = col().key("mcp-detail-top").w_full().gap(16.0).items_stretch().child(back).child(
         row().key("identity").w_full().gap(12.0).items_center().child(letter_tile(t, name_of(server), 40.0)).child(title).child(switch(t, server)),
     );
     if let Some(name) = server.get("catalog").and_then(|c| c.get("name")).and_then(Value::as_str) {
-        top = top.child(text(format!("From the catalog · {name}")).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground));
+        top = top.child(text(format!("From the catalog · {name}")).font(TEXT_XS).color(c.muted_foreground));
     }
     let small = |label: &str, icon: Option<&str>| {
         let mut b = Button::new(label.to_owned()).variant(ButtonVariant::Secondary).size(ButtonSize::Xs);
@@ -493,7 +491,7 @@ fn detail(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> Vec<El
                 ),
         );
     }
-    let mono_value = |v: &str| text(v.to_owned()).font(mono(12.0, 400.0, 16.0)).color(c.foreground).wrap();
+    let mono_value = |v: &str| text(v.to_owned()).font(MONO_XS).color(c.foreground).wrap();
     let mut rows = vec![
         detail_row(t, "transport", "Transport", mono_value(rules::transport_of(server)), None),
         detail_row(t, "target", if remote { "URL" } else { "Command" }, mono_value(rules::target(server)), None),
@@ -518,10 +516,9 @@ fn detail(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> Vec<El
                 .disabled(connecting)
                 .build(t)
                 .key("disconnect")
-                .h(24.0)
                 .on_press(move |s: &mut State| s.disconnect_mcp(&target))
         });
-        rows.push(detail_row(t, "sign-in", "Sign-in", text(sign_in).font(sans(12.0, 400.0, 16.0)).color(c.foreground), disconnect));
+        rows.push(detail_row(t, "sign-in", "Sign-in", text(sign_in).font(TEXT_XS).color(c.foreground), disconnect));
     }
     connection.push(card(t, "connection-card", rows));
     let target = id.clone();
@@ -540,8 +537,8 @@ fn detail(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> Vec<El
                 .key("words")
                 .min_w(0.0)
                 .grow(1.0)
-                .child(text("Remove server").font(sans(12.0, 500.0, 16.0)).color(c.foreground))
-                .child(text("New chats stop offering its tools. You can undo it for a few seconds.").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap()),
+                .child(text("Remove server").font(TEXT_XS_MEDIUM).color(c.foreground))
+                .child(text("New chats stop offering its tools. You can undo it for a few seconds.").font(TEXT_XS).color(c.muted_foreground).wrap()),
         )
         .child(
             Button::new("Remove")
@@ -574,7 +571,7 @@ fn tools(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> El {
     let probe = s.probe_status(id);
     let list = s.session.chat.acp.mcp_tools.get(id).and_then(Value::as_array);
     let note = |body: String| {
-        row().key("tools-note").w_full().px(16.0).py(12.0).radius(8.0).fill(c.card).border(1.0, c.border).child(text(body).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap())
+        row().key("tools-note").w_full().px(16.0).py(12.0).radius(8.0).fill(c.card).border(1.0, c.border).child(text(body).font(TEXT_XS).color(c.muted_foreground).wrap())
     };
     let Some(list) = list.filter(|l| !l.is_empty()) else {
         let empty = if !on {
@@ -631,10 +628,10 @@ fn tools(s: &State, t: &'static Tokens, server: &Object, phone: bool) -> El {
                     .py(10.0)
                     .gap(12.0)
                     .items_start()
-                    .child(text(field(tool, "name")).font(mono(12.0, 400.0, 16.0)).color(c.foreground).single_line().truncate().w(176.0));
+                    .child(text(field(tool, "name")).font(MONO_XS).color(c.foreground).single_line().truncate().w(176.0));
                 let description = field(tool, "description");
                 if !description.is_empty() {
-                    r = r.child(text(description).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0));
+                    r = r.child(text(description).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0));
                 }
                 r
             })

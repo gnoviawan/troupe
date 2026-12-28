@@ -22,7 +22,7 @@
 
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
-import { WS_PROTOCOL_VERSION } from '../../../src/shared/types/web-protocol.types.ts'
+import { WS_PROTOCOL_VERSION } from '../../../src/shared/types/generated/protocol.ts'
 import type { AppHandle } from './launch.ts'
 
 export interface StoredAgentConfig {

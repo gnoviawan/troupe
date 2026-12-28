@@ -41,20 +41,37 @@ impl McpClient for RmcpClient {
         tool: &'a str,
         arguments: Map<String, Value>,
     ) -> BoxFuture<'a, Result<CallOutcome, McpFailure>> {
-        async move {
-            let connection = open(server, cwd).await?;
-            let redactor = Redactor::new(server, connection.bearer.as_deref());
-            let called = call_on(&connection.service, tool, arguments).await;
-            let _ = connection.service.cancel().await;
-            match called {
-                Ok(outcome) => Ok(CallOutcome {
-                    response: redactor.response(outcome.response),
-                    ..outcome
-                }),
-                Err(failure) => Err(redactor.failure(failure)),
-            }
-        }
-        .boxed()
+        call(server, cwd, tool, arguments, false).boxed()
+    }
+
+    fn call_read_tool<'a>(
+        &'a self,
+        server: &'a McpServerConfig,
+        cwd: Option<&'a Path>,
+        tool: &'a str,
+        arguments: Map<String, Value>,
+    ) -> BoxFuture<'a, Result<CallOutcome, McpFailure>> {
+        call(server, cwd, tool, arguments, true).boxed()
+    }
+}
+
+async fn call(
+    server: &McpServerConfig,
+    cwd: Option<&Path>,
+    tool: &str,
+    arguments: Map<String, Value>,
+    only_read: bool,
+) -> Result<CallOutcome, McpFailure> {
+    let connection = open(server, cwd).await?;
+    let redactor = Redactor::new(server, connection.bearer.as_deref());
+    let called = call_on(&connection.service, tool, arguments, only_read).await;
+    let _ = connection.service.cancel().await;
+    match called {
+        Ok(outcome) => Ok(CallOutcome {
+            response: redactor.response(outcome.response),
+            ..outcome
+        }),
+        Err(failure) => Err(redactor.failure(failure)),
     }
 }
 
@@ -154,6 +171,10 @@ impl Redactor {
 
 fn schema_of(tool: Tool) -> ToolSchema {
     ToolSchema {
+        read_only: tool
+            .annotations
+            .as_ref()
+            .is_some_and(|a| a.read_only_hint == Some(true)),
         name: tool.name.to_string(),
         description: tool.description.map(|d| d.to_string()),
         input_schema: Value::Object((*tool.input_schema).clone()),
@@ -176,11 +197,13 @@ pub(crate) async fn list_on<S: Service<RoleClient>>(
 /// follow-up round. A JSON-RPC error from the server is a tool error, so the
 /// node's `error` edge can route it like an `isError` result, except rmcp's
 /// refusal to send an `InputRequiredResult` over a protocol older than
-/// MRTR's, which is still a request for user input.
+/// MRTR's, which is still a request for user input. With `only_read` a tool
+/// the listing does not mark as read-only is not called.
 pub(crate) async fn call_on<S: Service<RoleClient>>(
     service: &RunningService<RoleClient, S>,
     tool: &str,
     arguments: Map<String, Value>,
+    only_read: bool,
 ) -> Result<CallOutcome, McpFailure> {
     let tools = list_on(service).await?;
     let schema = tools
@@ -188,6 +211,9 @@ pub(crate) async fn call_on<S: Service<RoleClient>>(
         .find(|t| t.name == tool)
         .cloned()
         .ok_or(McpFailure::UnknownTool)?;
+    if only_read && !schema.read_only {
+        return Err(McpFailure::NotReadOnly);
+    }
     let params = CallToolRequestParams::new(tool.to_string()).with_arguments(arguments);
     let response = match service.call_tool_once(params).await {
         Ok(CallToolResponse::Complete(result)) => ToolResponse::Complete {

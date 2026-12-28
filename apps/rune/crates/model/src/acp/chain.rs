@@ -219,7 +219,7 @@ impl State {
 /// host's row with every field it has, `id` set to its session id, and the defaults
 /// `fromPersistedSessionSummary` applies (`agentId` from `runtimeAgentId` or empty, the
 /// `config:` namespace as `agentConfigId`, the untitled title, an empty `projectId`,
-/// `discovered` for an empty log, `kind` only for a quick chat). None for a row with no id.
+/// `discovered` for an empty log, `kind` only for a quick or crew chat). None for a row with no id.
 #[must_use]
 pub fn index_entry_from_summary(row: &Value) -> Option<Object> {
     let mut entry = row.as_object()?.clone();
@@ -245,7 +245,7 @@ pub fn index_entry_from_summary(row: &Value) -> Option<Object> {
         let empty = ["messageCount", "toolCount", "lastSeq"].iter().all(|key| entry.get(*key).and_then(Value::as_f64) == Some(0.0));
         entry.insert("discovered".into(), Value::Bool(empty));
     }
-    if entry.get("kind").and_then(Value::as_str) != Some("quick") {
+    if !matches!(entry.get("kind").and_then(Value::as_str), Some("quick" | "crew")) {
         entry.remove("kind");
     }
     Some(entry)

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useQuickChatStore } from '@/stores/quick-chat-store'
 import { resetShellLayoutStoreForTests, useShellLayoutStore } from '@/stores/shell-layout-store'
-import { openChangesTab } from './column-tab-focus'
+import { openChangesTab, revealQuickNotes } from './column-tab-focus'
 
 const { mockLog } = vi.hoisted(() => ({ mockLog: vi.fn() }))
 
@@ -45,5 +46,19 @@ describe('openChangesTab', () => {
         message: 'openChangesTab: show Changes in the right panel for project p1'
       })
     )
+  })
+})
+
+describe('revealQuickNotes', () => {
+  it('shows Notes in a quick chat once, then leaves the toggle to the caller', () => {
+    resetShellLayoutStoreForTests()
+    useShellLayoutStore.setState({ status: 'ready' })
+    expect(revealQuickNotes()).toBe(false)
+    useQuickChatStore.setState({ view: { mode: 'chat', sessionId: 'quick-1' } })
+    expect(revealQuickNotes()).toBe(true)
+    expect(useShellLayoutStore.getState().sidePanelVisible).toBe(true)
+    expect(useShellLayoutStore.getState().lastColumnTabByProject.__unassigned__).toBe('notes')
+    expect(revealQuickNotes()).toBe(false)
+    useQuickChatStore.setState({ view: { mode: 'closed' } })
   })
 })

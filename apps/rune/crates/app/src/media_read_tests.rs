@@ -1,0 +1,98 @@
+use client::http::{HttpError, RawWindow};
+use client::session::block_on;
+
+use super::*;
+
+const WINDOW: usize = 2 * 1024 * 1024;
+
+/// Read `path` as the native host does, answering each window asked for with the next of
+/// `replies`. The windows asked for, and the finished read.
+fn read(path: &str, replies: Vec<Result<RawWindow, HttpError>>) -> (Vec<String>, MediaFetched) {
+    let mut replies = replies.into_iter();
+    let mut asked = Vec::new();
+    let done = block_on(read_windows(path.to_owned(), |window| {
+        asked.push(window);
+        std::future::ready(replies.next().expect("a reply for every window asked for"))
+    }));
+    (asked, done)
+}
+
+fn not_found() -> HttpError {
+    HttpError::Refused {
+        status: 404,
+        code: "NOT_FOUND".into(),
+        message: "missing".into(),
+    }
+}
+
+#[test]
+fn a_large_file_is_read_in_windows_and_joined() {
+    let (asked, done) = read(
+        "/p/clip.mp4",
+        vec![
+            Ok(RawWindow::Part(vec![1; WINDOW])),
+            Ok(RawWindow::Part(vec![2; 3])),
+        ],
+    );
+    assert_eq!(
+        asked,
+        vec![
+            "/fs/raw?path=%2Fp%2Fclip.mp4&offset=0&length=2097152",
+            "/fs/raw?path=%2Fp%2Fclip.mp4&offset=2097152&length=2097152",
+        ]
+    );
+    assert_eq!(
+        done,
+        (
+            "/p/clip.mp4".to_owned(),
+            Ok([vec![1; WINDOW], vec![2; 3]].concat())
+        )
+    );
+}
+
+#[test]
+fn a_file_an_exact_number_of_windows_long_ends_on_416() {
+    let (asked, done) = read(
+        "/p/clip.mp4",
+        vec![
+            Ok(RawWindow::Part(vec![1; WINDOW])),
+            Ok(RawWindow::Part(vec![2; WINDOW])),
+            Ok(RawWindow::PastEnd),
+        ],
+    );
+    assert_eq!(
+        asked,
+        vec![
+            "/fs/raw?path=%2Fp%2Fclip.mp4&offset=0&length=2097152",
+            "/fs/raw?path=%2Fp%2Fclip.mp4&offset=2097152&length=2097152",
+            "/fs/raw?path=%2Fp%2Fclip.mp4&offset=4194304&length=2097152",
+        ]
+    );
+    assert_eq!(
+        done,
+        (
+            "/p/clip.mp4".to_owned(),
+            Ok([vec![1; WINDOW], vec![2; WINDOW]].concat())
+        )
+    );
+}
+
+#[test]
+fn a_200_is_the_whole_file_even_one_window_long() {
+    let (asked, done) = read("/p/a.png", vec![Ok(RawWindow::Whole(vec![7; WINDOW]))]);
+    assert_eq!(
+        asked,
+        vec!["/fs/raw?path=%2Fp%2Fa.png&offset=0&length=2097152"]
+    );
+    assert_eq!(done, ("/p/a.png".to_owned(), Ok(vec![7; WINDOW])));
+}
+
+#[test]
+fn a_failed_later_window_fails_the_read() {
+    let (asked, done) = read(
+        "/p/clip.mp4",
+        vec![Ok(RawWindow::Part(vec![1; WINDOW])), Err(not_found())],
+    );
+    assert_eq!(asked.len(), 2);
+    assert_eq!(done, ("/p/clip.mp4".to_owned(), Err(not_found())));
+}

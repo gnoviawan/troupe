@@ -33,6 +33,7 @@ fn claude_chat() -> Runtime<State> {
             config_id: "claude".into(),
             cwd: "/work".into(),
             send: ui::composer::Send::Text { text: String::new() },
+            saved: None,
         };
         s.install_launched_chat(CHAT, "agent-1", &launch);
         s.session.workspace.step(model::workspace::Event::AddAgentChatTab(CHAT.into(), None));
@@ -146,6 +147,7 @@ fn two_chats_each_keep_their_own_cancel_then_switch() {
             config_id: "claude".into(),
             cwd: "/work".into(),
             send: ui::composer::Send::Text { text: String::new() },
+            saved: None,
         };
         s.install_launched_chat("chat-2", "agent-1", &launch);
         true
@@ -263,15 +265,16 @@ fn a_reopened_switched_chat_opens_its_continuation_with_the_whole_transcript() {
     rt.frame(0.1);
     let marker = json!([{ "id": "switch:seq-3", "seq": 3, "fromConfigId": "claude", "toConfigId": "gemini",
         "newSessionId": "new", "summaryText": "", "timestamp": 3 }]);
-    let reads = |s: &State| calls(s, WsRequestType::GetSessionPayload).into_iter().map(|(_, p)| p["sessionId"].clone()).collect::<Vec<_>>();
-    assert_eq!(reads(&rt.state), [json!("old")], "the tab reopens through the model's history read");
-    answer(&mut rt, WsRequestType::GetSessionPayload, payload("old", "claude", marker));
+    let reads = |s: &State, kind| calls(s, kind).into_iter().map(|(_, p)| p["sessionId"].clone()).collect::<Vec<_>>();
+    let (tail, full) = (WsRequestType::GetSessionPayloadTail, WsRequestType::GetSessionPayload);
+    assert_eq!(reads(&rt.state, tail), [json!("old")], "the tab reopens through the model's history read");
+    answer(&mut rt, tail, payload("old", "claude", marker));
     settle(&mut rt);
-    assert_eq!(reads(&rt.state), [json!("old"), json!("new")], "the walk reads the continuation");
-    answer(&mut rt, WsRequestType::GetSessionPayload, payload("new", "gemini", json!([])));
+    assert_eq!(reads(&rt.state, full), [json!("new")], "the walk reads the continuation");
+    answer(&mut rt, full, payload("new", "gemini", json!([])));
     settle(&mut rt);
-    assert_eq!(reads(&rt.state).len(), 3, "then opens it");
-    answer(&mut rt, WsRequestType::GetSessionPayload, payload("new", "gemini", json!([])));
+    assert_eq!(reads(&rt.state, tail), [json!("old"), json!("new")], "then opens it");
+    answer(&mut rt, tail, payload("new", "gemini", json!([])));
     settle(&mut rt);
     let spawns = calls(&rt.state, WsRequestType::SpawnAgent);
     assert_eq!(spawns.last().map(|(_, p)| p["config"]["configId"].clone()), Some(json!("gemini")), "on the agent it ended with");

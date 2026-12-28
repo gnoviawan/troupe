@@ -11,21 +11,21 @@ tooltip line remains.
 
 Upstream issue: drafted in Troupe's R4c report, not filed yet.
 ---
- crates/rune/src/a11y/roles/catalog.rs | 2 +-
+ crates/rune-el/src/a11y/roles/catalog.rs | 2 +-
  1 file changed, 1 insertion(+), 1 deletion(-)
 
-diff --git a/crates/rune/src/a11y/roles/catalog.rs b/crates/rune/src/a11y/roles/catalog.rs
-index d687ad2..2880d3a 100644
---- a/crates/rune/src/a11y/roles/catalog.rs
-+++ b/crates/rune/src/a11y/roles/catalog.rs
-@@ -157,7 +157,7 @@ pub(crate) const ROLES: &[RoleSpec] = &[
+diff --git a/crates/rune-el/src/a11y/roles/catalog.rs b/crates/rune-el/src/a11y/roles/catalog.rs
+index 572db4c..eff2380 100644
+--- a/crates/rune-el/src/a11y/roles/catalog.rs
++++ b/crates/rune-el/src/a11y/roles/catalog.rs
+@@ -156,7 +156,7 @@ pub(super) const ROLES_DATA: [RoleSpec; ROLES_LEN] = [
      RoleSpec::role("grid", Role::Grid).aria_container(),
      RoleSpec::new("none", AkRole::Omit),
      RoleSpec::role("img", Role::Image),
 -    RoleSpec::role("tooltip", Role::Tooltip),
 +    RoleSpec::role("tooltip", Role::Tooltip).aria_container(),
      RoleSpec::role("canvas", Role::Canvas),
-     RoleSpec::role("document", Role::Document),
+     RoleSpec::role("document", Role::Document).aria_container(),
      RoleSpec::role("figure", Role::Figure).container("figure"),
 -- 
 2.43.0

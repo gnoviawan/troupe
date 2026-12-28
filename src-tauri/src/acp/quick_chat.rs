@@ -156,6 +156,26 @@ pub fn prepare_new_chat_dir() -> Result<(String, PathBuf), String> {
     Ok((id, locked))
 }
 
+/// The id and canonical folder of the existing quick chat `client_cwd` names.
+///
+/// An in-chat agent switch moves a quick chat to a new session. The new session
+/// keeps working in the same folder, so the files the chat made stay with it.
+/// The path must be exactly one existing chat folder under the root.
+pub fn existing_chat_dir(client_cwd: &str) -> Result<(String, String), String> {
+    let root = quick_chats_root()?;
+    let trimmed = client_cwd.trim();
+    if trimmed.is_empty() || !claims_quick_root(&root, trimmed) {
+        return Err("that folder is not a quick chat folder".to_string());
+    }
+    let id = chat_id_from_client_path(&root, trimmed)?;
+    let cwd = cwd_for_quick_session(&id)?;
+    log::info!(
+        "[quick-chat] folder reused chat_id={}",
+        redact_session_id(&id)
+    );
+    Ok((id, cwd))
+}
+
 /// The canonical folder for `chat_id`, or an error when it is missing or escapes.
 pub fn cwd_for_quick_session(chat_id: &str) -> Result<String, String> {
     let root = quick_chats_root()?;

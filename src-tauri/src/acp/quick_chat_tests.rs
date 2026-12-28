@@ -328,3 +328,40 @@ async fn deleting_an_older_unassigned_chat_keeps_its_original_folder() {
     );
     let _ = fs::remove_dir_all(store);
 }
+
+#[tokio::test]
+async fn an_agent_switch_reuses_the_folder_and_the_last_delete_removes_it() {
+    let (_root, _guard) = temp_root("switch-root");
+    let (chat_id, dir) = prepare_new_chat_dir().expect("host creates the folder");
+    fs::write(dir.join("notes.md"), "kept").unwrap();
+
+    // The switch sends the chat's folder; the host finds the same chat.
+    let (reused_id, reused_cwd) = existing_chat_dir(&display_path(&dir)).expect("folder reused");
+    assert_eq!(reused_id, chat_id);
+    assert_eq!(reused_cwd, display_path(&dir));
+
+    // A path that is not one real chat folder is refused.
+    assert!(existing_chat_dir("").is_err());
+    assert!(existing_chat_dir(&format!("{}/../..", dir.display())).is_err());
+    assert!(existing_chat_dir(&dir.join("missing").display().to_string()).is_err());
+
+    let store = store_dir("switch");
+    let persistence = SessionPersistence::open(store.join("store")).await.unwrap();
+    persistence
+        .register_quick_session(registration("sess-before", &dir), chat_id.clone())
+        .await
+        .unwrap();
+    persistence
+        .register_quick_session(registration("sess-after", &dir), reused_id)
+        .await
+        .unwrap();
+
+    persistence.delete_session("sess-before").await.unwrap();
+    assert!(
+        dir.join("notes.md").exists(),
+        "the switched-to session still uses the folder"
+    );
+    persistence.delete_session("sess-after").await.unwrap();
+    assert!(!dir.exists(), "the last session takes the folder with it");
+    let _ = fs::remove_dir_all(store);
+}

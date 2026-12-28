@@ -14,7 +14,7 @@ use theme::Tokens;
 use troupe_protocol::ws::DeviceAccess;
 use ui::overlay::{ConfirmDialog, ConfirmVariant};
 use ui::settings::{Tone, segmented, toned_notice};
-use ui::type_::{mono, sans};
+use ui::type_::{MONO_XS, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use crate::State;
@@ -50,13 +50,13 @@ pub(crate) fn secure_context_notice(t: &Tokens) -> El {
                 .gap(2.0)
                 .child(
                     text(copy::SECURE_CONTEXT_TITLE)
-                        .font(sans(12.0, 500.0, 16.0))
+                        .font(TEXT_XS_MEDIUM)
                         .color(c.foreground)
                         .wrap(),
                 )
                 .child(
                     text(copy::SECURE_CONTEXT_DESCRIPTION)
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(c.muted_foreground)
                         .wrap(),
                 ),
@@ -82,7 +82,7 @@ pub(crate) fn pairing_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
             .child(Spinner::new().size(14.0).build(c.muted_foreground, false))
             .child(
                 text(copy::CHECKING_REMOTE_POLICY)
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(c.muted_foreground),
             );
     }
@@ -104,7 +104,7 @@ pub(crate) fn pairing_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
                     .child(icon(glyph("AlertCircle"), 16.0).color(c.muted_foreground).mt(2.0).a11y_hidden())
                     .child(
                         text(copy::ADMIN_OFF)
-                            .font(sans(12.0, 400.0, 16.0))
+                            .font(TEXT_XS)
                             .color(c.muted_foreground)
                             .wrap()
                             .grow(1.0)
@@ -114,14 +114,13 @@ pub(crate) fn pairing_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
             .child(
                 Button::new("Copy link")
                     .variant(ButtonVariant::Secondary)
-                    .size(ButtonSize::Xs)
+                    .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
                     .icon(glyph("Copy"))
                     .disabled(true)
                     .build(t)
                     .key("device-trust-pairing-copy")
                     .label("Copy server link")
-                    .w_full()
-                    .h(if phone { 44.0 } else { 32.0 }),
+                    .w_full(),
             );
     }
 
@@ -135,7 +134,7 @@ pub(crate) fn pairing_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
         .items_center()
         .justify_between()
         .gap(8.0)
-        .child(text("Access").font(sans(12.0, 500.0, 16.0)).color(c.foreground))
+        .child(text("Access").font(TEXT_XS_MEDIUM).color(c.foreground))
         .child(segmented(
             t,
             "device-trust-access",
@@ -212,7 +211,7 @@ pub(crate) fn pairing_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
                     .child(Spinner::new().size(14.0).build(c.muted_foreground, false))
                     .child(
                         text("Creating pairing code")
-                            .font(sans(12.0, 400.0, 16.0))
+                            .font(TEXT_XS)
                             .color(c.muted_foreground),
                     ),
             );
@@ -248,7 +247,7 @@ pub(crate) fn pairing_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
         panel = panel.child(
             text(origin)
                 .key("device-trust-pairing-origin")
-                .font(mono(12.0, 400.0, 16.0))
+                .font(MONO_XS)
                 .color(c.muted_foreground)
                 .wrap()
                 .w_full()
@@ -273,7 +272,7 @@ pub(crate) fn pairing_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
                     .child(
                         text(countdown)
                             .key("device-trust-pairing-countdown")
-                            .font(sans(12.0, 400.0, 16.0))
+                            .font(TEXT_XS)
                             .color(c.muted_foreground),
                     ),
             )
@@ -293,7 +292,7 @@ pub(crate) fn pairing_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
         panel = panel.child(
             text(copy::ADMIN_VIEW_ONLY)
                 .key("device-trust-pairing-view-only-notice")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .wrap()
                 .w_full()
@@ -320,7 +319,7 @@ pub(crate) fn pairing_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
             .child(icon(glyph("ShieldAlert"), 16.0).color(c.warning).mt(1.0).a11y_hidden())
             .child(
                 text(warning)
-                    .font(sans(12.0, 400.0, 16.0))
+                    .font(TEXT_XS)
                     .color(c.warning)
                     .wrap()
                     .grow(1.0)
@@ -332,13 +331,12 @@ pub(crate) fn pairing_panel(s: &State, t: &'static Tokens, phone: bool) -> El {
     panel.child(
         Button::new(if copied { "Copied" } else { "Copy link" })
             .variant(ButtonVariant::Secondary)
-            .size(ButtonSize::Xs)
+            .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
             .icon(glyph(if copied { "Check" } else { "Copy" }))
             .build(t)
             .key("device-trust-pairing-copy")
             .label("Copy server link")
             .w_full()
-            .h(if phone { 44.0 } else { 32.0 })
             .on_press(|s: &mut State, tx: &mut Tx| s.copy_pairing_link(tx)),
     )
 }
@@ -389,7 +387,7 @@ pub(crate) fn revoke_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>)
             text(err_msg)
                 .key("device-revoke-dialog-error")
                 .role("alert")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(t.colors.destructive)
                 .wrap(),
         );
@@ -428,7 +426,7 @@ pub(crate) fn access_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>)
             text(err_msg)
                 .key("device-access-dialog-error")
                 .role("alert")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(t.colors.destructive)
                 .wrap(),
         );

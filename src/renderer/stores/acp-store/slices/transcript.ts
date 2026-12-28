@@ -35,10 +35,11 @@ import { wireBlocksToDisplay } from '@/lib/skills-wire-reverse'
 import { parseSubagentUpdate } from '@/lib/subagent-update'
 import { useChatActivityStore } from '@/stores/chat-activity-store'
 import { dismissSettledChildApprovals } from '../child-approvals'
-import { forgetComposerSession, persistComposerOptions } from '../composer-options'
+import { forgetComposerSession, noteOwnPick, persistComposerOptions } from '../composer-options'
 import {
   acceptsSessionTranscriptEvents,
   cacheOptionsFromSession,
+  creationValuesFor,
   dropHiddenTranscriptTurns,
   dropPlanForSession,
   dropRecordKey,
@@ -53,12 +54,26 @@ import {
   SWITCH_SPLICE_ID_PREFIX,
   sessionTurnBusy,
   toolIntervened,
-  trimLiveToolCalls,
   withCommands,
   writeOptionsCacheFromSession
 } from '../helpers'
-import { forgetHistoryHead, isHistoryHeadLoaded, noteHistoryHead } from '../history-head'
+import {
+  forgetDurableHistory,
+  forgetHistoryHead,
+  hostHeadSeq,
+  isHistoryHeadLoaded,
+  noteDurableHistory,
+  noteHistoryHead
+} from '../history-head'
 import { useAcpStore } from '../index'
+import {
+  _resetBackfilledCallsForTesting,
+  dropCallsBefore,
+  forgetBackfilledCalls,
+  pageToolCalls,
+  prependToolCalls,
+  trimSessionToolCalls
+} from '../older-tool-calls'
 import { withRateLimit } from '../rate-limit'
 import { forgetRegistryMcpServers } from '../registry-mcp-fingerprints'
 import {
@@ -76,10 +91,13 @@ import {
   MAX_COMMIT_MESSAGE_RESPONSE_CHARS,
   MAX_TERMINAL_ASSIST_RESPONSE_CHARS,
   nextSeq,
+  noteOtherPromptTurn,
+  otherPromptTurns,
   persistSession,
   rejectBugReportCollector,
   rejectCommitMessageCollector,
   rejectTerminalAssistCollector,
+  sendNowCalls,
   terminalAssistCollectors
 } from '../shared-state'
 import { appendSubagentChunk, withSubagentIngest } from '../subagent-transcript'
@@ -108,7 +126,14 @@ function sameOpencodeNotice(
 ): boolean {
   if (left == null && right == null) return true
   if (left == null || right == null) return false
-  return left.compaction === right.compaction && left.retryAttempt === right.retryAttempt
+  return (
+    left.compaction === right.compaction &&
+    left.retryAttempt === right.retryAttempt &&
+    left.retryAt === right.retryAt &&
+    left.retryError === right.retryError &&
+    left.compactionReason === right.compactionReason &&
+    left.compactionError === right.compactionError
+  )
 }
 
 /** Apply one session-info marker. Absent fields keep the previous notice. */
@@ -117,24 +142,46 @@ export function nextOpencodeNotice(
   event: Pick<SessionInfoUpdateEvent, 'compaction' | 'retry'>
 ): OpenCodeSessionNotice | undefined {
   let compaction = prev?.compaction ?? null
+  let compactionReason = prev?.compactionReason
+  let compactionError = prev?.compactionError
   let retryAttempt = prev?.retryAttempt ?? null
+  let retryAt = prev?.retryAt
+  let retryError = prev?.retryError
   let changed = false
   if (event.compaction) {
     changed = true
-    if (event.compaction.status === 'completed') compaction = null
-    else if (event.compaction.status === 'started') compaction = 'started'
-    else if (event.compaction.status === 'failed') compaction = 'failed'
+    const status = event.compaction.status
+    if (status === 'completed') {
+      compaction = null
+      compactionReason = undefined
+      compactionError = undefined
+    } else if (status === 'started' || status === 'failed') {
+      compaction = status
+      compactionReason = event.compaction.reason || undefined
+      compactionError = status === 'failed' ? event.compaction.errorMessage || undefined : undefined
+    }
   }
   if (event.retry === null) {
     changed = true
     retryAttempt = null
+    retryAt = undefined
+    retryError = undefined
   } else if (event.retry) {
     changed = true
     retryAttempt = event.retry.attempt
+    const at = event.retry.nextRetryAt ? Date.parse(event.retry.nextRetryAt) : Number.NaN
+    retryAt = Number.isFinite(at) ? at : undefined
+    retryError = event.retry.errorMessage || undefined
   }
   if (!changed) return prev
   if (compaction == null && retryAttempt == null) return undefined
-  return { compaction, retryAttempt }
+  // Optional fields are present only when known, so a plain notice keeps its shape.
+  const next: OpenCodeSessionNotice = { compaction, retryAttempt }
+  if (retryAttempt != null && retryAt !== undefined) next.retryAt = retryAt
+  if (retryAttempt != null && retryError !== undefined) next.retryError = retryError
+  if (compaction != null && compactionReason !== undefined) next.compactionReason = compactionReason
+  if (compaction != null && compactionError !== undefined) next.compactionError = compactionError
+  return next
 }
 
 /**
@@ -672,6 +719,7 @@ export function trimLiveWindow(messages: ChatMessage[], sessionId: SessionId): C
   // the pin-cap eviction churn) — never a cold-cache/untrimmable one, whose
   // pin slot would be phantom (no cache entry to protect).
   markSessionPayloadPinned(sessionId)
+  noteDurableHistory(sessionId)
   // Count trailing streaming messages (the in-flight tail — always retained).
   let streamingCount = 0
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -689,9 +737,11 @@ export function trimLiveWindow(messages: ChatMessage[], sessionId: SessionId): C
  * The host-log cursor for one older page. A live `turn:*` or `msg-*` row
  * stores a renderer counter in `seq` and has no `hostSeq`, so it is not a
  * page cursor. Restored `snapshot:` and `user:seq-` rows keep the host
- * position on `seq`.
+ * position on `seq`, and so does a `turn:` row a host payload put first.
  */
-function pageCursor(message: ChatMessage): number | undefined {
+function pageCursor(sessionId: SessionId, message: ChatMessage): number | undefined {
+  const fromHost = hostHeadSeq(sessionId, message.id)
+  if (fromHost !== undefined) return fromHost
   const unstamped =
     message.hostSeq === undefined &&
     (message.id.startsWith('turn:') || message.id.startsWith('msg-'))
@@ -742,9 +792,9 @@ async function visiblePagePastHidden(
   head: ChatMessage,
   count: number,
   first: SessionPayload
-): Promise<ChatMessage[]> {
+): Promise<{ rows: ChatMessage[]; payload: SessionPayload }> {
   let payload = first
-  let cursor = pageCursor(head)
+  let cursor = pageCursor(sessionId, head)
   for (let hop = 0; hop < 8; hop++) {
     const anchored = olderVisibleRows(
       payload,
@@ -752,7 +802,7 @@ async function visiblePagePastHidden(
       anchorHostSeq(head, payload.messages),
       count
     )
-    if (anchored && anchored.length > 0) return anchored
+    if (anchored && anchored.length > 0) return { rows: anchored, payload }
     // The count window can be only the hidden turn. Visible rows further
     // before the head on this page are still this scroll-back.
     const rawIndex = anchorIndex(payload.messages, head.id, anchorHostSeq(head, payload.messages))
@@ -760,16 +810,16 @@ async function visiblePagePastHidden(
       rawIndex > 0
         ? dropHiddenTranscriptTurns(payload.messages.slice(0, rawIndex)).slice(-count)
         : dropHiddenTranscriptTurns(payload.messages).slice(-count)
-    if (further.length > 0) return further
-    if (payload.exhausted !== false) return []
+    if (further.length > 0) return { rows: further, payload }
+    if (payload.exhausted !== false) break
     const floor = oldestSeqBelow(payload, cursor)
-    if (floor === undefined || cursor === undefined || floor >= cursor) return []
+    if (floor === undefined || cursor === undefined || floor >= cursor) break
     const next = await loadSessionPayloadBefore(sessionId, floor, count)
-    if (!next) return []
+    if (!next) break
     cursor = floor
     payload = next
   }
-  return []
+  return { rows: [], payload }
 }
 
 /**
@@ -812,11 +862,14 @@ export function dropSessionBookkeeping(
   opts: { keepLiveSwitchLinks?: boolean } = {}
 ): void {
   backfillCounts.delete(sessionId)
+  forgetBackfilledCalls(sessionId)
   // A pending (unconfirmed) prompt command — its reconcile timer, store flag and
   // wire-turn tracking — dies with the session: nothing may resend into it.
   clearPromptReconcile(sessionId)
   activeWirePromptTurns.delete(sessionId)
   echoedWirePromptTurns.delete(sessionId)
+  otherPromptTurns.delete(sessionId)
+  sendNowCalls.delete(sessionId)
   loadingOlderSessions.delete(sessionId)
   forgetHistoryHead(sessionId)
   historySeqWatermarks.delete(sessionId)
@@ -852,6 +905,7 @@ export function dropSessionTranscriptState(
   sessionId: SessionId
 ): SessionTranscriptState {
   dropSessionBookkeeping(sessionId)
+  forgetDurableHistory(sessionId)
   for (const call of state.toolCalls[sessionId] ?? []) {
     clampedToolCallIds.delete(clampLogKey(call.toolCallId))
   }
@@ -944,6 +998,7 @@ const backfillCounts = new Map<SessionId, number>()
 /** Test-only: clear the backfill counts between tests to avoid cross-test leakage. */
 export function _resetBackfillForTesting(): void {
   backfillCounts.clear()
+  _resetBackfilledCallsForTesting()
 }
 
 /**
@@ -990,9 +1045,12 @@ function flushCoalescedTier(tier: FlushTier): void {
         messages[sessionId] = trimLiveWindow(list, sessionId)
       }
       const calls = toolCalls[sessionId]
-      if (calls && calls.length > MAX_LIVE_TOOL_CALLS) {
-        if (toolCalls === mergedToolCalls) toolCalls = { ...toolCalls }
-        toolCalls[sessionId] = trimLiveToolCalls(calls)
+      if (calls) {
+        const trimmed = trimSessionToolCalls(sessionId, calls)
+        if (trimmed !== calls) {
+          if (toolCalls === mergedToolCalls) toolCalls = { ...toolCalls }
+          toolCalls[sessionId] = trimmed
+        }
       }
     }
     if (messages === mergedMessages && toolCalls === mergedToolCalls) return merged
@@ -1100,6 +1158,79 @@ function planPatch(
   return { plans: change.plans }
 }
 
+/**
+ * The payload an older page is cut from, and the window head it ends at. Null
+ * when it could not be read: a disk or server failure must not surface as an
+ * unhandled rejection, so the reader keeps the view and can scroll up again.
+ */
+async function readOlderPayload(
+  get: () => AcpState,
+  sessionId: SessionId,
+  count: number
+): Promise<{ payload: SessionPayload; head: ChatMessage } | null> {
+  const cursorHead = get().messages[sessionId]?.[0]
+  const cursor = cursorHead ? pageCursor(sessionId, cursorHead) : undefined
+  const spliced = cursorHead ? spliceOrigin(cursorHead.id) !== null : false
+  let payload: SessionPayload | null = null
+  let hostPage: SessionPayload | null = null
+  // A stamped head that is not a switch splice asks for one older page.
+  // The page includes the anchor, so the slice below still finds it.
+  // A host with no page route returns null and the full read runs.
+  if (cursor !== undefined && !spliced) {
+    try {
+      hostPage = await loadSessionPayloadBefore(sessionId, cursor, count)
+      payload = hostPage
+      if (payload) {
+        void logFrontendError({
+          level: 'info',
+          source: 'acp.loadOlderMessages',
+          message: `Read ${payload.messages.length} transcript rows before seq ${cursor} for session ${sessionId.slice(0, 8)}…`
+        })
+      }
+    } catch (e: unknown) {
+      console.warn('[acp] loadOlderMessages: page read failed', e)
+      void logFrontendError({
+        level: 'warn',
+        source: 'acp.loadOlderMessages',
+        message: `Earlier page for session ${sessionId.slice(0, 8)}… failed; the reader can try again`
+      })
+      return null
+    }
+  }
+  if (!payload) {
+    payload = await loadSessionPayload(sessionId).catch((e: unknown) => {
+      console.warn('[acp] loadOlderMessages: payload read failed', e)
+      return null
+    })
+  }
+  if (!payload) return null
+  // A live flush can trim the head this page was cut to end at. The rows from
+  // there to the new head are then in neither, so ask again from the new head.
+  const pageMissedHead = (): boolean => {
+    const now = get().messages[sessionId]?.[0]
+    return payload === hostPage && now !== undefined && now.id !== cursorHead?.id
+  }
+  if (pageMissedHead()) return readOlderPayload(get, sessionId, count)
+  const headAtRead = get().messages[sessionId]?.[0]
+  if (headAtRead && !payloadReachesHead(payload, headAtRead)) {
+    try {
+      payload = (await reloadSessionPayloadFromHost(sessionId)) ?? payload
+    } catch {
+      void logFrontendError({
+        level: 'warn',
+        source: 'acp.loadOlderMessages',
+        message: `Host re-read for session ${sessionId.slice(0, 8)}… failed; scroll-back waits for the next scroll-up instead of paging from a stale copy`
+      })
+      return null
+    }
+  }
+  // Re-read current state after the async gap — new chunks may have arrived.
+  const head = get().messages[sessionId]?.[0]
+  if (!head) return null
+  if (pageMissedHead()) return readOlderPayload(get, sessionId, count)
+  return { payload, head }
+}
+
 export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSliceState> = (
   set,
   get
@@ -1136,59 +1267,9 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
     }
     const run = (async (): Promise<LoadOlderResult> => {
       try {
-        // Best-effort read: a disk/server failure must not surface as an
-        // unhandled promise rejection in the UI — the reader keeps the current
-        // view and can retry by scrolling up again.
-        const cursorHead = get().messages[sessionId]?.[0]
-        const cursor = cursorHead ? pageCursor(cursorHead) : undefined
-        const spliced = cursorHead ? spliceOrigin(cursorHead.id) !== null : false
-        let payload: SessionPayload | null = null
-        // A stamped head that is not a switch splice asks for one older page.
-        // The page includes the anchor, so the slice below still finds it.
-        // A host with no page route returns null and the full read runs.
-        if (cursor !== undefined && !spliced) {
-          try {
-            payload = await loadSessionPayloadBefore(sessionId, cursor, count)
-            if (payload) {
-              void logFrontendError({
-                level: 'info',
-                source: 'acp.loadOlderMessages',
-                message: `Read ${payload.messages.length} transcript rows before seq ${cursor} for session ${sessionId.slice(0, 8)}…`
-              })
-            }
-          } catch (e: unknown) {
-            console.warn('[acp] loadOlderMessages: page read failed', e)
-            void logFrontendError({
-              level: 'warn',
-              source: 'acp.loadOlderMessages',
-              message: `Earlier page for session ${sessionId.slice(0, 8)}… failed; the reader can try again`
-            })
-            return 'failed'
-          }
-        }
-        if (!payload) {
-          payload = await loadSessionPayload(sessionId).catch((e: unknown) => {
-            console.warn('[acp] loadOlderMessages: payload read failed', e)
-            return null
-          })
-        }
-        if (!payload) return 'failed'
-        const headAtRead = get().messages[sessionId]?.[0]
-        if (headAtRead && !payloadReachesHead(payload, headAtRead)) {
-          try {
-            payload = (await reloadSessionPayloadFromHost(sessionId)) ?? payload
-          } catch {
-            void logFrontendError({
-              level: 'warn',
-              source: 'acp.loadOlderMessages',
-              message: `Host re-read for session ${sessionId.slice(0, 8)}… failed; scroll-back waits for the next scroll-up instead of paging from a stale copy`
-            })
-            return 'failed'
-          }
-        }
-        // Re-read current state after the async gap — new chunks may have arrived.
-        const head = get().messages[sessionId]?.[0]
-        if (!head) return 'failed'
+        const read = await readOlderPayload(get, sessionId, count)
+        if (!read) return 'failed'
+        const { payload, head } = read
         const origin = spliceOrigin(head.id)
         let older: ChatMessage[] | null
         // Payload ids, kept only when the head anchored on its renderer seq. Only
@@ -1243,13 +1324,18 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
               count
             )
           : older
+        if (page === null) return 'failed'
+        // A page of this chat's own log. A spliced band's calls came with its splice.
+        let source = origin || crossedSeam ? null : payload
         // Hidden-only rows are not the chat head while the host still has
         // older stored messages (`exhausted: false`).
-        if (page.length === 0 && payload?.exhausted === false && !origin) {
-          page = await visiblePagePastHidden(sessionId, head, count, payload)
+        if (page.length === 0 && payload.exhausted === false && !origin) {
+          const past = await visiblePagePastHidden(sessionId, head, count, payload)
+          page = past.rows
+          source = past.payload
         }
         if (page.length === 0) {
-          if (payload?.exhausted === false && !origin) return 'loaded'
+          if (payload.exhausted === false && !origin) return 'loaded'
           // Nothing older anywhere: this head is the start of the chat.
           noteHistoryHead(sessionId, head.id)
           return 'head'
@@ -1301,9 +1387,16 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
           // prepended so the next coalesced flush keeps them (no load→trim thrash
           // while a turn streams and the reader is scrolled up).
           backfillCounts.set(sessionId, (backfillCounts.get(sessionId) ?? 0) + deduped.length)
-          return {
-            messages: { ...s.messages, [sessionId]: [...deduped, ...live] }
-          }
+          if (!spliceOrigin(deduped[0].id)) noteDurableHistory(sessionId, deduped[0])
+          const messages = { ...s.messages, [sessionId]: [...deduped, ...live] }
+          if (!source) return { messages }
+          const shown = s.toolCalls[sessionId] ?? []
+          const at = anchorIndex(source.messages, head.id, anchorHostSeq(head, source.messages))
+          const before = source.messages[at]?.seq ?? Number.POSITIVE_INFINITY
+          const older = pageToolCalls(source, deduped[0], before)
+          const calls = prependToolCalls(sessionId, shown, older)
+          if (calls === shown) return { messages }
+          return { messages, toolCalls: { ...s.toolCalls, [sessionId]: calls } }
         })
         return 'loaded'
       } finally {
@@ -1326,7 +1419,11 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
       // backfill just cleared → trimLiveWindow keeps MAX (+ in-flight tail).
       const trimmed = trimLiveWindow(list, sessionId)
       if (trimmed.length === list.length) return {}
-      return { messages: { ...s.messages, [sessionId]: trimmed } }
+      const messages = { ...s.messages, [sessionId]: trimmed }
+      const calls = s.toolCalls[sessionId]
+      if (!calls) return { messages }
+      const kept = dropCallsBefore(sessionId, calls, trimmed[0])
+      return { messages, toolCalls: { ...s.toolCalls, [sessionId]: kept } }
     })
   },
 
@@ -1413,13 +1510,11 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
       // turn active whenever the session is not already busy so the spinner,
       // stop button, and queue flush work everywhere. Do NOT clear it here:
       // `_onPromptComplete`/`scheduleTurnEnd` own the close.
-      const markTurnActive =
-        !duplicate &&
-        !sessionTurnBusy(session) &&
-        // Replayed echoes are history, not liveness proof: a dead turn's
-        // persisted open user message must not re-arm the busy flags.
-        !session.replaying &&
-        session.status !== 'closed'
+      // Replayed echoes are history, not liveness proof: a dead turn's
+      // persisted open user message must not re-arm the busy flags.
+      const live = !session.replaying && session.status !== 'closed'
+      if (live && e.turnId) noteOtherPromptTurn(e.sessionId, e.turnId)
+      const markTurnActive = !duplicate && !sessionTurnBusy(session) && live
       const message: ChatMessage = {
         id: e.turnId ? `turn:${e.turnId}` : newId('msg'),
         role: 'user',
@@ -1936,6 +2031,7 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
       }
     })
     const configId = writeOptionsCacheFromSession(set, get, e.sessionId)
+    noteOwnPick(e.sessionId, { modelId: e.models.currentModelId })
     if (configId)
       persistComposerOptions(configId, { modelId: e.models.currentModelId }, e.sessionId)
   },
@@ -1946,7 +2042,7 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
       const session = s.sessions[e.sessionId]
       if (!session) return {}
       const merged = mergeAgentConfigOptions(session.configOptions, e.configOptions, {
-        creationValues: session.creationOptionDefaults?.configValues,
+        creationValues: creationValuesFor(session, e.agentId),
         onEchoPreserved: (optionId) => {
           if (!session.creationEchoLogged?.[optionId]) preservedOptionIds.push(optionId)
         }

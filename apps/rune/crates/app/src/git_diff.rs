@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use theme::Tokens;
 use troupe_protocol::ws::WsRequestType;
 use ui::git::{glyph, hunk, split_path};
-use ui::type_::{MICRO, sans};
+use ui::type_::{TEXT_XS, TEXT_XS_MEDIUM};
 
 use crate::State;
 use crate::git::WorkingDiffView;
@@ -117,8 +117,8 @@ pub fn header(s: &State, t: &Tokens, id: &str, path: &str, staged: bool) -> El {
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
         .child(icon(glyph("FileDiff"), 13.0).color(c.muted_foreground))
-        .child(text(name.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line())
-        .child(text(dir.to_owned()).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0))
+        .child(text(name.to_owned()).font(TEXT_XS_MEDIUM).color(c.foreground).single_line())
+        .child(text(dir.to_owned()).font(TEXT_XS).color(c.muted_foreground).single_line().truncate().min_w(0.0).grow(1.0))
         .child(
             row()
                 .h(20.0)
@@ -126,14 +126,14 @@ pub fn header(s: &State, t: &Tokens, id: &str, path: &str, staged: bool) -> El {
                 .items_center()
                 .radius(6.0)
                 .border(1.0, c.border)
-                .child(text(side).font(sans(MICRO, 400.0, 16.0)).color(c.muted_foreground).single_line()),
+                .child(text(side).font(TEXT_XS).color(c.muted_foreground).single_line()),
         );
     // `+{added} −{removed}` once the diff is read.
     if let Some(diff) = s.session.git.diff_views.get(id).filter(|diff| !diff.text.trim().is_empty()) {
         let (added, removed) = diff.view.files().iter().fold((0, 0), |(a, r), file| (a + file.additions(), r + file.deletions()));
         head = head.child(
             text(format!("+{added} \u{2212}{removed}"))
-                .font(sans(MICRO, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .label(format!("{added} added, {removed} removed"))
                 .single_line(),
@@ -224,5 +224,5 @@ fn hunk_annotation(s: &State, t: &'static Tokens, view_id: &str, cwd: &str, path
 }
 
 fn note(t: &Tokens, line: &str) -> El {
-    col().grow(1.0).w_full().center().child(text(line.to_owned()).font(sans(12.0, 400.0, 16.0)).color(t.colors.muted_foreground))
+    col().grow(1.0).w_full().center().child(text(line.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground))
 }

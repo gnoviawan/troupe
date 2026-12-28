@@ -1,4 +1,5 @@
 import { DESKTOP_OS, otherDesktopOs, osLabel, type DesktopOs, type Os } from '@/lib/platform';
+import { trackDownload } from '@/lib/site-telemetry';
 import { cn } from '@/lib/utils';
 import { useDownload } from './DownloadContext';
 
@@ -8,7 +9,7 @@ const LINK_CLASS =
 function OsDownloadLink({ os }: { os: DesktopOs }) {
   const { stableUrlForOs } = useDownload();
   return (
-    <a href={stableUrlForOs(os)} className={LINK_CLASS}>
+    <a href={stableUrlForOs(os)} className={LINK_CLASS} onClick={() => trackDownload(os, 'stable')}>
       {osLabel(os)}
     </a>
   );

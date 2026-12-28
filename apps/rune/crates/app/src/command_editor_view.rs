@@ -5,7 +5,7 @@
 use rune::{Cursor, El, Phase, col, el, icon, row, text};
 use theme::Tokens;
 use troupe_editor::{Command, Selection, line_len, wrap};
-use ui::type_::sans;
+use ui::type_::TEXT_XS;
 
 use crate::State;
 use crate::command_editor::field_key;
@@ -49,7 +49,7 @@ fn chip(t: &'static Tokens, glyph: &str, label: &str, what: &str, max_w: f32) ->
         .fill(c.muted.alpha(0.5))
         .border(1.0, c.border.alpha(0.6))
         .child(icon(theme::icons::named(glyph).unwrap_or(&theme::icons::X), 12.0).color(c.muted_foreground))
-        .child(text(label.to_owned()).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).truncate())
+        .child(text(label.to_owned()).font(TEXT_XS).color(c.muted_foreground).truncate())
 }
 
 /// The rows each line wraps into at `columns` (0 is no wrap): (line, first char of the row).
@@ -214,7 +214,7 @@ fn completion_list(s: &State, t: &'static Tokens, m: ui::terminal::Metrics, id: 
         .min_w(120.0)
         .px(4.0)
         .py(4.0)
-        .radius(10.0)
+        .radius(12.0)
         .fill(c.popover)
         .border(1.0, c.border);
     for (i, r) in visible {
@@ -233,8 +233,11 @@ fn completion_list(s: &State, t: &'static Tokens, m: ui::terminal::Metrics, id: 
             .pl(LABEL_INSET)
             .pr(8.0)
             .items_center()
-            .radius(6.0)
-            .fill(if lit { c.foreground.alpha(0.06) } else { c.popover });
+            // Concentric with the 12 px list over its 4 px padding.
+            .radius(8.0)
+            .fill(if lit { c.foreground.alpha(ui::overlay::menu::MENU_HIGHLIGHT) } else { c.popover })
+            .hover(c.foreground.alpha(ui::overlay::menu::MENU_HIGHLIGHT))
+            .press(c.foreground.alpha(ui::overlay::menu::MENU_PICKED));
         if !matched.is_empty() {
             option = option.child(text(matched.to_owned()).font(bold).color(color));
         }

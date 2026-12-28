@@ -18,6 +18,9 @@ mod browser_tab_saved_grants;
 // unconditionally so the standalone `termul-server` mounts the same routes.
 pub mod canvas;
 mod commands;
+// Crew: the host-owned member and group record; the binaries install the
+// store at startup (`lib.rs` desktop setup, `server_main.rs`).
+pub mod crew;
 // Local Computer Use (Troupe Comu): runtime-neutral policy + ComuHost trait
 // shared with web routes; DesktopComuHost is registered only in desktop setup.
 pub mod comu;
@@ -91,6 +94,7 @@ pub(crate) mod server_devices_proof;
 mod shell_paths;
 mod skills;
 mod ssh;
+pub mod telemetry;
 mod trackers;
 mod updater_api;
 pub mod web;
@@ -1241,6 +1245,7 @@ pub(crate) fn app_context<R: tauri::Runtime>() -> tauri::Context<R> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    telemetry::mark_process_start();
     // Install the panic hook before anything can panic so Rust panics are
     // captured to the log file with a backtrace (issue #244).
     logging::install_panic_hook();
@@ -1447,6 +1452,17 @@ pub fn run() {
                     return Ok(());
                 }
             }
+            tauri::async_runtime::spawn(
+                telemetry::start(
+                    &app_data_dir,
+                    &app_data_dir.join("acp-sessions"),
+                    telemetry::catalog::Surface::Desktop,
+                    false,
+                )
+                .run(),
+            );
+            telemetry::crash::test_panic_if_requested();
+            telemetry::app_ready();
             // The ONE desktop web store (AD-14/AD-18), opened inside the
             // locked `app_data_dir`. Shared-live receives this instance on
             // every start and never opens its own, so stop/start cycles reuse
@@ -1846,6 +1862,7 @@ pub fn run() {
             let (antigravity_limit, antigravity_limit_inbox) =
                 acp::antigravity_limit::AntigravityLimitHandle::channel();
             let orchestrator_wake = acp::orchestrator::wake_sink();
+            let crew_rooms = crew::rooms::RoomsSink::new();
             let (ws_relay, acp_manager) = match &session_persistence {
                 Some(persistence) => {
                     let relay = Arc::new(WsRelaySink::with_persistence(
@@ -1860,6 +1877,7 @@ pub fn run() {
                                 codex_limit.sink(),
                                 antigravity_limit.sink(),
                                 orchestrator_wake.clone(),
+                                crew_rooms.clone(),
                             ],
                             Arc::clone(persistence),
                             Arc::clone(&claude_agent_service),
@@ -1879,6 +1897,7 @@ pub fn run() {
                                 codex_limit.sink(),
                                 antigravity_limit.sink(),
                                 orchestrator_wake.clone(),
+                                crew_rooms.clone(),
                             ],
                             Arc::clone(&claude_agent_service),
                             Arc::clone(&codex_agent_service),
@@ -1986,18 +2005,41 @@ pub fn run() {
                 sweep_roots,
                 tauri::async_runtime::handle().inner().clone(),
             );
+            // The Crew record lives beside the orchestrator settings; the
+            // shared-live web server reuses this store.
+            let crew_store = crew::install(&app_data_dir, Arc::clone(&ws_relay));
+            crew::rooms::install(
+                &app_data_dir,
+                Arc::clone(&acp_manager),
+                Arc::clone(&ws_relay),
+                crew_rooms,
+            );
+            crew::follow_up::resume_queued(
+                &acp_manager,
+                &ws_relay,
+                &crew_store,
+                tauri::async_runtime::handle().inner(),
+            );
+            crew::rule_uses::save_regularly(&crew_store, tauri::async_runtime::handle().inner());
             // `mcp_tool` nodes call the host's one MCP server list.
             let mcp_store = handle.state::<remote::SharedLiveData>().store.clone();
             crate::acp::host_mcp::mcp_install::install_live(Arc::clone(&mcp_store));
             let mcp_servers = automation::mcp::store_servers(mcp_store);
-            match automation::service::AutomationService::open(
+            let automations = match automation::service::AutomationService::open(
                 &app_data_dir,
                 Arc::clone(&acp_manager),
                 project_roots,
                 mcp_servers,
+                Some(crew::routine_chat::HostMemberChats::new(
+                    Arc::clone(&acp_manager),
+                    Arc::clone(&ws_relay),
+                )),
             ) {
                 Ok(service) => {
                     let service = Arc::new(service);
+                    if let Some(crew) = crew::installed() {
+                        crew::routine_watch::delete_orphans(&service, &crew);
+                    }
                     app.manage(Arc::new(
                         service
                             .engine()
@@ -2010,10 +2052,19 @@ pub fn run() {
                         service.subscribe(),
                         Arc::clone(&ws_relay),
                     ));
-                    automation::service::install(service);
+                    tauri::async_runtime::spawn(crew::routine_watch::forward_changes(
+                        service.subscribe(),
+                        Arc::downgrade(&service),
+                        Arc::clone(&ws_relay),
+                    ));
+                    Some(service)
                 }
-                Err(error) => log::error!("[Automation] unavailable: {error}"),
-            }
+                Err(error) => {
+                    log::error!("[Automation] unavailable: {error}");
+                    None
+                }
+            };
+            crew::rooms::start_queue(automations, tauri::async_runtime::handle().inner());
 
             // Host-owned browser policy (allow-list, pre-approvals, global
             // profile switch). The relay sink carries `browser_policy_changed`
@@ -2339,6 +2390,10 @@ pub fn run() {
             commands::browser_policy_get_app,
             commands::browser_policy_apply_project,
             commands::browser_policy_apply_app,
+            commands::telemetry_get,
+            commands::telemetry_set,
+            commands::telemetry_onboarding_step,
+            commands::telemetry_chats_opened,
             commands::troupe_mcp_get_status,
             commands::troupe_mcp_update_settings,
             commands::troupe_mcp_forget_client,
@@ -2697,6 +2752,9 @@ pub fn run() {
                         automation_engine.stop().await;
                     }
                     acp_manager.kill_all().await;
+                    if let Some(crew) = crew::installed() {
+                        crew.save_rule_uses();
+                    }
                     if let Err(error) = acp_manager.shutdown_persistence().await {
                         log::error!("[acp-history] persistence shutdown failed at exit: {error}");
                     }

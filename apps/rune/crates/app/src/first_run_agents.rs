@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use model::privacy::StepOutcome;
 use model::selector::SupportedEntry;
 use model::settings::accounts::{Provider, Readiness};
 use model::settings::project_accounts::default_account;
@@ -16,7 +17,7 @@ use theme::Tokens;
 use troupe_protocol::ws::{WsError, WsRequestType};
 use ui::overlay::ToastKind;
 use ui::settings::{StatusTone, status_word};
-use ui::type_::sans;
+use ui::type_::{TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_RELAXED};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -272,8 +273,8 @@ fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool
         .key("words")
         .grow(1.0)
         .min_w(0.0)
-        .child(text(entry.agent_name.clone()).font(sans(12.0, 500.0, 16.0)).color(c.foreground).single_line().truncate())
-        .child(text(rules::detail(entry, status)).key("detail").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).single_line().truncate());
+        .child(text(entry.agent_name.clone()).font(TEXT_XS_MEDIUM).color(c.foreground).single_line().truncate())
+        .child(text(rules::detail(entry, status)).key("detail").font(TEXT_XS).color(c.muted_foreground).single_line().truncate());
     let lead = row().key("lead").grow(1.0).min_w(192.0).gap(12.0).items_center().child(tile).child(words);
     let mut end = row().key("end").gap(12.0).items_center().child(status_word(t, "status", tone(word.tone), &word.label, word.pending));
     let has_account = s.onboarding_account(&entry.id).is_some();
@@ -306,7 +307,7 @@ fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, chosen: bool
         card = card.child(
             text(rules::manual_guide(entry, command.as_deref()))
                 .key("guide")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .wrap()
                 .w_full()
@@ -349,7 +350,7 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
         .gap(12.0)
         .items_center()
         .justify_between()
-        .child(text(rules::heading(loading, ready.len())).key("onboarding-agents-heading").font(sans(14.0, 500.0, 20.0)).color(c.foreground).role("heading"))
+        .child(text(rules::heading(loading, ready.len())).key("onboarding-agents-heading").font(TEXT_SM_MEDIUM).color(c.foreground).role("heading"))
         .child(touch(check_again, phone));
     let body = if loading {
         row()
@@ -364,7 +365,7 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
             .radius(8.0)
             .fill(c.card)
             .border(1.0, c.border)
-            .child(text("Looking for agents on this computer").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+            .child(text("Looking for agents on this computer").font(TEXT_XS).color(c.muted_foreground))
             .child(status_word(t, "status", StatusTone::Muted, "Checking…", true))
     } else {
         let mut list = col().key("onboarding-agents-list").w_full().gap(8.0).role("listbox").label("Agents");
@@ -380,7 +381,7 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
         let toggle = text(rules::toggle_label(ui.show_all, entries.len()))
             .key("onboarding-show-all")
             .role("button")
-            .font(sans(12.0, 400.0, 19.5))
+            .font(TEXT_XS_RELAXED)
             .color(c.muted_foreground)
             .on_press(|s: &mut State| s.first_run.agents_step.show_all = !s.first_run.agents_step.show_all);
         content = content.child(touch(toggle, phone));
@@ -388,7 +389,7 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
     let mut end = row().flex_wrap().gap(8.0).items_center().justify_end();
     if !ui.checking && chosen.is_none() {
         end = end
-            .child(text("Install or sign in to one agent to continue").font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground))
+            .child(text("Install or sign in to one agent to continue").font(TEXT_XS).color(c.muted_foreground))
             .child(touch(
                 Button::new("Set up later")
                     .variant(ButtonVariant::Ghost)
@@ -398,7 +399,7 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
                     .on_press(|s: &mut State| {
                         s.first_run.agent = None;
                         log::info!("[onboarding] Agent chosen: none");
-                        s.onboarding_step(2);
+                        s.leave_onboarding_step(StepOutcome::Skipped);
                     }),
                 phone,
             ));
@@ -415,7 +416,7 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
                 if let Some((config_id, id)) = chosen_id.clone() {
                     log::info!("[onboarding] Agent chosen: {id}");
                     s.first_run.agent = Some(config_id);
-                    s.onboarding_step(2);
+                    s.leave_onboarding_step(StepOutcome::Completed);
                 }
             }),
         phone,

@@ -36,7 +36,8 @@
           "*.analytics.google.com",
           "analytics.google.com",
           "https://www.googletagmanager.com",
-          "https://cloudflareinsights.com"
+          "https://cloudflareinsights.com",
+          "https://t.usetroupe.dev"
         ]
       base-uri: ["'none'"]
       form-action: ["'self'"]

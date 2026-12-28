@@ -193,7 +193,7 @@ impl State {
         }
         if let Some(rt) = self.browser.panes.get_mut(tab_id) {
             push_debug_row(&mut rt.debug_entries, (true, true, expression.clone()));
-            rt.debug_edit = TextEdit::new("");
+            rt.debug_edit.clear();
         }
         let payload =
             self.browser_tab_payload(tab_id, &host_tab_id, json!({ "expression": expression }));

@@ -9,7 +9,7 @@ use rune::{col, el, icon, row, text, El};
 use theme::icons as i;
 use theme::Tokens;
 
-use crate::type_::sans;
+use crate::type_::{TEXT_XS, TEXT_XS_MEDIUM};
 
 /// What the app has for one clip this frame.
 pub enum ClipFace {
@@ -135,7 +135,7 @@ fn prompt<S: 'static>(
         )
         .child(
             text(caption)
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(t.colors.muted_foreground)
                 .truncate(),
         );
@@ -201,7 +201,7 @@ fn video_ready<S: 'static>(
                 .on_press(move |s: &mut S| play(s, &source))
                 .child(
                     text(action.to_owned())
-                        .font(sans(12.0, 400.0, 16.0))
+                        .font(TEXT_XS)
                         .color(t.colors.foreground),
                 ),
         )
@@ -228,7 +228,7 @@ fn video_error(t: &Tokens, key: &str, reason: &str) -> El {
         )
         .child(
             text(reason.to_owned())
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(t.colors.muted_foreground)
                 .wrap(),
         )
@@ -283,13 +283,13 @@ fn audio_ready<S: 'static>(
                 .on_press(move |s: &mut S| play(s, &source))
                 .child(
                     text(action.to_owned())
-                        .font(sans(12.0, 500.0, 16.0))
+                        .font(TEXT_XS_MEDIUM)
                         .color(t.colors.foreground),
                 ),
         )
         .child(
             text(time)
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(t.colors.foreground),
         )
         .child(
@@ -311,7 +311,7 @@ fn audio_ready<S: 'static>(
 fn audio_error(t: &Tokens, key: &str, reason: &str) -> El {
     text(reason.to_owned())
         .key(key.to_owned())
-        .font(sans(12.0, 400.0, 16.0))
+        .font(TEXT_XS)
         .color(t.colors.muted_foreground)
         .role("status")
 }

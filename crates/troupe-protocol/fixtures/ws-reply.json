@@ -1477,7 +1477,8 @@
         "lastSeen": 2000,
         "access": "full-control",
         "approval": "approved",
-        "revoked": false
+        "revoked": false,
+        "canApprove": true
       }
     ]
   },
@@ -1500,7 +1501,23 @@
       "lastSeen": 2500,
       "access": "full-control",
       "approval": "approved",
-      "revoked": false
+      "revoked": false,
+      "canApprove": true
+    }
+  },
+  "device_set_can_approve": {
+    "id": "req-device-set-can-approve",
+    "ok": true,
+    "payload": {
+      "id": "device-approved",
+      "name": "Bob phone",
+      "platform": "ios",
+      "firstSeen": 1500,
+      "lastSeen": 2500,
+      "access": "full-control",
+      "approval": "approved",
+      "revoked": false,
+      "canApprove": true
     }
   },
   "devices.approve": {
@@ -1514,7 +1531,8 @@
       "lastSeen": 2500,
       "access": "full-control",
       "approval": "approved",
-      "revoked": false
+      "revoked": false,
+      "canApprove": true
     }
   },
   "devices.reject": {

@@ -14,7 +14,7 @@ fn reveal(s: &mut Editors, path: &str) {
 
 fn view(s: &Editors, _cx: &mut rune::Cx<Editors>) -> El {
     let t = theme::tokens("termul", true);
-    let host = PreviewHost { phone: false, html: &|_, _| rune::el(), diagrams: None, on_link: None, reveal: Some(reveal) };
+    let host = PreviewHost { reveal: Some(reveal), ..PreviewHost::new(&|_, _| rune::el()) };
     super::view_with(s, |e| e, |e| e, t, PATH, &host).unwrap_or_else(rune::el)
 }
 

@@ -18,7 +18,7 @@ import { AgentModelSelector, type PhoneSelectorControls } from './AgentModelSele
 import { createFavoritesStore, memoryFavoritesAdapter } from './favorite-models'
 import { SelectorFooter } from './SelectorFooter'
 import type { SelectorSource } from './selector-source'
-import { AUTO_LOAD_SETTLE_MS } from './use-model-catalog'
+import { AUTO_LOAD_SETTLE_MS, resetModelCatalogRefreshForTests } from './use-model-catalog'
 
 // jsdom omits `document.elementFromPoint`; Radix/floating-ui call it while
 // positioning the popover. Same stub as ChatInputBar.test.tsx.
@@ -319,6 +319,7 @@ function open(): void {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  resetModelCatalogRefreshForTests()
   subscribeListeners.current.clear()
   mockIsMobile.current = false
   seed()
@@ -975,17 +976,151 @@ describe('AgentModelSelector agent tabs (switch logic moved from AgentSwitchPick
     expect(mockSetSwitchPendingOption).not.toHaveBeenCalled()
   })
 
-  it('starts the agent silently when no model list is known', async () => {
+  it('starts the agent on activation as soon as the saved list misses', async () => {
     seed([readyEntry(CLAUDE)])
     renderSelector()
     open()
     fireEvent.click(screen.getByRole('tab', { name: 'Claude Agent' }))
 
     expect(screen.getByText('Loading Claude Agent models…')).toBeInTheDocument()
-    await waitFor(() => {
-      expect(mockPrepareChat).toHaveBeenCalledWith(CLAUDE.id, '/work', undefined, 'p1', {
-        silent: true
-      })
+    await act(async () => {})
+    expect(mockPrepareChat).toHaveBeenCalledWith(CLAUDE.id, '/work', undefined, 'p1', {
+      silent: true
+    })
+  })
+
+  it('shows fresh cached models on activation without starting the agent', async () => {
+    seed([readyEntry(CLAUDE)])
+    acpStateRef.current.agentOptionsCache = {
+      [CLAUDE.id]: { ...CLAUDE_MODELS, updatedAt: Date.now() }
+    }
+    renderSelector()
+    open()
+    fireEvent.click(screen.getByRole('tab', { name: 'Claude Agent' }))
+
+    expect(screen.getByRole('button', { name: 'Claude Haiku' })).toBeInTheDocument()
+    await act(async () => {})
+    expect(mockPrepareChat).not.toHaveBeenCalled()
+  })
+
+  it('keeps a stale cached list visible while re-reading it in the background', async () => {
+    seed([readyEntry(CLAUDE)])
+    acpStateRef.current.agentOptionsCache = { [CLAUDE.id]: CLAUDE_MODELS }
+    renderSelector()
+    open()
+    fireEvent.click(screen.getByRole('tab', { name: 'Claude Agent' }))
+
+    expect(screen.getByRole('button', { name: 'Claude Haiku' })).toBeInTheDocument()
+    await act(async () => {})
+    const key = prepareChatKey(CLAUDE.id, '/work', undefined)
+    expect(mockCancelPreparedChat).toHaveBeenCalledWith(key)
+    expect(mockPrepareChat).toHaveBeenCalledWith(CLAUDE.id, '/work', undefined, 'p1', {
+      silent: true
+    })
+  })
+
+  it('treats a cached list without a timestamp as stale', async () => {
+    seed([readyEntry(CLAUDE)])
+    acpStateRef.current.agentOptionsCache = {
+      [CLAUDE.id]: { ...CLAUDE_MODELS, updatedAt: undefined }
+    }
+    renderSelector()
+    open()
+    fireEvent.click(screen.getByRole('tab', { name: 'Claude Agent' }))
+
+    expect(screen.getByRole('button', { name: 'Claude Haiku' })).toBeInTheDocument()
+    await act(async () => {})
+    const key = prepareChatKey(CLAUDE.id, '/work', undefined)
+    expect(mockCancelPreparedChat).toHaveBeenCalledWith(key)
+    expect(mockPrepareChat).toHaveBeenCalledWith(CLAUDE.id, '/work', undefined, 'p1', {
+      silent: true
+    })
+  })
+
+  it('a manual refresh failure toasts even when the cancel clears a prepared warm slot first', async () => {
+    seed([readyEntry(CLAUDE)])
+    acpStateRef.current.agentOptionsCache = {
+      [CLAUDE.id]: { ...CLAUDE_MODELS, updatedAt: Date.now() }
+    }
+    const key = prepareChatKey(CLAUDE.id, '/work', undefined)
+    acpStateRef.current.preparedSessions = { [key]: 'session-warm' }
+    const notify = () => {
+      for (const listener of subscribeListeners.current) listener(acpStateRef.current, {})
+    }
+    // Like the real store: the cancel publishes the cleared key synchronously,
+    // and the prepare marks it synchronously.
+    mockCancelPreparedChat.mockImplementationOnce((cancelled: string) => {
+      const preparing = { ...acpStateRef.current.preparingChatKeys } as Record<string, unknown>
+      const prepared = { ...acpStateRef.current.preparedSessions } as Record<string, unknown>
+      const errors = { ...acpStateRef.current.prepareChatErrors } as Record<string, unknown>
+      delete preparing[cancelled]
+      delete prepared[cancelled]
+      delete errors[cancelled]
+      acpStateRef.current = {
+        ...acpStateRef.current,
+        preparingChatKeys: preparing,
+        preparedSessions: prepared,
+        prepareChatErrors: errors
+      }
+      notify()
+    })
+    mockPrepareChat.mockImplementationOnce(() => {
+      acpStateRef.current = {
+        ...acpStateRef.current,
+        preparingChatKeys: { ...acpStateRef.current.preparingChatKeys, [key]: true }
+      }
+      notify()
+      return Promise.resolve()
+    })
+    renderSelector()
+    open()
+    fireEvent.click(screen.getByRole('tab', { name: 'Claude Agent' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Claude Agent models' }))
+    expect(mockCancelPreparedChat).toHaveBeenCalledWith(key)
+
+    acpStateRef.current = {
+      ...acpStateRef.current,
+      preparingChatKeys: {},
+      prepareChatErrors: {
+        [key]: { category: 'auth', label: 'Authentication required', detail: 'Run /login.' }
+      }
+    }
+    notify()
+
+    await waitFor(() => expect(mockToastError).toHaveBeenCalledWith('Run /login.'))
+    expect(mockToastError).toHaveBeenCalledTimes(1)
+    mockPrepareChat.mockReset()
+    mockCancelPreparedChat.mockReset()
+  })
+
+  it('never refreshes the live chat session’s own advertised catalog', async () => {
+    seed()
+    acpStateRef.current.agentOptionsCache = {
+      [CURSOR.id]: { ...CLAUDE_MODELS, updatedAt: 1 }
+    }
+    renderSelector()
+    open()
+
+    await act(async () => {})
+    expect(screen.queryByRole('button', { name: 'Refresh Cursor models' })).toBeNull()
+    expect(mockPrepareChat).not.toHaveBeenCalled()
+    expect(mockCancelPreparedChat).not.toHaveBeenCalled()
+  })
+
+  it('refresh button forces the viewed provider to read its models again', async () => {
+    seed([readyEntry(CLAUDE)])
+    acpStateRef.current.agentOptionsCache = {
+      [CLAUDE.id]: { ...CLAUDE_MODELS, updatedAt: Date.now() }
+    }
+    renderSelector()
+    open()
+    fireEvent.click(screen.getByRole('tab', { name: 'Claude Agent' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Claude Agent models' }))
+
+    const key = prepareChatKey(CLAUDE.id, '/work', undefined)
+    expect(mockCancelPreparedChat).toHaveBeenCalledWith(key)
+    expect(mockPrepareChat).toHaveBeenCalledWith(CLAUDE.id, '/work', undefined, 'p1', {
+      silent: false
     })
   })
 
@@ -1571,6 +1706,74 @@ describe('phone Select model sheet', () => {
       ...overrides
     }
   }
+
+  it('a closed phone sheet does not refresh the catalog in the background', async () => {
+    acpStateRef.current.agentOptionsCache = {
+      [CURSOR.id]: { ...CLAUDE_MODELS, updatedAt: 1 }
+    }
+    const source: SelectorSource = {
+      kind: 'draft',
+      key: 'launcher-closed-test',
+      agentConfigs: [CURSOR],
+      entries: [readyEntry(CURSOR)],
+      currentConfigId: CURSOR.id,
+      armedConfigId: null,
+      emptyChat: false,
+      blocked: false,
+      turnBusy: false,
+      installingConfigId: null,
+      install: vi.fn(),
+      workspace: { cwd: '/work', projectId: 'p1' },
+      liveCatalog: null,
+      pickCurrentModel: vi.fn(),
+      pickOtherModel: vi.fn(),
+      cancelThenSwitch: vi.fn(async () => {}),
+      selectAgent: vi.fn(),
+      modelStatus: null,
+      updateAgentIds: null
+    }
+    renderSelector({ draft: { source, agentName: 'Cursor' } })
+
+    await act(async () => {})
+    expect(mockCancelPreparedChat).not.toHaveBeenCalled()
+    expect(mockPrepareChat).not.toHaveBeenCalled()
+  })
+
+  it('refresh button forces the launcher provider to read its models again', () => {
+    acpStateRef.current.agentOptionsCache = {
+      [CURSOR.id]: { ...CLAUDE_MODELS, updatedAt: Date.now() }
+    }
+    const source: SelectorSource = {
+      kind: 'draft',
+      key: 'launcher-refresh-test',
+      agentConfigs: [CURSOR],
+      entries: [readyEntry(CURSOR)],
+      currentConfigId: CURSOR.id,
+      armedConfigId: null,
+      emptyChat: false,
+      blocked: false,
+      turnBusy: false,
+      installingConfigId: null,
+      install: vi.fn(),
+      workspace: { cwd: '/work', projectId: 'p1' },
+      liveCatalog: null,
+      pickCurrentModel: vi.fn(),
+      pickOtherModel: vi.fn(),
+      cancelThenSwitch: vi.fn(async () => {}),
+      selectAgent: vi.fn(),
+      modelStatus: null,
+      updateAgentIds: null
+    }
+    renderSelector({ draft: { source, agentName: 'Cursor' } })
+    open()
+
+    fireEvent.click(within(sheet()).getByRole('button', { name: 'Refresh Cursor models' }))
+    const key = prepareChatKey(CURSOR.id, '/work', undefined)
+    expect(mockCancelPreparedChat).toHaveBeenCalledWith(key)
+    expect(mockPrepareChat).toHaveBeenCalledWith(CURSOR.id, '/work', undefined, 'p1', {
+      silent: false
+    })
+  })
 
   it('lists the models with their descriptions and checks the chosen one', () => {
     const onSetConfig = vi.fn()

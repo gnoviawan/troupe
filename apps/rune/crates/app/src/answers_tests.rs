@@ -150,9 +150,20 @@ fn the_subagent_panel_stops_a_running_subagent_through_the_host() {
     let mut rt = chat_at((1280.0, 800.0));
     ask(&mut rt, json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "chat-1", "turnId": "t1", "blocks": [{ "type": "text", "text": "matrix subagent" }] }, 19] }));
     ask(&mut rt, dispatch("running", None));
-    assert!(present(&rt, "subagent-row-termul-subagent:child-explore"), "the dispatch shows as a subagent row");
+    assert!(!present(&rt, "subagent-row-termul-subagent:child-explore"), "the agents tray starts collapsed");
+    rt.update_if(|s, tx| {
+        s.set_tray_open("chat-1", true, tx);
+        true
+    });
+    rt.frame(0.3);
+    rt.frame(0.3);
+    assert!(present(&rt, "subagent-row-termul-subagent:child-explore"), "the dispatch shows as a row of the open tray");
     tap(&mut rt, "subagent-row-termul-subagent:child-explore");
     assert!(present(&rt, "subagent-panel-termul-subagent:child-explore"), "the row opens the panel");
+    // The detail lands 60 ms after the chat starts leaving; it takes input once it has.
+    for _ in 0..4 {
+        rt.frame(0.1);
+    }
     tap(&mut rt, "subagent-stop-chat-1");
     assert_eq!(
         sent(&rt.state, WsRequestType::StopSubagent),
@@ -273,7 +284,7 @@ fn arrows_move_between_rows_and_the_digit_after_the_options_focuses_other() {
     assert_eq!(rt.state.session.chat.reader.picks.of("q-1"), ["main"], "and picks nothing more");
     route(&mut rt, Key::Up);
     assert_eq!(focused(&mut rt).as_deref(), Some("question-option-1"), "Up leaves Other for the last row");
-    assert!(texts(&rt).iter().any(|t| t == "1–3"), "the pick hint counts Other");
+    assert!(texts(&rt).iter().any(|t| t == "↑↓ move · 1–3 pick · esc close"), "the pick hint counts Other");
 }
 
 /// An orchestrated child's dispatch card in chat-1, its agent `child-codex` in a worktree.
@@ -306,7 +317,7 @@ fn a_childs_permission_request_names_the_sub_agent_and_its_worktree() {
     ask(&mut rt, request);
     let shown = texts(&rt);
     assert!(shown.iter().any(|t| t == "Codex sub-agent wants to run"), "the card names the child: {shown:?}");
-    assert!(shown.iter().any(|t| t == " in its worktree."));
+    assert!(shown.iter().any(|t| t == "in its worktree."));
     assert!(present(&rt, "permission-asking"), "the head shows the child's glyph and dispatch");
     assert!(!shown.iter().any(|t| t == "The agent is waiting for permission to run"));
 }

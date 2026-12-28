@@ -254,6 +254,7 @@ pub(super) fn route_session_update(
                 // The update is re-addressed to the chat below; an orchestrated
                 // child's own turn is keyed by its session, so nudge that one.
                 state.signal_idle(session_id);
+                state.mode_switches().note_update(session_id, kind, update);
                 if kind == "config_option_update" {
                     return child_config(&mut state, session_id, update);
                 }

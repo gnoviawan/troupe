@@ -80,6 +80,11 @@ pub struct ChatUi {
     pub zoomed_session: Option<String>,
     /// Mermaid views the reader moved, by diagram key.
     pub(crate) diagram_views: std::collections::HashMap<String, model::diagram_view::PanZoom>,
+    /// What the reader did in replies' cards, by card key.
+    pub(crate) card_views: std::collections::HashMap<String, ui::markdown::CardView>,
+    pub(crate) card_pages: std::rc::Rc<crate::card_pages::CardPages>,
+    pub(crate) card_calls: crate::card_calls::CardCalls,
+    pub(crate) card_held: Option<crate::chat_cards::CardHeld>,
     /// The full-window diagram while it is open, and the chat it came from.
     pub(crate) zoomed_diagram: Option<ui::markdown::ZoomedDiagram>,
     pub(crate) diagram_session: Option<String>,
@@ -93,12 +98,10 @@ pub struct ChatUi {
     /// File links being checked on the host, by request: the link as written and its probe.
     pub(crate) file_links: std::collections::BTreeMap<u64, (String, model::file_links::Probe)>,
     pub(crate) next_file_link: u64,
-    /// The chat whose Background status panel is open.
-    pub background_open: Option<String>,
-    /// The chat whose Subagents status panel is open.
-    pub subagents_open: Option<String>,
+    /// The chat whose agents sheet is open (the phone's agents tray).
+    pub agents_sheet: Option<String>,
     /// The phone Stop asking before it stops a subagent (`SubagentRowStop`).
-    pub subagent_stop_ask: Option<ui::chat::subagents_pill::StopAsk>,
+    pub subagent_stop_ask: Option<ui::chat::agents_tray::StopAsk>,
     /// What the drawn chats' running subagent timers showed at the last poll
     /// (`subagent_tick`).
     pub(crate) subagent_clock: Vec<u64>,
@@ -108,10 +111,8 @@ pub struct ChatUi {
     /// Where each chat that showed its start screen stands in the first-send morph
     /// (`chat-start-morph.tsx`).
     pub(crate) start_morph: std::cell::RefCell<BTreeMap<String, crate::chat_start::Morph>>,
-    /// The Changes panels: which is open, Discard all, the seen dots.
-    pub changes: crate::chat_changes::ChatChanges,
     /// The transcript's selection that "Add to context" would add.
-    pub selection: crate::chat_changes::ChatSelection,
+    pub selection: crate::chat_selection::ChatSelection,
     /// Thread notes read and edited for visible chats.
     pub notes: crate::notes::NotesUi,
     /// Resumes, the reload confirm and the reconnect graces.
@@ -132,6 +133,10 @@ pub struct ChatUi {
     /// Temporary one-shot sessions followed while their prompt runs (`sendPrompt` subscribes
     /// before it sends); dropped once the model disposes them.
     pub(crate) oneshot_sessions: BTreeSet<String>,
+    /// What the link follows and how far each chat got, for the link that replaces it.
+    pub(crate) follows: crate::chat_follows::Follows,
+    /// Live events of chats being reopened, until the open is through.
+    pub(crate) held_events: crate::chat_reopen_events::HeldEvents,
     /// Waits for re-advertised options a model pick asked for: (due on the frame clock, run).
     pub(crate) readvertise: Vec<(f64, model::acp::RunId)>,
     /// Per agent config, the saved composer picks as last written, or the patches waiting
@@ -150,6 +155,8 @@ pub struct ChatUi {
     pub(crate) link_scan: std::rc::Rc<std::cell::RefCell<crate::link_previews::LinkScan>>,
     /// Whether this poll's commit animates the chat updates the host brought.
     pub motion: crate::host_motion::HostMotion,
+    /// How long opened chats took to show.
+    pub(crate) opens: crate::client_reports::ChatOpens,
     /// Restored tabs' opens, their failures and the stopped chats' automatic resumes.
     pub restore: crate::chat_restore::ChatRestore,
 }
@@ -210,8 +217,17 @@ pub fn to_event(event: &WsEvent) -> Option<Result<Event, serde_json::Error>> {
 }
 
 impl State {
-    /// A rail chat row: show the chat's project, then its tab.
+    /// A rail chat row: show the chat's project, then its tab. A stopped chat reopens from its
+    /// history on the press (`useChatCardActions`), not on its first keystroke.
     pub fn open_chat(&mut self, session_id: &str) {
+        self.chat_open_asked(session_id);
+        self.show_chat(session_id);
+    }
+
+    /// [`State::open_chat`] for a chat that comes on screen without a press of the user on it: a
+    /// route the page or the browser's history names, a chat that just started.
+    pub(crate) fn show_chat(&mut self, session_id: &str) {
+        self.open_stopped_chat(session_id);
         self.leave_ssh_workspace_if_open();
         // The chat opens as a tab: the quick chat view covering the panes closes
         // (`useMobileTabActions.selectTab`).
@@ -439,6 +455,13 @@ impl State {
             self.prompt_suggestions_event(&event);
             return;
         }
+        if let Some(event) = self.hold_for_reopen(event) {
+            self.apply_chat_event(event);
+        }
+    }
+
+    pub(crate) fn apply_chat_event(&mut self, event: WsEvent) {
+        let Some(session) = event.sid.as_deref() else { return };
         match to_event(&event) {
             Some(Ok(e)) => {
                 self.session.chat.motion.note();
@@ -574,6 +597,7 @@ impl State {
                 }
             }
         }
+        self.settle_manual_catalog_refreshes();
         self.agent_auth_prune();
         self.arm_when_turn_cleared();
         self.mcp_cards_sync();
@@ -624,14 +648,16 @@ impl State {
         }
         self.sweep_oneshot_sessions();
         let (restore_fired, next_restore) = self.restore_tick(now);
+        let (held_fired, next_held) = self.held_events_tick(now);
         let next_retry = self.session.chat.retries.iter().map(|r| r.0);
         let next_resend = self.session.chat.prompt_resends.iter().map(|r| r.0);
         let next = next_retry
             .chain(next_resend)
             .chain(self.session.chat.oneshot_timers.iter().map(|t| t.0))
             .chain(next_restore)
+            .chain(next_held)
             .reduce(f64::min);
-        (fired || restore_fired, next)
+        (fired || restore_fired || held_fired, next)
     }
 
     /// A temporary one-shot session about to get its prompt: follow its events, as the web
@@ -675,8 +701,18 @@ impl State {
         Some(self.session.chat.reader.plan_collapsed(session, ui::chat::plan::is_settled(entries), self.session.chat.motion.phone()))
     }
 
-    /// Runs the turn ends the events of this pump asked for.
+    /// Runs the turn ends the events of this pump asked for. A reopen's replay ends here too, so
+    /// the events that waited for the reopen come after it.
     pub(crate) fn flush_chat(&mut self) -> bool {
+        let changed = self.run_deferred();
+        if !self.release_held_events() {
+            return changed;
+        }
+        self.run_deferred();
+        true
+    }
+
+    fn run_deferred(&mut self) -> bool {
         let deferred = std::mem::take(&mut self.session.chat.deferred);
         let changed = !deferred.is_empty();
         for event in deferred {

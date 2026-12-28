@@ -1,0 +1,4 @@
+# Debug builds build every reused `rune::memo::region` again and warn when it went stale. Rune
+# leaves that check off unless this is set, and the tests that read `region_warnings` need it.
+[env]
+RUNE_VERIFY_REGION = "1"

@@ -10,7 +10,8 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   signals: vi.fn(),
   activity: new Set<string>(),
-  errors: new Set<string>()
+  errors: new Set<string>(),
+  switchRequest: vi.fn()
 }))
 
 vi.mock('react-router-dom', async () => ({
@@ -20,6 +21,10 @@ vi.mock('react-router-dom', async () => ({
 vi.mock('@/hooks/use-agent-chat-attention', () => ({
   useAgentChatProjectSignals: () => mocks.signals()
 }))
+vi.mock('@/lib/project-switch/coordinator', () => ({
+  projectSwitch: { request: mocks.switchRequest }
+}))
+vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn(), logFrontendInfo: vi.fn() }))
 vi.mock('@/stores/terminal-store', () => ({
   useProjectsWithActivity: () => [...mocks.activity],
   useProjectsWithErrors: () => mocks.errors
@@ -27,6 +32,7 @@ vi.mock('@/stores/terminal-store', () => ({
 
 const addAgentChatTab = vi.fn()
 const requestFocus = vi.fn()
+const retainProjectChats = vi.fn()
 const onSelectProject = vi.fn()
 
 function renderRail(activeProjectId = 'p1') {
@@ -47,7 +53,7 @@ beforeEach(() => {
     runningProjectIds: new Set(['p3'])
   })
   useWorkspaceStore.setState({ addAgentChatTab } as never)
-  useAgentChatLifetimeStore.setState({ requestFocus } as never)
+  useAgentChatLifetimeStore.setState({ requestFocus, retainProjectChats } as never)
   useSSHStore.setState({ workspaceOpen: false, selectedProfileId: null })
 })
 
@@ -81,9 +87,21 @@ describe('useProjectRail', () => {
     expect(onSelectProject).not.toHaveBeenCalled()
   })
 
-  it('asks another project to focus its chat, then opens the project', () => {
+  // QA 2026-12-20: a press on another project's needs-you pill opened only the
+  // project (its launcher); a second press opened the chat. One press now
+  // retains and focuses the chat and adds its tab once the project is on screen.
+  it('opens the waiting chat of another project in one press', () => {
     renderRail('p1').result.current.openNeedsYou('p2')
+    expect(retainProjectChats).toHaveBeenCalledWith('p2', ['s2'])
     expect(requestFocus).toHaveBeenCalledWith('p2', 's2')
+    expect(mocks.switchRequest).toHaveBeenCalledTimes(1)
+    const [request] = mocks.switchRequest.mock.calls[0] as [
+      { kind: string; projectId: string; afterCommit: () => void }
+    ]
+    expect(request).toMatchObject({ kind: 'open', projectId: 'p2' })
+    expect(addAgentChatTab).not.toHaveBeenCalled()
+    request.afterCommit()
+    expect(addAgentChatTab).toHaveBeenCalledWith('s2')
     expect(onSelectProject).toHaveBeenCalledWith('p2')
     expect(mocks.navigate).toHaveBeenCalledWith('/')
   })
@@ -91,6 +109,7 @@ describe('useProjectRail', () => {
   it('only opens the project when no chat needs you', () => {
     renderRail('p1').result.current.openNeedsYou('p3')
     expect(requestFocus).not.toHaveBeenCalled()
+    expect(mocks.switchRequest).not.toHaveBeenCalled()
     expect(onSelectProject).toHaveBeenCalledWith('p3')
   })
 })

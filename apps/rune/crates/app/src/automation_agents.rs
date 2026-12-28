@@ -12,7 +12,7 @@ use rune::{El, col, row, text};
 use serde_json::Value;
 use theme::Tokens;
 use ui::overlay::Select;
-use ui::type_::{TEXT_XS, sans};
+use ui::type_::{TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -147,7 +147,7 @@ fn choice_field(
         .grow(1.0)
         .min_w(0.0)
         .gap(4.0)
-        .child(text(label.to_owned()).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground))
+        .child(text(label.to_owned()).font(TEXT_XS_MEDIUM).color(c.muted_foreground))
         .child(select);
     if let Some(help) = picker.help {
         field = field.child(text(help).key(format!("{key}-help")).font(TEXT_XS).color(c.muted_foreground));

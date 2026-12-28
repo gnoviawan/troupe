@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { Square } from '@/components/icons'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -10,14 +9,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle
 } from '@/components/ui/alert-dialog'
-import { Button } from '@/components/ui/button'
 import type { ToolCall } from '@/lib/acp-api'
 import { type SubagentStatus, subagentTitle } from './subagent-strip'
+import { TrayStopButton } from './TrayRow'
 import { useStopSubagent } from './use-stop-subagent'
 
 /**
- * The phone list's stop control beside a subagent row: a 44px square that
- * asks before it stops the subagent, since a tap on a list is easy to miss.
+ * The phone sheet's stop control beside a subagent row: a 36px square that
+ * asks before it stops the subagent, since a tap on a list is easy to miss
+ * (Wonder "P6 Phone Stop Confirm"). Desktop rows stop without asking.
  */
 export function SubagentRowStop({
   toolCall,
@@ -31,28 +31,31 @@ export function SubagentRowStop({
   if (!canStop) return null
   return (
     <>
-      <Button
-        type="button"
-        variant="outline"
-        size="touch"
-        aria-label={`Stop ${subagentTitle(toolCall)}`}
-        data-subagent-stop={toolCall.toolCallId}
-        disabled={stopping}
-        onClick={() => setConfirming(true)}
-        className="w-11 shrink-0 rounded-xl px-0 text-muted-foreground"
-      >
-        <Square size={10} fill="currentColor" strokeWidth={0} aria-hidden="true" />
-      </Button>
+      <TrayStopButton
+        label={`Stop ${subagentTitle(toolCall)}`}
+        id={toolCall.toolCallId}
+        stopping={stopping}
+        onStop={() => setConfirming(true)}
+        iconSize={15}
+        className="ml-0 size-9 rounded-[10px] pointer-coarse:after:absolute pointer-coarse:after:-inset-1 pointer-coarse:after:content-['']"
+      />
       <AlertDialog open={confirming} onOpenChange={setConfirming}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Stop agent?</AlertDialogTitle>
-            <AlertDialogDescription>Its work so far is kept.</AlertDialogDescription>
+        {/* Wonder "P6": a 16px-radius popover card, 20px padding, Cancel and Stop side by side. */}
+        <AlertDialogContent className="w-[calc(100%-4rem)] gap-4 border-0 bg-popover p-5 shadow-[0_0_0_0.5px_var(--popover-edge),var(--elevation-menu)]">
+          <AlertDialogHeader className="gap-1.5 space-y-0 text-left">
+            <AlertDialogTitle className="text-[17px] font-medium leading-normal">
+              Stop agent?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-[15px] leading-normal">
+              Its work so far is kept.
+            </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogFooter className="grid grid-cols-2 gap-2 space-x-0">
+            <AlertDialogCancel className="mt-0 h-11 rounded-[10px] border-0 bg-muted text-[15px] font-medium shadow-[0_0_0_0.5px_var(--popover-edge)]">
+              Cancel
+            </AlertDialogCancel>
             <AlertDialogAction
-              className="bg-destructive-fill text-destructive-foreground hover:bg-destructive-fill/90"
+              className="h-11 rounded-[10px] bg-destructive-fill text-[15px] font-medium text-destructive-foreground hover:bg-destructive-fill/90"
               onClick={stop}
             >
               Stop

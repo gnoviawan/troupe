@@ -133,6 +133,7 @@ pub fn protocol_schema() -> Value {
     add::<ws::DevicesApprovePayload>(g);
     add::<ws::DevicesRejectPayload>(g);
     add::<ws::DevicesSetAccessPayload>(g);
+    add::<ws::DeviceSetCanApprovePayload>(g);
     add::<ws::DevicesRequestChangesPayload>(g);
     add::<ws::DevicesRequestChangesReply>(g);
     add::<ws::DevicesRejectReply>(g);
@@ -169,6 +170,7 @@ pub fn protocol_schema() -> Value {
     add::<ws::AddProjectPayload>(g);
     add::<ws::UpdateProjectPayload>(g);
     add::<ws::RemoveProjectPayload>(g);
+    add::<ws::ProjectBusyDetails>(g);
     add::<ws::WsCanvasMountReply>(g);
     add::<ws::WsCanvasReplyPayload>(g);
     add::<ws::WsAgentSummary>(g);

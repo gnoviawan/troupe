@@ -10,31 +10,33 @@
 //!
 //! The process's panic hook still runs first and logs the panic with its location; this module
 //! logs the recovery only. The desktop's crash report (`Troupe closed unexpectedly` at the next
-//! start) is for a panic nothing caught, so the desktop drops it when this screen takes over
-//! (`logs::recovered_panic`).
+//! start) is for a panic nothing caught, so the desktop hands its text over when this screen takes
+//! over (`logs::recovered_panic`), for the host's error reports (`client_reports`).
 
 use std::sync::OnceLock;
 
 use rune::{Cx, El, PanicReport, Tx, col, icon, text};
-use ui::type_::sans;
+use ui::type_::{TEXT_SM_SEMIBOLD, TEXT_XS};
 use ui::{Button, ButtonSize};
 
 use crate::State;
 
-static RECOVERED: OnceLock<fn()> = OnceLock::new();
+static RECOVERED: OnceLock<fn() -> Option<String>> = OnceLock::new();
 
-/// Sets what the desktop does when the crash screen takes over a panic (it drops the crash
+/// Sets what the desktop does when the crash screen takes over a panic (it takes back the crash
 /// report meant for a panic nothing caught); call before the app runs.
-pub fn set_recovered_hook(hook: fn()) {
+pub fn set_recovered_hook(hook: fn() -> Option<String>) {
     let _ = RECOVERED.set(hook);
 }
 
 /// rune caught a panic: log it once (the panic hook already logged its location) and tell the
-/// desktop it was recovered.
-pub fn caught(_: &mut State, report: &PanicReport, _: &mut Tx) {
+/// desktop it was recovered. A view that panics on every try is reported once.
+pub fn caught(s: &mut State, report: &PanicReport, _: &mut Tx) {
     log::error!("[crash-screen] panic in {} caught; showing the crash screen (repeat: {})", report.phase(), report.is_repeat());
-    if let Some(hook) = RECOVERED.get() {
-        hook();
+    if let Some(text) = RECOVERED.get().and_then(|hook| hook())
+        && !report.is_repeat()
+    {
+        s.report_crash_file(&model::bug_report::redact::redact_text(&text), true);
     }
 }
 
@@ -65,11 +67,11 @@ pub fn view(s: &State, report: &PanicReport, _cx: &mut Cx<State>) -> El {
         .padding(24.0)
         .fill(c.background)
         .child(icon(theme::icons::named("AlertTriangle").unwrap_or(&theme::icons::X), 40.0).color(c.destructive).a11y_hidden().mb(16.0))
-        .child(text(HEADING).key("crash-screen-heading").role("heading").font(sans(14.0, 600.0, 20.0)).color(c.foreground).mb(4.0))
+        .child(text(HEADING).key("crash-screen-heading").role("heading").font(TEXT_SM_SEMIBOLD).color(c.foreground).mb(4.0))
         .child(
             text(message(report))
                 .key("crash-screen-message")
-                .font(sans(12.0, 400.0, 16.0))
+                .font(TEXT_XS)
                 .color(c.muted_foreground)
                 .wrap()
                 .max_w(448.0)

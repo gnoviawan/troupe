@@ -6,8 +6,9 @@ use rune::{El, col, el, icon, row, text};
 use serde_json::Value;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use super::Ctx;
-use crate::type_::sans;
+use crate::type_::{TEXT_XS, TEXT_XS_MEDIUM};
 
 const HANDOFF_PREFIX: &str = "# Conversation handoff\n\n";
 const PREAMBLE_START: &str = "You are taking over a conversation previously handled by ";
@@ -51,7 +52,7 @@ pub(super) fn separator<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, record: &Val
     // The reader is shared by every chat and marker ids repeat across chats.
     let folded_key = format!("switch-folded-{}-{key}", ctx.session);
     let open = !summary.is_empty() && !(ctx.lenses.reader)(s).is_tool_open(&folded_key);
-    let small = sans(12.0, 400.0, 16.0);
+    let small = TEXT_XS;
     let rule = || el().h(1.0).grow(1.0).fill(c.border).a11y_hidden();
     let glyph = |config: &str| (ctx.lenses.agent_glyph)(s, t, config, Some(config), None, 12.0).a11y_hidden();
     let chip = row()
@@ -67,7 +68,7 @@ pub(super) fn separator<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, record: &Val
         .child(text(from.clone()).font(small).color(c.muted_foreground).single_line().truncate().max_w(96.0))
         .child(icon(&i::ARROW_RIGHT, 11.0).color(c.muted_foreground.alpha(0.7)).a11y_hidden())
         .child(glyph(field("toConfigId")))
-        .child(text(to.clone()).font(sans(12.0, 500.0, 16.0)).color(c.muted_foreground).single_line().truncate().max_w(96.0));
+        .child(text(to.clone()).font(TEXT_XS_MEDIUM).color(c.muted_foreground).single_line().truncate().max_w(96.0));
     let mut trigger = row()
         .key(format!("{key}-toggle"))
         .label(format!("Handoff: {from} to {to}"))
@@ -99,7 +100,8 @@ pub(super) fn separator<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, record: &Val
                 .border(1.0, c.border.alpha(0.5))
                 .fill(c.muted.alpha(0.4))
                 .scroll(rune::ScrollSpec { stick_bottom: false })
-                .child(col().w_full().px(12.0).py(8.0).child(text(summary).font(small).color(c.muted_foreground).wrap().min_w(0.0))),
+                .child(col().w_full().px(12.0).py(8.0).child(text(summary).font(small).color(c.muted_foreground).wrap().min_w(0.0)))
+                .thin_bar(t),
         );
     }
     frame

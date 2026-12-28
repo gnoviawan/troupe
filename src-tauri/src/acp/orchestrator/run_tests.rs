@@ -41,12 +41,14 @@ fn child_run(body: RunBody) -> ChildRun {
             diff_stat: None,
         },
         base_commit: Some("snap-oid".to_string()),
+        work: Default::default(),
         body,
         stop_origin: None,
         result: None,
         waiters: Vec::new(),
         capture: Arc::new(RunCapture::default()),
         queued_prompts: std::collections::VecDeque::new(),
+        durability: Default::default(),
     }
 }
 
@@ -174,7 +176,7 @@ fn a_settled_record_carries_its_end() {
         }
     );
     assert_eq!(record.ended_at, Some(40));
-    let summary = run.summary();
+    let summary = run.summary(0);
     assert_eq!(summary.state, RunState::Failed);
     assert_eq!(summary.error.as_deref(), Some("boom"));
 }

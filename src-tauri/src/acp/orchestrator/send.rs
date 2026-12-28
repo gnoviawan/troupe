@@ -14,11 +14,13 @@ use crate::acp::orchestrator::engine::{OrchestratorEngine, MAX_TASK_CHARS, SPAWN
 use crate::acp::orchestrator::lifecycle::{ChildLease, Reservation};
 use crate::acp::orchestrator::profiles::{self, SubagentApprovals, SubagentProfile};
 use crate::acp::orchestrator::run::{
-    bounded, CallerRef, QueuedPrompt, RunBody, RunCapture, RunEnd, RunId, RunState, SendError,
-    SendOutcome, SendRequest, Starting, MAX_QUEUED_PROMPTS,
+    bounded, CallerRef, ChildRun, QueuedPrompt, RunBody, RunCapture, RunEnd, RunId, RunState,
+    RunSummary, SendError, SendOutcome, SendRequest, Starting, MAX_QUEUED_PROMPTS,
 };
 use crate::acp::orchestrator::sinks::{RerouteFilter, RunWatcher};
 use crate::acp::subagents::{SubagentAgent, SubagentWorkspaceMode};
+use crate::acp::work_turn::WorkTurn;
+use crate::crew::child_asking::ask_first;
 use crate::web::EventSink;
 
 impl OrchestratorEngine {
@@ -38,17 +40,44 @@ impl OrchestratorEngine {
         req: SendRequest,
         abandoned: CancellationToken,
     ) -> Result<SendOutcome, SendError> {
+        self.send_with(caller, req, abandoned, None).await
+    }
+
+    /// The send path. `host` is set by the host's own resume of an
+    /// interrupted run (`durable.rs`): it names the message's sender, is the
+    /// only caller that may resume an interrupted run, and may resume
+    /// nothing else (see [`HostResume`]).
+    pub(super) async fn send_with(
+        self: &Arc<Self>,
+        caller: CallerRef,
+        req: SendRequest,
+        abandoned: CancellationToken,
+        host: Option<HostResume>,
+    ) -> Result<SendOutcome, SendError> {
         let subagent_id = req.subagent_id.trim();
         if subagent_id.is_empty() || subagent_id.len() > crate::acp::subagents::MAX_ID_CHARS {
             return Err(SendError::InvalidInput("subagentId"));
         }
+        // The host's continue prompt repeats a task of up to the same bound,
+        // so only a caller's own message is held to it.
+        let host_sender = host.map(|host| host.sender);
+        let recovery_epoch = host.map(|host| host.epoch);
         let message_chars = req.message.chars().count();
-        if req.message.trim().is_empty() || message_chars > MAX_TASK_CHARS {
+        if req.message.trim().is_empty()
+            || (host_sender.is_none() && message_chars > MAX_TASK_CHARS)
+        {
             return Err(SendError::InvalidInput("message"));
         }
 
         let run = RunId(subagent_id.to_string());
-        let sender = self.caller_sender_name(&caller);
+        let sender = match host_sender {
+            Some(sender) => sender.to_string(),
+            None => self.caller_sender_name(&caller),
+        };
+
+        // Before the ledger is locked: it reads what a group says.
+        let work = self.work_of(&caller);
+        let asking = work.asking();
 
         enum Decision {
             Queued {
@@ -56,7 +85,7 @@ impl OrchestratorEngine {
                 cancel: Option<(AgentId, SessionId)>,
                 cleared_permission: bool,
             },
-            WaitSettling(tokio::sync::oneshot::Receiver<()>),
+            WaitSettling(tokio::sync::oneshot::Receiver<RunSummary>),
             Resume(Box<ResumeMeta>),
         }
 
@@ -74,12 +103,21 @@ impl OrchestratorEngine {
                 if entry.parent_session_id != caller.session.0 {
                     return Err(SendError::NotFound);
                 }
+                if !recovery_matches(entry, recovery_epoch) {
+                    return Err(SendError::NotResumable(
+                        "the subagent was stopped before it resumed",
+                    ));
+                }
                 if entry.session() == Some(&caller.session)
                     && entry.child_agent() == Some(&caller.agent)
                 {
                     return Err(SendError::InvalidInput("subagentId"));
                 }
+                let ending = entry.durability.ending.is_some();
                 match &mut entry.body {
+                    // Its end is being saved: wait for it to apply, as for a
+                    // settling turn. No new turn starts on an unsaved end.
+                    _ if ending => Decision::WaitSettling(wait_for_end(&mut entry.waiters)),
                     RunBody::Spawning { .. } => {
                         return Err(SendError::Busy("the subagent is still starting"));
                     }
@@ -87,10 +125,7 @@ impl OrchestratorEngine {
                         return Err(SendError::Busy("the subagent is stopping"));
                     }
                     RunBody::Settling { .. } => {
-                        entry.waiters.retain(|waiter| !waiter.is_closed());
-                        let (tx, rx) = tokio::sync::oneshot::channel();
-                        entry.waiters.push(tx);
-                        Decision::WaitSettling(rx)
+                        Decision::WaitSettling(wait_for_end(&mut entry.waiters))
                     }
                     RunBody::Live {
                         child_agent,
@@ -106,6 +141,9 @@ impl OrchestratorEngine {
                             message: req.message.clone(),
                             sender: sender.clone(),
                         });
+                        if let Some(turn) = &asking {
+                            entry.work.ask_as(turn.clone());
+                        }
                         let (cancel, cleared_permission) = if req.interrupt {
                             let cleared = std::mem::replace(awaiting_permission, false);
                             (Some((child_agent.clone(), session.clone())), cleared)
@@ -127,7 +165,16 @@ impl OrchestratorEngine {
                         ));
                     }
                     RunBody::Settled {
-                        end: RunEnd::Completed | RunEnd::Cancelled,
+                        end: RunEnd::Interrupted,
+                        ..
+                    } if host_sender.is_none() => {
+                        return Err(SendError::Busy(
+                            "the subagent is resuming after a host restart; \
+                             send again once it is running",
+                        ));
+                    }
+                    RunBody::Settled {
+                        end: RunEnd::Completed | RunEnd::Cancelled | RunEnd::Interrupted,
                         ..
                     } => {
                         let Some(session_id) = entry.session_id.clone() else {
@@ -141,12 +188,19 @@ impl OrchestratorEngine {
                             parent_session_id: entry.parent_session_id.clone(),
                             parent_run: entry.parent_run.clone(),
                             depth: entry.depth,
+                            // The host goes on with what the run did before.
+                            work: if host_sender.is_some() {
+                                entry.work.clone()
+                            } else {
+                                work.clone()
+                            },
                             profile_id: entry.profile_id.clone(),
                             execution_policy: entry.execution_policy.clone(),
                             child_cwd: entry.child_cwd.clone(),
                             workspace_mode: entry.workspace.mode,
                             session_id,
                             capture: entry.capture.clone(),
+                            recovery_epoch,
                         }))
                     }
                 }
@@ -333,9 +387,19 @@ impl OrchestratorEngine {
         if entry.root != meta.root {
             return Err(SendError::NotFound);
         }
+        if !recovery_matches(entry, meta.recovery_epoch) {
+            return Err(SendError::NotResumable(
+                "the subagent was stopped before it resumed",
+            ));
+        }
+        if entry.durability.ending.is_some() {
+            return Err(SendError::Busy(
+                "the subagent is still saving its last turn",
+            ));
+        }
         match &entry.body {
             RunBody::Settled {
-                end: RunEnd::Completed | RunEnd::Cancelled,
+                end: RunEnd::Completed | RunEnd::Cancelled | RunEnd::Interrupted,
                 ..
             } => {}
             RunBody::Settled {
@@ -350,6 +414,12 @@ impl OrchestratorEngine {
                 return Err(SendError::Busy("the subagent state changed while resuming"));
             }
         }
+        let parent = meta.parent_run.as_ref();
+        if parent.is_some_and(|parent| ledger.is_stopped(parent)) {
+            return Err(SendError::NotResumable(
+                "the subagent that started it was stopped",
+            ));
+        }
         if ledger.occupied_of_root(&meta.root) >= max as usize {
             return Err(SendError::Capacity { max });
         }
@@ -359,6 +429,7 @@ impl OrchestratorEngine {
             Starting {
                 root: meta.root.clone(),
                 parent_agent: meta.parent_agent.clone(),
+                parent_run: meta.parent_run.clone(),
                 cancel: cancel.clone(),
             },
         );
@@ -424,6 +495,7 @@ impl OrchestratorEngine {
             dispatch_id: run.dispatch_id(),
             depth: meta.depth,
             auto_approve: checks.profile.approvals == SubagentApprovals::AllowAll,
+            work: meta.work.clone(),
         };
         let loaded = self
             .manager
@@ -450,17 +522,32 @@ impl OrchestratorEngine {
         )
         .await;
 
+        if meta.work.asking().is_some() {
+            let asks = ask_first(&self.manager, &child_agent, &meta.session_id);
+            asks.await.map_err(SendError::SpawnFailed)?;
+        }
+
         if cancel.is_cancelled() {
             return Err(SendError::SpawnFailed(
                 "the subagent was stopped while resuming".to_string(),
             ));
         }
 
-        let (snapshot, record) = {
+        let (snapshot, record, write) = {
             let mut ledger = self.ledger.lock();
             let Some(entry) = ledger.runs.get_mut(run) else {
                 return Err(SendError::NotFound);
             };
+            // Checked under the lock a cancel takes too: a stop that landed
+            // after the check above still keeps the run from going live.
+            if cancel.is_cancelled()
+                || !recovery_matches(entry, meta.recovery_epoch)
+                || entry.durability.ending.is_some()
+            {
+                return Err(SendError::SpawnFailed(
+                    "the subagent was stopped while resuming".to_string(),
+                ));
+            }
             let snapshot = PreviousRunState {
                 body: entry.body.clone(),
                 result: entry.result.clone(),
@@ -473,12 +560,19 @@ impl OrchestratorEngine {
                 awaiting_permission: false,
             };
             entry.identity.agent_id = child_agent.0.clone();
+            entry.work = meta.work.clone();
             entry.model = model;
             entry.result = None;
             entry.stop_origin = None;
+            entry.durability.save_warning = None;
             entry.capture.clear_text();
-            (snapshot, entry.record())
+            let write = self.durable.stage_upsert(
+                crate::acp::orchestrator::ledger::LedgerEntry::from_run(entry),
+                crate::acp::orchestrator::lifecycle::now_millis(),
+            );
+            (snapshot, entry.record(), write)
         };
+        self.durable.commit_logged(write);
         self.wake.reopen_run(&meta.root, run);
         progress.lock().previous = Some(snapshot);
 
@@ -547,12 +641,21 @@ impl OrchestratorEngine {
             // does not stay stuck running.
             self.finish(run, end).await;
         } else if let Some(previous) = previous {
-            let mut ledger = self.ledger.lock();
-            if let Some(entry) = ledger.runs.get_mut(run) {
-                entry.body = previous.body;
-                entry.result = previous.result;
-                entry.identity = previous.identity;
-                entry.model = previous.model;
+            let write = {
+                let mut ledger = self.ledger.lock();
+                ledger.runs.get_mut(run).map(|entry| {
+                    entry.body = previous.body;
+                    entry.result = previous.result;
+                    entry.identity = previous.identity;
+                    entry.model = previous.model;
+                    self.durable.stage_upsert(
+                        crate::acp::orchestrator::ledger::LedgerEntry::from_run(entry),
+                        crate::acp::orchestrator::lifecycle::now_millis(),
+                    )
+                })
+            };
+            if let Some(write) = write {
+                self.durable.commit_logged(write);
             }
         }
     }
@@ -564,12 +667,44 @@ struct ResumeMeta {
     parent_session_id: String,
     parent_run: Option<RunId>,
     depth: u8,
+    work: WorkTurn,
     profile_id: String,
     execution_policy: Option<(AgentConfig, SubagentProfile, Option<String>)>,
     child_cwd: String,
     workspace_mode: SubagentWorkspaceMode,
     session_id: SessionId,
     capture: Arc<RunCapture>,
+    /// Set for a host recovery: the recovery epoch it was authorized with.
+    recovery_epoch: Option<u64>,
+}
+
+/// The host's own resume of an interrupted run after a restart.
+#[derive(Clone, Copy)]
+pub(crate) struct HostResume {
+    /// The sender the parent chat's transcript shows.
+    pub(crate) sender: &'static str,
+    /// The run's recovery epoch when the continue was claimed. The resume
+    /// goes ahead only while the run is still interrupted with this epoch:
+    /// a stop or chat close/delete in between cancels it and bumps the
+    /// epoch, so an authorized recovery cannot resurrect a cancelled run.
+    pub(crate) epoch: u64,
+}
+
+/// A waiter for the run's next end, dropping waiters whose caller left.
+fn wait_for_end(
+    waiters: &mut Vec<tokio::sync::oneshot::Sender<RunSummary>>,
+) -> tokio::sync::oneshot::Receiver<RunSummary> {
+    waiters.retain(|waiter| !waiter.is_closed());
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    waiters.push(tx);
+    rx
+}
+
+/// Whether `entry` may be resumed by this send: always for a caller's own
+/// send; for a host recovery only while still interrupted at its epoch.
+fn recovery_matches(entry: &ChildRun, recovery_epoch: Option<u64>) -> bool {
+    recovery_epoch
+        .is_none_or(|epoch| entry.is_interrupted() && entry.durability.recovery_epoch == epoch)
 }
 
 struct ResumeChecks {
@@ -595,4 +730,4 @@ struct ResumeProgress {
 
 #[cfg(test)]
 #[path = "send_tests.rs"]
-mod send_tests;
+pub(super) mod send_tests;

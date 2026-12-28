@@ -114,7 +114,7 @@ pub struct AttachUi {
     /// reads them during the turn, so they are deleted when the session closes.
     pub session_temps: BTreeMap<String, BTreeSet<String>>,
     pub inbox: Rc<RefCell<Vec<Arrival>>>,
-    /// A picker answered: the prompt takes focus on the next poll (`refocus_field_quietly`).
+    /// A picker answered: the prompt takes focus on the next poll (`refocus_field`).
     pub pick_refocus: Option<Host>,
     /// Desktop drops read off the UI thread land here. The next poll stages them.
     reads: Arc<Mutex<Vec<DroppedRead>>>,
@@ -163,7 +163,7 @@ impl State {
             return;
         }
         if let Some(cache) = &self.session.viewers.images {
-            let image = cache.load(bytes.to_vec());
+            let image = cache.load(model::picture_bytes::picture_bytes(bytes));
             self.session.composer.attach.thumbs.insert(id.to_owned(), image);
         }
     }
@@ -382,7 +382,7 @@ impl State {
         // The menu has closed: give the prompt back. On the desktop the native dialog takes
         // focus meanwhile, so the answer below asks again once it has closed.
         if refocus {
-            self.refocus_field_quietly(host, tx);
+            self.refocus_field(host, tx);
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -427,7 +427,7 @@ impl State {
         }
         // The picker owned focus while it was up: put it back in the prompt.
         if refocus {
-            self.refocus_field_quietly(host, tx);
+            self.refocus_field(host, tx);
         }
     }
 
@@ -620,9 +620,16 @@ impl State {
         self.session.composer.attach.session_temps.entry(session.to_owned()).or_default().extend(paths);
     }
 
-    /// `deleteSessionTempFiles`: the session closed, so the files its prompts linked go.
-    pub(crate) fn delete_session_temps(&mut self, session: &str) {
-        let Some(paths) = self.session.composer.attach.session_temps.remove(session) else { return };
+    /// `deleteSessionTempFiles`: the session closed, so the files its prompts linked go. One a
+    /// waiting prompt links (`queued`) stays, for the next close that finds nothing waiting.
+    pub(crate) fn delete_session_temps(&mut self, session: &str, queued: &[String]) {
+        let temps = &mut self.session.composer.attach.session_temps;
+        let Some(paths) = temps.remove(session) else { return };
+        let (kept, paths): (BTreeSet<String>, BTreeSet<String>) =
+            paths.into_iter().partition(|path| queued.contains(&ui::composer::file_url(path)));
+        if !kept.is_empty() {
+            temps.insert(session.to_owned(), kept);
+        }
         log::info!("[composer] deleting {} sent temp file(s) of a closed session", paths.len());
         for path in &paths {
             delete_temp(path);

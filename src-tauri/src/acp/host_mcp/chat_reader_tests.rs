@@ -1,6 +1,6 @@
 use serde_json::{json, Value};
 
-use super::last_reply;
+use super::{last_reply, turn_reply};
 use crate::acp::host_mcp::gateway_harness::Harness;
 use crate::acp::session_persistence::{PersistedEventRecord, SESSION_SCHEMA_VERSION};
 
@@ -92,5 +92,43 @@ fn an_unreadable_linked_chat_stops_the_walk_at_the_last_good_reply() {
             last_reply(persistence, "chat-b").await.unwrap().as_deref(),
             Some("First answer.")
         );
+    });
+}
+
+fn turn(session: &str, seq: u64, turn_id: &str) -> PersistedEventRecord {
+    record(
+        session,
+        seq,
+        "user_prompt",
+        json!({ "turnId": turn_id, "content": [{ "type": "text", "text": "go" }] }),
+    )
+}
+
+#[test]
+fn a_turns_reply_is_never_another_turns() {
+    let (harness, _) = Harness::new(&[("chat-t", Some("p"))]);
+    let persistence = harness.persistence();
+    for event in [
+        turn("chat-t", 1, "turn-1"),
+        reply("chat-t", 2, "First answer."),
+        // Ended without a word.
+        turn("chat-t", 3, "turn-2"),
+        turn("chat-t", 4, "turn-3"),
+        reply("chat-t", 5, "Third answer."),
+    ] {
+        persistence.enqueue_event(event).unwrap();
+    }
+    harness.runtime.block_on(async {
+        for (turn_id, expected) in [
+            ("turn-1", Some("First answer.")),
+            ("turn-2", None),
+            ("turn-3", Some("Third answer.")),
+            ("turn-unknown", None),
+        ] {
+            let said = turn_reply(persistence, "chat-t", turn_id.to_string())
+                .await
+                .unwrap();
+            assert_eq!(said.as_deref(), expected, "{turn_id}");
+        }
     });
 }

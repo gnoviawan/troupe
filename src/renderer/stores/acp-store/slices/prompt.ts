@@ -2,6 +2,7 @@
  * Prompt slice — extracted from ../acp-store.ts (spec-04 PR B). Pure move, no logic changes.
  */
 
+import type { PersistedComposerOptions } from '@shared/types/persistence.types'
 import { WS_ERROR_CODES } from '@shared/types/web-protocol.types'
 import { toast } from 'sonner'
 import type { StateCreator } from 'zustand'
@@ -46,10 +47,16 @@ import {
 } from '../../prompt-queue-orchestration'
 import { dropAgentPromptsInSession } from '../child-approvals'
 import {
+  type KeptFromPick,
+  keepingUserPicks,
   latestModelPick,
+  modelsOnTheWay,
   modelValuesPatch,
   nextPickSeq,
+  noteNewerValues,
+  noteOwnPick,
   noteUserPick,
+  optionOnTheWay,
   readComposerOptions,
   savedModelValues
 } from '../composer-options'
@@ -58,6 +65,7 @@ import {
   applyOptionValues,
   cacheOptionsFromSession,
   configIdForAgentId,
+  creationValuesFor,
   currentSessionModel,
   dropRecordKey,
   finalizeStreaming,
@@ -67,15 +75,23 @@ import {
   newId,
   nextQueueId,
   plainLastError,
+  reapplyAfterPick,
   recoverPromptToQueue,
   SWITCH_SPLICE_ID_PREFIX,
+  sendingOwnModel,
+  sendingUserPick,
   sessionProjectId,
   waitForReadvertisedOptions,
   writeAgentOptionsCache
 } from '../helpers'
 import { latestHostReport, recordHostReport } from '../host-session-reports'
 import { useAcpStore } from '../index'
-import { forgetAnswering, noteAnswering } from '../pending-permission-sync'
+import {
+  closedWhileAnswering,
+  forgetAnswering,
+  noteAnswering,
+  noteRequestClosed
+} from '../pending-permission-sync'
 import { withoutRejectedRateLimit } from '../rate-limit'
 import {
   activeWirePromptTurns,
@@ -87,12 +103,17 @@ import {
   inFlightPromotions,
   isHistoryCoveredEvent,
   nextSeq,
+  otherOpenTurn,
+  otherPromptTurns,
   PROMOTE_SLOW_WARNING_MS,
   persistComposerOptions,
   persistSession,
+  refusedPromptTurns,
+  refusedSendNow,
   rejectBugReportCollector,
   rejectCommitMessageCollector,
   rejectTerminalAssistCollector,
+  sendNowCalls,
   terminalAssistCollectors
 } from '../shared-state'
 import type { AcpSession, AcpState, ChatMessage, TurnEndSetter } from '../types'
@@ -240,8 +261,9 @@ function scheduleTurnEnd(
             ...s.sessions,
             [sessionId]: {
               ...current,
-              openTurnId: null,
-              activeTurn: false,
+              // Another device can have started a turn since.
+              openTurnId: otherOpenTurn(sessionId),
+              activeTurn: otherOpenTurn(sessionId) !== null,
               ...(stopReason !== undefined ? lastErrorAfterStop(current, stopReason) : {})
             }
           }
@@ -274,8 +296,9 @@ function scheduleTurnEnd(
           ...s.sessions,
           [sessionId]: {
             ...current,
-            openTurnId: null,
-            activeTurn: false,
+            // Another device can have started a turn since.
+            openTurnId: otherOpenTurn(sessionId),
+            activeTurn: otherOpenTurn(sessionId) !== null,
             ...(stopReason !== undefined ? lastErrorAfterStop(current, stopReason) : {})
           }
         }
@@ -609,6 +632,7 @@ export async function runPromptTurn(
   // string, and leave the turn finalized so callers can suppress the toast.
   const failTurn = (err: unknown): void => {
     settleCommand(turnId, 'rejected')
+    refusedPromptTurns.add(turnId)
     activeWirePromptTurns.delete(sessionId)
     echoedWirePromptTurns.delete(sessionId)
     clearPromptReconcile(sessionId)
@@ -616,14 +640,15 @@ export async function runPromptTurn(
     set((s) => {
       const current = s.sessions[sessionId]
       if (!current) return { messages: finalizeStreaming(s.messages, sessionId) }
+      const other = agentDead ? null : otherOpenTurn(sessionId)
       return {
         messages: finalizeStreaming(s.messages, sessionId),
         sessions: {
           ...s.sessions,
           [sessionId]: {
             ...current,
-            activeTurn: false,
-            openTurnId: null,
+            activeTurn: other !== null,
+            openTurnId: other,
             ...(agentDead ? {} : { lastError: String(err) })
           }
         }
@@ -701,7 +726,7 @@ export async function runPromptTurn(
         recoverable,
         userBlocks,
         options?.displayBlocks,
-        previousOpenTurnId,
+        previousOpenTurnId ?? otherOpenTurn(sessionId),
         openTurnId,
         queuedOrigin
       )
@@ -852,7 +877,7 @@ function rejectOlderChat(get: () => AcpState, sessionId: SessionId): Promise<nev
   const entry = state.sessionIndex.find((item) => item.id === sessionId)
   const projectId = session?.projectId ?? entry?.projectId
   const kind = session?.kind ?? entry?.kind
-  if (projectId === '__unassigned__' && kind !== 'quick') {
+  if (projectId === '__unassigned__' && kind === undefined) {
     return Promise.reject(new Error('This older chat is read-only'))
   }
   return null
@@ -1020,8 +1045,11 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
     if (!session) throw new Error(`unknown session ${sessionId}`)
     if (session.status === 'closed') {
       // A history reopen (e.g. a stopped chat's automatic resume) is in
-      // flight: leave the item queued — the open's finally flushes it.
-      if (get().openingHistoryIds[sessionId]) return
+      // flight: the item waits at the head — the open's finally flushes it.
+      if (get().openingHistoryIds[sessionId]) {
+        get().moveQueuedPrompt(sessionId, queueId, 0)
+        return
+      }
       throw new Error('session is closed')
     }
 
@@ -1032,11 +1060,16 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       },
       suppressQueueFlush: { ...s.suppressQueueFlush, [sessionId]: true }
     }))
+    const calls = sendNowCalls.get(sessionId) ?? { out: 0, flush: false }
+    calls.out += 1
+    sendNowCalls.set(sessionId, calls)
+    refusedSendNow.delete(sessionId)
 
     // A steer the agent took leaves the rest of the queue to the turn end;
     // when the turn ended while the steer was out, that flush was suppressed.
     let steered = false
     let steering = false
+    let sent = false
     try {
       if (sessionTurnBusy(session)) {
         // An agent that steers takes the prompt into the running turn; the
@@ -1067,6 +1100,9 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
         item,
         item.displayBlocks ? { displayBlocks: item.displayBlocks } : undefined
       )
+      // Its turn can have ended before the reply, and that flush was held back.
+      // A busy host put it back in the queue, whose retry timer runs.
+      sent = !(get().promptQueues[sessionId] ?? []).some((queued) => queued.id === item.id)
     } catch (err) {
       // A steer whose reply was lost may still have landed: its `user_steer`
       // already showed it, so putting it back would send it twice.
@@ -1096,13 +1132,24 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
           [sessionId]: [item, ...(s.promptQueues[sessionId] ?? [])]
         }
       }))
+      // It heads the queue now and waits for the user.
+      refusedSendNow.add(sessionId)
       throw err
     } finally {
-      set((s) => ({
-        suppressQueueFlush: dropRecordKey(s.suppressQueueFlush, sessionId)
-      }))
-      // No-op while the turn still runs; its own end flushes then.
-      if (steered) flushNextQueuedPrompt(set, sessionId)
+      // Another send-now still out holds the queue too: the last one lets it go.
+      calls.out -= 1
+      calls.flush ||= steered || sent
+      // A chat that went away meanwhile dropped these calls: its hold goes too,
+      // unless it came back and newer ones own it.
+      const owner = sendNowCalls.get(sessionId)
+      if (calls.out === 0 && (!owner || owner === calls)) {
+        sendNowCalls.delete(sessionId)
+        set((s) => ({
+          suppressQueueFlush: dropRecordKey(s.suppressQueueFlush, sessionId)
+        }))
+        // No-op while the turn still runs; its own end flushes then.
+        if (calls.flush && !refusedSendNow.has(sessionId)) flushNextQueuedPrompt(set, sessionId)
+      }
     }
   },
 
@@ -1115,159 +1162,183 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
   setConfigOption: async (sessionId, configId, valueId, opts) => {
     const session = get().sessions[sessionId]
     if (!session) throw new Error(`unknown session ${sessionId}`)
-    // The model the value is set on: if it moved before the reply, the value's model is unknown.
-    const modelAtRequest = currentSessionModel(session)
-    const response = await withAuthRetry(
-      get,
-      session.agentId,
-      'session/set_config_option',
-      'text',
-      () => acpApi.setConfigOption(session.agentId, sessionId, configId, valueId)
+    const isModel = session.configOptions.some(
+      (option) => option.id === configId && option.category === MODEL_CATEGORY
     )
-    // Factory Droid acknowledges successful changes with `{}` (no snapshot).
-    // Preserve the known option list and update only the selected value.
-    // The response snapshot can also re-assert creation defaults for OTHER
-    // options (stale echo) — `mergeAgentConfigOptions` preserves moved-off
-    // values in that case; the option just set always takes the response.
-    const prior = get().sessions[sessionId]
-    const preservedEchoOptionIds: string[] = []
-    const updated = mergeAgentConfigOptions(
-      prior?.configOptions,
-      response ??
-        (prior?.configOptions ?? []).map((option) =>
-          option.id === configId ? { ...option, currentValue: valueId } : option
-        ),
-      {
-        optedConfigId: configId,
-        creationValues: prior?.creationOptionDefaults?.configValues,
-        onEchoPreserved: (optionId) => {
-          if (!prior?.creationEchoLogged?.[optionId]) preservedEchoOptionIds.push(optionId)
-        }
+    // The models the value may be set on: the last one picked, or one before it
+    // when the agent refuses that. On another one, which the agent went to by
+    // itself, the value's model is unknown.
+    const modelsAtRequest = [currentSessionModel(session), ...modelsOnTheWay(sessionId)]
+    const send = async (): Promise<void> => {
+      // A restore running on this chat leaves a user's own pick alone, also
+      // while the agent hasn't answered it yet.
+      if (opts?.persist !== false) {
+        noteUserPick(sessionId, configId)
       }
-    )
-    set((s) => {
-      const current = s.sessions[sessionId]
-      if (!current) return {}
-      let creationEchoLogged = current.creationEchoLogged
-      if (preservedEchoOptionIds.length > 0) {
-        creationEchoLogged = { ...creationEchoLogged }
-        for (const optionId of preservedEchoOptionIds) creationEchoLogged[optionId] = true
-      }
-      const draft: AcpSession = {
-        ...current,
-        configOptions: updated,
-        creationEchoLogged
-      }
-      const session = alignSessionModelProjection(draft)
-      return {
-        sessions: {
-          ...s.sessions,
-          [sessionId]: session
-        },
-        sessionIndex: withSessionModelOnIndex(s.sessionIndex, sessionId, session)
-      }
-    })
-    for (const optionId of preservedEchoOptionIds) {
-      void logFrontendError({
-        level: 'warn',
-        source: 'acp.configOptionEchoPreserved',
-        message: `set_config_option response for session ${sessionId} re-asserted the creation default on '${optionId}'; kept the session's current value`
-      })
-    }
-    // A restore running on this chat leaves a user's own pick alone.
-    if (opts?.persist !== false) noteUserPick(sessionId, configId)
-    const agentConfigId = configIdForAgentId(get(), session.agentId)
-    if (agentConfigId) {
-      writeAgentOptionsCache(set, agentConfigId, { configOptions: updated })
-      if (opts?.persist === false) return
-      const stored = typeof valueId === 'boolean' ? String(valueId) : valueId
-      const isModel = session.configOptions.some(
-        (option) => option.id === configId && option.category === MODEL_CATEGORY
+      const response = await withAuthRetry(
+        get,
+        session.agentId,
+        'session/set_config_option',
+        'text',
+        () => acpApi.setConfigOption(session.agentId, sessionId, configId, valueId)
       )
-      // A model pick is the record's model; a scoped value also belongs to
-      // the model the session runs, so that model brings it back.
-      persistComposerOptions(
-        agentConfigId,
-        isModel
+      // Factory Droid acknowledges successful changes with `{}` (no snapshot).
+      // Preserve the known option list and update only the selected value.
+      // The response snapshot can also re-assert creation defaults for OTHER
+      // options (stale echo) — `mergeAgentConfigOptions` preserves moved-off
+      // values in that case; the option just set always takes the response.
+      const prior = get().sessions[sessionId]
+      const preservedEchoOptionIds: string[] = []
+      const updated = mergeAgentConfigOptions(
+        prior?.configOptions,
+        response ??
+          (prior?.configOptions ?? []).map((option) =>
+            option.id === configId ? { ...option, currentValue: valueId } : option
+          ),
+        {
+          optedConfigId: configId,
+          creationValues: creationValuesFor(prior, session.agentId),
+          onEchoPreserved: (optionId) => {
+            if (!prior?.creationEchoLogged?.[optionId]) preservedEchoOptionIds.push(optionId)
+          }
+        }
+      )
+      set((s) => {
+        const current = s.sessions[sessionId]
+        if (!current) return {}
+        let creationEchoLogged = current.creationEchoLogged
+        if (preservedEchoOptionIds.length > 0) {
+          creationEchoLogged = { ...creationEchoLogged }
+          for (const optionId of preservedEchoOptionIds) creationEchoLogged[optionId] = true
+        }
+        const draft: AcpSession = {
+          ...current,
+          configOptions: updated,
+          creationEchoLogged
+        }
+        const session = alignSessionModelProjection(draft)
+        return {
+          sessions: {
+            ...s.sessions,
+            [sessionId]: session
+          },
+          sessionIndex: withSessionModelOnIndex(s.sessionIndex, sessionId, session)
+        }
+      })
+      for (const optionId of preservedEchoOptionIds) {
+        void logFrontendError({
+          level: 'warn',
+          source: 'acp.configOptionEchoPreserved',
+          message: `set_config_option response for session ${sessionId} re-asserted the creation default on '${optionId}'; kept the session's current value`
+        })
+      }
+      const agentConfigId = configIdForAgentId(get(), session.agentId)
+      if (agentConfigId) {
+        writeAgentOptionsCache(set, agentConfigId, { configOptions: updated })
+        const stored = typeof valueId === 'boolean' ? String(valueId) : valueId
+        // A model pick is the record's model; a scoped value also belongs to
+        // the model the session runs, so that model brings it back.
+        const model = currentSessionModel(get().sessions[sessionId])
+        const patch: PersistedComposerOptions = isModel
           ? { modelId: stored, configValues: { [configId]: stored } }
           : {
               configValues: { [configId]: stored },
-              ...(currentSessionModel(get().sessions[sessionId]) === modelAtRequest
-                ? modelValuesPatch(modelAtRequest, { [configId]: stored }, updated)
+              ...(modelsAtRequest.includes(model)
+                ? modelValuesPatch(model, { [configId]: stored }, updated)
                 : {})
-            },
-        sessionId
-      )
+            }
+        if (opts?.persist !== false) {
+          noteNewerValues(sessionId, patch.modelValues)
+          noteOwnPick(sessionId, patch)
+          persistComposerOptions(agentConfigId, patch, sessionId)
+        }
+      }
+    }
+    if (opts?.persist === false)
+      await (isModel ? sendingOwnModel(sessionId, String(valueId), send) : send())
+    else {
+      const pick = { optionId: configId, ...(isModel ? { modelId: String(valueId) } : {}) }
+      await sendingUserPick(get, sessionId, pick, send)
     }
   },
 
-  setMode: async (sessionId, modeId) => {
+  setMode: async (sessionId, modeId, opts) => {
     const session = get().sessions[sessionId]
     if (!session) throw new Error(`unknown session ${sessionId}`)
-    await withAuthRetry(get, session.agentId, 'session/set_mode', 'text', () =>
-      acpApi.setMode(session.agentId, sessionId, modeId)
-    )
-    set((s) => {
-      const current = s.sessions[sessionId]
-      if (!current?.modes) return {}
-      return {
-        sessions: {
-          ...s.sessions,
-          [sessionId]: {
-            ...current,
-            modes: { ...current.modes, currentModeId: modeId }
+    const send = async (): Promise<void> => {
+      await withAuthRetry(get, session.agentId, 'session/set_mode', 'text', () =>
+        acpApi.setMode(session.agentId, sessionId, modeId)
+      )
+      set((s) => {
+        const current = s.sessions[sessionId]
+        if (!current?.modes) return {}
+        return {
+          sessions: {
+            ...s.sessions,
+            [sessionId]: {
+              ...current,
+              modes: { ...current.modes, currentModeId: modeId }
+            }
           }
         }
+      })
+      if (opts?.persist !== false) noteOwnPick(sessionId, { modeId })
+      cacheOptionsFromSession(set, get, sessionId)
+      const configId = configIdForAgentId(get(), session.agentId)
+      if (configId && opts?.persist !== false) {
+        persistComposerOptions(configId, { modeId }, sessionId)
       }
-    })
-    cacheOptionsFromSession(set, get, sessionId)
-    const configId = configIdForAgentId(get(), session.agentId)
-    if (configId) {
-      persistComposerOptions(configId, { modeId }, sessionId)
     }
+    if (opts?.persist === false) await send()
+    else await sendingUserPick(get, sessionId, {}, send)
   },
 
   setModel: async (sessionId, modelId, opts) => {
     const session = get().sessions[sessionId]
     if (!session) throw new Error(`unknown session ${sessionId}`)
-    await withAuthRetry(get, session.agentId, 'session/set_model', 'text', () =>
-      acpApi.setModel(session.agentId, sessionId, modelId)
-    )
-    set((s) => {
-      const current = s.sessions[sessionId]
-      if (!current) return {}
-      // The chat picker prefers the model-category config option over
-      // the legacy `models` projection. Keep both in sync so applying a
-      // launcher selection cannot leave the composer showing the
-      // session/new default.
-      const draft: AcpSession = {
-        ...current,
-        models: current.models ? { ...current.models, currentModelId: modelId } : current.models,
-        configOptions: current.configOptions.map((option) =>
-          option.category === 'model' ? { ...option, currentValue: modelId } : option
-        )
-      }
-      const session = alignSessionModelProjection(draft)
-      return {
-        sessions: {
-          ...s.sessions,
-          [sessionId]: session
-        },
-        sessionIndex: withSessionModelOnIndex(s.sessionIndex, sessionId, session)
-      }
-    })
-    // Persist first: the reapply `cacheOptionsFromSession` starts reads the
-    // record after queued writes, so it sees this pick, not the last one.
-    const configId = configIdForAgentId(get(), session.agentId)
-    if (configId && opts?.persist !== false) {
-      const modelOption = session.configOptions.find((o) => o.category === MODEL_CATEGORY)
-      persistComposerOptions(
-        configId,
-        { modelId, ...(modelOption ? { configValues: { [modelOption.id]: modelId } } : {}) },
-        sessionId
+    const send = async (): Promise<void> => {
+      await withAuthRetry(get, session.agentId, 'session/set_model', 'text', () =>
+        acpApi.setModel(session.agentId, sessionId, modelId)
       )
+      set((s) => {
+        const current = s.sessions[sessionId]
+        if (!current) return {}
+        // The chat picker prefers the model-category config option over
+        // the legacy `models` projection. Keep both in sync so applying a
+        // launcher selection cannot leave the composer showing the
+        // session/new default.
+        const draft: AcpSession = {
+          ...current,
+          models: current.models ? { ...current.models, currentModelId: modelId } : current.models,
+          configOptions: current.configOptions.map((option) =>
+            option.category === 'model' ? { ...option, currentValue: modelId } : option
+          )
+        }
+        const session = alignSessionModelProjection(draft)
+        return {
+          sessions: {
+            ...s.sessions,
+            [sessionId]: session
+          },
+          sessionIndex: withSessionModelOnIndex(s.sessionIndex, sessionId, session)
+        }
+      })
+      // Persist first: the reapply `cacheOptionsFromSession` starts reads the
+      // record after queued writes, so it sees this pick, not the last one.
+      const configId = configIdForAgentId(get(), session.agentId)
+      const modelOption = session.configOptions.find((o) => o.category === MODEL_CATEGORY)
+      const patch = {
+        modelId,
+        ...(modelOption ? { configValues: { [modelOption.id]: modelId } } : {})
+      }
+      if (opts?.persist !== false) {
+        noteOwnPick(sessionId, patch)
+        if (configId) persistComposerOptions(configId, patch, sessionId)
+      }
+      cacheOptionsFromSession(set, get, sessionId)
     }
-    cacheOptionsFromSession(set, get, sessionId)
+    if (opts?.persist === false) await sendingOwnModel(sessionId, modelId, send)
+    else await sendingUserPick(get, sessionId, { modelId }, send)
   },
 
   // The composer's model pick: the model first (the agent re-advertises
@@ -1279,7 +1350,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
     if (!session) throw new Error(`unknown session ${sessionId}`)
     const seq = nextPickSeq()
     latestModelPick.set(sessionId, seq)
-    try {
+    const run = async (kept: KeptFromPick): Promise<void> => {
       const configId = configIdForAgentId(get(), session.agentId)
       const restore =
         values ??
@@ -1289,7 +1360,18 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       if (latestModelPick.get(sessionId) !== seq) return
       const live = get().sessions[sessionId]
       if (!live) return
-      if (currentSessionModel(live) !== modelId) {
+      // The chat is on it already: nothing is sent, but it is saved as any pick.
+      const foundAsPicked = (patch: PersistedComposerOptions): void => {
+        noteOwnPick(sessionId, patch)
+        if (configId) persistComposerOptions(configId, patch, sessionId)
+      }
+      kept.modelDone = true
+      const last = modelsOnTheWay(sessionId).at(-1) ?? modelId
+      // Not with another model on the way: the chat would end on that.
+      if (currentSessionModel(live) === modelId && last === modelId) {
+        const option = live.configOptions.find((o) => o.category === MODEL_CATEGORY)
+        foundAsPicked({ modelId, ...(option ? { configValues: { [option.id]: modelId } } : {}) })
+      } else {
         const modelOption = live.configOptions.find(
           (o) => o.category === MODEL_CATEGORY && isUsableConfigOption(o)
         )
@@ -1303,9 +1385,42 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
         }
       }
       if (latestModelPick.get(sessionId) !== seq) return
-      await applyOptionValues(get, sessionId, restore, { source: 'acp.pickModel', modelId })
+      // Those still on the way are newer than what is to be set now.
+      for (const optionId of kept.early) {
+        if (optionOnTheWay(sessionId, optionId)) kept.options.add(optionId)
+      }
+      await applyOptionValues(
+        get,
+        sessionId,
+        { ...restore, ...kept.newer },
+        {
+          source: 'acp.pickModel',
+          modelId,
+          kept: kept.options,
+          superseded: () => latestModelPick.get(sessionId) !== seq,
+          onFound: (optionId, stored) => {
+            const options = get().sessions[sessionId]?.configOptions ?? []
+            const patch = {
+              configValues: { [optionId]: stored },
+              ...modelValuesPatch(modelId, { [optionId]: stored }, options)
+            }
+            // Only a favorite's values are the user's choice. One that was looked
+            // up is the chat's own from now on, but no news for the others.
+            if (values) foundAsPicked(patch)
+            else noteOwnPick(sessionId, patch)
+          }
+        }
+      )
+    }
+    try {
+      await keepingUserPicks(sessionId, { modelId, favorite: values !== undefined }, run)
     } finally {
-      if (latestModelPick.get(sessionId) === seq) latestModelPick.delete(sessionId)
+      if (latestModelPick.get(sessionId) === seq) {
+        latestModelPick.delete(sessionId)
+        // The pick set its model's values, not the others: with the model the
+        // agent may have gone back to its own mode, and said so in its answer only.
+        reapplyAfterPick(get, sessionId)
+      }
     }
   },
 
@@ -1320,7 +1435,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       return { pendingPermissions }
     })
     // A resubscribe racing the answer must not restore the card (#1595).
-    noteAnswering('permissions', requestId)
+    noteAnswering('permissions', requestId, pending.sessionId)
     try {
       await acpApi.respondPermission(pending.agentId, requestId, optionId)
     } catch (err) {
@@ -1329,6 +1444,8 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       // resurrect an unanswerable modal), and propagate so the UI informs the
       // user instead of pretending their click applied.
       if (isAlreadyResolved(err)) throw err
+      // The host closed it before the answer failed: nothing is left to answer.
+      if (closedWhileAnswering(requestId)) return
       // Restore the entry so the user can retry.
       set((s) => ({ pendingPermissions: { ...s.pendingPermissions, [requestId]: pending } }))
       throw err
@@ -1348,12 +1465,12 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       return { pendingQuestions }
     })
     // A resubscribe racing the answer must not restore the question.
-    noteAnswering('questions', questionId)
+    noteAnswering('questions', questionId, pending.sessionId)
     try {
       await acpApi.answerQuestion(pending.agentId, questionId, values)
     } catch (err) {
       // Already answered elsewhere: nothing left to retry (see respondPermission).
-      if (isAlreadyResolved(err)) return
+      if (isAlreadyResolved(err) || closedWhileAnswering(questionId)) return
       // Restore the entry so the user can retry.
       set((s) => ({ pendingQuestions: { ...s.pendingQuestions, [questionId]: pending } }))
       throw err
@@ -1421,10 +1538,11 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       return { pendingElicitations }
     })
     // A resubscribe racing the answer must not restore the panel.
-    noteAnswering('elicitations', requestId)
+    noteAnswering('elicitations', requestId, pending.sessionId)
     try {
       await acpApi.respondElicitation(pending.agentId, requestId, action, content)
     } catch (error) {
+      if (closedWhileAnswering(requestId)) return
       set((s) => ({ pendingElicitations: { ...s.pendingElicitations, [requestId]: pending } }))
       void logFrontendError({
         level: 'warn',
@@ -1522,6 +1640,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
   },
 
   _onPermissionResolved: (e) => {
+    noteRequestClosed('permissions', e.requestId)
     set((s) => {
       if (!s.pendingPermissions[e.requestId]) return {}
       const pendingPermissions = { ...s.pendingPermissions }
@@ -1531,6 +1650,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
   },
 
   _onQuestionCancelled: (e) => {
+    noteRequestClosed('questions', e.questionId)
     set((s) => {
       if (!s.pendingQuestions[e.questionId]) return {}
       const pendingQuestions = { ...s.pendingQuestions }
@@ -1587,6 +1707,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
     // notes and re-finalize restored messages on a reopened chat.
     if (isHistoryCoveredEvent(e.sessionId, eventSeq)) return
     if (e.turnId) {
+      if (otherPromptTurns.get(e.sessionId) === e.turnId) otherPromptTurns.delete(e.sessionId)
       // A terminator citing a turn other than the one this client has open is
       // a stale replay of an earlier turn — it must not end the current one.
       const openWireTurn = activeWirePromptTurns.get(e.sessionId)

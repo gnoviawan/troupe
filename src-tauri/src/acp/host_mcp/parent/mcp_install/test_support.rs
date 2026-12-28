@@ -35,7 +35,7 @@ impl HostPlanServer {
         installer.cancel(plan_id, &caller).await;
     }
 
-    /// Park an install with no catalog, so a route test can answer it.
+    /// Park an install of `agent-1` with no catalog, so a test can answer it.
     pub fn park_mcp_install_for_tests(
         &self,
         request_id: &str,
@@ -45,6 +45,7 @@ impl HostPlanServer {
         self.pending_installs.lock().insert(
             request_id.to_string(),
             OpenMcpInstall {
+                agent_id: "agent-1".to_string(),
                 session_id: session_id.to_string(),
                 card_session_id: session_id.to_string(),
                 sender,

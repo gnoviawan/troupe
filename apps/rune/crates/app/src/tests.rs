@@ -244,6 +244,14 @@ pub(crate) fn tap(rt: &mut Runtime<State>, key: &str) {
     rt.frame(0.032);
 }
 
+/// [`tap`], then lets what it opened finish animating in (a sheet slides up, a menu scales in)
+/// before the next tap aims inside it.
+pub(crate) fn tap_settled(rt: &mut Runtime<State>, key: &str) {
+    tap(rt, key);
+    rt.settle_all();
+    rt.frame(0.048);
+}
+
 /// Runs the consent arming poll for the cards on screen, then again past the arming delay, as
 /// the app's poll does: the test runtime has no poll of its own.
 pub(crate) fn arm_consents(rt: &mut Runtime<State>) {
@@ -328,6 +336,20 @@ fn the_rail_collapses_to_its_icon_column_and_expands_again() {
     assert!(!present(&rt, "rail-resize"));
     tap(&mut rt, "rail-toggle");
     assert!(rt.state.layout.record.rail_expanded);
+}
+
+#[test]
+fn the_rails_scroll_thumb_is_clear_of_its_resize_handle() {
+    let mut rt = runtime_at((1280.0, 360.0));
+    settle_from(&mut rt, 2.0);
+    let elements = rt.elements();
+    let handle = elements.iter().find(|e| e.key.as_deref() == Some("rail-resize")).expect("the handle").rect;
+    let thumb = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("thumb") && e.rect[0] < handle[0] + handle[2] && e.rect[3] > 0.0)
+        .expect("the rail overflows, so it shows its thumb")
+        .rect;
+    assert!(thumb[0] + thumb[2] <= handle[0], "thumb {thumb:?} under handle {handle:?}");
 }
 
 #[test]
