@@ -111,7 +111,7 @@ object TerminalSamples {
         phase = TerminalListPhase.Ready,
         rows = rows(),
         saved = listOf(
-            SavedScreenUi("s-merge", "Test run before the merge", "14:20"),
+            SavedScreenUi("s-merge", "Test run before the merge", "Yesterday"),
             SavedScreenUi("s-memory", "Memory check", "Tue"),
         ),
         savedCount = 3,
@@ -138,11 +138,11 @@ object TerminalSamples {
     fun listStates(): TerminalListUiState = list().copy(
         rows = listOf(
             TerminalRowUi("s-1", "Terminal 1", null, TerminalStatusUi.Live),
-            TerminalRowUi("s-2", "migrate", "database", TerminalStatusUi.Exited(1, null), "error: relation \"uploads\" already exists", "9:38 AM"),
-            TerminalRowUi("s-3", "tests", null, TerminalStatusUi.Exited(0, null), "Ran 214 tests across 31 files. [3.12s]", "9:12 AM"),
+            TerminalRowUi("s-2", "migrate", "database", TerminalStatusUi.Exited(1, null), "error: relation \"uploads\" already exists", "Yesterday"),
+            TerminalRowUi("s-3", "tests", null, TerminalStatusUi.Exited(0, null), "Ran 214 tests across 31 files. [3.12s]", "Yesterday"),
             TerminalRowUi("s-4", "Terminal 4", PROJECT, TerminalStatusUi.NotOpen(elsewhere = true)),
             TerminalRowUi("s-5", "Terminal 5", PROJECT, TerminalStatusUi.NotOpen(elsewhere = false)),
-            TerminalRowUi("s-6", "watcher", null, TerminalStatusUi.Ended("claim revoked"), "watching 1,204 files", "14:20"),
+            TerminalRowUi("s-6", "watcher", null, TerminalStatusUi.Ended("claim revoked"), "watching 1,204 files", "Yesterday"),
             TerminalRowUi(
                 "s-7",
                 "bun run build --filter=./packages/a-very-long-package-name --watch",
@@ -248,7 +248,7 @@ object TerminalSamples {
         projectName = PROJECT,
         snapshots = listOf(
             SnapshotUi("s-migration", "Before the migration", "2h", listOf("dev server", "tests", "migrate")),
-            SnapshotUi("s-smoke", "Release smoke test", "18:40", listOf("dev server", "tests")),
+            SnapshotUi("s-smoke", "Release smoke test", "Yesterday", listOf("dev server", "tests")),
             SnapshotUi("s-clean", "Clean dev setup", "12 Dec", listOf("dev server")),
         ),
         expandedId = "s-migration",

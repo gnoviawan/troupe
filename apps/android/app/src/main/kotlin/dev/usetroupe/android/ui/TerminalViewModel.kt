@@ -3,7 +3,6 @@ package dev.usetroupe.android.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.core.design.ToastMessage
-import dev.usetroupe.android.core.design.againWithPhoneClock
 import dev.usetroupe.android.core.model.TerminalSetEntry
 import dev.usetroupe.android.core.terminal.ScreenLine
 import dev.usetroupe.android.core.terminal.TerminalLinkState
@@ -135,7 +134,6 @@ class TerminalViewModel(
 
     /** The notes of every project read so far. A terminal on screen can belong to another project than the one of the header. */
     private val notes = MutableStateFlow<Map<Place, ProjectNotes>>(emptyMap())
-    private val shownNotes = notes.againWithPhoneClock()
     private val fontSize = MutableStateFlow(TerminalSessionUiState.DEFAULT_FONT_SIZE)
     private val listUi = MutableStateFlow(ListUi())
     private val view = MutableStateFlow(SessionView())
@@ -190,7 +188,7 @@ class TerminalViewModel(
         }
     }
 
-    val list: StateFlow<TerminalListUiState> = combine(shell, hostSide, shownNotes, listUi, minutes) { sh, host, n, ui, _ ->
+    val list: StateFlow<TerminalListUiState> = combine(shell, hostSide, notes, listUi, minutes) { sh, host, n, ui, _ ->
         val computer = sh.host?.name ?: "your computer"
         val away = AwayWords.isAway(sh.link.state)
         // The shell and the host's side follow a new project one after the other.
@@ -223,14 +221,14 @@ class TerminalViewModel(
         if (t == null) {
             flowOf(null)
         } else {
-            combine(t.handle.screen, view, shownNotes, fontSize, closing) { screen, v, n, font, ending ->
+            combine(t.handle.screen, view, notes, fontSize, closing) { screen, v, n, font, ending ->
                 Frame(screen, v, placeOf(t)?.let(n::get), font, t.id in ending)
             }
                 .mapLatest { frame -> sessionState(t, frame) }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(SUBSCRIBED_MS), null)
 
-    val snapshots: StateFlow<SnapshotsUiState> = combine(shell, shownNotes, list, snapUi, working) { sh, n, l, ui, busy ->
+    val snapshots: StateFlow<SnapshotsUiState> = combine(shell, notes, list, snapUi, working) { sh, n, l, ui, busy ->
         val at = placeOf(sessions.activeHostId.value, sh.project?.id)
         SnapshotsUiState(
             projectName = sh.project?.name,

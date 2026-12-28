@@ -11,12 +11,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
+internal val FadeWidth = 24.dp
+
 /**
  * `fade-end` (`index.css:1057-1061`): a one-line label fades out over its last 24dp instead of an
  * ellipsis. Give the text the full row width (`weight(1f)` / `fillMaxWidth()`), `maxLines = 1`,
  * `softWrap = false` and `TextOverflow.Clip`, so a short label never reaches the fade.
  */
-fun Modifier.fadeEnd(fade: Dp = 24.dp): Modifier =
+fun Modifier.fadeEnd(fade: Dp = FadeWidth): Modifier =
     graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
         .drawWithContent {
             drawContent()

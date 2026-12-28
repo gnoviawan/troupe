@@ -59,7 +59,8 @@ class PhoneNotificationsTest {
             saved = saved,
             settings = InMemoryPushSettings(NotificationChoices(needsYou = true, rejectButton = true)),
             transport = FakeTransport(),
-            reach = FakeReach(mapOf(HOST_A to PushWorld.computer("key-a", "sub-a"))),
+            // The request still waits: the app takes a notification away when the computer says that nothing does.
+            reach = FakeReach(mapOf(HOST_A to PushWorld.computer("key-a", "sub-a").apply { needing = setOf("c2") })),
             hosts = FakeHostsPort(listOf(Fixtures.host(HOST_A, "Studio"))),
             sessions = FakeSessions(FakeWorkspace()),
             foreground = MutableStateFlow(false),

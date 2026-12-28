@@ -2,7 +2,6 @@ package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
-import dev.usetroupe.android.core.design.PhoneClock
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.terminal.TerminalKey
 import dev.usetroupe.android.core.terminal.TerminalLinkState
@@ -48,10 +47,9 @@ class TerminalViewModelTest {
     private val notes = InMemoryTerminalNotes()
     private val workspace = FakeWorkspace()
     private val sessions = FakeSessions(workspace)
-    private var now = NOW
 
     private fun TestScope.vm(port: FakeTerminalPort = FakeTerminalPort(hub)): TerminalViewModel {
-        val vm = TerminalViewModel(sessions, port, notes, shell, clock = { now }, zone = ZoneOffset.UTC, locale = Locale.UK)
+        val vm = TerminalViewModel(sessions, port, notes, shell, clock = { NOW }, zone = ZoneOffset.UTC, locale = Locale.UK)
         backgroundScope.launch { vm.list.collect {} }
         backgroundScope.launch { vm.session.collect {} }
         backgroundScope.launch { vm.snapshots.collect {} }
@@ -410,25 +408,6 @@ class TerminalViewModelTest {
         assertEquals("\$ bun run dev\r\nready in 412 ms\r\n", hub.spawned.last().third)
         assertEquals(listOf("dev server"), vm.list.value.rows.map { it.name })
         assertEquals(1, vm.snapshots.value.snapshots.size)
-    }
-
-    @Test
-    fun aTimeOnTheScreenFollowsTheClockSettingWhenItChanges() = runTest(main.dispatcher) {
-        val vm = vm()
-        openedAndShown(vm).screen.value = screen("terminal-1", status = TerminalStatus.Exited(0, null))
-        runCurrent()
-        assertEquals("now", vm.session.value?.exited?.whenLabel)
-        now += 24 * 60 * 60 * 1000L // An end from yesterday shows its time of day.
-        try {
-            PhoneClock.set(hours24 = false)
-            runCurrent()
-            assertEquals("12:00 pm", vm.session.value?.exited?.whenLabel?.lowercase())
-            PhoneClock.set(hours24 = true)
-            runCurrent()
-            assertEquals("12:00", vm.session.value?.exited?.whenLabel)
-        } finally {
-            PhoneClock.set(hours24 = true)
-        }
     }
 
     /** Two terminals, saved as "Two", with nothing saved before a restore. */
