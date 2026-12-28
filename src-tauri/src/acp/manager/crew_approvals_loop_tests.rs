@@ -21,13 +21,18 @@ mod crew_rooms_loop_tests;
 /// with `end_turn` when it was allowed. `held` ends its turn, and `late` asks
 /// after its turn, once the file `go` is in the folder of the session. `leaves`
 /// asks, and ends its turn without an answer once that file is there. A close
-/// or a delete waits for it too.
+/// or a delete waits for it too. With `native` its own sub-agent asks, which
+/// goes on from turn to turn, and with `native-told` once the chat wrote to it.
 const MOCK_MEMBER: &str = r#"
 import json, os, sys, time
 
 def send(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
     sys.stdout.flush()
+
+def tells(session, update):
+    send({"jsonrpc": "2.0", "method": "session/update",
+          "params": {"sessionId": session, "update": update}})
 
 calls = {
     "edit": {"kind": "edit", "title": "Edit notes", "rawInput": {"file_path": "notes.md"},
@@ -88,7 +93,16 @@ for line in sys.stdin:
             send(ended)
             wait(session)
         count += 1
-        call = calls["edit" if tool in ("late", "leaves") else tool]
+        call = calls.get(tool, calls["edit"])
+        chat = session
+        if tool in ("native", "native-told"):
+            session = chat + "-native"
+            tells(chat, {"sessionUpdate": "subagent_update", "sessionId": session,
+                         "title": "Helper", "state": {"state": "running"}})
+        for view in (chat, session) if tool == "native-told" else ():
+            tells(view, {"sessionUpdate": "session_message", "messageId": "sent-%d" % count,
+                         "senderSessionId": chat, "recipientSessionId": session,
+                         "content": [{"type": "text", "text": "Do this too"}]})
         send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update":
               dict(call, sessionUpdate="tool_call", toolCallId="call-%d" % count, status="pending")}})
         send({"jsonrpc": "2.0", "id": 900 + count, "method": "session/request_permission",

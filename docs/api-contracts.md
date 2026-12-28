@@ -2317,6 +2317,7 @@ Not covered:
 - A member or a sub-agent whose session names no modes still runs, and the host cannot tell whether it asks.
 - The host goes by what the agent reports before it answers a switch. A switch with no report, or with a late one, counts as done, and a false report can keep a member in the asking mode or hide one that asks less.
 - Without the store of the groups the host cannot tell what a member's chat works for. A turn that goes on with earlier work then asks, also when that work was the member's own, and a device that may not approve cannot loosen the mode of any member's chat.
+- Work the member's agent goes on with by itself after its turn, such as after a background command, gives a native sub-agent more to do like the turn did. Only there a request of that sub-agent that comes before the message is judged by its earlier work.
 - A wake for a sub-agent whose chat turn is not known, such as one an older host started before an update, asks, whatever the chat did since.
 
 A client tells two of these next to the group's setting: "Ask me first" does not hold back a sub-agent whose own definition sets a mode, nor an agent that names no modes.
@@ -2442,17 +2443,28 @@ in the group. It stays that turn:
     chat gives it more.
   - A `subagent_start` one that still works for one of them takes nothing that is for another
     (`busy`).
-  - A native one that runs again after it was done takes any work, and counts for it unless it
-    would then no longer ask. When another sub-agent of the member's own agent started it, that
-    one or the chat may have given it the work, and the host cannot tell which. Then the stricter
-    of the two counts: work begun alone or that the host cannot place, then a group that asks,
-    then the rest. The same goes for one the host lost sight of while it worked, together with
-    what it did until then. So it may ask once too often. A native one that a `subagent_start` one
-    started counts for the work of that one. None of this changes whom the other sub-agent works
-    for.
+  - A native one takes any work. The host learns who gave it from the message the agent
+    reports: the chat, or another sub-agent, also one that did not start it.
+    - One that still runs may do both, so the stricter work counts from then on: work begun
+      alone or that the host cannot place, then a group that asks, then the rest.
+    - One that runs again after it was done counts for the work of the sender, unless it would
+      then no longer ask.
+    - When the agent names no sender, the host goes by the chat and by the sub-agent that
+      started this one, and the stricter of the two counts. The same goes for one the host lost
+      sight of while it worked, together with what it did until then. So it may ask once too
+      often.
+    - Claude does not report a message to a sub-agent that still runs, but shows the call that
+      sent it. When that names no sub-agent by its id, it counts for each one that runs.
+    - One that a `subagent_start` one started counts for the work of that one.
+    - None of this changes whom the sender works for.
   - A `subagent_start` one that was done counts for the turn that gives it more, whatever that
     is for;
 - in the turn that delivers an edited draft (`crew_request_edit`).
+
+A request of a native sub-agent can reach the host before the message that gave it the work.
+So it also asks while the chat runs a turn that asks, or while another native sub-agent of the
+chat works in one, whatever its own work is. Work begun alone is judged as such there too. The
+`turnId` stays that of its own work.
 
 `permission_request` keeps the id of the turn the chat runs. When the host restarted since
 the work began, `turnId` names the turn that goes on with it, which is no group's.

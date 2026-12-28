@@ -90,6 +90,7 @@ pub(crate) use ask_rules::{NoAskRules, ACP_SESSION_WORKING};
 pub use chat_mcp::ChatMcpError;
 pub use launch::{AgentLaunch, LaunchRecipe};
 mod import_steps;
+mod native_subagent_messages;
 mod native_subagents;
 mod option_restore;
 mod npx_missing_bin;
@@ -150,6 +151,8 @@ mod background_commands_tests;
 mod legacy_model_switch_tests;
 #[cfg(test)]
 mod native_subagents_loop_tests;
+#[cfg(test)]
+mod native_subagent_message_tests;
 #[cfg(test)]
 mod native_subagent_work_tests;
 #[cfg(test)]

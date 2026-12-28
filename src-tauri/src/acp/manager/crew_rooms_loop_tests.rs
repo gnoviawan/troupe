@@ -336,6 +336,21 @@ async fn all_work_keeps_the_rule_of_the_turn_that_began_it() {
     let wake = room.acts("subagent-wake-4", host).await;
     assert_eq!(wake, asks(&group));
 
+    // The agent's own sub-agent of the user's turn goes on in the group's. The
+    // chat may have written to it before the host hears of that, so it asks
+    // while that turn runs, and stays the user's.
+    let native = room.uses("native", "own-3", user).await;
+    assert_eq!(native, acts_alone("own-3"));
+    let of_group = room.group_turn();
+    assert_eq!(room.uses("native", &of_group, host).await, asks("own-3"));
+    let native = room.uses("native", "own-4", user).await;
+    assert_eq!(native, acts_alone("own-3"));
+    let of_group = room.group_turn();
+    let told = room.uses("native-told", &of_group, host).await;
+    assert_eq!(told, asks(&of_group));
+    let native = room.uses("native", "own-5", user).await;
+    assert_eq!(native, asks(&of_group));
+
     room.set_approvals(SubagentApprovals::AllowAll);
     let open = room.group_turn();
     assert_eq!(room.acts(&open, host).await, acts_alone(&open));
