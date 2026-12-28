@@ -84,6 +84,33 @@ fn without_the_persons_words_a_job_neither_ends_nor_gets_smaller() {
     assert_eq!(works[0].why, Some(CrewWorkWhy::Stopped));
 }
 
+/// "Find logos too, until you have three", while the suppliers go on.
+#[test]
+fn the_persons_words_for_another_job_leave_the_running_one_as_it_is() {
+    let logos = Told {
+        goal: "Three logos".to_string(),
+        parts: vec![part("First logo", false)],
+        ..told(CHAT, "message", by_words())
+    };
+    let mut works = vec![new_work(told(CHAT, "answer", by_words()))];
+    assert_eq!(refusal(&works, logos.clone()), WorkRefused::OneAtATime);
+
+    // The goal in other words, and one of its parts.
+    let mut changed = told(CHAT, "message", by_words());
+    changed.goal = "Two suppliers from Aceh".to_string();
+    changed.parts.pop();
+    call(&mut works, changed).unwrap();
+    assert_eq!(works[0].goal, "Two suppliers from Aceh");
+    assert_eq!((works.len(), works[0].parts.len()), (1, 2));
+
+    // One that waits for an answer is not running: the new one takes its place.
+    (works[0].state, works[0].why) = (CrewWorkState::Halted, Some(CrewWorkWhy::Asks));
+    call(&mut works, logos).unwrap();
+    assert_eq!(works[0].goal, "Two suppliers from Aceh");
+    assert_eq!(works[0].why, Some(CrewWorkWhy::Replaced));
+    assert_eq!((works.len(), works[1].state), (2, CrewWorkState::Working));
+}
+
 #[test]
 fn a_part_whose_proof_is_missing_is_not_done() {
     let mut told = offered("answer");

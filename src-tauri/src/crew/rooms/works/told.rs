@@ -96,9 +96,11 @@ impl WorkRefused {
     pub const fn advice(self) -> &'static str {
         match self {
             Self::OneAtATime => {
-                "Another job goes on in this chat, and a chat has one at a time. If the user just \
-                 changed or ended that job, call again with their exact words in user_said. If \
-                 not, finish your reply without this call."
+                "Another job goes on in this chat, and a chat has one at a time. If the user \
+                 changed that job, name its goal or its parts as before, with their exact words \
+                 in user_said. If they want this one instead, stop that job first: its goal, next \
+                 user_stopped and their exact words. If neither, finish your reply without this \
+                 call."
             }
             Self::NeedsWords => {
                 "Only the user can stop the job or change how many there must be, in a message. \
@@ -171,7 +173,7 @@ pub(super) fn hear(
     told.check()?;
     let is_for = |work: &Work| {
         work.is_running()
-            || (work.is_asking() && (told.words().is_some() || work.is_about(&told.goal)))
+            || (work.is_asking() && (work.is_about(&told.goal) || work.is_changed_by(&told)))
     };
     if let Some(at) = works.iter().position(is_for) {
         let left_out = works[at].hear(told, now)?;
@@ -254,12 +256,19 @@ impl Work {
         key(&self.goal) == key(goal)
     }
 
+    /// Whether the person's words change this job, not another one: the call
+    /// stops it, or still names a part of it.
+    fn is_changed_by(&self, told: &Told) -> bool {
+        let is_its = |part: &CrewWorkPart| find(&self.before, &part.text).is_some();
+        told.words().is_some() && (told.next == Wish::UserStopped || told.parts.iter().any(is_its))
+    }
+
     /// A call about this job. Without the person's words it can neither end nor
     /// get smaller.
     fn hear(&mut self, told: Told, now: u64) -> Result<Vec<String>, WorkRefused> {
         let has_words = told.words().is_some();
         let is_allowed = match told.by {
-            TurnBy::Person { .. } => has_words || self.is_about(&told.goal),
+            TurnBy::Person { .. } => self.is_about(&told.goal) || self.is_changed_by(&told),
             TurnBy::Host => false,
             TurnBy::Round if self.open_round.as_ref() == Some(&told.turn) => true,
             TurnBy::Round => return Err(WorkRefused::Over),
