@@ -337,10 +337,13 @@ fn an_older_host_shows_nothing_and_leaves_no_gap() {
     assert_eq!(rect(&rt, next), rect(&bare, next));
 }
 
-/// To watch promises that somebody sees the offer.
+/// To watch promises that somebody sees the offer, or a row that leads to it.
 #[test]
-fn only_a_talk_on_screen_watches_and_only_once() {
-    for scene in [crew::until_offer_scene as fn(&mut State), crew::code_until_scene, crew::group_until_scene] {
+fn a_talk_and_a_page_that_tells_of_jobs_watch_and_only_once() {
+    let talks = [crew::until_offer_scene as fn(&mut State), crew::code_until_scene, crew::group_until_scene];
+    // Today, and Code beside its Crew section with no chat open.
+    let pages = [crew::today_quiet_scene as fn(&mut State), crew::code_groups_scene];
+    for scene in talks.into_iter().chain(pages) {
         let mut rt = runtime_with(live(scene), DESKTOP);
         rt.state.crew_works_tick();
         rt.state.crew_works_tick();

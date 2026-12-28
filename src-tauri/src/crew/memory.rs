@@ -303,16 +303,24 @@ impl CrewStore {
     }
 
     /// The note `note_id` counts in every chat from now on, wherever the member
-    /// learned it. The file stays as it is.
-    pub fn note_everywhere(&self, id: &str, note_id: &str) -> Result<MemoryView, CrewError> {
+    /// learned it. The file stays as it is. Refused with
+    /// [`CrewError::NoteChanged`] when it does not say `text`, which is what the
+    /// person saw: the member may have written it anew since.
+    pub fn note_everywhere(
+        &self,
+        id: &str,
+        note_id: &str,
+        text: &str,
+    ) -> Result<MemoryView, CrewError> {
         let _writer = self.writer.lock();
         let id = self.memory_member(id, true)?;
         let contents = self.homes().read_memory(&id).map_err(memory_error)?;
         let notes = note_lines(&contents.text);
-        let found = notes.iter().find(|(_, note)| note.id == note_id);
+        let mut notes = notes.iter();
+        let found = notes.find(|(_, note)| note.id == note_id && note.text == text);
         let line = found.and_then(|(at, _)| contents.text.split_inclusive('\n').nth(*at));
         let (Some(line), Some(hire)) = (line, self.hire_of(&id)) else {
-            return Err(CrewError::Invalid("unknown memory note id".into()));
+            return Err(CrewError::NoteChanged);
         };
         self.count_everywhere(&hire, line_text(line));
         log::info!("[crew] a note of {id} counts everywhere from now on");

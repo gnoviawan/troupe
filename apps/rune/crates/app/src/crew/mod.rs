@@ -299,6 +299,35 @@ pub use scenes::{
 };
 mod rule_sheet;
 mod settings_rail;
+mod skills;
+mod skill_calls;
+mod skill_form;
+mod skill_scenes;
+pub use skill_scenes::{
+    code_scene as code_about_skills_scene,
+    list_scene as about_skills_scene,
+    detailed_scene as about_skills_detailed_scene,
+    empty_scene as about_skills_empty_scene,
+    failed_scene as about_skills_failed_scene,
+    light_scene as about_skills_light_scene,
+    loading_scene as about_skills_loading_scene,
+    older_scene as about_skills_older_scene,
+    unreadable_scene as about_skills_unreadable_scene,
+    view_only_scene as about_skills_view_only_scene,
+    sheet_scene as skill_sheet_scene,
+    sheet_change_scene as skill_sheet_change_scene,
+    sheet_conflict_scene as skill_sheet_conflict_scene,
+    sheet_failed_scene as skill_sheet_failed_scene,
+    sheet_file_scene as skill_sheet_file_scene,
+    sheet_light_scene as skill_sheet_light_scene,
+    sheet_new_scene as skill_sheet_new_scene,
+    sheet_offer_scene as skill_sheet_offer_scene,
+    sheet_versions_scene as skill_sheet_versions_scene,
+    sheet_view_only_scene as skill_sheet_view_only_scene,
+};
+#[cfg(test)]
+pub(crate) use skill_scenes::{detail as skill_detail, frame as skill_frame, invoices as skill_invoices, offer as skill_offer, skill as skill_row, words as skill_words};
+mod skill_sheet;
 mod shell;
 mod suggested;
 mod suggested_scenes;
@@ -346,6 +375,11 @@ mod works_halts;
 mod works_rounds;
 pub(crate) use works_rounds::chat_folds;
 mod works_scenes;
+mod works_today;
+mod works_today_scenes;
+pub use works_today_scenes::{today_until_light_scene, today_until_needs_scene, today_until_scene};
+#[cfg(test)]
+pub(crate) use works_today_scenes::{cafes as until_cafes, day_of as until_day};
 pub use works_scenes::{
     code_until_scene, group_until_scene, until_between_scene, until_done_scene, until_done_unchecked_scene, until_last_look_scene,
     until_left_scene, until_offer_light_scene, until_offer_rounds_scene, until_offer_scene, until_proof_scene, until_working_many_scene,
@@ -623,6 +657,7 @@ pub fn shell_scene(s: &mut State) {
     s.crew.groups.clear();
     s.crew_ui.approvals.heard = model::crew_requests::Heard::Answer;
     s.rail.live.heard = model::crew_requests::Heard::Answer;
+    s.crew_ui.works.heard = model::crew_requests::Heard::Answer;
     s.crew_ui.hand_offs.hear(model::crew_requests::Heard::Answer);
     s.crew.enter(CrewPage::Today);
 }

@@ -1,10 +1,14 @@
-//! Today's second column (mockup 11): what runs next, each routine once, and what finished today by
-//! its name, hand-offs too. A host without routines keeps the quiet lines.
+//! Today's second column (mockup 11): what runs next, each routine once and the jobs that go on by
+//! themselves, and what finished today by its name, hand-offs too. A host without routines keeps the
+//! quiet lines.
 
 use model::crew::{CrewMemberView, CrewPage};
 use model::crew_activity::Filter;
 use model::crew_handoffs::finished;
+use model::crew_requests::Heard;
 use model::crew_routines::{Status, done_since};
+use model::crew_works::{self, count};
+use model::crew_works_told::{Stand, began_in_run, has_turn, ms, result};
 use rune::{El, col, row, text};
 use theme::Tokens;
 use ui::type_::sans;
@@ -127,19 +131,40 @@ fn coming_up(s: &State, t: &'static Tokens, phone: bool) -> El {
     out.children(more.map(|more| under(more, phone)))
 }
 
-/// The next runs, or one line on why there are none. Today and Crew's page in Code show these.
+/// The jobs that go on by themselves later, with when.
+fn later(s: &State, t: &'static Tokens, now: i64, phone: bool) -> Vec<(i64, El)> {
+    let row = |job: super::works_today::Job<'_>| {
+        let Stand::Later(at) = job.stand else { return None };
+        let id = job.work.id.clone();
+        let under: Vec<String> = local_time::slot_day(at, now).into_iter().chain(count(job.work)).collect();
+        let said = Line {
+            words: job.work.goal.trim().to_owned(),
+            under: (!under.is_empty()).then(|| under.join(" · ")),
+            at: local_time::clock(at),
+        };
+        let row = line(s, t, format!("crew-today-later-{id}"), job.member, said, phone);
+        Some((at, row.on_press(move |s: &mut State| s.open_job(&id))))
+    };
+    s.jobs().into_iter().filter_map(row).collect()
+}
+
+/// What runs next, or one line on why there is nothing. Today and Crew's page in Code show these.
 pub(super) fn coming_up_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<El> {
-    match &s.crew_ui.routines.list.status {
-        Status::Loading => return vec![quiet(t, "Loading the routines…", phone).key("crew-today-routines-loading")],
+    let now = crate::ids::now_ms() as i64;
+    let later = later(s, t, now, phone);
+    let unread = match &s.crew_ui.routines.list.status {
+        Status::Loading => Some(quiet(t, "Loading the routines…", phone).key("crew-today-routines-loading")),
         Status::Error(_) => {
             let words = "Could not read the routines.";
-            return vec![read_failed(t, "crew-today-routines-failed", words, phone, State::retry_routines)];
+            Some(read_failed(t, "crew-today-routines-failed", words, phone, State::retry_routines))
         }
         // A computer too old for routines has none.
-        Status::Ready | Status::Unsupported => {}
+        Status::Ready | Status::Unsupported => None,
+    };
+    if let Some(unread) = unread {
+        return later.into_iter().map(|(_, row)| row).chain([unread]).collect();
     }
-    let now = crate::ids::now_ms() as i64;
-    let rows: Vec<El> = s
+    let mut rows: Vec<(i64, El)> = s
         .crew_ui
         .routines
         .list
@@ -155,9 +180,11 @@ pub(super) fn coming_up_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<
                 at: local_time::clock(at),
             };
             let row = line(s, t, key, m, said, phone);
-            Some(row.on_press(move |s: &mut State| s.open_routine(&id)))
+            Some((at, row.on_press(move |s: &mut State| s.open_routine(&id))))
         })
+        .chain(later)
         .collect();
+    rows.sort_by_key(|(at, _)| *at);
     if rows.is_empty() {
         let paused = !s.crew_ui.routines.list.coming_up(now, 1, |id, _| member(s, id).is_none()).is_empty();
         let crew = u64::try_from(now).is_ok_and(|now| s.crew.paused_at(now));
@@ -168,7 +195,7 @@ pub(super) fn coming_up_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<
         };
         return vec![quiet(t, words, phone)];
     }
-    rows
+    rows.into_iter().take(COMING_UP).map(|(_, row)| row).collect()
 }
 
 /// A line of Done today: one thing, however often it was done.
@@ -180,35 +207,56 @@ struct Done<'a> {
     /// The group it was done in. Else a press opens the member's chat.
     group: Option<&'a str>,
     times: usize,
+    /// The job it is, or the one its answer offers to go on with. A press opens that card.
+    job: Option<&'a str>,
+    /// How far that job came.
+    far: Option<String>,
 }
 
 /// What was done since midnight, newest first. The same thing done again by the same teammate
-/// adds to its line.
+/// adds to its line. A job is one line at its end. The run or the request it began in, and what its
+/// rounds handed on, say nothing beside it, and nothing while it still goes on.
 fn done_rows(s: &State, now: f64) -> Vec<Done<'_>> {
     let midnight = crate::ids::day_start(now) as i64;
     let runs = s.crew_ui.routines.runs(&RunsOf::Today).map_or(&[][..], |runs| runs.rows.as_slice());
+    let jobs = s.jobs();
     // Work of a member who left has no row here, so it does not count or fill the list.
     let ran = done_since(runs, midnight).into_iter().filter_map(|run| {
+        let job = jobs.iter().find(|job| began_in_run(job.work, &run.run_id));
+        if job.is_some_and(|job| job.speaks_for_its_rounds()) {
+            return None;
+        }
+        let offer = job.map(|job| job.work).filter(|work| !crew_works::is_over(work));
         let member = member(s, &run.member_id)?;
         let words = match run.routine_name.trim() {
             "" => "A routine".to_owned(),
             name => name.to_owned(),
         };
-        Some(Done { at: run.at(), id: &run.run_id, member, words, group: None, times: 1 })
+        let far = offer.and_then(count).map(|count| format!("{count} so far"));
+        Some(Done { at: run.at(), id: &run.run_id, member, words, group: None, times: 1, job: offer.map(|work| work.id.as_str()), far })
     });
     // What a routine's run handed off is part of that run's own line.
     let ran_turn = |turn: &str| turn.strip_prefix("routine-").is_some_and(|id| runs.iter().any(|run| run.run_id == id));
-    let handed = finished(s.crew_ui.hand_offs.rows(&Of::Everyone), midnight, ran_turn).into_iter().filter_map(|done| {
+    let of_job = |turn: &str| jobs.iter().any(|job| job.speaks_for_its_rounds() && has_turn(job.work, turn));
+    let listed = |turn: &str| ran_turn(turn) || of_job(turn);
+    let handed = finished(s.crew_ui.hand_offs.rows(&Of::Everyone), midnight, listed).into_iter().filter_map(|done| {
         let member = member(s, done.member())?;
         let group = done.group_id().filter(|id| s.group_named(id).is_some());
-        Some(Done { at: done.at, id: done.id(), member, words: done.title(), group, times: 1 })
+        Some(Done { at: done.at, id: done.id(), member, words: done.title(), group, times: 1, job: None, far: None })
     });
-    let mut all: Vec<Done<'_>> = ran.chain(handed).collect();
+    let ended = jobs.iter().filter(|job| job.stand == Stand::Done).filter_map(|job| {
+        let at = job.work.ended_at.map(ms).filter(|at| *at >= midnight)?;
+        let (words, far) = (job.work.goal.trim().to_owned(), Some(result(job.work)));
+        let id = job.work.id.as_str();
+        Some(Done { at, id, member: job.member, words, group: job.group.map(|group| group.id.as_str()), times: 1, job: Some(id), far })
+    });
+    let mut all: Vec<Done<'_>> = ran.chain(handed).chain(ended).collect();
     all.sort_by_key(|done| std::cmp::Reverse(done.at));
     let mut rows: Vec<Done<'_>> = Vec::new();
     for done in all {
         let same = |row: &Done<'_>| {
-            row.member.id == done.member.id && row.words == done.words && row.group == done.group
+            let once = row.job.is_some() || done.job.is_some();
+            !once && row.member.id == done.member.id && row.words == done.words && row.group == done.group
         };
         match rows.iter().position(same) {
             Some(at) => rows[at].times += 1,
@@ -218,25 +266,26 @@ fn done_rows(s: &State, now: f64) -> Vec<Done<'_>> {
     rows
 }
 
-/// Whether both the runs and the hand-offs of today are read, as `ran` and `handed` see them.
-fn done_read(s: &State, ran: impl Fn(&Runs) -> bool, handed: impl Fn(&HandOffsUi) -> bool) -> bool {
+/// Whether the runs, the hand-offs and the jobs of today are read, as `ran`, `handed` and `jobs` see
+/// them.
+fn done_read(s: &State, ran: impl Fn(&Runs) -> bool, handed: impl Fn(&HandOffsUi) -> bool, jobs: impl Fn(Heard) -> bool) -> bool {
     let routines = &s.crew_ui.routines;
     let ran = routines.list.status == Status::Unsupported
         || routines.list.status == Status::Ready && routines.runs(&RunsOf::Today).is_some_and(ran);
     // One teammate alone has nobody to hand work to, and is not asked about.
-    ran && (!s.crew_hands_off() || handed(&s.crew_ui.hand_offs))
+    ran && (!s.crew_hands_off() || handed(&s.crew_ui.hand_offs)) && jobs(s.crew_ui.works.heard)
 }
 
-/// How many things were done today. None until both lists are read: half of them is no number.
+/// How many things were done today. None until all lists are read: a part of them is no number.
 /// After a lost link the rows stay, and their number with them.
 pub(super) fn done_count(s: &State) -> Option<usize> {
-    let read = done_read(s, Runs::counted, |list| list.counted(&Of::Everyone));
+    let read = done_read(s, Runs::counted, |list| list.counted(&Of::Everyone), |heard| heard >= Heard::Old);
     read.then(|| done_rows(s, crate::ids::now_ms()).iter().map(|done| done.times).sum())
 }
 
-/// Whether "nothing" can be said of today: both lists were read over the link that is live now.
+/// Whether "nothing" can be said of today: all lists were read over the link that is live now.
 fn done_known(s: &State) -> bool {
-    super::today::link_live(s) && done_read(s, Runs::known, |list| list.known(&Of::Everyone))
+    super::today::link_live(s) && done_read(s, Runs::known, |list| list.known(&Of::Everyone), Heard::known)
 }
 
 fn done_today(s: &State, t: &'static Tokens, phone: bool) -> El {
@@ -275,16 +324,17 @@ fn done_today(s: &State, t: &'static Tokens, phone: bool) -> El {
         let twin = done.iter().any(|other| other.id != row.id && other.member.id == row.member.id && other.words == row.words);
         let place = row.group.filter(|_| twin).and_then(|id| s.group_named(id)).map(|group| group.name.clone());
         let times = (row.times > 1).then(|| format!("{} times", row.times));
-        let under: Vec<String> = place.into_iter().chain(times).collect();
+        let under: Vec<String> = place.into_iter().chain(row.far.clone()).chain(times).collect();
         let said = Line {
             words: row.words.clone(),
             under: (!under.is_empty()).then(|| under.join(" · ")),
             at: local_time::clock(row.at),
         };
         let line = line(s, t, key, row.member, said, phone);
-        out = out.child(match row.group.map(str::to_owned) {
-            Some(id) => line.on_press(move |s: &mut State| s.open_group_here(&id)),
-            None => {
+        out = out.child(match (row.job.map(str::to_owned), row.group.map(str::to_owned)) {
+            (Some(id), _) => line.on_press(move |s: &mut State| s.open_job(&id)),
+            (None, Some(id)) => line.on_press(move |s: &mut State| s.open_group_here(&id)),
+            (None, None) => {
                 let id = row.member.id.clone();
                 line.on_press(move |s: &mut State| s.open_crew_member(&id))
             }

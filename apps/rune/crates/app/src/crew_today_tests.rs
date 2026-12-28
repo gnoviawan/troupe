@@ -263,6 +263,16 @@ fn requests_unread(s: &mut State) {
     s.crew_ui.approvals = Approvals::default();
 }
 
+/// The same with the jobs that teammates go on with.
+fn works_unread(s: &mut State) {
+    crew::today_quiet_scene(s);
+    s.crew_ui.works.heard = Heard::Nothing;
+}
+
+fn no_works() -> Output {
+    Output::WatchState { watch: WsWatchName::Crew, scope: "works".into(), state: json!({"works": []}) }
+}
+
 /// The same with the chats' activity.
 fn activity_unread(s: &mut State) {
     crew::today_quiet_scene(s);
@@ -283,7 +293,8 @@ fn nobody_needs_you_is_said_only_once_the_computer_has_answered() {
         scope: String::new(),
         state: json!({"sessions": {}}),
     };
-    let unread: [(fn(&mut State), fn() -> Output); 2] = [(requests_unread, no_requests), (activity_unread, no_activity)];
+    let unread: [(fn(&mut State), fn() -> Output); 3] =
+        [(requests_unread, no_requests), (activity_unread, no_activity), (works_unread, no_works)];
     for (scene, answer) in unread {
         for size in [DESKTOP, PHONE] {
             let mut rt = open(scene, size);
@@ -307,8 +318,11 @@ fn a_computer_too_old_for_requests_has_none_that_wait() {
 
 #[test]
 fn a_refused_check_is_said_and_does_not_hold_the_page() {
-    let refused: [(fn(&mut State), WsWatchName, &str); 2] =
-        [(requests_unread, WsWatchName::Crew, "requests"), (activity_unread, WsWatchName::ChatActivity, "")];
+    let refused: [(fn(&mut State), WsWatchName, &str); 3] = [
+        (requests_unread, WsWatchName::Crew, "requests"),
+        (activity_unread, WsWatchName::ChatActivity, ""),
+        (works_unread, WsWatchName::Crew, "works"),
+    ];
     for (scene, watch, scope) in refused {
         let mut rt = open(scene, PHONE);
         assert!(!present(&rt, "crew-today-coming-up"));
@@ -453,6 +467,8 @@ fn a_lost_link_leaves_the_rows_and_what_is_said_of_them() {
             s.crew_rooms_activity(&json!({"groups": []}));
             s.crew_ui.routines.fill(RunsOf::Today, &json!({"runs": []}));
         });
+        assert!(!says(&rt, NOTHING_DONE), "{size:?}: a job may have ended meanwhile");
+        update(&mut rt, |s| s.apply(no_works()));
         assert!(says(&rt, NOTHING_DONE), "{size:?}");
     }
 }
@@ -464,8 +480,11 @@ fn a_quiet_day_is_not_said_from_before_the_link_came_back() {
         assert!(says_quiet_day(&rt), "{size:?}");
         update(&mut rt, drop_and_back);
         assert!(!says_quiet_day(&rt), "{size:?}");
-        update(&mut rt, |s| s.apply(no_requests()));
-        assert!(!says_quiet_day(&rt), "{size:?}: only one of the two lists is here");
+        update(&mut rt, |s| {
+            s.apply(no_requests());
+            s.apply(no_works());
+        });
+        assert!(!says_quiet_day(&rt), "{size:?}: one of the lists is not here");
         update(&mut rt, |s| {
             s.apply(Output::WatchState {
                 watch: WsWatchName::ChatActivity,
@@ -480,11 +499,12 @@ fn a_quiet_day_is_not_said_from_before_the_link_came_back() {
     assert!(says(&rt, NOTHING_DONE));
     update(&mut rt, |s| s.apply(Output::Status(Link::Reconnecting { tries: 1, delay_s: 1.0 })));
     assert!(says(&rt, "Checking what your crew did…") && !says(&rt, NOTHING_DONE));
-    // A computer too old for both lists is not asked for them again, so there is nothing to wait for.
+    // A computer too old for all of them is not asked for them again, so there is nothing to wait for.
     let mut rt = open(crew::today_quiet_scene, DESKTOP);
     update(&mut rt, |s| {
         s.apply(refusal(WsWatchName::Crew, "requests", "unsupported"));
         s.apply(refusal(WsWatchName::ChatActivity, "", "unsupported"));
+        s.apply(refusal(WsWatchName::Crew, "works", "unsupported"));
         drop_and_back(s);
     });
     assert!(says_quiet_day(&rt));
