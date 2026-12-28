@@ -42,10 +42,16 @@ crew-activity-search
 crew-activity-times
 crew-approval-chat
 crew-approval-command
+crew-approval-command-today
+crew-approval-comment
 crew-approval-edit
+crew-approval-gone
 crew-approval-many
+crew-approval-many-light
 crew-approval-payment
+crew-approval-sent
 crew-approval-shape
+crew-approval-two
 crew-approval-unseen
 crew-apps
 crew-apps-all
@@ -94,6 +100,7 @@ crew-group
 crew-group-about
 crew-group-about-asks
 crew-group-approval
+crew-group-command
 crew-group-detailed
 crew-group-draft
 crew-group-empty
@@ -161,6 +168,8 @@ crew-paused
 crew-people-empty 390x844 320x640
 crew-people-menu 390x844 320x640
 crew-question
+crew-question-explained
+crew-question-light
 crew-rail 1440x900
 crew-rail-folded 1440x900
 crew-rail-phone 390x844 320x640

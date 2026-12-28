@@ -193,7 +193,7 @@ pub(crate) struct RoomsUi {
 impl RoomsUi {
     /// A group message is typed that this device's store does not have yet.
     pub fn unsaved(&self) -> bool {
-        self.groups.values().any(|group| !group.draft.text.trim().is_empty() && !group.draft_is_saved())
+        self.groups.values().any(|group| group.saved.add.is_some() || !group.draft.text.trim().is_empty() && !group.draft_is_saved())
     }
 
     /// The link was replaced. A read on the old one never answers.

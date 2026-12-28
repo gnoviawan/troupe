@@ -82,13 +82,13 @@ fn a_link_watches_the_ledger_and_asks_what_the_host_supports_once_it_answers() {
 }
 
 #[test]
-fn today_lists_pending_newest_first_and_drops_what_resolves_live() {
+fn today_lists_pending_oldest_first_and_drops_what_resolves_live() {
     let mut s = State::default();
     crate::crew::today_waiting_scene(&mut s);
     let frame = ledger(&s);
     let mut rt = runtime_with(s, DESKTOP);
     assert!(present(&rt, "crew-waiting"));
-    // The newest (Leo, 8 min ago) is open; the others are rows with Look.
+    // The oldest (Leo, 30 min ago) is open; the others are rows with Look.
     assert!(present(&rt, "crew-approval-perm-leo"));
     assert!(present(&rt, "crew-approval-row-perm-raka"));
     assert!(present(&rt, "crew-approval-row-perm-bima"));
@@ -122,7 +122,10 @@ fn today_lists_pending_newest_first_and_drops_what_resolves_live() {
         label(&rt, "crew-approval-result-perm-leo"),
         "Allowed to send · from Dina's phone: Leo: Send the reply to Pak Budi from Toko Rasa"
     );
-    assert!(!present(&rt, "crew-approval-result-perm-raka"), "an expired request drops out");
+    assert_eq!(
+        label(&rt, "crew-approval-result-perm-raka"),
+        "No longer waiting: Raka: Post the weekend promo on Instagram"
+    );
 
     tap(&mut rt, "crew-approval-look-perm-bima");
     assert!(present(&rt, "crew-approval-perm-bima"), "Look opens it");

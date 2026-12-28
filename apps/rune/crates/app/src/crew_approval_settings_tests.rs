@@ -345,7 +345,7 @@ fn a_rule_made_from_an_approval_card_shows_on_the_page() {
     let call = raw(&s, "crew_rules")[0].0;
     ok(&mut s, call, json!({"rules": []}));
     s.crew_approval_rule_toggle("perm-mia");
-    s.crew_approval_act("perm-mia", Act::Allow);
+    s.crew_approval_act("perm-mia", Act::AllowAndRule);
     let call = raw(&s, "crew_rule_from_request")[0].0;
     ok(&mut s, call, json!({"rule": {"id":"r-new","memberId":"mia","label":"Send the reply",
         "match":{"toolName":"mcp__gmail__send_reply"},"createdAt":1,"uses":0,"enabled":true}}));

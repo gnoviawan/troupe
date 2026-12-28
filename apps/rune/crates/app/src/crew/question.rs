@@ -67,39 +67,57 @@ impl Card {
             .wrap_anywhere()
     }
 
+    /// Whether an answer says more than its name. Then each has a line of its own, with all of it to
+    /// read: a phone has no pointer to rest on a chip, and the first tap can be the whole answer.
+    fn explains(&self) -> bool {
+        self.choices.iter().any(|choice| choice.more.is_some())
+    }
+
     fn chip(&self, s: &State, t: &'static Tokens, n: usize, choice: &Choice) -> El {
         let c = &t.colors;
+        let line = self.explains();
+        let radius = match (line, self.phone) {
+            (true, _) => 10.0,
+            (false, true) => 22.0,
+            (false, false) => 16.0,
+        };
+        let said = match &choice.more {
+            Some(more) => format!("{}. {more}", choice.label),
+            None => choice.label.clone(),
+        };
         let (id, multi, phone) = (self.id.clone(), self.multi, self.phone);
         let picked = s.session.chat.reader.picks.of(&id).contains(&choice.value);
         let chip = row()
             .key(format!("{}-choice-{id}-{n}", self.keys))
             .role(if multi { "checkbox" } else { "button" })
-            .label(choice.label.clone())
+            .label(said)
             .max_w_full()
             .min_h(if phone { 44.0 } else { 32.0 })
             .px(12.0)
-            .py(5.0)
+            .py(if line { 9.0 } else { 5.0 })
             .items_center()
-            .radius(if phone { 22.0 } else { 16.0 })
+            .radius(radius)
             .border(1.0, c.border)
             .child(
-                text(choice.label.clone())
-                    .font(self.body(400.0))
-                    .color(c.foreground)
-                    .wrap_anywhere()
+                col()
                     .min_w(0.0)
-                    .shrink(),
+                    .shrink()
+                    .gap(2.0)
+                    .child(
+                        text(choice.label.clone())
+                            .font(self.body(if line { 500.0 } else { 400.0 }))
+                            .color(c.foreground)
+                            .wrap_anywhere(),
+                    )
+                    .children(choice.more.clone().map(|more| self.quiet(t, more))),
             );
+        let chip = if line { chip.w_full() } else { chip };
         let chip = if picked {
             chip.fill(c.foreground.alpha(0.10))
         } else {
             chip
         };
         let chip = if multi { chip.checked(picked) } else { chip };
-        let chip = match &choice.more {
-            Some(more) => chip.help(more.clone()),
-            None => chip,
-        };
         if self.locked {
             return chip.disabled(true).opacity(0.5);
         }
@@ -206,12 +224,12 @@ impl Card {
             .iter()
             .enumerate()
             .map(|(n, choice)| self.chip(s, t, n, choice));
-        let chips = row()
-            .key("choices")
-            .w_full()
-            .gap(8.0)
-            .flex_wrap()
-            .children(chips);
+        let chips = if self.explains() {
+            col().children(chips)
+        } else {
+            row().flex_wrap().children(chips)
+        };
+        let chips = chips.key("choices").w_full().gap(8.0);
         let many = self.multi.then(|| "Pick one or more.".to_owned());
         col()
             .key(format!("{}-question-{}", self.keys, self.id))

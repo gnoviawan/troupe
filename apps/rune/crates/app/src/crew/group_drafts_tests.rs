@@ -101,6 +101,21 @@ fn restarted(value: &Value) -> State {
 }
 
 #[test]
+fn words_added_before_the_draft_is_read_go_under_it() {
+    let value = kept();
+    let mut s = open();
+    s.group_words_add(GROUP, "My version");
+    assert_eq!(draft(&s), "");
+    s.group_drafts_tick();
+    reply(
+        &mut s,
+        WsRequestType::StoreRead,
+        Ok(Some(json!({"revision": 3, "value": value}))),
+    );
+    assert_eq!(draft(&s), "Ask Mia about the grinder\n\nMy version");
+}
+
+#[test]
 fn a_draft_is_there_after_a_restart_with_the_names_in_it() {
     let s = restarted(&kept());
     assert_eq!(draft(&s), "Ask Mia about the grinder");
