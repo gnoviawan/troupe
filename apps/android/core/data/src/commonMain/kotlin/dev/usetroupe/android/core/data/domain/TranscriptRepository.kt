@@ -180,9 +180,10 @@ class TranscriptRepository(
     /**
      * Opens [chatId]: cache, tail, then the live stream. Reopening an open chat returns its
      * existing model without a second subscribe (the socket allows one per session), and one of the
-     * [recent] chats returns without suspending.
+     * [recent] chats returns without suspending. With [hostAway] a chat this phone cached does not wait
+     * for the host either: it shows, and catches up when the host is back.
      */
-    suspend fun open(chatId: SessionId, agentId: AgentId? = null): StateFlow<TranscriptModel> {
+    suspend fun open(chatId: SessionId, agentId: AgentId? = null, hostAway: Boolean = false): StateFlow<TranscriptModel> {
         opened[chatId.value]?.let { return it.view }
         recent.remove(chatId.value)?.let { return reopen(chatId, it, agentId) }
 
@@ -205,6 +206,13 @@ class TranscriptRepository(
         entry.cachedCount = cached.size
         opened[chatId.value] = entry
 
+        if (hostAway && cached.isNotEmpty()) {
+            entry.job = scope.launch {
+                refresh(chatId, agentId)
+                subscribe(chatId, entry)
+            }
+            return entry.view
+        }
         refresh(chatId, agentId)
         subscribe(chatId, entry)
         return entry.view
@@ -382,6 +390,18 @@ class TranscriptRepository(
         }
     }
 
+    /** Drops the permission request [requestId] from whichever open chat holds it: the host no longer does, and may have sent no event. */
+    fun settlePermission(requestId: String) {
+        scope.launch {
+            for (entry in opened.values) {
+                val model = entry.state.value
+                if (model.pendingPermissions.any { it.requestId == requestId }) {
+                    entry.state.value = TranscriptFold.settlePermission(model, requestId)
+                }
+            }
+        }
+    }
+
     /** Drops the install request [requestId] from whichever open chat holds it: the host no longer does. */
     fun settleInstall(requestId: String) {
         scope.launch {
@@ -474,7 +494,10 @@ class TranscriptRepository(
                 entry.state.value = TranscriptFold.restoreInstalls(entry.state.value, update.installs)
             is SessionUpdate.CaughtUp -> {
                 val current = entry.state.value.copy(catchingUp = false)
-                entry.state.value = update.permissions?.let { TranscriptFold.dropSettledPermissions(current, it) } ?: current
+                // A turn end in the replay took the restored cards along, also one a later turn asked for.
+                entry.state.value = update.permissions
+                    ?.let { TranscriptFold.restorePermissions(TranscriptFold.dropSettledPermissions(current, it), it) }
+                    ?: current
             }
             SessionUpdate.Gone -> {
                 entry.state.value = entry.state.value.copy(gone = true, catchingUp = false, runState = RunState.Idle, openTurn = null)

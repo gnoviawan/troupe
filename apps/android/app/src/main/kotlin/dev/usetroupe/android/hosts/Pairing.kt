@@ -91,6 +91,6 @@ sealed interface PairingPlan {
         const val ERROR_UNTRUSTED = HostsCopy.ERROR_PAIRING_LINK_DAMAGED
         const val ERROR_KEY_CHANGED = "This computer's key changed. Remove it and pair again if you trust it."
         const val ERROR_DIRECT_UNKNOWN =
-            "This link has no host key. On the host, make a QR code with Troupe Connect on, or sign in with GitHub."
+            "This link has no key. On the computer, make a QR code with Troupe Connect on, or sign in with GitHub."
     }
 }

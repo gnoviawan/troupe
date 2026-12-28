@@ -2,13 +2,9 @@ package dev.usetroupe.android.feature.chat.github
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -21,47 +17,38 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.HeaderAction
+import dev.usetroupe.android.core.design.PageHeader
+import dev.usetroupe.android.core.design.RowNote
+import dev.usetroupe.android.core.design.SectionLabel
 import dev.usetroupe.android.core.design.TroupeButton
+import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeColors
 import dev.usetroupe.android.core.design.TroupeHairline
-import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
-import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
-import dev.usetroupe.android.core.design.hairlineBottom
-import dev.usetroupe.android.core.design.hairlineTop
-import dev.usetroupe.android.feature.chat.files.GitMetaDot
-import dev.usetroupe.android.feature.chat.files.GitNote
-import dev.usetroupe.android.feature.chat.files.GitSectionLabel
+import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.feature.chat.files.GitText
-import dev.usetroupe.android.feature.chat.files.cardSegment
-import dev.usetroupe.android.feature.chat.work.pressFill
 
 /**
- * A pull request's checks (`g-checks`): each failed job's last log lines in mono on the terminal
- * surface, with Copy, then the other checks folded into one row. Ask an agent to fix opens a new
- * chat with the failed log.
+ * A pull request's checks: each failed job's last log lines in mono on the terminal surface, with Copy,
+ * then the other checks behind one row. Hand to an agent opens a new chat with the failed log.
  */
 @Composable
 fun GithubChecksScreen(state: GithubChecksUiState, onEvent: (GithubChecksEvent) -> Unit, modifier: Modifier = Modifier) {
@@ -74,33 +61,34 @@ fun GithubChecksScreen(state: GithubChecksUiState, onEvent: (GithubChecksEvent) 
             .navigationBarsPadding()
             .testTag("github-checks"),
     ) {
-        ChecksTopBar(state = state, onEvent = onEvent)
+        PageHeader(title = state.title, onBack = { onEvent(GithubChecksEvent.Back) }, line = state.line(colors.destructive)) {
+            state.url?.let { url -> HeaderAction(TroupeIcons.ExternalLink, "Open on GitHub", onClick = { onEvent(GithubChecksEvent.OpenUrl(url)) }) }
+        }
+        state.away?.let { RowNote(it) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (val body = state.body) {
                 GithubChecksBody.Loading -> GithubLoading("Loading checks")
-                is GithubChecksBody.Failed -> GithubFailed(body.message, onRetry = { onEvent(GithubChecksEvent.Refresh) })
+                is GithubChecksBody.Failed -> GithubFailed(body.message, onRetry = if (body.retry) ({ onEvent(GithubChecksEvent.Refresh) }) else null)
                 is GithubChecksBody.Ready ->
                     if (body.failed.isEmpty() && body.others == null) {
-                        GitNote(body.empty ?: "This pull request has no checks.")
+                        GithubFailed(body.empty ?: "This pull request has no checks.", onRetry = null)
                     } else {
                         ChecksList(body = body, onEvent = onEvent)
                     }
             }
         }
-        if (state.canAskToFix) {
+        if (state.canHandOff) {
             GithubDock {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, bottom = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(TroupeIcons.MessageSquare, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(15.dp))
-                    Text(text = "Opens a new chat with this log", style = GitText.meta, color = colors.mutedForeground)
-                }
+                Text(
+                    text = "Opens a new chat with this log",
+                    style = GitText.meta,
+                    color = colors.mutedForeground,
+                    modifier = Modifier.padding(start = 8.dp, bottom = 8.dp),
+                )
                 TroupeButton(
-                    text = "Ask an agent to fix",
+                    text = HAND_OFF,
                     onClick = { onEvent(GithubChecksEvent.AskToFix) },
-                    leadingIcon = TroupeIcons.Bot,
+                    size = TroupeButtonSize.Phone,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -108,68 +96,11 @@ fun GithubChecksScreen(state: GithubChecksUiState, onEvent: (GithubChecksEvent) 
     }
 }
 
-/** Back, the job's name over `● Failed · CI · #128`, and the external link when the job has a page. */
-@Composable
-private fun ChecksTopBar(state: GithubChecksUiState, onEvent: (GithubChecksEvent) -> Unit) {
-    val colors = TroupeTheme.colors
-    val type = TroupeTheme.typography
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(horizontal = 4.dp)
-            .hairlineBottom(colors.border.copy(alpha = 0.6f), TroupeHairline.Regular),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        TroupeIconButton(icon = TroupeIcons.ArrowLeft, contentDescription = "Back", onClick = { onEvent(GithubChecksEvent.Back) }, size = 48.dp)
-        Column(Modifier.weight(1f).padding(end = if (state.url == null) 12.dp else 0.dp)) {
-            Text(
-                text = state.title,
-                style = type.sheetRowTitle,
-                color = colors.foreground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.semantics { heading() },
-            )
-            state.subtitle?.let { Subtitle(text = it, failed = state.subtitleTone == CheckTone.Failed) }
-        }
-        state.url?.let { url ->
-            TroupeIconButton(
-                icon = TroupeIcons.ExternalLink,
-                contentDescription = "Open on GitHub",
-                onClick = { onEvent(GithubChecksEvent.OpenUrl(url)) },
-                size = 48.dp,
-                iconSize = 20.dp,
-                tint = colors.secondaryForeground,
-            )
-        }
-    }
-}
-
-/** The subtitle's parts joined with dimmed dots; a failed job's first word is destructive behind its dot. */
-@Composable
-private fun Subtitle(text: String, failed: Boolean) {
-    val colors = TroupeTheme.colors
-    val type = TroupeTheme.typography
-    val parts = text.split(" · ")
-    Row(
-        Modifier.semantics(mergeDescendants = true) {},
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (failed) Box(Modifier.size(6.dp).background(colors.destructive, TroupeRadii.Full))
-        parts.forEachIndexed { index, part ->
-            if (index > 0) GitMetaDot()
-            Text(
-                text = part,
-                style = type.sheetRowSubtitle,
-                color = if (failed && index == 0) colors.destructive else colors.mutedForeground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = if (index == parts.lastIndex) Modifier.weight(1f, fill = false) else Modifier,
-            )
-        }
+/** `Failed · CI · #128`, the first word in [failed] when it is one. */
+private fun GithubChecksUiState.line(failed: Color): AnnotatedString? = subtitle?.let { words ->
+    buildAnnotatedString {
+        append(words)
+        if (subtitleTone == CheckTone.Failed) addStyle(SpanStyle(color = failed), 0, words.substringBefore(" ·").length)
     }
 }
 
@@ -179,58 +110,29 @@ private fun ChecksList(body: GithubChecksBody.Ready, onEvent: (GithubChecksEvent
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         body.failed.forEach { check ->
             item(key = "label:${check.name}") {
-                GitSectionLabel(if (single) "Last lines of the job log" else check.name) {
-                    if (check.log is GithubLogUi.Ready) {
-                        CopyAction(copied = check.copied, onClick = { onEvent(GithubChecksEvent.CopyLog(check.name)) })
-                    }
-                }
+                SectionLabel(
+                    if (single) "Last lines of the job log" else check.name,
+                    end = (if (check.copied) "Copied" else "Copy").takeIf { check.log is GithubLogUi.Ready },
+                    onEndClick = { onEvent(GithubChecksEvent.CopyLog(check.name)) },
+                )
             }
             item(key = "log:${check.name}") { LogCard(check.log) }
         }
         body.others?.let { others ->
-            item(key = "others-label") { GitSectionLabel("Other checks") }
+            item(key = "others-label") { SectionLabel("Other checks") }
             item(key = "others") { OtherChecks(others = others, onToggle = { onEvent(GithubChecksEvent.ToggleOthers) }) }
         }
     }
 }
 
-/** `Copy` beside the log heading; it reads `Copied` once the log is on the clipboard. */
-@Composable
-private fun CopyAction(copied: Boolean, onClick: () -> Unit) {
-    val colors = TroupeTheme.colors
-    val interaction = remember { MutableInteractionSource() }
-    Row(
-        Modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(pressFill(interaction))
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
-            .semantics(mergeDescendants = true) {
-                contentDescription = if (copied) "Log copied" else "Copy log"
-                liveRegion = LiveRegionMode.Polite
-            }
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            if (copied) TroupeIcons.Check else TroupeIcons.Copy,
-            contentDescription = null,
-            tint = colors.secondaryForeground,
-            modifier = Modifier.size(15.dp),
-        )
-        Text(text = if (copied) "Copied" else "Copy", style = GitText.action, color = colors.secondaryForeground, maxLines = 1)
-    }
-}
-
-/** `.g-log`: the log tail in mono on the terminal surface, one line each, the failing line on the removed-line wash. */
+/** The log tail in mono on the terminal surface, one line each, the failing line on the removed-line wash. */
 @Composable
 private fun LogCard(log: GithubLogUi) {
     val colors = TroupeTheme.colors
     val shape = RoundedCornerShape(12.dp)
     Column(
         Modifier
-            .padding(horizontal = 12.dp)
+            .padding(start = 20.dp, end = 20.dp, top = 4.dp)
             .fillMaxWidth()
             .background(if (colors.isDark) colors.terminalBg else colors.background, shape)
             .border(TroupeHairline.Thin, colors.border, shape)
@@ -303,77 +205,28 @@ private fun logInk(line: GithubLogLine, colors: TroupeColors): AnnotatedString {
     }
 }
 
-/** The checks that did not fail, in one row (`3 passed · lint, unit, build`) that expands to a row each. */
+/** The checks that did not fail, in one row that opens to a row each. */
 @Composable
 private fun OtherChecks(others: GithubOtherChecksUi, onToggle: () -> Unit) {
     val colors = TroupeTheme.colors
-    val interaction = remember { MutableInteractionSource() }
-    Column(
-        Modifier
-            .padding(horizontal = 12.dp)
-            .fillMaxWidth()
-            .cardSegment(),
-    ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .background(pressFill(interaction))
-                .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onToggle)
-                .semantics(mergeDescendants = true) {
-                    contentDescription = "${others.summary}, ${others.names}"
-                    stateDescription = if (others.expanded) "Expanded" else "Collapsed"
-                }
-                .heightIn(min = 56.dp)
-                .padding(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { CheckToneIcon(others.tone, size = 20.dp) }
-            Text(text = others.summary, style = GithubItemText.row, color = colors.foreground, maxLines = 1)
-            Text(
-                text = others.names,
-                style = GithubItemText.value,
-                color = colors.mutedForeground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-                textAlign = TextAlign.End,
-            )
-            Icon(
-                TroupeIcons.ChevronDown,
-                contentDescription = null,
-                tint = colors.mutedForeground,
-                modifier = Modifier.size(16.dp).rotate(if (others.expanded) 180f else 0f),
-            )
-        }
-        if (others.expanded) {
-            others.rows.forEach { row -> OtherCheckRow(row) }
-        }
-    }
-}
-
-@Composable
-private fun OtherCheckRow(row: GithubCheckRowUi) {
-    val colors = TroupeTheme.colors
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .hairlineTop(colors.border, TroupeHairline.Thin, startInset = 46.dp)
-            .semantics(mergeDescendants = true) {}
-            .heightIn(min = 48.dp)
-            .padding(horizontal = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { CheckToneIcon(row.tone, size = 16.dp) }
-        Text(
-            text = row.name,
-            style = GithubItemText.row,
-            color = colors.foreground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
+    Column(Modifier.fillMaxWidth()) {
+        SheetRow(
+            title = others.summary,
+            subtitle = others.names,
+            leading = { CheckToneIcon(others.tone, size = 20.dp) },
+            end = {
+                Icon(
+                    TroupeIcons.ChevronDown,
+                    contentDescription = null,
+                    tint = colors.mutedForeground,
+                    modifier = Modifier.size(18.dp).rotate(if (others.expanded) 180f else 0f),
+                )
+            },
+            onClick = onToggle,
+            modifier = Modifier.semantics { stateDescription = if (others.expanded) "Expanded" else "Collapsed" },
         )
-        Text(text = row.word, style = GithubItemText.value, color = colors.mutedForeground, maxLines = 1)
+        if (others.expanded) {
+            others.rows.forEach { row -> SheetRow(title = row.name, leading = { CheckToneIcon(row.tone, size = 16.dp) }, value = row.word) }
+        }
     }
 }

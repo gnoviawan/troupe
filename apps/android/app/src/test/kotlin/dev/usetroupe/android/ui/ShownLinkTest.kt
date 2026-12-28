@@ -98,6 +98,20 @@ class ShownLinkTest {
     }
 
     @Test
+    fun theBranchIsStillThereWhenTheAppComesBackToAComputerThatIsAway() = runTest(main.dispatcher) {
+        val sessions = FakeSessions(FakeWorkspace())
+        val vm = ShellViewModel(sessions, FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio"))), InMemoryLastPlaceStore(), clock = { Fixtures.NOW })
+        val onScreen = backgroundScope.launch { vm.state.collect {} }
+        runCurrent()
+        onScreen.cancel()
+        advanceTimeBy(60_000)
+        sessions.setLink(LinkState.Reconnecting(1))
+        backgroundScope.launch { vm.state.collect {} }
+        runCurrent()
+        assertEquals("main", vm.state.value.branch)
+    }
+
+    @Test
     fun aFolderWithoutGitHasNoBranch() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { files.isRepo = false }
         val vm = shell(FakeSessions(ws))

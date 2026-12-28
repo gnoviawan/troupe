@@ -1,0 +1,133 @@
+# V33: a second device asks to open the computer and the phone answers. Pass: Settings says one waits
+# (devices-settings), the card shows its name and the code that device shows (devices-ask), Approve
+# asks once more with both (devices-confirm), the device gets in and can only look (devices-in), it may
+# make changes after a second question (devices-raise), Remove shuts it out, a rejected one never gets
+# in, and a new device can be added with a code (devices-add). Each step is checked on the other
+# device too: it connects again and says how far it gets.
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runFlow: common/open-settings.yaml
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /devices/ask?name=Firefox%20on%20Linux
+      OUTPUT: asked
+- extendedWaitUntil:
+    visible: "(?s).*1 waiting.*"
+    timeout: 15000
+- takeScreenshot: devices-settings
+- tapOn: "(?s)Devices.*"
+- extendedWaitUntil:
+    visible: "Firefox on Linux"
+    timeout: 10000
+- assertVisible: "Wants to connect. Check that it shows this code."
+- assertVisible: "${output.asked.code}"
+- waitForAnimationToEnd
+- takeScreenshot: devices-ask
+
+- tapOn: "Approve"
+- extendedWaitUntil:
+    visible: "Approve Firefox on Linux\\?"
+    timeout: 10000
+- assertVisible: "It can read chats and files, and change nothing."
+- waitForAnimationToEnd
+- takeScreenshot: devices-confirm
+# Nothing happened yet: the first tap only asks.
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /devices/standing?name=Firefox%20on%20Linux
+      OUTPUT: held
+- assertTrue: ${output.held.approval == 'pending'}
+- tapOn:
+    text: "Approve"
+    below: "It can read chats and files, and change nothing."
+- extendedWaitUntil:
+    notVisible: "Wants to connect.*"
+    timeout: 15000
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /devices/standing?name=Firefox%20on%20Linux
+      OUTPUT: approved
+- assertTrue: ${output.approved.approval == 'approved' && output.approved.access == 'view-only'}
+- waitForAnimationToEnd
+- takeScreenshot: devices-in
+
+- tapOn: "(?s)Firefox on Linux.*"
+- extendedWaitUntil:
+    visible: "What it may do"
+    timeout: 10000
+- tapOn: "(?s)(Make changes.*)?It can prompt agents, run commands, edit files and manage these devices."
+- extendedWaitUntil:
+    visible: "Let Firefox on Linux make changes\\?"
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: devices-raise
+# The page behind the question says the same words above it and under it.
+- tapOn:
+    text: "Make changes"
+    below: "(?s)It can then prompt agents.*"
+    above: "Cancel"
+# The sheet closes once the computer took it.
+- extendedWaitUntil:
+    notVisible: "What it may do"
+    timeout: 15000
+- waitForAnimationToEnd
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /devices/standing?name=Firefox%20on%20Linux
+      OUTPUT: raised
+- assertTrue: ${output.raised.access == 'full-control'}
+
+- tapOn: "(?s)Firefox on Linux.*"
+- extendedWaitUntil:
+    visible: "What it may do"
+    timeout: 10000
+- tapOn: "Remove this device"
+- extendedWaitUntil:
+    visible: "Remove Firefox on Linux\\?"
+    timeout: 10000
+- tapOn: "Remove"
+- extendedWaitUntil:
+    notVisible: "(?s).*Firefox on Linux.*"
+    timeout: 15000
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /devices/standing?name=Firefox%20on%20Linux
+      OUTPUT: removed
+- assertTrue: ${output.removed.approval == ''}
+
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /devices/ask?name=Chrome%20on%20Tablet
+      OUTPUT: second
+- extendedWaitUntil:
+    visible: "Chrome on Tablet"
+    timeout: 15000
+- tapOn: "Reject"
+- extendedWaitUntil:
+    notVisible: "Chrome on Tablet"
+    timeout: 15000
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /devices/standing?name=Chrome%20on%20Tablet
+      OUTPUT: rejected
+- assertTrue: ${output.rejected.approval != 'approved'}
+
+- tapOn: "Add a device"
+- extendedWaitUntil:
+    visible: "Works once, for .*"
+    timeout: 15000
+- assertVisible: "QR code for the other device"
+- takeScreenshot: devices-add
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "(?s)This phone.*"
+    timeout: 10000
+- tapOn: "Back"

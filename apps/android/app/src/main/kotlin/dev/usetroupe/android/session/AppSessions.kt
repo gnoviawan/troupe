@@ -1,6 +1,7 @@
 package dev.usetroupe.android.session
 
 import dev.usetroupe.android.core.data.domain.HostDomain
+import dev.usetroupe.android.core.data.domain.HostSnapshots
 import dev.usetroupe.android.core.data.domain.TranscriptCache
 import dev.usetroupe.android.core.data.session.HostSessionManager
 import dev.usetroupe.android.core.data.session.HostStatus
@@ -62,6 +63,7 @@ interface SessionPort {
 class AppSessions(
     private val manager: HostSessionManager,
     private val cacheFor: (String) -> TranscriptCache?,
+    private val snapshots: HostSnapshots,
     private val scope: CoroutineScope,
     clock: () -> Long = System::currentTimeMillis,
 ) : SessionPort {
@@ -114,7 +116,15 @@ class AppSessions(
         workspaces[hostId]?.let { return it.first }
         val child = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[kotlinx.coroutines.Job]))
         val link = ManagerHostLink(manager, hostId)
-        val domain = HostDomain(link, child, hostId, cacheFor(hostId), handoff = HandoffMapping, deviceId = { deviceIdOn(hostId) })
+        val domain = HostDomain(
+            link,
+            child,
+            hostId,
+            cacheFor(hostId),
+            handoff = HandoffMapping,
+            snapshots = snapshots,
+            deviceId = { deviceIdOn(hostId) },
+        )
         val workspace = DomainWorkspace(hostId, domain, link)
         workspaces[hostId] = workspace to child
         if (links.value[hostId] is LinkState.Connected) child.launch { workspace.refresh() }

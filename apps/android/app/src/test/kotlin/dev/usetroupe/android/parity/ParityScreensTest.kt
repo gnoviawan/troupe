@@ -24,6 +24,7 @@ import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.ConnectorsViewModel
 import dev.usetroupe.android.ui.FilesViewModel
 import dev.usetroupe.android.ui.GithubViewModel
+import dev.usetroupe.android.ui.HomeViewModel
 import dev.usetroupe.android.ui.HostsViewModel
 import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
@@ -67,6 +68,7 @@ class ParityScreensTest {
         val vms = AppViewModels(
             hosts = HostsViewModel(hosts, sessions, FakeSignIn(), places, clock = { fixture.now }),
             shell = shell,
+            home = HomeViewModel(sessions, shell.state, shell.failures, clock = { fixture.now }, compute = Dispatchers.Main.immediate),
             chat = ChatViewModel(sessions, places, clock = { fixture.now }, compute = Dispatchers.Main.immediate),
             launcher = LauncherViewModel(sessions),
             connectors = ConnectorsViewModel(sessions),
@@ -169,7 +171,7 @@ class ParityScreensTest {
     @Test
     fun hosts() {
         val app = App()
-        capture("hosts", app) { app.vms.shell.onEvent(ShellEvent.OpenComputers) }
+        capture("hosts", app) { app.vms.shell.onEvent(ShellEvent.OpenScope()) }
     }
 
     @Test

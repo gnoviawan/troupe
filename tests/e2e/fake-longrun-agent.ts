@@ -133,6 +133,11 @@
  * `session/resume`, without the host's own `troupe`, each with its transport
  * and the names of its variables, then the turn ends at once.
  *
+ * `[INSTALL]` (Android install suite): the agent calls the host's `mcp_install`
+ * with one pasted stdio server, "E2E notes", and the turn waits for the
+ * client's answer. Then it streams `[ANSWERED install <outcome>]` (`installed`,
+ * `already_exists`, `declined`, ...) and ends.
+ *
  * Android chat-states suite (additive):
  * - `[MD]` answers with one markdown reply (headings, a nested list, inline
  *   code, a code block, a table, a quote and a long bare URL) and ends the turn.
@@ -1241,6 +1246,10 @@ function callTroupeMcp(
 const BG_SHELL_MARKER = /\[BG_SHELL:(\d+(?:\.\d+)?)\]/
 const BG_OPEN_MARKER = /\[BG_OPEN:(\d+(?:\.\d+)?)\]/
 const UNPROMPTED_MARKER = /\[UNPROMPTED:(\d+(?:\.\d+)?)\]/
+const INSTALL_MARKER = '[INSTALL]'
+const INSTALL_SOURCE = JSON.stringify({
+  mcpServers: { 'E2E notes': { command: 'node', args: ['/srv/e2e-notes/server.js', '--read-only'] } }
+})
 // The agent id stops at the first `:`, so ids with a `:` cannot be spawned.
 const SPAWN_HEAD = /\[SPAWN:([^\s:\]]+):/
 
@@ -1278,6 +1287,7 @@ function hasMarkerTurn(prompt: JsonValue | undefined): boolean {
     BG_SHELL_MARKER.test(text) ||
     BG_OPEN_MARKER.test(text) ||
     UNPROMPTED_MARKER.test(text) ||
+    text.includes(INSTALL_MARKER) ||
     parseSpawn(text) !== null
   )
 }
@@ -1388,6 +1398,21 @@ function runMarkerTurn(id: number | string, sessionId: string, text: string): vo
         Number(unpromptedSeconds) * 1000
       )
     }
+  }
+
+  if (ownText.includes(INSTALL_MARKER)) {
+    message('I need the E2E notes connector for this. ')
+    const server = troupeMcpBySession.get(sessionId)
+    const call = server
+      ? callTroupeMcp(server, 'mcp_install', { source: { kind: 'import', json: INSTALL_SOURCE } })
+      : Promise.resolve('no troupe stdio MCP server')
+    void call.then((result) => {
+      if (inFlightBySession.get(sessionId)?.id !== id) return
+      const outcome = /"outcome\\*":\s*\\*"(\w+)/.exec(JSON.stringify(result))?.[1]
+      message(`[ANSWERED install ${outcome ?? JSON.stringify(result)}]`)
+      endTurn()
+    })
+    return
   }
 
   if (spawn) {

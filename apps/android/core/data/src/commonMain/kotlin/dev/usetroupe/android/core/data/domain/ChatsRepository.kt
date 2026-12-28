@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -161,8 +162,26 @@ class ChatsRepository(
     /** The chats something works on, by the `chat_activity` watch; null until its first state, or on a host without it. */
     val busyChats: StateFlow<Set<String>?> = _busyChats
 
-    /** The first `chat_history` state arrived: an empty [chats] now means no chats, not "not yet". */
+    /** The chats are known, from the host or from what this phone kept: an empty [chats] now means no chats, not "not yet". */
     val loaded: StateFlow<Boolean> = historyLoaded
+
+    private val historyAnswered = MutableStateFlow(false)
+    private val activityAnswered = MutableStateFlow(false)
+
+    /** The host itself said which chats there are and what they do. Until then [chats] is what this phone kept. */
+    val live: StateFlow<Boolean> = combine(historyAnswered, activityAnswered) { history, activity -> history && activity }
+        .stateIn(scope, SharingStarted.Eagerly, false)
+
+    /** The index as the host gave it; null before it did. */
+    internal val index: Flow<List<PersistedSessionSummary>?> =
+        combine(sessions, historyAnswered) { index, answered -> index.values.toList().takeIf { answered } }
+
+    /** Shows what this phone kept of the index, unless the host was faster. */
+    internal fun seed(kept: List<PersistedSessionSummary>) {
+        if (historyLoaded.value || kept.isEmpty()) return
+        sessions.value = kept.associateBy { it.sessionId.value }
+        historyLoaded.value = true
+    }
 
     /**
      * Every chat, newest activity first, one row per switch chain ([SwitchChain.foldChains]).
@@ -184,6 +203,7 @@ class ChatsRepository(
                         is WatchUpdate.ChatHistoryState -> {
                             sessions.value = update.sessions.associateBy { it.sessionId.value }
                             historyLoaded.value = true
+                            historyAnswered.value = true
                         }
                         // Ids only: refetch the index (protocol.md §3.2, `loadSessionIndex`).
                         is WatchUpdate.ChatHistoryChanged -> refresh()
@@ -195,11 +215,14 @@ class ChatsRepository(
         scope.launch {
             link.watch(WsWatchName.ChatActivity)
                 .catch { failure -> DataLog.warn("chat_activity watch ended: ${simpleNameOf(failure)}") }
+                // An older host does not have it: then the index is all there is to wait for.
+                .onCompletion { activityAnswered.value = true }
                 .collect { update ->
                     when (update) {
                         is WatchUpdate.ChatActivity -> {
                             activity.value = update.state.sessions
                             activityStates.update { it + 1 }
+                            activityAnswered.value = true
                             _busyChats.value = update.state.sessions.filterValues { it.busy }.keys
                         }
                         is WatchUpdate.ChatActivityChanged -> {
@@ -271,8 +294,10 @@ class ChatsRepository(
      * the host echoes `unread: false`, but the local flag clears now so the row does not stay
      * bold when the activity watch is unavailable.
      */
-    suspend fun markRead(sessionId: SessionId): MarkReadResult {
-        val end = activity.value[sessionId.value]?.turnEnd ?: return MarkReadResult.NoMarker
+    suspend fun markRead(sessionId: SessionId): MarkReadResult =
+        activity.value[sessionId.value]?.turnEnd?.let { markReadTo(sessionId, it) } ?: MarkReadResult.NoMarker
+
+    private suspend fun markReadTo(sessionId: SessionId, end: ChatTurnEnd): MarkReadResult {
         val reply = link.request(WsMethods.MarkChatRead, ChatReadMark(sessionId, end.seq, end.logEpoch))
         if (reply.okOrNull() != null) {
             activity.update { records ->
@@ -287,18 +312,22 @@ class ChatsRepository(
     }
 
     /**
-     * [markRead] for the unread ones of [sessionIds]: the host takes one chat at a time, and refuses
-     * a connection's requests past 256 waiting ones (`ws/relay/executor.rs` `MAX_INFLIGHT_REQUESTS`).
+     * [markRead] for the unread ones of [sessionIds], each up to the turn it had when this was called: one that
+     * ends meanwhile stays unread. The host takes one chat at a time, and refuses a connection's requests past
+     * 256 waiting ones (`ws/relay/executor.rs` `MAX_INFLIGHT_REQUESTS`). After a mark that got no answer the
+     * rest is not tried: without a connection each would wait out its own reply budget.
      */
     suspend fun markAllRead(sessionIds: Collection<SessionId>): MarkAllReadResult = coroutineScope {
-        val unread = sessionIds.distinct().filter { activity.value[it.value]?.unread == true }
-        val results = unread.chunked(MARKS_AT_ONCE).flatMap { group ->
-            group.map { id -> async { id to markRead(id) } }.awaitAll()
+        val ends = sessionIds.distinct().mapNotNull { id ->
+            activity.value[id.value]?.takeIf { it.unread }?.turnEnd?.let { id to it }
         }
-        MarkAllReadResult(
-            marked = results.count { it.second == MarkReadResult.Marked },
-            failed = results.filter { it.second is MarkReadResult.Failed }.map { it.first },
-        )
+        val marked = mutableSetOf<SessionId>()
+        for (group in ends.chunked(MARKS_AT_ONCE)) {
+            val results = group.map { (id, end) -> async { id to markReadTo(id, end) } }.awaitAll()
+            marked += results.filter { it.second == MarkReadResult.Marked }.map { it.first }
+            if (results.any { (_, result) -> result is MarkReadResult.Failed && result.code == null }) break
+        }
+        MarkAllReadResult(marked = marked.size, failed = ends.map { it.first }.filterNot { it in marked })
     }
 
     /** Pins the chat at the end of its project's pinned chats, or takes the pin away, for every device. */

@@ -61,17 +61,14 @@ onFlowComplete:
     file: scripts/control.js
     env:
       PATH_AND_QUERY: /server/stop
-- extendedWaitUntil:
-    visible: "(?s).*Can.t reach.*"
-    timeout: 60000
-- assertVisible: "Saved on this phone"
+- runFlow: common/home-offline.yaml
 - takeScreenshot: connect-offline
 - runScript:
     file: scripts/control.js
     env:
       PATH_AND_QUERY: /server/start
 - extendedWaitUntil:
-    notVisible: "Saved on this phone"
+    notVisible: "(?s).*offline.*\\. Change"
     timeout: 90000
 - extendedWaitUntil:
     visible: "Search chats"

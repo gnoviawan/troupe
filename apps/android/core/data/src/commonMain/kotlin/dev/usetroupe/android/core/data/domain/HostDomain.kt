@@ -11,8 +11,12 @@ import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
 import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
 /**
@@ -30,6 +34,8 @@ import kotlinx.coroutines.launch
  * - [chatDetails], [changes] and [answers] are for a chat list: what each chat asks and does, a
  *   project's uncommitted changes, and answering without opening the chat. Pins and the archive are in [chats].
  * - [settings] is what the app settings of every device say on this host.
+ * - [devices] is who may open this host.
+ * - `snapshots` keeps the chat list on this phone ([HostSnapshot]), so it is there before the host answers.
  * - [connectors] are the MCP servers of this host: the list, the catalog, installs and sign-ins.
  *   [actions] and [switches] start chats with the ones that are on.
  * - [switches] moves a running chat to another agent; [handoff] builds what the new agent reads.
@@ -52,6 +58,7 @@ class HostDomain(
     clock: () -> Long = ::epochMillis,
     idFactory: () -> String = ::randomUuid,
     handoff: HandoffBuilder = HandoffBuilder.DraftOnly,
+    snapshots: HostSnapshots? = null,
     /** This phone's id on the host, once signed in. */
     deviceId: () -> String? = { null },
 ) {
@@ -74,6 +81,8 @@ class HostDomain(
     val catalogs: AgentCatalogs = AgentCatalogs(link, deviceId, clock)
 
     val settings: AppSettingsRepository = AppSettingsRepository(link, scope)
+
+    val devices: DevicesRepository = DevicesRepository(link, scope)
 
     val transcript: TranscriptRepository =
         TranscriptRepository(link, hostId, scope, cache, clock, pageSize, onHistoryPage = picker::seedFromHistory)
@@ -99,6 +108,7 @@ class HostDomain(
             }
         },
         chats = chats,
+        onPermissionSettled = transcript::settlePermission,
         onQuestionSettled = transcript::settleQuestion,
         onElicitationSettled = transcript::settleElicitation,
         connectors = connectorList,
@@ -136,6 +146,25 @@ class HostDomain(
             transcript.liveEvents.filter { it.event is SessionEvent.ConnectorsChanged }.conflate().collect { connectorList.refresh() }
         }
         scope.launch { chats.busyChats.collect(transcript::onHostActivity) }
+        if (snapshots != null) scope.launch { keepList(hostId, snapshots) }
+    }
+
+    private suspend fun keepList(hostId: String, snapshots: HostSnapshots) {
+        snapshots.load(hostId)?.let { kept ->
+            places.seed(kept.layout)
+            projects.seed(kept.projects)
+            chats.seed(kept.sessions)
+        }
+        combine(chats.index, projects.list, places.layout) { sessions, list, layout ->
+            if (sessions == null || list == null) null else HostSnapshot(sessions, list, layout)
+        }
+            .filterNotNull()
+            .distinctUntilChanged()
+            .conflate()
+            .collect {
+                snapshots.save(hostId, it)
+                delay(HostSnapshots.SAVE_EVERY_MS)
+            }
     }
 
     /** Releases every open chat stream; the caller closes the connection itself. */

@@ -311,10 +311,10 @@ class HostsController(
 
     companion object {
         /** Until the host names itself in its `authenticate` reply. */
-        const val PLACEHOLDER_NAME = "Troupe host"
+        const val PLACEHOLDER_NAME = "Troupe computer"
         const val FLEET_ERROR = "Could not reach Troupe Connect. Try again."
-        const val ERROR_NEEDS_PAIRING = "Pair this phone with a QR code from the host, or sign in with GitHub."
+        const val ERROR_NEEDS_PAIRING = "Pair this phone with a QR code from the computer, or sign in with GitHub."
         const val ERROR_ADDRESS_UNREACHABLE = "Could not reach the server. Try again."
-        const val ERROR_ADDRESS_NEEDS_QR = "Open Remote access on the host and scan its pairing QR code."
+        const val ERROR_ADDRESS_NEEDS_QR = "Open Remote access on the computer and scan its pairing QR code."
     }
 }

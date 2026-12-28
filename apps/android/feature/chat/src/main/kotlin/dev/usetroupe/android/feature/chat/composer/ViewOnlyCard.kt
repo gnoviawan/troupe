@@ -2,32 +2,29 @@ package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.CardTitle
 import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
-import dev.usetroupe.android.core.design.troupeShadow
+import dev.usetroupe.android.core.design.raised
 
 /** What the view-only card says and offers, per request state (mockup `c-view-only` notes). */
 @Immutable
@@ -72,11 +69,9 @@ fun spacedCode(code: String): String = if (code.length == 6 && code.all(Char::is
 
 private const val ASK = "Ask to make changes"
 
-private val CardShape = RoundedCornerShape(20.dp)
-
 /**
- * The card that replaces the composer on a view-only link: an eye tile, what is off and why, a
- * locked input, and one action. `+`, the model chip, Send and Stop are hidden, not dimmed.
+ * The card that replaces the composer on a view-only link: what is off and why, a locked input, and one
+ * action. `+`, the model, Send and Stop are hidden, not dimmed.
  */
 @Composable
 internal fun ViewOnlyComposer(card: ViewOnlyCard, onEvent: (ComposerEvent) -> Unit) {
@@ -87,56 +82,32 @@ internal fun ViewOnlyComposer(card: ViewOnlyCard, onEvent: (ComposerEvent) -> Un
         Modifier
             .fillMaxWidth()
             .testTag("view-only-card")
-            .troupeShadow(TroupeTheme.shadows.lg, CardShape, fill = colors.card)
+            .raised(TroupeRadii.DockShape)
             .semantics { liveRegion = LiveRegionMode.Polite }
             .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 12.dp),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(36.dp).background(colors.muted, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-                Icon(TroupeIcons.Eye, contentDescription = null, tint = colors.secondaryForeground, modifier = Modifier.size(18.dp))
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    copy.title,
-                    style = type.row.copy(fontSize = 15.sp, lineHeight = 21.sp),
-                    fontWeight = FontWeight.Medium,
-                    color = colors.foreground,
-                    modifier = Modifier.semantics { heading() },
-                )
-                Text(copy.body, style = type.caption.copy(fontSize = 13.sp, lineHeight = 18.sp), color = colors.mutedForeground)
-                copy.code?.let {
-                    Text(
-                        it,
-                        style = type.code.copy(fontSize = 15.sp, lineHeight = 22.sp),
-                        fontWeight = FontWeight.Medium,
-                        color = colors.foreground,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                }
+        Column(Modifier.padding(start = 6.dp)) {
+            CardTitle(copy.title)
+            DecisionNote(copy.body)
+            copy.code?.let {
+                Text(it, style = type.command.copy(fontSize = 16.sp, lineHeight = 24.sp), color = colors.foreground, modifier = Modifier.padding(top = 6.dp))
             }
         }
         Row(
             Modifier
                 .padding(top = 12.dp, bottom = if (copy.action != null) 10.dp else 0.dp)
                 .fillMaxWidth()
-                .height(44.dp)
-                .alpha(0.85f)
-                .background(colors.muted, RoundedCornerShape(12.dp))
-                .padding(horizontal = 12.dp),
+                .heightIn(min = 44.dp)
+                .background(colors.muted, TroupeRadii.ButtonShape)
+                .padding(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(TroupeIcons.Lock, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(16.dp))
-            Text("Messages are off on this phone", style = type.row, color = colors.mutedForeground)
+            Text("Messages are off on this phone", style = type.sheetRowTitle, color = colors.mutedForeground)
         }
         copy.action?.let { label ->
-            DecisionButton(
-                label = label,
-                style = if (copy.actionPrimary) ComposerButtonStyle.Primary else ComposerButtonStyle.Secondary,
-                enabled = copy.actionEnabled,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { onEvent(ComposerEvent.AskToMakeChanges) },
-            )
+            DecisionButton(label, Modifier.fillMaxWidth(), primary = copy.actionPrimary, enabled = copy.actionEnabled) { onEvent(ComposerEvent.AskToMakeChanges) }
         }
     }
 }

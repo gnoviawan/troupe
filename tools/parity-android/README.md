@@ -20,7 +20,7 @@ The current table:
 | `shell` | `home` | Home replaces the launcher and the drawer. |
 | `chat` | `chat-working` | The redesigned chat screen. No mockup shows a finished chat with no work, so this is the nearest. |
 | `work` | `d-long-turn` | A finished turn folds to its summary. The plan bar and rail move into the Work sheet. |
-| `hosts` | `b-switch-computer` | The switch-computer sheet replaces the drawer's host popover. |
+| `hosts` | `b-switch-computer` | The sheet behind the header lists the computers, above the projects. |
 | `chat-light` | `chat-working` (light) | The light version of the chat screen. |
 
 No screen uses the PWA reference today. The redesign covers all seven.

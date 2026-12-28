@@ -12,8 +12,13 @@ import dev.usetroupe.android.core.net.connect.ConnectRoute
 import dev.usetroupe.android.core.net.connect.FleetHost
 import dev.usetroupe.android.core.net.crypto.HostFingerprint
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -50,6 +55,32 @@ class HostRepository(
 
     fun observeHost(hostId: String): Flow<SavedHost?> =
         db.hostDao().observe(hostId).map { row -> row?.let(::toSavedHost) }
+
+    /**
+     * Writes down when the hosts in [connected] were last there: as each comes, every [everyMs] while it
+     * stays, and as it goes. Then "offline since" is right after a restart too. Never returns.
+     */
+    suspend fun followLastSeen(connected: Flow<Set<String>>, everyMs: Long = SEEN_EVERY_MS) {
+        var here = emptySet<String>()
+        connected.distinctUntilChanged().collectLatest { ids ->
+            val gone = here - ids
+            here = ids
+            var seen = ids + gone
+            while (seen.isNotEmpty()) {
+                val now = clock()
+                // A write that began is finished: the next change of the link must not lose the last one.
+                withContext(NonCancellable) {
+                    try {
+                        seen.forEach { db.hostDao().updateLastSeen(it, now) }
+                    } catch (e: Exception) {
+                        DataLog.warn("could not write when a host was last seen", e)
+                    }
+                }
+                seen = ids
+                delay(everyMs)
+            }
+        }
+    }
 
     suspend fun findHost(hostId: String): SavedHost? = db.hostDao().find(hostId)?.let(::toSavedHost)
 
@@ -323,6 +354,7 @@ class HostRepository(
         const val NETWORK_HINT_LIMIT = 16
 
         private const val EMPTY_HINTS = "{}"
+        private const val SEEN_EVERY_MS = 60_000L
 
         private val DefaultJson = Json {
             ignoreUnknownKeys = true

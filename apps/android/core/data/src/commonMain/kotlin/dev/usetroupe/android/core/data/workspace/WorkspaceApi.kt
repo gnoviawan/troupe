@@ -52,7 +52,11 @@ interface WorkspaceApi {
     /** Reverts [path]'s working-tree change, or deletes it when untracked. Destructive. */
     suspend fun discard(cwd: String, path: String): WorkspaceResult<Unit>
 
-    suspend fun commit(cwd: String, summary: String, description: String): WorkspaceResult<Unit>
+    /**
+     * Commits what is staged. [expectedHead] is the full hash HEAD must still have, "" for a branch
+     * without a commit; the host refuses with [WorkspaceCodes.PRECONDITION_FAILED] once it moved.
+     */
+    suspend fun commit(cwd: String, summary: String, description: String, expectedHead: String? = null): WorkspaceResult<Unit>
 
     suspend fun commitContext(cwd: String): WorkspaceResult<GitCommitContext>
 
@@ -162,8 +166,15 @@ class HttpWorkspaceApi(
     /** `POST /git/discard` (`web/git_api.rs` `discard`): ledgered as `git_discard` (`command_ledger/http.rs:94`). */
     override suspend fun discard(cwd: String, path: String) = ledgered("/git/discard", pathBody(cwd, path))
 
-    override suspend fun commit(cwd: String, summary: String, description: String) =
-        ledgered("/git/commit", buildJsonObject { put("cwd", cwd); put("summary", summary); put("description", description) })
+    override suspend fun commit(cwd: String, summary: String, description: String, expectedHead: String?) = ledgered(
+        "/git/commit",
+        buildJsonObject {
+            put("cwd", cwd)
+            put("summary", summary)
+            put("description", description)
+            if (expectedHead != null) put("expectedHead", expectedHead)
+        },
+    )
 
     override suspend fun commitContext(cwd: String) =
         post("/git/commit-context", cwdBody(cwd), CommitContextDto.serializer()) {

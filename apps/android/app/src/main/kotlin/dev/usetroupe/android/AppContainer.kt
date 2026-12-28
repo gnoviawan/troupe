@@ -41,6 +41,8 @@ import dev.usetroupe.android.drafts.FileDraftStore
 import dev.usetroupe.android.hosts.HostsController
 import dev.usetroupe.android.nav.AppStateStore
 import dev.usetroupe.android.session.AppSessions
+import dev.usetroupe.android.session.HostSnapshotFiles
+import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.PendingEnrollments
 import dev.usetroupe.android.terminal.DataStoreTerminalNotes
 import dev.usetroupe.android.terminal.HostTerminals
@@ -54,6 +56,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -81,6 +84,7 @@ class AppContainer(context: Context) : AppGraph {
     val connectSessions = ConnectSessionStore.create(app)
     private val chatCache = ChatCache(db)
     override val offlineChats = CachedOfflineChats(chatCache)
+    private val snapshots = HostSnapshotFiles.create(app)
     override val appState = AppStateStore.create(app)
 
     /** One small DataStore read at start: the socket needs the install id before any connect. */
@@ -142,6 +146,7 @@ class AppContainer(context: Context) : AppGraph {
     override val sessions = AppSessions(
         manager = manager,
         cacheFor = { hostId -> ChatCacheTranscriptCache(chatCache, hostId) },
+        snapshots = snapshots,
         scope = appScope,
     )
 
@@ -160,6 +165,8 @@ class AppContainer(context: Context) : AppGraph {
     )
 
     init {
+        appScope.launch { hosts.hosts.filterNotNull().map { saved -> saved.map { it.hostId } }.distinctUntilChanged().collect(snapshots::keepOnly) }
+        appScope.launch { hostRepository.followLastSeen(sessions.links.map { links -> links.filterValues { it is LinkState.Connected }.keys }) }
         drafts.followComputers(hosts.hosts.filterNotNull().map { saved -> saved.mapTo(HashSet()) { it.hostId } })
         appScope.launch {
             manager.returnedSteers.collect { drafts.giveBack(DraftKey.Chat(it.hostId, it.steer.sessionId.value), it.steer.draft()) }
