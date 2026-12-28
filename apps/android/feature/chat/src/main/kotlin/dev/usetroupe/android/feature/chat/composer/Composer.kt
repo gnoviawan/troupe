@@ -80,6 +80,8 @@ internal data class ComposerCardState(
     val sendMode: SendMode,
     /** Send's spoken name; a screen with no chat yet says "Start chat". */
     val sendLabel: String = sendMode.label,
+    /** For a line too short for [placeholder]. */
+    val shortPlaceholder: String? = null,
     val enabled: Boolean = true,
     /** The draft can go into the running turn, so Steer stands beside Send. */
     val canSteer: Boolean = false,
@@ -364,6 +366,7 @@ private fun ComposerField(
             draft = state.draft,
             onDraftChange = { onEvent(ComposerCardEvent.DraftChanged(it)) },
             placeholder = state.placeholder,
+            shortPlaceholder = state.shortPlaceholder,
             enabled = state.enabled || state.isRead,
             readOnly = state.isRead,
             focusRequester = focusRequester,

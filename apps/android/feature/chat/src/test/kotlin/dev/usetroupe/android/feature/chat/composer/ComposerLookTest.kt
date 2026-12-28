@@ -12,7 +12,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -124,6 +127,21 @@ class ComposerLookTest {
     @Test fun large() = home("c1-text-200", text, open = true, scale = 2f)
 
     @Test fun largeRest() = home("home-a-now-200", newTask, open = false, scale = 2f)
+
+    private fun shortPlaceholder() = composeRule.onNodeWithTag("short-placeholder", useUnmergedTree = true)
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xhdpi")
+    fun aLineTooShortForItsWordsKeepsTheProject() {
+        home("home-a-now-360-200", newTask, open = false, scale = 2f)
+        shortPlaceholder().assertIsDisplayed()
+    }
+
+    @Test
+    fun theProjectStandsInItsSentenceWhereThatFits() {
+        home("home-a-now-again", newTask, open = false)
+        shortPlaceholder().assertIsNotDisplayed()
+    }
 
     @Test
     @Config(qualifiers = "w360dp-h740dp-xhdpi")
