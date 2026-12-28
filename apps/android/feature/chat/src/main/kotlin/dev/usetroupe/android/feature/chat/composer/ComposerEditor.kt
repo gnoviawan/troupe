@@ -35,11 +35,15 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.OffsetMapping
@@ -47,6 +51,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.fadeEnd
 
@@ -56,6 +61,8 @@ class ComposerEditorParams(
     val draft: ComposerDraft,
     val onDraftChange: (ComposerDraft) -> Unit,
     val placeholder: String,
+    /** What stands there when [placeholder] does not fit its line. */
+    val shortPlaceholder: String? = null,
     val enabled: Boolean,
     val focusRequester: FocusRequester,
     val contentDescription: String,
@@ -156,18 +163,31 @@ object PlainTextComposerEditor : ComposerEditor {
                 decorationBox = { inner ->
                     Box {
                         if (text.isEmpty()) {
-                            Text(
-                                params.placeholder,
-                                style = style.copy(color = colors.mutedForeground),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Placeholder(params.placeholder, params.shortPlaceholder, style.copy(color = colors.mutedForeground))
                         }
                         inner()
                     }
                 },
             )
         }
+    }
+}
+
+/** One line. [short] stands for [words] that do not fit, and a screen reader reads the words all the same. */
+@Composable
+private fun Placeholder(words: String, short: String?, style: TextStyle) {
+    val line: @Composable (String, Modifier) -> Unit = { text, modifier ->
+        Text(text, modifier, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    if (short == null) return line(words, Modifier)
+    Layout(
+        content = {
+            line(words, Modifier)
+            line(short, Modifier.clearAndSetSemantics { testTag = "short-placeholder" })
+        },
+    ) { (all, part), constraints ->
+        val shown = (if (all.maxIntrinsicWidth(Constraints.Infinity) <= constraints.maxWidth) all else part).measure(constraints)
+        layout(shown.width, shown.height) { shown.placeRelative(0, 0) }
     }
 }
 

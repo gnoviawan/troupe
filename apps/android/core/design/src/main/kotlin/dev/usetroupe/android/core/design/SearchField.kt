@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
@@ -38,7 +37,7 @@ fun SearchField(value: String, onValueChange: (String) -> Unit, placeholder: Str
     val colors = TroupeTheme.colors
     val style = TroupeTheme.typography.field.copy(color = colors.foreground)
     val focusManager = LocalFocusManager.current
-    BasicTextField(
+    WordsField(
         value = value,
         onValueChange = onValueChange,
         singleLine = true,

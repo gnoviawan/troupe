@@ -180,7 +180,8 @@ class FilesScreenshotTest {
             name = page
             composeRule.waitForIdle()
             composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/small/$size-$page.png")
-            repeat(4) { composeRule.onRoot().performTouchInput { swipeUp() } }
+            // From the middle of the list: the bar at the bottom does not scroll it.
+            repeat(6) { composeRule.onRoot().performTouchInput { swipeUp(startY = height * 0.55f, endY = height * 0.15f) } }
             composeRule.waitForIdle()
             composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/small/$size-$page-end.png")
         }
