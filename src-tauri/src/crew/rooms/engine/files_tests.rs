@@ -3,32 +3,56 @@
 use base64::Engine as _;
 
 use super::*;
-use crate::crew::rooms::files::{copy_path, RoomFile, MAX_FILES, MAX_FILE_BYTES};
+use crate::crew::rooms::engine::arriving::MAX_PART_BYTES;
+use crate::crew::rooms::files::{copy_path, RoomFile, MAX_FILES};
 use crate::crew::rooms::model::Message;
 
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
+pub(super) const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
 
-fn base64(bytes: &[u8]) -> String {
+pub(super) fn base64(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
-fn upload(host: &Host, id: &str, name: &str, bytes: &[u8]) -> Result<RoomFile, RoomError> {
-    host.engine.take_file(&Upload {
-        group: GROUP,
-        id,
-        name,
-        mime_type: "application/pdf",
-        data: &base64(bytes),
-    })
+/// Sends all of a file, one part after the other.
+pub(super) fn upload(
+    host: &Host,
+    id: &str,
+    name: &str,
+    bytes: &[u8],
+) -> Result<RoomFile, RoomError> {
+    let mut offset = 0;
+    loop {
+        let rest = &bytes[offset..];
+        let part = &rest[..rest.len().min(MAX_PART_BYTES)];
+        let received = host.engine.take_part(&Upload {
+            group: GROUP,
+            id,
+            name,
+            mime_type: "application/pdf",
+            size: bytes.len() as u64,
+            offset: offset as u64,
+            data: &base64(part),
+        })?;
+        if let Some(file) = received.file {
+            return Ok(file);
+        }
+        offset += part.len();
+        assert_eq!(received.bytes, offset as u64);
+    }
 }
 
 /// A file that waits to be sent.
-fn file(host: &Host, name: &str, bytes: &[u8]) -> RoomFile {
+pub(super) fn file(host: &Host, name: &str, bytes: &[u8]) -> RoomFile {
     upload(host, &uuid::Uuid::new_v4().to_string(), name, bytes).unwrap()
 }
 
 /// Posts `text` with `files` and answers the message and its turns.
-fn send(host: &Host, text: &str, files: &[&RoomFile], to: &[&str]) -> (Message, Vec<Turn>) {
+pub(super) fn send(
+    host: &Host,
+    text: &str,
+    files: &[&RoomFile],
+    to: &[&str],
+) -> (Message, Vec<Turn>) {
     let files: Vec<String> = files.iter().map(|file| file.id.clone()).collect();
     let to: Vec<String> = to.iter().map(|id| (*id).to_string()).collect();
     let entries = host.engine.send_with(GROUP, text, &to, &files, None);
@@ -144,7 +168,7 @@ async fn a_hand_off_brings_the_files_of_the_message_along() {
 }
 
 #[tokio::test]
-async fn nine_files_a_large_one_and_a_strange_id_are_refused() {
+async fn nine_files_and_a_strange_id_are_refused() {
     let host = host(&["ana"], Some("ana"));
     let files: Vec<RoomFile> = (0..=MAX_FILES)
         .map(|n| file(&host, &format!("{n}.png"), PNG))
@@ -172,12 +196,6 @@ async fn nine_files_a_large_one_and_a_strange_id_are_refused() {
     let eight: Vec<&RoomFile> = files.iter().take(MAX_FILES).collect();
     assert_eq!(send(&host, "Go", &eight, &[]).0.files.len(), MAX_FILES);
 
-    let large = vec![0; MAX_FILE_BYTES + 1];
-    let id = uuid::Uuid::new_v4().to_string();
-    assert_eq!(
-        upload(&host, &id, "a", &large).unwrap_err().code(),
-        "VALIDATION_ERROR"
-    );
     assert_eq!(
         upload(&host, "../crew", "a", PNG).unwrap_err().code(),
         "VALIDATION_ERROR"
@@ -230,7 +248,7 @@ async fn a_file_is_given_and_removed_away_from_the_thread_that_serves_everybody(
     let photo = file(&host, "photo.png", PNG);
     let used_on = || std::mem::take(&mut *host.engine.store.files().used_on.lock());
     let here = std::thread::current().id();
-    assert_eq!(used_on(), [here], "the test itself sent it");
+    assert!(used_on().contains(&here), "the test itself sent it");
 
     let (_, turns) = send(&host, "Go", &[&photo], &[]);
     host.ended(&turns[0].id).await;

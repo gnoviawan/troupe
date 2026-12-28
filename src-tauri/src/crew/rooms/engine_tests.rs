@@ -23,6 +23,8 @@ use crate::web::prompt_turn::{run_prompt_turn, PromptTurnRequest};
 use crate::web::watch::WatchKind;
 use crate::web::ws::{outbound_channel, Outbound};
 
+#[path = "engine/arriving_tests.rs"]
+mod arriving_tests;
 #[path = "engine/clean_up_tests.rs"]
 mod clean_up_tests;
 #[path = "engine/elsewhere_tests.rs"]

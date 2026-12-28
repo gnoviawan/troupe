@@ -294,8 +294,9 @@ wire_enum! {
         CrewGroupDelete = "crew_group_delete",
         // A group's conversation: `crew_group_messages` `{ groupId, before?,
         // limit? }` → `{ entries, hasMore }`, `crew_group_file` `{ groupId,
-        // fileId, name, mimeType, data }` → `{ file }` (kept for a message that
-        // is still to come), `crew_group_send` `{ groupId, text, mentions,
+        // fileId, name, mimeType, size, offset, data }` → `{ received, file? }`
+        // (one part of a file for a message that is still to come),
+        // `crew_group_send` `{ groupId, text, mentions,
         // files? }` → `{ entries }` (the message and its turns),
         // `crew_group_mark_read` `{ groupId, rev }` → `{ groupId, readRev }`,
         // `crew_message_take_back` `{ groupId, messageId }` → `{ takenBack,

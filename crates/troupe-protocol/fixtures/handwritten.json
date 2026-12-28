@@ -4101,6 +4101,8 @@
         "fileId": "0b9f3f0a-6a55-4c6a-8a0e-2f6c1f1c9a11",
         "name": "photo.png",
         "mimeType": "image/png",
+        "size": 8,
+        "offset": 0,
         "data": "iVBORw0KGgo="
       }
     }
@@ -4301,6 +4303,7 @@
       "id": "req-crew_group_file",
       "ok": true,
       "payload": {
+        "received": 8,
         "file": {
           "id": "0b9f3f0a-6a55-4c6a-8a0e-2f6c1f1c9a11",
           "name": "photo.png",

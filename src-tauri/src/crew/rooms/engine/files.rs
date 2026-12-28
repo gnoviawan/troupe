@@ -1,5 +1,5 @@
-//! The files of a group: taking one from a client, giving it to the members a
-//! turn is for, and removing it once its message is gone.
+//! The files of a group: giving them to the members a turn is for, and removing
+//! them once their message is gone. How they come is in [`super::arriving`].
 //!
 //! A member gets a copy in its home, because its agent works there and may
 //! change what it was given. What the host keeps stays as it was sent.
@@ -11,17 +11,14 @@ use base64::Engine as _;
 
 use super::{now, Active, RoomsEngine};
 use crate::crew::home::is_parked_name;
-use crate::crew::rooms::files::{
-    clean_name, copy_path, is_file_id, put_copy, remove_copy, type_of, RoomFile, MAX_FILES,
-    MAX_FILE_BYTES,
-};
+use crate::crew::rooms::files::{copy_path, put_copy, remove_copy, RoomFile, MAX_FILES};
 use crate::crew::rooms::model::{Cause, RoomError, Turn};
 use crate::crew::rooms::store::{FileCopy, GroupFile};
 use crate::crew::rooms::text::{self, Given};
-use crate::crew::{CrewError, MemberId};
+use crate::crew::MemberId;
 
 /// How long a file waits for its message.
-const MAX_WAIT_MS: i64 = 24 * 60 * 60 * 1000;
+pub(super) const MAX_WAIT_MS: i64 = 24 * 60 * 60 * 1000;
 /// The files of earlier messages one turn brings along.
 const MAX_EARLIER: usize = 8;
 /// Dead files one look removes.
@@ -37,17 +34,6 @@ pub(super) enum Removing {
     RunsAgain,
 }
 
-/// A file as a client sends it.
-pub struct Upload<'a> {
-    pub group: &'a str,
-    /// Chosen by the client, so sending it twice stores it once.
-    pub id: &'a str,
-    pub name: &'a str,
-    pub mime_type: &'a str,
-    /// Base64.
-    pub data: &'a str,
-}
-
 /// What a turn brings for the files around it.
 #[derive(Default)]
 pub(super) struct Brought {
@@ -59,74 +45,11 @@ pub(super) struct Brought {
     pub(super) pictures: Vec<ContentBlock>,
 }
 
-fn invalid(message: impl Into<String>) -> RoomError {
+pub(super) fn invalid(message: impl Into<String>) -> RoomError {
     RoomError::Invalid(message.into())
 }
 
 impl RoomsEngine {
-    /// Keeps a file for a message that is still to be sent to the group.
-    pub fn take_file(&self, upload: &Upload<'_>) -> Result<RoomFile, RoomError> {
-        self.crew.writable()?;
-        if !self.is_open() {
-            return Err(RoomError::Unavailable);
-        }
-        let crew = self.crew.state();
-        let group = crew
-            .group(upload.group)
-            .ok_or_else(|| CrewError::UnknownGroup(upload.group.to_string()))?;
-        if group.archived {
-            return Err(RoomError::Archived);
-        }
-        if !is_file_id(upload.id) {
-            return Err(invalid("a file id is a UUID in lower case"));
-        }
-        // Four characters hold three bytes; looked at before anything is decoded.
-        if upload.data.len() > MAX_FILE_BYTES.div_ceil(3) * 4 {
-            return Err(too_large());
-        }
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(upload.data)
-            .map_err(|_| invalid("the data of a file is base64"))?;
-        if bytes.len() > MAX_FILE_BYTES {
-            return Err(too_large());
-        }
-        if !self.is_cleared(upload.group) {
-            return Err(RoomError::Unavailable);
-        }
-
-        let file = GroupFile {
-            group: upload.group.to_string(),
-            file: RoomFile {
-                id: upload.id.to_string(),
-                name: clean_name(upload.name),
-                mime_type: type_of(&bytes, upload.mime_type),
-                size: bytes.len() as u64,
-            },
-        };
-        // The row first: bytes without one would never be removed.
-        let stored = self
-            .store
-            .add_file(&file, now())?
-            .ok_or_else(|| invalid("another group has a file with this id"))?;
-        if !self.store.files().has(&stored.id) {
-            if stored != file.file {
-                return Err(invalid("another file has this id"));
-            }
-            self.store
-                .files()
-                .write(&stored.id, &bytes)
-                .map_err(RoomError::Disk)?;
-            log::info!(
-                "[crew-rooms] took file {} for {} ({} bytes)",
-                stored.id,
-                upload.group,
-                stored.size
-            );
-        }
-        self.keep_only_in_a_group(upload.group)?;
-        Ok(stored)
-    }
-
     /// The files `ids` that wait to be sent to `group`. Fails when one of them
     /// does not.
     pub(super) fn files_to_send(
@@ -297,6 +220,9 @@ impl RoomsEngine {
         if self.crew.writable().is_err() {
             return false;
         }
+        if self.has_parts_to_give_up() {
+            return true;
+        }
         let dead = self.store.dead_files(waited_since(), 1);
         let crew = self.crew.state();
         let is_gone = |member: &String| crew.member(member).is_none();
@@ -313,6 +239,7 @@ impl RoomsEngine {
         if self.crew.writable().is_err() {
             return true;
         }
+        self.give_up_parts();
         let dead = match self.store.dead_files(waited_since(), MAX_REMOVED) {
             Ok(dead) => dead,
             Err(error) => {
@@ -422,11 +349,4 @@ fn waited_since() -> i64 {
 /// A link in its place is not the host's.
 fn is_folder(path: &std::path::Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|found| found.is_dir())
-}
-
-fn too_large() -> RoomError {
-    invalid(format!(
-        "a file may hold {} MB",
-        MAX_FILE_BYTES / (1024 * 1024)
-    ))
 }

@@ -1,7 +1,9 @@
-//! The files of a group's messages. A file is stored before its message, waits
-//! for it, and belongs to it from then on. It has no end of its own: once its
+//! The files of a group's messages. A file is stored once its bytes are here, waits
+//! for its message, and belongs to it from then on. It has no end of its own: once its
 //! message is gone, however that went, [`RoomStore::dead_files`] has it, and the
 //! host removes the copies, the bytes and the row, in this order.
+
+use std::collections::HashSet;
 
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
@@ -92,13 +94,12 @@ impl RoomStore {
         &self.files
     }
 
-    /// Stores that `file` waits for a message of its group. The same id again
-    /// answers what is stored; `None` when another group has it.
-    pub fn add_file(&self, file: &GroupFile, now: i64) -> Result<Option<RoomFile>> {
-        let db = self.db.lock();
-        db.execute(
+    /// Stores that `file` waits for a message of its group. Fails when its id is
+    /// taken.
+    pub fn add_file(&self, file: &GroupFile, now: i64) -> Result<()> {
+        self.db.lock().execute(
             "INSERT INTO file (id, group_id, name, mime, size, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (id) DO NOTHING",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 file.file.id,
                 file.group,
@@ -108,12 +109,32 @@ impl RoomStore {
                 now
             ],
         )?;
-        let stored = db.query_row(
-            "SELECT * FROM file WHERE id = ?1",
-            params![file.file.id],
-            read_file,
-        )?;
-        Ok((stored.group == file.group).then_some(stored.file))
+        Ok(())
+    }
+
+    /// The file `id`, whatever became of its message.
+    pub fn file(&self, id: &str) -> Result<Option<GroupFile>> {
+        self.db
+            .lock()
+            .query_row("SELECT * FROM file WHERE id = ?1", params![id], read_file)
+            .optional()
+    }
+
+    /// The id of every file.
+    pub fn file_ids(&self) -> Result<HashSet<String>> {
+        let db = self.db.lock();
+        let mut query = db.prepare_cached("SELECT id FROM file")?;
+        let ids = query.query_map([], |row| row.get(0))?.collect();
+        ids
+    }
+
+    /// Since when the file that waits longest for its message does.
+    pub fn oldest_waiting(&self) -> Result<Option<i64>> {
+        self.db.lock().query_row(
+            "SELECT MIN(created_at) FROM file WHERE message_id IS NULL",
+            [],
+            |row| row.get(0),
+        )
     }
 
     /// The files `ids` of `group` that wait for a message, in this order.

@@ -5,8 +5,9 @@
 //! What a client says about a file is only a hint: the host reads the size and
 //! the type from the bytes, and takes the name as a label ([`clean_name`]).
 
+use std::collections::HashSet;
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -201,23 +202,92 @@ impl RoomFiles {
             .is_ok_and(|found| found.is_file())
     }
 
-    /// Up to 10 MB, as [`Self::read`]: not for a thread that serves others.
-    pub fn write(&self, id: &str, bytes: &[u8]) -> io::Result<()> {
+    /// Where `id` waits until all of it is here.
+    fn part_path(&self, id: &str) -> io::Result<PathBuf> {
+        Ok(self.path(id)?.with_extension("part"))
+    }
+
+    /// Puts `bytes` behind the first `at` bytes of what waits of `id`, and over
+    /// what a write that failed left there. As [`Self::read`]: not for a thread
+    /// that serves others.
+    pub fn write_part(&self, id: &str, at: u64, bytes: &[u8]) -> io::Result<()> {
         #[cfg(test)]
         self.used_on.lock().push(std::thread::current().id());
-        let path = self.path(id)?;
+        let path = self.part_path(id)?;
         private_folder(&self.folder)?;
-        atomic_file::replace_private(&path, bytes)
+        let is_first = at == 0;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(is_first).truncate(is_first);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(path)?;
+        file.seek(SeekFrom::Start(at))?;
+        file.write_all(bytes)
+    }
+
+    /// What waits of `id`.
+    pub fn read_part(&self, id: &str) -> io::Result<Vec<u8>> {
+        self.read_at(&self.part_path(id)?)
+    }
+
+    /// All of `id` is here: what waits of it is the file from here on.
+    pub fn keep_part(&self, id: &str) -> io::Result<()> {
+        let part = self.part_path(id)?;
+        // Windows syncs only what is open for writing.
+        let written = fs::OpenOptions::new().write(true).open(&part)?;
+        written.sync_all()?;
+        drop(written);
+        fs::rename(&part, self.path(id)?)?;
+        atomic_file::sync_directory(&self.folder)
+    }
+
+    /// Fine when nothing waits.
+    pub fn remove_part(&self, id: &str) -> io::Result<()> {
+        gone_is_fine(fs::remove_file(self.part_path(id)?))
+    }
+
+    /// A whole file at once.
+    #[cfg(test)]
+    pub fn write(&self, id: &str, bytes: &[u8]) -> io::Result<()> {
+        self.write_part(id, 0, bytes)?;
+        self.keep_part(id)
     }
 
     pub fn read(&self, id: &str) -> io::Result<Vec<u8>> {
+        self.read_at(&self.path(id)?)
+    }
+
+    fn read_at(&self, path: &Path) -> io::Result<Vec<u8>> {
         #[cfg(test)]
         self.used_on.lock().push(std::thread::current().id());
-        let path = self.path(id)?;
-        if !fs::symlink_metadata(&path)?.is_file() {
+        if !fs::symlink_metadata(path)?.is_file() {
             return Err(io::Error::other("not a regular file"));
         }
         fs::read(path)
+    }
+
+    /// Removes every file but those of `ids`: parts, and what a host that
+    /// stopped in between left. Answers how many went.
+    pub fn keep_only(&self, ids: &HashSet<String>) -> io::Result<usize> {
+        match fs::symlink_metadata(&self.folder) {
+            Ok(there) if there.is_dir() => {}
+            Ok(_) => return Err(io::Error::other("the folder of the files is not a folder")),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(0),
+            Err(error) => return Err(error),
+        }
+        let mut removed = 0;
+        for entry in fs::read_dir(&self.folder)? {
+            let entry = entry?;
+            let is_known = entry
+                .file_name()
+                .to_str()
+                .is_some_and(|id| ids.contains(id));
+            if !is_known && !entry.file_type()?.is_dir() {
+                gone_is_fine(fs::remove_file(entry.path()))?;
+                removed += 1;
+            }
+        }
+        Ok(removed)
     }
 
     /// Fine when it is gone already.

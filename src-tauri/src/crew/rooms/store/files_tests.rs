@@ -22,8 +22,9 @@ fn waiting(store: &RoomStore, group: &str, name: &str, at: i64) -> RoomFile {
         size: 3,
     };
     let group = group.to_string();
-    let stored = store.add_file(&GroupFile { group, file }, at).unwrap();
-    stored.unwrap()
+    let waits = GroupFile { group, file };
+    store.add_file(&waits, at).unwrap();
+    waits.file
 }
 
 fn send(store: &RoomStore, files: &[RoomFile], command: Option<&str>) -> Result<Vec<Entry>> {
@@ -86,16 +87,17 @@ fn a_file_goes_with_one_message_of_its_own_group() {
 }
 
 #[test]
-fn the_same_id_is_stored_once_and_for_one_group() {
+fn an_id_is_taken_once() {
     let (store, _dir) = store();
     let file = waiting(&store, GROUP, "a.png", 1);
-    let add = |group: &str| {
-        let group = group.to_string();
-        let file = file.clone();
-        store.add_file(&GroupFile { group, file }, 2).unwrap()
+    let group = "other".to_string();
+    let other = GroupFile {
+        group,
+        file: file.clone(),
     };
-    assert_eq!(add(GROUP), Some(file.clone()));
-    assert_eq!(add("other"), None);
+    assert!(store.add_file(&other, 2).is_err());
+    let kept = store.file(&file.id).unwrap().unwrap();
+    assert_eq!((&*kept.group, &kept.file), (GROUP, &file));
 }
 
 #[test]

@@ -640,7 +640,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_group_delete` | idempotent | Payload `{ groupId }`. Stops the group's work and deletes its conversation. The chats its members have for the group are deleted too, after the reply (see [A member's chats](#a-members-chats)). A group already gone is not an error. Replies the new view. |
 | `crew_group_messages` | read | `{groupId, before?, limit?}` → `{entries, hasMore}`, oldest first; `limit` is 1 to 100, default 50. See Crew group chats below. |
 | `crew_turn_steps` | read | `{turnId}` → `{steps}`: the tools the member used in that turn, at most the newest 100, oldest first. |
-| `crew_group_file` | idempotent | Write access; `{groupId, fileId, name, mimeType, data}` keeps one file for a message that is still to be sent and returns `{file}`. See [Files in a group](#files-in-a-group). |
+| `crew_group_file` | idempotent | Write access; `{groupId, fileId, name, mimeType, size, offset, data}` keeps one part of a file for a message that is still to be sent and returns `{received, file?}`. See [Files in a group](#files-in-a-group). |
 | `crew_group_send` | command | Write access and `command_id`; `{groupId, text, mentions, files?}` posts a person's message and returns `{entries}`: the message and the turns it began. |
 | `crew_group_mark_read` | idempotent | View access; `{groupId, rev}` says that a person has read the group up to `rev` and returns `{groupId, readRev}`, the mark as it stands. See [Reading a group](#reading-a-group). |
 | `crew_message_take_back` | idempotent | Write access; `{groupId, messageId}` takes a person's message out of the group while no member has read it and returns `{takenBack, readBy}`. See [Taking a message back](#taking-a-message-back). |
@@ -2290,16 +2290,20 @@ looks like a secret. All turns of a group share one delta, at most one every 400
 The state of the `group:<groupId>` scope has `takesFiles: true` on a host that takes files. One
 that leaves it out refuses `files` and does not know `crew_group_file`.
 
-Each file goes to the host first, in a request of its own, and the message then names them:
+Each file goes to the host first, in parts, and the message then names the files:
 
 ```json
 {
   "id": "req-8", "type": "crew_group_file",
   "payload": {
     "groupId": "launch", "fileId": "<uuid>", "name": "photo.png",
-    "mimeType": "image/png", "data": "<base64>"
+    "mimeType": "image/png", "size": 2202010, "offset": 524286, "data": "<base64>"
   }
 }
+```
+
+```json
+{ "id": "req-8", "ok": true, "payload": { "received": 1048572 } }
 ```
 
 ```json
@@ -2309,8 +2313,29 @@ Each file goes to the host first, in a request of its own, and the message then 
 }
 ```
 
+A file is not one frame, because everything a client sends goes through one socket in order. On
+a slow line a frame of 10 MB would hold up every request behind it, pings too. Over a relay the
+host closes the channel when more is sent behind a frame that takes all the room there is for
+what waits, and then the whole file would have to go again.
+
+- `size` is the bytes of the whole file, `offset` where this part begins, and `data` the base64
+  of this part. A part may hold 524,286 bytes, which are 699,048 characters: a client can cut
+  the base64 of the whole file there and needs to encode nothing again. Smaller parts are fine.
+- Send the next part after the answer to the one before, from `received` on. That is how many
+  bytes from the start the host has, whatever the client thought before.
+- A part the host has already changes nothing, and one that begins after `received` is not kept.
+  So any part sent again asks how far the file is, and after a lost link the client goes on from
+  the answer.
+- `file` is in the reply once the host has all of it, and again in the reply to every later
+  request with that `fileId`, whatever its `offset`.
+- An empty file is one part with `size: 0` and `data: ""`.
+- `VALIDATION_ERROR` keeps nothing of the part: for more than 10 MB, for a part that is too large
+  or goes past `size`, for an id of a file of another group, and for another `size` than the one
+  the file began with. An archived group is `CREW_GROUP_ARCHIVED`.
+- The host forgets the parts of a file when the next one does not come within an hour, and when
+  it restarts. `received` is then 0, and the client begins anew under the same id.
 - `fileId` is a UUID in lower case that the client makes for this send. The same one again
-  stores nothing twice and answers the same `{file}`.
+  stores nothing twice.
 - A file may hold 10 MB, and a message may have 8 of them. `text` may be empty when there is one.
 - The host reads the size and the type from the bytes. `mimeType` starts with `image/` only when
   the bytes are a picture. `name` is a label: the host drops folders, control characters and what
