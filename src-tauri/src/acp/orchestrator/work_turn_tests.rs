@@ -241,8 +241,9 @@ async fn a_run_for_an_asking_group_goes_by_the_options_its_agent_has() {
     let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
         .lock()
         .await;
-    // The agent's own value, with "!" when it refuses another, the profile's,
-    // and whether the agent still asks.
+    // The agent's own value, with "!" when it refuses another or "+" when a
+    // switch of the mode turns it on, the profile's, and whether the agent
+    // still asks.
     for (own, profile, asks) in [
         ("false", None, true),
         ("true", None, false),
@@ -250,6 +251,7 @@ async fn a_run_for_an_asking_group_goes_by_the_options_its_agent_has() {
         ("true!", Some("false"), false),
         ("false", Some("true"), false),
         ("false!", Some("true"), true),
+        ("false+", None, false),
     ] {
         let modes = format!("default;default,bypassPermissions;;{own}");
         let Some(test) = harness_with_modes(&modes) else {

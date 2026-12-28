@@ -94,6 +94,7 @@ mod native_subagents;
 mod option_restore;
 mod npx_missing_bin;
 mod npx_selfheal;
+mod option_ack;
 mod subagent_settle;
 mod project_binding;
 mod prompt_suggestions;
@@ -502,8 +503,8 @@ enum AcpCommand {
         session_id: SessionId,
         reply: oneshot::Sender<Result<(), String>>,
     },
-    /// The modes and options of an orchestrated sub-agent's session; `None`
-    /// for any other.
+    /// The modes and options of a session, as its agent reports them now;
+    /// `None` for one that is not open.
     ReportedControls {
         session_id: SessionId,
         reply: oneshot::Sender<Result<Option<ReportedControls>, String>>,
@@ -2841,8 +2842,7 @@ impl AcpManager {
         send_command(&tx, |reply| AcpCommand::WaitTurnIdle { session_id, reply }).await
     }
 
-    /// The modes and options of an orchestrated sub-agent's session, as its
-    /// agent reports them now.
+    /// The modes and options of a session, as its agent reports them now.
     pub(crate) async fn reported_controls(
         &self,
         agent_id: &AgentId,
@@ -3373,6 +3373,9 @@ impl AcpManager {
                     }
                     AcpCommand::IsTurnActive { session_id, reply } => {
                         let _ = reply.send(Ok(driver.is_turn_active(&session_id.0)));
+                    }
+                    AcpCommand::ReportedControls { reply, .. } => {
+                        let _ = reply.send(Ok(None));
                     }
                     // Every switch works, and is told as the real loop does.
                     AcpCommand::SetMode {

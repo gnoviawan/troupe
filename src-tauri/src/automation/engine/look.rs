@@ -419,6 +419,7 @@ fn start_failure(error: &OneShotError) -> &'static str {
         OneShotError::Spawn(_) => "agent_did_not_start",
         OneShotError::AuthRequired(_) => "agent_sign_in_needed",
         OneShotError::ModelUnavailable(_) => "model_unavailable",
+        OneShotError::CannotAsk(_) | OneShotError::OnlyAnswers { .. } => "agent_cannot_ask",
         OneShotError::Timeout(_) => "agent_timeout",
         OneShotError::ToolUsed => "agent_used_tool",
         OneShotError::Cancelled | OneShotError::Agent(_) => "agent_failed",
@@ -432,6 +433,10 @@ fn turn_failure(message: &str) -> &'static str {
         ("agent_output_invalid", "agent_output_invalid"),
         ("agent_failed: agent needs sign-in", "agent_sign_in_needed"),
         ("agent_failed: agent used a tool", "agent_used_tool"),
+        (
+            "agent_failed: the agent did not get the work",
+            "agent_cannot_ask",
+        ),
     ]
     .into_iter()
     .find(|(start, _)| message.starts_with(start))

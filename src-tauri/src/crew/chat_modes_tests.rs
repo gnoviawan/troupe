@@ -171,6 +171,26 @@ fn an_older_chat_does_not_keep_a_choice_that_never_asks() {
     }
 }
 
+/// The agent refused the chosen mode when the chat was opened, so the chat is
+/// still in the mode it started in.
+#[test]
+fn a_choice_that_was_refused_at_the_start_is_still_new() {
+    for (chosen, needs) in [("auto", ASK), ("bypassPermissions", JUST_DO_IT)] {
+        let mut start = modes("claude-acp", "default", &CLAUDE);
+        start.began = some("default");
+        let opened = decide(&start, Some(chosen), None, needs, true).unwrap();
+        assert_eq!(opened.mode, some(chosen));
+        // It is refused once more, so only what was kept before it counts.
+        let mut chat = Chat {
+            is: "default".into(),
+            memory: opened.during,
+            began: None,
+        };
+        assert_eq!(chat.turn(Some(chosen), needs), chosen);
+        assert_eq!(chat.turn(None, JUST_DO_IT), "default");
+    }
+}
+
 /// The host knows no mode of Copilot that asks and says so, but does not move
 /// it to one that never asks.
 #[test]
