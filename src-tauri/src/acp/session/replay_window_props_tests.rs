@@ -7,6 +7,7 @@ use parking_lot::Mutex;
 use proptest::prelude::*;
 use proptest::sample::Index;
 
+use super::replay_import::ImportStep;
 use super::{ClosingReservation, DriverState, ReopenRefused, ReopenReservation, ReplayWindowGuard};
 
 const CHATS: [&str; 2] = ["one", "two"];
@@ -237,12 +238,15 @@ impl World {
         let replayed = if state.is_import_window(CHATS[chat]) {
             prop_assert_eq!(&windows, &[true], "{} imports", chat);
             let text = ContentBlock::Text(TextContent::new("again"));
-            state
-                .import_push(
-                    CHATS[chat],
-                    SessionUpdate::AgentMessageChunk(ContentChunk::new(text)),
-                )
-                .is_some()
+            let update = SessionUpdate::AgentMessageChunk(ContentChunk::new(text));
+            let steps = state.import_push(CHATS[chat], update.clone());
+            prop_assert_eq!(
+                steps,
+                Some(vec![ImportStep::Update(Box::new(update))]),
+                "{} imports it once",
+                chat
+            );
+            true
         } else {
             prop_assert!(!windows.contains(&true), "{} forgets its import", chat);
             state.note_replayed_update(CHATS[chat])
