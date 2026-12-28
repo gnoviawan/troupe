@@ -44,10 +44,11 @@ class AgentSetupTest {
                 {"id":"chat-gpt-device-code","name":"Use a device code","type":"agent"},
                 {"id":"login","name":"Log in","type":"terminal","args":["login"],"env":{}},
                 {"id":"key","name":"API key","type":"env_var"},
+                {"id":"typed-key","name":"Type a key","type":"agent","takesApiKey":true},
                 "not a method"]}""",
         )
         assertEquals(
-            listOf("chat-gpt-device-code" to true, "login" to false, "key" to false),
+            listOf("chat-gpt-device-code" to true, "login" to false, "key" to false, "typed-key" to false),
             outcome.signInMethods.map { it.id to it.worksFromHere },
         )
     }

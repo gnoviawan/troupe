@@ -42,10 +42,10 @@ import kotlinx.coroutines.test.runTest
 class AgentSetupTest : PlatformTest() {
     private val agent = AgentId(Fixtures.AGENT)
 
-    private fun catalog(status: String): AcpCatalog = TroupeJson.decodeFromJsonElement(
+    private fun catalog(status: String, id: String = "gemini"): AcpCatalog = TroupeJson.decodeFromJsonElement(
         AcpCatalog.serializer(),
         Fixtures.json(
-            """{"host":{"os":"linux","arch":"x86_64","runtimes":{"npx":true}},"agents":[{"id":"gemini","name":"Gemini CLI","version":"1.0.0",
+            """{"host":{"os":"linux","arch":"x86_64","runtimes":{"npx":true}},"agents":[{"id":"$id","name":"Gemini CLI","version":"1.0.0",
                 "description":"","source":"bundled","distribution":{"npx":{"package":"gemini@1.0.0"}},"runtimeRequirements":["npx"],
                 "status":"$status","platformTargets":[]}]}""",
         ),
@@ -97,13 +97,7 @@ class AgentSetupTest : PlatformTest() {
     @Test
     fun `an agent with accounts starts on the account's own login`() = runTest(UnconfinedTestDispatcher()) {
         val (link, domain) = host {
-            respond(
-                WsRequestType.StoreRead,
-                StoreReadReply(
-                    Fixtures.json("""{"_version":1,"data":[{"id":"acp-registry:codex-acp","configId":"acp-registry:codex-acp","name":"Codex","command":"npx","args":[]}]}"""),
-                    revision = 1,
-                ),
-            )
+            respond(WsRequestType.ListAcpCatalog, catalog("ready", id = "codex-acp"))
             respond(AccountSignInMethods.StartCodex.type, Fixtures.spawn(Fixtures.SPAWN_REPLY))
         }
         assertIs<SetupResult.Done<*>>(domain.setup.start("acp-registry:codex-acp", AccountId("spare")))

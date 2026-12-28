@@ -50,8 +50,10 @@ data class AgentAuthMethod(
     val description: String? = null,
     /** `agent`, or `terminal` and `env_var`, which need the computer itself. */
     val type: String = "agent",
+    /** It asks for a key instead of a page. */
+    val takesApiKey: Boolean = false,
 ) {
-    val worksFromHere: Boolean get() = type == "agent"
+    val worksFromHere: Boolean get() = type == "agent" && !takesApiKey
 }
 
 /** [SpawnOutcome.authMethods]; an entry this app does not read is left out. */
@@ -73,7 +75,7 @@ sealed interface AgentSignInNotice {
         override fun toString(): String = "OpenPage(agentId=$agentId, agentOpened=$agentOpened)"
     }
 
-    /** A page and the code to enter there (`events.rs` `AgentSignInRequestEvent`); newer than v0.7.0. */
+    /** A page and the code to enter there (`events.rs` `AgentSignInRequestEvent`). */
     @Serializable
     data class EnterCode(override val agentId: AgentId, val requestId: String, val url: String, val message: String) : AgentSignInNotice {
         override fun toString(): String = "EnterCode(agentId=$agentId, requestId=$requestId)"
@@ -127,7 +129,7 @@ data class SubagentProfile(
     val enabled: Boolean = true,
     val model: String? = null,
     val mode: String? = null,
-    /** `ask`, or `allow-all`: the host then answers this subagent's requests itself. */
+    /** `ask`, or `allowAll`: the host then answers this subagent's requests itself. */
     val approvals: String = "ask",
     val description: String? = null,
     /** Every ready agent has one like this until somebody writes a profile for it. */
