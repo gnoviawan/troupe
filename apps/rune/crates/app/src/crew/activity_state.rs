@@ -19,6 +19,8 @@ pub(crate) struct Ui {
     pub search: TextEdit,
     /// The lines of equal rows that show each one, by [`model::crew_activity::Line::id`].
     pub open: BTreeSet<String>,
+    /// The page was left for the place a row is about, so the way back finds it as it was.
+    row_opened: bool,
     jump: Option<Jump>,
 }
 
@@ -73,14 +75,22 @@ impl State {
         feeds.activity.search.clear();
     }
 
-    /// `poll`'s step for Activity: a search ends with the page, and a jump goes on.
+    /// A row leads somewhere else: the search that found it is still there on the way back.
+    pub(super) fn leave_activity_by_row(&mut self) {
+        self.crew_ui.feeds.activity.row_opened = true;
+    }
+
+    /// `poll`'s step for Activity: a search ends with the page, unless a row was opened from it,
+    /// and a jump goes on.
     pub(crate) fn crew_activity_poll(&mut self, tx: &mut rune::Tx) -> bool {
         let shown = match self.crew.mode {
             WorkspaceMode::Code => self.code_activity_on(),
             WorkspaceMode::Crew => self.crew.crew_page == CrewPage::Activity,
         };
         let ui = &mut self.crew_ui.feeds.activity;
-        if !shown && !(ui.search.text.is_empty() && ui.open.is_empty()) {
+        if shown {
+            ui.row_opened = false;
+        } else if !ui.row_opened && !(ui.search.text.is_empty() && ui.open.is_empty()) {
             ui.search.clear();
             ui.open.clear();
         }

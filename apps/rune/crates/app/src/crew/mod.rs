@@ -293,7 +293,7 @@ impl State {
         self.crew_ui.from_code = None;
         if mode == WorkspaceMode::Crew {
             routine_panel::close(self);
-            routine_dialog::close(self);
+            routine_dialog::put_aside(self);
         }
         let code_tab = self.active_code_tab_id();
         log::info!("[crew] switch to {mode:?}");

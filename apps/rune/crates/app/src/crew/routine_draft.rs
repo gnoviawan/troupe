@@ -161,7 +161,7 @@ pub(crate) struct Draft {
     pub waits: Option<Then>,
     /// It ran once from here.
     pub tried: bool,
-    /// It was left for an app's page and opened again.
+    /// It was left with its page, or for an app's, and opened again.
     resumed: bool,
     /// Something was stored from here, so closing takes nothing back.
     pub stored: bool,
@@ -323,7 +323,12 @@ impl Draft {
 
     /// It holds changes from before it was left, which a save now would send along.
     pub fn brings_back(&self) -> bool {
-        self.resumed && !self.untouched() && !self.blank()
+        self.resumed && self.filled()
+    }
+
+    /// Something here is not on the host: closing it would lose what a person put in.
+    pub fn filled(&self) -> bool {
+        !self.untouched() && !self.blank()
     }
 
     /// A new routine nobody has put anything in yet.
@@ -443,6 +448,11 @@ impl Draft {
     /// The host refused a stale revision; the newer one is on its way.
     pub fn stale(&mut self) {
         self.error = Some((Field::Form, "This routine just changed. Getting the newest version…".to_owned()));
+    }
+
+    /// The request `tag` answers is this dialog's own.
+    pub(super) fn waits_for(&self, tag: u64) -> bool {
+        self.saving.is_some() && self.sent == tag
     }
 
     /// The routine this dialog saved to try it out: what it holds is now what the host has.

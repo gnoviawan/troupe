@@ -91,7 +91,7 @@ impl State {
                     let payload = json!({"routineId": id, "revision": revision, "enabled": true});
                     self.send_draft("crew_routine_approve", payload, Act::Approve(then), then);
                 }
-                Then::Close => self.crew_ui.routines.dialog = None,
+                Then::Close => super::routine_dialog::close(self),
                 Then::Try => self.try_routine(&id, revision),
             }
             return;
@@ -401,10 +401,11 @@ impl State {
                 if let Some(routine) = &routine {
                     ui.list.upsert(routine.clone());
                 }
+                ui.parked.retain(|draft| !draft.waits_for(tag));
                 // The dialog may be closed, or open on another routine, by the time this lands.
                 let mine = ui.dialog_of(tag).is_some();
                 match (then, routine) {
-                    (Then::Close, _) if mine => ui.dialog = None,
+                    (Then::Close, _) if mine => super::routine_dialog::close(self),
                     (Then::Close, Some(routine)) => {
                         let how = if routine.enabled { "is on" } else { "is saved" };
                         self.toasts.push(self.now, ToastKind::Success, format!("{} {how}", routine.name), None);
@@ -428,7 +429,15 @@ impl State {
                 let conflict = e.code == "REVISION_CONFLICT";
                 let ui = &mut self.crew_ui.routines;
                 let Some(draft) = ui.dialog_of(tag) else {
-                    return self.toast_error("Could not save the routine", &words(&e));
+                    let aside = ui.parked.iter_mut().find(|draft| draft.waits_for(tag));
+                    let title = match aside {
+                        Some(draft) => {
+                            draft.saving = None;
+                            "The routine isn't saved. What you wrote is kept"
+                        }
+                        None => "Could not save the routine",
+                    };
+                    return self.toast_error(title, &words(&e));
                 };
                 draft.saving = None;
                 if conflict {

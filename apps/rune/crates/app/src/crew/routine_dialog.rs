@@ -17,6 +17,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Segmented, Textarea};
 
 use super::form_rows::{choices_for, error, line, more, note, ringed, small_button, under, value};
+use super::keep_draft::{self, Form};
 use super::routine_draft::{Draft, Field};
 use super::routine_parts::{ASLEEP, MISSED_LABELS, device_zone, missed_at, picker};
 use super::routines::Then;
@@ -35,8 +36,34 @@ const NEAR_CAP: usize = 200;
 /// What of the window's height is not the form's: the margins, the header, the buttons and the gaps.
 const AROUND: f32 = 32.0 + 50.0 + 50.0 + 36.0 + 32.0;
 
+/// The dialog as a form that is not lost by one wrong press.
+pub(super) static FORM: Form = Form {
+    key: "crew-routine-throw-away",
+    lost: "It isn't saved yet, and what you filled in is lost.",
+    filled: |s| s.crew_ui.routines.dialog.as_ref().is_some_and(Draft::filled),
+    close,
+};
+
+/// The way out a person takes: Escape, a press beside it, the ✕, Cancel and a phone's Back. While a
+/// save is on the wire there is nothing to ask, and a refusal still finds the words.
+pub(super) fn leave(s: &mut State) {
+    if s.crew_ui.routines.dialog.as_ref().is_some_and(|draft| draft.saving.is_some()) {
+        put_aside(s);
+    } else {
+        keep_draft::leave(s, &FORM);
+    }
+}
+
+/// The page under the dialog went. What was filled in waits for the next time it opens.
+pub(super) fn put_aside(s: &mut State) {
+    let filled = s.crew_ui.routines.dialog.take().filter(Draft::filled);
+    close(s);
+    s.park_routine(filled);
+}
+
 /// Close the dialog and every menu it can open. A save on the wire still lands.
 pub(super) fn close(s: &mut State) {
+    keep_draft::closed(s);
     s.crew_ui.routines.dialog = None;
     let own = [WHO, REPEAT, UNIT, MISSED, DATE, routine_event_view::EVERY];
     for menu in own.into_iter().chain(app_source_view::MENUS) {
@@ -83,7 +110,7 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
                 .fill()
                 .close_button()
                 .child(col().w_full().shrink().min_h(0.0).child(form).child(rule).child(foot))
-                .on_close(close)
+                .on_close(leave)
                 .build(t, window, layer);
         }
         None => {
@@ -98,10 +125,11 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
                 .footer(cancel)
                 .footer(save)
                 .open(true)
-                .on_close(close)
+                .on_close(leave)
                 .build(t, layer);
         }
     }
+    keep_draft::question(s, t, &FORM, touch, menus);
 }
 
 /// A run nobody waited for has nothing from the app in it.
@@ -691,7 +719,7 @@ fn buttons(s: &State, t: &'static Tokens, draft: &Draft, touch: bool) -> [El; 3]
             .build(t)
             .key("crew-routine-try")
             .on_press(|s: &mut State| s.submit_routine(Then::Try)),
-        button(leave, ButtonVariant::Secondary).build(t).key("crew-routine-cancel").on_press(close),
+        button(leave, ButtonVariant::Secondary).build(t).key("crew-routine-cancel").on_press(leave),
         button(save, ButtonVariant::Default)
             .disabled(locked)
             .build(t)
