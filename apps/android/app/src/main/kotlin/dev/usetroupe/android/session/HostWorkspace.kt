@@ -51,6 +51,7 @@ import dev.usetroupe.android.core.data.workspace.HttpWorkspaceApi
 import dev.usetroupe.android.core.data.workspace.LinkPreviewApi
 import dev.usetroupe.android.core.data.workspace.WorkspaceApi
 import dev.usetroupe.android.core.data.workspace.WorktreeApi
+import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ChatAsk
 import dev.usetroupe.android.core.model.ChatDetail
@@ -277,6 +278,9 @@ interface HostWorkspace {
 
     /** Goes on with another account after a limit. */
     val accountMoves: AccountMoves? get() = null
+
+    /** The chats on their way to another account, and which one. */
+    val movingChats: Flow<Map<SessionId, AccountId>> get() = accountMoves?.moving ?: flowOf(emptyMap())
 }
 
 private val NO_CATALOGS: StateFlow<Map<String, SessionControls>> = MutableStateFlow(emptyMap())

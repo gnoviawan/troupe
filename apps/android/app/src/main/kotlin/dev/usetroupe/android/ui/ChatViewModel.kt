@@ -222,6 +222,8 @@ private data class ChatInputs(
     val pending: PendingSend? = null,
     /** Its messages that wait for the chats they name to be read, behind the queue of [prompt]. */
     val reading: List<QueuedPrompt> = emptyList(),
+    /** It is on its way to another account. */
+    val moving: Boolean = false,
     /** Set while the chat is a new one from this phone: until the host lists it, this is all there is of it. */
     val start: ChatStart? = null,
 )
@@ -329,6 +331,7 @@ class ChatViewModel(
                     .combine(starts.map { it.startOf(id) }.distinctUntilChanged()) { i, start -> if (start == null) i else i.startedFrom(start, sid) }
                     .combine(pendings.map { it[id] }.distinctUntilChanged()) { i, pending -> i.copy(pending = pending ?: i.start?.send?.takeIf { i.start.id == id }) }
                     .combine(reads.rows.map { it[id].orEmpty() }.distinctUntilChanged()) { i, reading -> i.copy(reading = reading) }
+                    .combine(ws.movingChats.map { sid in it }.distinctUntilChanged()) { i, moving -> i.copy(moving = moving) }
             }
         }
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
@@ -1355,7 +1358,7 @@ class ChatViewModel(
                 commands = i.model?.commands.orEmpty(),
                 local = l.assist,
             ).with(menus).let { assist ->
-                if (chat == null || i.workspace == null) assist else assist.copy(connectors = assist.connectors?.restartable { restartCheck(i.workspace, chat) })
+                if (chat == null || i.workspace == null) assist else assist.copy(connectors = assist.connectors?.restartable { if (i.moving) RestartCheck.Blocked(RestartBlock.Moving) else restartCheck(i.workspace, chat) })
             },
         )
     }

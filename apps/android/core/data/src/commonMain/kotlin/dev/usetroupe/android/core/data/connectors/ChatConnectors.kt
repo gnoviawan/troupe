@@ -52,6 +52,7 @@ enum class RestartBlock(val reason: String) {
     /** No agent holds it. Opening it again gives it the connectors of now. */
     NotOpen("This chat is not open."),
     Restarting("This chat is reloading."),
+    Moving("This chat is moving to another account."),
     BackgroundAgents("Background agents are still running. Wait until they finish, or stop the reply."),
     Busy("Wait until this reply finishes."),
     CannotReopen("This agent cannot reload a chat. Open a new chat to use the new settings."),

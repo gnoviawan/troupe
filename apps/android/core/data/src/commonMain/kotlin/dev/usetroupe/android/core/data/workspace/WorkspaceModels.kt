@@ -1,5 +1,7 @@
 package dev.usetroupe.android.core.data.workspace
 
+import dev.usetroupe.android.core.model.WsErrorCode
+
 /**
  * What one workspace route answered. [Failed.code] is the host's code (`IpcBody.code`,
  * `src-tauri/src/web/fs_api.rs:45-79`) or one of [WorkspaceCodes] for a request that never got
@@ -40,6 +42,10 @@ object WorkspaceCodes {
 
 fun WorkspaceResult.Failed.isReadOnly(): Boolean =
     code == WorkspaceCodes.READ_ONLY || code == WorkspaceCodes.FORBIDDEN
+
+/** A computer older than the app: it does not bridge the route, or has no `http.invoke` at all (v0.7.0). */
+fun WorkspaceResult.Failed.isTooOld(): Boolean =
+    code == WorkspaceCodes.ROUTE_REFUSED || code == WsErrorCode.NotImplemented.value
 
 /** One `/fs/ls` entry (`fs_api.rs:86-97` `DirectoryEntry`). [path] is absolute on the host. */
 data class FsEntry(

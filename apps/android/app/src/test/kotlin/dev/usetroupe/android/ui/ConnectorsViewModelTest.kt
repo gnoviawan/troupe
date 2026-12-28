@@ -11,6 +11,7 @@ import dev.usetroupe.android.core.data.connectors.RestartCheck
 import dev.usetroupe.android.core.data.connectors.RestartResult
 import dev.usetroupe.android.core.data.connectors.SkippedConnector
 import dev.usetroupe.android.core.data.domain.NewChatResult
+import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AgentCapabilities
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ConnectorTransport
@@ -286,6 +287,19 @@ class ConnectorsViewModelTest {
         runCurrent()
         assertEquals(listOf("c1"), host.restarts)
         assertEquals("Chat restarted", vm.toast.value?.text)
+    }
+
+    @Test
+    fun aChatOnItsWayToAnotherAccountCannotRestart() = runTest(main.dispatcher) {
+        val chat = openChat()
+        openPage(chat)
+        host.chatList.value = ChatConnectorList.Previous
+        ws.movingChats.value = mapOf(SessionId("c1") to AccountId("work"))
+        runCurrent()
+        assertEquals(ChatConnectorsUi.Previous(RestartUi.Blocked("This chat is moving to another account.")), chat.connectors())
+        ws.movingChats.value = emptyMap()
+        runCurrent()
+        assertEquals(ChatConnectorsUi.Previous(RestartUi.Ready(stopsBackgroundWork = false)), chat.connectors())
     }
 
     @Test
