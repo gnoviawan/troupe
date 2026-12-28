@@ -43,7 +43,7 @@ impl State {
     }
 
     /// A card by what it is and which buttons it has.
-    fn crew_card(&self, id: &str) -> String {
+    fn crew_card_seen(&self, id: &str) -> String {
         let editing = self.crew_ui.approval.editing.contains(id);
         let open = self.crew_today_card().is_some_and(|r| r.request_id == id);
         format!("{id} {editing} {open}")
@@ -56,7 +56,7 @@ impl State {
         let talks = self.crew_ui.approvals.pending().filter(first);
         talks
             .chain(self.crew_today_card())
-            .map(|r| self.crew_card(&r.request_id))
+            .map(|r| self.crew_card_seen(&r.request_id))
             .collect()
     }
 
@@ -82,7 +82,7 @@ impl State {
 
     fn crew_card_settled(&self, id: &str, now: f64) -> bool {
         let stood = &self.crew_ui.approval.stood;
-        let since = stood.since.get(&self.crew_card(id));
+        let since = stood.since.get(&self.crew_card_seen(id));
         !stood.looked || since.is_some_and(|at| !(0.0..SETTLE_SECS).contains(&(now - at)))
     }
 }
