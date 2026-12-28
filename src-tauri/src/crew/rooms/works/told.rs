@@ -186,6 +186,7 @@ pub(super) fn hear(
         working_since: None,
         counts: Counts::default(),
         last_look: LastLook::No,
+        was_silent: false,
         next_at: None,
         command_id: None,
         created_at: at.map_or(now, |at| works[at].created_at),

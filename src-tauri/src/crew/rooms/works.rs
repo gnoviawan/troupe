@@ -9,7 +9,9 @@
 //!
 //! What follows a turn is in `decide` and nowhere else. A round is counted
 //! with [`Work::begin_round`], and the time at work goes by [`Work::is_in`].
-//! No round starts here yet.
+//!
+//! A round is a turn that the engine begins in the job's chat: who starts it,
+//! and why not yet, is in `super::engine::works`.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -37,6 +39,9 @@ pub const ROUNDS: u32 = 10;
 const ROUNDS_TO_PICK: [u32; 3] = [5, 10, 25];
 /// Time at work that one yes allows.
 const WORK_MS: u64 = 3 * 60 * 60 * 1000;
+/// How long the chat is left alone before the next round. What a person wrote
+/// meanwhile waits in the app and goes first.
+const PAUSE_MS: u64 = 5 * 1000;
 /// How long a job that needs an answer waits for it.
 const UNANSWERED_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
@@ -119,6 +124,9 @@ pub struct Work {
     pub working_since: Option<u64>,
     pub counts: Counts,
     pub last_look: LastLook,
+    /// The last round ended without a word about the job.
+    #[serde(default)]
+    pub was_silent: bool,
     pub next_at: Option<u64>,
     /// The command of the last press.
     pub command_id: Option<String>,
@@ -178,6 +186,30 @@ impl Work {
         self.open_round = Some(turn.to_string());
     }
 
+    /// The round that waits to begin never was.
+    pub fn take_round_back(&mut self) {
+        if self.open_round.take().is_some() {
+            self.round_turns.pop();
+            if self.counts.failed == 0 {
+                self.rounds = self.rounds.saturating_sub(1);
+            }
+        }
+    }
+
+    /// The chat goes on with `turn`, the last one that was told to be over. A
+    /// round is that same round again and is not counted twice.
+    pub fn goes_on_with(&mut self, turn: &str) {
+        self.ended_turn = None;
+        let is_round = self.round_turns.last().is_some_and(|last| last == turn);
+        if is_round {
+            self.open_round = Some(turn.to_string());
+        }
+        if is_round || self.why == Some(CrewWorkWhy::AiLimit) {
+            (self.state, self.why) = (CrewWorkState::Working, None);
+            (self.next_at, self.said) = (None, None);
+        }
+    }
+
     /// What it does from `now` on. Time counts as work only while the member is
     /// at it.
     pub fn is_in(&mut self, phase: Option<CrewWorkPhase>, now: u64) {
@@ -205,12 +237,19 @@ impl Work {
                 LastLook::No
             };
         }
+        if self.open_round.is_some() || self.wish.is_some() {
+            self.was_silent = self.wish.is_none() && how == TurnEnd::Finished;
+        }
         self.before = self.parts.clone();
         let said = self.said.take();
         self.rest(CrewWorkState::Working, None, now);
         match step {
-            Step::Stay | Step::Round => {}
-            Step::LastLook => self.last_look = LastLook::Due,
+            Step::Stay => {}
+            Step::Round => self.next_at = Some(now.saturating_add(PAUSE_MS)),
+            Step::LastLook => {
+                self.last_look = LastLook::Due;
+                self.next_at = Some(now.saturating_add(PAUSE_MS));
+            }
             Step::Again { at } => self.next_at = Some(at),
             Step::Wait { until, why } => {
                 (self.state, self.why) = (CrewWorkState::Waiting, why);

@@ -71,7 +71,7 @@ pub fn decide(work: &Work, how: TurnEnd, now: u64) -> Step {
     if how == TurnEnd::NeedsYou {
         return Step::Stay;
     }
-    if !is_round && is_silent {
+    if !is_round && is_silent && how != TurnEnd::HandOffLimit {
         // The person wrote in between, and nothing of the job was touched.
         if work.state == CrewWorkState::Waiting {
             return Step::Stay;
