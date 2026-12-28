@@ -33,7 +33,6 @@ import {
   type ChatDropEdge,
   chatDropEdge,
   chatMoveKey,
-  type RailChatListRow,
   railChatListRows,
   useChatArrange
 } from './rail-chat-arrange'
@@ -66,6 +65,7 @@ import {
 import { RailDensityProvider, useRailCollapsed } from './rail-density'
 import { useRailFilterHit } from './rail-filter'
 import { useProjectChatsExpanded } from './rail-folds'
+import { useHeldRows } from './rail-held-rows'
 import {
   RailHoverPanel,
   RailHoverPanelContent,
@@ -80,7 +80,7 @@ import {
   RAIL_ROW_PROJECT_ATTR,
   railRowKey
 } from './rail-keys'
-import { useHeldOrder, useRailView } from './rail-view'
+import { useRailView } from './rail-view'
 import { RailWorktreeBranch } from './worktree-switcher'
 
 /**
@@ -345,10 +345,6 @@ function RailProjectChatRow({
   )
 }
 
-/** A list row's key: its chat's id, or its folder's. */
-const listRowKey = (row: RailChatListRow): string =>
-  row.kind === 'folder' ? `folder:${row.id}` : row.card.entry.id
-
 interface RailProjectChatsProps {
   project: Project
   /**
@@ -478,11 +474,7 @@ export function RailProjectChats({
     [cards, layout, project.id, collapsed, peek, keptFolders, rename.editingId, chatSort]
   )
   // While the pointer is on the Rail, activity does not move rows under it (the order hold).
-  const heldKeys = useHeldOrder(sortedRows.map(listRowKey), [layout, chatSort, collapsed, peek])
-  const rows = useMemo(() => {
-    const byKey = new Map(sortedRows.map((row) => [listRowKey(row), row]))
-    return heldKeys.flatMap((key) => byKey.get(key) ?? [])
-  }, [sortedRows, heldKeys])
+  const rows = useHeldRows(sortedRows, [layout, chatSort, collapsed, peek])
   // The folder being named stays past the row limit, so its field shows.
   const editingFolderId = useRailFolderRename((state) => state.editingId)
   // A collapsed row is a bare icon: its rename field shows in the peek.

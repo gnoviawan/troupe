@@ -327,3 +327,31 @@ fn a_full_disk_is_told_apart_from_other_write_failures() {
         WriterFailure::Other
     );
 }
+
+/// A reopen copies the session's metadata, and an event without a writer marks the session before
+/// the copy takes its place.
+#[tokio::test]
+async fn a_mark_set_during_a_reopen_is_kept() {
+    let root = temp_dir("mark");
+    let persistence = registered(&root).await;
+    persistence.finalize_session("session-1", PersistedSessionStatus::Closed).await.unwrap();
+    let copy = persistence.metadata("session-1").unwrap();
+    persistence.note_head_ahead_of_durable("session-1");
+    persistence.install_runtime(copy).unwrap();
+    assert!(persistence.metadata("session-1").unwrap().head_ahead_of_durable);
+    persistence.shutdown().await.unwrap();
+    let _ = fs::remove_dir_all(root);
+}
+
+/// The index is a cache: a chat that was deleted is gone when it can't be saved, and the caller
+/// has to hear so, as it tells others.
+#[tokio::test]
+async fn a_chat_is_deleted_also_when_the_index_cannot_be_saved() {
+    let root = temp_dir("delete-index");
+    let persistence = registered(&root).await;
+    let folder = root.join("store").join(persistence.metadata("session-1").unwrap().storage_key);
+    break_index(&root);
+    persistence.delete_session("session-1").await.unwrap();
+    assert!(persistence.list_sessions().is_empty() && !folder.exists());
+    let _ = fs::remove_dir_all(root);
+}

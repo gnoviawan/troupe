@@ -94,6 +94,7 @@ mod native_subagents;
 mod option_restore;
 mod npx_missing_bin;
 mod npx_selfheal;
+mod option_ack;
 mod subagent_settle;
 mod project_binding;
 mod prompt_suggestions;
@@ -131,6 +132,7 @@ use command_loop::*;
 use driver::*;
 use exit::{ExitIntent, ExitSignal};
 use gates::*;
+use reopen_gate::{ReopenGates, ReopenMark};
 use stderr_ring::*;
 use turn::*;
 use wire::*;
@@ -343,6 +345,9 @@ enum AcpCommand {
         /// succeeds (after replayed history is dropped).
         child_origin: Option<ChildOrigin>,
         ask_rules: AskRules,
+        /// Held until the driver is done with it. `None` for a sub-agent, which
+        /// no other agent has.
+        mark: Option<Arc<ReopenMark>>,
         reply: oneshot::Sender<Result<SessionReopenOutcome, String>>,
     },
     ResumeSession {
@@ -352,10 +357,11 @@ enum AcpCommand {
         /// See [`AcpCommand::LoadSession`].
         mcp_servers: Option<Vec<McpServer>>,
         ask_rules: AskRules,
-        /// Ask the agent also when it holds the session live, to give it other
-        /// ask rules. Refused with [`ACP_SESSION_WORKING`] while it still does
-        /// something there, and when it no longer holds the session.
-        reopen_held: bool,
+        /// Held until the driver is done with it. One in place asks the agent
+        /// also when it holds the session live, to give it other ask rules. That
+        /// is refused with [`ACP_SESSION_WORKING`] while it still does something
+        /// there, and with a plain message when it no longer holds the session.
+        mark: Arc<ReopenMark>,
         reply: oneshot::Sender<Result<SessionReopenOutcome, String>>,
     },
     DeleteSession {
@@ -497,8 +503,8 @@ enum AcpCommand {
         session_id: SessionId,
         reply: oneshot::Sender<Result<(), String>>,
     },
-    /// The modes and options of an orchestrated sub-agent's session; `None`
-    /// for any other.
+    /// The modes and options of a session, as its agent reports them now;
+    /// `None` for one that is not open.
     ReportedControls {
         session_id: SessionId,
         reply: oneshot::Sender<Result<Option<ReportedControls>, String>>,
@@ -512,12 +518,15 @@ enum AcpCommand {
     SetModel {
         session_id: SessionId,
         model_id: String,
-        reply: oneshot::Sender<Result<(), String>>,
+        reopens: Arc<ReopenGates>,
+        /// Answers [`OptionSet::during_reopen`].
+        reply: oneshot::Sender<Result<bool, String>>,
     },
     SetConfigOption {
         session_id: SessionId,
         config_id: String,
         value: ConfigOptionValue,
+        reopens: Arc<ReopenGates>,
         reply: oneshot::Sender<Result<OptionSet, String>>,
     },
     RespondPermission {
@@ -555,6 +564,9 @@ pub(crate) struct OptionSet {
     pub(crate) options: Option<Vec<SessionConfigOption>>,
     /// The modes it reported meanwhile.
     pub(crate) reported: Vec<String>,
+    /// The host reopens the session now, and the agent may start it anew without
+    /// this value.
+    pub(crate) during_reopen: bool,
 }
 
 pub(crate) struct StartedPrompt {
@@ -2039,6 +2051,8 @@ impl AcpManager {
         moving: Option<&HostMove>,
     ) -> Result<SessionReopenOutcome, String> {
         let _held = self.hold_unless_moving(moving, &session_id).await;
+        // Until the other agents gave up their copies.
+        let mark = self.begin_taking(agent_id, &session_id).await?;
         self.reject_session_owned_by_other_mid_turn(agent_id, &session_id)
             .await?;
         let caps = self.capabilities(agent_id)?;
@@ -2073,6 +2087,7 @@ impl AcpManager {
             import_history,
             child_origin: None,
             ask_rules,
+            mark: Some(Arc::clone(&mark)),
             reply,
         })
         .await;
@@ -2143,6 +2158,7 @@ impl AcpManager {
             import_history: false,
             child_origin: Some(origin),
             ask_rules,
+            mark: None,
             reply,
         })
         .await;
@@ -2227,6 +2243,8 @@ impl AcpManager {
         moving: Option<&HostMove>,
     ) -> Result<SessionReopenOutcome, String> {
         let _held = self.hold_unless_moving(moving, &session_id).await;
+        // Until the other agents gave up their copies.
+        let mark = self.begin_taking(agent_id, &session_id).await?;
         self.reject_session_owned_by_other_mid_turn(agent_id, &session_id)
             .await?;
         let caps = self.capabilities(agent_id)?;
@@ -2259,7 +2277,7 @@ impl AcpManager {
             additional_directories: directories,
             mcp_servers,
             ask_rules,
-            reopen_held: false,
+            mark: Arc::clone(&mark),
             reply,
         })
         .await;
@@ -2428,6 +2446,11 @@ impl AcpManager {
             } else {
                 engine.chat_closed(&closed_session).await;
             }
+        }
+        // An agent that does not answer the close loses the session all the same.
+        let chat = SessionId(closed_session.clone());
+        if closed.is_ok() || self.owns_session(agent_id, chat.clone()).await == Ok(false) {
+            self.reopen_gates.closed_on(agent_id, &chat);
         }
         closed?;
         self.release_session_tickets(&closed_session, moved.then_some(agent_id));
@@ -2754,7 +2777,8 @@ impl AcpManager {
 
     /// Issue #837 split-brain guard: reject a reopen (`session/load` /
     /// `session/resume`) when a DIFFERENT live agent owns the session and its
-    /// driver still has a prompt turn in flight for it. Reusing the same
+    /// driver still has a prompt turn in flight for it, or the host still gets
+    /// one ready there. Reusing the same
     /// agent, an owner that went idle, or an unowned session all pass. The
     /// conservative rejection keeps the original agent as the sole prompt
     /// receiver instead of transferring ownership silently.
@@ -2764,10 +2788,12 @@ impl AcpManager {
         session_id: &SessionId,
     ) -> Result<(), String> {
         for owner in self.other_holders(agent_id, session_id).await {
-            let turn_active = self
-                .is_turn_active(&owner, session_id.clone())
-                .await
-                .unwrap_or(false);
+            // First: a turn is no longer starting once the driver has it.
+            let turn_active = self.starting_turns.any_on(&owner, &session_id.0)
+                || self
+                    .is_turn_active(&owner, session_id.clone())
+                    .await
+                    .unwrap_or(false);
             if turn_active {
                 log::warn!(
                     "[acp] session {} reopen rejected: owned by live agent {} with a turn in \
@@ -2816,8 +2842,7 @@ impl AcpManager {
         send_command(&tx, |reply| AcpCommand::WaitTurnIdle { session_id, reply }).await
     }
 
-    /// The modes and options of an orchestrated sub-agent's session, as its
-    /// agent reports them now.
+    /// The modes and options of a session, as its agent reports them now.
     pub(crate) async fn reported_controls(
         &self,
         agent_id: &AgentId,
@@ -2871,13 +2896,14 @@ impl AcpManager {
         model_id: String,
     ) -> Result<(), String> {
         let tx = self.command_tx(agent_id)?;
-        send_command(&tx, |reply| AcpCommand::SetModel {
+        let during_reopen = send_command(&tx, |reply| AcpCommand::SetModel {
             session_id: session_id.clone(),
-            model_id,
+            model_id: model_id.clone(),
+            reopens: Arc::clone(&self.reopen_gates),
             reply,
         })
         .await?;
-        self.model_was_set(&session_id);
+        self.model_was_set(&session_id, during_reopen.then_some(model_id.as_str()));
         Ok(())
     }
 
@@ -2908,11 +2934,12 @@ impl AcpManager {
         let set = send_command(&tx, |reply| AcpCommand::SetConfigOption {
             session_id: session_id.clone(),
             config_id: config_id.clone(),
-            value,
+            value: value.clone(),
+            reopens: Arc::clone(&self.reopen_gates),
             reply,
         })
         .await?;
-        self.option_was_set(&session_id, &config_id);
+        self.option_was_set(&session_id, &config_id, set.during_reopen.then_some(&value));
         Ok(set)
     }
 
@@ -3346,6 +3373,9 @@ impl AcpManager {
                     }
                     AcpCommand::IsTurnActive { session_id, reply } => {
                         let _ = reply.send(Ok(driver.is_turn_active(&session_id.0)));
+                    }
+                    AcpCommand::ReportedControls { reply, .. } => {
+                        let _ = reply.send(Ok(None));
                     }
                     // Every switch works, and is told as the real loop does.
                     AcpCommand::SetMode {

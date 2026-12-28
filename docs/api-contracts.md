@@ -395,6 +395,9 @@ Factory Droid may acknowledge `session/set_config_option` with `{}` rather than
 the ACP-required `configOptions` snapshot. Only for this agent, the host
 interprets that response as success without a snapshot; desktop and web
 clients retain their known options and update the chosen value locally.
+The host then sends the list it knows, with the new value in it, as
+`acp:config_options_update`, so the chat's record and its other clients have
+the value too.
 Creating another Factory session in the same Droid process resets the model
 of its existing sessions. Troupe therefore does not refill a Factory warm
 session after launch; a later chat uses a new Droid process while keeping
@@ -762,7 +765,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `connect.settings` | idempotent | Updates `{displayName?, e2eeOnly?, workspaceRoot?}` for this host's Troupe Connect configuration and returns the updated status. HTTP: `POST /connect/settings`. |
 | `connect.github_repos` | read | Lists accessible GitHub repositories and whether each `owner/repo` is already cloned on this host using `{connectUrl, sessionToken}`. HTTP: `POST /github/repos`. |
 | `projects.ensure_repo` | idempotent | Ensures `{fullName, cloneUrl, branch?, worktreeBranch?, ephemeralToken?}` is cloned or fetched under `workspaceRoot`, passing `ephemeralToken` strictly in memory via `git -c http.extraHeader` so `.git/config` never persists credentials, and registers the project in `ProjectRegistry`. HTTP: `POST /projects/ensure-repo`. |
-| `http.invoke` | read | Carries one workspace HTTP request `{method, path, headers?, bodyB64?}` inside the socket and answers the route's own response `{status, headers, bodyB64}` (standard base64). For a client on an end-to-end-encrypted-only Troupe Connect relay, which refuses plaintext HTTP. Only `/fs/`, `/git/`, `/worktree/`, `/projects`, `/project/`, `/search/`, `/github/` and `/skills` routes are served (`HTTP_INVOKE_ROUTE_REFUSED` otherwise); only `accept`, `content-type`, `if-match`, `if-none-match`, `range` and `x-command-id` are forwarded. The host replays it in-process through its own router with the socket's device and effective peer attached, so the auth gate, write admission (`READ_ONLY`), route deadlines and the HTTP command ledger (`X-Command-Id`) run as for direct HTTP. Bodies are capped at 1 MiB in and 3 MiB out (`HTTP_INVOKE_TOO_LARGE`); 190 s bound (`HTTP_INVOKE_TIMED_OUT`). |
+| `http.invoke` | read | Carries one workspace HTTP request `{method, path, headers?, bodyB64?}` inside the socket and answers the route's own response `{status, headers, bodyB64}` (standard base64). For a client on an end-to-end-encrypted-only Troupe Connect relay, which refuses plaintext HTTP. Only `/fs/`, `/git/`, `/worktree/`, `/projects`, `/project/`, `/search/`, `/github/` and `/skills` routes and `/mcp-servers/call` are served (`HTTP_INVOKE_ROUTE_REFUSED` otherwise); only `accept`, `content-type`, `if-match`, `if-none-match`, `range` and `x-command-id` are forwarded. The host replays it in-process through its own router with the socket's device and effective peer attached, so the auth gate, write admission (`READ_ONLY`), route deadlines and the HTTP command ledger (`X-Command-Id`) run as for direct HTTP. Bodies are capped at 1 MiB in and 3 MiB out (`HTTP_INVOKE_TOO_LARGE`); 190 s bound (`HTTP_INVOKE_TIMED_OUT`). |
 
 ### Events
 
@@ -1015,7 +1018,7 @@ Every ending of an agent is announced to every connected client, never only to t
 
 `close_session` during a running turn cancels the turn, waits for its terminator, then closes the session, so the turn still ends with exactly one `acp:prompt_complete` followed by `acp:session_closed`. If the agent does not confirm the cancel in time, or does not answer the close within 30 seconds, the host drops the session locally, emits `acp:session_closed`, and replies with an error. A turn that ends only after a later turn of that session began has no `acp:prompt_complete`: the `acp:session_closed` ended it. `delete_agent_session` has the same 30 seconds; without an answer it replies with an error and the session stays.
 
-Until a close or a delete is answered, the session starts no turn (`ACP_TURN_IN_PROGRESS`) and no reopen. `load_session` and `resume_session` fail with `ACP_SESSION_CLOSING: …`, not with `ACP_REOPEN_TURN_ACTIVE: …`: no turn runs, so a client must not attach to one.
+Until a close or a delete is answered, the session starts no turn (`ACP_TURN_IN_PROGRESS`) and no reopen. `load_session` and `resume_session` fail with `ACP_SESSION_CLOSING: …`, not with `ACP_REOPEN_TURN_ACTIVE: …`: no turn runs, so a client must not attach to one. A reopen that is still waiting for the agent when the session is closed fails with the same code.
 
 The host reaps an agent only after `--agent-idle-window-secs` (default 1800) with no host-observed activity: no running turn, no unanswered approval, question or elicitation, no running agent-owned terminal and no reopen in flight. Connections, subscriptions and presence never keep an agent alive, and a disconnect never stops one.
 
@@ -1321,7 +1324,8 @@ refusal keeps the code and message but not `err.details`.
 initial state and as each replacement delta. A run that starts, reaches its chat or
 ends also sends one, so read `crew_routine_runs` again on a delta. Deltas follow a
 change by about 500 ms, and a burst of changes sends one. A member with routines that
-gets another name sends one too, because `proposedBy` holds the name.
+gets another name sends one too, because `proposedBy` holds the name. While the host
+cannot read the routines, the watch is refused with `CREW_ROUTINES_FAILED`; ask again.
 
 #### Event routines (B11b)
 
@@ -1570,6 +1574,8 @@ DoneAlone = { memberId, ruleId?, label, count, lastAt }
   deleted, or whose member went quiet; it gives nothing back.
   `reason` on a failed one is `agent_not_installed`, `agent_did_not_start`,
   `agent_sign_in_needed`, `model_unavailable` (no other model is tried),
+  `agent_cannot_ask` (the agent may use tools without asking, see
+  [Headless sessions](#headless-sessions)),
   `agent_timeout`, `agent_failed`, `agent_used_tool`, `agent_output_invalid`,
   `no_work_folder`,
   `look_without_items`, `look_unreadable`, `member_gone`, `host_stopped`, `stranded` or a failed
@@ -1618,6 +1624,8 @@ service). A replayed refusal keeps the code and message but not `err.details`.
 as its initial state and as each replacement delta. Deltas follow a change by about
 500 ms, and a burst of changes sends one. A `holding` that ends by the clock sends
 none, so use its `until`. An answered request changes the offers, so it sends one too.
+While the host can read no member, the watch is refused with `CREW_INITIATIVE_FAILED`; ask
+again. `crew_initiative` without a `memberId` then fails too.
 
 #### Act
 
@@ -1680,6 +1688,8 @@ Not covered:
 - What the user allowed in the own settings of another agent runs without a request, so none of
   the above sees it. A timer such an agent sets for itself can go off later: the host then judges
   it by the newest turn of the chat, which may be a person's.
+- Cline asks before it starts a sub-agent, also in such work. After a yes that sub-agent asks
+  about nothing, so none of the above holds for what it does, commands too.
 - A rule for `Edit` or `Write` also covers the member's `MEMORY.md`, which later turns and looks
   get as its notes: what it writes there in such work can steer work a person asks for.
 
@@ -2144,13 +2154,13 @@ An agent may start in a mode that acts without asking. It then sends no permissi
 
 The host judges a mode by its agent, because names differ: `auto` approves everything in Goose and reviews itself in Claude. It never moves a chat from a mode it does not know to one that is known to act unasked. When it knows no asking mode and does not know the current one, it leaves the chat alone and does not say how much the member asks.
 
-A mode counts as asking, or as read-only, only when that is known for shell commands too, not just for edits. A mode called `plan` is not enough. To pick a mode the host goes by the agent's source, its recorded sessions or its own description. To say that a member asks first (`level: first`) or is `readOnly`, the agent's own description is not enough. The host goes only by the modes agents ship with: it does not see what a user changed about them in the agent's settings.
+A mode counts as asking, or as read-only, only when that is known for shell commands too, not just for edits. A mode called `plan` is not enough. To pick a mode the host goes by the agent's source, its recorded sessions or its own description. To say that a member asks first (`level: first`) or is `readOnly`, the agent's own description is not enough, and its sub-agents have to ask too. The host goes only by the modes agents ship with: it does not see what a user changed about them in the agent's settings.
 
 | Agent | Mode with nothing chosen | What the member does | `level` in the view |
 | --- | --- | --- | --- |
 | Codex | `read-only` | acts after a yes | `first` |
 | Goose | `approve` | acts after a yes | `first` |
-| Cline | `act` | acts after a yes | `first` |
+| Cline | `act` | acts after a yes, but its sub-agents ask about nothing | `some` |
 | Kilo | `ask` | only answers | `first`, `readOnly` |
 | nca | `plan` | only plans | `first`, `readOnly` |
 | Claude, Antigravity | `default` | acts after a yes, by the agent's own word | `some` |
@@ -2159,6 +2169,8 @@ A mode counts as asking, or as read-only, only when that is known for shell comm
 | OpenCode | none | does not run: its turns are refused | `never` |
 
 - **OpenCode** runs shell commands unasked in `build`, in `plan`, which refuses edits only, and in modes a user made, unless the user's OpenCode settings say otherwise. So every mode of it counts as never asking.
+- **Cline** asks before it starts a sub-agent. After one yes that sub-agent runs every tool unasked, commands too, and no rule or guard sees them.
+- **`first` means: except for what the user allowed.** Goose and Codex save an "always allow" and do not ask about it again in later chats either.
 - **`plan` of Claude, Cursor, Antigravity and GitHub Copilot** is not claimed: nothing shows that commands ask there. A member with no mode chosen leaves it for the mode above.
 - **An agent that is not in the table** gets a mode whose name says that it asks, or keeps its own. The view does not say that such a member asks.
 
@@ -2169,6 +2181,7 @@ What reaches an open chat, always at its next turn:
 - **Another mode chosen for the member**: the chat gets it, for `allowAll`, and for `ask` unless it is known to never ask.
 - **`ask`**: the chat goes to the mode above. The mode is set at each turn, because an agent that reopened a chat, or took it over on another account, picks its own mode again.
 - **`allowAll`**: the chat gets back the mode it had before the host made it stricter. A chat the host did not make stricter keeps the mode it is in. When the agent does not take that mode, or takes it and reports another one, or when the host cannot read the chat's modes, the turn still runs in the mode the chat is in, `asks.ownModeNotSet` says so, and the host tries again at the next turn.
+- **The agent refuses the chosen mode for a new chat**: the chat counts as being in the mode it reports. The host tries the chosen one again at the next turn. Until then `asks.ownModeNotSet` says so for `allowAll`, and a turn that must ask is refused.
 - **The mode chosen for the member is removed**: the chat goes back to the mode it had before that choice, for `allowAll`, or to the mode above, for `ask`. A removed choice never comes back.
 - **A mode picked in the chat itself**: a stricter one stays. A looser one lasts until the next turn of a member that asks; to keep it, choose it for the member. No client says so in the chat yet.
 
@@ -2183,6 +2196,7 @@ A turn that must ask is refused, and nothing is sent or recorded, in these cases
 - The agent does not take the mode within 10 seconds, or then reports that it is in a looser one, or in one the host does not know.
 - The chat reports an option that turns every question off, such as `auto_approve` of Cline, also when that option was chosen for the member. The message then says to turn it off in the member's settings too.
 - The modes cannot be read.
+- An option that turns every question off comes on when the host sets the mode.
 - Claude's session has to be reopened with ask rules, and it still runs something or does not reopen (see [Claude's own settings](#claudes-own-settings)).
 
 A chat whose record names no modes still runs: some agents offer none. The host then does not say how much it asks. Who hears about a refusal:
@@ -2234,7 +2248,7 @@ For a chat that has to ask, the host therefore sends ask rules in `_meta.claudeC
 - **Timers**: every chat of a member, also one on "Just do it", and the sub-agents it starts with `subagent_start` are opened without Claude's own timers (`CronCreate`, `ScheduleWakeup`, `/loop`). Work a timer starts later would count for the newest turn of the chat, whoever set it. Timers that were set before do not go off there either, also saved ones. A member uses routines.
 - **The mode `auto`**: Claude judges its own calls there, but an ask rule still wins, so commands, web pages and apps ask. Edits in the folder of the chat run unasked, as in `acceptEdits`.
 - **What it costs**: Claude asks before every command, also one that only reads, such as `ls`. An approval rule of the member can answer. No hook of the user runs, also none that would refuse a call.
-- **The rule changes while the chat is open**: Claude reads the rules only when a session starts. Before the next turn that has to ask, the host reopens the session in place with the new rules, and sets its model and other options again. The history stays. This also goes for a change from `acceptEdits` to `default`: an edit that the user allowed in Claude's own settings would run unasked otherwise, and the host cannot see whether there is such a rule. When something the agent started still runs in the background, a reopen would stop it, so the turn is refused with `CREW_CANNOT_ASK_FIRST` until that is done. The message names up to three running commands, says when a sub-agent runs, and tells the user to wait or to use "Reload this chat". The same code comes when Claude does not reopen the session; the next turn then reopens it whatever it needs. It also comes while the chat is being closed, or while an earlier reopen, of a turn that was stopped, is still on its way.
+- **The rule changes while the chat is open**: Claude reads the rules only when a session starts. Before the next turn that has to ask, the host reopens the session in place with the new rules, and sets its model and other options again. The history stays. This also goes for a change from `acceptEdits` to `default`: an edit that the user allowed in Claude's own settings would run unasked otherwise, and the host cannot see whether there is such a rule. When something the agent started still runs in the background, a reopen would stop it, so the turn is refused with `CREW_CANNOT_ASK_FIRST` until that is done. The message names up to three running commands, says when a sub-agent runs, and tells the user to wait or to use "Reload this chat". The same code comes when Claude does not reopen the session; the next turn then reopens it whatever it needs. It also comes while the chat is being closed, while another agent opens it, or while an earlier reopen, of a turn that was stopped, is still on its way.
 - **Back to "Just do it"**: the user's hooks must run there, so the chat of such a member is opened without ask rules, also when the member is in a group that asks, and goes back to that before its next own turn. When that is not possible, the turn runs all the same, the host answers the requests itself, and `asks.hooksStillOff` says so.
 - **What a change costs**: a member on "Just do it" that takes turns with a group that asks is reopened at each change, once before the group's turn and once before its own. Claude starts a new process for it, the user's `SessionStart` hooks run again when hooks run, and apps connect again. The conversation, the model, the mode and the options stay.
 - **A sub-agent** started before the group asked is not reopened. It gets no work of that group; the member has to start a new one.
@@ -2254,6 +2268,8 @@ A wake for the member's own sub-agent is the member's own turn. Updates of sub-a
 
 In these turns only a mode that asks about everything counts. Another one chosen for the member, such as Claude `acceptEdits`, gives way to the agent's asking mode; an agent that has none gets the strictest one it has (`some`), and the turn is refused when that never asks. The member's own mode and choice stay saved, and come back at its next turn that is not for such a group. The refusal names the group and never tells the user to change the member's setting.
 
+A member's home chat cannot start a worker chat: `start_chat` answers `quick_chat` there. So no part of such work goes on in a chat with a mode of its own.
+
 A sub-agent started with `subagent_start` in such work gets an asking mode too, whatever its profile says. When it cannot, when its agent takes the switch and reports a mode that asks less, or when one of its options turns every question off, it does not start, or does not get the follow-up, and the member hears why. What counts is what its agent reports at that moment, not what the profile asked for.
 
 While a chat, or a sub-agent started with `subagent_start`, works for such a group, a device that may not approve cannot loosen its mode (see [Devices that may not approve](#devices-that-may-not-approve)).
@@ -2270,6 +2286,39 @@ Not covered:
 A client tells two of these next to the group's setting: "Ask me first" does not hold back a sub-agent whose own definition sets a mode, nor an agent that names no modes.
 
 The host does not change an approval option other than the mode. It refuses the turn when one turns every question off, and does not notice one that only asks less.
+
+### Headless sessions
+
+A headless session has no chat and nobody who answers a question. The host answers its permission requests from a list of allowed tools, so that list holds only while the agent asks. Two things run in one: an `agent` step of an automation, and a [look](#crew-initiative-c8) of a crew member.
+
+After the host selected the model, and again before each prompt, it puts the session in the best mode that asks about everything, by the same table and with the same check as for a member. The mode the agent starts in does not count. A mode that asks about some things only, or that the host does not know, is not enough here: the session has no view that could say so.
+
+A list of allowed tools needs more than a member does: nobody reads the request, so the agent also has to name the right kind of tool in it. `acp/headless.rs` has the rule per agent, apart from the table for members.
+
+| Agent | Mode of a headless session | Tools of a step it runs with |
+| --- | --- | --- |
+| Claude, Antigravity | `default`: it asks by the agent's own word | any |
+| Codex | `read-only` | any, but `other` and `fetch` only together with `execute`. It runs commands that read unasked, over the whole disk, also with an empty list. The user's own Codex settings count too, see below |
+| Cline | `act` | any but `other`. Its sub-agents ask about nothing, and it reports the start of one as `think` or `other` |
+| Cursor, Devin | `ask`: it only answers, by the agent's own word | any but `edit` and `execute` |
+| Kilo | `ask`: it edits nothing | only with `execute`, and not with `edit`. It reads, searches, fetches and runs commands that only read unasked, whatever the list says |
+| nca | `plan`: it only answers | any but `edit` and `execute` |
+| OpenCode | the one it starts in, which asks about nothing | only with `execute`, which is full access |
+| Goose | none | none. It reports every tool as `other`, a command too, and does not ask about what was always allowed in an earlier chat |
+| GitHub Copilot | none | none |
+| Another agent | the best mode whose name says that it asks (`plan`, in which it only answers, when there is no other) | any; in `plan` and `dontAsk`, any but `edit` and `execute`; none when no name says that it asks |
+
+The agent gets no prompt either when it does not take the mode, when it then reports one that asks less, or when an option turns every question off, before the switch or after it. The step then fails with `agent_failed: the agent did not get the work, because it may use tools without asking: …` and the cause, or with `agent_failed: the agent did not get the work, because it only answers in its <mode> mode, …`, which names the tools to turn off; a look fails with `agent_cannot_ask`. An agent whose session names no modes runs as it is, and the host cannot tell whether it asks. An agent added by hand is judged by the names of its modes only, also when it is one of the agents above.
+
+Codex settings that count in every step, whatever its list says, also with no tools:
+
+- **Commands allowed for good** ("Don't ask again for commands that start with…", `rules/*.rules` in the Codex home). They run unasked, outside the sandbox and with network access, so one such as `curl` can send files out.
+- **MCP servers in the user's `config.toml`.** They load beside those of the step, so an empty `mcp_servers` does not mean that there are none. A tool that its server marks as read-only (`readOnlyHint`) runs unasked, and so does one the user always allowed, which Codex stores in the same file (`approval_mode = "approve"`).
+- **The project's own `.codex` folder**, with its rules and servers. codex-acp trusts a folder for the session unless a trust level is recorded for it.
+
+Codex has a web search of its own that is on by default and never asks. With a ChatGPT login it also loads the apps connected to that account, and their tools follow the same rule as those of an MCP server. Without `execute` the host turns both off: it starts codex-acp with `"web_search": "disabled"` and `"features": {"apps": false, "connectors": false}` (one switch, under its new and its old name) in the JSON of `CODEX_CONFIG`, and keeps the rest of that value. It counts above the user's and the project's Codex config, but not above a managed config of the old kind (`managed_config.toml`). A value that is not a JSON object, or whose `features` is not one, fails the step before the agent starts. With `execute` the search and the apps are as the user has them. That goes for `fetch` too, which Codex gets only together with `execute`. Only headless sessions start this way.
+
+Claude gets no [ask rules](#claudes-own-settings) here and needs none. A headless session loads none of the user's or the project's Claude settings files, so nothing that was allowed there, no hook and no sandbox lets a tool run unasked, and of its built-in tools Claude has only those on the list. What the administrator of the machine set in Claude's managed settings still counts, also an allow rule.
 
 ### Crew approvals (B9)
 

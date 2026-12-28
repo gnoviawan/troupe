@@ -332,6 +332,7 @@ impl State {
                     let auto = self.auto_save_failed(&path);
                     let overwrite = self.session.editor_host.overwriting.remove(&path);
                     let closing = self.session.editor_host.closing.remove(&path);
+                    self.session.workspace.save_failed(&path);
                     let quiet = self.session.editor_host.quiet.contains(&path);
                     let bulk = match self.session.editor_host.bulk.take_if(|bulk| bulk.paths.contains(&path)) {
                         Some(bulk) => {
@@ -362,6 +363,7 @@ impl State {
                 Effect::ExternalChange { path } => {
                     self.editor_images_forget(&path);
                     self.session.editor_host.closing.remove(&path);
+                    self.session.workspace.save_failed(&path);
                     // The bulk's other saves stay silent (React stops at the first failure), but
                     // the changed file itself always offers Overwrite and Reload.
                     self.session.editor_host.quiet.remove(&path);
@@ -480,13 +482,20 @@ impl State {
         if !self.session.editors.docs.docs.contains_key(&path) {
             self.sync_editors();
         }
-        if self.session.editors.docs.docs.contains_key(&path) {
+        let conflict = self.session.editors.docs.docs.get(&path).is_some_and(|doc| doc.draft_conflict.is_some());
+        if conflict {
+            log::warn!("[editor] save and close: the file has an unresolved draft conflict");
+            self.session.editor_host.closing.remove(&path);
+            self.session.workspace.save_blocked(&path);
+            self.toasts.push(self.now, ToastKind::Warning, "Resolve the draft conflict first".to_owned(), None);
+        } else if self.session.editors.docs.docs.contains_key(&path) {
             self.session.editors.save(&path);
         } else if self.session.workspace.files.get(&path).is_none_or(|f| !f.is_dirty || f.draft_content.is_none()) {
             self.session.editor_host.closing.remove(&path);
             self.session.workspace.saved(&path);
         } else {
             self.session.editor_host.closing.remove(&path);
+            self.session.workspace.save_failed(&path);
             log::warn!("[editor] save and close: a draft has no open file to save it with");
             self.toast_error(DIALOG_SAVE_FAILED, "");
         }

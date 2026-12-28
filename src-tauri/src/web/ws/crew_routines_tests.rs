@@ -828,3 +828,18 @@ async fn a_changed_routine_waits_until_the_routines_can_be_read() {
     let routines = &delta.delta_value().unwrap()["routines"];
     assert_eq!(routines.as_array().unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn a_watch_is_refused_while_the_routines_cannot_be_read() {
+    let mut host = host(&["rt-first-look"]);
+    let store = host.service.engine().store();
+    let watch = || json!({ "watch": "crew", "scope": "routines" });
+    store.raw_sql("ALTER TABLE automation RENAME TO unread;");
+    let refused = code(&host.env, "watch", None, watch()).await;
+    assert_eq!(refused, "CREW_ROUTINES_FAILED");
+    assert!(host.out.try_recv().is_err(), "no empty list");
+
+    store.raw_sql("ALTER TABLE unread RENAME TO automation;");
+    ok(&host.env, "watch", None, watch()).await;
+    assert!(matches!(host.out.try_recv(), Ok(Outbound::Watch(_))));
+}

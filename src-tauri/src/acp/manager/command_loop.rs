@@ -3,6 +3,7 @@ use super::*;
 use std::collections::BTreeMap;
 
 use super::import_steps::finish_history_import;
+use super::option_ack::options_after_ack;
 use super::option_restore::{publish_approval_options, recorded_options};
 
 use crate::acp::legacy_models::{
@@ -345,6 +346,11 @@ pub(super) async fn run_command_loop(
                             {
                                 let mut state = req_state.lock();
                                 state.set_session_root(session_id.0.clone(), PathBuf::from(&cwd));
+                                let controls = ReportedControls::opened(
+                                    response.modes.as_ref(),
+                                    response.config_options.as_deref(),
+                                );
+                                state.mode_switches().follow(&session_id.0, controls);
                                 state.set_ask_rules(&session_id.0, ask_rules);
                                 if !quota_probe {
                                     state
@@ -367,11 +373,6 @@ pub(super) async fn run_command_loop(
                                 // supplies every id, so no parent walk.
                                 if let Some(origin) = &child_origin {
                                     state.seed_child_route(origin, &session_id.0);
-                                    let controls = ReportedControls::opened(
-                                        response.modes.as_ref(),
-                                        response.config_options.as_deref(),
-                                    );
-                                    state.mode_switches().follow(&session_id.0, controls);
                                     if origin.auto_approve {
                                         state.auto_approve(session_id.0.clone());
                                     }
@@ -459,6 +460,7 @@ pub(super) async fn run_command_loop(
                 import_history,
                 child_origin,
                 ask_rules,
+                mark,
                 reply,
             } => {
                 let slot = reply_slot(reply);
@@ -496,6 +498,7 @@ pub(super) async fn run_command_loop(
                     }
                 };
                 spawn_request(&cx, slot, async move {
+                    let _mark = mark;
                     // The reservation acquired by the command loop is held for
                     // the whole reopen; the RAII guard releases it on every
                     // outcome (success, agent error, timeout, early return).
@@ -593,11 +596,13 @@ pub(super) async fn run_command_loop(
                             if let Some(meta) = session_meta(&profile, ask_rules, None) {
                                 request = request.meta(meta);
                             }
-                            send_with_legacy_models(&req_cx, request)
+                            let answer = send_with_legacy_models(&req_cx, request);
+                            reopen_reservation.unless_closed(answer)
                         },
                     )
                     .await;
                     if let Ok(outcome) = &result {
+                        follow_reopened(&req_state, &session_id.0, outcome);
                         req_state.lock().set_ask_rules(&session_id.0, ask_rules);
                         if let Some(id) =
                             events::model_config_id_from_options(outcome.config_options.as_deref())
@@ -614,11 +619,6 @@ pub(super) async fn run_command_loop(
                             let mut state = req_state.lock();
                             state.mark_ephemeral(session_id.0.clone());
                             state.seed_child_route(origin, &session_id.0);
-                            let controls = ReportedControls::opened(
-                                outcome.modes.as_ref(),
-                                outcome.config_options.as_deref(),
-                            );
-                            state.mode_switches().follow(&session_id.0, controls);
                             if origin.auto_approve {
                                 state.auto_approve(session_id.0.clone());
                             }
@@ -645,6 +645,7 @@ pub(super) async fn run_command_loop(
                                 &req_agent_id,
                                 &session_id,
                                 recorded,
+                                &[],
                                 outcome.config_options.as_deref(),
                             );
                             if let Some(recovered_cwd) = outcome.recovered_cwd.as_deref() {
@@ -663,12 +664,19 @@ pub(super) async fn run_command_loop(
                                 .await;
                         }
                     }
+                    if supports_session_close {
+                        let request = CloseSessionRequest::new(&session_id);
+                        let request = async { req_cx.send_request(request).block_task().await };
+                        close_overtaken_reopen(&reopen_reservation, &session_id, request).await;
+                    }
+                    let result = reopen_reservation.settle(result);
+                    let is_replaced = reopen_reservation.is_replaced();
                     // Release both guards before waking the caller so an
                     // immediate `SendPrompt` cannot race their drop and hit
                     // `ACP_TURN_IN_PROGRESS`.
                     drop(replay_guard);
                     drop(reopen_reservation);
-                    if result.is_err() {
+                    if result.is_err() && !is_replaced {
                         release_failed_claim(
                             req_persistence.as_ref(),
                             &session_id.0,
@@ -687,9 +695,10 @@ pub(super) async fn run_command_loop(
                 additional_directories,
                 mcp_servers,
                 ask_rules,
-                reopen_held,
+                mark,
                 reply,
             } => {
+                let reopen_held = mark.is_in_place();
                 let slot = reply_slot(reply);
                 let task_slot = slot.clone();
                 let req_cx = cx.clone();
@@ -736,7 +745,9 @@ pub(super) async fn run_command_loop(
                 };
                 spawn_request(&cx, slot, async move {
                     // What the command loop acquired is held for the whole
-                    // reopen and released on every outcome.
+                    // reopen and released on every outcome. The mark last: who
+                    // waits for it closes the session here when it is idle.
+                    let mark = mark;
                     let reopen_reservation = reopen_reservation;
                     let held_reopen = held_reopen;
                     // Same durable-writer reopen as LoadSession above — it
@@ -814,12 +825,16 @@ pub(super) async fn run_command_loop(
                             if let Some(meta) = session_meta(&profile, ask_rules, None) {
                                 request = request.meta(meta);
                             }
-                            send_with_legacy_models(&req_cx, request)
+                            let answer = send_with_legacy_models(&req_cx, request);
+                            reopen_reservation.unless_closed(answer)
                         },
                     )
                     .await;
                     match &result {
-                        Ok(_) => req_state.lock().set_ask_rules(&session_id.0, ask_rules),
+                        Ok(outcome) => {
+                            follow_reopened(&req_state, &session_id.0, outcome);
+                            req_state.lock().set_ask_rules(&session_id.0, ask_rules);
+                        }
                         // The agent may finish it all the same, over an
                         // earlier one that answered meanwhile.
                         Err(_) => req_state.lock().lose_ask_rules(&session_id.0),
@@ -830,6 +845,7 @@ pub(super) async fn run_command_loop(
                             &req_agent_id,
                             &session_id,
                             recorded,
+                            &mark.picks.all(),
                             outcome.config_options.as_deref(),
                         );
                         if let Some(recovered_cwd) = outcome.recovered_cwd.as_deref() {
@@ -847,11 +863,18 @@ pub(super) async fn run_command_loop(
                             .record_session_model(&session_id.0, outcome.models.as_ref())
                             .await;
                     }
+                    if supports_session_close {
+                        let request = CloseSessionRequest::new(&session_id);
+                        let request = async { req_cx.send_request(request).block_task().await };
+                        close_overtaken_reopen(&reopen_reservation, &session_id, request).await;
+                    }
+                    let result = reopen_reservation.settle(result);
+                    let is_replaced = reopen_reservation.is_replaced();
                     // As for session/load: before the caller goes on.
                     drop(replay_guard);
                     drop(reopen_reservation);
                     drop(held_reopen);
-                    if result.is_err() {
+                    if result.is_err() && !is_replaced {
                         release_failed_claim(
                             req_persistence.as_ref(),
                             &session_id.0,
@@ -860,6 +883,7 @@ pub(super) async fn run_command_loop(
                         )
                         .await;
                     }
+                    drop(mark);
                     send_reply(&task_slot, result);
                 });
             }
@@ -1803,6 +1827,7 @@ pub(super) async fn run_command_loop(
             AcpCommand::SetModel {
                 session_id,
                 model_id,
+                reopens,
                 reply,
             } => {
                 let slot = reply_slot(reply);
@@ -1864,10 +1889,11 @@ pub(super) async fn run_command_loop(
                                 crate::logging::redact_session_id(&session_id.0)
                             ),
                         }
-                        send_reply(&task_slot, result);
+                        send_reply(&task_slot, result.map(|()| false));
                         return;
                     }
                     let config_id = config_id.unwrap_or_else(|| "model".to_string());
+                    let option = config_id.clone();
                     let request = SetSessionConfigOptionRequest::new(
                         &session_id,
                         config_id,
@@ -1876,7 +1902,7 @@ pub(super) async fn run_command_loop(
                     let switch = req_state.lock().mode_switches().begin(&session_id.0);
                     match req_cx.send_request(request).block_task().await {
                         Ok(response) => {
-                            {
+                            let during_reopen = {
                                 let mut state = req_state.lock();
                                 state.turn_models().switch(&session_id.0, &model_id);
                                 state.mode_switches().took_options(
@@ -1884,7 +1910,9 @@ pub(super) async fn run_command_loop(
                                     &session_id.0,
                                     &serde_json::json!(response.config_options),
                                 );
-                            }
+                                let model = Value::from(model_id);
+                                reopens.note_pick(&req_agent_id, &session_id, &option, &model)
+                            };
                             let event = ConfigOptionsUpdateEvent {
                                 agent_id: req_agent_id,
                                 session_id,
@@ -1896,7 +1924,7 @@ pub(super) async fn run_command_loop(
                                 events::EVENT_CONFIG_OPTIONS_UPDATE,
                                 &event,
                             );
-                            send_reply(&task_slot, Ok(()));
+                            send_reply(&task_slot, Ok(during_reopen));
                         }
                         Err(e) => {
                             req_state.lock().mode_switches().end(switch);
@@ -1910,6 +1938,7 @@ pub(super) async fn run_command_loop(
                 session_id,
                 config_id,
                 value,
+                reopens,
                 reply,
             } => {
                 let slot = reply_slot(reply);
@@ -1917,6 +1946,7 @@ pub(super) async fn run_command_loop(
                 let req_cx = cx.clone();
                 let req_sinks = sinks.clone();
                 let req_agent_id = agent_id.clone();
+                let req_persistence = persistence.clone();
                 let req_state = driver_state.clone();
                 let picked_model = match &value {
                     ConfigOptionValue::Text(text)
@@ -1960,8 +1990,10 @@ pub(super) async fn run_command_loop(
                             .map(|response| Some(response.config_options))
                             .map_err(|e| e.to_string())
                     };
-                    let reported = {
+                    let (during_reopen, reported) = {
                         let mut state = req_state.lock();
+                        let during_reopen = result.is_ok()
+                            && reopens.note_pick(&req_agent_id, &session_id, &option, &asked);
                         let (switches, session) = (state.mode_switches(), &session_id.0);
                         let reported = match &result {
                             Ok(Some(options)) => {
@@ -1971,7 +2003,7 @@ pub(super) async fn run_command_loop(
                             Ok(None) => switches.took_option(switch, session, &option, &asked),
                             Err(_) => switches.end(switch),
                         };
-                        reported.all()
+                        (during_reopen, reported.all())
                     };
                     match result {
                         Ok(Some(config_options)) => {
@@ -2007,7 +2039,12 @@ pub(super) async fn run_command_loop(
                                 &event,
                             );
                             let options = Some(config_options);
-                            send_reply(&task_slot, Ok(OptionSet { options, reported }));
+                            let set = OptionSet {
+                                options,
+                                reported,
+                                during_reopen,
+                            };
+                            send_reply(&task_slot, Ok(set));
                         }
                         Ok(None) => {
                             log::info!(
@@ -2019,8 +2056,34 @@ pub(super) async fn run_command_loop(
                                     .turn_models()
                                     .switch(&session_id.0, &model);
                             }
+                            let known = options_after_ack(
+                                &req_state,
+                                req_persistence.as_ref(),
+                                &session_id.0,
+                                &option,
+                                &asked,
+                            )
+                            .await;
+                            if let Some(config_options) = known {
+                                let event = ConfigOptionsUpdateEvent {
+                                    agent_id: req_agent_id,
+                                    session_id,
+                                    config_options,
+                                };
+                                events::fan_out(
+                                    &req_sinks,
+                                    Some(event.session_id.0.as_str()),
+                                    events::EVENT_CONFIG_OPTIONS_UPDATE,
+                                    &event,
+                                );
+                            }
                             let options = None;
-                            send_reply(&task_slot, Ok(OptionSet { options, reported }));
+                            let set = OptionSet {
+                                options,
+                                reported,
+                                during_reopen,
+                            };
+                            send_reply(&task_slot, Ok(set));
                         }
                         Err(e) => send_reply(&task_slot, Err(e)),
                     }

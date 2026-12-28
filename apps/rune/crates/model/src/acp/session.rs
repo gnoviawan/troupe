@@ -459,9 +459,12 @@ impl State {
             return;
         }
         self.invalidate_session_reopen(&id);
-        // The app's staged files for the chat (pasted images) go with it.
+        // The app's staged files for the chat (pasted images) go with it. The queue
+        // outlives this close, so the files its prompts link stay for the next
+        // agent (#3652).
         fx.push(Effect::DeleteSessionTempFiles {
             session_id: id.clone(),
+            queued: self.queued_file_uris(&id),
         });
         if self.book.ephemeral_sessions.remove(&id)
             && self.messages.get(&id).is_none_or(Vec::is_empty)
@@ -491,11 +494,11 @@ impl State {
                 session_id: id.clone(),
             });
         }
-        let keep_transcript = self
-            .sessions
-            .get(&id)
-            .is_some_and(|session| session.status != SessionStatus::Error)
-            && self.book.open_chat_tabs.contains(&id);
+        // A crashed chat keeps it too (#3570): emptied, it showed only the
+        // error, and its next prompt counted as its first and renamed it.
+        let has_tab = self.book.open_chat_tabs.contains(&id)
+            || self.book.chat_tabs_anywhere.contains(&id);
+        let keep_transcript = self.sessions.contains_key(&id) && has_tab;
         if keep_transcript {
             self.drop_session_bookkeeping(&id, true);
         } else if self.sessions.contains_key(&id) {
@@ -522,6 +525,7 @@ impl State {
         self.forget_prompt_turn(session_id);
         self.set_other_turn(session_id, None);
         self.book.backfill_counts.remove(session_id);
+        self.book.backfill_calls.remove(session_id);
         self.book.loading_older.remove(session_id);
         self.book.older_from.remove(session_id);
         self.book.at_oldest.remove(session_id);
@@ -536,6 +540,20 @@ impl State {
         let links = &mut self.book.switch.live_sources;
         links.remove(session_id);
         links.retain(|_, (source, _)| source != session_id);
+    }
+
+    /// `evictClosedSessionTranscript`: the last tab of `session_id` closed. A stopped or crashed
+    /// chat frees its transcript, which was persisted when it stopped. A live or reopening chat
+    /// keeps it, and so does a failed launch, which exists nowhere else.
+    pub(crate) fn evict_stopped_transcript(&mut self, session_id: &str) {
+        let stopped = self.sessions.get(session_id).is_some_and(|s| match s.status {
+            SessionStatus::Closed => true,
+            SessionStatus::Error => super::launch_failed::launch_config_id(s).is_none(),
+            _ => false,
+        });
+        if stopped && !self.book.history.opening(session_id) {
+            self.drop_session_transcript(session_id);
+        }
     }
 
     /// `dropSessionTranscriptState`: free the transcript maps of a session

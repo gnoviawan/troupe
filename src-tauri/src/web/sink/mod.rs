@@ -29,9 +29,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tracing::warn;
 
-use crate::acp::session_persistence::{
-    PersistedEventRecord, SessionPersistence, SessionPersistenceError,
-};
+use crate::acp::session_persistence::{SessionPersistence, SessionPersistenceError};
 use crate::web::prompt_turn::TurnOrigin;
 
 mod activity;
@@ -46,7 +44,7 @@ mod watch_bridge;
 pub use fanout::{ClientId, EventStream, StreamItem};
 
 use fanout::ClientSub;
-use session_log::{RelaySeqAuthority, SessionState};
+use session_log::{RelaySeqAuthority, SessionState, Waiting};
 
 // Global lock order for WsRelaySink (never invert — avoids deadlock):
 // 0. the session's persistence send lock (`with_ordered_sender`, durable
@@ -191,7 +189,7 @@ pub struct WsRelaySink {
     /// and flush on registration. Bounded: a session that never registers
     /// (ephemeral, or registration failed) drops its buffer at the cap — the
     /// live fan-out is unaffected either way.
-    pre_registration_events: Mutex<HashMap<String, VecDeque<PersistedEventRecord>>>,
+    pre_registration_events: Mutex<HashMap<String, VecDeque<Waiting>>>,
     /// Issue #836: per-session bound on the pre-registration buffer.
     pre_registration_capacity: usize,
     /// Standalone durable history. Desktop/shared-live leave this disabled.
@@ -745,6 +743,8 @@ impl std::error::Error for HostRecordError {}
 mod epoch_tests;
 #[cfg(test)]
 mod log_integrity_tests;
+#[cfg(test)]
+mod relay_log_props_tests;
 #[cfg(test)]
 mod ring_replay_tests;
 #[cfg(test)]

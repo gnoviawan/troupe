@@ -106,6 +106,19 @@ impl State {
         true
     }
 
+    /// The keys that copy, paste and select in terminal `id`: true when `key` did one. Ctrl+C
+    /// without a selection is left to interrupt.
+    pub(crate) fn terminal_clipboard_key(&mut self, id: &str, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
+        use ui::terminal::keys::{Clip, clip};
+        match clip(key) {
+            Some(Clip::Copy) => return self.terminal_copy(id, tx),
+            Some(Clip::Paste) => self.terminal_paste_clipboard(id, tx),
+            Some(Clip::SelectAll) => self.terminal_select_all(id),
+            None => return false,
+        }
+        true
+    }
+
     /// Reads the clipboard and pastes it into terminal `id` (Ctrl+V, ⌘V on macOS).
     pub(crate) fn terminal_paste_clipboard(&mut self, id: &str, tx: &mut Tx) {
         let id = id.to_owned();
