@@ -597,7 +597,10 @@ async fn start_claimed_prompt(
 
 /// Whether the agent may take this prompt as one of its own commands.
 fn is_command(content: &[ContentBlock]) -> bool {
-    matches!(content.first(), Some(ContentBlock::Text(text)) if text.text.trim_start().starts_with('/'))
+    let Some(ContentBlock::Text(first)) = content.first() else {
+        return false;
+    };
+    first.text.trim_start().starts_with('/')
 }
 
 /// Wait for the accepted turn and release its claim on ANY terminal outcome
