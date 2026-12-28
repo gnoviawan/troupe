@@ -2205,7 +2205,7 @@ Members hand work to each other:
   says for the answers whether the user has read them: in a group yes, outside one no.
 
 Errors: `VALIDATION_ERROR`, `not_found` (group, turn or request),
-`CREW_GROUP_NEEDS_MENTION`, `CREW_GROUP_ARCHIVED`, `CREW_TURN_STATE` (a retry of a turn
+`CREW_FILE_NOT_FOUND` (see [Files in a group](#files-in-a-group)), `CREW_GROUP_NEEDS_MENTION`, `CREW_GROUP_ARCHIVED`, `CREW_TURN_STATE` (a retry of a turn
 that is not `failed` or `stopped`, of one with `follows`, of one from a member's own chat, or
 at a limit as above;
 a continue of a turn without `canContinue`), `CREW_READ_ONLY`, `CREW_WRITE_FAILED` and

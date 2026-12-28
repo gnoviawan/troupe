@@ -304,7 +304,7 @@ wire_enum! {
         // `crew_turn_continue` `{ turnId }` → `{ turn }`. `crew_handoffs`
         // `{ memberId?, before?, limit? }` → `{ turns }`, newest first.
         // `CREW_GROUP_NEEDS_MENTION`, `CREW_GROUP_ARCHIVED`,
-        // `CREW_TURN_STATE` or `CREW_ROOMS_UNAVAILABLE`.
+        // `CREW_FILE_NOT_FOUND`, `CREW_TURN_STATE` or `CREW_ROOMS_UNAVAILABLE`.
         CrewGroupMessages = "crew_group_messages",
         CrewTurnSteps = "crew_turn_steps",
         CrewGroupFile = "crew_group_file",
