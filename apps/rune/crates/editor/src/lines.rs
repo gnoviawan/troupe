@@ -46,6 +46,17 @@ pub(crate) fn map_pos(changes: &[Change], pos: usize, after: bool) -> usize {
     pos.saturating_add_signed(delta)
 }
 
+/// The selection once `changes` apply (`SelectionRange.map`): it doesn't grow over what is put in
+/// at its ends. `after` is for a caret alone.
+pub(crate) fn map_selection(changes: &[Change], sel: Selection, after: bool) -> Selection {
+    let Range { start, end } = sel.range();
+    if start == end {
+        return Selection::caret(map_pos(changes, start, after));
+    }
+    let (start, end) = (map_pos(changes, start, true), map_pos(changes, end, false));
+    if sel.anchor < sel.head { Selection { anchor: start, head: end } } else { Selection { anchor: end, head: start } }
+}
+
 impl Editor {
     /// The first and last line of the selected block (`selectedLineBlocks`): a selection that
     /// ends at the start of a line does not take that line.

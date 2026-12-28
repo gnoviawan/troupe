@@ -26,6 +26,7 @@ mod history;
 mod indent;
 mod lines;
 mod motion;
+mod pointer;
 mod recut;
 pub mod wrap;
 
@@ -59,6 +60,7 @@ pub use ropey::Rope;
 use history::History;
 use lines::map_pos;
 pub use motion::Motion;
+pub use pointer::Spot;
 
 /// CodeMirror's default `indentUnit`.
 pub const INDENT: &str = "  ";
@@ -105,8 +107,12 @@ pub enum Command {
     Outdent,
     Move { motion: Motion, extend: bool },
     SelectAll,
-    /// A pointer press or drag, or a find match.
+    /// A find match, or a caret put somewhere.
     Select(Selection),
+    /// A pointer press: two clicks select a word, three a line. Shift goes on from the selection.
+    Press { spot: Spot, clicks: u32, shift: bool },
+    /// The pointer moved since the last [`Command::Press`].
+    Drag(Spot),
     Undo,
     Redo,
     /// Mod-/: line comments in the language (a [`highlight::language_for_path`] name), else
@@ -143,6 +149,11 @@ pub struct Editor {
     goal: Option<usize>,
     /// The soft wrap width in columns (0 is no wrap); Up and Down move by wrapped rows.
     wrap: usize,
+    pressed: Option<pointer::Pressed>,
+    /// The word or line that clicks selected: Shift with a key goes on from either end of it.
+    undirected: Option<Selection>,
+    /// What the language counts to a word besides letters, digits and `_` (`wordChars`).
+    words: &'static str,
 }
 
 impl Editor {
@@ -157,6 +168,9 @@ impl Editor {
             revision: 0,
             goal: None,
             wrap: 0,
+            pressed: None,
+            undirected: None,
+            words: "",
         }
     }
 
@@ -193,6 +207,17 @@ impl Editor {
         (line + 1, self.sel.head - self.text.line_to_char(line) + 1)
     }
 
+    /// Sets which language's words the keys and the pointer go by (a
+    /// [`highlight::language_for_path`] name).
+    pub fn set_language(&mut self, lang: Option<&str>) {
+        self.words = match lang {
+            Some("css") => "-",
+            Some("html") => "-_",
+            Some("javascript" | "typescript") => "$",
+            _ => "",
+        };
+    }
+
     pub fn set_wrap(&mut self, columns: usize) {
         self.wrap = columns;
     }
@@ -214,6 +239,12 @@ impl Editor {
         if !matches!(command, Command::Move { motion: Motion::Up | Motion::Down | Motion::PageUp(_) | Motion::PageDown(_), .. }) {
             self.goal = None;
         }
+        let words = self.words;
+        let undirected = self.undirected.filter(|sel| *sel == self.sel);
+        let keeps = matches!(command, Command::ToggleComment(_) | Command::ToggleBlockComment(_) | Command::CopyLines { down: true });
+        if matches!(command, Command::Select(_) | Command::SelectAll | Command::SelectLine) {
+            self.undirected = None;
+        }
         match command {
             Command::Insert(text) => {
                 let text = normalize(&text);
@@ -225,13 +256,15 @@ impl Editor {
             Command::Newline => self.newline(now),
             Command::Backspace => self.delete_to(motion::backspace, now),
             Command::Delete => self.delete_to(motion::delete, now),
-            Command::DeleteWordBackward => self.delete_to(|text, head| motion::delete_group(text, head, false), now),
-            Command::DeleteWordForward => self.delete_to(|text, head| motion::delete_group(text, head, true), now),
+            Command::DeleteWordBackward => self.delete_to(|text, head| motion::delete_group(words, text, head, false), now),
+            Command::DeleteWordForward => self.delete_to(|text, head| motion::delete_group(words, text, head, true), now),
             Command::Indent => self.indent(true, now),
             Command::Outdent => self.indent(false, now),
             Command::Move { motion, extend } => self.move_caret(motion, extend),
             Command::SelectAll => self.sel = Selection { anchor: 0, head: self.text.len_chars() },
             Command::Select(sel) => self.sel = self.clamp(sel),
+            Command::Press { spot, clicks, shift } => self.press(spot, clicks, shift),
+            Command::Drag(spot) => self.drag(spot),
             Command::ToggleComment(lang) => self.toggle_comment(lang, now),
             Command::ToggleBlockComment(lang) => self.toggle_block_comment(lang, now),
             Command::MoveLines { down } => self.move_lines(down, now),
@@ -251,6 +284,9 @@ impl Editor {
                     self.restore(text, sel);
                 }
             }
+        }
+        if keeps && undirected.is_some() {
+            self.undirected = Some(self.sel);
         }
         if before.0 == self.revision && before.1 != self.sel {
             self.history.end_step();
@@ -313,6 +349,13 @@ impl Editor {
     #[must_use]
     pub fn at_column(&self, from: usize, columns: usize, to: usize) -> usize {
         clusters::starts(&self.text, from, to.max(from)).nth(columns).unwrap_or(to.max(from))
+    }
+
+    /// The [`Spot`] at `x` columns after `from` on its row, which ends at `to`.
+    #[must_use]
+    pub fn spot_at(&self, from: usize, x: f32, to: usize) -> Spot {
+        let column = x.round().max(0.0);
+        Spot { at: self.at_column(from, column as usize, to), after: x >= column }
     }
 
     fn clamp(&self, sel: Selection) -> Selection {
@@ -423,6 +466,11 @@ impl Editor {
                 self.goal = None;
                 return;
             }
+        }
+        let back = matches!(motion, Motion::Left | Motion::WordLeft | Motion::Up | Motion::PageUp(_) | Motion::LineStart);
+        let whole = matches!(motion, Motion::DocStart | Motion::DocEnd);
+        if extend && !whole && self.undirected.take() == Some(self.sel) && (self.sel.head < self.sel.anchor) != back {
+            self.sel = Selection { anchor: self.sel.head, head: self.sel.anchor };
         }
         let head = motion::target(self, motion);
         self.sel = if extend { Selection { anchor: self.sel.anchor, head } } else { Selection::caret(head) };

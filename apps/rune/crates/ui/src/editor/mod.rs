@@ -533,7 +533,13 @@ impl Editors {
         let has_folds = self.panes.get(path).is_some_and(|p| !p.closed.is_empty());
         let text_edit = !matches!(
             command,
-            Command::Move { .. } | Command::Select(_) | Command::SelectAll | Command::SelectLine | Command::MatchBracket(_)
+            Command::Move { .. }
+                | Command::Select(_)
+                | Command::Press { .. }
+                | Command::Drag(_)
+                | Command::SelectAll
+                | Command::SelectLine
+                | Command::MatchBracket(_)
         );
         let now = self.now / 1000.0;
         let (changed, fold_touch) = {
@@ -547,6 +553,7 @@ impl Editors {
             // History stores the whole rope, not the edited line. The changed
             // line is where the before and after text first differ.
             let before = has_folds.then(|| doc.editor.rope().clone());
+            doc.editor.set_language(troupe_editor::highlight::language_for_path(path));
             let changed = doc.editor.apply(command, now);
             let fold_touch = if changed && let Some(before) = before {
                 let after = doc.editor.rope();

@@ -1,7 +1,7 @@
 //! Enter, Shift+Tab, undo and redo where `tests/codemirror.rs` has no recordings: Rune does more
 //! than CodeMirror there on purpose, or CodeMirror guesses.
 
-use crate::{Command, Editor, Motion, Selection};
+use crate::{Command, Editor, Motion, Selection, Spot};
 
 fn editor(text: &str, at: usize) -> Editor {
     let mut ed = Editor::new(text);
@@ -121,6 +121,68 @@ fn an_edit_joins_where_the_step_changed_something() {
     assert_eq!(undone("one two\nx", 3, &[Command::MoveLines { down: true }, Command::Insert("y".into())]), "x\none two");
 }
 
+/// What a press at `from` and a drag to `to` select, as `anchor..head`.
+fn dragged(text: &str, clicks: u32, from: Spot, to: Option<Spot>) -> (usize, usize) {
+    let mut ed = editor(text, 0);
+    ed.apply(Command::Press { spot: from, clicks, shift: false }, 0.0);
+    if let Some(to) = to {
+        ed.apply(Command::Drag(to), 0.0);
+    }
+    (ed.selection().anchor, ed.selection().head)
+}
+
+#[test]
+fn clicks_select_words_and_lines() {
+    let text = "let foo_1 = e\u{301}t;\nend";
+    let before = |at| Spot { at, after: false };
+    let after = |at| Spot { at, after: true };
+    assert_eq!(dragged(text, 1, after(6), None), (6, 6));
+    assert_eq!(dragged(text, 2, after(6), None), (4, 9));
+    assert_eq!(dragged(text, 2, after(4), None), (4, 9), "the pointer is on the word");
+    assert_eq!(dragged(text, 2, before(4), None), (3, 4), "the pointer is on the space");
+    assert_eq!(dragged(text, 2, after(13), None), (12, 15), "an accent belongs to the word");
+    assert_eq!(dragged(text, 3, after(6), None), (0, 17), "with the line break");
+    assert_eq!(dragged(text, 3, after(18), None), (17, 20), "the last line has none");
+    assert_eq!(dragged("a\n\nb", 2, after(2), None), (2, 2), "an empty line has no word");
+    assert_eq!(dragged(text, 2, after(6), Some(before(14))), (4, 15), "a drag goes on by word");
+    assert_eq!(dragged(text, 2, after(6), Some(after(1))), (9, 0), "also to the left");
+    assert_eq!(dragged(text, 3, after(18), Some(after(1))), (20, 0), "and by line");
+}
+
+#[test]
+fn shift_goes_on_from_the_selection() {
+    let press = |at, clicks| Command::Press { spot: Spot { at, after: true }, clicks, shift: true };
+    let mut ed = editor("one two three", 5);
+    ed.apply(press(9, 1), 0.0);
+    assert_eq!(ed.selection(), Selection { anchor: 5, head: 9 });
+    ed.apply(Command::Drag(Spot { at: 2, after: true }), 0.0);
+    assert_eq!(ed.selection(), Selection { anchor: 5, head: 2 });
+    ed.apply(press(9, 2), 0.0);
+    assert_eq!(ed.selection(), Selection { anchor: 5, head: 13 });
+
+    // After a double click, Shift with an arrow goes on from the end on that side.
+    ed.apply(Command::Press { spot: Spot { at: 5, after: true }, clicks: 2, shift: false }, 0.0);
+    ed.apply(Command::Move { motion: Motion::Left, extend: true }, 0.0);
+    assert_eq!(ed.selection(), Selection { anchor: 7, head: 3 });
+    ed.apply(Command::Move { motion: Motion::Right, extend: true }, 0.0);
+    assert_eq!(ed.selection(), Selection { anchor: 7, head: 4 });
+
+    // Not after "select all", which has a direction, even when it selects the same.
+    let mut ed = editor("one", 1);
+    ed.apply(Command::Press { spot: Spot { at: 1, after: true }, clicks: 2, shift: false }, 0.0);
+    ed.apply(Command::SelectAll, 0.0);
+    ed.apply(Command::Move { motion: Motion::Left, extend: true }, 0.0);
+    assert_eq!(ed.selection(), Selection { anchor: 0, head: 2 });
+}
+
+#[test]
+fn an_empty_comment_goes_without_the_text_after_it() {
+    let mut ed = editor("a/* */{}", 1);
+    ed.apply(Command::Select(Selection { anchor: 1, head: 6 }), 0.0);
+    ed.apply(Command::ToggleBlockComment(Some("css")), 0.0);
+    assert_eq!(ed.text(), "a{}");
+}
+
 #[test]
 fn replacing_nothing_still_moves_the_caret() {
     let mut ed = editor("abc", 3);
@@ -160,4 +222,43 @@ fn redo_selects_what_an_edit_of_several_lines_left() {
     ed.apply(Command::Undo, 1.0);
     ed.apply(Command::Redo, 2.0);
     assert_eq!((ed.text(), ed.selection()), left);
+}
+
+#[test]
+fn a_drag_after_the_text_changed_stays_inside_it() {
+    let shift = Command::Press { spot: Spot { at: 2, after: true }, clicks: 1, shift: true };
+    let mut ed = editor("a long line", 11);
+    ed.apply(shift, 0.0);
+    ed.reset("abc", 0.1);
+    ed.apply(Command::Drag(Spot { at: 1, after: true }), 0.2);
+    assert_eq!(ed.selection(), Selection { anchor: 3, head: 1 });
+
+    let mut ed = editor("abc", 1);
+    ed.apply(Command::Press { spot: Spot { at: 0, after: true }, clicks: 1, shift: true }, 0.0);
+    ed.reset("e\u{301}x", 0.1);
+    ed.apply(Command::Drag(Spot { at: 3, after: true }), 0.2);
+    assert_eq!(ed.selection(), Selection { anchor: 0, head: 3 }, "and doesn't cut a character");
+
+    // Loaded again: the editor is a new one, with the selection but without the press.
+    let mut ed = editor("a long line", 4);
+    ed.apply(Command::Drag(Spot { at: 7, after: true }), 0.0);
+    assert_eq!(ed.selection(), Selection { anchor: 4, head: 7 });
+}
+
+#[test]
+fn a_language_adds_characters_to_words() {
+    for (lang, text, want) in [("css", "a-b", 0..3), ("html", "a-b", 0..3), ("typescript", "a$b", 0..3), ("javascript", "a-b", 0..1), ("rust", "a$b", 0..1)] {
+        let mut ed = Editor::new(text);
+        ed.set_language(Some(lang));
+        ed.apply(Command::Press { spot: Spot { at: 0, after: true }, clicks: 2, shift: false }, 0.0);
+        assert_eq!(ed.selection().range(), want, "{lang}");
+    }
+}
+
+#[test]
+fn a_double_click_beside_a_very_long_character_is_quick() {
+    let text = format!("!{}{}", "\u{301}".repeat(30_000), "!".repeat(30_000));
+    let mut ed = Editor::new(&text);
+    ed.apply(Command::Press { spot: Spot { at: 0, after: true }, clicks: 2, shift: false }, 0.0);
+    assert_eq!(ed.selection().range(), 0..60_001);
 }
