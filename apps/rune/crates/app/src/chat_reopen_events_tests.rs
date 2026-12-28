@@ -199,12 +199,6 @@ fn asked(s: &State, wanted: WsRequestType) -> usize {
     s.session.sync.sent.iter().filter(|command| matches!(command, Command::Call { kind, .. } if *kind == wanted)).count()
 }
 
-/// The host knows no agent that owns the chat.
-fn no_owner(s: &mut State) {
-    let call = owner_call(s).expect("the open asks who owns the chat");
-    hear(s, Output::Reply { call, result: Ok(Some(json!([]))) });
-}
-
 /// Leaves for another computer, comes back and opens the chat again.
 fn there_and_back(s: &mut State) -> u64 {
     s.reset_for_host_switch();
@@ -225,13 +219,56 @@ fn a_change_of_computer_ends_an_open_that_waits_for_its_agent() {
     let config = json!({ "id": "claude", "name": "Claude", "command": "claude" });
     s.session.chat.acp.agent_configs = vec![config.as_object().cloned().expect("a config")];
     hear(&mut s, ended_turn(call, Some("claude")));
-    no_owner(&mut s);
     assert_eq!(asked(&s, WsRequestType::SpawnAgent), 1);
     assert!(s.session.chat.acp.history_opening(CHAT));
     let call = there_and_back(&mut s);
     hear(&mut s, ended_turn(call, Some("claude")));
-    no_owner(&mut s);
     assert_eq!(asked(&s, WsRequestType::SpawnAgent), 1, "a new start, not the one nobody answers");
+}
+
+fn last_call(s: &State, wanted: WsRequestType) -> u64 {
+    let sent = s.session.sync.sent.iter().rev();
+    let mut calls = sent.filter_map(|command| match command {
+        Command::Call { call, kind, .. } if *kind == wanted => Some(*call),
+        _ => None,
+    });
+    calls.next().expect("the call is sent")
+}
+
+#[test]
+fn a_turn_that_starts_on_another_agent_during_the_open_shows_whole_and_once() {
+    let (mut s, call) = reopening();
+    let config = json!({ "id": "claude", "name": "Claude", "command": "claude" });
+    s.session.chat.acp.agent_configs = vec![config.as_object().cloned().expect("a config")];
+    hear(&mut s, ended_turn(call, Some("claude")));
+    let call = last_call(&s, WsRequestType::SpawnAgent);
+    let agent = json!({ "agentId": "agent-2", "capabilities": { "loadSession": true }, "authMethods": [] });
+    hear(&mut s, Output::Reply { call, result: Ok(Some(agent)) });
+    let load = last_call(&s, WsRequestType::LoadSession);
+    let since = s.session.sync.sent.len();
+    // Another device sends its message to the agent that has the chat.
+    hear(&mut s, prompt(4, "t-2", "second ask"));
+    hear(&mut s, words(5, "one "));
+    let message = format!("ACP_SESSION_OWNED_BY_OTHER: session {CHAT} is owned by live agent agent-1 with a turn in flight");
+    let refusal = WsError { code: "session_owned_by_other".into(), message, details: None };
+    hear(&mut s, Output::Reply { call: load, result: Err(refusal) });
+    hear(&mut s, words(6, "two "));
+    let Output::Reply { call, result: Ok(Some(mut tail)) } = mid_turn(last_read(&s)) else { panic!("a transcript") };
+    assert!(s.session.sync.sent[since..].iter().any(|c| matches!(c, Command::Call { call: read, .. } if *read == call)), "the history is read again");
+    tail["metadata"]["agentConfigId"] = json!("claude");
+    tail["metadata"]["cwd"] = json!("/work");
+    hear(&mut s, Output::Reply { call, result: Ok(Some(tail)) });
+    let owner = owner_call(&s).expect("the open asks who runs the chat");
+    let owners = json!([{ "id": "agent-1", "configId": "claude", "ownsSession": [CHAT], "capabilities": { "loadSession": true } }]);
+    hear(&mut s, Output::Reply { call: owner, result: Ok(Some(owners)) });
+    let chat = &s.session.chat.acp.sessions[CHAT];
+    assert_eq!((chat.agent_id.as_str(), &chat.status, &chat.last_error), ("agent-1", &SessionStatus::Active, &Some(None)));
+    assert!(working(&s));
+    assert_eq!((asked(&s, WsRequestType::SpawnAgent), asked(&s, WsRequestType::LoadSession)), (1, 1), "no other agent gets it");
+    hear(&mut s, words(7, "three"));
+    assert!(text_of(&s).ends_with("second ask\none two three"), "{}", text_of(&s));
+    hear(&mut s, done(8, "t-2"));
+    assert!(!working(&s));
 }
 
 #[test]
