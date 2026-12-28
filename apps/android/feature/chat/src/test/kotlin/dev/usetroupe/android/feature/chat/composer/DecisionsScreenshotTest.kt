@@ -60,6 +60,8 @@ class DecisionsScreenshotTest {
 
     @Test fun queueLight() = composer("c-queue-light", ComposerFakes.queued, dark = false)
 
+    @Test fun queueReading() = composer("c-queue-reading", ComposerFakes.queuedReading)
+
     @Test fun viewOnly() = composer("c-view-only", ComposerFakes.viewOnly)
 
     @Test fun viewOnlyLight() = composer("c-view-only-light", ComposerFakes.viewOnly, dark = false)

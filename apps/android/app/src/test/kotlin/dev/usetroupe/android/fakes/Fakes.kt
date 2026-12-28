@@ -492,6 +492,7 @@ class FakeWorkspace(
     override val chatsLoaded = MutableStateFlow(true)
     override val agentEntries = MutableStateFlow(entries)
     override val cards = MutableStateFlow(false)
+    override val cardsKnown = MutableStateFlow(true)
 
     /** Set to have the computer refuse the cards setting. */
     var refusesCards = false
@@ -611,6 +612,17 @@ class FakeWorkspace(
 
     /** Holds the answer to a [storedControls] read back. */
     var beforeStoredControls: suspend () -> Unit = {}
+
+    /** What the computer has of a chat that is not open, by session; one that is not here cannot be read. */
+    val tails = mutableMapOf<String, TranscriptModel>()
+
+    /** Runs before a [chatTail] is answered. */
+    var beforeTail: suspend (String) -> Unit = {}
+
+    override suspend fun chatTail(chatId: SessionId, messages: Int): TranscriptModel? {
+        beforeTail(chatId.value)
+        return tails[chatId.value]
+    }
 
     override suspend fun storedControls(chatId: SessionId): SessionControls? {
         beforeStoredControls()

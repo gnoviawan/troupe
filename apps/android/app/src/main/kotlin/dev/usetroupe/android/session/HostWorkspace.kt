@@ -39,6 +39,7 @@ import dev.usetroupe.android.core.data.domain.RenameProjectResult
 import dev.usetroupe.android.core.data.domain.SetDefaultResult
 import dev.usetroupe.android.core.data.domain.StopResult
 import dev.usetroupe.android.core.data.domain.SubmitResult
+import dev.usetroupe.android.core.data.domain.TranscriptFold
 import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.domain.pageTail
 import dev.usetroupe.android.core.data.workspace.BugReportApi
@@ -61,11 +62,13 @@ import dev.usetroupe.android.core.model.StopSubagentPayload
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
 import dev.usetroupe.android.core.net.ws.WsResult
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
@@ -112,6 +115,9 @@ interface HostWorkspace {
 
     /** Whether replies draw their `openui` blocks as cards: one setting for every device of this computer. */
     val cards: StateFlow<Boolean>
+
+    /** The computer has said how [cards] is set; until then it is only the default. */
+    val cardsKnown: StateFlow<Boolean> get() = Known
 
     /** False when the computer did not save it. */
     suspend fun setCards(on: Boolean): Boolean
@@ -229,6 +235,9 @@ interface HostWorkspace {
      */
     suspend fun storedControls(chatId: SessionId): SessionControls? = null
 
+    /** The last [messages] messages of [chatId] without opening it; null when the computer has none to give. */
+    suspend fun chatTail(chatId: SessionId, messages: Int): TranscriptModel? = null
+
     suspend fun reopen(chat: ChatSummary): ReopenResult
 
     suspend fun markRead(chatId: SessionId)
@@ -271,6 +280,7 @@ interface HostWorkspace {
 }
 
 private val NO_CATALOGS: StateFlow<Map<String, SessionControls>> = MutableStateFlow(emptyMap())
+private val Known: StateFlow<Boolean> = MutableStateFlow(true)
 
 /** What `stop_subagent` answered. */
 sealed interface SubagentStopResult {
@@ -312,6 +322,7 @@ class DomainWorkspace(
     override suspend fun askAgent(project: Project, entry: ComposerAgentEntry): AskResult = domain.actions.askControls(project, entry)
 
     override val cards: StateFlow<Boolean> get() = domain.settings.cards
+    override val cardsKnown: StateFlow<Boolean> get() = domain.settings.loaded
 
     override suspend fun setCards(on: Boolean): Boolean = domain.settings.setCards(on)
 
@@ -411,6 +422,9 @@ class DomainWorkspace(
     // Not seeded into the picker: held controls win over a page, so a stale one would stick.
     override suspend fun storedControls(chatId: SessionId): SessionControls? =
         link.pageTail(chatId, limit = 1)?.let { SessionControls(models = it.models, modes = it.modes, configOptions = it.configOptions.orEmpty()) }
+
+    override suspend fun chatTail(chatId: SessionId, messages: Int): TranscriptModel? =
+        link.pageTail(chatId, limit = messages)?.let { withContext(Dispatchers.Default) { TranscriptFold.fromHistory(chatId, it) } }
 
     override suspend fun reopen(chat: ChatSummary): ReopenResult = domain.actions.openChat(chat)
 
