@@ -46,6 +46,16 @@ class TranscriptFoldTest : PlatformTest() {
     private fun fold(vararg frames: String): TranscriptModel =
         TranscriptFold.applyAll(empty(), frames.map(Fixtures::at))
 
+    /** ACP `image` block in an agent's `message_chunk`, the frame of [Fixtures.MESSAGE_CHUNK] with another content. */
+    private val pictureChunk =
+        """{"sid":"sess-b9ac9edb","seq":11,"type":"message_chunk","payload":{"agentId":"${Fixtures.AGENT}","sessionId":"${Fixtures.CHAT}","role":"agent","content":{"type":"image","data":"iVBORw0KGgo=","mimeType":"image/png"}}}"""
+
+    @Test
+    fun `a picture in an answer stays with the answer`() {
+        val model = fold(Fixtures.USER_PROMPT, Fixtures.MESSAGE_CHUNK, pictureChunk)
+        assertTrue("iVBORw0KGgo=" in model.items.last().toString())
+    }
+
     @Test
     fun `a recorded turn folds to one prompt turn with text plan and tool card`() {
         val model = fold(
