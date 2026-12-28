@@ -602,6 +602,8 @@ impl State {
         hand_offs.relink();
         let mut remembered = if kept { std::mem::take(&mut self.crew_ui.remembered) } else { Default::default() };
         remembered.relink();
+        let mut skills = if kept { std::mem::take(&mut self.crew_ui.skills) } else { Default::default() };
+        skills.relink();
         let feeds = if kept { std::mem::take(&mut self.crew_ui.feeds) } else { Default::default() };
         let intro = std::mem::take(&mut self.crew_ui.intro);
         // Half-typed edits, switches and the last ledger stay while the link comes back.
@@ -629,6 +631,7 @@ impl State {
             memory,
             memory_undo,
             remembered,
+            skills,
             routines,
             initiative,
             offers,
@@ -1186,6 +1189,7 @@ impl State {
             | Output::WatchDelta { watch: WsWatchName::Crew, scope, delta: state } => match scope.as_str() {
                 model::crew_routines::SCOPE => self.crew_routines_watched(&state),
                 model::crew_initiative::SCOPE => self.crew_initiative_watched(&state),
+                model::crew_skills::SCOPE => self.crew_skills_watched(&state),
                 crate::crew::approvals::SCOPE => self.crew_requests_watched(&state),
                 crew_rooms::GROUPS_SCOPE => self.crew_rooms_activity(&state),
                 _ => {
@@ -1290,6 +1294,7 @@ impl State {
                     match scope.as_str() {
                         model::crew_routines::SCOPE => self.crew_routines_refused(&error),
                         model::crew_initiative::SCOPE => self.crew_initiative_refused(&error),
+                        model::crew_skills::SCOPE => self.crew_skills_refused(&error),
                         crate::crew::approvals::SCOPE => self.crew_requests_refused(&error),
                         // An older host has none of this, and nothing is shown.
                         model::crew_remembered::SCOPE => {}

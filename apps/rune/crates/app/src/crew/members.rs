@@ -40,6 +40,8 @@ pub struct Ui {
     pub(crate) memory_undo: super::memory_undo::MemoryUndo,
     /// What the members wrote into their notes.
     pub(crate) remembered: super::remembered::RememberedUi,
+    /// What the members know how to do.
+    pub(crate) skills: super::skills::SkillsUi,
     /// The member change the host took a moment ago, while About says so.
     pub(crate) saved: Option<super::about_saved::Saved>,
     /// What is in the folder of the member whose About page is open.

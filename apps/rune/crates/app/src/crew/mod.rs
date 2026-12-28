@@ -300,6 +300,7 @@ pub use scenes::{
 };
 mod rule_sheet;
 mod settings_rail;
+mod skills;
 mod shell;
 mod suggested;
 mod suggested_scenes;
