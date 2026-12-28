@@ -264,6 +264,8 @@ mod crew_shell_tests;
 #[cfg(test)]
 mod crew_rail_tests;
 #[cfg(test)]
+mod crew_talk_tests;
+#[cfg(test)]
 mod crew_transcript_tests;
 mod device_trust;
 mod device_trust_access;

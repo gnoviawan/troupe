@@ -981,7 +981,7 @@ async function run() {
     await writeInGroup('ana', '[HANDOFF:bo:when we are back]')
     const waiting = { keyPrefix: 'crew-group-row-', contains: 'E2E hand-off, Waiting' }
     await poll('the hand-off that waits', waiting, 60_000)
-    await pollGone("Ana's work", { contains: 'Ana is writing' }, 60_000)
+    await pollGone("Ana's work", { key: 'writing' }, 60_000)
     await clickKey((await pollStill('its row', waiting, 20_000)).key)
     await poll('what it waits for', { contains: 'Waiting, the crew is paused.' }, 10_000)
     const paused = await snapSettled('group-paused')
@@ -1530,10 +1530,13 @@ async function run() {
     const panel = await snapSettled('routine-app-ran')
     await keyPress('Escape')
     await pollGone('the routine panel', { key: 'crew-routine-panel-dialog' }, 10_000)
-    // Detailed shows what the host gave her: the new order, and not the one it noted at first.
+    // Detailed shows what came in: the new order, and not the one it noted at first.
     await clickKey('crew-about-back')
     await clickKey('crew-mode/1')
-    const given = { keyPrefix: 'crew-routine-marker-body-' }
+    const given = { keyPrefix: 'crew-routine-came-' }
+    await clickKey(
+      (await pollStill('what came in', { ...given, contains: 'With 1 new item' }, 20_000)).key
+    )
     await poll('the new order in her chat', { ...given, contains: 'One bag of Toraja' }, 20_000)
     if (await countElements({ ...given, contains: 'Two bags of Gayo' }))
       throw new Error('the order that was there first started a run')

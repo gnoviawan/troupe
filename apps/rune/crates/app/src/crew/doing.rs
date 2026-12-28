@@ -134,3 +134,7 @@ pub(super) fn line(look: Look, key: String, name: &str, doing: &Doing) -> El {
             text(format!("· {time}")).font(look.time()).color(c.muted_foreground).single_line().shrink_by(0.0)
         }))
 }
+
+#[cfg(test)]
+#[path = "doing_tests.rs"]
+mod tests;
