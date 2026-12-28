@@ -1,14 +1,20 @@
 # C6: start a chat (chat v2 flow A). Pass: New chat shows the computer and branch strip
 # (start-strip.png) and, on a project with no chats, the hero (start-hero.png); `@guide` finds the
-# file (start-mention.png); the Add sheet lists the pushed JPEG under Recent photos
-# (start-add-sheet.png) and a tap attaches it inside the composer card (start-attached.png); in a
-# running chat a `/` typed mid-sentence opens the menu (start-slash.png) and the picked command is
-# sent where it was typed (start-sent.png). Video C6-review.mp4 covers the whole flow.
+# file (start-mention.png); the Add sheet starts with the pushed JPEG (start-add-sheet.png) and a tap
+# attaches it inside the composer card (start-attached.png); in a running chat a `/` typed
+# mid-sentence opens the menu (start-slash.png) and the picked command is sent where it was typed
+# (start-sent.png); a chat picked behind "Files and chats" (start-files-and-chats.png) and a tool
+# picked behind "Troupe tools" (start-tools.png) reach the agent with what was said in that chat
+# (start-named-chat.png). Video C6-review.mp4 covers the whole flow.
 appId: ${APP_ID}
 ---
 - addMedia:
     - "../media/c1-photo.jpg"
 - runFlow: common/workspace.yaml
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/create?prompt=%5BREPLY%3A20%5D%20C6%20named%20chat
 - startRecording: C6-review
 - runFlow: common/open-new-chat.yaml
 - extendedWaitUntil:
@@ -41,7 +47,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Recent photo 1"
     timeout: 15000
-- assertVisible: "Mention a repo file"
+- assertVisible: "(?s)Files and chats on .*"
 - takeScreenshot: start-add-sheet
 - tapOn: "Recent photo 1"
 - extendedWaitUntil:
@@ -82,4 +88,35 @@ appId: ${APP_ID}
     visible: "(?s).*Replied to:.*Please /review.*"
     timeout: 30000
 - takeScreenshot: start-sent
+- tapOn: "Add to chat"
+- tapOn: "(?s)Files and chats on .*"
+- scrollUntilVisible:
+    element: "(?s).*C6 named chat"
+    direction: DOWN
+- waitForAnimationToEnd
+- takeScreenshot: start-files-and-chats
+- tapOn: "(?s).*C6 named chat"
+- extendedWaitUntil:
+    notVisible: "Files and chats"
+    timeout: 10000
+- tapOn: "Add to chat"
+- tapOn: "Troupe tools"
+- extendedWaitUntil:
+    visible: "For the next message only."
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: start-tools
+- tapOn: "Canvas"
+- extendedWaitUntil:
+    notVisible: "For the next message only."
+    timeout: 10000
+- tapOn: "Message"
+- inputText: "[REPLY:40] go on"
+- tapOn: "Send message"
+# The fake agent answers with every text block it got.
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*\\(conversation: .*C6 named chat \\[termul-chat:.*\\(Use the canvas tools from the troupe MCP server\\).*"
+    timeout: 30000
+- assertVisible: "(?s).*attached by the user as context.*"
+- takeScreenshot: start-named-chat
 - stopRecording

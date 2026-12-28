@@ -171,6 +171,8 @@ value class WsErrorCode(val value: String) {
         val AlreadyResolved = WsErrorCode("already_resolved")
         val InvalidAgentConfig = WsErrorCode("invalid_agent_config")
         val InvalidCommandId = WsErrorCode("invalid_command_id")
+        /** The answer to a request this computer does not know, so it is older than the app (`web/ws/dispatch.rs`). */
+        val NotImplemented = WsErrorCode("not_implemented")
     }
 }
 

@@ -99,7 +99,7 @@ private fun SettingsPage() = Page {
         chevron = true,
         onClick = {},
     )
-    SectionLabel("Studio", top = 20.dp)
+    SectionLink("Studio", {}, lamp = colors.connection)
     SheetRow("Connectors", icon = TroupeIcons.Plug, value = "4 on", chevron = true, onClick = {})
     SheetRow("Agents", icon = TroupeIcons.Bot, value = warn("1 needs sign-in"), chevron = true, onClick = {})
     SheetRow("Accounts and usage", icon = TroupeIcons.KeyRound, value = "71% used", chevron = true, onClick = {})
@@ -111,7 +111,7 @@ private fun SettingsPage() = Page {
     SectionLabel("This phone", top = 20.dp)
     SheetRow("Notifications", icon = TroupeIcons.Bell, value = "Needs you, failed", chevron = true, onClick = {})
     SheetRow("Appearance", icon = TroupeIcons.Palette, value = "System", chevron = true, onClick = {})
-    SheetRow("Dictation", icon = TroupeIcons.KeySquare, value = "English", chevron = true, onClick = {})
+    SheetRow("Dictation", icon = PhoneIcons.Mic, value = "English", chevron = true, onClick = {})
     SectionLabel("Help", top = 20.dp)
     SheetRow("Report a bug", icon = TroupeIcons.Bug, chevron = true, onClick = {})
     SheetRow("About", icon = TroupeIcons.Info, value = "0.7.2", chevron = true, onClick = {})
@@ -212,6 +212,9 @@ private fun CommandPage() = Page {
 private fun ControlsPage() = Page {
     val colors = TroupeTheme.colors
     PageHeader("Controls", onBack = {})
+    SearchField("", {}, "Search skills", "Search skills", Modifier.padding(bottom = 12.dp))
+    SearchField("rev", {}, "Search skills", "Search skills", Modifier.padding(bottom = 12.dp))
+    SectionLink("Laptop", {}, Modifier.padding(bottom = 12.dp), lamp = colors.mutedForeground, state = "Offline")
     Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ButtonRow {
             TroupeButton("Add a connector", {}, size = TroupeButtonSize.Phone, leadingIcon = TroupeIcons.Plus)

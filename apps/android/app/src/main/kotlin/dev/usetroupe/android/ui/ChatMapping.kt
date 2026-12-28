@@ -9,6 +9,7 @@ import dev.usetroupe.android.core.data.domain.ElicitationCard
 import dev.usetroupe.android.core.data.domain.FormFieldKind
 import dev.usetroupe.android.core.data.domain.PermissionCard
 import dev.usetroupe.android.core.data.domain.PromptState
+import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.QuestionCard
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SessionControls
@@ -179,6 +180,7 @@ object ChatMapping {
     /** What a message the host has not echoed waits for. */
     private fun thinking(send: PendingSend, linked: Boolean): Thinking = when (val stage = send.stage) {
         is PendingSend.Stage.Starting -> Thinking(null, if (linked) ThinkingStep.StartingAgent(stage.agent) else ThinkingStep.Connecting)
+        PendingSend.Stage.Reading -> Thinking(null, if (linked) ThinkingStep.ReadingChats else ThinkingStep.Connecting)
         is PendingSend.Stage.Sent -> if (linked) Thinking(stage.atMs) else Thinking(null, ThinkingStep.Connecting)
     }
 
@@ -359,8 +361,11 @@ object ChatMapping {
         return ComposerNotice.TurnError(message = sendError.message, code = sendError.code)
     }
 
-    fun queue(prompt: PromptState): List<UiQueuedPrompt> =
-        prompt.queued.map { UiQueuedPrompt(id = it.id, summary = it.preview, textOnly = it.textOnly, editText = it.displayText) }
+    /** The queue of [prompt], and behind it the messages whose named chats are still being read. */
+    fun queue(prompt: PromptState, reading: List<QueuedPrompt>): List<UiQueuedPrompt> = prompt.queued.map { it.row() } + reading.map { it.row(reading = true) }
+
+    private fun QueuedPrompt.row(reading: Boolean = false) =
+        UiQueuedPrompt(id = id, summary = preview, textOnly = textOnly, editText = displayText, reading = reading)
 
     /**
      * `selector-model.ts` `agentGroup`: an agent the host has not installed is Install; an
