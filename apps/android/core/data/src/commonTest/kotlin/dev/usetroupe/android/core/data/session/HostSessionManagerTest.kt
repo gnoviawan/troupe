@@ -453,6 +453,20 @@ class HostSessionManagerTest {
         world.settle()
     }
 
+    @Test
+    fun anErrandThatEndsWhileItsConnectionStartsLeavesNothingOpen() = runTest {
+        val world = SessionWorld(this).apply { standardHost() }
+        world.directory.readDelayMs = 1_000
+        val manager = world.manager()
+        manager.start(hostId)
+        world.settle(100)
+        backgroundScope.launch { manager.release(hostId) }
+        world.settle(5_000)
+        assertEquals(null, manager.states.value[hostId])
+        manager.close()
+        world.settle()
+    }
+
     private fun prompt(turn: String) =
         SendPromptPayload(AgentId(FakeHost.AGENT), SessionId("sess-1"), text = "run the tests", turnId = TurnId(turn))
 }

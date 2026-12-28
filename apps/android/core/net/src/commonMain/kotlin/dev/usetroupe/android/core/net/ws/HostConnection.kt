@@ -316,8 +316,8 @@ class HostConnection(
      * The waiting permissions of the subscription [sessionId] already has, or null without one. A
      * second [subscribe] would end the first, so a caller that only needs these asks here first.
      */
-    suspend fun pendingPermissions(sessionId: SessionId): StateFlow<List<SessionEvent.PermissionRequested>>? =
-        withContext(confined) { sessions.pendingPermissions(sessionId) }
+    suspend fun waitingPermissions(sessionId: SessionId): List<SessionEvent.PermissionRequested>? =
+        withContext(confined) { sessions.pendingPermissions(sessionId) }?.value
 
     // ---- run loop -------------------------------------------------------------------------
 

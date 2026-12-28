@@ -21,6 +21,7 @@ import dev.usetroupe.android.core.model.RespondPermissionPayload
 import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.SessionPayloadMetadata
+import dev.usetroupe.android.core.model.SessionSnapshot
 import dev.usetroupe.android.core.model.StopReason
 import dev.usetroupe.android.core.model.ToolCallUpdate
 import dev.usetroupe.android.core.model.WatchUpdate
@@ -33,6 +34,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 
@@ -112,12 +114,44 @@ class PushApiTest {
         link.respond(WsMethods.RespondPermission.type, Empty)
         val answer = async { link.rejectRequest(chat, "req-1", CommandId("cmd-1")) }
         link.stream("chat-1").push(SessionUpdate.CaughtUp(listOf(request, other)))
+        delay(1)
+        link.stream("chat-1").push(SessionUpdate.CaughtUp(listOf(other)))
 
         assertEquals(RejectOutcome.Settled(listOf(other)), answer.await())
         val sent = link.callsOf(WsMethods.RespondPermission.type).single()
         assertEquals(RespondPermissionPayload(AgentId("agent-1"), "req-1", "no"), sent.payload)
         assertEquals("cmd-1", sent.commandId)
         assertTrue(link.stream("chat-1").closed)
+    }
+
+    @Test
+    fun whatWasAnsweredMeanwhileDoesNotWait() = runTest(UnconfinedTestDispatcher()) {
+        link.respond(WsMethods.RespondPermission.type, Empty)
+        val answer = async { link.rejectRequest(chat, "req-1", CommandId("cmd-1")) }
+        link.stream("chat-1").push(SessionUpdate.CaughtUp(listOf(request, request.copy(requestId = "req-2"))))
+        delay(1)
+        link.stream("chat-1").push(SessionUpdate.CaughtUp(emptyList()))
+        assertEquals(RejectOutcome.Settled(emptyList()), answer.await())
+    }
+
+    /** The person opens the chat while the phone reads what waits in it. */
+    @Test
+    fun aChatThatOpensMeanwhileEndsTheReadAndNothingElse() = runTest(UnconfinedTestDispatcher()) {
+        val title = async { link.requestTitle(chat, "req-1") }
+        link.stream("chat-1").end()
+        assertEquals(null, title.await())
+        val answer = async { link.rejectRequest(chat, "req-1", CommandId("cmd-1")) }
+        delay(1)
+        link.stream("chat-1").end()
+        assertEquals(RejectOutcome.NotSent, answer.await())
+    }
+
+    @Test
+    fun aRecoveredChatSaysWhatWaitsToo() = runTest(UnconfinedTestDispatcher()) {
+        val title = async { link.requestTitle(chat, "req-1") }
+        link.stream("chat-1").pending.value = listOf(request.copy(toolCall = ToolCallUpdate("tool-1", title = "npm test")))
+        link.stream("chat-1").push(SessionUpdate.Reset(SessionSnapshot(chat, watermark = 1, headSeq = 1, logEpoch = "e", events = emptyList()), emptyList()))
+        assertEquals("npm test", title.await())
     }
 
     @Test

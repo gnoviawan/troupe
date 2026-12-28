@@ -14,6 +14,7 @@ import dev.usetroupe.android.core.net.ws.ChangesRequestAuth
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.TestScope
@@ -31,6 +32,9 @@ class ManagerHostReachTest {
         override val states = MutableStateFlow(emptyMap<String, HostSessionState>())
         val calls = mutableListOf<String>()
 
+        /** Closing takes this long: the connections live on a thread of their own. */
+        var closingMs = 0L
+
         fun become(hostId: String, status: HostStatus) =
             states.update { it + (hostId to HostSessionState(hostId, status, route = null, write = true, approvalCode = null)) }
 
@@ -38,8 +42,9 @@ class ManagerHostReachTest {
             calls += "start $hostId"
         }
 
-        override fun release(hostId: String) {
+        override suspend fun release(hostId: String) {
             calls += "release $hostId"
+            delay(closingMs)
             states.update { it - hostId }
         }
 
@@ -105,6 +110,24 @@ class ManagerHostReachTest {
         hold.complete(Unit)
         long.await()
         assertEquals(1, sockets.calls.count { it == "release studio" })
+    }
+
+    @Test
+    fun anErrandRightAfterAnotherGetsAConnectionOfItsOwn() = runTest {
+        val reach = reach()
+        sockets.closingMs = 100
+        val first = async { reach.with(STUDIO) { "first" } }
+        runCurrent()
+        sockets.become(STUDIO, connected)
+        runCurrent()
+        val second = async { reach.with(STUDIO) { "second" } }
+        advanceTimeBy(101)
+        assertEquals("first", first.await())
+        assertEquals("the closing one is no use", listOf("start studio", "release studio", "start studio"), sockets.calls)
+
+        sockets.become(STUDIO, connected)
+        assertEquals("second", second.await())
+        assertEquals("nothing stays open", 2, sockets.calls.count { it == "release studio" })
     }
 
     @Test

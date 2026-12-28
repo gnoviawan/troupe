@@ -28,7 +28,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -214,7 +213,7 @@ class HostsController(
     }
 
     override suspend fun remove(hostId: String): Boolean = guard {
-        withTimeoutOrNull(BEFORE_REMOVE_MS) { beforeRemove(hostId) }
+        courtesy(BEFORE_REMOVE_MS) { beforeRemove(hostId) }
         manager.forget(hostId)
         enrollments.clear(hostId)
         repository.removeHost(hostId)
@@ -222,7 +221,7 @@ class HostsController(
     }
 
     override suspend fun signOut() {
-        withTimeoutOrNull(BEFORE_REMOVE_MS) { beforeSignOut() }
+        courtesy(BEFORE_REMOVE_MS) { beforeSignOut() }
         val session = sessions.load()
         if (session != null) runCatching { gateway.logout(session.sessionToken) }
         sessions.clear()

@@ -4,6 +4,7 @@ import dev.usetroupe.android.core.data.push.NotificationChoices
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.Empty
 import dev.usetroupe.android.core.model.LastTurnError
+import dev.usetroupe.android.core.model.PushConfigReply
 import dev.usetroupe.android.core.model.PushSubscribePayload
 import dev.usetroupe.android.core.model.PushSubscribeReply
 import dev.usetroupe.android.core.model.PushUnsubscribePayload
@@ -278,6 +279,35 @@ class PushNotificationsTest {
     }
 
     @Test
+    fun aComputerThatWasUpdatedIsAskedAgain() = runTest(main.dispatcher) {
+        val w = off(this)
+        w.reach.connected.value = setOf(HOST_A)
+        w.studio.refuse("push.config", "not_implemented")
+        w.push.setChoices(needsYou)
+        runCurrent()
+        assertEquals(ComputerPush.TooOld, w.push.state.value.computers[HOST_A])
+
+        w.studio.replies["push.config"] = PushConfigReply("key-a", supported = true)
+        w.reach.connected.value = emptySet()
+        runCurrent()
+        w.reach.connected.value = setOf(HOST_A)
+        runCurrent()
+        assertEquals(ComputerPush.On, w.push.state.value.computers[HOST_A])
+    }
+
+    @Test
+    fun aQuickOffAndOnLeavesItOn() = runTest(main.dispatcher) {
+        val w = off(this)
+        w.push.setChoices(needsYou)
+        runCurrent()
+        w.push.setChoices(NotificationChoices())
+        w.push.setChoices(needsYou)
+        runCurrent()
+        assertEquals("sub-a", w.settings.registrations.value[HOST_A]?.id)
+        assertEquals(ComputerPush.On, w.push.state.value.computers[HOST_A])
+    }
+
+    @Test
     fun theChatOnScreenMakesNoNotification() = runTest(main.dispatcher) {
         val w = world(this)
         w.foreground.value = true
@@ -321,6 +351,32 @@ class PushNotificationsTest {
         runCurrent()
         assertEquals(1, w.board.shade.size)
         waits(false)
+        runCurrent()
+        assertEquals(0, w.board.shade.size)
+    }
+
+    /** After a lost connection the list still says what it said before, and the message is newer. */
+    @Test
+    fun aChatListThatIsBehindTakesNothingAway() = runTest(main.dispatcher) {
+        val w = world(this)
+        w.studio.needing = setOf("c2")
+        w.receive("question-waiting")
+        runCurrent()
+        w.workspace.chats.value = Fixtures.chats.map { it.copy(needsYou = false) }
+        runCurrent()
+        w.workspace.chats.value = emptyList()
+        runCurrent()
+        w.workspace.chats.value = Fixtures.chats.map { it.copy(needsYou = false) }
+        runCurrent()
+        assertEquals(1, w.board.shade.size)
+    }
+
+    @Test
+    fun aMessageForWhatWasAnsweredAlreadyDoesNotStay() = runTest(main.dispatcher) {
+        val w = world(this)
+        w.reach.connected.value = setOf(HOST_A)
+        runCurrent()
+        w.receive("permission-needed")
         runCurrent()
         assertEquals(0, w.board.shade.size)
     }
@@ -390,6 +446,15 @@ class PushNotificationsTest {
         advanceTimeBy(3_000)
         assertEquals("Needs you to allow: npm test -- auth" to true, shown(w))
         assertEquals("one sound", 1, w.board.loud)
+    }
+
+    @Test
+    fun aCommandThatArrivesAfterItsSwitchWentOffStaysHidden() = runTest(main.dispatcher) {
+        val w = slowComputer(this)
+        advanceTimeBy(1_000)
+        w.push.setChoices(needsYou.copy(rejectButton = true))
+        advanceTimeBy(3_000)
+        assertEquals("Needs you. Wants your approval." to true, shown(w))
     }
 
     @Test

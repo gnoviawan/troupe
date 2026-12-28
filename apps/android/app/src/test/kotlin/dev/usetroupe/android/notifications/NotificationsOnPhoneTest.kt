@@ -213,6 +213,44 @@ class NotificationsOnPhoneTest {
         assertEquals(listOf("Finished."), texts())
     }
 
+    private fun slowEnd(scope: TestScope) = world(scope).apply {
+        studio.readMs = 3_000
+        studio.replies["get_session_payload_tail"] = page()
+        ended("e1")
+    }
+
+    @Test
+    fun anEndIsOldNewsOnceTheChatAsksAgain() = runTest(main.dispatcher) {
+        val w = slowEnd(this)
+        w.studio.needing = setOf("c2")
+        w.asks("e2", "git push")
+        advanceTimeBy(1_000)
+        assertEquals(listOf("Needs you to allow: git push"), texts())
+        advanceTimeBy(3_000)
+        assertEquals(listOf("Needs you to allow: git push"), texts())
+    }
+
+    @Test
+    fun anEndIsOldNewsOnceTheChatWasOpened() = runTest(main.dispatcher) {
+        val w = slowEnd(this)
+        w.push.showing(ChatPlace(HOST_A, "c2"))
+        w.foreground.value = true
+        runCurrent()
+        w.foreground.value = false
+        advanceTimeBy(4_000)
+        assertEquals(emptyList<String>(), texts())
+    }
+
+    @Test
+    fun anOlderEndNeverCoversANewerOne() = runTest(main.dispatcher) {
+        val w = slowEnd(this)
+        w.ended("e2", end = "failed")
+        advanceTimeBy(1_000)
+        assertEquals(listOf("Stopped before the end."), texts())
+        advanceTimeBy(3_000)
+        assertEquals(listOf("Stopped before the end."), texts())
+    }
+
     // ---- a phone that sleeps
 
     @Test

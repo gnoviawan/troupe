@@ -37,7 +37,7 @@ interface HostSockets {
     fun start(hostId: String)
 
     /** Never closes the computer on screen. */
-    fun release(hostId: String)
+    suspend fun release(hostId: String)
 
     fun link(hostId: String): HostLink
 }
@@ -47,7 +47,7 @@ class ManagerSockets(private val manager: HostSessionManager) : HostSockets {
 
     override fun start(hostId: String) = manager.start(hostId)
 
-    override fun release(hostId: String) = manager.release(hostId)
+    override suspend fun release(hostId: String) = manager.release(hostId)
 
     override fun link(hostId: String): HostLink = ManagerHostLink(manager, hostId)
 }

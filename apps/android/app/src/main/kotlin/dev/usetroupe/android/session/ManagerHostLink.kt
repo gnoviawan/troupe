@@ -55,7 +55,7 @@ class ManagerHostLink(
     }
 
     override suspend fun waitingPermissions(sessionId: SessionId): List<SessionEvent.PermissionRequested>? =
-        connection()?.pendingPermissions(sessionId)?.value
+        connection()?.waitingPermissions(sessionId)
 }
 
 private class SubscriptionStream(private val subscription: SessionSubscription) : SessionStream {
