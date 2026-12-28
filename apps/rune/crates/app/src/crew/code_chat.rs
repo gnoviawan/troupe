@@ -17,6 +17,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::code_tabs::Shown;
+use super::talk::Look;
 use crate::{Route, State};
 
 /// How long after the hire the card still says so.
@@ -151,22 +152,28 @@ pub(crate) fn member_face(s: &State, session: &str, side: f32) -> Option<El> {
     s.crew_home_member(session).map(|m| super::member_view::avatar(s, m, side, Motion::Still))
 }
 
-/// Over each answer in a member's home chat in Code: face, name and time (mockup 55).
+/// Over each answer in a member's home chat in Code: face, name and time (mockup 55), and under
+/// them what the member was told of their work elsewhere.
 pub(crate) fn member_speaker(s: &State, session: Option<&str>) -> Option<Speaker<State>> {
-    let id = s.crew_home_member(session?)?.id.clone();
-    Some(Rc::new(move |s: &State, t: &'static Tokens, at: Option<f64>, phone: bool| {
+    let session = session?.to_owned();
+    let id = s.crew_home_member(&session)?.id.clone();
+    Some(Rc::new(move |s: &State, t: &'static Tokens, asked: Option<&str>, at: Option<f64>, phone: bool| {
         let c = &t.colors;
         let size = if phone { 15.0 } else { 12.0 };
         let m = s.crew.members.iter().find(|m| m.id == id);
         let name = m.map_or(id.as_str(), |m| m.name.as_str());
-        row()
+        let messages = s.session.chat.acp.messages.get(&session);
+        let asked = messages.zip(asked).and_then(|(messages, asked)| messages.iter().rfind(|message| message.id == asked));
+        let knows = m.zip(asked).and_then(|(m, asked)| super::knows::line(s, Look { t, phone }, m, asked));
+        let line = row()
             .gap(8.0)
             .items_center()
             .children(m.map(|m| super::member_view::avatar(s, m, 20.0, Motion::Still)))
             .child(text(name.to_owned()).font(sans(size, 500.0, 20.0)).color(c.foreground).single_line().truncate().min_w(0.0))
             .children(at.map(|at| {
                 text(super::local_time::clock(at as i64)).font(sans(size, 400.0, 20.0)).color(c.muted_foreground).single_line()
-            }))
+            }));
+        col().w_full().child(line).children(knows)
     }))
 }
 

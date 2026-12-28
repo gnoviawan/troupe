@@ -184,6 +184,7 @@ fn heard_prompt() -> Event {
             session_id: "s1".into(),
             turn_id: Some("other".into()),
             content: Some(vec![json!({ "type": "text", "text": "hi" })]),
+            knows: None,
         },
         Some(3.0),
     )

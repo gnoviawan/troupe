@@ -22,6 +22,7 @@ pub const NEW_GROUP_MEMBERS: usize = 2;
 
 const JUST_DO_IT: &str = "allowAll";
 const ASK_FIRST: &str = "ask";
+const KEEPS_TO_ITSELF: &str = "keepsToItself";
 
 /// Whether an `approvals` of a member or a group is "Ask me first". None when it says neither.
 #[must_use]
@@ -108,6 +109,8 @@ pub enum Change {
     Hops(u8),
     JustDoIt(bool),
     Archived(bool),
+    /// Whether the members may bring up in their own chats what they did here.
+    ToldElsewhere(bool),
     Brief(String),
     Add(String),
     Remove(String),
@@ -145,6 +148,13 @@ impl CrewGroupView {
         self.approvals.as_deref() == Some(JUST_DO_IT)
     }
 
+    /// Whether the members may bring up in their own chats what they did here. None from a host
+    /// that does not know the setting.
+    #[must_use]
+    pub fn told_elsewhere(&self) -> Option<bool> {
+        self.rest.get(KEEPS_TO_ITSELF).and_then(Value::as_bool).map(|keeps| !keeps)
+    }
+
     /// Make one edit. What the host would refuse changes nothing: a lead from outside the
     /// group, a group with nobody in it, more members than fit. A lead who leaves leads no more.
     pub fn apply(&mut self, change: &Change) {
@@ -170,6 +180,9 @@ impl CrewGroupView {
             Change::Archived(on) => {
                 self.archived = *on;
                 self.rest.remove("archived");
+            }
+            Change::ToldElsewhere(on) => {
+                self.rest.insert(KEEPS_TO_ITSELF.to_owned(), Value::Bool(!on));
             }
             Change::Brief(brief) => {
                 self.brief.clone_from(brief);

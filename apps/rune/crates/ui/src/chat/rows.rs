@@ -66,7 +66,7 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
     };
     // Rows pad inside rather than gap: virtual rows measure each row's own box.
     let speaker = ctx.hooks.speaker.as_ref().filter(|_| answers_first(&ctx.rows, n, || (ctx.lenses.acp)(s).history_complete(&ctx.session)));
-    let speaker = speaker.map(|speaker| speaker(s, ctx.t, began_at(ctx, s, &r.kind), ctx.phone));
+    let speaker = speaker.map(|speaker| speaker(s, ctx.t, answered(ctx, s, n), began_at(ctx, s, &r.kind), ctx.phone));
     let mut out = col()
         .w_full()
         .children(speaker.map(|speaker| row().key(format!("speaker-{}", r.key)).w_full().pt(8.0).child(speaker)))
@@ -91,6 +91,13 @@ fn answers_first(rows: &[Row], n: usize, complete: impl FnOnce() -> bool) -> boo
     let talk = |r: &&Row| matches!(r.kind, RowKind::User(_) | RowKind::Activity(_) | RowKind::Reply { .. });
     rows.get(n).is_some_and(|r| talk(&r) && !matches!(r.kind, RowKind::User(_)))
         && rows[..n].iter().rev().find(talk).map_or_else(complete, |r| matches!(r.kind, RowKind::User(_)))
+}
+
+/// The id of the message on the user's side that row `n` answers.
+fn answered<'a, S>(ctx: &Ctx<S>, s: &'a S, n: usize) -> Option<&'a str> {
+    let before = ctx.rows.get(..n)?.iter().rev();
+    let index = before.filter_map(|r| if let RowKind::User(index) = r.kind { Some(index) } else { None }).next()?;
+    ctx.messages(s).get(index).map(|m| m.id.as_str())
 }
 
 /// The host time of a row's first message or tool call.

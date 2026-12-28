@@ -169,6 +169,11 @@ pub use intro_scenes::{
     today_hello_scene, today_ideas_scene,
 };
 mod keep_draft;
+mod knows;
+mod knows_scenes;
+pub use knows_scenes::{
+    chat_knows_scene, chat_knows_text_scene, code_chat_knows_scene, group_kept_scene, group_looked_scene,
+};
 mod local_time;
 pub(crate) mod look_dialog;
 mod member_view;

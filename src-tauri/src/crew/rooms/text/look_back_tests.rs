@@ -127,7 +127,7 @@ fn one_piece_has_the_whole_request_and_the_whole_answer() {
 
 #[test]
 fn a_long_text_is_shown_around_what_is_looked_for() {
-    let long = format!("{} needle {}", "a ".repeat(3000), "b ".repeat(3000));
+    let long = format!("{}needle {}", "a ".repeat(3000), "b ".repeat(3000));
     let words = ["needle".to_string()];
     let long = [piece(shop(), user("Find it"), Some(&long))];
     let (list, _) = list_text(&crew(), &shop(), &listed(&long, &words), noon());

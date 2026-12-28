@@ -196,6 +196,15 @@ pub(super) fn said_on(ms: i64, now: i64) -> String {
     }
 }
 
+/// Since when something is new: "14:05" today, "yesterday", "Tuesday" within a week, "17 December".
+pub(super) fn since(ms: i64, now: i64) -> String {
+    match days_from(ms, now) {
+        -1 => "yesterday".to_owned(),
+        -6..=-2 => weekday(ms).to_owned(),
+        _ => said_on(ms, now),
+    }
+}
+
 /// "12 Dec at 08:00", or "12 Dec 2027 at 08:00" in another year.
 pub(super) fn date_at(ms: i64) -> String {
     date_at_from(ms, crate::ids::now_ms() as i64)
