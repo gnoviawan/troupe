@@ -146,6 +146,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Discard changes in 3 files\\?"
     timeout: 20000
+- waitForAnimationToEnd
 - takeScreenshot: discard-confirm
 - tapOn: "Discard"
 - extendedWaitUntil:

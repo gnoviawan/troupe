@@ -28,8 +28,6 @@ class ConnectMappingTest {
         assertEquals(HostCover.None, ConnectMapping.cover(shown(LinkState.Reconnecting(2), Stage.Reconnecting)))
         val offline = ConnectMapping.cover(shown(LinkState.Reconnecting(2, detail = "Relay refused (503)"), Stage.Offline)) as HostCover.Offline
         assertEquals(OfflineWhy.CantReach("Relay refused (503)"), offline.state.why)
-        assertTrue(offline.state.chats.reconnecting)
-        assertNull("archive is in the picker now", offline.state.chats.archived)
     }
 
     @Test
@@ -62,7 +60,6 @@ class ConnectMappingTest {
     fun pairingAgainIsTheOnlyNeedsYouCase() {
         val cover = ConnectMapping.cover(shown(LinkState.NeedsPairing(rejected = false))) as HostCover.Offline
         assertEquals(OfflineWhy.NeedsPairing, cover.state.why)
-        assertTrue(cover.state.chats.needsPairing)
     }
 
     @Test

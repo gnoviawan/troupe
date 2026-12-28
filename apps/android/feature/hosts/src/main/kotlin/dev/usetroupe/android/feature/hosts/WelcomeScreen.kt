@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -16,12 +17,14 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.ButtonRow
 import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.largeText
 
 /**
  * Welcome (a-welcome): what Troupe is, how a phone finds its computers, and one primary
@@ -29,17 +32,11 @@ import dev.usetroupe.android.core.design.TroupeTheme
  */
 @Composable
 fun WelcomeScreen(state: ConnectSignInUiState, onEvent: (ConnectSignInEvent) -> Unit) {
-    val colors = TroupeTheme.colors
     ConnectScaffold(
-        topBar = {
-            Spacer(Modifier.weight(1f))
-            TroupeButton(
-                onClick = { onEvent(ConnectSignInEvent.OwnServer) },
-                variant = TroupeButtonVariant.Ghost,
-                size = TroupeButtonSize.Touch,
-            ) {
-                Text(ConnectCopy.OWN_SERVER, style = TroupeTheme.typography.button, color = colors.mutedForeground, maxLines = 1)
-            }
+        title = ConnectCopy.TROUPE,
+        actions = {
+            // Its words wrap at a large text size, so the title keeps its room.
+            TroupeButton(ConnectCopy.OWN_SERVER, { onEvent(ConnectSignInEvent.OwnServer) }, Modifier.widthIn(max = 180.dp), variant = TroupeButtonVariant.Ghost, size = TroupeButtonSize.Phone)
         },
         footer = { WelcomeFooter(state, onEvent) },
     ) {
@@ -51,13 +48,17 @@ fun WelcomeScreen(state: ConnectSignInUiState, onEvent: (ConnectSignInEvent) -> 
         Spacer(Modifier.height(10.dp))
         ConnectBody(ConnectCopy.WELCOME_BODY)
         Spacer(Modifier.height(32.dp))
-        GateCard {
-            ConnectLabel(ConnectCopy.HOW_IT_WORKS, heading = true)
-            StepList(ConnectCopy.HOW_IT_WORKS_STEPS)
-        }
+        ConnectLabel(ConnectCopy.HOW_IT_WORKS, Modifier.padding(bottom = 12.dp), heading = true)
+        StepList(ConnectCopy.HOW_IT_WORKS_STEPS)
         Spacer(Modifier.weight(1f))
         Spacer(Modifier.height(16.dp))
     }
+}
+
+@Composable
+private fun WaitingButtons(onEvent: (ConnectSignInEvent) -> Unit) {
+    TroupeButton(ConnectCopy.REOPEN, { onEvent(ConnectSignInEvent.ContinueToGithub) }, variant = TroupeButtonVariant.Secondary, size = TroupeButtonSize.Phone)
+    TroupeButton(ConnectCopy.CANCEL, { onEvent(ConnectSignInEvent.CancelSignIn) }, variant = TroupeButtonVariant.Ghost, size = TroupeButtonSize.Phone)
 }
 
 @Composable
@@ -69,12 +70,13 @@ private fun WelcomeFooter(state: ConnectSignInUiState, onEvent: (ConnectSignInEv
             text = state.error,
             style = type.body,
             color = colors.destructive,
-            modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+            modifier = Modifier.padding(horizontal = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
         )
     }
     if (state.error == null && state.stage == ConnectGateStage.WaitingInBrowser) {
+        val under = largeText()
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -85,19 +87,9 @@ private fun WelcomeFooter(state: ConnectSignInUiState, onEvent: (ConnectSignInEv
                 color = colors.mutedForeground,
                 modifier = Modifier.weight(1f),
             )
-            TroupeButton(
-                text = ConnectCopy.REOPEN,
-                onClick = { onEvent(ConnectSignInEvent.ContinueToGithub) },
-                variant = TroupeButtonVariant.Secondary,
-                size = TroupeButtonSize.Touch,
-            )
-            TroupeButton(
-                text = ConnectCopy.CANCEL,
-                onClick = { onEvent(ConnectSignInEvent.CancelSignIn) },
-                variant = TroupeButtonVariant.Ghost,
-                size = TroupeButtonSize.Touch,
-            )
+            if (!under) WaitingButtons(onEvent)
         }
+        if (under) ButtonRow { WaitingButtons(onEvent) }
     } else {
         val busy = state.error == null && state.stage == ConnectGateStage.SigningIn
         GateButton(

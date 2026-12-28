@@ -8,8 +8,6 @@ import dev.usetroupe.android.core.data.composer.chatsToRead
 import dev.usetroupe.android.core.data.composer.composePrompt
 import dev.usetroupe.android.core.data.composer.promptTitleText
 import dev.usetroupe.android.core.data.composer.resendPrompt
-import dev.usetroupe.android.core.data.domain.AccountsState
-import dev.usetroupe.android.core.data.domain.ChatLimit
 import dev.usetroupe.android.core.data.connectors.ANSWERED_ELSEWHERE
 import dev.usetroupe.android.core.data.connectors.ANSWERED_ELSEWHERE_WHY
 import dev.usetroupe.android.core.data.connectors.InstallAnswer
@@ -21,6 +19,8 @@ import dev.usetroupe.android.core.data.connectors.RestartCheck
 import dev.usetroupe.android.core.data.connectors.answeredElsewhere
 import dev.usetroupe.android.core.data.connectors.problem
 import dev.usetroupe.android.core.data.connectors.words
+import dev.usetroupe.android.core.data.domain.AccountsState
+import dev.usetroupe.android.core.data.domain.ChatLimit
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.ControlPick
@@ -33,8 +33,8 @@ import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.PromptError
 import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QuestionCard
-import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.QuestionResult
+import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SessionControls
@@ -73,6 +73,8 @@ import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
 import dev.usetroupe.android.feature.chat.composer.ComposerSheet
 import dev.usetroupe.android.feature.chat.composer.ComposerUiState
+import dev.usetroupe.android.feature.chat.composer.ElicitationEvent
+import dev.usetroupe.android.feature.chat.composer.ElicitationForm
 import dev.usetroupe.android.feature.chat.composer.InstallAsk
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.feature.chat.composer.ModelPickerState
@@ -80,8 +82,6 @@ import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
 import dev.usetroupe.android.feature.chat.composer.PermissionAnswer
 import dev.usetroupe.android.feature.chat.composer.PermissionKind
 import dev.usetroupe.android.feature.chat.composer.QuestionEvent
-import dev.usetroupe.android.feature.chat.composer.ElicitationEvent
-import dev.usetroupe.android.feature.chat.composer.ElicitationForm
 import dev.usetroupe.android.feature.chat.composer.answerInOwnWords
 import dev.usetroupe.android.feature.chat.composer.answers
 import dev.usetroupe.android.feature.chat.composer.ownWords
@@ -102,9 +102,9 @@ import dev.usetroupe.android.feature.chat.work.ChatWorkUiState
 import dev.usetroupe.android.feature.chat.work.FileDiffUiState
 import dev.usetroupe.android.feature.chat.work.SubagentStatus
 import dev.usetroupe.android.feature.chat.work.WorkEvent
-import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
 import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
 import dev.usetroupe.android.feature.hosts.ReconnectEscalation
+import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
 import dev.usetroupe.android.nav.LastPlaceStore
 import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
@@ -1675,7 +1675,7 @@ class ChatViewModel(
         ws.readyAgent(id)?.let { return it }
         val chat = chatOf(ws, id)
         val failure = when (val result = chat?.let { ws.reopen(it) }) {
-            null -> "This chat is not on the host any more."
+            null -> "This chat is not on the computer any more."
             is ReopenResult.AlreadyLive -> return result.agentId
             is ReopenResult.Reopened -> return result.agentId.also { startedWith(ws, chat?.agentConfigId, result.connectors) }
             is ReopenResult.ReadOnly -> READ_ONLY

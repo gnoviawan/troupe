@@ -16,6 +16,7 @@ import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.feature.chat.composer.BannerAction
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
@@ -650,7 +651,7 @@ class SendFeedbackTest {
         assertEquals("npx not found", launcher.banner?.body)
         assertTrue(launcher.canLaunch)
 
-        phone.launcher.onEvent(LauncherEvent.BannerActionTapped("Retry"))
+        phone.launcher.onEvent(LauncherEvent.BannerActionTapped(BannerAction.TryAgain))
         runCurrent()
         assertEquals("Retry sends what came back", 2, ws.newChats.size)
     }

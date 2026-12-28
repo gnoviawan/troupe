@@ -90,6 +90,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Remove Firefox on Linux\\?"
     timeout: 10000
+- waitForAnimationToEnd
 - tapOn: "Remove"
 - extendedWaitUntil:
     notVisible: "(?s).*Firefox on Linux.*"

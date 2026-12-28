@@ -91,8 +91,17 @@ class RoutesTest {
             .filter { Route::class.java.isAssignableFrom(it) && !it.isInterface }
         assertTrue(screens.size >= 25)
         assertEquals(emptyList<Class<*>>(), screens - Route.screens.map { it.type }.toSet())
+        assertEquals("a screen without a line in the list above", emptySet<Class<*>>(), Route.screens.map { it.type }.toSet() - saved.map { it.route::class.java }.toSet())
         val names = Route.screens.map { it.name }
         assertEquals("one name, one screen", names.distinct(), names)
+    }
+
+    @Test
+    fun theTabsAreSavedOneAfterTheOther() {
+        val nav = TabStacks.Initial.openChat("c1").show(Tab.Files).edit { it + FilesRoute.FileSearch }.compose()
+        val list = listOf("Chats", "#Chats", "tab:Chats", "#Terminal", "tab:Terminal", "#Files", "tab:Files", "file-search", "#GitHub", "tab:GitHub", "#<Files", "tab:Chats", "chat:c1")
+        assertEquals(list, TabStacks.encode(nav))
+        assertEquals(nav, TabStacks.decode(list))
     }
 
     @Test

@@ -92,12 +92,12 @@ object BugReportText {
         details("Phone connection log", phone.connectionLog)
         appendLine()
         when {
-            host == null -> appendLine("_The computer's diagnostics were unavailable, so no host log tail is attached._")
+            host == null -> appendLine("_The computer's diagnostics were unavailable, so no log tail is attached._")
             host.logAvailable -> details(
                 if (host.logTruncated) "termul.log tail (truncated to its byte bound)" else "termul.log tail",
                 host.logTail,
             )
-            else -> appendLine("_The host log (termul.log) was unavailable, so no log tail is attached._")
+            else -> appendLine("_The log (termul.log) was unavailable, so no log tail is attached._")
         }
     }
 

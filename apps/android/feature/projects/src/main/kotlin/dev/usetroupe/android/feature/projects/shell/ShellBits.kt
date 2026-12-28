@@ -3,15 +3,11 @@ package dev.usetroupe.android.feature.projects.shell
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,40 +17,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.takeOrElse
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.TroupeDurations
-import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.TroupeTypography
-import dev.usetroupe.android.core.design.troupeShadow
-
-/**
- * Small shell-only pieces, built here because :core:design has no equivalent yet.
- */
-
-/** The pressed fill of a plain row. */
-@Composable
-fun pressedRowFill(interactionSource: InteractionSource): Color {
-    val pressed by interactionSource.collectIsPressedAsState()
-    return animateColorAsState(
-        if (pressed) TroupeTheme.colors.secondary else Color.Transparent,
-        tween(TroupeDurations.PRESS),
-        label = "row-fill",
-    ).value
-}
 
 /** The one word a computer's state says to a screen reader. */
 val HostStatus.word: String
@@ -71,42 +42,13 @@ val HostStatus.word: String
  */
 internal object ShellText {
     private val base = TroupeTypography.Default
-    val rowTitle: TextStyle = base.row.copy(fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium)
     val meta: TextStyle = base.row.copy(fontSize = 13.sp, lineHeight = 18.sp)
     val pill: TextStyle = base.row.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
     val sectionLabel: TextStyle = base.row.copy(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
     val chip: TextStyle = base.row.copy(fontSize = 14.sp, lineHeight = 20.sp)
     val chipOn: TextStyle = chip.copy(fontWeight = FontWeight.Medium)
-    val chipCount: TextStyle = base.numeric.copy(fontSize = 12.sp, lineHeight = 16.sp)
     val tab: TextStyle = base.row.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
     val badge: TextStyle = base.numeric.copy(fontSize = 10.5.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold)
-    val barTitle: TextStyle = base.row.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium)
-    val body: TextStyle = base.body.copy(lineHeight = 22.sp)
-}
-
-/** `.list` / `.b-grp`: a 16dp card of rows. */
-val ShellCardShape: Shape = RoundedCornerShape(16.dp)
-
-/**
- * The mockup's `--s-card` surface: [fill] (the `card` token when unspecified) with the card shadow.
- * Dark draws it as a 0.5dp `border` ring, light as the layered card shadow (the `composer` token).
- */
-fun Modifier.shellCard(shape: Shape = ShellCardShape, fill: Color = Color.Unspecified): Modifier = composed {
-    val colors = TroupeTheme.colors
-    val surface = troupeShadow(TroupeTheme.shadows.composer, shape, fill = fill.takeOrElse { colors.card })
-    if (colors.isDark) surface.border(TroupeHairline.Thin, colors.border, shape) else surface
-}
-
-/** A 0.5dp `border` hairline between rows, starting [start] in from the leading edge. */
-@Composable
-fun ShellHairline(start: Dp) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = start)
-            .height(TroupeHairline.Thin)
-            .background(TroupeTheme.colors.border),
-    )
 }
 
 /** `.needs`: the warning word on a 10% warning wash with its 6dp dot. Never a filled badge. */
@@ -126,12 +68,6 @@ fun NeedsYouPill(text: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** The dimmed middle dot between meta segments (`.sep`). */
-@Composable
-fun MetaDot() {
-    Text(text = "·", style = ShellText.meta, color = TroupeTheme.colors.mutedForeground.copy(alpha = 0.5f))
-}
-
 /**
  * The fill of a pick-one sheet row: `foreground` at 10% while pressed or [selected]. The neutral
  * selection; never a tick.
@@ -145,36 +81,4 @@ fun selectableRowFill(selected: Boolean, interactionSource: InteractionSource): 
         tween(TroupeDurations.QUICK),
         label = "pick-row-fill",
     ).value
-}
-
-/** `.sh`: a section label over a card. */
-@Composable
-fun ShellSectionLabel(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text = text,
-        style = ShellText.sectionLabel,
-        color = TroupeTheme.colors.mutedForeground,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 6.dp).semantics { heading() },
-    )
-}
-
-/** A muted line in the middle of the free space: an empty folder, an empty search. */
-@Composable
-internal fun CenteredNote(text: String, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize().padding(horizontal = 32.dp), contentAlignment = Alignment.Center) {
-        Text(text = text, style = TroupeTheme.typography.body, color = TroupeTheme.colors.mutedForeground, textAlign = TextAlign.Center)
-    }
-}
-
-/** A muted line of sheet copy. */
-@Composable
-internal fun SheetNote(text: String) {
-    Text(
-        text = text,
-        style = TroupeTheme.typography.body,
-        color = TroupeTheme.colors.mutedForeground,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-    )
 }

@@ -9,7 +9,7 @@
 #   agent writes `[ANSWERED elicitation accept]`.
 # - `[ASK:plan]` asks to leave plan mode with the plan as its input (V13): the card shows its steps, the
 #   sheet all of it, and Start asks once more before the agent edits without asking.
-# - Chat menu opens the chat menu (J1); Delete chat asks "Delete this chat?" in a sheet (J2),
+# - Chat menu opens the chat menu (J1); Delete chat asks whether to delete it in a sheet (J2),
 #   and Cancel keeps the chat.
 # - The server stops: after the reconnect escalation the open chat says its computer is
 #   offline (I6). The server starts again and Try again brings the chat back.
@@ -170,12 +170,13 @@ onFlowComplete:
 - takeScreenshot: chat-menu
 - tapOn: "Delete chat"
 - extendedWaitUntil:
-    visible: "Delete this chat?"
+    visible: "Delete .*\\?"
     timeout: 5000
+- waitForAnimationToEnd
 - takeScreenshot: delete-confirm
 - tapOn: "Cancel"
 - extendedWaitUntil:
-    notVisible: "Delete this chat?"
+    notVisible: "Delete .*\\?"
     timeout: 5000
 - assertVisible: "Chat menu"
 

@@ -97,7 +97,7 @@ fun askingLine(request: PermissionRequest, project: String?): String? {
 private const val REJECT = "Reject"
 internal const val SENDING = "Sending…"
 private const val BROWSER_ALLOW = "Allow"
-private const val BROWSER_DENY = "Not now"
+private const val BROWSER_DENY = "Reject"
 
 /** An agent's own name for it ("Always allow all npm commands") is on the confirm that follows. */
 internal const val ALWAYS_LABEL = "Always"

@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -35,6 +36,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.PAGE_HEADER
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeRadii
@@ -121,7 +123,7 @@ fun ScopeHeader(scope: ScopeUi, onOpen: () -> Unit, modifier: Modifier = Modifie
     var dropped by remember { mutableStateOf(false) }
     if (scope.link == ScopeLink.Reconnecting || scope.link == ScopeLink.Offline) dropped = true
     Row(
-        modifier.fillMaxWidth().heightIn(min = TroupeLayout.PageHeaderTwoLines).padding(start = TroupeLayout.TextEdge - PRESS_INSET, end = 8.dp),
+        modifier.testTag(PAGE_HEADER).fillMaxWidth().heightIn(min = TroupeLayout.PageHeaderTwoLines).padding(start = TroupeLayout.TextEdge - PRESS_INSET, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(

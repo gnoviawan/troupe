@@ -4,11 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.domain.ProjectsState
+import dev.usetroupe.android.core.data.workspace.FileNameResults
 import dev.usetroupe.android.core.data.workspace.FsEntry
 import dev.usetroupe.android.core.data.workspace.GitCommit
 import dev.usetroupe.android.core.data.workspace.GitCommitDetail
 import dev.usetroupe.android.core.data.workspace.TextResults
-import dev.usetroupe.android.core.data.workspace.FileNameResults
 import dev.usetroupe.android.core.data.workspace.WorkspaceApi
 import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
@@ -518,7 +518,7 @@ class FilesViewModel(
 
     /** A branch change rewrites the checkout: the folder, Git and every open file read again. */
     private fun afterBranch() {
-        model.update { m -> m.copy(files = m.files.filterValues { it.editor?.save == SaveState.Dirty }) }
+        model.update { m -> m.copy(files = m.files.filterValues { it.editor?.save == SaveState.Dirty || it.editor?.save == SaveState.Saving }) }
         reload()
     }
 
@@ -586,10 +586,13 @@ class FilesViewModel(
             FileViewEvent.Save -> save(path, closeAfter = false)
             FileViewEvent.CloseEditor -> {
                 val editor = doc.editor ?: return
-                if (editor.save == SaveState.Dirty || editor.conflict != null) {
-                    updateEditor(path) { it.copy(confirmLeave = true) }
-                } else {
-                    updateFile(path) { it.copy(editor = null) }
+                val saving = editor.save == SaveState.Saving
+                when {
+                    // The page goes when the save has landed: one that fails still has the text here.
+                    // A second Back asks, so a computer that does not answer holds nobody.
+                    saving && !editor.closeAfterSave -> updateEditor(path) { it.copy(closeAfterSave = true) }
+                    saving || editor.save == SaveState.Dirty || editor.conflict != null -> updateEditor(path) { it.copy(confirmLeave = true) }
+                    else -> updateFile(path) { it.copy(editor = null) }
                 }
             }
             FileViewEvent.SaveAndClose -> {
@@ -656,7 +659,7 @@ class FilesViewModel(
             val body = FileBody.Text(text, FilesMapping.language(path), FilesMapping.isMarkdown(path))
             when {
                 editor == null -> doc.copy(body = body, hash = hash ?: doc.hash)
-                editor.closeAfterSave -> doc.copy(body = body, hash = hash ?: editor.baseHash, editor = null)
+                editor.closeAfterSave && editor.draft == text -> doc.copy(body = body, hash = hash ?: editor.baseHash, editor = null)
                 else -> doc.copy(
                     body = body,
                     hash = hash ?: editor.baseHash,
@@ -1077,7 +1080,7 @@ class FilesViewModel(
             q.isEmpty() || c.subject.contains(q, true) || c.author.contains(q, true) || c.hash.startsWith(q, true) || c.shortHash.startsWith(q, true)
         }.map { c ->
             val (labels, head) = FilesMapping.refs(c.refs)
-            CommitRowUi(c.hash, c.shortHash, c.subject, c.author, FilesMapping.shortAgo(c.date, now), labels, head)
+            CommitRowUi(c.hash, c.shortHash, c.subject, c.author, FilesMapping.gitTime(c.date, now), labels, head)
         }
         val full = all != null && all.size >= h.limit
         return HistoryUiState(
@@ -1115,7 +1118,7 @@ class FilesViewModel(
             subject = subject,
             body = body,
             author = log?.author ?: detail?.authorEmail?.substringBefore('@').orEmpty(),
-            time = log?.let { FilesMapping.shortAgo(it.date, clock()) }?.let { if (it == "now") "just now" else "$it ago" }.orEmpty(),
+            time = log?.let { FilesMapping.gitTime(it.date, clock()) }.orEmpty(),
             parent = detail?.parents?.firstOrNull(),
             files = files,
             filesTruncated = detail?.filesTruncated == true,

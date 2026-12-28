@@ -1,11 +1,11 @@
 package dev.usetroupe.android.ui
 
-import dev.usetroupe.android.core.terminal.TerminalKey
-import dev.usetroupe.android.core.terminal.TerminalLinkState
-import dev.usetroupe.android.core.terminal.TerminalStatus
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.model.ProjectId
+import dev.usetroupe.android.core.terminal.TerminalKey
+import dev.usetroupe.android.core.terminal.TerminalLinkState
+import dev.usetroupe.android.core.terminal.TerminalStatus
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.feature.projects.shell.HostEntry
@@ -283,7 +283,7 @@ class TerminalViewModelTest {
         val saved = vm.snapshots.value.snapshots.single()
         assertEquals("Before the migration", saved.name)
         assertEquals(listOf("dev server"), saved.terminalNames)
-        assertEquals("Today 12:00", saved.whenLabel)
+        assertEquals("now", saved.whenLabel)
         assertEquals(1, vm.snapshots.value.openTerminals)
         assertEquals(listOf("dev server"), vm.snapshots.value.runningNames)
 

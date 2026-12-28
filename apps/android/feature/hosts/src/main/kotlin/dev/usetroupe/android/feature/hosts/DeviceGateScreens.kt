@@ -75,6 +75,8 @@ fun DevicePendingScreen(state: DevicePendingUiState, onEvent: (DevicePendingEven
             }
         }
         DevicePendingStatus.Rejected -> ConnectScaffold(
+            title = state.hostName,
+            line = ConnectCopy.NOT_CONNECTED,
             footer = {
                 ButtonRow {
                     TroupeButton(ConnectCopy.ASK_AGAIN, { onEvent(DevicePendingEvent.PairAgain) }, size = TroupeButtonSize.Phone)
@@ -82,7 +84,7 @@ fun DevicePendingScreen(state: DevicePendingUiState, onEvent: (DevicePendingEven
                 }
             },
         ) {
-            Spacer(Modifier.height(48.dp))
+            Spacer(Modifier.height(28.dp))
             IconTile(TroupeIcons.ShieldAlert)
             Spacer(Modifier.height(20.dp))
             ConnectHeading(
@@ -106,6 +108,8 @@ private fun PendingWaiting(state: DevicePendingUiState, onEvent: (DevicePendingE
     val code = state.approvalCode
     val grouped = code?.let(HostsLogic::formatApprovalCode)
     ConnectScaffold(
+        title = state.hostName,
+        line = ConnectCopy.NOT_CONNECTED,
         footer = {
             ButtonRow {
                 if (code != null) SecondaryButton(ConnectCopy.APPROVE_ANOTHER_WAY) { onEvent(DevicePendingEvent.ApproveAnotherWay) }
@@ -184,6 +188,8 @@ private fun ElapsedSince(sinceMs: Long) {
 @Composable
 fun RemotePolicyOffScreen(state: RemotePolicyOffUiState, onEvent: (RemotePolicyOffEvent) -> Unit) {
     ConnectScaffold(
+        title = state.hostName,
+        line = ConnectCopy.NOT_CONNECTED,
         footer = {
             ButtonRow {
                 TroupeButton(ConnectCopy.USE_ANOTHER_COMPUTER, { onEvent(RemotePolicyOffEvent.UseAnotherComputer) }, size = TroupeButtonSize.Phone)

@@ -13,7 +13,10 @@ import dev.usetroupe.android.feature.projects.files.GitHelp
 import dev.usetroupe.android.feature.projects.files.GitTrouble
 import dev.usetroupe.android.feature.projects.files.GitWord
 import dev.usetroupe.android.feature.projects.files.Tick
+import java.time.ZoneOffset
+import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -211,6 +214,9 @@ class FilesMappingTest {
         assertTrue((FilesMapping.body("a.md", WorkspaceResult.Ok("# a")) as FileBody.Text).markdown)
         val big = FilesMapping.body("a.log", WorkspaceResult.Failed(WorkspaceCodes.FILE_TOO_LARGE, "too large"))
         assertEquals("This file is too large to preview", (big as FileBody.Unsupported).headline)
+        assertFalse("trying again does not make it smaller", big.canRetry)
+        val lost = FilesMapping.body("a.log", WorkspaceResult.Failed(WorkspaceCodes.UNREACHABLE, "The computer did not answer."))
+        assertTrue((lost as FileBody.Unsupported).canRetry)
         assertEquals("kotlin", FilesMapping.language("A.kt"))
     }
 
@@ -222,10 +228,10 @@ class FilesMappingTest {
     }
 
     @Test
-    fun shortAgoReadsTheCommitDate() {
+    fun aCommitsTimeReadsLikeAChats() {
         val now = java.time.OffsetDateTime.parse("2026-12-20T12:00:00+00:00").toInstant().toEpochMilli()
-        assertEquals("2h", FilesMapping.shortAgo("2026-12-20T10:00:00+00:00", now))
-        assertEquals("3d", FilesMapping.shortAgo("2026-12-17T12:00:00+00:00", now))
-        assertEquals("", FilesMapping.shortAgo("not a date", now))
+        assertEquals("2h", FilesMapping.gitTime("2026-12-20T10:00:00+00:00", now, ZoneOffset.UTC, Locale.UK))
+        assertEquals("Thu", FilesMapping.gitTime("2026-12-17T12:00:00+00:00", now, ZoneOffset.UTC, Locale.UK))
+        assertEquals("", FilesMapping.gitTime("not a date", now))
     }
 }

@@ -47,6 +47,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.ListRow
+import dev.usetroupe.android.core.design.PageLoading
+import dev.usetroupe.android.core.design.PageNote
 import dev.usetroupe.android.core.design.RowWeight
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
@@ -68,12 +70,12 @@ internal fun FilesTree(tree: TreeUiState, canWrite: Boolean, onEvent: (FilesEven
         if (tree.crumbs.size > 1) Crumbs(tree.crumbs, onGoTo = { onEvent(FilesEvent.GoTo(it)) })
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (val phase = tree.phase) {
-                LoadPhase.Loading -> FilesLoading()
-                LoadPhase.NoProject -> FilesEmpty("No project", "Pick a project to see its files.")
-                is LoadPhase.Failed -> FilesFailed(phase.message, onRetry = { onEvent(FilesEvent.Refresh) })
+                LoadPhase.Loading -> PageLoading("Loading")
+                LoadPhase.NoProject -> PageNote("Pick a project to see its files.", title = "No project")
+                is LoadPhase.Failed -> PageNote(phase.message, title = "Couldn't read this", action = "Try again", live = true) { onEvent(FilesEvent.Refresh) }
                 LoadPhase.Ready ->
                     if (tree.rows.isEmpty() && tree.creating == null) {
-                        FilesEmpty("This folder is empty", null)
+                        PageNote("This folder is empty.")
                     } else {
                         FileList(tree = tree, canWrite = canWrite, onEvent = onEvent)
                     }
