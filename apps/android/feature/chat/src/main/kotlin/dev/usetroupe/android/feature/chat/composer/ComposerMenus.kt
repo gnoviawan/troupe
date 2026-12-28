@@ -2,17 +2,19 @@ package dev.usetroupe.android.feature.chat.composer
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -402,27 +404,29 @@ internal fun AttachmentStrip(attachments: List<PendingAttachment>, notice: Strin
 
 @Composable
 private fun AttachmentChip(attachment: PendingAttachment, enabled: Boolean, onOpen: () -> Unit, onRemove: () -> Unit) {
-    // The remove button sits on the corner, small enough that a tap on the middle of a photo opens it.
+    // Remove is on the corner. Its target goes out to the next file and not to the middle of this one, where a tap opens it.
     Box {
-        Box(Modifier.padding(top = 12.dp, end = 8.dp)) {
+        Box(Modifier.padding(top = 12.dp, end = 20.dp)) {
             when (val sent = remember(attachment) { attachment.sent() }) {
                 is SentAttachment.Image -> PhotoChip(attachment.name, sent.media.url, onOpen)
                 is SentAttachment.TextFile, is SentAttachment.Video -> FileChip(attachment.name, detailOf(attachment), onOpen)
                 is SentAttachment.Audio, is SentAttachment.File -> FileChip(attachment.name, detailOf(attachment), onOpen = null)
             }
         }
+        val press = remember { MutableInteractionSource() }
         Box(
             Modifier
                 .align(Alignment.TopEnd)
-                .offset(x = 4.dp)
-                .size(32.dp)
-                .clickable(enabled = enabled, role = Role.Button, onClick = onRemove)
+                .size(44.dp)
+                .clickable(press, indication = null, enabled = enabled, role = Role.Button, onClick = onRemove)
                 .semantics { contentDescription = "Remove ${attachment.name}" }
                 .testTag("composer-attachment-remove"),
-            contentAlignment = Alignment.Center,
         ) {
             val colors = TroupeTheme.colors
-            Box(Modifier.size(20.dp).background(colors.foreground, CircleShape), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.padding(start = 10.dp, top = 6.dp).size(20.dp).clip(CircleShape).background(colors.foreground).indication(press, LocalIndication.current),
+                contentAlignment = Alignment.Center,
+            ) {
                 Icon(TroupeIcons.X, contentDescription = null, tint = colors.background, modifier = Modifier.size(12.dp))
             }
         }
