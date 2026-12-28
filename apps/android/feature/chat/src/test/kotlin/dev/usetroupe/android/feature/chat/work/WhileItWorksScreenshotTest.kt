@@ -62,6 +62,8 @@ abstract class WhileItWorksScreenshots(private val look: String, private val dar
         )
     }
 
+    private val bypass = "exit-plan-bypass" to "Yes, and bypass permissions"
+
     private val running = List(2) { SubagentRowState("s$it", if (it == 0) "Read the upload tests" else "Find who calls the route", SubagentStatus.Running, detail = "Reading upload.spec.ts", elapsedMs = 48_000, canStop = true) }
 
     private fun show(name: String, work: ChatWorkUiState, composer: ComposerUiState = ComposerFakes.working, sheet: WorkTab? = null, writing: Boolean = false, before: () -> Unit = {}) {
@@ -103,7 +105,12 @@ abstract class WhileItWorksScreenshots(private val look: String, private val dar
 
     @Test fun planWhole() = show("d-plan_whole", turn, ComposerFakes.planAsked.copy(sheet = ComposerSheet.Command("perm-plan")))
 
-    @Test fun planStart() = show("d-plan_start", turn, ComposerFakes.planAsked.copy(sheet = ComposerSheet.ConfirmAlways("perm-plan", "acceptEdits", "Yes, and auto-accept edits", "Ready to code?")))
+    @Test fun planStart() = show("d-plan_start", turn, ComposerFakes.planAsked.copy(sheet = ComposerSheet.ConfirmAlways("perm-plan", "exit-plan-accept-edits", "Yes, auto-accept edits", "Ready to code?")))
+
+    /** The answers of a chat whose agent may also go on without ever asking: the last one has a row of its own. */
+    @Test fun planWithMoreAnswers() = show("d-plan_answers", turn, ComposerFakes.planAsked("exit-plan-auto" to "Yes, and use auto mode", bypass))
+
+    @Test fun planNeverAsks() = show("d-plan_never-asks", turn, ComposerFakes.planAsked(bypass).copy(sheet = ComposerSheet.ConfirmAlways("perm-plan", bypass.first, bypass.second, "Ready to code?")))
 
     @Test fun requestOverTheQueue() = show("d-long", turn, ComposerFakes.approval.copy(queue = ComposerFakes.waiting(3).queue))
 

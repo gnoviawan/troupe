@@ -9,6 +9,7 @@ import dev.usetroupe.android.core.data.connectors.ConnectorStatus
 import dev.usetroupe.android.core.data.connectors.ConnectorsState
 import dev.usetroupe.android.core.data.connectors.HostConnectors
 import dev.usetroupe.android.core.data.connectors.KeyEdit
+import dev.usetroupe.android.core.data.connectors.LaunchEdit
 import dev.usetroupe.android.core.data.connectors.Typed
 import dev.usetroupe.android.core.data.connectors.authorization
 import dev.usetroupe.android.core.data.connectors.changed
@@ -95,10 +96,11 @@ class ConnectorPagesViewModel(
                     connector,
                     status = facts.statuses[connector.id],
                     logo = facts.logos[connector.id]?.dataUri,
-                    signIn = when (signIn?.inBrowser) {
-                        null -> SignInStep.None
-                        false -> SignInStep.Opening
-                        true -> SignInStep.InBrowser
+                    signIn = when {
+                        signIn == null -> SignInStep.None
+                        signIn.finishing -> SignInStep.Finishing
+                        signIn.inBrowser -> SignInStep.InBrowser
+                        else -> SignInStep.Opening
                     },
                     works = ConnectorsMapping.worksWith(connector, agents.entries, agents.known),
                 )
@@ -203,10 +205,8 @@ class ConnectorPagesViewModel(
         return true
     }
 
-    /** What was typed goes with the page. */
-    fun leaveForm() {
-        open.value = null
-    }
+    /** The page of the form of [id] is gone, null for a new link, and what was typed goes with it. */
+    fun leaveForm(id: String?) = open.update { now -> now.takeUnless { it?.place?.editing?.id == id } }
 
     fun onForm(event: FormEvent) {
         when (event) {
@@ -227,7 +227,10 @@ class ConnectorPagesViewModel(
         val form = now.form
         if (form.saving || form.review != null) return
         val before = now.place.editing
-        val address = webAddress(form.address)
+        val saved = before?.launch as? ConnectorLaunch.Remote
+        // An address that stays as it is may be one the phone would not take, unless a new key goes there.
+        val same = saved?.url?.takeIf { it == form.address && (form.key.isBlank() || webAddress(it) is Typed.Ok) }
+        val address = if (same != null) Typed.Ok(same) else webAddress(form.address)
         val key = authorization(form.key)
         val name = form.name.trim().ifEmpty { form.nameHint.orEmpty() }
         val nameProblem = when {
@@ -240,7 +243,6 @@ class ConnectorPagesViewModel(
             return
         }
         val typed = key.value
-        val saved = before?.launch as? ConnectorLaunch.Remote
         val launch = saved?.changed(
             address.value,
             when {
@@ -249,12 +251,9 @@ class ConnectorPagesViewModel(
                 else -> KeyEdit.Keep
             },
         ) ?: linkTo(address.value, typed)
+        // Only the name, which starts nothing and sends nothing.
+        if (launch == saved) return if (name == before?.name) close() else save(now.copy(launch = null, name = name))
         val ready = now.copy(launch = launch, name = name)
-        if (launch == saved) {
-            // Only the name, which starts nothing and sends nothing.
-            open.value = ready
-            return if (name == before?.name) close() else save(ready)
-        }
         val computer = computer.value?.name ?: "the computer"
         val review = launch.review()
         open.value = ready.copy(
@@ -275,12 +274,15 @@ class ConnectorPagesViewModel(
     }
 
     private fun save(now: Open) {
-        val launch = now.launch ?: return
         val place = now.place
         open.value = now.copy(form = now.form.copy(saving = true, review = now.form.review?.copy(saving = true, problem = null)))
         viewModelScope.launch {
             val before = place.editing
-            val result = if (before == null) place.connectors.list.add(now.name, launch) else place.connectors.list.edit(before.id, now.name, launch)
+            val result = if (before == null) {
+                place.connectors.list.add(now.name, checkNotNull(now.launch))
+            } else {
+                place.connectors.list.edit(before.id, now.name.takeIf { it != before.name }, now.launch?.let { LaunchEdit(before.launch, it) })
+            }
             val mine = open.value?.place === place
             when (result) {
                 is ConnectorSave.Saved -> {
@@ -290,6 +292,15 @@ class ConnectorPagesViewModel(
                 ConnectorSave.Gone -> {
                     shared.say(place.workspace, "${now.name} was removed on another device.")
                     if (mine) close()
+                }
+                ConnectorSave.Changed -> {
+                    val words = "${now.name} changed on another device meanwhile. This is what it has now. Make your change again."
+                    if (mine && before != null && startEdit(before.id)) {
+                        open.update { it?.copy(form = it.form.copy(name = if (now.name == before.name) it.form.name else now.name, problem = words)) }
+                    } else {
+                        shared.say(place.workspace, "Couldn't save ${now.name}. It changed on another device.", error = true)
+                        if (mine) close()
+                    }
                 }
                 is ConnectorSave.Failed -> {
                     val words = "${computer.value?.name ?: "The computer"} did not save it. Try again."

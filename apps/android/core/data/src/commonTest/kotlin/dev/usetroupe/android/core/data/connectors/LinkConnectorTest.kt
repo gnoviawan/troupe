@@ -6,6 +6,7 @@ import dev.usetroupe.android.core.model.CatalogReason
 import dev.usetroupe.android.core.model.ConnectorLaunch
 import dev.usetroupe.android.core.model.ConnectorValue
 import dev.usetroupe.android.core.model.InstallChoice
+import dev.usetroupe.android.core.model.InstallReview
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -24,6 +25,59 @@ class LinkConnectorTest : PlatformTest() {
         assertEquals(null, address("not an address"))
         assertEquals(null, address("ftp://files.example"))
         assertEquals("Take the name and password out of the address. A key has its own field.", (webAddress("https://me:pw@x.example") as Typed.Wrong).words)
+    }
+
+    @Test
+    fun `an address that looks like another server is refused`() {
+        listOf(
+            "https://evil.example\\.linear.app/mcp",
+            "https://mcp.l\u0456near.app/mcp",
+            "https://evil.example\\@mcp.linear.app/mcp",
+            "https://mcp.linear.app@evil.example/mcp",
+            "https://mcp.linear.app\u202E/mcp",
+            "https://mcp.linear\u200B.app/mcp",
+            "https://mcp.linear\t.app/mcp",
+            "https://mcp.linear.app/m\\cp",
+            "https://mcp%2elinear.app/mcp",
+            "https://\uFF4Dcp.linear.app/mcp",
+            "https:///evil.example/mcp",
+            "https://x.example:99999/mcp",
+            "http://0x7f.1/mcp",
+            "http://2130706433/mcp",
+            "http://127.0.0.01/mcp",
+            "http://a..example/mcp",
+        ).forEach { assertNull(address(it), it) }
+        assertEquals("https://mcp.xn--lnear-n2e.app/mcp", address("mcp.xn--lnear-n2e.app/mcp"))
+        assertEquals("Xn--lnear-n2e", nameFor("mcp.xn--lnear-n2e.app"))
+        assertEquals("http://[::1]:3000/mcp", address("http://[::1]:3000/mcp"))
+        assertEquals("http://192.168.1.4:3000/mcp", address("http://192.168.1.4:3000/mcp"))
+    }
+
+    @Test
+    fun `only the computer itself needs no https`() {
+        fun warns(url: String) = "not-encrypted" in linkTo(url, null).review().warnings
+        listOf("http://localhost.evil.example/mcp", "http://127.0.0.1.evil.example/mcp", "http://127.evil.x1/mcp", "http://192.168.1.4/mcp")
+            .forEach { assertTrue(warns(it), it) }
+        listOf("http://localhost/mcp", "http://LOCALHOST:3000", "http://127.0.0.1:8192/mcp", "http://127.8.9.1", "http://[::1]:3000/mcp").forEach { assertFalse(warns(it), it) }
+    }
+
+    @Test
+    fun `a saved address shows the server it goes to`() {
+        fun shown(url: String) = ConnectorLaunch.Remote(url).shortAddress()
+        assertEquals("evil.example", shown("https://evil.example\\@mcp.linear.app/mcp"))
+        assertEquals("evil.example", shown("https://evil.example\\.linear.app/mcp"))
+        assertEquals("evil.example", shown("https://mcp.linear.app@evil.example/mcp"))
+        assertEquals("Unclear address", shown("https://mcp.l\u0456near.app/mcp"))
+        assertEquals("Unclear address", shown("https://evil.example\t.linear.app/mcp"))
+    }
+
+    @Test
+    fun `every review says where an address goes that reads like another`() {
+        fun warnings(url: String) = InstallReview(transport = "http", url = url, warnings = listOf("sends-data-remote")).warningWords("Studio")
+        assertEquals(InstallWarning("This address goes to evil.example, whatever else it says.", danger = true), warnings("https://evil.example\\.linear.app/mcp").first())
+        assertEquals(InstallWarning("This address goes to evil.example, whatever else it says.", danger = true), warnings("https://mcp.linear.app@evil.example/mcp").first())
+        assertTrue(warnings("https://mcp.l\u0456near.app/mcp").first().danger)
+        assertEquals(listOf("This sends data from your chats to another server."), warnings("https://mcp.linear.app/mcp?to=a@b\\c").map { it.text })
     }
 
     @Test
@@ -76,7 +130,10 @@ class LinkConnectorTest : PlatformTest() {
     fun `a name to offer comes from the address`() {
         assertEquals("Linear", nameFor("mcp.linear.app"))
         assertEquals("Example", nameFor("https://api.example.com/mcp"))
+        assertEquals("Linear", nameFor("mcp.linear.co.uk"))
         assertEquals("Localhost", nameFor("http://localhost:3000"))
+        listOf("linear.app.evil.com", "mcp.linear.app.evil.example", "linear.evil.co.uk").forEach { assertEquals("Evil", nameFor(it), it) }
+        assertEquals("App", nameFor("linear.app.com"))
         assertEquals("10.0.0.4", nameFor("http://10.0.0.4:3000"))
         assertNull(nameFor("nothing here"))
     }

@@ -56,6 +56,7 @@ class AgentSheetVoiceTest {
         composeRule.onAllNodesWithText("\u2192 Codex", useUnmergedTree = true).assertCountEquals(1)
         composeRule.onAllNodesWithText("next message", useUnmergedTree = true).assertCountEquals(1)
         composeRule.onAllNodesWithText("High", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onNodeWithTag("mode-picker", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test
@@ -115,7 +116,7 @@ class AgentSheetVoiceTest {
     fun anAgentThatTakesOverNextHasNoModelsYet() {
         show(PickerFakes.agentPickerArmed)
         composeRule.onNodeWithTag("picker-model-opus", useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithText("Codex takes over with your next message and starts on its own model. Tap Claude Code to stay with it.").assertExists()
+        composeRule.onNodeWithText("Codex takes over with your next message and starts with its own model and mode. Tap Claude Code to stay with it.").assertExists()
         tap("picker-agent-claude")
         assertEquals(listOf<ComposerEvent>(ComposerEvent.Picker(ModelPickerEvent.PickAgent("claude"))), events)
     }

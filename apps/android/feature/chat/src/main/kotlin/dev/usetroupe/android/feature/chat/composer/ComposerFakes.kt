@@ -356,9 +356,9 @@ object ComposerFakes {
             toolTitle = "Ready to code?",
             agentName = "Claude Code",
             options = listOf(
-                PermissionChoice("acceptEdits", "Yes, and auto-accept edits", PermissionKind.AllowAlways),
-                PermissionChoice("default", "Yes, and manually approve edits", PermissionKind.AllowOnce),
-                PermissionChoice("plan", "No, keep planning", PermissionKind.RejectOnce),
+                PermissionChoice("exit-plan-accept-edits", "Yes, auto-accept edits", PermissionKind.AllowAlways),
+                PermissionChoice("exit-plan-default", "Yes, manually approve edits", PermissionKind.AllowOnce),
+                PermissionChoice("reject", "No, keep planning", PermissionKind.RejectOnce),
             ),
             plan = """
                 # Rate limit the upload route
@@ -374,8 +374,15 @@ object ComposerFakes {
 
                 Nothing else in the route changes.
             """.trimIndent(),
+            agentId = "claude-acp",
         ),
     )
+
+    /** The same plan from an agent that offers [modes] to go on in: its answers, by id and words. */
+    fun planAsked(vararg modes: Pair<String, String>): ComposerUiState {
+        val request = planAsked.permission!!
+        return planAsked.copy(permission = request.copy(options = modes.map { (id, name) -> PermissionChoice(id, name, PermissionKind.AllowAlways) } + request.options.drop(1)))
+    }
 
     /** [count] messages that wait, with the turn's agent taking one into it when [steer] is set. */
     fun waiting(count: Int, steer: Boolean = false): ComposerUiState {

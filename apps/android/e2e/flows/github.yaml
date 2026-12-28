@@ -131,6 +131,14 @@ appId: ${APP_ID}
     visible: "(?s).*Work on GitHub issue.*"
     timeout: 15000
 - takeScreenshot: g-handoff
+# The words would wait as alpha-app's draft and stand in the way of the flows after this one.
+- repeat:
+    times: 12
+    commands:
+      - eraseText: 80
+- extendedWaitUntil:
+    visible: "New task in alpha-app.*"
+    timeout: 10000
 # The first back closes the composer, the second returns to the issue.
 - hideKeyboard
 - pressKey: back

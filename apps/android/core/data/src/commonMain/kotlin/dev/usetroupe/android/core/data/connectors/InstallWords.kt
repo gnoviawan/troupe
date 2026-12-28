@@ -52,7 +52,10 @@ private fun line(entry: InstallReviewValue): String {
 }
 
 /** The warnings in words, the dangerous ones first. A code this app does not know still warns. */
-fun InstallReview.warningWords(computer: String): List<InstallWarning> = warnings.map { code ->
+fun InstallReview.warningWords(computer: String): List<InstallWarning> =
+    (listOfNotNull(url?.let(::misleading)?.let { InstallWarning(it, danger = true) }) + warnings.map { warning(it, computer) }).sortedByDescending { it.danger }
+
+private fun warning(code: String, computer: String): InstallWarning =
     when (code) {
         "runs-local-code" -> InstallWarning("This runs a program on $computer with your permissions.")
         "runs-inline-code" -> InstallWarning("It gives a shell code that is written in its arguments. Read every argument first.")
@@ -66,7 +69,6 @@ fun InstallReview.warningWords(computer: String): List<InstallWarning> = warning
         "from-file" -> InstallWarning("These values came from a file. You did not type them.")
         else -> InstallWarning("The computer warns about this one: $code")
     }
-}.sortedByDescending { it.danger }
 
 /** What to say after an answer that did not go through; null when it did, or when the card shows it. */
 fun InstallAnswerResult.problem(computer: String): String? = when (this) {

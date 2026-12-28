@@ -65,9 +65,7 @@ fun ConnectorsScreen(
         if (computer != null && !(none && state.canChange)) item(key = "lead") { ComputerLead(computer, ConnectorsCopy.LEAD.takeUnless { none }) }
         if (watch != null) item(key = "watch") { WatchOnlyCard(watch, onAskForAccess) }
         when (list) {
-            // Quick on a computer that is there, so nothing says "Loading".
-            ConnectorListUi.Loading -> if (computer?.status == ComputerStatus.Offline) item(key = "away") { RowNote(ConnectorsCopy.AWAY.of(computer.name)) }
-            ConnectorListUi.Unreadable -> item(key = "unreadable") { RowNote(ConnectorsCopy.UNREADABLE.of(computer?.name)) }
+            ConnectorListUi.Loading, ConnectorListUi.Unreadable -> item(key = "unknown") { WhyUnknown(state) }
             is ConnectorListUi.Ready -> {
                 items(list.rows, key = { "c:${it.id}" }) { ConnectorRow(it, state.canChange, { onOpen(it.id) }, onEvent) }
                 when {
@@ -76,6 +74,20 @@ fun ConnectorsScreen(
                 }
             }
         }
+    }
+}
+
+/** The page of one connector while the computer's list is not known: the way back, and why it is empty. */
+@Composable
+fun ConnectorUnknownScreen(state: ConnectorsUi, onBack: () -> Unit) = SettingsListFrame(ConnectorsCopy.TITLE, onBack) { item { WhyUnknown(state) } }
+
+@Composable
+private fun WhyUnknown(state: ConnectorsUi) {
+    val computer = state.computer
+    when {
+        state.list == ConnectorListUi.Unreadable -> RowNote(ConnectorsCopy.UNREADABLE.of(computer?.name))
+        computer?.status == ComputerStatus.Offline -> RowNote(ConnectorsCopy.AWAY.of(computer.name))
+        computer != null -> Coming(ConnectorsCopy.LOADING, ConnectorsCopy.WAITS.of(computer.name))
     }
 }
 
@@ -115,13 +127,17 @@ private fun statusLine(row: SettingsConnector, colors: TroupeColors): CharSequen
 /** "Sign in" or "Try again", when that helps. */
 @Composable
 internal fun RepairButton(row: SettingsConnector, onEvent: (ConnectorsEvent) -> Unit, variant: TroupeButtonVariant = TroupeButtonVariant.Secondary) {
-    val opening = row.signIn == SignInStep.Opening
+    val busy = row.signIn == SignInStep.Opening || row.signIn == SignInStep.Finishing
     when (row.status) {
         ConnectorStatus.SignInNeeded -> if (!row.isCommand) {
             TroupeButton(
-                text = if (opening) ConnectorsCopy.OPENING else ConnectorsCopy.SIGN_IN,
+                text = when (row.signIn) {
+                    SignInStep.Opening -> ConnectorsCopy.OPENING
+                    SignInStep.Finishing -> ConnectorsCopy.FINISHING
+                    else -> ConnectorsCopy.SIGN_IN
+                },
                 onClick = { onEvent(ConnectorsEvent.SignIn(row.id)) },
-                enabled = !opening,
+                enabled = !busy,
                 variant = variant,
                 size = TroupeButtonSize.PhoneSmall,
                 modifier = Modifier.semantics { contentDescription = "Sign in to ${row.name}" },

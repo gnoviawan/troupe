@@ -777,6 +777,10 @@ class FakeWorkspace(
         accountReads += provider
     }
 
+    /** The accounts the agents run on, where the phone knows it. */
+    val accountsInUse = MutableStateFlow<Map<SessionId, AccountId>>(emptyMap())
+    override fun accountOn(chatId: SessionId): Flow<AccountId?> = accountsInUse.map { it[chatId] }
+
     val limits = MutableStateFlow<Map<SessionId, ChatLimit>>(emptyMap())
     override fun limit(chatId: SessionId): Flow<ChatLimit?> = limits.map { it[chatId] }
 

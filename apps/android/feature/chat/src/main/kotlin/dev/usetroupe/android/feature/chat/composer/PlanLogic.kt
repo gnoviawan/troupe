@@ -1,6 +1,8 @@
 package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.runtime.Immutable
+import dev.usetroupe.android.core.data.domain.ModeReach
+import dev.usetroupe.android.core.data.domain.modeReach
 
 private val NUMBERED = Regex("""^(#{1,6}\s+)?\**(?:Step\s+)?(\d{1,3})[.:)]\**\s+(.+)$""")
 private val BULLET = Regex("""^[-*+]\s+(?:\[[ xX]]\s+)?(.+)$""")
@@ -38,10 +40,10 @@ private fun longestRun(found: List<MatchResult>): List<String> {
     return runs.maxByOrNull { it.size }.orEmpty()
 }
 
-/** The plan is nothing but [steps]: the card shows all of it when it shows them. */
-internal fun isOnlySteps(plan: String, steps: List<String>): Boolean = plan.lines().count { it.isNotBlank() && !it.startsWith("#") } <= steps.size
-
-/** What a tap on a button of a plan does: [start] goes on without a question for each change, [askFirst] goes on and asks. */
+/**
+ * What a tap on a button of a plan does: [start] goes on without a question for each change, [askFirst] goes on and
+ * asks. An agent that only goes on and asks has just [start].
+ */
 @Immutable
 data class PlanAnswers(
     val start: PermissionChoice?,
@@ -50,10 +52,27 @@ data class PlanAnswers(
     val others: List<PermissionChoice>,
 )
 
-/** An agent that gives one way to go on has only Start. What this app has no word for keeps the agent's name. */
-fun planAnswers(options: List<PermissionChoice>): PlanAnswers {
-    val layout = decisionLayout(options)
-    val free = layout.always
-    val once = layout.primary
-    return PlanAnswers(start = free ?: once, askFirst = once.takeIf { free != null }, notYet = layout.reject, others = layout.quiet)
+/**
+ * Start is the least that [options] let the agent do on its own, whatever comes first, and rather one that keeps the
+ * conversation. What this app has no word for keeps the agent's name.
+ */
+fun planAnswers(options: List<PermissionChoice>, agentId: String?): PlanAnswers {
+    val once = options.firstOrNull { it.kind == PermissionKind.AllowOnce }
+    val free = options.filter { it.kind == PermissionKind.AllowAlways }
+        .minWithOrNull(compareBy({ it.reach(agentId) }, { "clear context" in it.name.lowercase() }))
+    val start = free ?: once
+    val askFirst = once.takeIf { free != null }
+    val notYet = decisionLayout(options).reject
+    return PlanAnswers(start, askFirst, notYet, others = options.filter { it != start && it != askFirst && it.optionId != notYet.optionId })
+}
+
+/** How far the agent goes on its own after this answer to a plan: by the mode its id names, else by its words. */
+internal fun PermissionChoice.reach(agentId: String?): ModeReach {
+    val byId = modeReach(agentId, optionId.removePrefix("exit-plan-"))
+    return when {
+        byId != ModeReach.Unknown -> byId
+        modeReach(agentId, name) == ModeReach.NeverAsks -> ModeReach.NeverAsks
+        "accept edits" in name.lowercase() -> ModeReach.Partly
+        else -> ModeReach.Unknown
+    }
 }

@@ -13,11 +13,16 @@ import dev.usetroupe.android.core.model.WsAgentSummary
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.model.WsWatchName
+import dev.usetroupe.android.core.net.ws.RequestFailure
+import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -106,7 +111,9 @@ class AgentsRepository(
 
     /** Reads the agents again; null when the host did not answer, and [agents] then still shows the last list. */
     suspend fun refresh(): List<LiveAgent>? {
-        val reply = link.request(WsMethods.ListAgents, Empty)
+        var reply = link.request(WsMethods.ListAgents, Empty)
+        // A phone that wakes up still has its old connection. The next request waits for the new one.
+        if (reply is WsResult.Failed && reply.failure == RequestFailure.Closed) reply = link.request(WsMethods.ListAgents, Empty)
         val list = reply.okOrNull()?.map(::toLiveAgent)
         if (list != null) show(list) else DataLog.warn("list_agents failed: ${reply.failureLabel()}")
         return list
@@ -141,6 +148,10 @@ class AgentsRepository(
 
     /** The account [agent] runs on, when this phone knows it. It never changes while the agent lives. */
     internal fun accountOf(agent: AgentId): AccountId? = accounts.value[agent]
+
+    /** The account the agent of [chat] runs on; null without an agent, or when this phone does not know it. */
+    fun accountOn(chat: SessionId): Flow<AccountId?> =
+        combine(_agents, accounts) { list, known -> agentFor(chat, list)?.let { known[it.id] } }.distinctUntilChanged()
 
     /** Notes [accountOf]; what was noted first stays. */
     internal fun noteAccount(agent: AgentId, account: AccountId) = accounts.update { if (agent in it) it else it + (agent to account) }

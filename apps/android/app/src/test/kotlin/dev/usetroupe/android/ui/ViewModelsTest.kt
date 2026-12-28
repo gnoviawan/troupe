@@ -891,7 +891,7 @@ class ViewModelsTest {
         vm.show(WorkFixtures.CHAT)
         runCurrent()
         val work = vm.work.value
-        assertEquals(4, work.plan.size)
+        assertTrue("its turn is over", work.plan.isEmpty())
         assertEquals(1, work.workLine()?.subagents)
         val row = work.subagents.single()
         assertEquals(SubagentStatus.Running, row.status)

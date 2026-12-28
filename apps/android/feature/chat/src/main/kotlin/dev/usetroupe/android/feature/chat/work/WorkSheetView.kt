@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,6 +74,9 @@ internal fun WorkSheetView(
 ) {
     val changes = state.changes
     val count = changes.files.size
+    // The plan goes with its turn, and its page with it.
+    val planGone = sheet.page == WorkPage.Plan && state.plan.isEmpty()
+    LaunchedEffect(planGone) { if (planGone) onSheet(sheet.back()) }
     TroupeMobileSheet(
         visible = sheet.open,
         onDismissRequest = { onSheet(sheet.close()) },

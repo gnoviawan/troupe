@@ -98,6 +98,12 @@ internal fun ConnectorsPage(state: ConnectorsUiState, computer: String, enabled:
     }
 }
 
+private fun signInLabel(status: ConnectorStatusUi.NeedsSignIn) = when {
+    status.opening -> "Opening…"
+    status.finishing -> "Finishing…"
+    else -> "Sign in"
+}
+
 @Composable
 private fun ConnectorRow(row: ConnectorRowUi, movable: Boolean, canRepair: Boolean, onEvent: (ConnectorEvent) -> Unit) {
     val unsupported = row.unsupportedBy
@@ -113,7 +119,7 @@ private fun ConnectorRow(row: ConnectorRowUi, movable: Boolean, canRepair: Boole
         action = when {
             !canRepair -> null
             status is ConnectorStatusUi.NeedsSignIn && status.canSignIn -> {
-                { Repair(if (status.opening) "Opening…" else "Sign in", "Sign in to ${row.name}", !status.opening) { onEvent(ConnectorEvent.SignIn(row.id)) } }
+                { Repair(signInLabel(status), "Sign in to ${row.name}", !status.opening && !status.finishing) { onEvent(ConnectorEvent.SignIn(row.id)) } }
             }
             status == ConnectorStatusUi.Unreachable -> {
                 { Repair("Try again", "Try ${row.name} again") { onEvent(ConnectorEvent.TryAgain(row.id)) } }

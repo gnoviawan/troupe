@@ -10,6 +10,7 @@ import dev.usetroupe.android.core.data.domain.SwitchState
 import dev.usetroupe.android.core.data.domain.SwitchStep
 import dev.usetroupe.android.core.data.domain.SwitchTarget
 import dev.usetroupe.android.core.data.domain.TranscriptError
+import dev.usetroupe.android.core.data.domain.UsageWindow
 import dev.usetroupe.android.core.model.AccountEntry
 import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AccountProvider
@@ -111,6 +112,25 @@ class UsageMappingTest {
     }
 
     @Test
+    fun aRunningChatShowsTheAccountItsAgentIsOnAndElseWhoComesNext() {
+        val two = AccountsState.Loaded(accounts(session(71.0, null)))
+        assertEquals("Personal account", words.use(two, null, chat, runsOn = personal)?.name)
+        assertEquals("5-hour limit, 71% used", words.use(two, null, chat, runsOn = work)?.words)
+        assertEquals("For this chat's next start. 5-hour limit, 71% used", words.use(two, null, chat)?.words)
+        assertEquals("an account that is gone tells nothing", "Work account", words.use(two, null, chat, runsOn = AccountId("gone"))?.name)
+
+        val one = ProviderAccounts(AccountProvider.Claude, AccountsSnapshot(listOf(AccountEntry(work, "Work", signedIn = true)), work))
+        assertEquals("there is no other", "How much is left is not known yet.", words.use(AccountsState.Loaded(one), null, chat)?.words)
+    }
+
+    @Test
+    fun usageThatCouldNotBeReadAgainSaysSo() {
+        fun old(resets: String) = words.use(both.find(work)!!.copy(windows = listOf(UsageWindow("5-hour limit", "5-hour", 71.0, Instant.parse(resets).toEpochMilli())), usage = AccountUsageStatus.Ok, usageIsOld = true))
+        assertEquals("5-hour limit, 71% used when last read, resets 18:40", old("2026-12-24T18:40:00Z").words)
+        assertEquals("nobody looked since it started again", "How much is left could not be read.", old("2026-12-24T13:00:00Z").words)
+    }
+
+    @Test
     fun aComputerWithoutAccountsShowsNoRow() {
         assertNull(words.use(null, null))
         assertNull(words.use(AccountsState.Unsupported, null))
@@ -166,6 +186,15 @@ class UsageMappingTest {
         assertNull(card(null))
     }
 
+    @Test
+    fun anAgentWithoutAccountsKeepsItsOwnWords() {
+        val alone = ChatLimit(provider = null, account = null, window = null, resetsAt = null)
+        val said = TranscriptError("You've hit your limit, resets 3pm", providerCode = "provider_quota_exceeded")
+        assertEquals(ComposerNotice.Limit("Claude Code limit reached", "You've hit your limit, resets 3pm", LimitWay.Retry), card(alone, said))
+        assertEquals("The limit is used up. The task is saved.", card(alone)?.text)
+        assertEquals("a known reset is said in our words", "The 5-hour limit on Work resets at 18:40. The task is saved.", card(limit, said)?.text)
+    }
+
     private fun after(result: MoveResult): ComposerNotice.Limit {
         val to: Account = both.find(personal)!!
         return card(limit, answer = words.answer(result, limit, to))!!
@@ -184,6 +213,9 @@ class UsageMappingTest {
         assertEquals("The move to Personal stopped half way. The agent did not start.", half.text)
         assertEquals(LimitWay.Account("Personal"), half.way)
         assertEquals("The move to Personal stopped half way. You can try again.", after(MoveResult.Failed(null)).text)
+        val never = after(MoveResult.Failed("The accounts could not be read.", started = false))
+        assertEquals("The chat did not move to Personal. The accounts could not be read.", never.text)
+        assertEquals(LimitWay.Account("Personal"), never.way)
         val signedOut = MoveResult.SignedOut("me@example.com is signed out")
         assertEquals("Personal was signed out. Sign in to it, then go on.", after(signedOut).text)
         assertEquals("the account list may still offer it", LimitWay.Account("Personal"), after(signedOut).way)
@@ -298,6 +330,9 @@ class UsageMappingTest {
         runCurrent()
         assertEquals("Work account", vm.composer.value.picker.account?.name)
         assertEquals("Studio", vm.composer.value.picker.computer)
+        ws.accountsInUse.value = mapOf(chat to personal)
+        runCurrent()
+        assertEquals("the one the agent runs on", "Personal account", vm.composer.value.picker.account?.name)
 
         val navs = mutableListOf<ChatNav>()
         backgroundScope.launch { vm.nav.collect { navs += it } }

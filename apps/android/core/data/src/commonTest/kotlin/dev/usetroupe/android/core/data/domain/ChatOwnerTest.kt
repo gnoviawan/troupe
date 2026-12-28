@@ -11,6 +11,7 @@ import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.model.WsWatchName
 import dev.usetroupe.android.core.net.ws.RequestFailure
+import dev.usetroupe.android.core.net.ws.WsResult
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -137,6 +138,18 @@ class ChatOwnerTest : PlatformTest() {
 
         phone.link.failWith(WsRequestType.ListAgents, RequestFailure.Timeout)
         assertEquals(StopResult.Failed(null, "The computer did not answer."), phone.domain.actions.stop(chat))
+    }
+
+    @Test
+    fun `a question that went down with the old connection is asked again`() = runTest(UnconfinedTestDispatcher()) {
+        val phone = phone()
+        phone.link.on(WsRequestType.ListAgents) {
+            phone.link.respond(WsRequestType.ListAgents, owned(other))
+            WsResult.Failed(RequestFailure.Closed)
+        }
+        val row = phone.domain.chats.chats.value.single { it.id == chat }
+
+        assertEquals(ReopenResult.AlreadyLive(other), phone.domain.actions.openChat(row))
     }
 
     @Test

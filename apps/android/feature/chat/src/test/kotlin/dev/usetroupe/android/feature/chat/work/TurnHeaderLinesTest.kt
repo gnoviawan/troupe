@@ -1,0 +1,49 @@
+package dev.usetroupe.android.feature.chat.work
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.TroupeTheme
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w412dp-h1200dp-mdpi")
+class TurnHeaderLinesTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    /** Words that are asked for their width and never measured can lay out again without end when they change. */
+    @Test
+    fun theFullWordsAreMeasuredWhereTheShortOnesShow() {
+        var failures by mutableStateOf(20)
+        composeRule.setContent {
+            TroupeTheme(dark = true, reducedMotion = true) {
+                Box(Modifier.requiredWidth(200.dp)) {
+                    TurnHeaderLines(failures, trailingOptional = false, time = { Text("Worked for 1h 40m 12s", maxLines = 1) }, summary = {}, trailing = {})
+                }
+            }
+        }
+        listOf(20, 21, 345).forEach { count ->
+            failures = count
+            composeRule.waitForIdle()
+            val full = composeRule.onNodeWithText("$count steps failed", useUnmergedTree = true).fetchSemanticsNode().layoutInfo
+            assertFalse("no room for them", full.isPlaced)
+            assertTrue("measured all the same", full.width > 0)
+        }
+    }
+}

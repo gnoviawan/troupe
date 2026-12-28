@@ -28,8 +28,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Start from"
     timeout: 10000
-# The proposed name is the field's hint.
-- tapOn: "chat/[0-9a-f]{8}"
+- tapOn: "Branch name, chat/[0-9a-f]{8} when left empty"
 - inputText: "v12 named"
 - extendedWaitUntil:
     visible: "The branch will be v12-named"

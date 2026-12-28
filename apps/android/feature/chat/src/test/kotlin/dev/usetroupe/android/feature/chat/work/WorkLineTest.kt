@@ -99,6 +99,25 @@ class WorkLineTest {
     }
 
     @Test
+    fun thePageOfThePlanLeavesWithThePlan() {
+        val steps = List(5) { PlanItem("step $it", if (it == 0) PlanStatus.InProgress else PlanStatus.Pending) }
+        var state by mutableStateOf(ChatWorkUiState(plan = steps, status = StripStatus.Working("Editing"), nowMs = 1))
+        composeRule.setContent {
+            TroupeTheme(dark = true, reducedMotion = true) { ChatWorkScreen(state, onEvent = {}, initialSheet = WorkTab.Changes) {} }
+        }
+        composeRule.onNodeWithText("Read the whole plan").performClick()
+        composeRule.onNodeWithTag("work-plan-page").assertExists()
+        state = state.copy(plan = emptyList(), status = StripStatus.Idle)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("work-plan-page").assertDoesNotExist()
+        composeRule.onNodeWithTag("work-plan").assertDoesNotExist()
+        composeRule.onNodeWithText("No changes from this chat yet.").assertExists()
+        state = state.copy(plan = steps, status = StripStatus.Working("Editing"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("work-plan-page").assertDoesNotExist()
+    }
+
+    @Test
     fun aTurnThisPhoneNeverSawStartHasNoTime() {
         show(WorkLine("Working", files = 1, added = 3))
         assertEquals(emptyList<String>(), seen("0s", "2m 14s"))

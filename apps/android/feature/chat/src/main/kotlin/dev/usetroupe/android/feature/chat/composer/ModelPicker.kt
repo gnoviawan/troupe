@@ -17,6 +17,10 @@ fun pillDescription(picker: ModelPickerState): String = listOfNotNull(
     picker.agentName,
 ).joinToString(". ")
 
+/** What a mode that never asks lets [agentName] do on [computer], said before it is turned on. */
+internal fun neverAsksWords(agentName: String, computer: String?): String =
+    "$agentName will edit files and run any command on ${computer ?: "the computer"} without asking. Use it only in a folder you can lose."
+
 /** What the mode's colour says, for TalkBack. */
 internal fun modeWarning(agentId: String?, modeId: String?): String? = when {
     isRiskyMode(agentId, modeId) -> "Never asks"

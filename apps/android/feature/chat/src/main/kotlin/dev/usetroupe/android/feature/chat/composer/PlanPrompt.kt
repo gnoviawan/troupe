@@ -28,8 +28,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.data.domain.ModeReach
 import dev.usetroupe.android.core.design.ButtonRow
 import dev.usetroupe.android.core.design.ScrollBox
+import dev.usetroupe.android.core.design.TroupeButton
+import dev.usetroupe.android.core.design.TroupeButtonSize
+import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.fadeEnd
@@ -44,7 +48,7 @@ private const val START = "Start"
 private const val ASK_FIRST = "Ask first"
 private const val NOT_YET = "Not yet"
 
-/** A longer plan has the rest of its steps in the sheet. */
+/** The steps on the card. All of the plan is in the sheet. */
 private const val STEPS = 4
 
 /**
@@ -57,12 +61,13 @@ internal fun PlanPrompt(request: PermissionRequest, plan: String, onEvent: (Comp
     val whole = { onEvent(ComposerEvent.ShowCommand(request.requestId)) }
     val type = TroupeTheme.typography
     val row = with(LocalDensity.current) { lineOf(type.listTitle).toDp() } + 8.dp
-    val moreInBody = steps.size <= STEPS && steps.isNotEmpty() && !isOnlySteps(plan, steps)
     val first = steps.firstOrNull() ?: remember(plan) { plan.lineSequence().map { it.trim('#', ' ', '*') }.firstOrNull { it.isNotEmpty() }.orEmpty().take(120) }
     DecisionCard(
         tag = "plan-card",
-        bodyMax = row * STEPS + if (moreInBody) 44.dp else 0.dp,
+        bodyMax = row * STEPS,
         folded = typing,
+        // The steps are not the plan: each is cut to a row, and what the agent wrote around them is not here.
+        cut = true,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DecisionTitle(QUESTION, Modifier.weight(1f))
@@ -77,7 +82,6 @@ internal fun PlanPrompt(request: PermissionRequest, plan: String, onEvent: (Comp
     ) {
         ScrollBox(Modifier.fillMaxWidth().padding(DecisionSides).testTag("plan-steps"), maxHeight = Dp.Unspecified) {
             if (steps.isEmpty()) CardMarkdown(plan) else steps.take(STEPS).forEachIndexed { i, step -> PlanStepRow(i + 1, step) }
-            if (moreInBody) ShowAllRow(WHOLE, whole)
         }
     }
 }
@@ -133,7 +137,7 @@ private fun PlanBrief(first: String, question: String?, onClick: () -> Unit) {
 /** Start, Ask first and Not yet. An answer that lets the agent go on without asking is confirmed in the agent's own words. */
 @Composable
 private fun PlanButtons(request: PermissionRequest, onEvent: (ComposerEvent) -> Unit, typing: Boolean = false) {
-    val answers = remember(request.options) { planAnswers(request.options) }
+    val answers = remember(request.options, request.agentId) { planAnswers(request.options, request.agentId) }
     val gate = rememberAnswerGate(request.requestId)
     val sent = request.sent
     fun answer(optionId: String?) = gate.answer { onEvent(ComposerEvent.RespondPermission(request.requestId, optionId)) }
@@ -166,10 +170,14 @@ internal fun PlanSheet(request: PermissionRequest, plan: String, onEvent: (Compo
     }
 }
 
-/** Start asks once more when it also lets the agent change files without a question: here it says so, with the agent's name for it. */
+/**
+ * Start asks once more when it also lets the agent change files without a question: here it says so, with the agent's
+ * name for it. An answer after which the agent never asks has the words and the colour of a risk.
+ */
 @Composable
-internal fun StartPlanSheet(confirm: ComposerSheet.ConfirmAlways, agentName: String, onEvent: (ComposerEvent) -> Unit) {
+internal fun StartPlanSheet(request: PermissionRequest, confirm: ComposerSheet.ConfirmAlways, computer: String?, onEvent: (ComposerEvent) -> Unit) {
     val gate = rememberAnswerGate(confirm.requestId)
+    val neverAsks = request.options.any { it.optionId == confirm.optionId && it.reach(request.agentId) == ModeReach.NeverAsks }
     TroupeMobileSheet(
         visible = true,
         onDismissRequest = { onEvent(ComposerEvent.CloseSheet) },
@@ -178,12 +186,17 @@ internal fun StartPlanSheet(confirm: ComposerSheet.ConfirmAlways, agentName: Str
         bodySpacing = 12.dp,
         footer = {
             ButtonRow {
-                DecisionButton(START, primary = true) { gate.answer { onEvent(ComposerEvent.RespondPermission(confirm.requestId, confirm.optionId)) } }
+                TroupeButton(
+                    START,
+                    onClick = { gate.answer { onEvent(ComposerEvent.RespondPermission(confirm.requestId, confirm.optionId)) } },
+                    variant = if (neverAsks) TroupeButtonVariant.Destructive else TroupeButtonVariant.Primary,
+                    size = TroupeButtonSize.Phone,
+                )
                 DecisionButton("Cancel") { onEvent(ComposerEvent.CloseSheet) }
             }
         },
     ) {
-        DecisionNote("$agentName starts with the plan and does not ask before each change. It calls this:")
+        DecisionNote(if (neverAsks) neverAsksWords(request.agentName, computer) else "${request.agentName} starts with the plan and does not ask before each change. It calls this:")
         Text(
             visible(confirm.label),
             style = TroupeTheme.typography.listTitle,

@@ -118,7 +118,7 @@ onFlowComplete:
 - extendedWaitUntil:
     visible: "Start without asking first?"
     timeout: 10000
-- assertVisible: "Yes, and auto-accept edits"
+- assertVisible: "Yes, and use auto mode"
 - takeScreenshot: plan-start
 - pressKey: back
 - extendedWaitUntil:
@@ -126,7 +126,7 @@ onFlowComplete:
     timeout: 10000
 - tapOn: "Ask first"
 - extendedWaitUntil:
-    visible: "(?s).*ANSWERED plan default.*"
+    visible: "(?s).*ANSWERED plan exit-plan-default.*"
     timeout: 30000
 - tapOn: "Cancel turn"
 - extendedWaitUntil:

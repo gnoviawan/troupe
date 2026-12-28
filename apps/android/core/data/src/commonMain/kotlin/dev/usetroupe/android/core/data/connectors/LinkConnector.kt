@@ -16,19 +16,21 @@ sealed interface Typed<out T> {
 }
 
 private const val NO_ADDRESS = "That is not a web address. It looks like https://mcp.example.com."
+private const val ODD_SIGN =
+    "An address has only plain letters, and no space or backslash. A name in other letters has a form that starts with xn--."
 private const val AUTHORIZATION = "Authorization"
-private val ADDRESS = Regex("^(https?)://([^/?#\\s]+)([^?#\\s]*)(\\?[^#\\s]*)?(#\\S*)?$", RegexOption.IGNORE_CASE)
 private val SCHEME = Regex("^[a-z][a-z0-9+.-]*://", RegexOption.IGNORE_CASE)
 
 /** A connector's web address as somebody typed it; `https://` may be left out. */
 fun webAddress(typed: String): Typed<String> {
     val text = typed.trim()
     if (text.isEmpty()) return Typed.Wrong("Fill in the address.")
+    if (text.any { it <= ' ' || it > '~' || it == '\\' }) return Typed.Wrong(ODD_SIGN)
     val url = if (SCHEME.containsMatchIn(text)) text else "https://$text"
-    val parts = ADDRESS.matchEntire(url)?.groupValues ?: return Typed.Wrong(NO_ADDRESS)
+    if ('@' in WebHost.authority(url).orEmpty()) return Typed.Wrong("Take the name and password out of the address. A key has its own field.")
+    val host = WebHost.of(url) ?: return Typed.Wrong(NO_ADDRESS)
     // One word is a name or a typo; a computer on the own network is written with http:// or a port.
-    if (url != text && '.' !in parts[2] && ':' !in parts[2] && !parts[2].equals("localhost", ignoreCase = true)) return Typed.Wrong(NO_ADDRESS)
-    if ('@' in parts[2]) return Typed.Wrong("Take the name and password out of the address. A key has its own field.")
+    if (url != text && host.port == null && !host.isIp && !host.isLoopback && '.' !in host.name) return Typed.Wrong(NO_ADDRESS)
     return Typed.Ok(url.substringBefore('#'))
 }
 
@@ -84,21 +86,22 @@ fun ConnectorLaunch.Remote.review(): InstallReview = InstallReview(
     transport = transport.wire,
     url = url,
     headers = headers.map { InstallReviewValue(it.name, isSecret = true, origin = "user") },
-    warnings = listOfNotNull("sends-data-remote", "not-encrypted".takeIf { url.startsWith("http://", ignoreCase = true) && !isLocal(url) }),
+    warnings = listOfNotNull("sends-data-remote", "not-encrypted".takeIf { url.startsWith("http://", ignoreCase = true) && WebHost.of(url)?.isLoopback != true }),
 )
 
 /** A name for the server at [address], to offer: `mcp.linear.app` is Linear. Null while there is none to make. */
 fun nameFor(address: String): String? {
     val url = (webAddress(address) as? Typed.Ok)?.value ?: return null
-    val host = hostOf(url).substringBefore(':')
-    if (host.all { it.isDigit() || it == '.' }) return host
-    val labels = host.split('.').filter { it.isNotEmpty() }
-    val own = labels.dropLast(1).filterNot { it in COMMON_LABELS }.lastOrNull() ?: labels.firstOrNull() ?: return null
+    val host = WebHost.of(url) ?: return null
+    if (host.isIp) return host.name.takeUnless { it.startsWith("[") }
+    val labels = host.name.removeSuffix(".").split('.')
+    // Whose server it is stands right before the ending: `linear.app.example.com` is Example.
+    val shared = labels.size > 2 && labels.last().length == 2 && labels[labels.lastIndex - 1] in SHARED_ENDINGS
+    val own = labels.dropLast(if (shared) 2 else 1).lastOrNull() ?: labels.first()
     return own.replaceFirstChar { it.uppercase() }
 }
 
-private val COMMON_LABELS = setOf("mcp", "www", "api", "app", "co", "com")
+/** `co.uk`, `com.br`: endings of two parts. */
+private val SHARED_ENDINGS = setOf("co", "com")
 
 private fun isSse(url: String): Boolean = url.substringBefore('?').trimEnd('/').endsWith("/sse")
-
-private fun isLocal(url: String): Boolean = hostOf(url).let { it.startsWith("localhost") || it.startsWith("127.") || it.startsWith("[::1]") }

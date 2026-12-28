@@ -79,43 +79,58 @@ object BackStack {
 data class TabStacks(
     val current: Tab,
     val stacks: Map<Tab, List<Route>>,
-    /** The tab that sent the reader to Home to start a chat ([compose]): back on Home goes there. */
-    val returnTo: Tab? = null,
+    /** Where the reader was when the composer was opened for them ([compose]): back on Home goes there, once. */
+    val returnTo: Return? = null,
 ) {
+    /** The tab the reader was on, and what Chats had open, which made way for Home. */
+    data class Return(val tab: Tab, val chats: List<Route>)
+
     val visible: List<Route> get() = stacks.getValue(current)
 
     /** [change] applied to [tab]'s stack; the same instance when nothing changes, so recomposition skips. */
     fun edit(tab: Tab = current, change: (List<Route>) -> List<Route>): TabStacks {
         val before = stacks.getValue(tab)
         val after = change(before).ifEmpty { listOf(Route.TabRoot(tab)) }
-        if (after == before) return this
-        // Once the reader goes on from Home, back is Home's again.
-        return copy(stacks = stacks + (tab to after), returnTo = returnTo.takeIf { tab != Tab.Chats })
+        val back = when {
+            returnTo == null || tab != Tab.Chats -> returnTo
+            // Once the reader goes on from Home, back is Home's again.
+            after != before -> null
+            // A chat that was closed, or that got its id meanwhile, is so in what comes back too.
+            else -> returnTo.copy(chats = change(returnTo.chats).ifEmpty { after }).takeIf { it != Return(Tab.Chats, after) }
+        }
+        if (after == before && back == returnTo) return this
+        return copy(stacks = stacks + (tab to after), returnTo = back)
     }
 
     /** Shows [tab] where it was left. */
     fun show(tab: Tab): TabStacks = copy(current = tab, returnTo = null)
 
     /** A tab tap. Tapping the tab on screen goes back to its root, as Android's tab bars do. */
-    fun select(tab: Tab): TabStacks = if (tab == current) edit { BackStack.toRoot(it) } else show(tab)
+    fun select(tab: Tab): TabStacks {
+        if (tab != current) return show(tab)
+        val root = edit { BackStack.toRoot(it) }
+        return if (root.returnTo == null) root else root.copy(returnTo = null)
+    }
 
     /** Another project: what Terminal, Files and GitHub have open is of the one before. Chats are of every project. */
     fun startProjectOver(): TabStacks = (Tab.entries - Tab.Chats).fold(this) { all, tab -> all.edit(tab, BackStack::toRoot) }
 
-    /** Home, to write a new chat's first message; back returns to the tab this was asked on. */
+    /** Home, to write a new chat's first message; back returns to what was on screen when this was asked. */
     fun compose(): TabStacks {
-        val from = if (current == Tab.Chats) returnTo else current
-        return show(Tab.Chats).edit(change = BackStack::toRoot).copy(returnTo = from)
+        val chats = stacks.getValue(Tab.Chats)
+        val home = BackStack.toRoot(chats)
+        val from = if (current == Tab.Chats && chats == home) returnTo else Return(current, chats)
+        return copy(current = Tab.Chats, stacks = stacks + (Tab.Chats to home), returnTo = from)
     }
 
-    /** What back has to do on this tab's root; false on Home's, unless another tab sent the reader there. */
+    /** What back has to do on this tab's root; false on Home's, unless the composer was opened there from elsewhere. */
     val rootGoesBack: Boolean get() = current != Tab.Chats || returnTo != null
 
     /** System back: pops the tab, then a tab's root goes to Chats, and Home to [returnTo]; null when it leaves the app. */
     fun back(): TabStacks? = when {
         visible.size > 1 -> edit { it.dropLast(1) }
         current != Tab.Chats -> show(Tab.Chats)
-        else -> returnTo?.let(::show)
+        else -> returnTo?.let { TabStacks(it.tab, stacks + (Tab.Chats to it.chats)) }
     }
 
     /** Shows [chatId] on the Chats tab, from wherever the user is. */
@@ -127,37 +142,43 @@ data class TabStacks(
         /** A computer was added: every tab starts over on it, and Chats shows the connected screen. */
         val Paired: TabStacks = Initial.edit(Tab.Chats, BackStack::paired)
 
-        /** `<current tab>`, with `<` and [returnTo] when there is one, then each stack's routes after a `#<tab>` marker (no route encodes with `#`). */
+        /** `<current tab>`, then each stack's routes after a `#<tab>` marker (no route encodes with `#`), and those of [returnTo] after `#<` and its tab. */
         fun encode(nav: TabStacks): ArrayList<String> = ArrayList<String>().apply {
-            add(nav.current.name + nav.returnTo?.let { "<${it.name}" }.orEmpty())
+            add(nav.current.name)
             for (tab in Tab.entries) {
                 add("#${tab.name}")
                 nav.stacks.getValue(tab).forEach { add(Route.encode(it)) }
             }
+            nav.returnTo?.let { from ->
+                add("#<${from.tab.name}")
+                from.chats.forEach { add(Route.encode(it)) }
+            }
         }
 
         fun decode(saved: List<String>): TabStacks {
-            val shown = saved.firstOrNull().orEmpty().split('<').map { name -> Tab.entries.firstOrNull { it.name == name } }
-            val current = shown.first() ?: return Initial
-            val stacks = Initial.stacks.toMutableMap()
-            var tab: Tab? = null
-            val routes = mutableListOf<Route>()
-            fun flush() {
-                val t = tab ?: return
-                if (routes.firstOrNull() == Route.TabRoot(t)) stacks[t] = routes.toList()
-            }
+            val current = tabOf(saved.firstOrNull()) ?: return Initial
+            var section = mutableListOf<Route>()
+            val sections = mutableListOf<Pair<String, List<Route>>>()
             for (item in saved.drop(1)) {
                 if (item.startsWith("#")) {
-                    flush()
-                    tab = Tab.entries.firstOrNull { it.name == item.removePrefix("#") }
-                    routes.clear()
+                    section = mutableListOf()
+                    sections.add(item.drop(1) to section)
                 } else {
-                    Route.decode(item)?.let(routes::add)
+                    Route.decode(item)?.let(section::add)
                 }
             }
-            flush()
-            return TabStacks(current, stacks, returnTo = shown.getOrNull(1))
+            val stacks = Initial.stacks.toMutableMap()
+            var returnTo: Return? = null
+            for ((name, routes) in sections) {
+                val from = tabOf(name.removePrefix("<")) ?: continue
+                val isReturn = name.startsWith("<")
+                if (routes.firstOrNull() != Route.TabRoot(if (isReturn) Tab.Chats else from)) continue
+                if (isReturn) returnTo = Return(from, routes) else stacks[from] = routes
+            }
+            return TabStacks(current, stacks, returnTo)
         }
+
+        private fun tabOf(name: String?): Tab? = Tab.entries.firstOrNull { it.name == name }
 
         /** Keeps the four stacks across rotation and process death. */
         val Saver: Saver<TabStacks, ArrayList<String>> = Saver(save = { encode(it) }, restore = { decode(it) })

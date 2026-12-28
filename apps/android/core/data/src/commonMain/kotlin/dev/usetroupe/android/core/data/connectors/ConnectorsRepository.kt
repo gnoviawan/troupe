@@ -57,9 +57,15 @@ sealed interface ConnectorSave {
     /** Another device removed the connector. */
     data object Gone : ConnectorSave
 
+    /** Nothing was written: another device changed what the connector starts since the reader saw it. */
+    data object Changed : ConnectorSave
+
     /** The change is not in the list; the list shows what the computer has. */
     data class Failed(val code: String?, val message: String?) : ConnectorSave
 }
+
+/** Another thing for a connector to start or call: [to], made out of [from], which is what the reader saw. */
+class LaunchEdit(val from: ConnectorLaunch, val to: ConnectorLaunch)
 
 /** A removed connector and its place, to put it back. */
 data class RemovedConnector(val connector: Connector, internal val index: Int)
@@ -135,10 +141,21 @@ class ConnectorsRepository(
         return save(connector.id, ConnectorChanges.put(connector))
     }
 
-    /** Changes [id]'s name and what it starts or calls. */
-    suspend fun edit(id: String, name: String, launch: ConnectorLaunch): ConnectorSave {
-        if (Connector.create(id, name.trim(), launch) == null) return INVALID
-        return save(id, ConnectorChanges.edit(id) { it.edited(name.trim(), launch) })
+    /**
+     * Changes [id]'s name, what it starts or calls, or both; what is null stays as the computer has it
+     * now. So a key that another device changed or removed never comes back with an edit made before.
+     */
+    suspend fun edit(id: String, name: String? = null, launch: LaunchEdit? = null): ConnectorSave {
+        val to = launch?.to
+        if (name?.isBlank() == true || (to != null && Connector.create(id, "-", to) == null)) return INVALID
+        val saved = save(
+            id,
+            ConnectorChanges.edit(id) { now ->
+                // Already there: the same edit made again after a lost answer.
+                if (to != null && now.launch != launch.from && now.launch != to) now else now.edited(name?.trim() ?: now.name, to ?: now.launch)
+            },
+        )
+        return if (to != null && saved is ConnectorSave.Saved && saved.connector?.launch != to) ConnectorSave.Changed else saved
     }
 
     suspend fun remove(id: String): ConnectorRemoval {

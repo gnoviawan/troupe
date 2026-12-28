@@ -104,6 +104,9 @@
  *   chosen values, the elicitation action, or `cancelled`). `[ASK:plan]` is a
  *   permission request to leave plan mode, with a six-step plan as its input.
  *
+ * `[QUIET]` with `[DURATION:n]` (Android steer flow): the turn stays open and
+ * writes nothing by itself, so a message steered into it stays on the screen.
+ *
  * Mobile approval edge states suite (additive): every `[ASK:<kind>]` accepts
  * an optional delay, `[ASK:<kind>:<seconds>]`, so the request can reach a chat
  * that is no longer on screen. `[ASK:elicitation-boolean]` sends a form with a
@@ -259,6 +262,8 @@ interface InFlight {
   awaitingElicitation?: boolean
   /** `[SUBAGENTS]` turns run on their own timers, not the chunk clock. */
   scripted?: boolean
+  /** `[QUIET]`: no chunks on the clock. */
+  quiet?: boolean
   /** `[TOOL_AT_END]`: the tool call that runs over the turn's last seconds. */
   toolAtEnd?: { callId: string; started: boolean; status: 'completed' | 'failed' }
 }
@@ -709,7 +714,7 @@ function ask(sessionId: string, kind: AskKind): void {
       })
       break
     case 'plan':
-      // Claude's request to leave plan mode: the plan is the tool's input.
+      // A request to leave plan mode as claude-agent-acp 0.120.1 sends it: the plan is the tool's input.
       send('session/request_permission', {
         sessionId,
         toolCall: {
@@ -720,9 +725,10 @@ function ask(sessionId: string, kind: AskKind): void {
           rawInput: { plan: PLAN_TEXT }
         },
         options: [
-          { optionId: 'acceptEdits', name: 'Yes, and auto-accept edits', kind: 'allow_always' },
-          { optionId: 'default', name: 'Yes, and manually approve edits', kind: 'allow_once' },
-          { optionId: 'plan', name: 'No, keep planning', kind: 'reject_once' }
+          { optionId: 'exit-plan-auto', name: 'Yes, and use auto mode', kind: 'allow_always' },
+          { optionId: 'exit-plan-bypass', name: 'Yes, and bypass permissions', kind: 'allow_always' },
+          { optionId: 'exit-plan-default', name: 'Yes, manually approve edits', kind: 'allow_once' },
+          { optionId: 'reject', name: 'No, keep planning', kind: 'reject_once' }
         ]
       })
       break
@@ -1625,7 +1631,7 @@ function tick(): void {
       continue
     }
     // The tool call holds the turn's last seconds: the next text is the `[DONE …]` reply.
-    if (tool?.started) continue
+    if (tool?.started || inFlight.quiet) continue
     inFlight.chunks++
     const idx = inFlight.chunks
     notify('session/update', {
@@ -1819,6 +1825,7 @@ function handle(msg: JsonRpcMessage): void {
         chunks: 0,
         durationSec: durationSeconds(p.prompt),
         awaitingElicitation: elicit,
+        quiet: promptText(p.prompt).includes('[QUIET]'),
         toolAtEnd: toolAtEnd(p.prompt)
       })
       if (elicit) {

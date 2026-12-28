@@ -48,8 +48,8 @@ sealed interface ConnectorStatusUi {
 
     data class Works(val tools: Int) : ConnectorStatusUi
 
-    /** [opening] from the tap until the browser takes over; [canSignIn] is false when only the computer can. */
-    data class NeedsSignIn(val opening: Boolean = false, val canSignIn: Boolean = true) : ConnectorStatusUi
+    /** [opening] from the tap until the browser takes over, [finishing] once it is done; [canSignIn] is false when only the computer can. */
+    data class NeedsSignIn(val opening: Boolean = false, val canSignIn: Boolean = true, val finishing: Boolean = false) : ConnectorStatusUi
 
     data object Unreachable : ConnectorStatusUi
 
