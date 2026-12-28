@@ -48,7 +48,7 @@ class HomeListTest {
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
             TroupeTheme {
                 Box(Modifier.fillMaxSize()) {
-                    HomeBodyPane(home.body, onEvent = { events += it }, onAnswer = { chat, request, allow -> answers += Triple(chat, request, allow) })
+                    HomeBodyPane(home.body, canArchive = true, onEvent = { events += it }, onAnswer = { chat, request, allow -> answers += Triple(chat, request, allow) })
                 }
             }
         }

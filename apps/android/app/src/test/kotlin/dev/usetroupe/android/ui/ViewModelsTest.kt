@@ -46,6 +46,7 @@ import dev.usetroupe.android.feature.projects.shell.ChatFilter
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.projects.shell.ShellSheet
+import dev.usetroupe.android.feature.projects.shell.chatMenuItems
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.nav.LastPlace
 import dev.usetroupe.android.session.LinkState
@@ -370,8 +371,8 @@ class ViewModelsTest {
         backgroundScope.launch { vm.nav.collect { seen += it } }
         vm.setChatOnScreen("c3")
         runCurrent()
-        send(vm, ShellEvent.OpenChatMenu)
-        assertFalse((vm.state.value.sheet as ShellSheet.ChatMenu).hasProject)
+        send(vm, ShellEvent.OpenChatMenu())
+        assertFalse("Open files" in vm.rows())
         send(vm, ShellEvent.OpenFiles)
         send(vm, ShellEvent.OpenTerminalHere)
         assertEquals(emptyList<ShellNav>(), seen)
@@ -474,10 +475,8 @@ class ViewModelsTest {
     fun renamingAChatStoresTheTitleAndClosesTheSheet() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
         val vm = shell(ws)
-        send(vm, ShellEvent.OpenChatActions("c2"))
-        val sheet = vm.state.value.sheet as ShellSheet.ChatActions
-        assertTrue(sheet.canRename)
-        assertTrue(sheet.canDelete)
+        send(vm, ShellEvent.OpenChatMenu("c2"))
+        assertEquals(listOf("Pin", "Rename", "Open files", "Open terminal here", "Archive", "More", "Delete chat"), vm.rows())
         send(vm, ShellEvent.StartRenameChat)
         send(vm, ShellEvent.ChangeRenameDraft("  Dark mode everywhere "))
         send(vm, ShellEvent.CommitRenameChat)
@@ -488,25 +487,23 @@ class ViewModelsTest {
     }
 
     @Test
-    fun aBlankRenameOnlyEndsTheEditAndKeepsTheSheet() = runTest(main.dispatcher) {
+    fun aBlankRenameStoresNothing() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
         val vm = shell(ws)
-        send(vm, ShellEvent.OpenChatActions("c2"))
+        send(vm, ShellEvent.OpenChatMenu("c2"))
         send(vm, ShellEvent.StartRenameChat)
         send(vm, ShellEvent.ChangeRenameDraft("   "))
         send(vm, ShellEvent.CommitRenameChat)
         runCurrent()
         assertTrue(ws.renames.isEmpty())
-        val sheet = vm.state.value.sheet as ShellSheet.ChatActions
-        assertFalse(sheet.renaming)
-        assertEquals("Add dark mode to settings", sheet.title)
+        assertNull(vm.state.value.sheet)
     }
 
     @Test
     fun closingTheSheetMidEditCommitsLikeABlur() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
         val vm = shell(ws)
-        send(vm, ShellEvent.OpenChatActions("c2"))
+        send(vm, ShellEvent.OpenChatMenu("c2"))
         send(vm, ShellEvent.StartRenameChat)
         send(vm, ShellEvent.ChangeRenameDraft("Settings polish"))
         send(vm, ShellEvent.CloseSheet)
@@ -544,7 +541,7 @@ class ViewModelsTest {
         val navs = mutableListOf<ShellNav>()
         backgroundScope.launch { vm.nav.collect { navs += it } }
         vm.setChatOnScreen("c2")
-        send(vm, ShellEvent.OpenChatActions("c2"))
+        send(vm, ShellEvent.OpenChatMenu("c2"))
         send(vm, ShellEvent.RequestDeleteChat("c2"))
         assertEquals("Delete this chat?", vm.state.value.confirm?.title)
         send(vm, ShellEvent.ConfirmDeleteChat)
@@ -597,12 +594,13 @@ class ViewModelsTest {
         backgroundScope.launch { vm.nav.collect { navs += it } }
         vm.setChatOnScreen("c1")
         runCurrent()
-        send(vm, ShellEvent.OpenChatMenu)
-        val sheet = vm.state.value.sheet as ShellSheet.ChatMenu
-        assertTrue("the chat's own menu offers Close", sheet.isOpen)
+        send(vm, ShellEvent.OpenChatMenu())
+        send(vm, ShellEvent.MoreOfChatMenu)
+        assertTrue("Close chat" in vm.rows())
         send(vm, ShellEvent.CloseChat)
         runCurrent()
         assertEquals(listOf("c1"), ws.closes)
+        assertEquals("Chat closed", vm.state.value.toast?.message)
         assertEquals(listOf<ShellNav>(ShellNav.CloseChat), navs)
         assertNull(place.load().chatId)
     }
@@ -612,10 +610,8 @@ class ViewModelsTest {
         val ws = FakeWorkspace()
         val vm = shell(ws, FakeSessions(ws, LinkState.Connected(write = false)))
         assertTrue(vm.state.value.chats.none { it.canRename || it.canDelete })
-        send(vm, ShellEvent.OpenChatActions("c2"))
-        val sheet = vm.state.value.sheet as ShellSheet.ChatActions
-        assertFalse(sheet.canRename)
-        assertFalse(sheet.canDelete)
+        send(vm, ShellEvent.OpenChatMenu("c2"))
+        assertEquals(listOf("Open files", "Open terminal here", "More"), vm.rows())
         vm.setChatOnScreen("c2")
         send(vm, ShellEvent.CloseChat)
         runCurrent()
@@ -689,8 +685,10 @@ class ViewModelsTest {
         return vm
     }
 
+    private fun ShellViewModel.rows() = chatMenuItems(state.value.sheet as ShellSheet.ChatMenu, state.value).map { it.label }
+
     private suspend fun TestScope.rename(vm: ShellViewModel, chatId: String, title: String) {
-        send(vm, ShellEvent.OpenChatActions(chatId))
+        send(vm, ShellEvent.OpenChatMenu(chatId))
         send(vm, ShellEvent.StartRenameChat)
         send(vm, ShellEvent.ChangeRenameDraft(title))
         send(vm, ShellEvent.CommitRenameChat)
