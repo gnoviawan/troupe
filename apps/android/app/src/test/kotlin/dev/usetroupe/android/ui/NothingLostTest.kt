@@ -612,6 +612,27 @@ class NothingLostTest {
     }
 
     @Test
+    fun aMessageThatIsOnTheDiskTwiceComesBackOnce() = runTest(main.dispatcher) {
+        val before = App(this, computer())
+        val words = ComposerDraft("carry on")
+        before.then {
+            backgroundScope.launch {
+                before.disk.write(DraftKey.Sent(Fixtures.HOST_A, "c1", "t-1"), words, Fixtures.HOST_A)
+                before.disk.write(DraftKey.Sent(Fixtures.HOST_A, "c2", "t-1"), words, Fixtures.HOST_A)
+            }
+        }
+        before.kill()
+
+        val after = App(this, computer("c1", "c2"))
+        after.passes()
+        after.open("c1")
+        val there = after.field.text
+        after.open("c2")
+        assertEquals(listOf("carry on"), listOf(there, after.field.text).filter { it.isNotEmpty() })
+        assertEquals("one draft, no record", 1, after.disk.hosts().size)
+    }
+
+    @Test
     fun aMessageWhoseAgentStillStartsIsADraftAgain() = runTest(main.dispatcher) {
         val before = App(this, computer().apply { agentStart = { awaitCancellation() } })
         before.open("c2")
