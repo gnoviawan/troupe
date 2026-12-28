@@ -2399,9 +2399,25 @@ allow-once option and a call the host can place at its own server, which only Cl
 adapter lets it do: `_meta.claudeCode` of the request has the `toolName`
 `mcp__troupe__<tool>` and the `mcpServer` `{name: "troupe", source: "dynamic"}`, a server the
 client gave the session. One of that name from the user's own Claude settings has another
-source and asks. On every other agent, Codex among them, a member asks for the two tools as
-for every tool. The name `troupe` is the host's: a server a client or the user's list gives
-under it is left out of the session.
+source and asks. On every other agent the host answers the two tools as it answers every
+tool. The name `troupe` is the host's: a server a client or the user's list gives under it is
+left out of the session.
+
+Some agents decide by a tool's marks (its MCP `annotations`) whether they ask at all. In a
+mode that asks, Codex asks for a tool without `readOnlyHint: true` unless both
+`destructiveHint` and `openWorldHint` are `false`. So the host marks its own tools for what
+they do, and a test holds the marks of each one (`host_mcp/child/tool_marks_tests.rs`):
+
+- `start_chat`, `send_to_chat`, `crew_hand_off`, `subagent_start`, `subagent_send`,
+  `subagent_task_create`, `subagent_stop` and `subagent_task_cancel` reach another agent and
+  `mcp_install` brings in a server, so they are open-world and Codex asks. A member's question
+  waits in `crew_requests` until someone answers. In Codex's `agent` mode its own reviewer
+  answers instead, and `agent-full-access` asks for nothing.
+- `message_parent` and `subagent_answer` reach another agent too, but stay closed. They talk
+  inside work the user allowed when it started, and a question there would hold up a sub-agent
+  nobody watches.
+- `crew_routine_propose` is closed, so Codex does not ask for it: the routine does not run
+  until the user turns it on.
 
 A call is a delete when its kind is `delete`, or its tool name says so: a verb
 such as `delete`, `remove`, `trash`, `purge`, `clear`, `empty` or `discard`,

@@ -17,7 +17,7 @@ impl TermulPlanServer {
     #[tool(
         name = "crew_hand_off",
         description = HAND_OFF_DESCRIPTION,
-        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
+        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = true)
     )]
     async fn crew_hand_off(&self, Parameters(input): Parameters<HandOffInput>) -> CallToolResult {
         let request = FrameRequest {

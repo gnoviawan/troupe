@@ -141,7 +141,7 @@ impl TermulPlanServer {
     #[tool(
         name = "subagent_stop",
         description = STOP_DESCRIPTION,
-        annotations(destructive_hint = true, open_world_hint = false)
+        annotations(destructive_hint = true, open_world_hint = true)
     )]
     async fn subagent_stop(
         &self,
@@ -176,7 +176,7 @@ impl TermulPlanServer {
     #[tool(
         name = "subagent_task_cancel",
         description = TASK_CANCEL_DESCRIPTION,
-        annotations(destructive_hint = true, open_world_hint = false)
+        annotations(destructive_hint = true, open_world_hint = true)
     )]
     async fn subagent_task_cancel(
         &self,
@@ -186,6 +186,9 @@ impl TermulPlanServer {
             .await
     }
 
+    // Closed although it reaches another agent: it talks inside work the user
+    // allowed when it started, and a question here would hold up a sub-agent
+    // nobody watches.
     #[tool(
         name = "message_parent",
         description = MESSAGE_PARENT_DESCRIPTION,
@@ -199,6 +202,7 @@ impl TermulPlanServer {
             .await
     }
 
+    // Closed for the reason `message_parent` is.
     #[tool(
         name = "subagent_answer",
         description = ANSWER_DESCRIPTION,
