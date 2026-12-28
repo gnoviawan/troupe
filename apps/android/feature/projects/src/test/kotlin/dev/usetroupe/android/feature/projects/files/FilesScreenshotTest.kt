@@ -1,13 +1,18 @@
 package dev.usetroupe.android.feature.projects.files
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
-import dev.usetroupe.android.feature.projects.shell.ShellSamples
+import dev.usetroupe.android.feature.projects.shell.ScopeLink
+import dev.usetroupe.android.feature.projects.shell.ScopeUi
 import dev.usetroupe.android.feature.projects.shell.Tab
 import dev.usetroupe.android.feature.projects.shell.TroupeTabBar
-import dev.usetroupe.android.feature.projects.shell.scope
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -16,9 +21,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The Files tab at 412x915 dp, named after the mockup frames they match (`f-files.png`,
- * `f-changes.png` and so on). Dark by default, light where the mockup has a light frame. Reduced
- * motion is on so the spinners hold still.
+ * The Files tab at 412x915 dp, the first three named after the mockup screens they match (`t-files`,
+ * `t-push`, `t-files2`). Reduced motion is on so the spinners hold still.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -27,50 +31,119 @@ class FilesScreenshotTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private fun capture(name: String, state: FilesUiState, dark: Boolean = true) {
+    private val studio = ScopeUi("troupe-web", "Studio", branch = "main")
+
+    private fun capture(name: String, state: FilesUiState, dark: Boolean = true, scope: ScopeUi = studio, fontScale: Float = 1f, menu: Boolean = false) {
         composeRule.setContent {
-            TroupeTheme(dark = dark, reducedMotion = true) {
-                FilesScreen(
-                    state = state,
-                    scope = ShellSamples.home().scope(Tab.Files),
-                    onEvent = {},
-                    tabBar = { TroupeTabBar(current = Tab.Files, attentionCount = 1, onSelect = {}) },
-                )
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                TroupeTheme(dark = dark, reducedMotion = true) {
+                    FilesScreen(
+                        state = state,
+                        scope = scope,
+                        onEvent = {},
+                        tabBar = { TroupeTabBar(current = Tab.Files, attentionCount = 3, onSelect = {}) },
+                    )
+                }
             }
         }
+        if (menu) composeRule.onNodeWithContentDescription("More for files").performClick()
         composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
     }
 
-    @Test
-    fun filesDark() = capture("f_files_dark", FilesSamples.files())
+    private val offline = studio.copy(link = ScopeLink.Offline, since = "14:02")
 
     @Test
-    fun filesLight() = capture("f_files_light", FilesSamples.files(), dark = false)
+    fun changesDark() = capture("t_files_dark", FilesSamples.changes())
 
     @Test
-    fun fileActionsDark() = capture("f_file_actions_dark", FilesSamples.fileActions())
+    fun changesLight() = capture("t_files_light", FilesSamples.changes(), dark = false)
 
     @Test
-    fun deleteConfirmDark() = capture("f_delete_confirm_dark", FilesSamples.deleteConfirm())
+    fun pushDark() = capture("t_push_dark", FilesSamples.push())
 
     @Test
-    fun changesDark() = capture("f_changes_dark", FilesSamples.changes())
+    fun pushLight() = capture("t_push_light", FilesSamples.push(), dark = false)
 
     @Test
-    fun changesLight() = capture("f_changes_light", FilesSamples.changes(), dark = false)
+    fun menuDark() = capture("t_files2_dark", FilesSamples.files(), menu = true)
 
     @Test
-    fun branchDark() = capture("f_branch_dark", FilesSamples.branchSheet())
+    fun menuLight() = capture("t_files2_light", FilesSamples.files(), dark = false, menu = true)
 
     @Test
-    fun filesEmptyDark() = capture("f_files_empty_dark", FilesSamples.empty())
+    fun allFilesLight() = capture("files_all_light", FilesSamples.files(), dark = false)
 
     @Test
-    fun filesFailedDark() = capture("f_files_failed_dark", FilesSamples.failed())
+    fun committed() = capture("files_committed_dark", FilesSamples.committed())
 
     @Test
-    fun changesCleanDark() = capture("f_changes_clean_dark", FilesSamples.clean())
+    fun noChanges() = capture("files_clean_dark", FilesSamples.clean())
 
     @Test
-    fun filesReadOnlyDark() = capture("f_files_readonly_dark", FilesSamples.readOnly())
+    fun onlyPushLeft() = capture("files_clean_push_dark", FilesSamples.cleanToPush())
+
+    @Test
+    fun twoHundredChanges() = capture("files_200_dark", FilesSamples.many())
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xxhdpi")
+    fun twoHundredChangesSmallPhone() = capture("files_200_small_light", FilesSamples.many(), dark = false)
+
+    @Test
+    fun stagedOnTheComputer() = capture("files_staged_dark", FilesSamples.staged())
+
+    @Test
+    fun longMessage() = capture("files_message_dark", FilesSamples.longMessage())
+
+    @Test
+    fun committing() = capture("files_committing_dark", FilesSamples.committing())
+
+    @Test
+    fun pushRejected() = capture("files_push_rejected_dark", FilesSamples.pushRejected())
+
+    @Test
+    fun commitRefused() = capture("files_commit_refused_light", FilesSamples.commitRefused(), dark = false)
+
+    @Test
+    fun awayDark() = capture("files_away_dark", FilesSamples.away(), scope = offline)
+
+    @Test
+    fun awayLight() = capture("files_away_light", FilesSamples.away(), dark = false, scope = offline)
+
+    @Test
+    fun awayAllFiles() = capture("files_away_all_dark", FilesSamples.awayFiles(), scope = offline)
+
+    @Test
+    fun awayMenu() = capture("files_away_menu_dark", FilesSamples.awayFiles(), scope = offline, menu = true)
+
+    @Test
+    fun awayBeforeReading() = capture("files_away_empty_dark", FilesSamples.awayBeforeReading(), scope = offline)
+
+    @Test
+    fun readOnly() = capture("files_readonly_dark", FilesSamples.readOnly())
+
+    @Test
+    fun folder() = capture("files_folder_dark", FilesSamples.folder())
+
+    @Test
+    fun emptyFolder() = capture("files_folder_empty_dark", FilesSamples.emptyFolder())
+
+    @Test
+    fun folderFailed() = capture("files_folder_failed_dark", FilesSamples.failed())
+
+    @Test
+    fun fileActions() = capture("files_actions_dark", FilesSamples.fileActions())
+
+    @Test
+    fun deleteConfirm() = capture("files_delete_dark", FilesSamples.deleteConfirm())
+
+    @Test
+    fun branches() = capture("files_branches_dark", FilesSamples.branchSheet())
+
+    @Test
+    fun largeText() = capture("files_large_text_dark", FilesSamples.staged(), fontScale = 2f)
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xxhdpi")
+    fun largeTextRejectedSmallPhone() = capture("files_large_text_small_dark", FilesSamples.pushRejected(), fontScale = 2f)
 }
