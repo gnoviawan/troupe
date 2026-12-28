@@ -37,11 +37,11 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.ConnectorLogo
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
-import dev.usetroupe.android.feature.chat.connectors.ConnectorLogo
 
 /** A quiet chip of the open composer: words and a glyph on the card itself, a fill only while pressed. */
 @Composable
@@ -93,7 +93,7 @@ internal fun ModelAndMode(picker: ModelPickerState, context: ContextMeter?, onPi
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
         ModelChip(picker, context, onClick = { onPicker(ModelPickerEvent.Open) })
         val mode = picker.launcherModes.firstOrNull { it.id == picker.modeId }
-        if (mode != null) ModeChip(mode, picker.agentId, picker.enabled, onClick = { onPicker(ModelPickerEvent.OpenMode) })
+        if (mode != null) ModeChip(mode, picker.modeAgent, picker.enabled, onClick = { onPicker(ModelPickerEvent.OpenMode) })
     }
 }
 

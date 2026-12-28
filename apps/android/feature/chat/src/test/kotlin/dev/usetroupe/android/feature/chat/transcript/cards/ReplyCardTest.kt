@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.onAllNodesWithText
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
+import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Test
@@ -136,6 +138,49 @@ class ReplyCardTest : CardsTestBase() {
         rule.onNodeWithContentDescription("City").performTextReplacement("Solo")
         rule.onNodeWithText("Go").performClick()
         assertEquals(listOf("Go to Solo"), sent)
+    }
+
+    /** The message the card sent, and then a long answer that comes before a second is over. */
+    private fun answered(last: String) {
+        val message = TranscriptRow.User(key = "u2", messageId = "u2", text = sent.single(), pending = true)
+        newer = listOf(message)
+        rule.waitForIdle()
+        val answer = (List(40) { "Step $it" } + last).joinToString("\n\n")
+        newer = listOf(message.copy(pending = false), TranscriptRow.Assistant(key = "a2", messageId = "a2", markdown = answer))
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun `the answer to a message from a card comes into view`() {
+        show(fence(people))
+        rule.onNodeWithText("Plan it").performClick()
+        answered(last = "That is the plan.")
+        sees("That is the plan.")
+    }
+
+    @Test
+    fun `the answer comes into view while a field of the card has the keyboard`() {
+        show(fence($$"""
+            $city = ""
+            root = Card([Input($city, "City", "text", "Where to?"), Button("Go", @ToAssistant("Go to " + $city))])
+        """.trimIndent()))
+        rule.onNodeWithContentDescription("City").performTextReplacement("Solo")
+        rule.onNodeWithText("Go").performClick()
+        answered(last = "That is the way to Solo.")
+        sees("That is the way to Solo.")
+    }
+
+    @Test
+    fun `a card that grows under a finger stays in place after it sent a message too`() {
+        show(fence($$"""
+            $more = false
+            root = Card([Text("Top of the card"), Button("Go", @ToAssistant("Go on")), Button("More", @Set($more, true)), days])
+            days = $more ? Col(@Each($${List(60) { it }}, "day", Text("Day " + day))) : null
+        """.trimIndent()))
+        rule.onNodeWithText("Go").performClick()
+        rule.onNodeWithText("More").performClick()
+        sees("Top of the card")
+        rule.onNodeWithText("After.").assertIsNotDisplayed()
     }
 
     @Test

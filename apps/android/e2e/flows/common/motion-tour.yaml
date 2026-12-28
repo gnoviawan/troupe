@@ -1,4 +1,4 @@
-# Home > a chat and back (app bar, then the system button), a tab and back, New chat and back, then
+# Home > a chat and back (app bar, then the system button), a tab and back, the composer opened and closed, then
 # a sheet with a pushed view and back. Starts and ends on Home.
 appId: ${APP_ID}
 ---
@@ -36,7 +36,7 @@ appId: ${APP_ID}
     timeout: 15000
 - waitForAnimationToEnd
 - tapOn: "Files"
-# A second tour finds the file that New chat was opened from.
+# An earlier flow can have left a file open.
 - extendedWaitUntil:
     visible: "More for files|Mention in chat"
     timeout: 15000
@@ -52,10 +52,12 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Search chats"
     timeout: 10000
-# New chat rises over a file, and closing it lands on Home.
-- runFlow: open-new-chat.yaml
+- runFlow: open-composer.yaml
 - waitForAnimationToEnd
-- tapOn: "Close new chat"
+- hideKeyboard
+- extendedWaitUntil:
+    notVisible: "Project alpha-app, change"
+    timeout: 5000
 - extendedWaitUntil:
     visible: "Search chats"
     timeout: 15000

@@ -95,10 +95,18 @@ data class LauncherConnector(val id: String, val name: String, val logoUrl: Stri
 
 /** The modes the picked agent offers; empty when it has none or none is known yet. */
 val ModelPickerState.launcherModes: List<LauncherMode>
-    get() = modeOption?.choices.orEmpty().map { LauncherMode.of(agentId, it.value, it.name, it.description) }
+    get() = modeOption?.choices.orEmpty().map { LauncherMode.of(modeAgent, it.value, it.name, it.description) }
 
-private val ModelPickerState.modeOption: AgentOption.Choice?
-    get() = options.filterIsInstance<AgentOption.Choice>().firstOrNull { it.isMode }
+/**
+ * The agent the modes are judged by: the registry's, also for one the reader set up by hand from its
+ * template. The config id of that one says nothing of what its modes let it do. Not [ModelPickerState.logo],
+ * which can be the agent the next message goes to.
+ */
+internal val ModelPickerState.modeAgent: String get() = agent?.logo?.templateId?.takeIf { it.isNotBlank() } ?: agentId
+
+/** Null too while another agent takes over next: that one starts in its own mode. */
+internal val ModelPickerState.modeOption: AgentOption.Choice?
+    get() = if (armedId != null) null else options.filterIsInstance<AgentOption.Choice>().firstOrNull { it.isMode }
 
 /** What the pill says of the model before Send. */
 internal const val DEFAULT_MODEL = "Default model"

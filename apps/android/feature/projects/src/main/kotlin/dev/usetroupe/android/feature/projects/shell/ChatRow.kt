@@ -31,6 +31,7 @@ import java.util.Locale
  * @param look how much of it shows
  * @param raised it is the chat on the card
  * @param onArchive where it is given the row can be swiped away
+ * @param carousel it stands in something that scrolls sideways, which takes a sideways drag
  * @param showAgent puts the agent's mark in front of the second line, for a list that mixes them
  */
 @Composable
@@ -43,13 +44,14 @@ fun ChatRow(
     raised: Boolean = false,
     showAgent: Boolean = false,
     onArchive: (() -> Unit)? = null,
+    carousel: Boolean = false,
 ) {
     val colors = TroupeTheme.colors
     val note = row.note.takeIf { look == ChatRowLook.Full }
     ListRow(
         title = row.title,
         onClick = onClick,
-        modifier = modifier.semantics { contentDescription = row.label }.chatRowActions(onLongClick, onArchive),
+        modifier = modifier.semantics { contentDescription = row.label }.chatRowActions(onLongClick, onArchive, carousel),
         mark = if (look == ChatRowLook.InWords) null else mark(row),
         weight = when {
             raised || (row.unread && row.status == RowStatus.Idle) -> RowWeight.Unread

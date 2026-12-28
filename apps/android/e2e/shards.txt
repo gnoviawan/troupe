@@ -55,7 +55,7 @@ work-sheet 5 420
 reading 6 205
 
 # shard 7 (C5)
-needs-you-states 7 120
+needs-you-states 7 160
 
 # shard 8 (C6)
 start-menus 8 120
@@ -104,13 +104,18 @@ connectors-chat 9 120
 # shard 9 (V07)
 launch-worktree 9 90
 
-# shard 4 (V32)
-agents-accounts 4 120
-# shard 4 (V15)
-connectors-composer 4 120
+# shard 6 (V32)
+agents-accounts 6 60
+
+# shard 7 (V15)
+connectors-composer 7 95
 
 # shard 9 (V17)
 install-request 9 110
 
-# shard 4 (V22)
-swipe-archive 4 110
+# shard 7 (V31)
+connectors-settings 7 120
+connector-sign-in 7 60
+
+# shard 5 (V22)
+swipe-archive 5 110

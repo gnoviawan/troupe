@@ -472,10 +472,12 @@ class ChatActionsTest : PlatformTest() {
         val link = FakeHostLink()
         link.respond(WsRequestType.ListAgents, Fixtures.agents(Fixtures.LIST_AGENTS))
         link.respond(WsRequestType.SpawnAgent, Fixtures.spawn(Fixtures.SPAWN_REPLY_RESUME))
-        link.respond(WsRequestType.ResumeSession, SessionReopenOutcome())
+        link.on(WsRequestType.ResumeSession) {
+            link.respond(WsRequestType.ListAgents, Fixtures.agents(ownedAgents()))
+            WsResult.Ok(SessionReopenOutcome())
+        }
         val actions = actions(link)
         runCurrent()
-        link.respond(WsRequestType.ListAgents, Fixtures.agents(ownedAgents()))
 
         assertEquals(ReopenResult.Reopened(agent, ReopenMethod.Resume), actions.openChat(chatRow(), entry))
         runCurrent()

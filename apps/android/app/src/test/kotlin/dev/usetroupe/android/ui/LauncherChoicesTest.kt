@@ -305,10 +305,9 @@ class LauncherChoicesTest {
         val vm = launcher()
         assertEquals("Default model", vm.state.value.modelLabel)
         assertNull(vm.state.value.mode)
-        on(vm, pick(ModelPickerEvent.Open))
         assertTrue("nothing starts before its models are looked at", ws.asked.isEmpty())
 
-        assertEquals(ModelListState.Loading(), on(vm, pick(ModelPickerEvent.OpenModels)).picker.models)
+        assertEquals(ModelListState.Loading(), on(vm, pick(ModelPickerEvent.Open)).picker.models)
         answer.complete(Unit)
         runCurrent()
         assertEquals("Sonnet 5.5", vm.state.value.modelLabel)
@@ -320,8 +319,8 @@ class LauncherChoicesTest {
     fun anAgentThatDoesNotAnswerSaysWhyAndCanBeAskedAgain() = runTest(main.dispatcher) {
         ws.askResult = AskResult.Failed("spawn_failed", "npx not found")
         val vm = launcher()
-        val state = on(vm, pick(ModelPickerEvent.OpenModels))
-        assertEquals(ModelListState.Failed("Claude Code did not list its models", "npx not found"), state.picker.models)
+        val state = on(vm, pick(ModelPickerEvent.Open))
+        assertEquals(ModelListState.Failed("Claude Code did not list its models", "npx not found", listOf("Try again", "Open Agents")), state.picker.models)
         assertEquals("Default model", state.modelLabel)
         assertTrue("it can still start", on(vm, type).canLaunch)
 
@@ -330,9 +329,22 @@ class LauncherChoicesTest {
     }
 
     @Test
+    fun theSheetLeadsToTheAgentsAndTheAccounts() = runTest(main.dispatcher) {
+        val vm = launcher()
+        val navs = mutableListOf<LauncherNav>()
+        backgroundScope.launch { vm.nav.collect { navs += it } }
+        on(vm, pick(ModelPickerEvent.Open))
+        assertFalse(on(vm, pick(ModelPickerEvent.OpenAgents)).picker.sheetOpen)
+        on(vm, pick(ModelPickerEvent.Open), pick(ModelPickerEvent.OpenAccounts))
+        on(vm, pick(ModelPickerEvent.Open), pick(ModelPickerEvent.ListAction("Open Agents")))
+        assertEquals(listOf(LauncherNav.Agents, LauncherNav.Accounts, LauncherNav.Agents), navs)
+        assertFalse(vm.state.value.picker.sheetOpen)
+    }
+
+    @Test
     fun anAgentWithAChatIsNotAsked() = runTest(main.dispatcher) {
         ws.historyControls["c1"] = Fixtures.controls
-        on(launcher(), pick(ModelPickerEvent.OpenModels))
+        on(launcher(), pick(ModelPickerEvent.Open))
         assertFalse(Fixtures.claude.configId in ws.asked)
     }
 
@@ -340,7 +352,7 @@ class LauncherChoicesTest {
     private val elsewhere = "/src/troupe-web/.termul/worktrees/rate-limit"
 
     /** An agent with one chat in troupe-web that ran in the first of [modes]; the phone has no list of its own. */
-    private fun agent(name: String, vararg modes: String): Pair<ComposerAgentEntry, FakeWorkspace> {
+    private fun agent(name: String, vararg modes: String = arrayOf("default")): Pair<ComposerAgentEntry, FakeWorkspace> {
         val entry = Fixtures.gemini.copy(id = name, configId = "acp-registry:$name", name = name)
         val chat = Fixtures.chat("a1", "Earlier").copy(stableAgentNamespace = "config:acp-registry:$name")
         val ws = FakeWorkspace(chats = listOf(chat), entries = listOf(entry))
@@ -413,6 +425,15 @@ class LauncherChoicesTest {
         on(vm, pick(ModelPickerEvent.SetOption("mode", "bypass")), type, LauncherEvent.Launch)
         assertEquals(null to "bypass", devin.newChatPlaces.single())
         assertEquals(LaunchPicks(entry.configId), picks.last(devin.hostId, "p-web"))
+    }
+
+    @Test
+    fun aModeOfAnAgentSetUpByHandIsJudgedByTheAgentItWasMadeFrom() = runTest(main.dispatcher) {
+        val (made, _) = agent("my-goose")
+        val goose = made.copy(config = made.config!!.copy(templateId = "goose"))
+        val picked = LaunchPicks(made.configId, modeId = "auto")
+        assertEquals("auto never asks in Goose", LaunchPicks(made.configId), picked.withoutRisk(listOf(goose)))
+        assertEquals("the name alone does not say so", picked, picked.withoutRisk(listOf(made)))
     }
 
     @Test

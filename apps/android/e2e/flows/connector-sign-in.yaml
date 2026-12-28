@@ -1,0 +1,40 @@
+# V31: a connector that wants a sign-in, against the fake provider of the fixture. The provider's page
+# opens in the browser over the app. "Allow" sends the browser to the address where the phone listens:
+# the app is in front again by itself, and the computer reads the connector's tools with the sign-in it
+# got. The second time the page does not come back, and its address is pasted.
+# A server from before #3684 has no sign-in for a phone: there the page says so, and the flow ends.
+# Pass screenshots: sign-in-needed, sign-in-page, sign-in-done, sign-in-paste, sign-in-pasted, or
+# sign-in-older-server.
+appId: ${APP_ID}
+onFlowComplete:
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /connectors/seed
+---
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /connectors/seed?servers=sign-in
+- runFlow: common/workspace.yaml
+- runFlow: common/open-settings.yaml
+- scrollUntilVisible:
+    element: "(?s)Connectors.*"
+    direction: DOWN
+- tapOn: "(?s)Connectors.*"
+- extendedWaitUntil:
+    visible: "(?s)Locked.*"
+    timeout: 20000
+- tapOn: "(?s)Locked.*"
+- extendedWaitUntil:
+    visible: "Locked wants you to sign in\\.|(?s).*cannot say how a connector does.*"
+    timeout: 20000
+- runFlow:
+    when:
+      visible: "(?s).*cannot say how a connector does.*"
+    commands:
+      - takeScreenshot: sign-in-older-server
+- runFlow:
+    when:
+      visible: "Locked wants you to sign in\\."
+    file: common/sign-in-and-back.yaml

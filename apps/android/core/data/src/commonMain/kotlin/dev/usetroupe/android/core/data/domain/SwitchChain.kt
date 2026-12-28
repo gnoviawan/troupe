@@ -146,7 +146,7 @@ object SwitchChain {
         val markers = page.switches.map { it.copy(key = prefix + it.key, seq = it.seq + offset) }.filter { it.key !in knownMarkers }
         val oldest = payload.messages.minOfOrNull { it.seq }
         val hasOlder = oldest != null && when (step) {
-            is EarlierStep.Tail -> payload.messages.size >= limit
+            is EarlierStep.Tail -> !payload.isWholeLog(limit)
             is EarlierStep.Before -> payload.exhausted != true
         }
         val visited = (model.earlier?.visited ?: setOf(model.chatId)) + source

@@ -1,0 +1,35 @@
+# The fake provider's page in the browser. The first time the browser has its own welcome, and it asks
+# about the certificate, which the fixture made itself.
+appId: ${APP_ID}
+---
+- extendedWaitUntil:
+    visible: "Allow|Advanced|Use without an account|Accept & continue"
+    timeout: 60000
+- runFlow:
+    when:
+      visible: "Use without an account|Accept & continue"
+    commands:
+      - tapOn: "Use without an account|Accept & continue"
+      - extendedWaitUntil:
+          visible: "Allow|Advanced|No thanks"
+          timeout: 30000
+- runFlow:
+    when:
+      visible: "No thanks"
+    commands:
+      - tapOn: "No thanks"
+      - extendedWaitUntil:
+          visible: "Allow|Advanced"
+          timeout: 30000
+- runFlow:
+    when:
+      visible: "Advanced"
+    commands:
+      - tapOn: "Advanced"
+      - extendedWaitUntil:
+          visible: "Proceed to 10\\.0\\.2\\.2.*"
+          timeout: 10000
+      - tapOn: "Proceed to 10\\.0\\.2\\.2.*"
+- extendedWaitUntil:
+    visible: "Allow"
+    timeout: 30000

@@ -3,13 +3,11 @@ package dev.usetroupe.android.nav
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -42,8 +40,7 @@ import dev.usetroupe.android.feature.chat.work.ChatWorkScreen
 import dev.usetroupe.android.feature.chat.work.FileDiffEvent
 import dev.usetroupe.android.feature.chat.work.FileDiffScreen
 import dev.usetroupe.android.feature.chat.work.NarrationContent
-import dev.usetroupe.android.feature.chat.work.SubagentReadOnlyBar
-import dev.usetroupe.android.feature.chat.work.SubagentRowContent
+import dev.usetroupe.android.feature.chat.work.SubagentBar
 import dev.usetroupe.android.feature.chat.work.TranscriptWorkRow
 import dev.usetroupe.android.feature.chat.work.WorkEvent
 import dev.usetroupe.android.feature.chat.work.agentText
@@ -52,12 +49,10 @@ import dev.usetroupe.android.feature.hosts.OfflineHostUiState
 import dev.usetroupe.android.feature.hosts.OfflineWhy
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderBar
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
-import dev.usetroupe.android.feature.projects.shell.ChatRow
 import dev.usetroupe.android.feature.projects.shell.ChatTopBar
 import dev.usetroupe.android.feature.projects.shell.toastFloor
 import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.HostCover
-import dev.usetroupe.android.ui.SubagentRows
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -98,7 +93,7 @@ private fun OfflineChatPane(chat: ChatViewModel, hostName: String, onRetry: () -
     val composer by chat.composer.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         ChatOfflineState(hostName, onRetry, Modifier.weight(1f))
-        ChatComposer(composer.copy(enabled = false, disabledPlaceholder = OFFLINE_PLACEHOLDER), onEvent = {})
+        ChatComposer(composer.copy(enabled = false, disabledPlaceholder = OFFLINE_PLACEHOLDER), onEvent = {}, modifier = Modifier.toastFloor())
     }
 }
 
@@ -116,12 +111,6 @@ private val MarkdownNarration: NarrationContent = { message, isLast ->
     )
 }
 
-/** A subagent in the Work sheet is Home's chat row (U02 `ChatRow`). */
-private val SubagentChatRow: SubagentRowContent = { row, onOpen, onLongPress ->
-    ChatRow(SubagentRows.row(row), onClick = onOpen, onLongClick = onLongPress, showAgent = true)
-}
-
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChatPane(chat: ChatViewModel, offline: Boolean) {
     val drop by chat.drop.collectAsStateWithLifecycle()
@@ -130,18 +119,15 @@ private fun ChatPane(chat: ChatViewModel, offline: Boolean) {
     val work by chat.work.collectAsStateWithLifecycle()
     val cards by chat.cards.collectAsStateWithLifecycle()
     val opening = rememberComposerOpening()
-    // The strip steps aside while the keyboard is up or the link is reconnecting (`ChatStatusChips.tsx`).
-    // The header says why.
-    val stripHidden = WindowInsets.isImeVisible || drop != null
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().weight(1f)) {
             ChatWorkScreen(
-                state = work.copy(stripHidden = stripHidden),
+                // Without a link nobody knows what runs. The header says why.
+                state = work.copy(stripHidden = drop != null),
                 onEvent = chat::onWork,
-                subagentRow = SubagentChatRow,
-            ) { strip ->
+            ) { dock ->
                 // The composer lifts itself over the keyboard (it reads the raw IME inset), so the
-                // transcript must not pad for it again. The live strip sits right above it.
+                // transcript must not pad for it again.
                 CompositionLocalProvider(LocalLinkPreviews provides chat.linkPreviews, LocalCardHooks provides cards) {
                 ChatTranscriptScreen(
                     state = transcript,
@@ -150,7 +136,7 @@ private fun ChatPane(chat: ChatViewModel, offline: Boolean) {
                     agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
                     composer = {
                         val field = if (offline) composer.copy(enabled = false, disabledPlaceholder = OFFLINE_PLACEHOLDER) else composer
-                        ChatComposer(field, chat::onComposer, modifier = Modifier.toastFloor(), opening = opening, dock = strip)
+                        ChatComposer(field, chat::onComposer, modifier = Modifier.toastFloor(), opening = opening, dock = dock)
                     },
                 )
                 }
@@ -162,10 +148,9 @@ private fun ChatPane(chat: ChatViewModel, offline: Boolean) {
 
 /**
  * A subagent as a chat of its own (mockup `d-subagent-detail`): the main chat's screen over the
- * subagent's part of the chat. Only three things differ: the subtitle reads "Subagent of <parent>"
- * after the logo of the agent that runs it, its prompt reads "From <parent agent>", and the strip's
- * Parent segment goes back. No composer: only the parent agent sends to a subagent, so a read-only
- * bar with Stop stands in for it. Back lands on the parent's Work sheet, still open on Subagents.
+ * subagent's part of the chat. Two things differ: the subtitle reads "Subagent of <parent>" after the
+ * logo of the agent that runs it, and its prompt reads "From <parent agent>". No composer: only the
+ * parent agent sends to a subagent, so [SubagentBar] with Stop stands in for it. Back lands on the parent's Work sheet, still open on Subagents.
  */
 @Composable
 internal fun SubagentPane(chat: ChatViewModel, route: ChatsRoute.Subagent, onBack: () -> Unit) {
@@ -204,21 +189,23 @@ internal fun SubagentPane(chat: ChatViewModel, route: ChatsRoute.Subagent, onBac
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 ChatWorkScreen(
                     state = s.work,
-                    onEvent = { event -> if (event == WorkEvent.OpenParent) onBack() else chat.onWork(event, route.toolCallId) },
-                    subagentRow = SubagentChatRow,
-                ) { strip ->
+                    onEvent = { event -> chat.onWork(event, route.toolCallId) },
+                ) { dock ->
                     CompositionLocalProvider(LocalLinkPreviews provides chat.linkPreviews, LocalCardHooks provides subagentCards) {
                     ChatTranscriptScreen(
                         state = s.transcript,
                         onEvent = chat::onTranscript,
                         agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
                         composer = {
-                            Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
-                                Box(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp)) { strip() }
-                                if (s.running) {
-                                    SubagentReadOnlyBar(s.agentName, canStop = s.canStop, stopping = s.stopping, onStop = { confirmStop = true })
-                                }
-                            }
+                            SubagentBar(
+                                dock = dock,
+                                agentName = s.agentName,
+                                running = s.running,
+                                canStop = s.canStop,
+                                stopping = s.stopping,
+                                onStop = { confirmStop = true },
+                                modifier = Modifier.navigationBarsPadding(),
+                            )
                         },
                     )
                     }

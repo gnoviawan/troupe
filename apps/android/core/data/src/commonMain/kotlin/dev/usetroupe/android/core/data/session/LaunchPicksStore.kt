@@ -25,7 +25,10 @@ data class LaunchPicks(
 interface LaunchPicksStore {
     fun last(hostId: String, projectId: String?): LaunchPicks?
 
-    /** [last] answers [picks] at once; the write to disk follows. */
+    /** What was picked last on this computer, in whichever project. */
+    fun lastOn(hostId: String): LaunchPicks?
+
+    /** [last] and [lastOn] answer [picks] at once; the write to disk follows. */
     suspend fun save(hostId: String, projectId: String?, picks: LaunchPicks)
 }
 
@@ -34,23 +37,40 @@ class InMemoryLaunchPicksStore : LaunchPicksStore {
 
     override fun last(hostId: String, projectId: String?): LaunchPicks? = picks[launchKey(hostId, projectId)]
 
+    override fun lastOn(hostId: String): LaunchPicks? = picks.newestOf(hostId)
+
     override suspend fun save(hostId: String, projectId: String?, picks: LaunchPicks) {
-        this.picks[launchKey(hostId, projectId)] = picks
+        val key = launchKey(hostId, projectId)
+        this.picks.remove(key)
+        this.picks[key] = picks
     }
 }
 
 /** [LaunchPicksStore] in the settings preferences file. Used from the main thread. */
 class DataStoreLaunchPicksStore private constructor(
     private val dataStore: DataStore<Preferences>,
+    /** The newest pick comes last. */
     private var all: Map<String, LaunchPicks>,
 ) : LaunchPicksStore {
     override fun last(hostId: String, projectId: String?): LaunchPicks? = all[launchKey(hostId, projectId)]
 
+    override fun lastOn(hostId: String): LaunchPicks? = all.newestOf(hostId)
+
     override suspend fun save(hostId: String, projectId: String?, picks: LaunchPicks) {
         val key = launchKey(hostId, projectId)
-        if (all[key] == picks) return
+        if (all.entries.lastOrNull()?.let { it.key == key && it.value == picks } == true) return
         // The newest stay when there are too many.
-        all = (all - key + (key to picks)).entries.toList().takeLast(MAX_PROJECTS).associate { it.key to it.value }
+        write((all - key + (key to picks)).entries.toList().takeLast(MAX_PROJECTS).associate { it.key to it.value })
+    }
+
+    /** Forgets the picks of the computers that were removed from this phone. */
+    suspend fun keepOnly(hostIds: Collection<String>) {
+        val kept = all.filterKeys { key -> hostIds.any { key.isOn(it) } }
+        if (kept.size < all.size) write(kept)
+    }
+
+    private suspend fun write(next: Map<String, LaunchPicks>) {
+        all = next
         val text = Json.encodeToString(FORMAT, all)
         withContext(NonCancellable) { dataStore.edit { it[KEY] = text } }
     }
@@ -70,3 +90,7 @@ class DataStoreLaunchPicksStore private constructor(
 }
 
 private fun launchKey(hostId: String, projectId: String?): String = "$hostId/${projectId.orEmpty()}"
+
+private fun String.isOn(hostId: String): Boolean = startsWith("$hostId/")
+
+private fun Map<String, LaunchPicks>.newestOf(hostId: String): LaunchPicks? = entries.lastOrNull { it.key.isOn(hostId) }?.value

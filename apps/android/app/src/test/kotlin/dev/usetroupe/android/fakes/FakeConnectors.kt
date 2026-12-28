@@ -7,6 +7,7 @@ import dev.usetroupe.android.core.data.connectors.ConnectorSave
 import dev.usetroupe.android.core.data.connectors.ConnectorSignIn
 import dev.usetroupe.android.core.data.connectors.ConnectorStatus
 import dev.usetroupe.android.core.data.connectors.ConnectorsState
+import dev.usetroupe.android.core.data.connectors.RestartBlock
 import dev.usetroupe.android.core.data.connectors.RestartCheck
 import dev.usetroupe.android.core.data.connectors.RestartResult
 import dev.usetroupe.android.core.data.connectors.LaunchConnectors
@@ -48,10 +49,16 @@ class FakeConnectors(vararg connectors: Connector) : ComposerConnectors {
     var restartResult: RestartResult = RestartResult.Restarted(AgentId("agent-2"), LaunchConnectors.None)
     val restarts = mutableListOf<String>()
 
+    /** What each of [restarts] may stop. */
+    val mayStop = mutableListOf<Boolean>()
+
     var signInStart: ConnectorAnswer<ConnectorSignIn> = ConnectorAnswer.Ok(ConnectorSignIn("https://sign.in/authorize?state=s-1&x=1", "http://127.0.0.1:41999/oauth/callback"))
     val finishes = ArrayDeque<ConnectorAnswer<Unit>>()
     val finished = mutableListOf<String>()
     var holdsSignIn = false
+
+    /** Set to have the computer trade a sign-in only when it completes. */
+    var tradeHold: CompletableDeferred<Unit>? = null
 
     override fun capabilities(chatId: SessionId?, configId: String?): Flow<AgentCapabilities?> = capabilities
 
@@ -80,10 +87,15 @@ class FakeConnectors(vararg connectors: Connector) : ComposerConnectors {
         emitAll(chatList)
     }
 
-    override fun check(chat: ChatSummary, gate: SwitchGateInputs): RestartCheck = check
+    override fun check(chat: ChatSummary, gate: SwitchGateInputs): RestartCheck = when {
+        gate.moving -> RestartCheck.Blocked(RestartBlock.Moving)
+        gate.switching -> RestartCheck.Blocked(RestartBlock.Switching)
+        else -> check
+    }
 
-    override suspend fun restart(chat: ChatSummary, gate: SwitchGateInputs): RestartResult {
+    override suspend fun restart(chat: ChatSummary, gate: SwitchGateInputs, mayStopWork: Boolean): RestartResult {
         restarts += chat.id.value
+        mayStop += mayStopWork
         hold?.await()
         return restartResult
     }
@@ -95,10 +107,11 @@ class FakeConnectors(vararg connectors: Connector) : ComposerConnectors {
 
     override suspend fun finishSignIn(callbackUrl: String): ConnectorAnswer<Unit> {
         finished += callbackUrl
+        tradeHold?.await()
         return finishes.removeFirstOrNull() ?: ConnectorAnswer.Ok(Unit)
     }
 
-    override suspend fun signedIn(url: String): ConnectorAnswer<Boolean> = ConnectorAnswer.Ok(holdsSignIn)
+    override suspend fun signedIn(url: String, started: ConnectorSignIn): ConnectorAnswer<Boolean> = ConnectorAnswer.Ok(holdsSignIn)
 
     companion object {
         fun connector(name: String, on: Boolean = true): Connector =

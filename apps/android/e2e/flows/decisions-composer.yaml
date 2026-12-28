@@ -40,7 +40,7 @@ appId: ${APP_ID}
 - runFlow:
     file: common/send.yaml
     env:
-      PROMPT: "[ASK:permission][DURATION:75] U04 own words"
+      PROMPT: "[ASK:permission][DURATION:120] U04 own words"
 - extendedWaitUntil:
     visible: "Allow once"
     timeout: 30000
@@ -58,7 +58,7 @@ appId: ${APP_ID}
     timeout: 30000
 - extendedWaitUntil:
     visible: "(?s).*Replied to: .*U04 run the unit tests instead.*"
-    timeout: 120000
+    timeout: 180000
 - extendedWaitUntil:
     notVisible: "Cancel turn"
     timeout: 60000
@@ -86,14 +86,14 @@ appId: ${APP_ID}
 - takeScreenshot: queue-typing
 - tapOn: "Queue message"
 - extendedWaitUntil:
-    visible: "Queued · sends when this turn ends"
+    visible: "Edit: U04 queued follow-up"
     timeout: 20000
 - assertVisible: "(?s).*U04 queued follow-up.*"
 - takeScreenshot: queued
 # Stop ends the turn; the queue then sends its head, which is stopped as well.
 - tapOn: "Cancel turn"
 - extendedWaitUntil:
-    notVisible: "Queued · sends when this turn ends"
+    notVisible: "Edit: U04 queued follow-up"
     timeout: 30000
 - runFlow:
     when:

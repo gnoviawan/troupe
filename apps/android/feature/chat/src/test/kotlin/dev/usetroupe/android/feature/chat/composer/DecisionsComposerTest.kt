@@ -139,6 +139,7 @@ class DecisionsComposerTest {
     fun editingAQueuedPromptMovesItIntoTheDraft() {
         val edited = ComposerFakes.queued.reduce(ComposerEvent.EditQueued("q1"))
         assertEquals("and check the mobile layout too\nAlso cover the logout path", edited.draft.text)
+        assertNull("from the sheet, the input is what is needed next", ComposerFakes.queued.copy(sheet = ComposerSheet.Queue).reduce(ComposerEvent.EditQueued("q1")).sheet)
     }
 
     @Test
@@ -213,15 +214,17 @@ class DecisionsComposerTest {
     }
 
     @Test
-    fun aProviderLimitIsAWarningWithANewChatElseDestructiveWithDetails() {
-        val limit = turnErrorCopy(ComposerFakes.limitReached.notice as ComposerNotice.TurnError, "Claude Code")
-        assertTrue(limit.limit)
-        assertEquals("Claude Code limit reached", limit.title)
-        assertEquals("New chat", limit.secondary)
-        val failed = turnErrorCopy(ComposerFakes.turnFailed.notice as ComposerNotice.TurnError, "Claude Code")
-        assertFalse(failed.limit)
-        assertEquals("The agent stopped with an error", failed.title)
-        assertEquals("Details", failed.secondary)
-        assertNull(turnErrorCopy(ComposerNotice.TurnError("Boom"), "Claude Code").secondary)
+    fun whatCannotBeTheAnswerIsQueuedAndTheButtonSaysSo() {
+        val words = ComposerDraft("Keep both")
+        val files = MenuFakes.attachments.draft.attachments
+        val asks = ComposerFakes.question
+        assertEquals("words are the answer", SendMode.Send, asks.copy(draft = words).sendMode)
+        assertEquals("words with a file", SendMode.Queue, asks.copy(draft = words.copy(attachments = files)).sendMode)
+        val choices = asks.copy(question = asks.question!!.let { q -> q.copy(steps = q.steps.map { it.copy(allowFreeText = false) }) })
+        assertEquals("a question with choices only", SendMode.Queue, choices.copy(draft = words).sendMode)
+        assertEquals("Queue a message", choices.placeholder)
+        assertEquals("nothing runs, so it goes out now", SendMode.Send, choices.copy(busy = false, draft = words).sendMode)
+        assertEquals("a no and then the message", SendMode.Send, ComposerFakes.approval.copy(draft = words.copy(attachments = files)).sendMode)
+        assertFalse("the turn stands still", choices.copy(draft = words, canSteer = true).offersSteer)
     }
 }

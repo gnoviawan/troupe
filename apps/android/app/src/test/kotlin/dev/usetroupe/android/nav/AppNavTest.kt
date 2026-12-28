@@ -97,6 +97,19 @@ class AppNavTest {
     }
 
     @Test
+    fun theComposerIsAskedForOnceAndBackReturnsToTheTabThatAsked() = runTest {
+        settle(Gate.Shell)
+        nav.openOn(Tab.Files, FilesRoute.FileSearch)
+        nav.openComposer()
+        assertEquals(listOf(home), visible)
+        assertTrue(nav.composerAsked)
+        nav.composerOpened()
+        assertFalse(nav.composerAsked)
+        assertTrue(nav.back(gate))
+        assertEquals(listOf(Route.TabRoot(Tab.Files), FilesRoute.FileSearch), visible)
+    }
+
+    @Test
     fun backSaysWhenThereIsNothingLeft() = runTest {
         settle(Gate.SignIn)
         nav.push(HostsRoute.AddHost)

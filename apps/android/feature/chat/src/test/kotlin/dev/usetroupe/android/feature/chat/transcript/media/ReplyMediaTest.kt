@@ -1,5 +1,7 @@
 package dev.usetroupe.android.feature.chat.transcript.media
 
+import dev.usetroupe.android.core.design.DataUrl
+import dev.usetroupe.android.core.design.parseDataUrl
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

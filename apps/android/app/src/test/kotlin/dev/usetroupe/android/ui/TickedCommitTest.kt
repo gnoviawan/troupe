@@ -19,6 +19,9 @@ class TickedCommitTest {
 
     private lateinit var git: GitWorkspaceApi
 
+    /** Long enough for Git to see a rename in it. */
+    private val lines = List(30) { "line $it of the button\n" }.joinToString("")
+
     @Before
     fun aRepositoryWithThreeFiles() {
         git = GitWorkspaceApi(temp.newFolder("alpha-app"))
@@ -38,7 +41,7 @@ class TickedCommitTest {
         branch: String? = "main",
     ): CommitResult = runBlocking {
         val all = CommitTicks.ticks(shown, emptyMap()) { it.path.startsWith(prefix) } + ticks
-        TickedCommit(git, project.path, branch) { it.removePrefix(prefix) }.run(shown, all, "Change it", "")
+        TickedCommit(git, project.path, prefix, branch).run(shown, all, "Change it", "")
     }
 
     @Test
@@ -116,7 +119,6 @@ class TickedCommitTest {
 
     @Test
     fun `a renamed file never loses its old name to another new file`() {
-        val lines = List(30) { "line $it of the button\n" }.joinToString("")
         git.write("Button.kt", lines)
         git.commitAll("Button")
         git.git("mv", "Button.kt", "PrimaryButton.kt")
@@ -258,6 +260,35 @@ class TickedCommitTest {
     }
 
     @Test
+    fun `a part somebody stages by hand meanwhile stays staged`() {
+        git.write("src/a.ts", "changed\n")
+        git.write("src/b.ts", "changed\n")
+        git.write("web.ts", "web\n")
+        git.before = 1 to {
+            git.write("src/late.ts", "picked\n")
+            git.git("add", "src/late.ts")
+            git.write("src/late.ts", "picked\nnot yet\n")
+        }
+
+        assertEquals(CommitResult.Moved, commit())
+        assertEquals(listOf("stage src", "stage web.ts"), git.writes)
+        assertEquals("only the index has this", "picked\n", git.run("show", ":src/late.ts").out)
+    }
+
+    @Test
+    fun `a file staged outside the project leaves its namesake inside alone`() {
+        git.write("web/src/x.ts", "x\n")
+        git.write("web/src/y.ts", "y\n")
+        git.before = 0 to {
+            git.write("src/x.ts", "outside\n")
+            git.git("add", "src/x.ts")
+        }
+
+        assertEquals(CommitResult.Moved, commit(prefix = "web/"))
+        assertEquals(listOf("A  src/x.ts", "A  web/src/x.ts", "A  web/src/y.ts"), git.porcelain())
+    }
+
+    @Test
     fun `a ticked file that got its old text back stops the commit`() {
         git.write("README.md", "changed\n")
         git.write("src/a.ts", "changed\n")
@@ -268,8 +299,34 @@ class TickedCommitTest {
     }
 
     @Test
+    fun `a ticked deletion that was undone stops the commit beside a rename too`() {
+        git.write("Button.kt", lines)
+        git.commitAll("Button")
+        git.git("mv", "Button.kt", "PrimaryButton.kt")
+        git.write("README.md", "changed\n")
+        git.remove("src/a.ts")
+        git.before = 0 to { git.write("src/a.ts", "a\n") }
+
+        assertEquals(CommitResult.Moved, commit(mapOf("README.md" to Tick.In, "src/a.ts" to Tick.In)))
+        assertEquals("Button", git.git("log", "-1", "--format=%s"))
+    }
+
+    @Test
+    fun `a deletion nobody ticked does not go in behind a new file like it`() {
+        git.write("src/Button.kt", lines)
+        git.commitAll("Button")
+        git.write("src/Copy.kt", lines)
+        git.write("src/new.ts", "new\n")
+        git.before = 0 to { git.remove("src/Button.kt") }
+
+        assertEquals(CommitResult.Moved, commit())
+        assertEquals("Button", git.git("log", "-1", "--format=%s"))
+        assertEquals("the next look shows it", listOf("R  src/Button.kt -> src/Copy.kt", "A  src/new.ts"), git.porcelain())
+        assertEquals(CommitResult.Done, commit())
+    }
+
+    @Test
     fun `a file moved without git goes in with both names`() {
-        val lines = List(30) { "line $it of the button\n" }.joinToString("")
         git.write("Button.kt", lines)
         git.commitAll("Button")
         git.remove("Button.kt")
@@ -315,7 +372,7 @@ class TickedCommitTest {
         git.run("merge", "other")
         assertEquals(listOf("UU lib"), git.porcelain())
 
-        assertEquals(CommitResult.NotAdded("lib"), commit(mapOf("lib" to Tick.In)))
+        assertEquals(CommitResult.NotAdded("lib", partStaged = true), commit(mapOf("lib" to Tick.In)))
         assertEquals(emptyList<String>(), git.writes)
         assertEquals(listOf("UU lib"), git.porcelain())
     }

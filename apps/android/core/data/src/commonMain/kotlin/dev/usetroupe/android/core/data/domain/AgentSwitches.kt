@@ -6,6 +6,7 @@ import dev.usetroupe.android.core.data.composer.OutgoingPrompt
 import dev.usetroupe.android.core.data.connectors.ConnectorsRepository
 import dev.usetroupe.android.core.data.connectors.LaunchConnectors
 import dev.usetroupe.android.core.data.randomUuid
+import dev.usetroupe.android.core.model.AgentCapabilities
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.CommandId
 import dev.usetroupe.android.core.model.ContentBlock
@@ -104,8 +105,22 @@ data class SwitchAttempt(
 sealed interface SwitchBlock {
     val reason: String
 
+    /** It clears without the user, so a switch can be picked meanwhile and stays picked. */
+    val passes: Boolean get() = false
+
     data object TurnRunning : SwitchBlock {
         override val reason = "the agent is still working on a turn — cancel it or wait for it to finish before switching"
+        override val passes = true
+    }
+
+    data object Moving : SwitchBlock {
+        override val reason = "this chat is moving to another account. Send again once it is there"
+        override val passes = true
+    }
+
+    data object Restarting : SwitchBlock {
+        override val reason = "this chat is restarting. Send again once it is back"
+        override val passes = true
     }
 
     data object Restoring : SwitchBlock {
@@ -162,6 +177,10 @@ data class SwitchGateInputs(
     val question: Boolean = false,
     val backgroundSubagents: Boolean = false,
     val backgroundCommands: Boolean = false,
+    /** The chat goes to another account, restarts for new connectors, or goes to another agent. Each waits for the others. */
+    val moving: Boolean = false,
+    val restarting: Boolean = false,
+    val switching: Boolean = false,
 )
 
 /**
@@ -170,6 +189,8 @@ data class SwitchGateInputs(
  * [entry] is the picker row for [target], null when no config has that id.
  */
 fun switchGate(inputs: SwitchGateInputs, fromConfigId: String?, target: SwitchTarget, entry: ComposerAgentEntry?): SwitchBlock? = when {
+    inputs.moving -> SwitchBlock.Moving
+    inputs.restarting -> SwitchBlock.Restarting
     inputs.turnRunning -> SwitchBlock.TurnRunning
     inputs.restoring -> SwitchBlock.Restoring
     inputs.queued -> SwitchBlock.Queued
@@ -201,7 +222,7 @@ sealed interface SwitchOutcome {
         val connectors: LaunchConnectors = LaunchConnectors.None,
     ) : SwitchOutcome
 
-    /** The gate was shut at send time: nothing went out. A running turn keeps the switch armed. */
+    /** The gate was shut at send time: nothing went out. A block that [passes][SwitchBlock.passes] keeps the switch armed. */
     data class Refused(override val chatId: SessionId, val block: SwitchBlock) : SwitchOutcome
 
     /** The host refused [step]: the old chat stays as it was, and an agent spawned for the switch is gone. */
@@ -290,15 +311,15 @@ class AgentSwitches(
     fun state(chatId: SessionId): StateFlow<SwitchState> = flow(chatId).asStateFlow()
 
     /**
-     * Points the chat's next send at [target]. A running turn does not block arming: it is the one
-     * block that clears on its own, and [send] checks it again. Any other block is returned, and an
-     * earlier pick is dropped, as `setSwitchRejection` clears `switching`.
+     * Points the chat's next send at [target]. A block that clears on its own, like a running turn, does
+     * not stop that: [send] checks it again. Any other block is returned, and an earlier pick is
+     * dropped, as `setSwitchRejection` clears `switching`.
      */
     fun arm(chatId: SessionId, target: SwitchTarget, gate: SwitchGateInputs): SwitchBlock? {
         val flow = flow(chatId)
         val current = flow.value
         if (current is SwitchState.Running) return null
-        val block = gateFor(chatId, target, gate)?.takeUnless { it == SwitchBlock.TurnRunning }
+        val block = gateFor(chatId, target, gate)?.takeUnless { it.passes }
         if (current is SwitchState.Failed) abandon(current.attempt)
         flow.value = if (block == null) SwitchState.Armed(target) else SwitchState.Idle
         return block
@@ -326,7 +347,7 @@ class AgentSwitches(
         if (current is SwitchState.Running) return
         val block = gateFor(chatId, target, gate)
         if (block != null) {
-            if (block != SwitchBlock.TurnRunning) {
+            if (!block.passes) {
                 if (current is SwitchState.Failed) abandon(current.attempt)
                 flow.compareAndSet(current, SwitchState.Idle)
             }
@@ -373,10 +394,13 @@ class AgentSwitches(
             draft,
         )
 
+        // Set once an agent was picked here; a retry has its connectors already.
+        var capabilities: AgentCapabilities? = null
         if (attempt.agentId == null) {
             val live = if (attempt.spawned) null else agents.agentForConfig(target.configId)
             if (live != null) {
-                attempt = attempt.copy(agentId = live.id, connectors = connectors?.forLaunch(live.capabilities))
+                attempt = attempt.copy(agentId = live.id)
+                capabilities = live.capabilities
             } else {
                 attempt = attempt.copy(spawned = true)
                 step(SwitchStep.Spawning)
@@ -386,26 +410,31 @@ class AgentSwitches(
                     attempt.spawnCommand,
                 )
                 val spawned = reply.okOrNull() ?: return fail(chat.id, target, attempt, SwitchStep.Spawning, reply, flow)
-                attempt = attempt.copy(agentId = spawned.agentId, connectors = connectors?.forLaunch(spawned.capabilities))
+                attempt = attempt.copy(agentId = spawned.agentId)
+                capabilities = spawned.capabilities
             }
         }
         val agentId = checkNotNull(attempt.agentId)
+        val createReply = actions.joining(agentId) {
+            capabilities?.let { attempt = attempt.copy(connectors = connectors?.forLaunch(it)) }
+            step(SwitchStep.Session)
+            val reply = link.command(
+                WsMethods.CreateSession,
+                CreateSessionPayload(
+                    agentId = agentId,
+                    // A quick chat names its folder too, or the host mints a new one (`projects.rs` quick-folder reuse).
+                    cwd = chat.cwd.ifBlank { null },
+                    mcpServers = attempt.connectors?.servers.orEmpty(),
+                    ephemeral = false,
+                    projectId = chat.projectId,
+                    kind = if (chat.quick) ChatActions.KIND_QUICK else null,
+                ),
+                attempt.createCommand,
+            )
+            reply.okOrNull()?.let { actions.arrived(it.sessionId, agentId) }
+            reply
+        }
         val launch = attempt.connectors ?: LaunchConnectors.None
-
-        step(SwitchStep.Session)
-        val createReply = link.command(
-            WsMethods.CreateSession,
-            CreateSessionPayload(
-                agentId = agentId,
-                // A quick chat names its folder too, or the host mints a new one (`projects.rs` quick-folder reuse).
-                cwd = chat.cwd.ifBlank { null },
-                mcpServers = launch.servers,
-                ephemeral = false,
-                projectId = chat.projectId,
-                kind = if (chat.quick) ChatActions.KIND_QUICK else null,
-            ),
-            attempt.createCommand,
-        )
         val created = createReply.okOrNull() ?: return fail(chat.id, target, attempt, SwitchStep.Session, createReply, flow)
         val next = created.sessionId
         connectors?.gave(next, agentId, launch)

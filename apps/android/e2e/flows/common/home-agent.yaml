@@ -13,15 +13,13 @@ appId: ${APP_ID}
     commands:
       - tapOn: "Default model\\. .*"
       - extendedWaitUntil:
-          visible: "Agent"
+          visible: "More agents"
           timeout: 10000
-      - scrollUntilVisible:
-          element: "Fake Longrun"
-          timeout: 15000
+      - waitForAnimationToEnd
       - tapOn: "Fake Longrun"
       - pressKey: back
       - extendedWaitUntil:
-          notVisible: "Agent"
+          notVisible: "More agents"
           timeout: 5000
 - assertVisible: "(?s).+\\. Fake Longrun"
 - pressKey: back

@@ -339,9 +339,20 @@ object TranscriptFold {
         return model.copy(pendingElicitations = restored + later).recompute()
     }
 
-    /** The host's pending install requests replace the known ones: none is in the log. */
-    fun restoreInstalls(model: TranscriptModel, listed: List<SessionEvent.InstallRequested>): TranscriptModel =
-        model.copy(pendingInstalls = listed.map(::installCard)).recompute()
+    /**
+     * The host's pending install requests replace the [known] ones: none is in the log. One that is
+     * gone from the list ended unseen, and that has to be said or its card is just gone.
+     */
+    fun restoreInstalls(
+        model: TranscriptModel,
+        listed: List<SessionEvent.InstallRequested>,
+        known: List<InstallCard> = model.pendingInstalls,
+    ): TranscriptModel {
+        val open = listed.mapTo(HashSet()) { it.requestId }
+        val unseen = known.lastOrNull { it.requestId !in open && it.requestId != model.installEnded?.requestId }
+            ?.let { InstallEnded(it.requestId, InstallEnded.UNSEEN, it.title, connectorId = null, nextSteps = emptyList(), signInNeeded = false) }
+        return model.copy(pendingInstalls = listed.map(::installCard), installEnded = unseen ?: model.installEnded).recompute()
+    }
 
     /** The host no longer holds the install request: it leaves the model. */
     fun settleInstall(model: TranscriptModel, requestId: String): TranscriptModel =
@@ -406,7 +417,15 @@ object TranscriptFold {
         options = event.options,
         turnId = event.turnId,
         seq = seq,
+        plan = planToStart(event.toolCall),
     )
+
+    /** A request to leave plan mode carries the plan as its input. One to enter it has none. */
+    private fun planToStart(call: ToolCallUpdate): String? {
+        if (call.kind != ToolKind.SwitchMode) return null
+        val plan = (call.rawInput as? JsonObject)?.get("plan") as? JsonPrimitive ?: return null
+        return plan.content.takeIf { plan.isString && it.isNotBlank() }
+    }
 
     /** This device's answer landed: the elicitation leaves the model. */
     fun settleElicitation(model: TranscriptModel, requestId: String): TranscriptModel =
@@ -909,3 +928,11 @@ object TranscriptFold {
         }
     }.joinToString("\n")
 }
+
+/**
+ * Whether a tail that was asked for [limit] messages is the whole log. The host sends fewer when it read the log from
+ * its start. It can also send fewer after a crash inside a turn, which leaves its count of the messages too low, and
+ * then the page mostly starts in the middle of that turn and not with the user.
+ */
+internal fun MaterializedSessionPayload.isWholeLog(limit: Int): Boolean =
+    messages.size < limit && (messages.isEmpty() || messages.first().role == ChunkRole.User)

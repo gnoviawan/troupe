@@ -12,13 +12,17 @@ data class AgentChoice(
     val group: AgentGroup = AgentGroup.Ready,
     /** The row's logo; with none to draw, the row shows the name's first letter. */
     val logo: AgentLogoSpec = AgentLogoSpec(templateId = null),
+    /** A chat can be put on it from here. */
+    val pickable: Boolean = group == AgentGroup.Ready,
 )
 
-/** Provider groups, in this order (`selector-model.ts` `AGENT_GROUPS`); [status] is the row's subtitle. */
-enum class AgentGroup(val status: String?) {
-    Ready(null),
-    Setup("Needs setup"),
-    Install("Not installed"),
+/** Provider groups, in this order (`selector-model.ts` `AGENT_GROUPS`). */
+enum class AgentGroup {
+    Ready,
+
+    /** On the computer, and nobody saved it there yet. */
+    Setup,
+    Install,
 }
 
 @Immutable
@@ -26,7 +30,6 @@ data class ModelChoice(
     val id: String,
     val name: String,
     val description: String? = null,
-    val favorite: Boolean = false,
 )
 
 /** A radio option of the agent (Effort, Mode, Context window, ...) or a toggle (Fast). */
@@ -82,33 +85,31 @@ sealed interface ModelListState {
     data class Loaded(
         val models: List<ModelChoice>,
         val currentModelId: String?,
-        /** The list is from the last session after a failed refresh. */
-        val staleError: String? = null,
     ) : ModelListState
 }
 
-/** A pushed view of the agent sheet (chat spec v2 flow B). */
+/** A view of the model sheet over its root, or [Mode], which is a sheet of its own. */
 @Immutable
 sealed interface ModelSheetRoute {
     val key: String
 
-    /** B2: the agent's models, with search. */
-    data object Models : ModelSheetRoute {
-        override val key = "models"
+    /** First in the path: the mode sheet is open and not the model sheet. */
+    data object Mode : ModelSheetRoute {
+        override val key = "mode"
     }
 
-    /** The agents that cannot start yet: those to set up, then those to install (desktop "More"). */
+    /** The agents that could run a new chat although nobody saved them yet, and the way to all others. */
     data object MoreAgents : ModelSheetRoute {
         override val key = "more-agents"
     }
 
-    /** B3 for the mode, or the full list of any option too long for a segment. */
+    /** The full list of an option too long for a segment. */
     @Immutable
     data class Option(val optionId: String) : ModelSheetRoute {
         override val key = "option:$optionId"
     }
 
-    /** Asks before a risky mode ([value] of [optionId], `bypassPermissions`) is applied. */
+    /** Over [Mode]: asks before a mode that never asks ([value] of [optionId]) is applied. */
     @Immutable
     data class ConfirmBypass(val optionId: String, val value: String) : ModelSheetRoute {
         override val key = "confirm:$optionId=$value"
@@ -129,7 +130,7 @@ data class ModelPickerState(
     val effortLabel: String? = null,
     /** Muted words after the label in place of the effort, such as `next message` while a switch is armed. */
     val note: String? = null,
-    /** The current permission mode id; the pill shows its icon unless it is the default. */
+    /** The current permission mode id. */
     val modeId: String? = null,
     val pending: Boolean = false,
     val enabled: Boolean = true,
@@ -142,7 +143,16 @@ data class ModelPickerState(
     val path: List<ModelSheetRoute> = emptyList(),
     /** No message sent yet. */
     val emptyChat: Boolean = false,
+    /** Another agent takes over with the next message; null while the chat stays on [agentId]. */
+    val armedId: String? = null,
+    /** The account it runs on and what is left of it; null when the computer keeps no accounts for the agent. */
+    val account: AccountUse? = null,
+    /** The name of the computer the agent runs on. */
+    val computer: String? = null,
 ) {
+    /** The agent the sheet shows as picked. */
+    val pickedId: String get() = armedId ?: agentId
+
     val agent: AgentChoice? get() = agents.firstOrNull { it.id == agentId }
     val logo: AgentLogoSpec? get() = agentLogo ?: agent?.logo
 
@@ -180,6 +190,10 @@ data class PermissionRequest(
     val agentName: String = "The agent",
     /** The answer that is on its way. Without a connection it waits, for minutes if it must. */
     val sent: PermissionAnswer? = null,
+    /** The plan the agent asks to start with, in its Markdown; null when it asks for something else. */
+    val plan: String? = null,
+    /** The agent's registry id, also of one the user made from it: it says what its modes mean ([isRiskyMode]). */
+    val agentId: String? = null,
 )
 
 /** What a request was answered with: one of its options, or null, which cancels it. */
@@ -211,25 +225,32 @@ enum class PermissionKind { AllowOnce, AllowAlways, RejectOnce, RejectAlways, Ot
 /** The band at the top of the card: one notice at a time (`ComposerDock`). */
 @Immutable
 sealed interface ComposerNotice {
-    /** `ChatErrorNotice`: the last turn failed (v2 `I1`), or hit a usage limit (v2 `I3`). */
+    /** `ChatErrorNotice`: the last turn failed (v2 `I1`). */
     @Immutable
     data class TurnError(
         val message: String,
-        val title: String = "The agent stopped with an error",
+        val title: String = "The agent stopped",
         val code: String? = null,
         val data: String? = null,
-        val retryLabel: String = "Retry",
+        val retryLabel: String = "Try again",
         val detailsOpen: Boolean = false,
         /** Off when the thing to do again is on the card of the request itself. */
         val canRetry: Boolean = true,
-        /** `agent_error.providerCode` (`acp/events.rs` `AgentErrorEvent`). */
-        val providerCode: String? = null,
     ) : ComposerNotice {
         val hasDetails: Boolean get() = code != null || data != null
-
-        /** The provider's quota or session limit stopped the turn (`provider_quota_exceeded`, `provider_session_limit`). */
-        val limitReached: Boolean get() = providerCode == "provider_quota_exceeded" || providerCode == "provider_session_limit"
     }
+
+    /** The chat stopped at its account's usage limit. */
+    @Immutable
+    data class Limit(
+        val title: String,
+        /** Which limit, on which account, and when it starts again. */
+        val text: String,
+        /** The way on, beside "Other agent"; null while there is none. */
+        val way: LimitWay? = null,
+        /** The chat restarts, or moves to another agent, so no way on is open now. */
+        val busy: Boolean = false,
+    ) : ComposerNotice
 
     /** `ChatStoppedNotice`: the chat is closed. */
     @Immutable
@@ -238,6 +259,31 @@ sealed interface ComposerNotice {
         val primaryLabel: String = "Resume chat",
         val showNewChat: Boolean = true,
     ) : ComposerNotice
+}
+
+/** How a chat goes on after a usage limit. */
+@Immutable
+sealed interface LimitWay {
+    /** On another account that has room. */
+    @Immutable
+    data class Account(val name: String) : LimitWay {
+        override fun toString(): String = "Account"
+    }
+
+    /** It is on its way there. */
+    @Immutable
+    data class Moving(val name: String) : LimitWay {
+        override fun toString(): String = "Moving"
+    }
+
+    /** The same message again: the limit is over, or nobody can say when it is. */
+    data object Retry : LimitWay
+
+    /** The account to go on with is signed out. */
+    data object SignIn : LimitWay
+
+    /** The chat is on its new account already, and only its agent has to open it again. */
+    data object Reopen : LimitWay
 }
 
 /** A structured agent question that replaces the composer (`AskUserQuestion` / `QuestionStepper`). */
@@ -279,6 +325,9 @@ sealed interface ComposerSheet {
     /** "Always allow" asks first: it names the scope the agent will stop asking about. */
     @Immutable
     data class ConfirmAlways(val requestId: String, val optionId: String, val label: String, val scope: String) : ComposerSheet
+
+    /** All the messages that wait for the turn to end. */
+    data object Queue : ComposerSheet
 
     /** All of the install request [requestId], while it waits. */
     @Immutable
@@ -354,23 +403,35 @@ data class ComposerUiState(
     /** The agent's context window; null until it reports one. */
     val context: ContextMeter? = null,
 ) {
-    /** The agent waits for an answer, and Send gives one. */
+    /** The agent waits for an answer. */
     val asks: Boolean get() = permission != null || question != null || elicitation != null || install != null
 
-    /** Steer stands beside Queue. Under a request there is only Send, which answers it. */
+    /**
+     * Send gives the answer that is waited for. Files cannot be an answer to a question, nor can words when it has
+     * choices only: those go out as a message.
+     */
+    val answers: Boolean get() {
+        val asked = question
+        return when {
+            permission != null -> true
+            asked != null -> !asked.submitting && draft.attachments.isEmpty() && asked.steps.getOrNull(asked.index)?.allowFreeText == true
+            else -> elicitation != null || install != null
+        }
+    }
+
+    /** Steer stands beside Queue. Not under a request: the turn stands still until that is answered. */
     val offersSteer: Boolean get() = canSteer && !asks && !answering
     val placeholder: String get() = when {
         !enabled -> disabledPlaceholder
-        permission != null || elicitation != null || install != null -> DECIDING_PLACEHOLDER
-        // Files cannot be an answer, so a draft with files is sent as a message.
-        question?.steps?.getOrNull(question.index)?.allowFreeText == true && draft.attachments.isEmpty() -> OWN_ANSWER_PLACEHOLDER
+        permission?.plan != null -> PLAN_PLACEHOLDER
+        answers -> if (permission == null && question != null) OWN_ANSWER_PLACEHOLDER else DECIDING_PLACEHOLDER
         busy -> QUEUE_PLACEHOLDER
         else -> "Message $agentName"
     }
     val sendMode: SendMode get() {
         val typed = !draft.isBlank
-        // Words under a request go out now, as the answer to it. An empty field still offers Stop.
-        return sendMode(busy = busy && !((asks || answering) && typed), hasDraft = typed, enabled = enabled, sending = sending || answering)
+        // Words that answer a request go out now. An empty field still offers Stop.
+        return sendMode(busy = busy && !((answers || answering) && typed), hasDraft = typed, enabled = enabled, sending = sending || answering)
     }
 
     /** The `@` or `/` menu open above the composer, if any. */
@@ -379,6 +440,7 @@ data class ComposerUiState(
     companion object {
         const val QUEUE_PLACEHOLDER = "Queue a message"
         const val DECIDING_PLACEHOLDER = "Or tell it what to do instead"
+        const val PLAN_PLACEHOLDER = "Or say what to change"
         const val OWN_ANSWER_PLACEHOLDER = "Or type your own answer"
     }
 }

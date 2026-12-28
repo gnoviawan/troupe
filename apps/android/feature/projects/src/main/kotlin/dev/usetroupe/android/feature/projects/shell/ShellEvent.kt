@@ -96,10 +96,10 @@ sealed interface ShellEvent {
     /** The chat menu's Open files: the Files tab on the chat's project. */
     data object OpenFiles : ShellEvent
 
-    /** A first-day starter: New chat with [text] filled in, nothing sent. */
+    /** A first-day starter: the composer opens with [text] in it, nothing sent. */
     data class StartFromStarter(val text: String) : ShellEvent
 
-    /** Opens New chat on [projectId], or for a quick chat when null. */
+    /** Opens the composer in [projectId], or for a quick chat when null. */
     data class NewTask(val projectId: String?) : ShellEvent
 
     /** Reach the computer now, not at the app's next own try. */
@@ -107,6 +107,11 @@ sealed interface ShellEvent {
 
     /** The toast's close button, or its timer. */
     data object DismissToast : ShellEvent
+
+    companion object {
+        /** The app goes on where the composer is set to: a project, or quick chats when null. */
+        fun composeIn(projectId: String?): ShellEvent = projectId?.let(::UseProject) ?: SetFilter(ChatFilter.Quick)
+    }
 }
 
 /**
@@ -148,7 +153,7 @@ object ShellReducer {
                 sheet = null,
                 announcement = state.chats.firstOrNull { it.id == event.chatId }?.titleOrFallback,
             )
-            is ShellEvent.OpenChatMenu -> (event.chatId ?: state.chatOnScreen)?.let { state.copy(sheet = chatMenu(state, it)) } ?: state
+            is ShellEvent.OpenChatMenu -> (if (event.chatId == null) state.listedOnScreen else state.chat(event.chatId))?.let { state.copy(sheet = chatMenu(it)) } ?: state
             ShellEvent.MoreOfChatMenu -> if (menu == null) state else state.copy(sheet = menu.copy(more = true))
             ShellEvent.StartRenameChat -> if (menu == null) state else state.copy(sheet = menu.copy(renameDraft = menu.title))
             is ShellEvent.ChangeRenameDraft -> when {
@@ -157,8 +162,11 @@ object ShellReducer {
                 else -> state
             }
             ShellEvent.CommitRenameChat, ShellEvent.CancelRenameChat,
-            is ShellEvent.SetPinned, is ShellEvent.SetArchived, is ShellEvent.UndoArchive, is ShellEvent.MarkChatRead,
+            is ShellEvent.SetPinned, is ShellEvent.MarkChatRead,
             -> state.copy(sheet = null)
+            // They come from a row that left and from the notice too, when something else can be open by then.
+            is ShellEvent.SetArchived -> state.withoutMenuOf(event.chatId)
+            is ShellEvent.UndoArchive -> state.withoutMenuOf(event.chatId)
             is ShellEvent.RequestDeleteChat -> {
                 val copy = deleteConfirmCopy(state.host?.name)
                 state.copy(
@@ -176,12 +184,12 @@ object ShellReducer {
         }
     }
 
-    private fun chatMenu(state: ShellUiState, chatId: String): ShellSheet.ChatMenu {
-        val chat = state.chat(chatId)
-        return ShellSheet.ChatMenu(
-            chatId = chat?.id ?: chatId,
-            title = chat?.titleOrFallback ?: state.title,
-            live = chat == null || chat.open || chat.status == RowStatus.Working || chat.status == RowStatus.NeedsYou,
-        )
-    }
+    private fun ShellUiState.withoutMenuOf(chatId: String): ShellUiState =
+        if ((sheet as? ShellSheet.ChatMenu)?.chatId == chatId) copy(sheet = null) else this
+
+    private fun chatMenu(chat: HomeChat) = ShellSheet.ChatMenu(
+        chatId = chat.id,
+        title = chat.titleOrFallback,
+        live = chat.open || chat.status == RowStatus.Working || chat.status == RowStatus.NeedsYou,
+    )
 }

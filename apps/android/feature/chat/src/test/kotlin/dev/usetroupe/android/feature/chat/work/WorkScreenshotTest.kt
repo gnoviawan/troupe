@@ -43,7 +43,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The work surface at the PWA's 412x915 dp phone viewport: the live strip above the composer, the
+ * The work surface at the PWA's 412x915 dp phone viewport: the line on top of the composer, the
  * Work sheet's tabs, one-line steps and the turn states. Captures named after a mockup screen
  * (`chat-working`, `d-plan`, …) mirror it. The user bubble stands in for the transcript's own row.
  */
@@ -66,7 +66,7 @@ class WorkScreenshotTest {
         composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/work/$name.png")
     }
 
-    /** A chat screen: top bar, a transcript of [fake], the live strip, the composer, the Work sheet. */
+    /** A chat screen: top bar, a transcript of [fake], the work line, the composer, the Work sheet. */
     private fun chat(
         name: String,
         fake: WorkFake,
@@ -152,7 +152,7 @@ class WorkScreenshotTest {
     @Test fun f5Background() = chat("v2-f5-background", WorkFake(WorkFakes.backgroundV2, emptyList()), WorkTab.Background, busy = false)
 
     @Test fun f5BackgroundOutput() = chat("v2-f5-background-output", WorkFake(WorkFakes.backgroundV2, emptyList()), WorkTab.Background, busy = false) {
-        composeRule.onNodeWithContentDescription("bun run lint", substring = true).performClick()
+        composeRule.onNodeWithText("bun run lint", substring = true).performClick()
     }
 
     // ---- Earlier mockup screens --------------------------------------------------------------
@@ -216,7 +216,7 @@ class WorkScreenshotTest {
     @Test fun backgroundEmpty() = chat("work_sheet_background_empty", WorkFake(WorkFakes.emptyWork, emptyList()), WorkTab.Background)
 
     @Test fun backgroundLog() = chat("work_sheet_background_log", WorkFakes.chatWorking.copy(state = WorkFakes.backgroundSheet), WorkTab.Background) {
-        composeRule.onNodeWithContentDescription("bun run dev", substring = true).performClick()
+        composeRule.onNodeWithText("bun run dev", substring = true).performClick()
         composeRule.onAllNodesWithText("View full log")[0].performClick()
     }
 
@@ -226,11 +226,11 @@ class WorkScreenshotTest {
         WorkTab.Subagents,
     )
 
-    // ---- The strip alone --------------------------------------------------------------------
+    // ---- The line alone ---------------------------------------------------------------------
 
-    @Test fun strips() = capture("work_strip_states") {
+    private fun lines(name: String, dark: Boolean) = capture(name, dark) {
         Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            val states = listOf(
+            listOf(
                 WorkFakes.chatWorking.state,
                 WorkFakes.failedTurn.state,
                 WorkFakes.subagentDetail.state,
@@ -238,21 +238,15 @@ class WorkScreenshotTest {
                 ChatWorkUiState(background = WorkFakes.backgroundSheet.background.take(1), nowMs = WorkFakes.NOW),
                 WorkFakes.gitChanges,
                 WorkFakes.emptyWork,
-            )
-            states.forEach { state ->
-                CompositionLocalProvider(LocalWorkEnvironment provides state.environment {}) { LiveStripBar(state.strip, onTap = {}, onParent = {}) }
+            ).forEach { state ->
+                CompositionLocalProvider(LocalWorkEnvironment provides state.environment {}) { state.workLine()?.let { WorkLineRow(it, onOpen = {}) } }
             }
         }
     }
 
-    @Test fun stripsLight() = capture("work_strip_states_light", dark = false) {
-        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            listOf(WorkFakes.chatWorking.state, WorkFakes.failedTurn.state, WorkFakes.subagentDetail.state)
-                .forEach { state ->
-                    CompositionLocalProvider(LocalWorkEnvironment provides state.environment {}) { LiveStripBar(state.strip, onTap = {}, onParent = {}) }
-                }
-        }
-    }
+    @Test fun lines() = lines("work_line_states", dark = true)
+
+    @Test fun linesLight() = lines("work_line_states_light", dark = false)
 
     // ---- Tool cards -------------------------------------------------------------------------
 

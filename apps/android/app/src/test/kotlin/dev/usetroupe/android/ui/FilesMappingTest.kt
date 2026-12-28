@@ -140,6 +140,10 @@ class FilesMappingTest {
             FilesMapping.commitTrouble(CommitResult.Conflict("src/a.ts"), "Studio"),
         )
         assertEquals("lib could not be added. Leave it out, then commit again.", FilesMapping.commitTrouble(CommitResult.NotAdded("vendor/lib"), "Studio")?.text)
+        assertEquals(
+            "lib could not be added whole. Switch it to \"staged in part\", then commit again.",
+            FilesMapping.commitTrouble(CommitResult.NotAdded("vendor/lib", partStaged = true), "Studio")?.text,
+        )
         assertEquals("Studio is on no branch now, so nothing was committed.", FilesMapping.commitTrouble(CommitResult.OtherBranch(null), "Studio")?.text)
         assertEquals("Couldn't commit.\nlint failed\n  12:3 error", commit("lint failed\n\n  12:3 error\n")?.text)
         assertEquals("Couldn't add key.pem. Nothing was committed.\nrefused", commit("refused", code = "FORBIDDEN", path = "certs/key.pem")?.text)

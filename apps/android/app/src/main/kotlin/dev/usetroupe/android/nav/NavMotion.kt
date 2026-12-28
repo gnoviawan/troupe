@@ -10,9 +10,7 @@ import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.unveilIn
 import androidx.compose.animation.veilOut
@@ -43,17 +41,13 @@ import dev.usetroupe.android.core.design.blockTouches
 internal enum class NavMove {
     /**
      * A tab, search, boot and sign-in, and a screen that swaps in place: Previous and Next on a
-     * diff, New chat turning into its chat, and back when that does not start.
+     * diff, and a new chat that got its id.
      */
     Instant,
 
     /** A detail over what opened it. */
     Push,
     Pop,
-
-    /** New chat: a task, so it comes up over the page and goes back down. */
-    TaskUp,
-    TaskDown,
 }
 
 /** The move between two back stacks. Every screen change in the app asks this one function. */
@@ -63,15 +57,11 @@ internal fun navMove(from: List<Route>, to: List<Route>): NavMove {
     return when {
         leaving == null || arriving == null || from == to -> NavMove.Instant
         from.startsWith(to) -> when (leaving) {
-            is ChatsRoute.Launcher -> NavMove.TaskDown
             ChatsRoute.Search, FilesRoute.FileSearch -> NavMove.Instant
             else -> NavMove.Pop
         }
-        arriving is ChatsRoute.Launcher && leaving is ChatsRoute.Starting && !to.startsWith(from) -> NavMove.Instant
-        arriving is ChatsRoute.Launcher && leaving !is ChatsRoute.Launcher -> NavMove.TaskUp
         to.startsWith(from) -> if (arriving == ChatsRoute.Search || arriving == FilesRoute.FileSearch) NavMove.Instant else NavMove.Push
-        from.first() != to.first() || leaving is ChatsRoute.Launcher || leaving::class == arriving::class ||
-            leaving.screenKey == arriving.screenKey -> NavMove.Instant
+        from.first() != to.first() || leaving::class == arriving::class || leaving.screenKey == arriving.screenKey -> NavMove.Instant
         else -> NavMove.Push
     }
 }
@@ -164,8 +154,6 @@ internal class NavMotion(private val reduced: Boolean, private val rtl: Boolean,
                 (slideOutHorizontally(open()) { beneath(it) } + veilOut(open(), dim))
             NavMove.Pop -> (slideInHorizontally(close()) { beneath(it) } + unveilIn(close(), dim)) togetherWith
                 slideOutHorizontally(close()) { side * it }
-            NavMove.TaskUp -> slideInVertically(open()) { it } togetherWith veilOut(open(), dim)
-            NavMove.TaskDown -> unveilIn(close(), dim) togetherWith slideOutVertically(close()) { it }
         }
     }
 }

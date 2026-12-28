@@ -37,12 +37,12 @@ sealed interface DraftKey {
         }
     }
 
-    /** Home and New chat with no project. */
+    /** Home's composer with no project. */
     data object Home : DraftKey {
         override val id get() = "home"
     }
 
-    /** Home and New chat set to a project. */
+    /** Home's composer set to a project. */
     data class Project(val projectId: String) : DraftKey {
         override val id get() = "$PREFIX$projectId"
 
@@ -65,7 +65,7 @@ sealed interface DraftKey {
     }
 
     companion object {
-        /** Home's and New chat's, set to [projectId] or to none. */
+        /** Home's composer, set to [projectId] or to none. */
         fun of(projectId: String?): DraftKey = projectId?.let(::Project) ?: Home
 
         fun parse(id: String): DraftKey? = when {

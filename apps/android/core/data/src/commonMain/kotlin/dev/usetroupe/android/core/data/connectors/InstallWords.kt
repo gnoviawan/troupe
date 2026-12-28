@@ -20,11 +20,12 @@ fun InstallReview.target(): String = url ?: line().joinToString(" ")
 /** The command with its arguments. The computer puts the command first in [InstallReview.argv]. */
 private fun InstallReview.line(): List<String> = argv.ifEmpty { listOfNotNull(command) }
 
-/** Everything the review holds: what runs or where it connects, who can use it, and what it is given. */
-fun InstallReview.facts(computer: String): List<InstallFact> = buildList {
+/** Everything the review holds: what runs or where it connects, who can use it, what it [does] when somebody says so, and what it is given. */
+fun InstallReview.facts(computer: String, does: String? = null): List<InstallFact> = buildList {
     url?.let { add(InstallFact("Connects to", it, code = true)) }
     if (command != null) add(InstallFact("Runs on $computer", line().joinToString("\n") { part -> part.ifEmpty { EMPTY } }, code = true))
     add(InstallFact("Who can use it", "Every agent on $computer, from the next chat on"))
+    does?.takeIf { it.isNotBlank() }?.let { add(InstallFact("What it can do", it)) }
     if (hostMounts.isNotEmpty()) {
         add(InstallFact("Folders it can change", hostMounts.joinToString("\n") { it.hostPath.replace("\n", "\\n") }, code = true))
     }
@@ -51,20 +52,23 @@ private fun line(entry: InstallReviewValue): String {
 }
 
 /** The warnings in words, the dangerous ones first. A code this app does not know still warns. */
-fun InstallReview.warningWords(computer: String): List<InstallWarning> = warnings.map { code ->
+fun InstallReview.warningWords(computer: String): List<InstallWarning> =
+    (listOfNotNull(url?.let(::misleading)?.let { InstallWarning(it, danger = true) }) + warnings.map { warning(it, computer) }).sortedByDescending { it.danger }
+
+private fun warning(code: String, computer: String): InstallWarning =
     when (code) {
         "runs-local-code" -> InstallWarning("This runs a program on $computer with your permissions.")
         "runs-inline-code" -> InstallWarning("It gives a shell code that is written in its arguments. Read every argument first.")
         "mounts-host-path" -> InstallWarning("It can read and change the folders of $computer listed here.")
         "mounts-sensitive-path" ->
             InstallWarning("It gets the root folder, a home folder or Docker's own socket. That gives it control of $computer.", danger = true)
+        "not-encrypted" -> InstallWarning("This address has no https. Others on the way can read what is sent, the key too.")
         "sends-data-remote" -> InstallWarning("This sends data from your chats to another server.")
         "mutable-tag" -> InstallWarning("Its image can change later without notice.")
         "deprecated" -> InstallWarning("The registry says to stop using it.")
         "from-file" -> InstallWarning("These values came from a file. You did not type them.")
         else -> InstallWarning("The computer warns about this one: $code")
     }
-}.sortedByDescending { it.danger }
 
 /** What to say after an answer that did not go through; null when it did, or when the card shows it. */
 fun InstallAnswerResult.problem(computer: String): String? = when (this) {
@@ -82,15 +86,16 @@ const val ANSWERED_ELSEWHERE_WHY = "Another device answered it, or the agent sto
 fun InstallCard.answeredElsewhere(): InstallOutcome =
     InstallOutcome(requestId, ANSWERED_ELSEWHERE, listOf(ANSWERED_ELSEWHERE_WHY))
 
-/** What happened, and what is left to do. The sign-in is on [computer]: its page there sends the browser back to it. */
-fun InstallEnded.words(computer: String): InstallOutcome {
+/** What happened, and what is left to do. */
+fun InstallEnded.words(): InstallOutcome {
     val what = name ?: "The connector"
     val steps = nextSteps.mapNotNull { step ->
-        if (step.kind == "oauth") "Sign in to it on $computer: open Settings, then Connectors." else step.message.ifBlank { null }
+        if (step.kind == "oauth") "Sign in to it: open Settings, then Connectors." else step.message.ifBlank { null }
     }
     return when (outcome) {
         "installed" -> InstallOutcome(requestId, "$what is added", steps)
         "already_exists" -> InstallOutcome(requestId, "$what is already there", steps)
+        InstallEnded.UNSEEN -> InstallOutcome(requestId, "$what: the request ended", listOf("That happened while this phone was away. Settings, then Connectors shows what is there."))
         else -> InstallOutcome(requestId, "$what was not added", listOf("Nothing was saved.") + steps)
     }
 }
