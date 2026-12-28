@@ -688,7 +688,7 @@ impl State {
         // Only a form save reports into the form; everything else is a toast. A hire whose page
         // was left while it saved has no form on screen to report into: it closes.
         let mut form = matches!(call, Call::Save { editor: true, .. });
-        if form && result.as_ref().is_err_and(|e| self.hire_again(e)) {
+        if form && result.as_ref().is_err_and(|e| self.hire_under_offered_id(e)) {
             return;
         }
         let mut hired = None;
