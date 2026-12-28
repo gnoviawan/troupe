@@ -182,15 +182,6 @@ object ConnectCopy {
             "From this phone you can prompt agents, run commands and edit files on $host."
         }
 
-    // --- Reconnecting (a-reconnecting) ----------------------------------------
-    const val RETRY_NOW = "Retry now"
-
-    fun reconnectingTo(host: String): String = "Reconnecting to $host"
-
-    fun seconds(n: Int): String = "$n s"
-
-    fun showingFrom(time: String): String = "Showing chats from $time. They may be out of date."
-
     // --- Computer offline (a-offline) -----------------------------------------
     const val RETRY = "Retry"
     const val PAIR_AGAIN = "Pair again"
@@ -212,7 +203,7 @@ object ConnectCopy {
     /** Why a computer may still be reachable: [kinds] are the route kinds skipped ("Tailnet", "LAN"). */
     fun plainRoutesOff(kinds: List<String>): String =
         "It also has plain http addresses (${kinds.joinToString()}) this phone skips. " +
-            "Turn on Allow plain LAN connections in Settings to try them."
+            "Turn on Allow plain LAN connections in Settings, under Computers, to try them."
 
     fun needsPairing(host: String): String = "$host needs pairing again"
 

@@ -161,6 +161,8 @@ data class QueuedPrompt(
     val textOnly: Boolean = true,
     /** The whole prompt in display form, pill tokens included: what Edit puts back into the draft. */
     val editText: String = summary,
+    /** Not in the queue yet: the chats it names are being read. It joins behind the others, so it cannot move or go first. */
+    val reading: Boolean = false,
 )
 
 /** A tool approval waiting on the user (`PermissionPrompt`), drawn as the decision card. */
@@ -341,8 +343,6 @@ data class ComposerUiState(
     val viewOnly: ViewOnlyCard? = null,
     /** What the `+` sheet and the `@` and `/` menus offer. */
     val assist: ComposerAssist = ComposerAssist(),
-    /** The link is reconnecting: the connection banner shows and sends wait for it (v2 `I2`). */
-    val reconnecting: Boolean = false,
     /** A sent message is back in the draft for Edit and resend (v2 G2): the card says so. */
     val editing: Boolean = false,
     /** The folder the agent works in, for the whole command. */
@@ -354,7 +354,6 @@ data class ComposerUiState(
     val asks: Boolean get() = permission != null || question != null || elicitation != null || install != null
     val placeholder: String get() = when {
         !enabled -> disabledPlaceholder
-        reconnecting -> RECONNECTING_PLACEHOLDER
         permission != null || elicitation != null || install != null -> DECIDING_PLACEHOLDER
         question?.steps?.getOrNull(question.index)?.allowFreeText == true -> OWN_ANSWER_PLACEHOLDER
         busy -> QUEUE_PLACEHOLDER
@@ -373,8 +372,7 @@ data class ComposerUiState(
         const val PLACEHOLDER = "Ask anything…"
         const val QUEUE_PLACEHOLDER = "Steer or queue a message"
         const val DECIDING_PLACEHOLDER = "Or tell it what to do instead"
-        const val OWN_ANSWER_PLACEHOLDER = "Or write your own answer"
-        const val RECONNECTING_PLACEHOLDER = "Messages send when back online"
+        const val OWN_ANSWER_PLACEHOLDER = "Or type your own answer"
     }
 }
 

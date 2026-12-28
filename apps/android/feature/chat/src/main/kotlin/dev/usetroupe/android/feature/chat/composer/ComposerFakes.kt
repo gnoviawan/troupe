@@ -366,9 +366,6 @@ object ComposerFakes {
         ),
     )
 
-    /** v2 `I2`: the link reconnects while the turn runs on the computer. */
-    val reconnecting = working.copy(reconnecting = true)
-
     /** v2 `D2`: question 1 of 2, "Same as login" picked. */
     val question = mockupChat.copy(
         busy = true,
@@ -397,6 +394,9 @@ object ComposerFakes {
         draft = ComposerDraft("and check the mobile layout too"),
         queue = listOf(QueuedPrompt("q1", "Also cover the logout path"), QueuedPrompt("q2", "Then run the whole auth suite")),
     )
+
+    /** [queued] and one more, whose named chat is still being read. */
+    val queuedReading = queued.copy(queue = queued.queue + QueuedPrompt("q3", "Do it as in Billing webhook retries", reading = true))
 
     /** `c-view-only` and its requested and refused states. */
     val viewOnly = mockupChat.copy(enabled = false, busy = true, viewOnly = ViewOnlyCard("Studio"))

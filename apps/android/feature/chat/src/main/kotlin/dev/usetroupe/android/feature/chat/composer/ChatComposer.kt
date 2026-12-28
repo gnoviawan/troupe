@@ -78,7 +78,6 @@ fun ChatComposer(
             focusRequester = inputFocus,
             above = {
                 state.notice?.let { NoticeCard(it, state.agentName, onEvent) }
-                if (state.reconnecting) ReconnectingBanner()
                 if (state.queue.isNotEmpty()) PromptQueuePanel(state.queue, onEvent)
             },
             tray = waiting(state, onEvent, onOwnWords = { inputFocus.requestFocus() }),

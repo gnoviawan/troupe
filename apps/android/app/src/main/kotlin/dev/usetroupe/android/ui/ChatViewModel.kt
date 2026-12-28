@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.core.data.composer.ComposeResult
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
+import dev.usetroupe.android.core.data.composer.chatsToRead
 import dev.usetroupe.android.core.data.composer.composePrompt
 import dev.usetroupe.android.core.data.composer.promptTitleText
 import dev.usetroupe.android.core.data.composer.resendPrompt
@@ -23,6 +24,7 @@ import dev.usetroupe.android.core.data.domain.OlderResult
 import dev.usetroupe.android.core.data.domain.PermissionResult
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.PromptState
+import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SessionControls
@@ -79,10 +81,9 @@ import dev.usetroupe.android.feature.chat.work.ChatWorkUiState
 import dev.usetroupe.android.feature.chat.work.FileDiffUiState
 import dev.usetroupe.android.feature.chat.work.SubagentStatus
 import dev.usetroupe.android.feature.chat.work.WorkEvent
-import dev.usetroupe.android.feature.hosts.ConnectionBannerUiState
 import dev.usetroupe.android.feature.projects.shell.ChatHeaderStatus
 import dev.usetroupe.android.feature.hosts.DeviceChangesBannerUi
-import dev.usetroupe.android.feature.hosts.TransportState
+import dev.usetroupe.android.feature.hosts.ReconnectEscalation
 import dev.usetroupe.android.nav.LastPlaceStore
 import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
@@ -236,6 +237,8 @@ private data class ChatInputs(
     val switch: SwitchState = SwitchState.Idle,
     /** The chat's message that the host has not echoed yet. */
     val pending: PendingSend? = null,
+    /** Its messages that wait for the chats they name to be read, behind the queue of [prompt]. */
+    val reading: List<QueuedPrompt> = emptyList(),
     /** Set while the chat is a new one from this phone: until the host lists it, this is all there is of it. */
     val start: ChatStart? = null,
 )
@@ -289,12 +292,12 @@ internal class ProjectionMemo(private val project: (TranscriptModel) -> WorkProj
 class ChatViewModel(
     private val sessions: SessionPort,
     private val lastPlace: LastPlaceStore,
-    private val reconnectGraceMs: Long = RECONNECT_GRACE_MS,
     private val clock: () -> Long = System::currentTimeMillis,
     private val compute: CoroutineDispatcher = Dispatchers.Default,
     /** The new chats on their way ([LauncherViewModel.starts]); each shows here under its own id. */
     private val starts: StateFlow<Map<String, ChatStart>> = MutableStateFlow(emptyMap()),
     private val cardStore: CardStore = CardStore(),
+    /** The shown computer's name, for the row of its files and chats. */
     computerName: Flow<String?> = flowOf(null),
     project: (TranscriptModel) -> WorkProjection = WorkMapping::project,
 ) : ViewModel() {
@@ -310,6 +313,8 @@ class ChatViewModel(
 
     /** The message on its way in each chat, at most one: it outlives a visit to another chat. */
     private val pendings = MutableStateFlow<Map<String, PendingSend>>(emptyMap())
+
+    private val reads = NamedChatReads(viewModelScope, compute)
 
     /** The [starts] whose message already moved to the host's chat. */
     private val takenOver = HashSet<String>()
@@ -338,6 +343,7 @@ class ChatViewModel(
                     .combine(ws.switchState(sid)) { i, switch -> i.copy(switch = switch) }
                     .combine(starts.map { it.startOf(id) }.distinctUntilChanged()) { i, start -> if (start == null) i else i.startedFrom(start, sid) }
                     .combine(pendings.map { it[id] }.distinctUntilChanged()) { i, pending -> i.copy(pending = pending ?: i.start?.send?.takeIf { i.start.id == id }) }
+                    .combine(reads.rows.map { it[id].orEmpty() }.distinctUntilChanged()) { i, reading -> i.copy(reading = reading) }
             }
         }
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
@@ -426,11 +432,9 @@ class ChatViewModel(
         if (id == out.chatId) ChatMapping.sending(state, out.pending, linked, out.startKey) else null
     }.filterNotNull().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatTranscriptUiState(phase = ChatPhase.Restoring))
 
-    private val assistSource = ComposerAssistSource(viewModelScope, inputs.map(::assistTarget), local.map { it.draft })
+    private val assistSource = ComposerAssistSource(viewModelScope, inputs.map(::assistTarget), local.map { AssistLook(it.draft, it.assist) }, computerName)
 
-    val composer: StateFlow<ComposerUiState> = combine(inputs, local, linkView, assistSource.skills, assistSource.files) { i, l, view, skills, files ->
-        composerOf(i, l, view, skills, files)
-    }
+    val composer: StateFlow<ComposerUiState> = combine(inputs, local, linkView, assistSource.menus, ::composerOf)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ComposerUiState(picker = emptyPicker()))
 
     /**
@@ -502,24 +506,14 @@ class ChatViewModel(
         ).copy(canReply = (link as? LinkState.Connected)?.write != false)
     }.flowOn(compute).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatWorkUiState(canOpenFiles = false))
 
-    /** `AgentChatPanel.tsx:293-302`: the pill shows after 1 s of reconnecting; never a button. */
-    val banner: StateFlow<ConnectionBannerUiState> = link
-        .map { it is LinkState.Reconnecting }
-        .distinctUntilChanged()
-        .transformLatest { reconnecting ->
-            if (!reconnecting) {
-                emit(ConnectionBannerUiState())
-            } else {
-                emit(ConnectionBannerUiState(resuming = true))
-                delay(reconnectGraceMs)
-                emit(ConnectionBannerUiState(transport = TransportState.Reconnecting, resuming = true))
-            }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ConnectionBannerUiState())
+    /** How far a dropped link has come, from the moment the header says it; null while there is nothing to say. */
+    val drop: StateFlow<ReconnectEscalation.Stage?> = sessions.shownLink
+        .map { shown -> shown.stage?.takeIf { it != ReconnectEscalation.Stage.Quiet } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    /** The top bar's status after the place; the reconnect word waits out the banner's grace. */
-    val status: StateFlow<ChatHeaderStatus?> = combine(transcript, composer, banner) { t, c, b ->
-        headerStatus(t.phase, c, reconnecting = b.transport != null)
+    /** The top bar's status after the place. */
+    val status: StateFlow<ChatHeaderStatus?> = combine(transcript, composer, drop) { t, c, d ->
+        headerStatus(t.phase, c, d)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /**
@@ -948,9 +942,9 @@ class ChatViewModel(
                 }
             }
             is ComposerEvent.MoveQueued -> ws.prompt(id).value.queued.getOrNull(event.from)?.let { ws.moveQueued(id, it.id, event.to) }
-            is ComposerEvent.EditQueued -> ws.cancelQueued(id, event.id)
-            is ComposerEvent.RemoveQueued -> ws.cancelQueued(id, event.id)
-            ComposerEvent.ClearQueue -> ws.prompt(id).value.queued.forEach { ws.cancelQueued(id, it.id) }
+            is ComposerEvent.EditQueued -> unqueue(ws, id, event.id)
+            is ComposerEvent.RemoveQueued -> unqueue(ws, id, event.id)
+            ComposerEvent.ClearQueue -> current.queue.forEach { unqueue(ws, id, it.id) }
             is ComposerEvent.RespondPermission -> if (event.requestId !in local.value.permissionsSent) onPermission(ws, id, event)
             is ComposerEvent.Question -> onQuestion(ws, id, next.question ?: return, event.event)
             is ComposerEvent.Elicitation -> onElicitation(ws, id, next.elicitation ?: return, event.event)
@@ -1165,7 +1159,7 @@ class ChatViewModel(
         return SwitchGateInputs(
             turnRunning = prompt.running || chat?.busy == true || model?.busy == true || model?.openTurn != null,
             restoring = model == null || model.fromCache || opening.value != ChatMapping.Opening.Open,
-            queued = prompt.queued.isNotEmpty(),
+            queued = prompt.queued.isNotEmpty() || id.value in reads.rows.value,
             permission = model?.pendingPermissions?.isNotEmpty() == true,
             question = model?.pendingQuestions?.isNotEmpty() == true,
             backgroundSubagents = subagents?.any { it.status == SubagentStatus.Running } == true,
@@ -1221,17 +1215,18 @@ class ChatViewModel(
     }
 
     /**
-     * Sends [prompt]; when it does not go out, [restore] comes back into the composer. Its bubble
-     * shows from here on ([PendingSend]), except in a busy chat, where it joins the queue instead.
-     * An armed switch takes the send, and a running one or a message still on its way ignores it.
+     * Sends [prompt]; when it does not go out, [restore] comes back into the composer. It shows from
+     * here on: as its bubble ([PendingSend]), or in a busy chat as the last row of the queue. An armed
+     * switch takes the send, and a running one or a message still on its way ignores it. The chats it
+     * names are read before it goes.
      */
     private fun send(ws: HostWorkspace, id: SessionId, prompt: OutgoingPrompt, restore: ComposerDraft) {
         val switch = ws.switchState(id).value
-        val busy = ws.prompt(id).value.running || chatOf(ws, id)?.busy == true
+        val busy = isBusy(ws, id)
         if (switch is SwitchState.Running || (pendings.value[id.value] != null && (!busy || switch != SwitchState.Idle))) return
         refused.remove(id.value)
-        val turnId = PendingSend.newTurn()
-        fun pending(stage: PendingSend.Stage) = pendings.update { it + (id.value to prompt.pending(turnId, restore, stage)) }
+        val gate = switch.armedTarget?.let { gateInputs(ws, id) }
+        val message = Message(PendingSend.newTurn(), prompt, restore, gate)
         // Words that waited for a request can go out after their chat was left.
         if (id.value == chatId.value) local.update {
             it.copy(
@@ -1243,24 +1238,60 @@ class ChatViewModel(
                 localErrorTitle = SEND_FAILED,
             )
         }
-        val target = switch.armedTarget
-        if (target != null) {
+        if (prompt.chatsToRead.isEmpty()) return handOver(ws, id, message)
+        val queued = busy && gate == null
+        if (!queued) showPending(id, message, PendingSend.Stage.Reading)
+        reads.start(ws, id, message.turnId, prompt, queued) { handOver(ws, id, message.copy(prompt = it)) }
+    }
+
+    /** A message from Send on. [gate] is set when a switch was to take it: what its chat did then. */
+    private data class Message(val turnId: TurnId, val prompt: OutgoingPrompt, val restore: ComposerDraft, val gate: SwitchGateInputs?)
+
+    /**
+     * [message], complete, leaves this phone. A read can come before, so who gets it is decided here:
+     * the switch when it is still armed, else the agent the chat has now, started when there is none.
+     */
+    private fun handOver(ws: HostWorkspace, id: SessionId, message: Message) {
+        val gate = message.gate
+        val target = ws.switchState(id).value.armedTarget
+        if (gate != null && target != null) {
             // The new agent starts, not the chat's own: reopening that one would be for nothing
             // (`slices/prompt.ts` `sendPrompt` intercepting a send while `switching`).
-            pending(PendingSend.Stage.Starting(transcriptAgent(ws, target.configId)))
-            ws.runSwitch(id, prompt, gateInputs(ws, id), turnId)
-            return
+            showPending(id, message, PendingSend.Stage.Starting(transcriptAgent(ws, target.configId)))
+            return ws.runSwitch(id, message.prompt, gateAtHandOver(ws, id, gate), message.turnId)
         }
-        val live = ws.agentFor(id)
-        if (live != null) return submit(ws, id, live, prompt, restore, turnId)
-        if (!busy) pending(PendingSend.Stage.Starting(transcriptAgent(ws, chatOf(ws, id)?.agentConfigId)))
+        ws.agentFor(id)?.let { return submit(ws, id, it, message) }
+        showPending(id, message, PendingSend.Stage.Starting(transcriptAgent(ws, chatOf(ws, id)?.agentConfigId)))
         viewModelScope.launch {
-            val agent = ensureAgent(ws, id, turnId, restore) ?: return@launch
-            submit(ws, id, agent, prompt, restore, turnId)
+            val agent = ensureAgent(ws, id, message.turnId, message.restore) ?: return@launch
+            submit(ws, id, agent, message)
         }
     }
 
-    private fun submit(ws: HostWorkspace, id: SessionId, agent: AgentId, prompt: OutgoingPrompt, restore: ComposerDraft, turnId: TurnId) {
+    /** [sent], as far as it still holds: the rest of it can only be read while the chat is on screen. */
+    private fun gateAtHandOver(ws: HostWorkspace, id: SessionId, sent: SwitchGateInputs): SwitchGateInputs =
+        if (id.value == chatId.value && opening.value == ChatMapping.Opening.Open) {
+            gateInputs(ws, id)
+        } else {
+            sent.copy(turnRunning = isBusy(ws, id), queued = ws.prompt(id).value.queued.isNotEmpty() || id.value in reads.rows.value)
+        }
+
+    private fun isBusy(ws: HostWorkspace, id: SessionId): Boolean = ws.prompt(id).value.running || chatOf(ws, id)?.busy == true
+
+    /** The bubble of [message] in [stage]; another message's, already on its way, stays. */
+    private fun showPending(id: SessionId, message: Message, stage: PendingSend.Stage) = pendings.update {
+        val there = it[id.value]
+        if (there != null && there.turnId != message.turnId) it else it + (id.value to message.prompt.pending(message.turnId, message.restore, stage))
+    }
+
+    /** The user took the queued [queuedId] back, also one that is not in the computer's queue yet. */
+    private fun unqueue(ws: HostWorkspace, id: SessionId, queuedId: String) {
+        reads.cancel(id, queuedId)
+        ws.cancelQueued(id, queuedId)
+    }
+
+    private fun submit(ws: HostWorkspace, id: SessionId, agent: AgentId, message: Message) {
+        val (turnId, prompt, restore) = message
         when (val result = ws.submit(id, agent, prompt.text, prompt.blocks, turnId)) {
             is SubmitResult.Sent -> pendings.update { it + (id.value to prompt.pending(turnId, restore, PendingSend.Stage.Sent(clock()))) }
             is SubmitResult.Queued -> dropPending(id, turnId)
@@ -1308,7 +1339,7 @@ class ChatViewModel(
         val ws = sessions.workspace.value ?: return
         val id = chatId.value?.let(::SessionId) ?: return
         val prompt = prompts().lastOrNull { !it.spliced } ?: return
-        val skills = assistSource.skills.value.skills.associate { it.name to it.path } + prompt.skillPaths
+        val skills = assistSource.menus.value.skills.skills.associate { it.name to it.path } + prompt.skillPaths
         sendComposed(ws, id, resendPrompt(prompt.blocks, skills), restore = ComposerDraft.fromDisplay(prompt.text).with(prompt))
     }
 
@@ -1358,12 +1389,12 @@ class ChatViewModel(
     private fun assistTarget(i: ChatInputs): AssistTarget {
         val projectPath = projectOf(i)?.path
         val cwd = i.chat?.cwd?.takeIf { it.isNotBlank() }
-        return AssistTarget(i.workspace, searchRoot = cwd ?: projectPath, skillsRoot = projectPath ?: cwd)
+        return AssistTarget(i.workspace, searchRoot = cwd ?: projectPath, skillsRoot = projectPath ?: cwd, chatId = i.id)
     }
 
     private fun projectOf(i: ChatInputs) = i.chat?.projectId?.let { pid -> i.projects.projects.firstOrNull { it.id == pid } }
 
-    private fun composerOf(i: ChatInputs, l: ComposerLocal, view: LinkView, skills: SkillsLoad, files: FileSearch): ComposerUiState {
+    private fun composerOf(i: ChatInputs, l: ComposerLocal, view: LinkView, menus: AssistMenus): ComposerUiState {
         val link = view.link
         val chat = i.chat
         val entry = agentEntry(i)
@@ -1403,7 +1434,7 @@ class ChatViewModel(
             busy = busy,
             sending = i.pending != null || i.switch is SwitchState.Running,
             answering = l.answering != null || permission?.sent != null,
-            queue = ChatMapping.queue(i.prompt),
+            queue = ChatMapping.queue(i.prompt, i.reading),
             permission = permission,
             question = i.model?.pendingQuestions?.firstOrNull()?.let { card ->
                 l.question?.takeIf { it.requestId == card.questionId } ?: ChatMapping.question(card)
@@ -1426,11 +1457,8 @@ class ChatViewModel(
                 projectName = projectOf(i)?.name ?: chat?.cwd?.trimEnd('/')?.substringAfterLast('/')?.takeIf { it.isNotBlank() },
                 canMention = assistTarget(i).searchRoot != null,
                 commands = i.model?.commands.orEmpty(),
-                skills = skills.skills,
-                skillsFailure = skills.failure,
-                files = files,
                 local = l.assist,
-            ),
+            ).with(menus),
         )
     }
 
@@ -1449,8 +1477,9 @@ class ChatViewModel(
          * comes first; a decision waiting on the user beats a running turn, as on Home's rows. A
          * view-only device cannot answer, so it never says Needs you.
          */
-        fun headerStatus(phase: ChatPhase, composer: ComposerUiState, reconnecting: Boolean = false): ChatHeaderStatus? = when {
-            reconnecting -> ChatHeaderStatus.Reconnecting
+        fun headerStatus(phase: ChatPhase, composer: ComposerUiState, drop: ReconnectEscalation.Stage? = null): ChatHeaderStatus? = when {
+            drop == ReconnectEscalation.Stage.Offline -> ChatHeaderStatus.Offline
+            drop != null -> ChatHeaderStatus.Reconnecting
             phase is ChatPhase.RestoreFailed || phase == ChatPhase.SessionGone -> ChatHeaderStatus.Failed
             composer.viewOnly == null && composer.asks -> ChatHeaderStatus.NeedsYou
             composer.busy || composer.sending -> ChatHeaderStatus.Working
@@ -1480,7 +1509,6 @@ class ChatViewModel(
 
         const val DETACHED_HEAD = "Detached HEAD"
 
-        const val RECONNECT_GRACE_MS = 1_000L
         const val VIEW_ONLY = "Messages are off on this phone"
         const val VIEW_ONLY_HOST = "this computer"
         const val SOME_COMPUTER = "your computer"

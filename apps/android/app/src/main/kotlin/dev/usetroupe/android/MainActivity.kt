@@ -26,6 +26,7 @@ import dev.usetroupe.android.feature.chat.composer.dictationLanguageName
 import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaLoader
 import dev.usetroupe.android.nav.AppViewModels
 import dev.usetroupe.android.nav.TroupeApp
+import dev.usetroupe.android.nav.computerRows
 import dev.usetroupe.android.ui.AboutThisPhone
 import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.ConnectionReport
@@ -65,7 +66,13 @@ class MainActivity : ComponentActivity() {
             TroupeTheme(dark = dark) {
                 val hostsVm = viewModel { HostsViewModel(c.hosts, c.sessions, c.signIn, c.appState, offlineChats = c.offlineChats, deviceName = c.deviceName) }
                 val computerName = remember { combine(c.hosts.hosts, c.sessions.activeHostId) { hosts, id -> hosts?.firstOrNull { it.hostId == id }?.name } }
-                val launcherVm = viewModel { LauncherViewModel(c.sessions, computerName = computerName, lastPicks = c.launchPicks) }
+                val launcherVm = viewModel {
+                    LauncherViewModel(
+                        c.sessions,
+                        computerName = computerName,
+                        lastPicks = c.launchPicks,
+                    )
+                }
                 val shellVm = viewModel { ShellViewModel(c.sessions, c.hosts, c.appState, starts = launcherVm.starts) }
                 val vms = AppViewModels(
                     hosts = hostsVm,
@@ -76,6 +83,7 @@ class MainActivity : ComponentActivity() {
                         SettingsViewModel(
                             settings = c.settings,
                             hosts = c.hosts,
+                            sessions = c.sessions,
                             appearance = c.appearance,
                             about = AboutThisPhone(
                                 deviceName = c.deviceName,
@@ -84,7 +92,7 @@ class MainActivity : ComponentActivity() {
                                 os = "Android ${Build.VERSION.RELEASE}",
                             ),
                             computers = hostsVm.picker.map { picker -> picker.hosts.map(ShellMapping::settingsComputer) },
-                            workspace = c.sessions.workspace,
+                            rows = computerRows,
                             connectionReport = { ConnectionReport.build(c.hosts, c.sessions) },
                             dictationLanguage = c.dictation.language.map { dictationLanguageName(applicationContext, it) },
                         )

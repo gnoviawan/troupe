@@ -154,15 +154,6 @@ class NeedsYouStatesScreenshotTest {
         capture("I1-turn-failed-details", true)
     }
 
-    private fun i2(dark: Boolean) {
-        screen(dark, ComposerFakes.reconnecting)
-        capture("I2-reconnecting", dark)
-    }
-
-    @Test fun i2Dark() = i2(dark = true)
-
-    @Test fun i2Light() = i2(dark = false)
-
     private fun i3(dark: Boolean) {
         screen(dark, ComposerFakes.limitReached)
         capture("I3-usage-limit", dark)
@@ -211,19 +202,12 @@ class NeedsYouStatesScreenshotTest {
     }
 
     @Test
-    fun reconnectingShowsTheBannerAndSaysSendsWait() {
-        screen(true, ComposerFakes.reconnecting)
-        composeRule.onNodeWithTag("reconnecting-banner").assertIsDisplayed()
-        composeRule.onNodeWithText("Messages send when back online", useUnmergedTree = true).assertExists()
-    }
-
-    @Test
     fun theQuestionCardHasOnePrimaryAndSkips() {
         screen(true, ComposerFakes.question)
         composeRule.onNodeWithText("1 of 2").assertIsDisplayed()
         composeRule.onNodeWithText("Recommended").assertIsDisplayed()
         composeRule.onNodeWithText("Answer in my own words").assertIsDisplayed()
-        composeRule.onNodeWithText("Or write your own answer", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("Or type your own answer", useUnmergedTree = true).assertExists()
         SystemClock.sleep(500)
         composeRule.onNodeWithText("Next").performClick()
         composeRule.onNodeWithText("Skip").performClick()

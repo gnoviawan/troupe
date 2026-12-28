@@ -198,8 +198,7 @@ class DecisionsComposerTest {
 
     @Test
     fun thePlaceholderFollowsWhatWaits() {
-        assertEquals("Or write your own answer", ComposerFakes.question.placeholder)
-        assertEquals("Messages send when back online", ComposerFakes.reconnecting.placeholder)
+        assertEquals("Or type your own answer", ComposerFakes.question.placeholder)
     }
 
     @Test

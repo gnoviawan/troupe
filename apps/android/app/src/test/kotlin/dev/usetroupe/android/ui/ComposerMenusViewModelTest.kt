@@ -1,5 +1,6 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.core.data.composer.ChatMention
 import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.composer.PendingAttachment
 import dev.usetroupe.android.core.data.composer.SlashItem
@@ -8,6 +9,7 @@ import dev.usetroupe.android.core.data.domain.PromptBlocks
 import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.TranscriptItem
+import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.workspace.AgentSkill
 import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
@@ -17,6 +19,8 @@ import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
+import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.feature.chat.composer.AddPage
 import dev.usetroupe.android.feature.chat.composer.AssistEvent
 import dev.usetroupe.android.feature.chat.composer.AssistFailure
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
@@ -31,6 +35,7 @@ import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -431,5 +436,109 @@ class ComposerMenusViewModelTest {
     fun theTitleAndTheNewChatDraftNeverShowAPillsHiddenCharacters() {
         val draft = ChatMapping.newChatDraft("$command it", "$command the diff with $skillPill")!!
         assertEquals("Pick up from the chat \"/review it\". Its last prompt was:\n\n> /review the diff with (bmad-build)\n\n", draft)
+    }
+
+    /** What was said in c3, "Billing webhook retries" of another project. */
+    private fun FakeWorkspace.saidInWebhooks() {
+        tails["c3"] = TranscriptModel(
+            chatId = SessionId("c3"),
+            items = listOf(
+                TranscriptItem.UserMessage("turn:t1", 1, TurnId("t1"), listOf(ContentBlock.Text("retry it twice")), "retry it twice"),
+                TranscriptItem.AssistantText("m1", 2, "m1", "Done, with a delay.", streaming = false),
+            ),
+            lastSeq = 2,
+        )
+    }
+
+    private val webhooks = ChatMention("c3", "Billing webhook retries", "billing-api")
+
+    private val webhooksEnvelope = "<termul-conversation id=\"c3\" title=\"Billing webhook retries\">\n" +
+        "Transcript of the Troupe chat \"Billing webhook retries\" with Claude Code, attached by the user as context.\n\n" +
+        "User: retry it twice\nAgent: Done, with a delay.\n</termul-conversation>"
+
+    @Test
+    fun aChatCanNameEveryOtherChatNewestFirst() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply {
+            live("c1")
+            chats.value += Fixtures.chat("c5", "Old one", ageMs = 1_000).copy(archivedAt = Fixtures.NOW)
+        }
+        val vm = openChat(ws)
+        assertEquals(
+            listOf(ChatMention("c4", "Quick question about regex", "Quick chat"), ChatMention("c2", "Add dark mode to settings", "troupe-web"), webhooks),
+            vm.composer.value.assist.chats,
+        )
+    }
+
+    @Test
+    fun aNamedChatGoesWithWhatWasSaidInIt() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live("c1"); saidInWebhooks() }
+        val vm = openChat(ws)
+        vm.onComposer(ComposerEvent.DraftChanged(ComposerDraft("go on from @webhook")))
+        runCurrent()
+        val found = (vm.composer.value.menu as InlineMenu.Mention).chats
+        assertEquals(listOf(webhooks), found)
+        vm.onComposer(ComposerEvent.Assist(AssistEvent.PickChat(found.single())))
+        vm.onComposer(ComposerEvent.Send)
+        runCurrent()
+        val blocks = ws.submittedBlocks.single()!!
+        assertEquals(
+            listOf(ContentBlock.Text("go on from (conversation: Billing webhook retries [termul-chat:c3])"), ContentBlock.Text(webhooksEnvelope)),
+            blocks.wire,
+        )
+        assertEquals("the bubble keeps the pill", listOf(ContentBlock.Text("go on from ${webhooks.token.raw} ")), blocks.display)
+    }
+
+    @Test
+    fun aComputerThatDoesNotAnswerForTheNamedChatHoldsTheMessageForEightSeconds() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live("c1"); beforeTail = { awaitCancellation() } }
+        val vm = openChat(ws)
+        vm.onComposer(ComposerEvent.Assist(AssistEvent.PickChat(webhooks)))
+        vm.onComposer(ComposerEvent.Send)
+        advanceTimeBy(7_900)
+        runCurrent()
+        assertTrue(ws.submittedBlocks.isEmpty())
+        advanceTimeBy(200)
+        runCurrent()
+        assertEquals(
+            listOf(ContentBlock.Text("(conversation: Billing webhook retries, transcript unavailable [termul-chat:c3])")),
+            ws.submittedBlocks.single()!!.wire,
+        )
+    }
+
+    @Test
+    fun aNewChatCarriesTheNamedChatInItsFirstMessage() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { saidInWebhooks() }
+        val vm = LauncherViewModel(FakeSessions(ws), compute = main.dispatcher)
+        backgroundScope.launch { vm.state.collect {} }
+        vm.open("p-web")
+        runCurrent()
+        vm.onEvent(LauncherEvent.Assist(AssistEvent.PickChat(vm.state.value.assist.chats.single { it.id == "c3" })))
+        runCurrent()
+        vm.onEvent(LauncherEvent.Launch)
+        runCurrent()
+        assertEquals(ContentBlock.Text(webhooksEnvelope), ws.newChatBlocks.single()!!.wire.last())
+    }
+
+    @Test
+    fun theSheetListsTheChangedFilesAndItsSearchFindsTheOthers() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live("c1") }
+        ws.files.disk["src/new.ts"] = "x"
+        val vm = openChat(ws)
+        vm.onComposer(ComposerEvent.OpenAddSheet)
+        runCurrent()
+        assertEquals("nothing is read before the page opens", emptyList<FileMention>(), vm.composer.value.assist.changed)
+        vm.onComposer(ComposerEvent.Assist(AssistEvent.OpenPage(AddPage.Mention)))
+        runCurrent()
+        assertEquals(listOf(FileMention("src/new.ts", "/src/troupe-web/src/new.ts")), vm.composer.value.assist.changed)
+
+        vm.onComposer(ComposerEvent.Assist(AssistEvent.SheetQuery("guide")))
+        advanceTimeBy(500)
+        runCurrent()
+        val found = vm.composer.value.assist.sheetFiles as FileSearch.Done
+        assertEquals(listOf("docs/guide.md"), found.files.map { it.path })
+        vm.onComposer(ComposerEvent.Assist(AssistEvent.PickFile(found.files.single())))
+        runCurrent()
+        assertEquals("guide.md ", vm.composer.value.draft.text)
+        assertNull(vm.composer.value.sheet)
     }
 }
