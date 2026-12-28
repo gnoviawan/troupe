@@ -136,11 +136,13 @@ private fun ImageGridView(images: List<ReplyMediaItem>, onOpen: (Int) -> Unit) {
     }
 }
 
-/** Why [name] is not shown, on at most three lines. */
+private const val CHIP_NAME = 48
+
+/** Why [name] is not shown. The reason ends the sentence, so a long name is cut and the lines are not. */
 @Composable
 internal fun MediaFailedChip(name: String, why: MediaFailure, modifier: Modifier = Modifier, plays: Boolean = false) {
-    val text = mediaFailureText(name, why, plays)
-    MediaAltChip(text, modifier, description = text, maxLines = 3)
+    val short = if (name.length <= CHIP_NAME) name else name.take(CHIP_NAME - 1).trimEnd() + "…"
+    MediaAltChip(mediaFailureText(short, why, plays), modifier, description = mediaFailureText(name, why, plays), maxLines = Int.MAX_VALUE)
 }
 
 /** A crop-filled tile on `muted`: a picture glyph until the pixels arrive, the reason when they never do. */

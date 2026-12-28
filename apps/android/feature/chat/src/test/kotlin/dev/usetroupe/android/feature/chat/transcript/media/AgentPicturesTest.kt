@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -19,6 +21,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
@@ -91,7 +94,7 @@ class AgentPicturesTest {
                 LocalDensity provides Density(LocalDensity.current.density, scale),
             ) {
                 Column(
-                    Modifier.fillMaxSize().background(TroupeTheme.colors.terminalBg).padding(16.dp),
+                    Modifier.fillMaxSize().background(TroupeTheme.colors.terminalBg).verticalScroll(rememberScrollState()).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) { content() }
             }
@@ -142,7 +145,8 @@ class AgentPicturesTest {
 
     @Test
     fun `the pictures of a table are one gallery`() {
-        composeRule.setContent { Reply("| Before | After |\n| --- | --- |\n| ![Old](a.png) | ![New](b.png) |") }
+        composeRule.setContent { Reply("| Before | After |\n| --- | --- |\n| ![Old](a.png) | ![New](b.png) The new one |") }
+        capture("V57-table-dark")
         composeRule.onNodeWithContentDescription("New").performClick()
         assertEquals(listOf(listOf("Old", "New") to 1), opened)
     }
@@ -151,6 +155,12 @@ class AgentPicturesTest {
     fun `a missing picture says so`() {
         composeRule.setContent { Reply("![Sales chart](missing.png)") }
         composeRule.onNodeWithContentDescription("Sales chart was not found").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a long name leaves room for why it is missing`() {
+        composeRule.setContent { Reply("![Sales of every shop in the north and the south for the first quarter](missing.png)") }
+        composeRule.onNodeWithText("Sales of every shop in the north and the south… was not found", useUnmergedTree = true).assertExists()
     }
 
     private val ways = "The chart is done.\n\n![Sales chart](charts/sales.png)\n\nIn a sentence: ![Costs](charts/costs.png)\n\n" +

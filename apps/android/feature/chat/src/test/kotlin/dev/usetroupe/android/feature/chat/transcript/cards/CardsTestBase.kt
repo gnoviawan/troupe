@@ -16,6 +16,10 @@ import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
 import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
+import dev.usetroupe.android.feature.chat.transcript.media.DataUrlMediaLoader
+import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaLoader
+import dev.usetroupe.android.feature.chat.transcript.media.MediaLoader
+import dev.usetroupe.android.feature.chat.transcript.media.MediaPlace
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import org.junit.Before
@@ -49,6 +53,10 @@ abstract class CardsTestBase {
     /** What is under the chat. */
     internal var composer by mutableStateOf<@Composable () -> Unit>({})
 
+    /** What fetches its pictures, and the folder they are named from. */
+    internal var loader: MediaLoader = DataUrlMediaLoader
+    internal var place: MediaPlace? = null
+
     @Before
     fun fixedLocale() = Locale.setDefault(Locale.US)
 
@@ -72,7 +80,7 @@ abstract class CardsTestBase {
             val scope = rememberCoroutineScope()
             calls = remember { tools?.let { CardToolCalls(store, it, scope) } }
             TroupeTheme(dark = dark, reducedMotion = true) {
-                CompositionLocalProvider(LocalCardHooks provides hooks.takeIf { on }) {
+                CompositionLocalProvider(LocalCardHooks provides hooks.takeIf { on }, LocalMediaLoader provides loader) {
                     SheetLayer(Modifier.background(TroupeTheme.colors.terminalBg)) {
                         if (inChat) {
                             ChatTranscriptScreen(
@@ -81,6 +89,7 @@ abstract class CardsTestBase {
                                         TranscriptRow.User(key = "u1", messageId = "u1", text = "Show me."),
                                         TranscriptRow.Assistant(key = "a1", messageId = "a1", markdown = reply, streaming = streaming, lastReply = true),
                                     ) + newer,
+                                    place = place,
                                 ),
                                 onEvent = { events += it },
                                 agentWork = {},
