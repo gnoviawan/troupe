@@ -84,6 +84,32 @@ object GithubHomeSamples {
 
     fun stale(): GithubHomeUiState = pulls().copy(notice = "GitHub rate limit reached. This one is from 4m ago.")
 
+    fun allStates(): GithubHomeUiState = base.copy(
+        filterLine = "All states",
+        body = GithubHomeBody.Items(
+            listOf(
+                GithubSectionUi(
+                    null,
+                    listOf(
+                        rate,
+                        pr(498, "Bump the test runner", "Tue", words = "Draft"),
+                        pr(482, "Upgrade to React 20", "Yesterday", words = "Merged", old = true),
+                        pr(471, "Try another bundler", "12 Dec", words = "Closed", old = true),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    /** Signed out, on a phone that cannot type on the computer. */
+    fun signInCommand(): GithubHomeUiState = GithubHomeUiState(
+        body = GithubHomeBody.Note(
+            "Nobody is signed in to GitHub on Studio, and this phone can only look. Run this command there:",
+            GithubHelp.CopyCommand,
+            command = "gh auth login --hostname github.com",
+        ),
+    )
+
     /** A tab with nothing to list: [text] and the button for it. */
     fun note(text: String, help: GithubHelp? = null, listing: Boolean = false): GithubHomeUiState =
         if (listing) base.copy(body = GithubHomeBody.Note(text, help)) else GithubHomeUiState(body = GithubHomeBody.Note(text, help))

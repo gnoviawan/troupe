@@ -51,6 +51,12 @@ class FakeGithubApi(private val now: Long = Fixtures.NOW) : GithubApi {
 
     /** Set to hold the answer to a comment until it completes. */
     var holdComment: CompletableDeferred<Unit>? = null
+
+    /** Set to hold the answer to a merge and to a close or reopen until it completes. */
+    var holdWrites: CompletableDeferred<Unit>? = null
+
+    /** The computer does what it was asked, and its answers get lost on the way. */
+    var loseAnswers = false
     val calls = mutableListOf<String>()
     val filters = mutableListOf<GithubListFilter>()
     val merges = mutableListOf<GithubMergeAction>()
@@ -188,6 +194,7 @@ class FakeGithubApi(private val now: Long = Fixtures.NOW) : GithubApi {
 
     override suspend fun merge(cwd: String, number: Long, action: GithubMergeAction): WorkspaceResult<Unit> {
         calls += "merge:$number"
+        holdWrites?.await()
         refused()?.let { return it }
         merges += action
         when (action) {
@@ -195,6 +202,7 @@ class FakeGithubApi(private val now: Long = Fixtures.NOW) : GithubApi {
             is GithubMergeAction.EnableAutoMerge -> autoMerge = true
             GithubMergeAction.DisableAutoMerge -> autoMerge = false
         }
+        if (loseAnswers) return WorkspaceResult.Failed("UNREACHABLE", "The computer did not answer")
         return WorkspaceResult.Ok(Unit)
     }
 
@@ -209,6 +217,7 @@ class FakeGithubApi(private val now: Long = Fixtures.NOW) : GithubApi {
 
     override suspend fun setState(cwd: String, kind: GithubItemKind, number: Long, action: GithubStateAction): WorkspaceResult<Unit> {
         calls += "state:$number"
+        holdWrites?.await()
         refused()?.let { return it }
         states += action
         replace(number) {

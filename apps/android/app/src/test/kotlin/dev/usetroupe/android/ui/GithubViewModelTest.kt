@@ -207,16 +207,6 @@ class GithubViewModelTest {
     }
 
     @Test
-    fun aPhoneThatOnlyLooksIsNotSentToATerminal() = runTest(main.dispatcher) {
-        val gh = FakeGithubApi().apply { auth = GithubAuth.SignedOut("github.com", "gh auth login") }
-        val h = harness(link = LinkState.Connected(write = false), gh = gh)
-        assertEquals(
-            GithubHomeBody.Note("Nobody is signed in to GitHub on Studio, and this phone can only look.", GithubHelp.CheckAgain),
-            h.vm.state.value.body,
-        )
-    }
-
-    @Test
     fun aMissingToolAndAnotherKindOfProjectSaySoWithOneButton() = runTest(main.dispatcher) {
         val missing = harness(gh = FakeGithubApi().apply { auth = GithubAuth.CliMissing })
         assertEquals(

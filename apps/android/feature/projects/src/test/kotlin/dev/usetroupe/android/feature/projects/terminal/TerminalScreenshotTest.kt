@@ -2,8 +2,10 @@ package dev.usetroupe.android.feature.projects.terminal
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -86,6 +88,20 @@ class TerminalScreenshotTest {
 
     @Test
     fun terminalsViewOnlyDark() = list("t_term_viewonly_dark", TerminalSamples.list().copy(readOnly = true))
+
+    /** The computer keeps the output from such a phone, so there is nothing it could save. */
+    @Test
+    fun aPhoneThatOnlyLooksIsNotAskedToSave() {
+        val shown = mutableStateOf(TerminalSamples.listStates())
+        composeRule.setContent {
+            TroupeTheme(reducedMotion = true) {
+                TerminalsScreen(state = shown.value, scope = ShellSamples.home().scope(Tab.Terminal), onEvent = {}, tabBar = {})
+            }
+        }
+        composeRule.onNodeWithText("Save open terminals").assertExists()
+        shown.value = shown.value.copy(readOnly = true)
+        composeRule.onNodeWithText("Save open terminals").assertDoesNotExist()
+    }
 
     @Test
     fun terminalsNoProjectDark() = list("t_term_noproject_dark", TerminalSamples.listNoProject())

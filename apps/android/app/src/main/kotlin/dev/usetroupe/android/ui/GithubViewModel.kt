@@ -232,7 +232,7 @@ class GithubViewModel(
             GithubHelp.ChooseProject, GithubHelp.OtherProject -> _nav.tryEmit(GithubNav.OpenProjects)
             GithubHelp.SignIn -> _nav.tryEmit(GithubNav.SignIn(GithubMapping.signInCommand(model.value.context?.auth)))
             GithubHelp.HowToInstall -> _nav.tryEmit(GithubNav.OpenUrl(INSTALL_URL))
-            GithubHelp.CheckAgain, GithubHelp.TryAgain -> if (model.value.repoReady) loadLists(refresh = true) else loadContext(refreshLists = true)
+            GithubHelp.CopyCommand, GithubHelp.TryAgain -> if (model.value.repoReady) loadLists(refresh = true) else loadContext(refreshLists = true)
             GithubHelp.ClearFilters -> clearFilters()
             GithubHelp.OpenOnGithub -> repoUrl()?.let { _nav.tryEmit(GithubNav.OpenUrl(it)) }
         }

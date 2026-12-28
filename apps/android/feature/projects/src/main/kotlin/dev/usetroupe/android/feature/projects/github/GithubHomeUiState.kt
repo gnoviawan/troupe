@@ -52,7 +52,7 @@ enum class GithubHelp(val label: String) {
     OtherProject("Choose another project"),
     SignIn("Sign in"),
     HowToInstall("How to install"),
-    CheckAgain("Check again"),
+    CopyCommand("Copy command"),
     TryAgain("Try again"),
     ClearFilters("Clear filters"),
     OpenOnGithub("Open on GitHub"),
@@ -61,8 +61,8 @@ enum class GithubHelp(val label: String) {
 sealed interface GithubHomeBody {
     data object Loading : GithubHomeBody
 
-    /** Nothing to list: one sentence and at most one button. */
-    data class Note(val text: String, val help: GithubHelp? = null) : GithubHomeBody
+    /** Nothing to list: one sentence and at most one button. [command] is what to run on the computer, over a button that copies it. */
+    data class Note(val text: String, val help: GithubHelp? = null, val command: String? = null) : GithubHomeBody
 
     data class Items(val sections: List<GithubSectionUi>) : GithubHomeBody
 }

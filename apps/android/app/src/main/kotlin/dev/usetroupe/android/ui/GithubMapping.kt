@@ -232,7 +232,7 @@ internal object GithubMapping {
         auth is GithubAuth.SignedOut && canType ->
             GithubHomeBody.Note("Sign in to GitHub on $computer to see its pull requests and issues here.", GithubHelp.SignIn)
         auth is GithubAuth.SignedOut ->
-            GithubHomeBody.Note("Nobody is signed in to GitHub on $computer, and this phone can only look.", GithubHelp.CheckAgain)
+            GithubHomeBody.Note("Nobody is signed in to GitHub on $computer, and this phone can only look.", GithubHelp.TryAgain)
         notGithub -> GithubHomeBody.Note("This project is not on GitHub.", GithubHelp.OtherProject)
         else -> null
     }

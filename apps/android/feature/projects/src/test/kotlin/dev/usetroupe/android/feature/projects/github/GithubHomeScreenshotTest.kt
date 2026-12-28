@@ -4,6 +4,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -124,6 +125,15 @@ class GithubHomeScreenshotTest {
     fun searchingDark() = capture("t_git_search_dark", GithubHomeSamples.searching())
 
     @Test
+    fun allStatesDark() = capture("t_git_allstates_dark", GithubHomeSamples.allStates())
+
+    @Test
+    fun allStatesLight() = capture("t_git_allstates_light", GithubHomeSamples.allStates(), dark = false)
+
+    @Test
+    fun signInCommandDark() = capture("t_git_command_dark", GithubHomeSamples.signInCommand())
+
+    @Test
     fun staleDark() = capture("t_git_stale_dark", GithubHomeSamples.stale())
 
     @Test
@@ -139,6 +149,23 @@ class GithubHomeScreenshotTest {
         composeRule.onNodeWithContentDescription("More for GitHub").performClick()
         composeRule.onNodeWithText("Refresh").assertIsNotEnabled()
         composeRule.onNodeWithText("Open on GitHub").assertIsEnabled()
+    }
+
+    /** The row is one node for a screen reader, so what stands in it is also what is read out. */
+    @Test
+    fun aRowOfAMixedListSaysItsState() {
+        show(GithubHomeSamples.allStates())
+        composeRule.onNodeWithText("Upgrade to React 20").assertTextContains("#482  Merged")
+        composeRule.onNodeWithText("Try another bundler").assertTextContains("#471  Closed")
+    }
+
+    @Test
+    fun aPhoneThatOnlyLooksSeesTheCommandAndCopiesIt() {
+        show(GithubHomeSamples.signInCommand())
+        composeRule.onNodeWithText("gh auth login --hostname github.com").assertExists()
+        composeRule.onNodeWithText("Copy command").performClick()
+        assertEquals(listOf<GithubHomeEvent>(GithubHomeEvent.Help(GithubHelp.CopyCommand)), events)
+        composeRule.onNodeWithText("Copied").assertExists()
     }
 
     @Test
