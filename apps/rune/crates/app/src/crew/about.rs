@@ -173,7 +173,7 @@ pub(super) fn page(
             .min_h(if phone { 44.0 } else { 28.0 })
             .key("crew-about-back")
             .shrink_by(0.0)
-            .on_press(|s: &mut State| s.close_crew_about()),
+            .on_press(|s: &mut State| s.leave_about()),
         )
         .child(
             text(format!("About {}", m.name))

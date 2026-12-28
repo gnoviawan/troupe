@@ -5,22 +5,21 @@ use std::collections::BTreeSet;
 
 use model::crew::{CrewPage, WorkspaceMode};
 use model::crew_requests::ApprovalRequest;
-use model::workspace::{find_leaf, group_of, group_places, leaves, Event, Tab};
+use model::workspace::{group_of, group_places, leaves, page_of, CrewTab, Event, Tab};
 use rune::{col, Cx, El};
 use theme::Tokens;
 use ui::workspace::{ChatTab, ChatTabStatus};
 
-use super::code_home::Kind;
+use super::code_tabs::Shown;
 use crate::new_chat::QuickView;
 use crate::{Route, State};
 
-/// What Code remembers of the groups opened in it.
-#[derive(Default)]
-pub(crate) struct InCode {
-    /// A project and the group to open in it once its panes are here.
-    waiting: Option<(String, String)>,
-    /// The group that was opened from Crew's page in Code: a phone's Back goes there again.
-    from_home: Option<String>,
+/// A group's tab.
+pub(super) fn tab(id: &str) -> Tab {
+    Tab::CrewGroup {
+        id: format!("crew-group-{id}"),
+        group_id: id.to_owned(),
+    }
 }
 
 impl State {
@@ -35,120 +34,18 @@ impl State {
 
     fn open_code_group(&mut self, id: &str) {
         log::info!("[crew.groups] open a group in Code");
-        let home = self
-            .code_page_on()
-            .is_some_and(|page| page.kind == Kind::Home);
-        self.crew_ui.groups.in_code.from_home = home.then(|| id.to_owned());
-        // A member's chat still on its way must not take the place of what the user opened now.
-        self.crew_ui.code_open = None;
         if self.crew_ui.groups.about.as_deref() == Some(id) {
             self.close_group_about();
         }
-        self.leave_ssh_workspace_if_open();
-        self.route = Route::Workspace;
-        match self.active_project().map(|project| project.id.clone()) {
-            None => self.new_chat.quick = Some(QuickView::Group(id.to_owned())),
-            Some(project) => {
-                self.leave_quick_view("open-group");
-                self.crew_ui.groups.in_code.waiting = Some((project, id.to_owned()));
-                self.open_waiting_group();
-            }
-        }
-        self.close_code_page();
-        // Directly, without `forget`: keep an open terminal rename as the drawer does on blur.
-        self.drawer_end_rename(true);
-        self.close_drawer_raw();
-    }
-
-    /// Open the group that waits for its project's panes. True when there was one.
-    pub(super) fn open_waiting_group(&mut self) -> bool {
-        if !self.workspace_settled() {
-            return false;
-        }
-        let Some((project, id)) = self.crew_ui.groups.in_code.waiting.take() else {
-            return false;
-        };
-        // The user went to another project meanwhile.
-        if self.session.workspace.project() == Some(project.as_str()) {
-            self.session
-                .workspace
-                .step(Event::AddCrewGroupTab(id, None));
-        }
-        true
-    }
-
-    /// Close a group's tab in the visible project, or the view it has without one.
-    fn close_code_group(&mut self, id: &str) {
-        if self.crew_ui.groups.about.as_deref() == Some(id) {
-            self.close_group_about();
-        }
-        if self.new_chat.quick == Some(QuickView::Group(id.to_owned())) {
-            self.leave_quick_view("close-group");
-        }
-        for (pane, tab) in self.code_group_tabs(|group| group == id) {
-            self.session.workspace.close_in_pane(&pane, &tab);
-        }
+        self.open_code_tab(tab(id));
     }
 
     /// Close a group in Code and show where it was opened: Crew's page, or what is under it.
     pub(crate) fn leave_code_group(&mut self, id: &str) {
-        self.close_code_group(id);
-        if self
-            .crew_ui
-            .groups
-            .in_code
-            .from_home
-            .take_if(|group| *group == id)
-            .is_some()
-        {
-            self.open_crew_home();
+        if self.crew_ui.groups.about.as_deref() == Some(id) {
+            self.close_group_about();
         }
-    }
-
-    /// Close the tabs of groups that were deleted, here or on another device.
-    pub(super) fn close_gone_group_tabs(&mut self) {
-        if !self.crew.loaded {
-            return;
-        }
-        let gone = |id: &str| self.group_named(id).is_none();
-        let open: Vec<String> = self
-            .code_groups()
-            .into_iter()
-            .filter(|id| gone(id))
-            .collect();
-        // The other projects' panes, off screen. Each step takes one tab.
-        let trees = self.session.workspace.store.parked_trees.values();
-        let tabs = trees
-            .flat_map(|tree| leaves(&tree.root))
-            .flat_map(|leaf| &leaf.tabs);
-        let parked: Vec<String> = tabs
-            .filter(|tab| group_of(tab).is_some_and(gone))
-            .map(|tab| tab.id().to_owned())
-            .collect();
-        if open.is_empty() && parked.is_empty() {
-            return;
-        }
-        log::info!("[crew.groups] closing what Code has open of deleted groups: {} here, {} in other projects", open.len(), parked.len());
-        for id in &open {
-            self.close_code_group(id);
-        }
-        for tab in parked {
-            self.session.workspace.step(Event::RemoveTab(tab));
-        }
-    }
-
-    /// The pane and id of each group tab of the visible project that `wanted` picks.
-    fn code_group_tabs(&self, wanted: impl Fn(&str) -> bool) -> Vec<(String, String)> {
-        let picked = |tab: &&Tab| group_of(tab).is_some_and(&wanted);
-        leaves(self.session.workspace.root())
-            .into_iter()
-            .flat_map(|leaf| {
-                leaf.tabs
-                    .iter()
-                    .filter(picked)
-                    .map(move |tab| (leaf.id.clone(), tab.id().to_owned()))
-            })
-            .collect()
+        self.leave_code_tab(tab(id).id());
     }
 
     /// The groups open in Code: the visible project's tabs, on screen or not, and the view over
@@ -172,28 +69,13 @@ impl State {
                 _ => Vec::new(),
             };
         }
-        let ssh = self.ssh.model.workspace_open && self.ssh_available();
-        if self.route != Route::Workspace || ssh || self.code_page_on().is_some() {
-            return Vec::new();
-        }
-        match &self.new_chat.quick {
-            Some(QuickView::Group(id)) => return vec![id.clone()],
-            Some(_) => return Vec::new(),
-            None if !self.workspace_settled() => return Vec::new(),
-            None => {}
-        }
-        let tree = self.session.workspace.tree();
-        let fullscreen = tree
-            .fullscreen_pane_id
-            .as_deref()
-            .and_then(|id| find_leaf(&tree.root, id));
-        let shown = fullscreen.map_or_else(|| leaves(&tree.root), |leaf| vec![leaf]);
-        let active = shown.into_iter().filter_map(|leaf| {
-            leaf.tabs
-                .iter()
-                .find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref())
-        });
-        active.filter_map(group_of).map(str::to_owned).collect()
+        let shown = self.code_crew_on_screen().into_iter();
+        shown
+            .filter_map(|shown| match shown {
+                Shown::Group(id) => Some(id.to_owned()),
+                Shown::Page(_) => None,
+            })
+            .collect()
     }
 
     /// The groups whose conversation is kept up to date: what is on screen, and in Code every tab,
@@ -209,43 +91,7 @@ impl State {
 
     /// Whether `id` is what Code has in front, for its row in the rail.
     pub(crate) fn code_shows_group(&self, id: &str) -> bool {
-        if self.code_page_on().is_some() {
-            return false;
-        }
-        match &self.new_chat.quick {
-            Some(quick) => *quick == QuickView::Group(id.to_owned()),
-            None => {
-                let pane = &self.session.workspace.tree().active_pane_id;
-                let leaf = find_leaf(self.session.workspace.root(), pane);
-                let active = leaf.and_then(|leaf| {
-                    leaf.tabs
-                        .iter()
-                        .find(|tab| Some(tab.id()) == leaf.active_tab_id.as_deref())
-                });
-                active.and_then(group_of) == Some(id)
-            }
-        }
-    }
-
-    /// The group on a phone's screen in Code. Its page has a header of its own.
-    pub(crate) fn code_group_on_phone(&self) -> Option<String> {
-        if self.in_crew() || self.route != Route::Workspace || self.code_page_on().is_some() {
-            return None;
-        }
-        match &self.new_chat.quick {
-            Some(QuickView::Group(id)) => return Some(id.clone()),
-            Some(_) => return None,
-            None => {}
-        }
-        // The launcher lies over the tab.
-        if self.session.workspace.launcher_pane()
-            == Some(self.session.workspace.tree().active_pane_id.as_str())
-        {
-            return None;
-        }
-        crate::view::active_phone_tab(self)
-            .and_then(group_of)
-            .map(str::to_owned)
+        self.code_crew_in_front() == Some(Shown::Group(id))
     }
 
     /// Whether a tab over the group's page already has its name and faces.
@@ -317,7 +163,7 @@ impl State {
         }
     }
 
-    /// Put the visible project's group tabs back, once its panes and this device's Crew place are
+    /// Put the visible project's Crew tabs back, once its panes and this device's Crew place are
     /// both read. They come in either order.
     pub(crate) fn restore_group_tabs(&mut self) {
         if !self.crew_ui.place_loaded || !self.session.workspace.ready {
@@ -329,8 +175,10 @@ impl State {
         if !self.session.sync.group_tabs_back.insert(project.clone()) {
             return;
         }
-        if let Some(places) = self.crew.group_tabs.get(&project).cloned() {
-            log::info!("[crew.groups] {} group tabs are back in Code", places.len());
+        if let Some(mut places) = self.crew.group_tabs.get(&project).cloned() {
+            // A half-filled hire is in memory only, and its page is nothing without it.
+            places.retain(|place| page_of(&place.tab) != Some(&CrewTab::Hire) || self.code_hiring());
+            log::info!("[crew] {} tabs are back in Code", places.len());
             self.session
                 .workspace
                 .step(Event::RestoreCrewGroupTabs(places));
@@ -339,7 +187,7 @@ impl State {
         self.keep_group_tabs();
     }
 
-    /// Remember where the visible project's group tabs stand. They are in this device's Crew place:
+    /// Remember where the visible project's Crew tabs stand. They are in this device's Crew place:
     /// the workspace record is shared, and has no place for them.
     pub(crate) fn keep_group_tabs(&mut self) {
         if !self.crew_ui.place_loaded
@@ -377,13 +225,8 @@ impl State {
     }
 }
 
-/// The group's name, for its tab.
-pub(crate) fn title(s: &State, tab: &Tab) -> Option<String> {
-    s.shown_group(group_of(tab)?).map(|group| group.name)
-}
-
 /// The group's faces, for its tab.
-pub(crate) fn glyph(s: &State, t: &'static Tokens, tab: &Tab) -> Option<El> {
+pub(super) fn glyph(s: &State, t: &'static Tokens, tab: &Tab) -> Option<El> {
     let group = s.shown_group(group_of(tab)?)?;
     Some(super::group_faces::faces(
         s,
@@ -414,7 +257,7 @@ pub(crate) fn marks(s: &State, tab: &Tab) -> ChatTab {
 }
 
 /// The body of a group's tab. `width` stands in for its own before its first layout.
-pub(crate) fn body(
+pub(super) fn body(
     s: &State,
     t: &'static Tokens,
     cx: &Cx<State>,
@@ -438,7 +281,7 @@ pub(crate) fn body(
 }
 
 /// The group over the panes, while there is no project. `width` is the main area's.
-pub(crate) fn over_panes(
+pub(super) fn over_panes(
     s: &State,
     t: &'static Tokens,
     width: f32,
@@ -453,13 +296,13 @@ pub(crate) fn over_panes(
 
 /// What the page measures itself by. The window's buttons take none of it: Code has the row of
 /// tabs, or an empty one, between them and the page. So the page is laid out for no buttons.
-fn set_width(s: &State, width: f32) {
+pub(super) fn set_width(s: &State, width: f32) {
     s.crew_ui.pane_width.set(width);
     s.crew_ui.bar_width.set(width);
 }
 
 /// A phone's screen of the group that Code shows.
-pub(crate) fn phone(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El> {
+pub(super) fn phone(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El> {
     let id = s.code_group_on_phone()?;
-    Some(super::group_page::pane(s, t, &id, true, layer).phone(s, t))
+    Some(super::group_page::pane(s, t, id, true, layer).phone(s, t))
 }

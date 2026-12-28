@@ -282,7 +282,7 @@ fn run_row(s: &State, t: &'static Tokens, m: &CrewMemberView, run: &RoutineRun, 
             .min_h(if phone { 44.0 } else { 28.0 })
             .on_press(move |s: &mut State| match &fix {
                 Some(fix) => fix.run(s),
-                None => s.open_crew_member(&member),
+                None => s.open_member_here(&member),
             }),
     )
 }

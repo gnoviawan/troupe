@@ -188,7 +188,7 @@ pub(super) fn ask(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool
             .build(t)
             .key("crew-routine-ask-open")
             .min_h(if phone { 44.0 } else { 28.0 })
-            .on_press(move |s: &mut State| s.open_crew_member(&member))
+            .on_press(move |s: &mut State| s.open_member_here(&member))
     });
     let foot = row()
         .w_full()

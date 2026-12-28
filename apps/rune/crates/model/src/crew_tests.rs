@@ -80,7 +80,10 @@ fn hydrate_restores_mode_and_place() {
 fn the_group_tabs_are_part_of_the_place_and_older_places_have_none() {
     let place = json!({
         "mode": "code", "crewPage": "today", "lastCodeTab": null,
-        "groupTabs": { "p": [{ "group": "shop", "pane": "left", "at": 1, "active": true }] }
+        "groupTabs": { "p": [
+            { "tab": { "type": "crew-group", "id": "crew-group-shop", "groupId": "shop" }, "pane": "left", "at": 1, "active": true },
+            { "tab": { "type": "crew-page", "id": "crew-about", "page": { "about": { "member": "mia" } } }, "pane": "left", "at": 2, "active": false }
+        ] }
     });
     let mut state = State::default();
     state.hydrate(serde_json::from_value(place.clone()).expect("a place"));

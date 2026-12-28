@@ -185,8 +185,8 @@ impl Go {
 
     fn run(&self, s: &mut State) {
         match self {
-            Go::Member(id) => s.open_crew_member(id),
-            Go::Chat(id) => s.open_crew_chat(id),
+            Go::Member(id) => s.open_member_here(id),
+            Go::Chat(id) => s.open_chat_here(id),
             Go::Fix(fix) => fix.run(s),
             Go::Routine(id) => s.open_routine(id),
             Go::Group(id) => s.open_group_here(id),

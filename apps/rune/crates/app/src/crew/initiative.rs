@@ -366,7 +366,7 @@ impl State {
     /// whose Initiative tab is whole in its first frame because the view is there before it.
     fn initiative_wanted(&self) -> bool {
         let settings = self.in_crew() && self.crew.crew_page == CrewPage::Settings;
-        self.on_today() || settings || (self.in_crew() && self.about_member_id().is_some())
+        self.on_today() || settings || self.about_member_id().is_some()
     }
 
     /// The pages that show it read the crew's initiative while they are on screen. Never at boot.
@@ -727,15 +727,14 @@ impl State {
     pub(crate) fn open_idea_chat(&mut self, id: &str) {
         let member = self.crew_ui.initiative.list.idea(id).map(|idea| idea.member_id.clone());
         if let Some(member) = member {
-            self.open_crew_member(&member);
+            self.open_member_here(&member);
         }
     }
 
     /// Where a member's looks are set.
     pub(crate) fn open_member_initiative(&mut self, member: &str) {
         self.crew_ui.initiative.menu = None;
-        self.open_crew_member(member);
-        self.open_crew_about(member);
+        self.open_about_here(member);
         self.select_about_tab(AboutTab::Initiative);
     }
 }

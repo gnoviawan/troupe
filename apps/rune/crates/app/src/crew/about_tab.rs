@@ -57,8 +57,7 @@ impl State {
 
     /// Where a member is set to ask first or to "Just do it".
     pub(crate) fn open_member_brain(&mut self, member: &str) {
-        self.open_crew_member(member);
-        self.open_crew_about(member);
+        self.open_about_here(member);
         self.select_about_tab(AboutTab::Brain);
     }
 }

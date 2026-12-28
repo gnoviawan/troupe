@@ -164,10 +164,8 @@ impl State {
             }
         };
         if self.crew_ui.profiles == Profiles::Hidden {
-            if let Some(page) = &mut self.crew_ui.code_page
-                && page.pick == Start::Profile
-            {
-                page.pick = Start::Job;
+            if self.crew_ui.code_tabs.pick == Start::Profile {
+                self.crew_ui.code_tabs.pick = Start::Job;
             }
             // One already copied stays: the form holds all it needs.
             if self.crew_ui.editor.as_ref().is_some_and(|e| e.start == Start::Profile && e.profile.is_none()) {
@@ -179,7 +177,7 @@ impl State {
     /// Whether a screen that lists the profiles is open and nothing has asked for them yet.
     pub(super) fn profiles_wanted(&self) -> bool {
         let hire = self.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none() && e.start == Start::Profile);
-        let home = self.code_page_on().is_some_and(|page| page.pick == Start::Profile);
+        let home = self.crew_ui.code_tabs.pick == Start::Profile && self.code_home_on();
         (hire || home) && self.crew_ui.profiles == Profiles::Unread && self.session.status == Status::Live
     }
 }

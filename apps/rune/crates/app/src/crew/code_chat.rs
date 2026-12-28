@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use model::crew::{CrewMemberView, CrewPage, MemberChat, WorkspaceMode};
 use model::crew_asks::{Asks, member_says};
+use model::workspace::CrewTab;
 use rune::{El, col, icon, row, text};
 use serde_json::Value;
 use theme::Tokens;
@@ -14,6 +15,7 @@ use ui::markdown::Speaker;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
+use super::code_tabs::Shown;
 use crate::{Route, State};
 
 /// How long after the hire the card still says so.
@@ -36,11 +38,44 @@ impl State {
     }
 
     /// Open a member's home chat in the workspace on screen.
-    pub(super) fn open_member_here(&mut self, id: &str) {
+    pub(crate) fn open_member_here(&mut self, id: &str) {
         if self.crew.mode == WorkspaceMode::Code {
             self.open_code_crew_member(id);
         } else {
             self.open_crew_member(id);
+        }
+    }
+
+    /// Open a chat that is no member's own in the workspace on screen.
+    pub(super) fn open_chat_here(&mut self, session: &str) {
+        if self.crew.mode == WorkspaceMode::Code {
+            self.show_home_chat_in_code(session);
+        } else {
+            self.open_crew_chat(session);
+        }
+    }
+
+    /// Open what there is to know and set about a member in the workspace on screen.
+    pub(crate) fn open_about_here(&mut self, id: &str) {
+        if self.crew.mode == WorkspaceMode::Crew {
+            self.open_crew_member(id);
+            self.open_crew_about(id);
+        } else if self.crew.members.iter().any(|m| m.id == id) {
+            self.open_crew_about(id);
+            self.open_code_page(CrewTab::About { member: id.to_owned() });
+        }
+    }
+
+    /// The way back on an About page: to their chat in Crew, and in Code to what it opened over.
+    pub(super) fn leave_about(&mut self) {
+        if self.crew.mode == WorkspaceMode::Crew {
+            self.close_crew_about();
+            return;
+        }
+        self.save_about_role();
+        if let Some(Shown::Page(page)) = self.code_crew_in_front() {
+            let id = page.tab_id();
+            self.leave_code_tab(id);
         }
     }
 }

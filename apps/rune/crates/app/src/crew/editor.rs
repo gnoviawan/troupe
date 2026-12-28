@@ -13,8 +13,11 @@ pub const RUNS_MENU: &str = "crew-runs-on-menu";
 
 /// Close the member editor and every popover its form can open.
 pub(crate) fn close_editor(s: &mut State) {
-    s.crew_ui.editor = None;
-    s.drop_code_hire_page();
+    let closed = s.crew_ui.editor.take();
+    if closed.is_some_and(|e| e.id.is_none() && e.in_code) {
+        s.drop_hire_tab();
+    }
+    s.take_hire_back();
     s.close(RUNS_MENU);
     s.close(super::face_picker::FACE_POPOVER);
     s.close(super::code_hire_brain::ASK_MENU);

@@ -224,7 +224,7 @@ impl State {
     /// Keep the card Today, or Crew's page in Code, shows open until it is answered or another
     /// is picked. Leaving lets the next visit open its first card again.
     fn crew_today_pin(&mut self) {
-        let home = self.code_page_on().is_some_and(|page| page.kind == super::code_home::Kind::Home);
+        let home = self.code_home_on();
         let today = home || self.in_crew() && self.crew.crew_page == model::crew::CrewPage::Today;
         let open = today.then(|| self.crew_today_open().map(|r| r.request_id.clone())).flatten();
         let ui = &mut self.crew_ui.approval;

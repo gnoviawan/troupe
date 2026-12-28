@@ -155,7 +155,6 @@ pub(crate) struct GroupsUi {
     /// The group the delete question asks about.
     pub delete: Option<String>,
     pub archived_open: bool,
-    pub(super) in_code: super::group_tab::InCode,
     /// Unsaved words stay with their group while the user looks elsewhere.
     briefs: BTreeMap<String, Brief>,
     /// Takes a key press that lands after its field closed.

@@ -31,7 +31,8 @@ pub(crate) mod code_hire;
 mod code_hire_brain;
 mod code_hire_page;
 pub(crate) mod code_home;
-pub use code_home::{code_layer, code_page, code_page_phone, code_page_title};
+pub use code_home::code_layer;
+pub(crate) mod code_tabs;
 mod code_home_view;
 mod code_rail;
 pub use code_rail::section as code_rail_section;
@@ -97,6 +98,7 @@ pub use intro_scenes::{
 mod local_time;
 pub(crate) mod look_dialog;
 mod member_view;
+pub(crate) use member_view::avatar;
 pub(crate) mod members;
 mod notices;
 mod offer_scenes;
@@ -212,10 +214,14 @@ impl State {
         }
         self.crew_ui.code_open = None;
         self.crew_ui.from_code = None;
-        self.close_code_page();
+        if mode == WorkspaceMode::Crew {
+            routine_panel::close(self);
+            routine_dialog::close(self);
+        }
         let code_tab = self.active_code_tab_id();
         log::info!("[crew] switch to {mode:?}");
         self.crew.switch(mode, code_tab);
+        self.sort_hires();
         if mode == WorkspaceMode::Code {
             self.restore_code_tab();
         }

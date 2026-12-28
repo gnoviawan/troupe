@@ -238,13 +238,15 @@ impl State {
     /// Never at boot.
     pub(crate) fn crew_routines_tick(&mut self) -> bool {
         let crew = self.in_crew();
-        let home = self.code_page_on().is_some_and(|page| page.kind == super::code_home::Kind::Home);
-        if self.session.status != client::link::Status::Live || !(crew || home) || !self.crew.loaded {
+        let home = self.code_home_on();
+        let code = !self.code_crew_on_screen().is_empty();
+        if self.session.status != client::link::Status::Live || !(crew || code) || !self.crew.loaded {
             return false;
         }
-        let about = self.about_member_id().filter(|_| crew);
+        let about = self.about_member_id();
         let today = crew && self.crew.crew_page == CrewPage::Today;
-        let week = crew && matches!(self.crew.crew_page, CrewPage::Schedule | CrewPage::Activity);
+        // Crew's page in Code has the latest of Activity under it.
+        let week = crew && matches!(self.crew.crew_page, CrewPage::Schedule | CrewPage::Activity) || home || self.code_activity_on();
         let panel = self.crew_ui.routines.panel.clone();
         if about.is_none() && !today && !week && !home && panel.is_none() {
             return false;

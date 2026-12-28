@@ -605,9 +605,9 @@ impl State {
         };
         approvals.relink();
         approval.relink();
-        // The page over Code's panes and the hire half-filled on it wait for the new link too.
-        let code_page = self.crew_ui.code_page.take().filter(|_| kept);
-        let mut hiring = self.crew_ui.editor.take().filter(|e| code_page.is_some() && e.in_code);
+        // The hire half-filled in Code waits for the new link too.
+        let code_tabs = if kept { std::mem::take(&mut self.crew_ui.code_tabs) } else { Default::default() };
+        let mut hiring = self.crew_ui.editor.take().filter(|e| kept && e.id.is_none() && e.in_code);
         if let Some(e) = &mut hiring {
             e.link_lost();
         }
@@ -632,7 +632,7 @@ impl State {
             approval,
             more_open: hiring.is_some() && self.crew_ui.more_open,
             editor: hiring,
-            code_page,
+            code_tabs,
             from_code: self.crew_ui.from_code.take().filter(|_| kept),
             profiles,
             ..Default::default()
