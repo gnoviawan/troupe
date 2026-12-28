@@ -47,6 +47,7 @@ import dev.usetroupe.android.nav.LastPlaceStore
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -69,6 +70,7 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The top-level screen the app shows (ui-spec "Boot / gate precedence", phone subset). */
 enum class Gate {
@@ -134,6 +136,8 @@ class HostsViewModel(
     /** This phone as a host's approval box names it (`Build.MODEL`). */
     private val deviceName: String = "",
     private val fleetPollMs: Long = FLEET_POLL_MS,
+    /** The computer a tapped notification asks for; it goes before the last one shown. */
+    private val askedFor: () -> String? = { null },
 ) : ViewModel() {
     private val _nav = MutableSharedFlow<HostsNav>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val nav: SharedFlow<HostsNav> = _nav.asSharedFlow()
@@ -444,13 +448,31 @@ class HostsViewModel(
     }
 
     fun openHost(hostId: String) {
-        viewModelScope.launch {
-            when (val result = hosts.open(hostId)) {
-                OpenHostResult.Started -> coverLocal.update { it.copy(error = null) }
-                is OpenHostResult.NeedsPairing -> coverLocal.update { it.copy(error = result.message) }
-                is OpenHostResult.Failed -> coverLocal.update { it.copy(error = result.message) }
-            }
+        opening(hostId)
+    }
+
+    private fun opening(hostId: String): Job = viewModelScope.launch {
+        when (val result = hosts.open(hostId)) {
+            OpenHostResult.Started -> coverLocal.update { it.copy(error = null) }
+            is OpenHostResult.NeedsPairing -> coverLocal.update { it.copy(error = result.message) }
+            is OpenHostResult.Failed -> coverLocal.update { it.copy(error = result.message) }
         }
+    }
+
+    /** The computer on screen, by host id. */
+    val shownHost: StateFlow<String?> get() = sessions.activeHostId
+
+    fun isShown(hostId: String): Boolean = shownHost.value == hostId
+
+    /** Shows [hostId] for a chat on it, and waits until chats can be opened there. False when it is not saved. */
+    suspend fun show(hostId: String): Boolean {
+        val saved = hosts.hosts.filterNotNull().first()
+        if (saved.none { it.hostId == hostId && !it.archived }) return false
+        val opening = if (isShown(hostId)) null else opening(hostId)
+        val shown = withTimeoutOrNull(SHOW_MS) { sessions.workspace.first { it?.hostId == hostId } } != null
+        // Later it would take the screen from under the person.
+        if (!shown) opening?.cancel()
+        return shown
     }
 
     // ---- gates ---------------------------------------------------------------------------
@@ -682,7 +704,7 @@ class HostsViewModel(
             hosts.hosts.filterNotNull().first { list -> list.any { !it.archived } }
             return openInitialHost()
         }
-        val last = lastPlace.load().hostId
+        val last = lastPlace.load().hostId.let { askedFor() ?: it }
         val pick = visible.firstOrNull { it.hostId == last }
             ?: visible.firstOrNull { hosts.fleet.value.online[it.hostId] == true }
             ?: visible.first()
@@ -701,5 +723,6 @@ class HostsViewModel(
     private companion object {
         const val FLEET_POLL_MS = 5_000L
         const val CHECK_SETTLE_MS = 1_500L
+        const val SHOW_MS = 5_000L
     }
 }

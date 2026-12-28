@@ -63,6 +63,10 @@ class HostsController(
     private val scope: CoroutineScope,
     private val clock: () -> Long = System::currentTimeMillis,
     private val keyProbe: HostKeyProbe = HostKeyProbe(http),
+    /** Ends what this phone keeps on a computer (push messages) while the connection still stands. */
+    private val beforeRemove: suspend (hostId: String) -> Unit = {},
+    /** The same for every computer, while the account still opens the way to them. */
+    private val beforeSignOut: suspend () -> Unit = {},
 ) : HostsPort, SignInSink {
     override val hosts: StateFlow<List<SavedHost>?> =
         repository.observeHosts().stateIn(scope, SharingStarted.Eagerly, null)
@@ -227,13 +231,17 @@ class HostsController(
     }
 
     override suspend fun remove(hostId: String): Boolean = guard {
+        leave(hostId)
         manager.forget(hostId)
         enrollments.clear(hostId)
         repository.removeHost(hostId)
         true
     }
 
+    override suspend fun leave(hostId: String) = courtesy(BEFORE_REMOVE_MS) { beforeRemove(hostId) }
+
     override suspend fun signOut() {
+        courtesy(BEFORE_REMOVE_MS) { beforeSignOut() }
         val session = sessions.load()
         if (session != null) runCatching { gateway.logout(session.sessionToken) }
         sessions.clear()
@@ -312,6 +320,7 @@ class HostsController(
     companion object {
         /** Until the host names itself in its `authenticate` reply. */
         const val PLACEHOLDER_NAME = "Troupe computer"
+        private const val BEFORE_REMOVE_MS = 3_000L
         const val FLEET_ERROR = "Could not reach Troupe Connect. Try again."
         const val ERROR_NEEDS_PAIRING = "Pair this phone with a QR code from the computer, or sign in with GitHub."
         const val ERROR_ADDRESS_UNREACHABLE = "Could not reach the server. Try again."

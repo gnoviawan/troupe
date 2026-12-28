@@ -463,6 +463,42 @@ class HostSessionManagerTest {
         world.settle()
     }
 
+    @Test
+    fun aConnectionOpenedForAnErrandEndsButNeverTheOneOnScreen() = runTest {
+        val world = SessionWorld(this).apply { standardHost() }
+        val manager = world.manager()
+        manager.start(hostId)
+        world.settle(500)
+        world.connected(manager)
+
+        manager.release(hostId)
+        world.settle()
+        assertEquals(null, manager.states.value[hostId])
+
+        manager.selectHost(hostId)
+        world.settle(500)
+        manager.release(hostId)
+        world.settle()
+        world.connected(manager)
+        manager.close()
+        world.settle()
+    }
+
+    @Test
+    fun anErrandThatEndsWhileItsConnectionStartsLeavesNothingOpen() = runTest {
+        val world = SessionWorld(this).apply { standardHost() }
+        world.directory.readDelayMs = 1_000
+        val manager = world.manager()
+        manager.start(hostId)
+        world.settle(100)
+        backgroundScope.launch { manager.release(hostId) }
+        world.settle(5_000)
+        val left = manager.states.value[hostId]
+        manager.close()
+        world.settle()
+        assertEquals(null, left)
+    }
+
     private fun prompt(turn: String) =
         SendPromptPayload(AgentId(FakeHost.AGENT), SessionId("sess-1"), text = "run the tests", turnId = TurnId(turn))
 }

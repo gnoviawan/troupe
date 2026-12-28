@@ -50,6 +50,10 @@
  *                          <F>/<N>.png, then lets go or goes back to the edge
  *   POST /tap-back?x=50&y=28   a tap at that percent of the screen and the back key 0.4 s after it,
  *                          closer together than a flow can send them
+ *   POST /phone?do=kill|lock|lock-hidden|wake|unlock|shade|shade-close   `kill` ends the app's process and leaves
+ *                          the app installed and not stopped, as the system does when it needs memory:
+ *                          press Home first. `lock` turns the screen off, `wake` shows the lock screen.
+ *                          `lock-hidden` locks with a PIN and hides content; `unlock` undoes both
  *   POST /agent/start?delayMs=5000&fail=1   how the fake agents answer their next `initialize`:
  *                          after delayMs, and with an error when fail=1. No parameters: at once.
  *                          steer=1: they take a message into a running turn.
@@ -1037,6 +1041,34 @@ async function setDevice(
   await run('adb', ['shell', commands.join('; ')], { timeout: 30_000 })
 }
 
+/** Android hides content on the lock screen only when a PIN guards it. */
+const PIN = '1234'
+
+/** The emulator boots without a lock screen; `lock` turns it on and `unlock` off again. */
+const PHONE: Record<string, string> = {
+  lock: 'locksettings set-disabled false; input keyevent SLEEP',
+  'lock-hidden': `settings put secure lock_screen_allow_private_notifications 0; locksettings set-disabled false; locksettings set-pin ${PIN}; input keyevent SLEEP`,
+  wake: 'input keyevent WAKEUP',
+  unlock: `settings put secure lock_screen_allow_private_notifications 1; locksettings clear --old ${PIN}; input keyevent WAKEUP; wm dismiss-keyguard; locksettings set-disabled true`,
+  shade: 'cmd statusbar expand-notifications',
+  'shade-close': 'cmd statusbar collapse'
+}
+
+/** The process as root, because `am kill` spares an app that was on screen a moment ago. */
+async function killApp(): Promise<void> {
+  const pid = () =>
+    run('adb', ['shell', 'pidof', APP_ID]).then(
+      ({ stdout }) => stdout.trim(),
+      () => ''
+    )
+  const before = await pid()
+  if (before) await run('adb', ['shell', 'su', '0', 'kill', '-9', before])
+  await sleep(1_000)
+  const after = await pid()
+  note(`killed ${APP_ID}: pid ${before || 'none'}, then ${after || 'none'}`)
+  if (after) throw new Error(`${APP_ID} still runs as ${after}`)
+}
+
 async function screenSize(): Promise<[width: number, height: number]> {
   const { stdout } = await run('adb', ['shell', 'wm', 'size'])
   const [, width, height] = /(\d+)x(\d+)/.exec(stdout)!.map(Number)
@@ -1265,6 +1297,13 @@ async function main(): Promise<void> {
             await mouse(0)
             note(`touch ${x},${y}: ${stdout.trim()}`)
             return json({ x, y })
+          }
+          case 'POST /phone': {
+            const what = url.searchParams.get('do') ?? ''
+            if (what === 'kill') await killApp()
+            else if (PHONE[what]) await run('adb', ['shell', PHONE[what]])
+            else return json({ error: `unknown do=${what}` }, 400)
+            return json({ did: what })
           }
           case 'POST /agent/start': {
             const plan = {
