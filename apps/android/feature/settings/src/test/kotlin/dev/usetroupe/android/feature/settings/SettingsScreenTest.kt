@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -296,6 +297,17 @@ class SettingsScreenTest {
         composeRule.waitForIdle()
         shot("s-report_dark")
         composeRule.onNodeWithText(SettingsCopy.BUG_SEND).performClick()
+        assertEquals(listOf<SettingsEvent>(SettingsEvent.SubmitBugReport), events)
+    }
+
+    @Test
+    fun aLongReportKeepsItsButtonAndWhatIsWrongOnTheScreen() {
+        val long = List(80) { "Step ${it + 1}: open the chat and wait" }.joinToString("\n")
+        show(ready.copy(bugReport = BugReportUi(description = long, error = SettingsCopy.BUG_TITLE_EMPTY)))
+        composeRule.waitForIdle()
+        shot("s-report_long_dark")
+        composeRule.onNodeWithText("Give the report a short title.").assertIsDisplayed()
+        composeRule.onNodeWithText("Send report").assertIsDisplayed().performClick()
         assertEquals(listOf<SettingsEvent>(SettingsEvent.SubmitBugReport), events)
     }
 
