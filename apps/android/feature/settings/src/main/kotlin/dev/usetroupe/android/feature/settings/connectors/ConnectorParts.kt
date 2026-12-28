@@ -24,9 +24,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -34,11 +36,14 @@ import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.password
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.LocalTextEdge
@@ -101,6 +106,7 @@ internal fun StateCard(icon: ImageVector, tint: Color, text: String, modifier: M
  * One field of a form with its name over it and what to know, or what is wrong, under it.
  *
  * @param secret what is typed shows as dots, and the keyboard neither corrects nor remembers it
+ * @param coversKey what stands after a "?" shows as dots while nobody types here ([keyCovered])
  */
 @Composable
 internal fun ConnectorField(
@@ -114,11 +120,15 @@ internal fun ConnectorField(
     problem: String? = null,
     enabled: Boolean = true,
     secret: Boolean = false,
+    coversKey: Boolean = false,
     keyboard: KeyboardType = KeyboardType.Text,
     onDone: (() -> Unit)? = null,
 ) {
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
+    var typing by remember { mutableStateOf(false) }
+    // The picture in the list of recent apps is made when the window has lost the focus.
+    val covered = coversKey && !(typing && LocalWindowInfo.current.isWindowFocused)
     Column(modifier.fillMaxWidth()) {
         FieldLabel(label, Modifier.clearAndSetSemantics {})
         BasicTextField(
@@ -128,7 +138,11 @@ internal fun ConnectorField(
             singleLine = true,
             textStyle = type.field.copy(color = if (enabled) colors.foreground else colors.disabledForeground),
             cursorBrush = SolidColor(colors.foreground),
-            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+            visualTransformation = when {
+                secret -> PasswordVisualTransformation()
+                covered -> KeyCovered
+                else -> VisualTransformation.None
+            },
             keyboardOptions = KeyboardOptions(
                 capitalization = KeyboardCapitalization.None,
                 autoCorrectEnabled = false,
@@ -136,7 +150,7 @@ internal fun ConnectorField(
                 imeAction = if (onDone == null) ImeAction.Next else ImeAction.Done,
             ),
             keyboardActions = KeyboardActions(onDone = { onDone?.invoke() }),
-            modifier = Modifier.fillMaxWidth().semantics {
+            modifier = Modifier.fillMaxWidth().onFocusChanged { typing = it.isFocused }.semantics {
                 contentDescription = label
                 if (secret) password()
                 if (problem != null) error(problem)
@@ -163,6 +177,14 @@ internal fun ConnectorField(
         if (help != null) FieldHelp(help)
     }
 }
+
+/** [address] with dots for what stands after its "?": that can be a key. */
+internal fun keyCovered(address: String): String {
+    val from = address.indexOf('?') + 1
+    return if (from == 0) address else address.take(from) + "•".repeat(address.length - from)
+}
+
+private val KeyCovered = VisualTransformation { TransformedText(AnnotatedString(keyCovered(it.text)), OffsetMapping.Identity) }
 
 @Composable
 internal fun FieldLabel(text: String, modifier: Modifier = Modifier) = Text(

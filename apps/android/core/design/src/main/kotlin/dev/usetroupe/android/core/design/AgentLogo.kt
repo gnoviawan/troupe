@@ -164,9 +164,11 @@ private fun paint(svg: String, brand: AgentBrand?, dark: Boolean, tint: Color): 
     return coloured.substring(0, end) + defs + coloured.substring(end)
 }
 
-/** Without a view box it draws at its own size, whatever room it gets. */
+/** Fills the room it gets. AndroidSVG draws one with a width and a height at that many pixels, in the corner. */
 internal fun SVG.scalable(): SVG = apply {
     if (documentViewBox == null && documentWidth > 0f && documentHeight > 0f) setDocumentViewBox(0f, 0f, documentWidth, documentHeight)
+    setDocumentWidth("100%")
+    setDocumentHeight("100%")
 }
 
 internal fun hex(color: Color): String = "#%06X".format(color.toArgb() and 0xFFFFFF)

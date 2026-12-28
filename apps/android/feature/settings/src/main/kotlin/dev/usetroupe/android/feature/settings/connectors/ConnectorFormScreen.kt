@@ -91,6 +91,7 @@ private fun AddressField(computer: SettingsComputer?, form: ConnectorForm, onEve
     placeholder = "https://mcp.example.com",
     help = ConnectorsCopy.FIELD_ADDRESS_HOW.of(computer?.name),
     problem = form.addressProblem,
+    coversKey = true,
     keyboard = KeyboardType.Uri,
 )
 

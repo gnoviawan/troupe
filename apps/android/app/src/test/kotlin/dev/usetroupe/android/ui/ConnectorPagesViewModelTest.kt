@@ -20,11 +20,13 @@ import dev.usetroupe.android.feature.settings.SettingsRow
 import dev.usetroupe.android.feature.settings.connectors.ConnectorListUi
 import dev.usetroupe.android.feature.settings.connectors.ConnectorsEvent
 import dev.usetroupe.android.feature.settings.connectors.FormEvent
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -107,6 +109,19 @@ class ConnectorPagesViewModelTest {
         runCurrent()
         assertEquals(json("[$LINEAR,$FILES]"), json(studio.saved()))
         assertEquals(listOf("Linear", "Files"), rows().map { it.name })
+    }
+
+    @Test
+    fun theKeysOfARemovedOneAreForgottenWithItsNotice() = runTest(main.dispatcher) {
+        open()
+        vm.onEvent(ConnectorsEvent.Remove("id-linear"))
+        runCurrent()
+        shared.toastGone()
+        advanceTimeBy(1.seconds)
+        shared.toastAction()
+        runCurrent()
+        assertEquals(listOf("Files"), rows().map { it.name })
+        assertEquals(json("[$FILES]"), json(studio.saved()))
     }
 
     @Test

@@ -399,7 +399,7 @@ class ConnectorPagesTest {
         facts = listOf(
             InstallFact("Runs on Studio", "npx postgres-mcp --read-only", code = true),
             InstallFact("Who can use it", "Every agent on Studio, from the next chat on"),
-            InstallFact("What it can do", "Query a database, read only"),
+            InstallFact("Its publisher says", "Query a database, read only"),
         ),
         warnings = listOf(InstallWarning("This runs a program on Studio with your permissions.")),
     )
@@ -504,6 +504,27 @@ class ConnectorPagesTest {
         composeRule.onNodeWithText("Remove the key").performClick()
         assertEquals(listOf<FormEvent>(FormEvent.DropKey(true)), formEvents)
         shot("s-connedit_dark")
+    }
+
+    private fun drawnAddress(): String =
+        composeRule.onNodeWithContentDescription("Address").fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+
+    @Test
+    fun aKeyInASavedAddressIsUnderDotsUntilItIsTapped() {
+        link(ConnectorForm(address = "https://mcp.example.com/mcp?key=abc"))
+        assertEquals("https://mcp.example.com/mcp?•••••••", drawnAddress())
+        composeRule.onNodeWithContentDescription("Address").performClick()
+        composeRule.waitForIdle()
+        assertEquals("https://mcp.example.com/mcp?key=abc", drawnAddress())
+    }
+
+    @Test
+    fun aKeyInAReviewedAddressIsUnderDotsUntilItIsTapped() {
+        val facts = listOf(InstallFact("Connects to", "https://mcp.example.com/mcp?key=abc", code = true))
+        link(ConnectorForm(review = ReviewUi("Add Example?", facts, emptyList())))
+        composeRule.onNodeWithText("https://mcp.example.com/mcp?key=abc").assertDoesNotExist()
+        composeRule.onNodeWithText("https://mcp.example.com/mcp?•••••••").performClick()
+        composeRule.onNodeWithText("https://mcp.example.com/mcp?key=abc").assertIsDisplayed()
     }
 
     /** What the field draws and what TalkBack gets of it. */
