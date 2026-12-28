@@ -288,6 +288,21 @@ wire_enum! {
         CrewRuleOffers = "crew_rule_offers",
         CrewRuleOfferAnswer = "crew_rule_offer_answer",
         CrewDoneAlone = "crew_done_alone",
+        // A member's skills (`super::skills`): `get` and `delete`
+        // ([`super::CrewSkillPayload`]), `write`, `set`, `answer`, `undo` and
+        // `file`, each with its own `CrewSkill…Payload`. `get`, `write` and
+        // `file` answer a [`super::CrewSkillDetail`], `set` the
+        // [`super::CrewMemberSkills`], `answer` the [`super::CrewSkillOffer`],
+        // `undo` and `delete` the [`super::CrewSkillChange`]. A refusal is
+        // `not_found`, or `VALIDATION_ERROR` or `REVISION_CONFLICT` with
+        // [`super::CrewSkillRefused`] as its `err.details`.
+        CrewSkillGet = "crew_skill_get",
+        CrewSkillWrite = "crew_skill_write",
+        CrewSkillSet = "crew_skill_set",
+        CrewSkillAnswer = "crew_skill_answer",
+        CrewSkillUndo = "crew_skill_undo",
+        CrewSkillFile = "crew_skill_file",
+        CrewSkillDelete = "crew_skill_delete",
         CrewMemberUpsert = "crew_member_upsert",
         CrewMemberLetGo = "crew_member_let_go",
         CrewGroupUpsert = "crew_group_upsert",
@@ -564,8 +579,9 @@ wire_enum! {
         BrowserScreencast = "browser_screencast",
         ChatActivity = "chat_activity",
         // The Crew view (host-wide, empty scope); state and every delta are
-        // the whole view. Scope `requests` carries the approval requests and
-        // scope `routines` every member's routines.
+        // the whole view. Scope `requests` carries the approval requests,
+        // scope `routines` every member's routines and scope `skills`
+        // ([`super::CrewSkills`]) every member's skills.
         Crew = "crew",
     }
 }

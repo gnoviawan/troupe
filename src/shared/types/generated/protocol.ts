@@ -300,6 +300,25 @@ export type CrewMemberChat = {
 }
 
 /**
+ * The skills of one member: an entry of [`CrewSkills`], and the reply to
+ * `crew_skill_set`.
+ */
+export type CrewMemberSkills = {
+  /** At most the newest 50, the oldest of them first. */
+  lastUses: Array<CrewSkillUse>
+  /** The member may write down by itself how the user wants work done. */
+  learns: boolean
+  memberId: string
+  /**
+   * The open ones, and those that were closed in the last 30 days. The
+   * oldest first.
+   */
+  offers: Array<CrewSkillOffer>
+  /** The oldest first. */
+  skills: Array<CrewSkill>
+}
+
+/**
  * Who changed a note, as far as the host can tell: the member, in the chat
  * that is named beside it, or a person on the page with the notes. `unclear`
  * when two chats of the member worked in the same moment; only the time is
@@ -419,6 +438,308 @@ export type CrewRetainedChat = {
   name?: string
   /** Older hosts send none: then it is the personal chat. */
   place?: CrewPlace
+}
+
+/** One skill in the list of a member, without its steps. */
+export type CrewSkill = {
+  /**
+   * Its file is not as the host wrote it. The words here still count until
+   * `crew_skill_file` says which ones do.
+   */
+  fileChanged: boolean
+  /** Where it was learned, or that a person wrote it. */
+  from: CrewNoteFrom
+  /** The member it is a copy from. */
+  givenBy?: string
+  id: string
+  /** Epoch ms. */
+  lastUsedAt?: number
+  name: string
+  /** The member follows it. */
+  on: boolean
+  /**
+   * The group it is used in and nowhere else: it was learned there, and the
+   * group keeps to itself or was deleted. A deleted one is no longer in the
+   * Crew view, and the skill is off.
+   */
+  onlyIn?: string
+  /** The folder of its SKILL.md, below the home of the member. */
+  path: string
+  /** Higher after each change of its words: the `base` of the next one. */
+  rev: number
+  /** How often the member opened it. */
+  uses: number
+  when: string
+}
+
+/** Payload of `crew_skill_answer`: what a person says to an offer. */
+export type CrewSkillAnswerPayload = {
+  /** The words as the person changed them before keeping it. */
+  fields?: CrewSkillFields
+  keep: boolean
+  memberId: string
+  offerId: string
+}
+
+/**
+ * One change of one skill: an entry of `changes` in [`CrewSkills`], and the
+ * reply to `crew_skill_undo` and `crew_skill_delete`.
+ */
+export type CrewSkillChange = {
+  /**
+   * The lines that are new: all of them on a `learned` one. Empty on a
+   * `deleted` one, when only the order changed, and on all but the newest 20
+   * changes of a member.
+   */
+  added: Array<string>
+  /** What the user wrote that led to it, word for word. */
+  because?: string
+  /**
+   * `undone` can be set to the other value: the skill is as this change left
+   * it, and there is room for it.
+   */
+  canUndo: boolean
+  /** `by` is `user` when a person wrote, kept or deleted it. */
+  from: CrewNoteFrom
+  id: string
+  kind: CrewSkillChangeKind
+  memberId: string
+  /** What the skill was called after the change. */
+  name: string
+  /** The lines that went. Empty like `added`. */
+  removed: Array<string>
+  /** Higher after each undo. Of two with one `id` the higher one counts. */
+  rev: number
+  skillId: string
+  /** Somebody took the change back. */
+  undone: boolean
+}
+
+/** What a change did. */
+export type CrewSkillChangeKind = 'learned' | 'changed' | 'deleted' | 'unknown'
+
+export const CrewSkillChangeKindValues = ['learned', 'changed', 'deleted', 'unknown'] as const
+
+/**
+ * All of one skill: the reply to `crew_skill_get`, `crew_skill_write` and
+ * `crew_skill_file`.
+ */
+export type CrewSkillDetail = {
+  /** What the user wrote when the member learned it, word for word. */
+  because?: string
+  /** At most 5, the newest first. */
+  earlier: Array<CrewSkillVersion>
+  /**
+   * What its file says. Only with `fileChanged`, and only when it can be
+   * read as text.
+   */
+  fileText?: string
+  skill: CrewSkill
+  text: CrewSkillText
+}
+
+/**
+ * The words of a skill as a person sends them. The host knows whose each line
+ * is: one that stays as it was keeps its owner, any other is the person's.
+ * Empty lines are left out.
+ */
+export type CrewSkillFields = {
+  lookOut: Array<string>
+  name: string
+  steps: Array<string>
+  when: string
+}
+
+/**
+ * Payload of `crew_skill_file`: which words count after the file was changed
+ * outside.
+ */
+export type CrewSkillFilePayload = {
+  memberId: string
+  skillId: string
+  /** `true` takes the words of the file, `false` writes ours back. */
+  take: boolean
+}
+
+/** One line of a skill: a step, or something to look out for. */
+export type CrewSkillLine = {
+  by: CrewSkillLineBy
+  text: string
+}
+
+/**
+ * Whose words a line of a skill are. A member never changes one of the user's
+ * without asking.
+ */
+export type CrewSkillLineBy = 'member' | 'user'
+
+export const CrewSkillLineByValues = ['member', 'user'] as const
+
+/**
+ * A skill, or a change of one, that a member suggests: an entry of `offers`,
+ * and the reply to `crew_skill_answer`.
+ */
+export type CrewSkillOffer = {
+  /** The lines that are not in the skill it changes. */
+  added: Array<string>
+  /** What the user wrote, word for word, when that is what it goes back to. */
+  because?: string
+  /** When it was closed (epoch ms). */
+  closedAt?: number
+  from: CrewNoteFrom
+  id: string
+  /** The lines of that skill that would go. */
+  removed: Array<string>
+  /** The skill it changes. On a new one absent until it is kept. */
+  skillId?: string
+  state: CrewSkillOfferState
+  text: CrewSkillText
+  why: CrewSkillWhy
+}
+
+/**
+ * What became of an offer. Only an `open` one can be answered. `gone` when the
+ * skill it is about was changed or deleted meanwhile.
+ */
+export type CrewSkillOfferState = 'open' | 'kept' | 'refused' | 'gone'
+
+export const CrewSkillOfferStateValues = ['open', 'kept', 'refused', 'gone'] as const
+
+/** Payload of `crew_skill_get` and `crew_skill_delete`. */
+export type CrewSkillPayload = {
+  memberId: string
+  skillId: string
+}
+
+/** Why a change of a skill was refused. */
+export type CrewSkillRefusal =
+  | 'missing'
+  | 'tooLong'
+  | 'tooMany'
+  | 'notOneLine'
+  | 'mayHoldSecret'
+  | 'nameTaken'
+  | 'tooManyOn'
+  | 'full'
+  | 'groupIsGone'
+  | 'changedSince'
+  | 'offerClosed'
+  | 'unreadableFile'
+  | 'unknown'
+
+export const CrewSkillRefusalValues = [
+  'missing',
+  'tooLong',
+  'tooMany',
+  'notOneLine',
+  'mayHoldSecret',
+  'nameTaken',
+  'tooManyOn',
+  'full',
+  'groupIsGone',
+  'changedSince',
+  'offerClosed',
+  'unreadableFile',
+  'unknown'
+] as const
+
+/**
+ * The `details` of a refused skill command, with `VALIDATION_ERROR` or
+ * `REVISION_CONFLICT`.
+ */
+export type CrewSkillRefused = {
+  /** The skill as it is now, with `changedSince` on `crew_skill_write`. */
+  current?: CrewSkillDetail
+  /** The field of [`CrewSkillFields`] it is about. */
+  field?: string
+  reason: CrewSkillRefusal
+  /** The skill that has the name, with `nameTaken`. */
+  skillId?: string
+}
+
+/**
+ * Payload of `crew_skill_set`: exactly one of `on` and `everywhere`, with
+ * `skillId`, or `learns` without it.
+ */
+export type CrewSkillSetPayload = {
+  /** Use it also outside the group in `onlyIn`. */
+  everywhere?: boolean
+  learns?: boolean
+  memberId: string
+  on?: boolean
+  skillId?: string
+}
+
+/** The words of a skill. */
+export type CrewSkillText = {
+  /** At most 6, each of 1 to 240 characters. */
+  lookOut: Array<CrewSkillLine>
+  /** What the work is called, 1 to 60 characters. */
+  name: string
+  /** 1 to 12, each of 1 to 240 characters. */
+  steps: Array<CrewSkillLine>
+  /** When the member uses it, 1 to 120 characters. */
+  when: string
+}
+
+/** Payload of `crew_skill_undo`: take a change back, or put it in place again. */
+export type CrewSkillUndoPayload = {
+  /** The `id` of a [`CrewSkillChange`]. */
+  changeId: string
+  undone: boolean
+}
+
+/** One time a member opened a skill for its work. */
+export type CrewSkillUse = {
+  from: CrewNoteFrom
+  /** What it was called then. */
+  name: string
+  skillId: string
+}
+
+/** The words of a skill before one of its changes. */
+export type CrewSkillVersion = {
+  text: CrewSkillText
+  /** When other words took their place (epoch ms). */
+  until: number
+}
+
+/** Why the host asks before it saves what a member wants to keep. */
+export type CrewSkillWhy =
+  | 'ownIdea'
+  | 'yourLine'
+  | 'newAddress'
+  | 'afterUndo'
+  | 'privateGroup'
+  | 'unknown'
+
+export const CrewSkillWhyValues = [
+  'ownIdea',
+  'yourLine',
+  'newAddress',
+  'afterUndo',
+  'privateGroup',
+  'unknown'
+] as const
+
+/** Payload of `crew_skill_write`: a person writes a new skill, or changes one. */
+export type CrewSkillWritePayload = {
+  /** The `rev` the change was made over. Goes with `skillId`. */
+  base?: number
+  fields: CrewSkillFields
+  memberId: string
+  /** Absent for a new one. */
+  skillId?: string
+}
+
+/**
+ * The `skills` scope of the `crew` watch: the state, and every delta whole. A
+ * member who is not named has no skills, and learns.
+ */
+export type CrewSkills = {
+  /** The newest 100 of each member, the oldest first. */
+  changes: Array<CrewSkillChange>
+  members: Array<CrewMemberSkills>
 }
 
 /**
@@ -2046,6 +2367,13 @@ export type WsRequestType =
   | 'crew_rule_offers'
   | 'crew_rule_offer_answer'
   | 'crew_done_alone'
+  | 'crew_skill_get'
+  | 'crew_skill_write'
+  | 'crew_skill_set'
+  | 'crew_skill_answer'
+  | 'crew_skill_undo'
+  | 'crew_skill_file'
+  | 'crew_skill_delete'
   | 'crew_member_upsert'
   | 'crew_member_let_go'
   | 'crew_group_upsert'
@@ -2254,6 +2582,13 @@ export const WsRequestTypeValues = [
   'crew_rule_offers',
   'crew_rule_offer_answer',
   'crew_done_alone',
+  'crew_skill_get',
+  'crew_skill_write',
+  'crew_skill_set',
+  'crew_skill_answer',
+  'crew_skill_undo',
+  'crew_skill_file',
+  'crew_skill_delete',
   'crew_member_upsert',
   'crew_member_let_go',
   'crew_group_upsert',
