@@ -1,5 +1,5 @@
-//! What a member hears in its own chat of its work in others: once, when the
-//! agent takes the turn, and in the record of that turn.
+//! What a member hears in its own chat of its work in others: once, with a
+//! turn that works out, and in the record of that turn.
 
 use super::*;
 use crate::crew::rooms::test_install;
