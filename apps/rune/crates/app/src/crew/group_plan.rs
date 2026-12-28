@@ -13,11 +13,6 @@ use super::rooms::Act;
 use super::talk::{self, Went};
 use crate::State;
 
-/// The column of the state at the right of a card, so that the words stand under each other.
-fn state_column(p: &Page) -> f32 {
-    if p.phone { 104.0 } else { 88.0 }
-}
-
 /// A row per hand-off, or None for a turn that asked nobody.
 pub(super) fn card(p: &Page, turn: &Turn, foot: &mut Option<El>) -> Option<El> {
     plan(p, &format!("crew-group-plan-{}", turn.id), &turn.member_name, p.reading.plan(&turn.id), foot)
@@ -27,7 +22,8 @@ pub(super) fn card(p: &Page, turn: &Turn, foot: &mut Option<El>) -> Option<El> {
 pub(super) fn plan<'a>(p: &Page, key: &str, who: &str, rows: impl Iterator<Item = &'a Turn>, foot: &mut Option<El>) -> Option<El> {
     let c = &p.t.colors;
     let rows: Vec<&Turn> = rows.collect();
-    let alone = rows.len() == 1;
+    // The words stand under each other, in a column no wider than the widest of them.
+    let column = rows.iter().map(|asked| word_width(p, asked)).fold(0.0, f32::max);
     if rows.is_empty() {
         return None;
     }
@@ -40,20 +36,18 @@ pub(super) fn plan<'a>(p: &Page, key: &str, who: &str, rows: impl Iterator<Item 
         .fill(c.card)
         .border(1.0, c.border);
     for (n, asked) in rows.into_iter().enumerate() {
-        let line = plan_row(p, asked, alone);
+        let line = plan_row(p, asked, column);
         out = out.child(if n == 0 { line } else { line.border_sides([1.0, 0.0, 0.0, 0.0], c.border) });
     }
     Some(out.children(foot.take().map(|foot| foot.px(12.0).py(6.0).border_sides([1.0, 0.0, 0.0, 0.0], c.border))))
 }
 
-/// The state of the only row has nothing to stand under, so it ends at the card's edge.
-fn plan_row(p: &Page, asked: &Turn, alone: bool) -> El {
+fn plan_row(p: &Page, asked: &Turn, column: f32) -> El {
     let c = &p.t.colors;
     let open = p.room.open_rows.contains(&asked.id);
     let title = words::title(asked);
     let state = progress(p, asked).words;
-    let column = row().shrink_by(0.0).child(word(p, asked));
-    let column = if alone { column } else { column.w(state_column(p)) };
+    let column = row().shrink_by(0.0).w(column).child(word(p, asked));
     let line = opens(p, asked, open)
         .label(format!("{}: {title}, {state}", asked.member_name))
         .w_full()
@@ -125,6 +119,21 @@ fn progress(p: &Page, asked: &Turn) -> Progress {
     Progress { words: word.to_owned(), word, mark }
 }
 
+/// The side of the dot before a word, and the space at both sides of the amber word.
+const DOT: f32 = 6.0;
+
+/// How wide [`word`] is.
+fn word_width(p: &Page, asked: &Turn) -> f32 {
+    let Progress { word, mark, .. } = progress(p, asked);
+    let (weight, beside) = match mark {
+        Mark::Needs => (500.0, 3.0 * DOT + 4.0),
+        Mark::Done => (400.0, DOT + 6.0),
+        Mark::Busy => (400.0, talk::SPINNER + 6.0),
+        Mark::None => (400.0, 0.0),
+    };
+    rune::text::advance(word, p.small(weight)).ceil() + beside
+}
+
 /// The word at the right of a row: a dot when done, amber when it needs the person, a spinner
 /// while it runs.
 fn word(p: &Page, asked: &Turn) -> El {
@@ -135,16 +144,16 @@ fn word(p: &Page, asked: &Turn) -> El {
         return row()
             .key("word")
             .h(if p.phone { 24.0 } else { 18.0 })
-            .px(6.0)
+            .px(DOT)
             .gap(4.0)
             .items_center()
             .radius(6.0)
             .fill(c.warning.alpha(0.10))
-            .child(el().size(6.0, 6.0).radius(3.0).fill(c.warning))
+            .child(el().size(DOT, DOT).radius(3.0).fill(c.warning))
             .child(label(c.warning, 500.0));
     }
     let mark = match mark {
-        Mark::Done => Some(el().size(6.0, 6.0).radius(3.0).fill(c.success)),
+        Mark::Done => Some(el().size(DOT, DOT).radius(3.0).fill(c.success)),
         Mark::Busy => Some(talk::spinner(p.look())),
         Mark::Needs | Mark::None => None,
     };
@@ -189,6 +198,8 @@ fn opened(p: &Page, asked: &Turn) -> El {
     let why = why.or_else(|| (asked.state == TurnState::Queued).then(|| row().key("why").w_full().child(super::waiting_row::line(p, asked))));
     let stop = (asked.open() && !p.locked)
         .then(|| super::group_turn::act(p, asked, Act::Stop, "Stop".to_owned(), ButtonVariant::Secondary));
+    let first = stop.or_else(|| super::group_turn::again(p, asked));
+    let open = p.open_chat(asked).map(|open| if first.is_none() { talk::flush(open, p.phone) } else { open });
     col()
         .key(format!("crew-group-opened-{}", asked.id))
         .w_full()
@@ -207,9 +218,8 @@ fn opened(p: &Page, asked: &Turn) -> El {
                 .gap(8.0)
                 .items_center()
                 .flex_wrap()
-                .children(stop)
-                .children(super::group_turn::again(p, asked))
-                .children(p.open_chat(asked)),
+                .children(first)
+                .children(open),
         )
 }
 

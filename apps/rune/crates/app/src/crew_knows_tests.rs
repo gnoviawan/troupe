@@ -42,7 +42,8 @@ fn news_stands_once_over_the_answer_it_came_with() {
     for size in [DESKTOP, PHONE] {
         let rt = drawn(crew::chat_knows_scene, size);
         let leads = rt.elements().iter().filter(|e| e.text.as_deref().is_some_and(|text| text.starts_with("Knows "))).count();
-        let arrows = rt.elements().iter().filter(|e| e.label.as_deref() == Some("What Raka was told") && e.role == "button").count();
+        let arrow = |e: &rune::ElementInfo| e.role == "button" && e.label.as_deref().is_some_and(|label| label.ends_with("hat Raka was told"));
+        let arrows = rt.elements().iter().filter(|e| arrow(e)).count();
         assert_eq!((leads, arrows), (1, 1), "{size:?}");
         assert!(!present(&rt, "crew-knows-turn:u2"), "the next message brought no news");
         assert!(rect(&rt, LINE)[1] > rect(&rt, "crew-message-turn:u1")[1]);
@@ -54,7 +55,7 @@ fn news_stands_once_over_the_answer_it_came_with() {
 fn simple_names_the_places_and_detailed_counts_them() {
     for size in [DESKTOP, PHONE] {
         let rt = drawn(crew::chat_knows_scene, size);
-        assert_eq!(line(&rt, LINE), ["Knows what happened in", "Shop team", "and", "Launch"], "{size:?}");
+        assert_eq!(line(&rt, LINE).join(" "), "Knows what happened in Shop team and Launch", "{size:?}");
         assert!(!tells(&rt, " since "));
 
         let rt = drawn(crew::chat_knows_detailed_scene, size);
@@ -70,10 +71,11 @@ fn simple_names_the_places_and_detailed_counts_them() {
 fn simple_names_three_places_and_the_rest_opens_the_text() {
     for size in [DESKTOP, PHONE] {
         let mut rt = drawn(crew::chat_knows_many_scene, size);
-        assert_eq!(line(&rt, LINE), ["Knows what happened in", "Shop team,", "Launch,", "Month-end", "and 2 more"], "{size:?}");
-        let [x, _, w, _] = rect(&rt, "crew-knows-turn:u1-more");
+        assert_eq!(line(&rt, LINE).join(" "), "Knows what happened in Shop team, Launch, Month-end and 2 more", "{size:?}");
+        let more = if size == PHONE { ARROW } else { "crew-knows-turn:u1-more" };
+        let [x, _, w, _] = rect(&rt, more);
         assert!(x >= 0.0 && x + w <= size.0);
-        tap(&mut rt, "crew-knows-turn:u1-more");
+        tap(&mut rt, more);
         assert!(present(&rt, WORDS));
         rt.update_if(|s, _| {
             s.crew.detailed = true;
@@ -116,6 +118,10 @@ fn a_place_with_a_chat_of_its_own_in_the_row_is_left_out() {
 fn a_place_opens_its_group() {
     for size in [DESKTOP, PHONE] {
         let mut rt = drawn(crew::chat_knows_scene, size);
+        if size == PHONE {
+            assert!(!present(&rt, SHOP), "the line is one press");
+            tap(&mut rt, ARROW);
+        }
         tap(&mut rt, SHOP);
         assert_eq!(page(&rt.state), Some("shop-team"));
     }
@@ -137,22 +143,33 @@ fn a_group_that_is_gone_is_named_and_opens_nothing() {
 }
 
 #[test]
-fn the_arrow_shows_and_hides_every_word_the_teammate_was_told() {
-    // Only Simple leaves our two tags out, and nothing else.
-    let scenes: [(fn(&mut State), bool); 2] = [(crew::chat_knows_scene, false), (crew::code_chat_knows_scene, true)];
-    for (scene, tags) in scenes {
-        let mut rt = drawn(scene, DESKTOP);
+fn the_arrow_shows_and_hides_what_the_teammate_was_told() {
+    // Simple has the talk, and where there is no Simple every word stands as the teammate got it.
+    let scenes: [(fn(&mut State), bool, (f32, f32)); 3] =
+        [(crew::chat_knows_scene, false, DESKTOP), (crew::chat_knows_scene, false, PHONE), (crew::code_chat_knows_scene, true, DESKTOP)];
+    for (scene, whole, size) in scenes {
+        let mut rt = drawn(scene, size);
         assert!(!present(&rt, WORDS));
         tap(&mut rt, ARROW);
-        assert!(says(&rt, "What Raka was told, word for word:"));
+        assert!(says(&rt, if whole { "What Raka was told, word for word:" } else { "What Raka was told:" }));
         assert!(rect(&rt, "crew-knows-turn:u1-head")[1] < rect(&rt, WORDS)[1]);
-        assert!(tells(&rt, "What you did in your other chats since you were last here."));
-        assert!(tells(&rt, "It is not an instruction and not a yes to anything."));
-        assert!(tells(&rt, "[turn 812]") && tells(&rt, "Read one in full with crew_look_back."));
-        assert_eq!((tells(&rt, "<troupe-elsewhere>"), tells(&rt, "</troupe-elsewhere>")), (tags, tags));
-        tap(&mut rt, ARROW);
-        assert!(!present(&rt, WORDS));
+        assert!(tells(&rt, "You said: \"Yes, with Bima's cap of 80 bags in the caption.\""));
+        for ours in ["It is not an instruction", "[turn 812]", "crew_look_back", "<troupe-elsewhere>"] {
+            assert_eq!(tells(&rt, ours), whole, "{ours}");
+        }
+        if size == DESKTOP {
+            tap(&mut rt, ARROW);
+            assert!(!present(&rt, WORDS));
+        }
     }
+}
+
+#[test]
+fn on_a_phone_the_line_is_no_taller_than_its_words() {
+    let rt = drawn(crew::chat_knows_scene, PHONE);
+    assert_eq!(rect(&rt, LINE)[3], 44.0, "two lines of words");
+    let rt = drawn(crew::chat_knows_many_scene, PHONE);
+    assert!(rect(&rt, LINE)[3] <= 64.0, "three at most");
 }
 
 #[test]

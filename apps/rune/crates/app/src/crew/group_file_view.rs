@@ -159,7 +159,7 @@ fn content(p: &Page, file: &GroupFile, bytes: &[u8]) -> El {
         .build(p.t)
         .key(format!("crew-file-{}-save", file.id))
         .on_press(move |s: &mut State, tx: &mut Tx| s.save_group_file(&group, &saved, tx));
-    col().min_w(0.0).w_full().gap(4.0).items_start().child(shown).child(save)
+    col().min_w(0.0).w_full().gap(4.0).items_start().child(shown).child(super::talk::flush(save, p.phone))
 }
 
 fn quiet(p: &Page, words: &str) -> El {

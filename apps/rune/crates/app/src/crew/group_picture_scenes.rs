@@ -130,6 +130,4 @@ pub fn chat_pictures_scene(s: &mut State) {
     });
     s.session.chat.acp.tool_calls.remove("crew-mia");
     s.session.chat.acp.messages.insert("crew-mia".into(), messages.collect());
-    let wake = s.waker.clone().unwrap_or_else(|| std::sync::Arc::new(|| {}));
-    s.session.chat.images.get_or_insert_with(|| crate::chat_images::ChatImages::new(wake));
 }

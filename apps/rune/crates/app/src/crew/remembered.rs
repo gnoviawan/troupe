@@ -214,15 +214,13 @@ fn change(s: &State, look: Look, change: &CrewRemembered, whole: bool, marked: b
             .key(format!("crew-remembered-undo-{}", change.id));
         pressed(button, waits, move |s| s.turn_round(&id))
     });
-    let (before, after) = if change.secret { (undo, None) } else { (None, undo) };
     let line = row()
         .w_full()
         .gap(2.0)
         .items_start()
         .children(marked.then(|| mark(look)))
-        .children(before)
         .child(words(look, said))
-        .children(after)
+        .children(undo)
         .children(arrow);
     let other = notes::other(change).filter(|_| whole && !change.secret).map(|other| format!("It was \u{201c}{other}\u{201d}."));
     let under = other.into_iter().chain(gone.then(|| GONE.to_owned())).map(|words| {

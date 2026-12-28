@@ -654,10 +654,10 @@ fn phone_cards_stack_and_keep_every_control() {
         assert!((27.0..=29.0).contains(&room), "a chevron stands at the end of {key}: {room}");
     }
     let mut s = State::default();
-    crate::crew::approval_chat_scene(&mut s);
+    crate::crew::approval_long_scene(&mut s);
     let mut rt = runtime_with(s, PHONE);
     assert!(present(&rt, "crew-approval-rule-switch-perm-mia"));
-    // A long draft folds to three lines with a way to read the rest.
+    // A long draft folds, with a way to read the rest.
     tap(&mut rt, "crew-approval-more-perm-mia");
     assert!(rt.state.crew_ui.approval.preview_open.contains("perm-mia"));
 }

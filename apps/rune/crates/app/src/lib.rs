@@ -1291,7 +1291,8 @@ pub(crate) fn setup_host(state: &mut State, wake: Waker, config: Config, host_id
 
 fn setup_host_caches(state: &mut State, wake: &Waker) {
     state.waker = Some(wake.clone());
-    state.session.chat.images = Some(chat_images::ChatImages::new(wake.clone()));
+    // Only a scene brings pictures of its own, drawn from a state that was filled before this.
+    state.session.chat.images.get_or_insert_with(|| chat_images::ChatImages::new(wake.clone()));
     state.session.chat.clips = std::rc::Rc::new(chat_clips::ChatClips::new(wake.clone()));
     state.agent_icons = ui::agent_icon::AgentIcons::new(wake.clone());
     state.crew_faces = ui::crew_face::Faces::new(wake.clone());
@@ -1822,6 +1823,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-approval-unseen", crew::approval_unseen_scene),
             ("crew-approval-command-today", crew::approval_command_today_scene),
             ("crew-approval-comment", crew::approval_comment_scene),
+            ("crew-approval-long", crew::approval_long_scene),
             ("crew-approval-gone", crew::approval_gone_scene),
             ("crew-approval-lost", crew::approval_lost_scene),
             ("crew-approval-many-light", crew::approval_many_light_scene),
@@ -1928,7 +1930,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-waiting", crew::group_waiting_scene),
             ("crew-group-waiting-answer", crew::group_waiting_answer_scene),
             ("crew-group-waiting-apps", crew::group_waiting_apps_scene),
-            ("crew-group-unread", crew::group_unread_scene),
+            ("crew-group-unread", crew::group_new_line_scene),
             ("crew-group-unread-long", crew::group_unread_long_scene),
             ("crew-group-writing", crew::group_writing_scene),
             ("crew-group-writing-held", crew::group_writing_held_scene),

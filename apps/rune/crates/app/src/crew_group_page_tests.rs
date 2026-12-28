@@ -196,6 +196,15 @@ fn create_says_what_the_group_still_needs() {
 }
 
 #[test]
+fn on_a_phone_who_answers_leaves_its_words_the_whole_line() {
+    let rt = runtime_with(live(crew::group_new_early_scene), PHONE);
+    let all = rt.elements();
+    let note = all.iter().find(|e| e.text.as_deref() == Some("When you don't @mention anyone") && !e.exiting).expect("the note").rect;
+    let picker = shown(&rt, "crew-group-new-answers-pick").rect;
+    assert!(note[3] <= 20.5 && note[1] + note[3] <= picker[1], "{note:?} over {picker:?}");
+}
+
+#[test]
 fn the_brief_counts_only_when_it_is_nearly_full() {
     let brief = |bytes: usize| {
         let mut s = live(crew::group_about_scene);

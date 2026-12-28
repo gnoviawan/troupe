@@ -3,11 +3,12 @@
 
 use model::crew_request_words::{Missing, Verb, Words};
 use model::crew_requests::ApprovalRequest;
-use rune::{col, row, text, El};
+use rune::{col, row, text, El, Span};
 use theme::Tokens;
 use ui::type_::{sans, MONO_SM, MONO_TOUCH};
 use ui::{Button, ButtonSize, ButtonVariant};
 
+use super::talk::flush;
 use crate::State;
 
 /// How much a folded card shows before "Show more".
@@ -20,7 +21,7 @@ struct Fold {
 }
 
 const PHONE: Fold = Fold {
-    lines: 3,
+    lines: 8,
     letters: 48,
     facts: 6,
     fact: 120,
@@ -112,31 +113,31 @@ pub(super) fn view(
                 Some((at, _)) if !open => format!("{}…", &value[..at]),
                 _ => value.clone(),
             };
+            let label = text(label.clone())
+                .font(sans(size, 400.0, 22.0))
+                .color(c.muted_foreground)
+                .wrap();
+            let value = text(value)
+                .font(sans(size, 400.0, 22.0))
+                .color(c.foreground)
+                .wrap_anywhere()
+                .min_w(0.0);
+            // An address next to its label breaks inside a word on a phone.
+            if phone {
+                return col().w_full().child(label).child(value.w_full());
+            }
             row()
                 .w_full()
                 .gap(12.0)
                 .items_start()
-                .child(
-                    text(label.clone())
-                        .font(sans(size, 400.0, 22.0))
-                        .color(c.muted_foreground)
-                        .wrap()
-                        .w(84.0),
-                )
-                .child(
-                    text(value)
-                        .font(sans(size, 400.0, 22.0))
-                        .color(c.foreground)
-                        .wrap_anywhere()
-                        .grow(1.0)
-                        .min_w(0.0),
-                )
+                .child(label.w(84.0))
+                .child(value.grow(1.0))
         });
         parts.push(
             col()
                 .key(format!("crew-approval-facts-{id}"))
                 .w_full()
-                .gap(4.0)
+                .gap(if phone { 8.0 } else { 4.0 })
                 .children(facts),
         );
     }
@@ -174,7 +175,7 @@ pub(super) fn view(
                     open.insert(id.clone());
                 }
             });
-        parts.push(row().child(more));
+        parts.push(row().child(flush(more, phone)));
     }
     if let Some(said) = missing(s, r, words, away) {
         let font = if phone {
@@ -182,26 +183,50 @@ pub(super) fn view(
         } else {
             sans(14.0, 400.0, 20.0)
         };
-        let note = text(said)
+        let note = text(said.clone())
             .font(font)
             .color(c.muted_foreground)
             .wrap()
             .min_w(0.0)
             .shrink()
             .key(format!("crew-approval-missing-{id}"));
-        let open = (away && words.missing.in_part())
-            .then(|| open_chat(s, t, r, phone));
-        parts.push(
-            row()
-                .w_full()
-                .gap(8.0)
-                .items_center()
-                .flex_wrap()
-                .child(note)
-                .children(open),
-        );
+        let leads = said.find(". ").filter(|_| away && words.missing.in_part());
+        parts.push(match leads {
+            Some(at) => read_on(s, t, r, note, said, at + 2, phone),
+            None => note,
+        });
     }
     (!parts.is_empty()).then(|| col().w_full().gap(10.0).items_start().children(parts))
+}
+
+/// The line that says what is left out, all of it one press that opens the chat. The words from
+/// `from` on say what the press does.
+fn read_on(
+    s: &State,
+    t: &'static Tokens,
+    r: &ApprovalRequest,
+    note: El,
+    said: String,
+    from: usize,
+    phone: bool,
+) -> El {
+    let c = &t.colors;
+    let link = Span::new(from, said.len())
+        .color(c.foreground)
+        .underline(c.muted_foreground);
+    row()
+        .key(format!("crew-approval-open-{}", r.request_id))
+        .min_w(0.0)
+        .min_h(if phone { 44.0 } else { 20.0 })
+        .items_center()
+        .radius(6.0)
+        .hover(c.row_hover)
+        .role("button")
+        .label(said)
+        .focusable(true)
+        .focus_ring(2.0, 2.0, c.focus_ring)
+        .on_press(opens(s, r))
+        .child(note.spans(vec![link]))
 }
 
 /// What the card leaves out, in one line, and what to do about it.
@@ -227,20 +252,20 @@ fn missing(s: &State, r: &ApprovalRequest, words: &Words, away: bool) -> Option<
         (Missing::All, false) if command => format!("Troupe can't show the command. {}", doubt()),
         (Missing::All, false) => format!("Troupe can't show what's in it. {}", doubt()),
         (Missing::Rest, true) if command => {
-            "This is only part of the command. Open the chat to read all of it.".to_owned()
+            "This is only part of the command. Read all of it".to_owned()
         }
         (Missing::Rest | Missing::More(_), true) if message && words.facts.is_empty() => {
-            "This is only the text. Open the chat to see the rest, such as who gets it.".to_owned()
+            "This is only the text. See the rest, such as who gets it".to_owned()
         }
-        (Missing::Rest, true) => "This is not all of it. Open the chat to see the rest.".to_owned(),
+        (Missing::Rest, true) => "This is not all of it. See the rest".to_owned(),
         (Missing::Maybe, true) => {
-            "This may not be all of it. Open the chat to see the rest.".to_owned()
+            "This may not be all of it. See the rest".to_owned()
         }
         (Missing::More(1), true) => {
-            "One more thing is not shown here. Open the chat to see it.".to_owned()
+            "One more thing is not shown here. See it".to_owned()
         }
         (Missing::More(others), true) => {
-            format!("{others} more things are not shown here. Open the chat to see them.")
+            format!("{others} more things are not shown here. See them")
         }
         (Missing::Rest | Missing::More(_), false) if message && words.facts.is_empty() => {
             format!(
@@ -273,18 +298,26 @@ fn missing(s: &State, r: &ApprovalRequest, words: &Words, away: bool) -> Option<
     })
 }
 
-/// "Open chat": what the teammate did for a group, their own chat, or by itself the own chat of
-/// somebody who left.
+/// Opens the chat that holds the call: what the teammate did for a group, their own chat, or by
+/// itself the own chat of somebody who left.
+fn opens(s: &State, r: &ApprovalRequest) -> impl Fn(&mut State) + use<> {
+    let read = s.crew.only_to_read(&r.session_id);
+    let member = s.crew_approval_member(r).map(|m| m.id.clone());
+    let chat = r.session_id.clone();
+    move |s: &mut State| match &member {
+        Some(member) if !read => s.open_member_here(member),
+        _ => s.open_work(&chat, None),
+    }
+}
+
+/// "Open chat", for a card that has nothing to show.
 pub(super) fn open_chat(
     s: &State,
     t: &'static Tokens,
     r: &ApprovalRequest,
     phone: bool,
 ) -> El {
-    let read = s.crew.only_to_read(&r.session_id);
-    let member = s.crew_approval_member(r).map(|m| m.id.clone());
-    let chat = r.session_id.clone();
-    let open = Button::new("Open chat")
+    Button::new("Open chat")
         .variant(ButtonVariant::Secondary)
         .size(if phone {
             ButtonSize::Touch
@@ -292,9 +325,6 @@ pub(super) fn open_chat(
             ButtonSize::Default
         })
         .build(t)
-        .key(format!("crew-approval-open-{}", r.request_id));
-    open.on_press(move |s: &mut State| match &member {
-        Some(member) if !read => s.open_member_here(member),
-        _ => s.open_work(&chat, None),
-    })
+        .key(format!("crew-approval-open-{}", r.request_id))
+        .on_press(opens(s, r))
 }

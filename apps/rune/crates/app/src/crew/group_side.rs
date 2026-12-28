@@ -209,7 +209,7 @@ fn member(s: &State, t: &'static Tokens, group: &CrewGroupView, m: &CrewMemberVi
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .hover(c.row_hover)
-        .child(super::member_view::avatar(s, m, 28.0, ui::crew_face::Motion::Still))
+        .child(super::member_view::avatar_on_page(s, m, 28.0, ui::crew_face::Motion::Still))
         .child(
             col()
                 .grow(1.0)

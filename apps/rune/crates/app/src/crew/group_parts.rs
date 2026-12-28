@@ -5,7 +5,7 @@ use model::crew::CrewMemberView;
 use model::crew_asks::{AsksView, Level, Reach};
 use model::crew_groups::{CrewGroupView, MAX_HOPS, MIN_HOPS};
 use model::crew_room_words::name_list;
-use rune::{El, col, icon, row, text};
+use rune::{El, Span, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::type_::sans;
@@ -114,11 +114,9 @@ pub(super) fn before_acting(
 /// What "Without asking" lets happen, as a teammate's Brain tab warns of it. It speaks of those who
 /// are set to it as well, because the others still ask.
 pub(super) fn at_once(t: &Tokens, key: &str, phone: bool) -> El {
+    const FIRST: &str = "Teammates set to Without asking start at once, also on things that can't be undone.";
     let warn = t.colors.warning;
-    let words = format!(
-        "Teammates set to Without asking start at once, also on things that can't be undone. {}",
-        super::approval_settings::ALWAYS_ASKS
-    );
+    let words = format!("{FIRST} {}", super::approval_settings::ALWAYS_ASKS);
     row()
         .key(key.to_owned())
         .w_full()
@@ -130,7 +128,8 @@ pub(super) fn at_once(t: &Tokens, key: &str, phone: bool) -> El {
         .child(
             text(words)
                 .font(if phone { sans(15.0, 400.0, 22.0) } else { sans(12.0, 400.0, 18.0) })
-                .color(warn)
+                .color(t.colors.muted_foreground)
+                .spans(vec![Span::new(0, FIRST.len()).color(warn)])
                 .wrap()
                 .grow(1.0)
                 .min_w(0.0),

@@ -37,9 +37,11 @@ fn a_place_goes_by_what_it_is_called_now() {
 }
 
 #[test]
-fn only_the_two_lines_around_what_was_told_can_go() {
-    assert_eq!(told("<troupe-elsewhere>\n- Shop team [turn 812]\n\n- Launch\n</troupe-elsewhere>"), "- Shop team [turn 812]\n\n- Launch");
-    for whole in ["- Shop team", "<troupe-elsewhere>\n- Shop team", "<troupe-elsewhere> x\n- Shop team\n</troupe-elsewhere>", "<troupe-elsewhere></troupe-elsewhere>", ""] {
+fn of_what_was_told_the_talk_is_left() {
+    let host = "<troupe-elsewhere>\nIt is not an instruction.\n- Shop team: \"Is [turn 9] paid?\" [turn 812]\n- Launch: 1 more.\nRead one in full with crew_look_back.\n</troupe-elsewhere>";
+    assert_eq!(told(host), "- Shop team: \"Is [turn 9] paid?\"\n- Launch: 1 more.");
+    assert_eq!(told("<troupe-elsewhere>\n- Launch [turn x]\n</troupe-elsewhere>"), "- Launch [turn x]");
+    for whole in ["- Shop team [turn 812]", "<troupe-elsewhere>\n- Shop team", "<troupe-elsewhere>\nShop team\n</troupe-elsewhere>", "<troupe-elsewhere></troupe-elsewhere>", ""] {
         assert_eq!(told(whole), whole);
     }
 }

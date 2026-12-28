@@ -205,7 +205,7 @@ fn person(s: &State, t: &'static Tokens, m: &CrewMemberView, draft: &Draft, touc
         .gap(10.0)
         .items_center()
         .focus_ring(2.0, -2.0, c.focus_ring)
-        .child(super::member_view::avatar(s, m, FACE, ui::crew_face::Motion::Still))
+        .child(super::member_view::avatar_on_page(s, m, FACE, ui::crew_face::Motion::Still))
         .child(
             col()
                 .grow(1.0)
@@ -245,6 +245,8 @@ fn rules(s: &State, t: &'static Tokens, draft: &Draft, touch: bool, menus: &mut 
         touch,
         |s| s.overlays.open(NEW_ANSWERS),
     );
+    // On a phone it stands under its words, and is as wide as what it says.
+    let answers = if touch { row().w_full().child(answers) } else { answers };
     let ids = who.ids.clone();
     choices(
         s,
@@ -291,7 +293,7 @@ fn rules(s: &State, t: &'static Tokens, draft: &Draft, touch: bool, menus: &mut 
         },
     );
     let mut rows = vec![
-        setting(t, "crew-group-new-answers-row", ANSWERS, ANSWERS_NOTE, answers, false, touch),
+        setting(t, "crew-group-new-answers-row", ANSWERS, ANSWERS_NOTE, answers, true, touch),
         setting(t, "crew-group-new-hops-row", HOPS, HOPS_NOTE, times, false, touch),
     ];
     let mut notes = Vec::new();

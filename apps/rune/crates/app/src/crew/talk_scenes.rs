@@ -113,7 +113,14 @@ fn read_upto(s: &mut State, entries: &[Value], read: i64) {
 
 const STALL: &str = "Who can take the market stall on Sunday, and what do we bring?";
 
-/// `--scene crew-group-unread`: two answers came since anybody looked, on any device.
+/// `--scene crew-group-unread`: the talk of `group_unread_scene` as it opens, with "New" over what
+/// came. The runner draws no frame before its picture, and the line is placed in one.
+pub fn group_new_line_scene(s: &mut State) {
+    group_unread_scene(s);
+    let _ = s.groups_open_tick();
+}
+
+/// Two answers came since anybody looked, on any device.
 pub fn group_unread_scene(s: &mut State) {
     let entries = [
         message(STALL, &json!([])),

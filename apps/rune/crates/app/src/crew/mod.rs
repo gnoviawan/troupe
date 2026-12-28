@@ -55,8 +55,8 @@ mod approval_lost;
 mod approval_more_scenes;
 pub use approval_more_scenes::{
     command_group_scene, command_today_scene as approval_command_today_scene, comment_scene as approval_comment_scene,
-    gone_scene as approval_gone_scene, many_light_scene as approval_many_light_scene, question_explained_scene, question_light_scene,
-    two_scene as approval_two_scene,
+    gone_scene as approval_gone_scene, long_scene as approval_long_scene, many_light_scene as approval_many_light_scene,
+    question_explained_scene, question_light_scene, two_scene as approval_two_scene,
 };
 mod approval_scenes;
 pub use approval_scenes::{
@@ -313,7 +313,7 @@ mod talk;
 mod talk_scenes;
 pub use talk_scenes::{
     arrived_scene as member_arrived_scene, days_scene as member_days_scene, doing_scene as member_doing_scene, group_left_scene,
-    group_long_words_scene, group_unread_long_scene, group_unread_scene,
+    group_long_words_scene, group_new_line_scene, group_unread_long_scene, group_unread_scene,
 };
 mod talk_seen;
 mod today;

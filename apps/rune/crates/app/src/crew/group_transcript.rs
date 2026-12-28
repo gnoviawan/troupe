@@ -90,7 +90,7 @@ impl<'a> Page<'a> {
     /// A member's face. Somebody who left keeps one, at half its ink.
     pub fn face(&self, id: &str, name: &str, side: f32) -> El {
         match self.member(id) {
-            Some(m) => super::member_view::avatar(self.s, m, side, ui::crew_face::Motion::Still),
+            Some(m) => super::member_view::avatar_on_page(self.s, m, side, ui::crew_face::Motion::Still),
             None => super::today::initials(self.t, name, side).opacity(0.5),
         }
     }

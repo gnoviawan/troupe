@@ -159,7 +159,10 @@ impl Card {
             "Or write your own answer"
         };
         let (other, enter) = (self.id.clone(), self.sends());
-        panel_field_state(t, edit, hint, self.phone, self.locked)
+        let field = panel_field_state(t, edit, hint, self.phone, self.locked);
+        // As high as Send beside it, with the words of the card.
+        let field = if self.phone { field } else { field.h(36.0).font(self.body(400.0)) };
+        field
             .key(format!("{}-answer-{}", self.keys, self.id))
             .label("Your answer")
             .grow(1.0)
@@ -487,7 +490,7 @@ pub(super) fn after(
             .w_full()
             .gap(12.0)
             .items_start()
-            .child(super::member_view::avatar(s, member, 32.0, Motion::Still))
+            .child(super::member_view::avatar_on_page(s, member, 32.0, Motion::Still))
             .child(col().grow(1.0).min_w(0.0).gap(4.0).child(name).child(card))
     };
     talk.child(place.key(format!("crew-question-place-{id}")))

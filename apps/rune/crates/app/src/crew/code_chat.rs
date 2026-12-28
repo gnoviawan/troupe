@@ -162,7 +162,7 @@ pub(crate) fn member_face(s: &State, session: &str, side: f32) -> Option<El> {
 /// group: the face at half its ink, and the name says it.
 pub(super) fn teller(s: &State, t: &'static Tokens, m: &CrewMemberView, session: &str, side: f32) -> (El, String) {
     if s.crew.past_member(session).is_none() {
-        return (super::member_view::avatar(s, m, side, Motion::Still), m.name.clone());
+        return (super::member_view::avatar_on_page(s, m, side, Motion::Still), m.name.clone());
     }
     let known = m.name != model::crew_activity::PAST;
     let name = if known { format!("{}, left the crew", m.name) } else { m.name.clone() };

@@ -122,6 +122,27 @@ fn the_layers_split_the_eyes_from_the_body() {
     );
 }
 
+#[test]
+fn the_edge_is_the_head_and_the_ears_with_a_line_of_one_point() {
+    let face = Face::new(0, 0, 2, 0, 4);
+    let edge = svg(face, FaceState::Idle, Size::Mini, Layer::Edge(16));
+    let whole = svg(face, FaceState::Idle, Size::Mini, Layer::Whole);
+    let shapes = |of: &str| of.split("<path d=\"").skip(1).filter_map(|p| p.split('"').next().map(str::to_owned)).collect::<Vec<_>>();
+    assert!(edge.contains(r#"stroke-width="16""#));
+    assert!(shapes(&edge).iter().all(|d| whole.contains(d.as_str())), "it follows the drawing");
+    assert!(!edge.contains("#fffbf0"), "none of the light parts");
+    let view_box = |of: &str| of.split("viewBox=").nth(1).and_then(|v| v.split(" role").next()).map(str::to_owned);
+    assert_eq!(view_box(&edge), view_box(&whole), "it lies exactly under the face");
+
+    let faces = faces();
+    let _ = faces.view(face, FaceState::Idle, 28.0, Motion::Still);
+    assert_eq!(faces.built(), 1);
+    let _ = faces.view_edged(face, FaceState::Idle, 28.0, Motion::Still);
+    assert_eq!(faces.built(), 2, "the same face, and its line");
+    let key = |k: &super::Key| k.layer == Layer::Edge(16);
+    assert!(faces.images.borrow().keys().any(key), "1 pt outside a face of 28 pt");
+}
+
 fn faces() -> Faces {
     Faces::new(Arc::new(|| {}))
 }

@@ -610,55 +610,69 @@ impl ApprovalRequest {
         }
     }
 
-    /// The words by the "without asking" switch: what it does, then all it covers. The rule matches
-    /// the tool, whatever is in the call, so it never says "like this".
+    /// The words by the "without asking" switch. The rule matches the tool, whatever is in the call,
+    /// so it never says "like this".
     #[must_use]
-    pub fn rule_words(&self, name: &str) -> Option<(String, String)> {
+    pub fn rule_words(&self, name: &str) -> Option<RuleWords> {
         let tool = known(self.tool_name.as_ref())?;
-        let change = format!("You can change this in About {name}.");
         // A permission holds wherever the teammate works, also in a group that asks first.
-        let places = "in your chat and in every group";
+        let words = |switch: String, what: &str, any: &str, short: &str| RuleWords {
+            switch,
+            covers: format!(
+                "Covers {what}, in your chat and in every group{any}. You can change this in About {name}."
+            ),
+            brief: format!("Covers {what}, in any chat or group{short}."),
+        };
         if self.is_command() {
-            return Some((
-                format!("Let {name} run any command without asking"),
-                format!("Covers every command {name} runs, {places}. {change}"),
-            ));
+            let switch = format!("Let {name} run any command without asking");
+            return Some(words(switch, &format!("every command {name} runs"), "", ""));
         }
         let uses = self.uses()?;
+        let every = format!("every {uses}");
+        let whatever = ", whatever is in it";
         let Some(app) = self.app() else {
-            let (what, covers) = match tool {
-                "Read" => ("read any file", "every file, in any folder"),
-                "Edit" => ("change any file", "every file, in any folder"),
-                "Write" => ("write any file", "every file, in any folder"),
+            let what = match tool {
+                "Read" => "read any file",
+                "Edit" => "change any file",
+                "Write" => "write any file",
                 _ => {
-                    return Some((
-                        format!("Let {name} use {uses} without asking"),
-                        format!("Covers every {uses}, {places}, whatever is in it. {change}"),
-                    ));
+                    let switch = format!("Let {name} use {uses} without asking");
+                    return Some(words(switch, &every, whatever, whatever));
                 }
             };
-            return Some((
-                format!("Let {name} {what} without asking"),
-                format!("Covers {covers}, {places}. {change}"),
-            ));
+            let switch = format!("Let {name} {what} without asking");
+            return Some(words(switch, "every file, in any folder", "", ""));
         };
         Some(match self.verb() {
-            Verb::Send => (
+            Verb::Send => words(
                 format!("Let {name} send with {app} without asking"),
-                format!(
-                    "Covers every {uses}, {places}, whoever gets it and whatever it says. {change}"
-                ),
+                &every,
+                ", whoever gets it and whatever it says",
+                ", to anyone",
             ),
-            Verb::Post => (
+            Verb::Post => words(
                 format!("Let {name} post with {app} without asking"),
-                format!("Covers every {uses}, {places}, whatever it says. {change}"),
+                &every,
+                ", whatever it says",
+                ", whatever it says",
             ),
-            Verb::Pay | Verb::Allow => (
+            Verb::Pay | Verb::Allow => words(
                 format!("Let {name} use {uses} without asking"),
-                format!("Covers every {uses}, {places}, whatever is in it. {change}"),
+                &every,
+                whatever,
+                whatever,
             ),
         })
     }
+}
+
+/// The words by the "without asking" switch: what it does, and all it covers.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RuleWords {
+    pub switch: String,
+    pub covers: String,
+    /// The same in two lines of a phone.
+    pub brief: String,
 }
 
 /// How much room an edit has left, from nine tenths of what the host takes on: the words, and

@@ -145,6 +145,12 @@ pub(super) fn copy(s: &State, look: Look, said: Said<'_>) -> El {
     if look.phone { out.ml((GLYPH - side) / 2.0) } else { out }
 }
 
+/// A ghost button that begins a line. Its words start where those over it do, not its box: it goes
+/// out by the space at its side, that of `ButtonSize::Touch` on a phone and of `Xs` on a desktop.
+pub(super) fn flush(button: El, phone: bool) -> El {
+    button.ml(if phone { -16.0 } else { -8.0 })
+}
+
 /// On a phone a long press opens the sheet with Copy.
 pub(super) fn held(look: Look, el: El, said: Said<'_>, reply: bool) -> El {
     if !look.phone || said.words.trim().is_empty() {
@@ -261,8 +267,11 @@ pub(super) fn step_row(look: Look, step: Step) -> El {
         .children(end)
 }
 
+/// How wide [`spinner`] is.
+pub(super) const SPINNER: f32 = 12.0;
+
 pub(super) fn spinner(look: Look) -> El {
-    ui::Spinner::new().size(12.0).decorative().build(look.t.colors.muted_foreground, false)
+    ui::Spinner::new().size(SPINNER).decorative().build(look.t.colors.muted_foreground, false)
 }
 
 /// What to ask for, made from the jobs of those who are here. A press fills the field and leaves

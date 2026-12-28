@@ -76,7 +76,7 @@ pub(super) fn opening(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: 
         return place("crew-member-opening", words.clone())
             .center()
             .gap(12.0)
-            .child(super::member_view::avatar(s, m, 48.0, ui::crew_face::Motion::Ambient))
+            .child(super::member_view::avatar_on_page(s, m, 48.0, ui::crew_face::Motion::Ambient))
             .child(line(t, words, phone));
     }
     shape(s, t, "crew-member-opening", format!("Opening {}'s chat", m.name), phone)

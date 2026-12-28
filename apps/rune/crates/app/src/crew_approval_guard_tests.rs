@@ -339,7 +339,7 @@ fn a_command_away_from_its_chat_never_passes_for_the_whole_one() {
             let rt = runtime_with(scene(make), size);
             assert_eq!(
                 text(&rt, &missing),
-                "This is only part of the command. Open the chat to read all of it."
+                "This is only part of the command. Read all of it"
             );
             assert!(present(&rt, &format!("crew-approval-open-{id}")));
 
@@ -351,7 +351,7 @@ fn a_command_away_from_its_chat_never_passes_for_the_whole_one() {
             let rt = runtime_with(s, size);
             assert_eq!(
                 text(&rt, &missing),
-                "This may not be all of it. Open the chat to see the rest."
+                "This may not be all of it. See the rest"
             );
         }
     }

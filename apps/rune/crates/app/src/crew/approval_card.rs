@@ -4,7 +4,7 @@
 //! request reads as one line. The words are in `model::crew_request_words`, what is in the request
 //! in `approval_contents`.
 
-use model::crew_request_words::{Missing, Words, room_words};
+use model::crew_request_words::{Missing, RuleWords, Words, room_words};
 use model::crew_requests::{Act, ApprovalRequest, READ_ONLY_COPY, RequestState, Support};
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
@@ -155,18 +155,18 @@ fn muted(t: &Tokens, words: String, phone: bool) -> El {
 /// The title, the tool it is for and since when, and the mark of a kind that always asks.
 fn head(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, phone: bool, under: Option<String>) -> El {
     let always = r.always_asks(&s.crew_ui.approvals.always_asks).map(|label| always_chip(t, &r.request_id, &label, phone));
-    row()
-        .gap(10.0)
-        .items_start()
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(2.0)
-                .child(title(t, r, words, phone))
-                .children(under.map(|under| muted(t, under, phone).key(format!("crew-approval-uses-{}", r.request_id)))),
-        )
-        .children(always)
+    let said = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(2.0)
+        .child(title(t, r, words, phone))
+        .children(under.map(|under| muted(t, under, phone).key(format!("crew-approval-uses-{}", r.request_id))));
+    let head = row().gap(10.0).items_start();
+    // On a phone the mark beside the title would break it into three lines.
+    if phone {
+        return head.child(said.children(always.map(|mark| row().pt(4.0).child(mark))));
+    }
+    head.child(said).children(always)
 }
 
 /// Today's open card: who wants to do what, what is in it, the actions.
@@ -354,13 +354,14 @@ fn actions(s: &State, t: &'static Tokens, r: &ApprovalRequest, words: &Words, ph
     col().w_full().gap(12.0).child(buttons).children(rule)
 }
 
-/// "Let Mia send with Gmail without asking", and under it all that it covers.
+/// "Let Mia send with Gmail without asking", and under it all that it covers. On a phone that is
+/// two lines, so that what one says yes to has the room.
 fn rule_switch(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, aim: &Aim) -> Option<El> {
     let c = &t.colors;
     let id = r.request_id.clone();
     let ui = &s.crew_ui.approval;
     let busy = s.crew_answer_out(&id);
-    let (label, covers) = r.rule_words(&s.crew_approval_name(r))?;
+    let RuleWords { switch: label, covers, brief } = r.rule_words(&s.crew_approval_name(r))?;
     let (toggle_id, text_id) = (id.clone(), id.clone());
     let toggle = Switch::new(ui.rule_on.contains(&id))
         .label(format!("{label}. {covers}"))
@@ -374,7 +375,7 @@ fn rule_switch(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool, 
         .gap(2.0)
         .a11y_hidden()
         .child(text(label).font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0)).color(c.foreground).wrap())
-        .child(muted(t, covers, phone).key(format!("crew-approval-rule-covers-{id}")))
+        .child(muted(t, if phone { brief } else { covers }, phone).key(format!("crew-approval-rule-covers-{id}")))
         .on_press(aim.press(move |s| {
             if !s.crew_answer_out(&text_id) {
                 s.crew_approval_rule_toggle(&text_id);

@@ -279,7 +279,7 @@ pub fn view(
             }
         });
         let hello = super::intro::empty_chat(s, t, member, phone).items_center();
-        let face = super::member_view::avatar(s, member, 48.0, ui::crew_face::Motion::Still);
+        let face = super::member_view::avatar_on_page(s, member, 48.0, ui::crew_face::Motion::Still);
         return talk::nothing_yet("crew-chat-nothing-yet", face, [hello].into_iter().chain(ideas));
     }
     // Nothing that holds a card grows or fades: it and the rows by it take their places at once.
@@ -496,7 +496,7 @@ fn working(s: &State, look: Look, member: &CrewMemberView, session: &str, group:
         None => now.unwrap_or_else(|| Doing::working(None)),
     };
     let line = doing::line(look, format!("crew-working-{session}"), &member.name, &now);
-    let face = (!theirs).then(|| super::member_view::avatar(s, member, FACE, ui::crew_face::Motion::Ambient));
+    let face = (!theirs).then(|| super::member_view::avatar_on_page(s, member, FACE, ui::crew_face::Motion::Ambient));
     row().w_full().gap(12.0).items_center().pl(if theirs { FACE + 12.0 } else { 0.0 }).children(face).child(line)
 }
 

@@ -1,13 +1,15 @@
 //! "Knows what happened in Shop team and Ads team": what a teammate was told, with a message in
-//! their own chat, of what they did elsewhere. Each place opens, and the arrow shows what they read,
-//! word for word. Detailed, and Code, which has no Simple, count: "Knows about: Shop team, 3 since
-//! Tuesday". And the line in a group for a teammate who looked in another place.
+//! their own chat, of what they did elsewhere. Each place opens, and the arrow shows what they read.
+//! On a phone the whole line is the arrow, and the places open from under it. Detailed, and Code,
+//! which has no Simple, count: "Knows about: Shop team, 3 since Tuesday", and show the text word for
+//! word. And the line in a group for a teammate who looked in another place.
 
 use model::acp::types::ChatMessage;
 use model::crew::CrewMemberView;
 use model::crew_knows::{self, news, place_name};
 use model::crew_places::Place;
-use rune::{El, col, icon, row, text};
+use model::crew_room_words::name_list;
+use rune::{El, Span, col, icon, row, text};
 use theme::icons as i;
 use troupe_protocol::ws::PromptKnowsPlace;
 use ui::{Button, ButtonSize, ButtonVariant};
@@ -55,14 +57,20 @@ pub(super) fn line(s: &State, look: Look, member: &CrewMemberView, message: &Cha
     }
     let key = format!("crew-knows-{}", message.id);
     let open = s.session.chat.reader.is_tool_open(&key);
-    let line = if simple { named(s, look, member, &key, &places, open) } else { counted(s, look, member, &key, &places, open) };
+    let line = match (simple, look.phone) {
+        (true, true) => folded(s, look, member, &key, &places, open),
+        (true, false) => named(s, look, member, &key, &places, open),
+        (false, _) => counted(s, look, member, &key, &places, open),
+    };
     // The line that names no place says already what is told here.
     let is_said = !simple && places.is_empty();
     let told = open.then(|| {
-        let words = if simple { crew_knows::told(&news.text) } else { &news.text };
-        let head = (!is_said).then(|| quiet(look, format!("What {} was told, word for word:", member.name)).key(format!("{key}-head")).wrap().pl(20.0));
-        let body = super::transcript::post_body(look.t, format!("{key}-text"), words, look.phone);
-        col().w_full().gap(4.0).children(head).child(body)
+        let words = if simple { crew_knows::told(&news.text) } else { news.text.clone() };
+        let exactly = if simple { "" } else { ", word for word" };
+        let head = (!is_said).then(|| quiet(look, format!("What {} was told{exactly}:", member.name)).key(format!("{key}-head")).wrap().pl(20.0));
+        let body = super::transcript::post_body(look.t, format!("{key}-text"), &words, look.phone);
+        let ways = (simple && look.phone).then(|| ways(s, look, member, &key, &places));
+        col().w_full().gap(4.0).children(ways).children(head).child(body)
     });
     Some(col().key(key).w_full().child(line).children(told))
 }
@@ -106,13 +114,59 @@ fn arrow(look: Look, member: &CrewMemberView, key: &str, open: bool) -> El {
     .on_press(move |s: &mut State| s.session.chat.reader.toggle_tool(&press))
 }
 
+fn begins(places: &[&PromptKnowsPlace]) -> &'static str {
+    if places.iter().all(|at| at.group_id.is_some()) { "Knows what happened in" } else { "Knows about" }
+}
+
+/// The same words as `named` on a phone: one press for all of them, on as many lines as they need. A
+/// press for each name would be 44 high, and the line taller than the answer under it.
+fn folded(s: &State, look: Look, member: &CrewMemberView, key: &str, places: &[&PromptKnowsPlace], open: bool) -> El {
+    let c = &look.t.colors;
+    let names: Vec<String> = places.iter().take(NAMED).map(|at| called(s, member, at)).collect();
+    let more = (places.len() > NAMED).then(|| format!("{} more", places.len() - NAMED));
+    let listed: Vec<&str> = names.iter().chain(&more).map(String::as_str).collect();
+    let words = format!("{} {}", begins(places), name_list(&listed));
+    let mut at = begins(places).len();
+    let spans = listed.iter().map(|name| {
+        let start = at + words[at..].find(name).unwrap_or_default();
+        at = start + name.len();
+        Span::new(start, at).color(c.foreground)
+    });
+    let spans: Vec<Span> = spans.collect();
+    let sign = |glyph, side| row().shrink_by(0.0).h(20.0).items_center().child(icon(glyph, side).color(c.muted_foreground).a11y_hidden());
+    let press = key.to_owned();
+    pressable(look, row().key(format!("{key}-open")).w_full().min_h(side(look)).py(2.0).items_center())
+        .label(format!("{words}. Show what {} was told", member.name))
+        .expanded(open)
+        .on_press(move |s: &mut State| s.session.chat.reader.toggle_tool(&press))
+        .child(
+            row()
+                .min_w(0.0)
+                .shrink()
+                .gap(6.0)
+                .items_start()
+                .child(sign(&i::HISTORY, 14.0))
+                .child(quiet(look, words).spans(spans).wrap_anywhere().min_w(0.0).shrink())
+                .child(sign(if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT }, 16.0)),
+        )
+}
+
+/// What opens the places of a line that is one press.
+fn ways(s: &State, look: Look, member: &CrewMemberView, key: &str, places: &[&PromptKnowsPlace]) -> El {
+    let opens = places.iter().enumerate().filter(|(_, at)| way(s, member, at).is_some());
+    let rows = opens.map(|(n, at)| {
+        let name = called(s, member, at);
+        place(s, look, member, format!("{key}-{n}"), at, format!("Open {name}"), &name)
+    });
+    // The words begin where those of the line do.
+    row().w_full().flex_wrap().pl(16.0).children(rows.collect::<Vec<_>>())
+}
+
 /// "Knows what happened in Shop team, Ads team, Launch and 2 more". The last words open the text.
 fn named(s: &State, look: Look, member: &CrewMemberView, key: &str, places: &[&PromptKnowsPlace], open: bool) -> El {
     let shown = places.len().min(NAMED);
     let more = places.len() - shown;
-    let groups = places.iter().all(|at| at.group_id.is_some());
-    let begins = if groups { "Knows what happened in" } else { "Knows about" };
-    let mut out = row().w_full().flex_wrap().items_center().child(lead(look, begins.to_owned()));
+    let mut out = row().w_full().flex_wrap().items_center().child(lead(look, begins(places).to_owned()));
     for (n, at) in places.iter().take(shown).enumerate() {
         let name = called(s, member, at);
         // The one before "and" has no comma.

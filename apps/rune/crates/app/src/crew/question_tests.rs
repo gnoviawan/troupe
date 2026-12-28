@@ -102,6 +102,8 @@ fn several_answers_go_out_together_and_skip_goes_on_without_one() {
                 "chip {n} {chip:?} in {card:?}"
             );
         }
+        let (field, send) = (rect(&rt, "crew-chat-answer-q-mia"), rect(&rt, "crew-chat-answer-send-q-mia"));
+        assert_eq!((field[1], field[3]), (send[1], send[3]), "as high as Send at {size:?}");
         tap(&mut rt, "crew-chat-choice-q-mia-2");
         assert!(
             sent(&rt, WsRequestType::AnswerQuestion).is_empty(),

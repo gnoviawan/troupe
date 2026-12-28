@@ -357,6 +357,44 @@ fn a_picture_has_its_place_before_it_is_here_and_when_it_never_comes() {
     }
 }
 
+/// As the snapshot runner draws a scene: the scene fills the state, then the app is set up, and
+/// nothing is drawn again when a decoder is done.
+fn in_a_picture(of: fn(&mut State)) -> Runtime<State> {
+    let mut s = State::default();
+    of(&mut s);
+    let wake: rune::Waker = std::sync::Arc::new(|| {});
+    crate::setup_host_caches(&mut s, &wake);
+    let mut rt = runtime_with(s, DESKTOP);
+    rt.settle_all();
+    rt.frame(0.1);
+    rt
+}
+
+#[test]
+fn a_scene_shows_its_pictures() {
+    let here = in_a_picture(crew::group_files_scene);
+    for name in ["label-front.png", "label-back.png", "shelf.jpg"] {
+        assert!(labelled(&here, &format!("Open image: {name}")).is_some(), "{name}");
+    }
+    let coming = in_a_picture(crew::group_pictures_coming_scene);
+    assert!(labelled(&coming, "front.png").is_some() && !says(&coming, ui::chat::picture::NOT_READ), "a sign only");
+    let missing = in_a_picture(crew::group_pictures_missing_scene);
+    assert!(labelled(&missing, "Open image: sales.png").is_some() && says(&missing, ui::chat::picture::NOT_READ));
+
+    let mut s = State::default();
+    crew::group_files_box_scene(&mut s);
+    let thumbs = s.attachment_thumbs(s.group_attachments(GROUP));
+    assert!(thumbs[..2].iter().all(|thumb| thumb.as_ref().is_some_and(rune::Image::is_ready)), "the box too");
+}
+
+/// On a white page a white chin has no edge of its own.
+#[test]
+fn a_face_on_the_page_has_a_line_around_it_in_the_light_theme() {
+    let drawn = |of: fn(&mut State)| in_a_picture(of).state.crew_faces.built();
+    let (dark, light) = (drawn(crew::group_picture_words_scene), drawn(crew::group_picture_words_light_scene));
+    assert!(dark > 0 && light > dark, "{dark} pictures of faces in the dark theme, {light} in the light one");
+}
+
 fn labelled(rt: &Runtime<State>, label: &str) -> Option<[f32; 4]> {
     rt.elements().iter().find(|e| e.label.as_deref() == Some(label) && !e.exiting).map(|e| e.rect)
 }

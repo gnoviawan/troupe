@@ -98,13 +98,53 @@ fn a_request_of_somebody_who_left_can_be_read_first_too() {
 
 #[test]
 fn a_draft_alone_says_that_it_is_not_all() {
-    let rt = draw(crew::today_waiting_scene, DESKTOP);
-    assert!(said(&rt, "crew-approval-preview-perm-leo").starts_with("Halo Pak Budi"));
-    assert_eq!(
-        said(&rt, "crew-approval-missing-perm-leo"),
-        "This is only the text. Open the chat to see the rest, such as who gets it."
-    );
-    assert!(present(&rt, "crew-approval-open-perm-leo"));
+    for size in [DESKTOP, PHONE] {
+        let mut rt = draw(crew::today_waiting_scene, size);
+        assert!(said(&rt, "crew-approval-preview-perm-leo").starts_with("Halo Pak Budi"));
+        let line = "This is only the text. See the rest, such as who gets it";
+        assert_eq!(said(&rt, "crew-approval-missing-perm-leo"), line);
+        let open = at(&rt, "crew-approval-open-perm-leo");
+        assert_eq!(open.label.as_deref(), Some(line), "the line itself is the press");
+        assert!(size == DESKTOP || open.rect[3] >= 44.0);
+        assert!(!says(&rt, "perm-leo", "Open chat"));
+        tap(&mut rt, "crew-approval-open-perm-leo");
+        let page = &rt.state.crew.crew_page;
+        assert!(matches!(page, model::crew::CrewPage::Member { id } if id == "leo"), "{page:?}");
+    }
+}
+
+/// What one says yes to has the room of a phone, and what is cut says so.
+#[test]
+fn a_phone_shows_eight_lines_of_a_letter() {
+    let rt = draw(crew::approval_chat_scene, PHONE);
+    assert!(said(&rt, "crew-approval-preview-perm-mia").ends_with("Dina"));
+    assert!(!present(&rt, "crew-approval-more-perm-mia"), "a short letter stands whole");
+
+    let mut rt = draw(crew::approval_long_scene, PHONE);
+    let letter = |rt: &Runtime<State>| at(rt, "crew-approval-preview-perm-mia").rect;
+    let more = |rt: &Runtime<State>| at(rt, "crew-approval-more-perm-mia").rect;
+    let shown = more(&rt)[1] - letter(&rt)[1];
+    assert!((176.0..190.0).contains(&shown), "eight lines of 22 and the gap: {shown}");
+    assert!((more(&rt)[0] + 16.0 - letter(&rt)[0]).abs() < 0.5, "the words of the button start where the letter does");
+    tap(&mut rt, "crew-approval-more-perm-mia");
+    rt.settle_all();
+    assert!(more(&rt)[1] - letter(&rt)[1] > shown + 44.0, "there was more of it");
+}
+
+#[test]
+fn on_a_phone_a_label_stands_over_its_value_and_the_mark_under_the_title() {
+    for (size, stacked) in [(DESKTOP, false), (PHONE, true)] {
+        let rt = draw(crew::approval_payment_scene, size);
+        let of = |words: &str| {
+            let found = inside(&rt, "perm-mia").into_iter().find(|e| e.text.as_deref() == Some(words));
+            found.unwrap_or_else(|| panic!("no {words}")).rect
+        };
+        let (label, value) = (of("To"), of("budi@tokorasa.example"));
+        assert_eq!(label[1] + label[3] <= value[1] + 0.5, stacked, "{size:?}");
+        assert_eq!((label[0] - value[0]).abs() < 0.5, stacked, "{size:?}");
+        let (title, mark) = (at(&rt, "crew-approval-title-perm-mia").rect, at(&rt, "crew-approval-always-perm-mia").rect);
+        assert_eq!(title[1] + title[3] <= mark[1], stacked, "{size:?}");
+    }
 }
 
 #[test]
@@ -153,7 +193,7 @@ fn a_command_is_shown_whole_and_is_allowed_not_sent() {
     );
     assert!(
         said(&rt, "crew-approval-rule-covers-perm-mia")
-            .starts_with("Covers every command Mia runs, in your chat and in every group.")
+            .starts_with("Covers every command Mia runs, in any chat or group.")
     );
     tap(&mut rt, "crew-approval-rule-switch-perm-mia");
     assert!(rt.state.crew_ui.approval.rule_on.contains("perm-mia"));
@@ -168,17 +208,19 @@ fn the_switch_says_all_that_it_covers() {
             "perm-mia",
             "Let Mia send with Gmail without asking"
         ));
-        assert_eq!(
-            said(&rt, "crew-approval-rule-covers-perm-mia"),
-            "Covers every \"Send reply\" in Gmail, in your chat and in every group, whoever gets it and whatever it says. You can change this in About Mia."
-        );
+        let all = "Covers every \"Send reply\" in Gmail, in your chat and in every group, whoever gets it and whatever it says. You can change this in About Mia.";
+        let brief = "Covers every \"Send reply\" in Gmail, in any chat or group, to anyone.";
+        assert_eq!(said(&rt, "crew-approval-rule-covers-perm-mia"), if size == PHONE { brief } else { all });
+        let switch = at(&rt, "crew-approval-rule-switch-perm-mia").label.unwrap_or_default();
+        assert!(switch.ends_with(all), "a screen reader has all of it on both: {switch}");
     }
 }
 
 #[test]
 fn no_card_counts_bytes_and_everything_in_one_fits_a_phone() {
-    let scenes: [(fn(&mut State), &str); 8] = [
+    let scenes: [(fn(&mut State), &str); 9] = [
         (crew::approval_chat_scene, "perm-mia"),
+        (crew::approval_long_scene, "perm-mia"),
         (crew::approval_command_scene, "perm-mia"),
         (crew::approval_edit_scene, "perm-mia"),
         (crew::approval_many_scene, "perm-mia"),

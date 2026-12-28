@@ -7,7 +7,8 @@ use model::crew_knows::looked_words;
 use model::crew_room_words as words;
 use model::crew_rooms::{Question, Turn, TurnState};
 use rune::{El, col, row, text};
-use ui::ButtonVariant;
+use theme::icons as i;
+use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::card_places::Side;
 use super::doing::{self, Doing};
@@ -26,12 +27,13 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     let said = turn.said().or(writing).map(|said| p.markdown(turn, said, writing.is_some()));
     let mut limit = turn.can_continue.then(|| limit(p, turn));
     let plan = if p.detailed() { None } else { super::group_plan::card(p, turn, &mut limit) };
-    parts.extend(work.into_iter().chain(said).chain(turn.truncated.then(|| rest_of_it(p, turn))).chain(plan));
-    let empty = parts.is_empty();
     let looked = looked_words(turn, |id| p.s.crew.groups.iter().find(|group| group.id == id).map(|group| group.name.clone()));
-    if let Some(words) = looked {
-        parts.insert(0, super::knows::looked(p.look(), words));
-    }
+    parts.extend(looked.map(|words| super::knows::looked(p.look(), words)));
+    let before = parts.len();
+    parts.extend(work.into_iter().chain(said));
+    let words_end = parts.len();
+    parts.extend(turn.truncated.then(|| rest_of_it(p, turn)).into_iter().chain(plan));
+    let empty = parts.len() == before;
     // One at a time, as in a chat: the next takes its place, so no answer moves another card.
     let requests = p.s.turn_requests(turn).filter(|r| !r.is_pending() || p.s.crew_turn_shows(r));
     let requests = requests.map(|r| super::approval_card::turn_card(p.s, p.t, r, p.phone, &p.talk));
@@ -47,6 +49,9 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     }
     parts.extend(words::new_chat_words(turn).map(|words| note(p, words).key("new-chat")));
     let needs = p.s.turn_needs(turn);
+    let noted = super::remembered::in_group(p, turn);
+    let went_on = matches!(turn.state, TurnState::Failed | TurnState::Stopped) || limit.is_some() || noted.is_some();
+    let words_last = parts.len() == words_end && !went_on;
     if parts.is_empty() && turn.open() {
         return waiting(p, turn);
     }
@@ -63,11 +68,12 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     parts.extend(limit);
     let copied = turn.said().filter(|_| !turn.open()).map(|said| p.said(&turn.id, said));
     let copy = copied.filter(|_| !p.phone).map(|said| talk::copy(p.s, p.look(), said));
-    let is_last = p.last.as_ref() == Some(&turn.id);
+    // Between the words and what stands under them it would part the two. A long press has it too.
+    let is_last = words_last && p.last.as_ref() == Some(&turn.id);
     parts.extend(copied.filter(|_| is_last).map(|said| talk::copy(p.s, p.look(), said)));
     // Copy takes this place, so that the words do not move when it comes.
     parts.extend(writing.filter(|_| is_last).map(|_| rune::el().key("copy-place").h(talk::COPY_PHONE)));
-    parts.extend(super::remembered::in_group(p, turn));
+    parts.extend(noted);
     let face = p.face(&turn.member_id, &turn.member_name, FACE);
     let mut line = name(p, turn, copy);
     if writing.is_some() && !needs && !quiet {
@@ -128,14 +134,17 @@ fn note(p: &Page, words: String) -> El {
 
 /// A turn with nothing to show yet: the face, and what it waits for or what it does.
 fn waiting(p: &Page, turn: &Turn) -> El {
-    let words = if turn.state == TurnState::Running { works(p, turn) } else { queued(p, turn) };
-    row()
-        .w_full()
-        .min_h(FACE)
-        .gap(12.0)
-        .items_center()
-        .child(p.face(&turn.member_id, &turn.member_name, FACE))
-        .child(col().grow(1.0).min_w(0.0).items_start().child(words))
+    let runs = turn.state == TurnState::Running;
+    let words = if runs { works(p, turn) } else { queued(p, turn) };
+    let face = p.face(&turn.member_id, &turn.member_name, FACE);
+    let out = row().w_full().min_h(FACE).gap(12.0);
+    // On a phone the words beside Skip can have two lines, and the face stands at the first.
+    let out = if p.phone && !runs {
+        out.items_start().child(row().h(SKIP).items_center().child(face))
+    } else {
+        out.items_center().child(face)
+    };
+    out.child(col().grow(1.0).min_w(0.0).items_start().child(words))
 }
 
 /// What a turn that runs does: from the member's chat when this window has it, else from the steps
@@ -164,19 +173,33 @@ fn works(p: &Page, turn: &Turn) -> El {
     doing::line(p.look(), "writing".to_owned(), &turn.member_name, &doing)
 }
 
-/// Why a turn has not started, and the way to do without it.
+/// The side of Skip on a phone.
+const SKIP: f32 = 44.0;
+
+/// Why a turn has not started, and the way to do without it. On a phone that is an icon at the end
+/// of the line, so that the line is no higher than its words.
 fn queued(p: &Page, turn: &Turn) -> El {
+    let label = format!("Skip {}", turn.member_name);
+    let line = super::waiting_row::line(p, turn);
     let skip = (!p.locked).then(|| {
-        act(p, turn, Act::Stop, format!("Skip {}", turn.member_name), ButtonVariant::Ghost).key(format!("crew-group-skip-{}", turn.id))
+        let button = if p.phone {
+            Button::icon_only(&i::X, label, ButtonSize::IconLg).variant(ButtonVariant::Ghost).rest_ink(p.t.colors.muted_foreground)
+        } else {
+            p.small_button(label, ButtonVariant::Ghost)
+        };
+        pressed(p, turn, Act::Stop, button).key(format!("crew-group-skip-{}", turn.id))
     });
-    row()
-        .key("queued")
-        .w_full()
-        .gap(8.0)
-        .items_center()
-        .flex_wrap()
-        .child(super::waiting_row::line(p, turn))
-        .children(skip)
+    let out = row().key("queued").w_full().gap(8.0);
+    if p.phone {
+        let line = row().grow(1.0).min_w(0.0).min_h(SKIP).items_center().child(line);
+        return out.items_start().child(line).children(skip.map(|skip| skip.shrink_by(0.0)));
+    }
+    out.items_center().flex_wrap().child(line).children(skip)
+}
+
+/// A ghost button after a note. On a phone it mostly stands under the note.
+fn after(p: &Page, button: El) -> El {
+    if p.phone { talk::flush(button, true) } else { button }
 }
 
 fn rest_of_it(p: &Page, turn: &Turn) -> El {
@@ -186,7 +209,7 @@ fn rest_of_it(p: &Page, turn: &Turn) -> El {
         .items_center()
         .flex_wrap()
         .child(note(p, "This is the start of a long answer.".to_owned()))
-        .children(p.open_chat(turn))
+        .children(p.open_chat(turn).map(|open| after(p, open)))
 }
 
 /// Why a turn ended without its work done, and the way to run it again.
@@ -208,6 +231,10 @@ pub(super) fn again(p: &Page, turn: &Turn) -> Option<El> {
 }
 
 pub(super) fn act(p: &Page, turn: &Turn, act: Act, label: String, variant: ButtonVariant) -> El {
+    pressed(p, turn, act, p.small_button(label, variant))
+}
+
+fn pressed(p: &Page, turn: &Turn, act: Act, button: Button) -> El {
     let (group, id) = (p.group.id.clone(), turn.id.clone());
     let kind = match act {
         Act::Stop => "stop",
@@ -215,7 +242,7 @@ pub(super) fn act(p: &Page, turn: &Turn, act: Act, label: String, variant: Butto
         Act::Retry => "retry",
         Act::Continue => "continue",
     };
-    p.small_button(label, variant)
+    button
         .disabled(p.s.turn_acting(&id, act))
         .build(p.t)
         .key(format!("crew-group-{kind}-{id}"))
@@ -224,7 +251,7 @@ pub(super) fn act(p: &Page, turn: &Turn, act: Act, label: String, variant: Butto
 
 /// They asked each other as often as the group lets them: why it is quiet now, and the way on.
 pub(super) fn limit(p: &Page, turn: &Turn) -> El {
-    let button = act(p, turn, Act::Continue, words::more_words(p.group.hop_cap), ButtonVariant::Ghost);
+    let button = after(p, act(p, turn, Act::Continue, words::more_words(p.group.hop_cap), ButtonVariant::Ghost));
     row()
         .key("limit")
         .w_full()
@@ -287,7 +314,7 @@ fn question(p: &Page, turn: &Turn, asks: &Question) -> El {
             .items_center()
             .flex_wrap()
             .child(note(p, format!("Some of this question is only in {}'s chat.", turn.member_name)))
-            .children(p.open_chat(turn))
+            .children(p.open_chat(turn).map(|open| after(p, open)))
     });
     super::card_places::stands(card.view(p.s, p.t, cut), &p.talk, &asks.question_id)
 }
