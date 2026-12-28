@@ -259,9 +259,11 @@ internal val LocalButtonOutset = compositionLocalOf { 0.dp }
  * The buttons of a card, 8dp apart. They share the width. One that does not fit beside the others goes
  * to the next line, and a label longer than a whole line wraps in its button, so no option loses its
  * words. Use [TroupeButtonSize.Phone] in it. In a [RaisedCard] it starts at the right place by itself.
+ *
+ * @param equal the buttons of a line are equally wide, as long as every label fits; else the longer label has the wider one
  */
 @Composable
-fun ButtonRow(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun ButtonRow(modifier: Modifier = Modifier, equal: Boolean = false, content: @Composable () -> Unit) {
     val outset = LocalButtonOutset.current
     Layout(content, modifier.fillMaxWidth()) { measurables, constraints ->
         val gap = 8.dp.roundToPx()
@@ -280,8 +282,10 @@ fun ButtonRow(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
             }
         }
         val placed = lines.map { line ->
-            val spare = (width - gap * (line.size - 1) - line.sumOf { it.second }) / line.size
-            line.map { (button, natural) -> button.measure(Constraints.fixedWidth(natural + spare)) }
+            val shared = width - gap * (line.size - 1)
+            val spare = (shared - line.sumOf { it.second }) / line.size
+            val each = (shared / line.size).takeIf { equal && line.all { (_, natural) -> natural <= it } }
+            line.map { (button, natural) -> button.measure(Constraints.fixedWidth(each ?: (natural + spare))) }
         }
         val heights = placed.map { line -> line.maxOf { it.height } }
         layout(constraints.maxWidth, heights.sum() + gap * (heights.size - 1).coerceAtLeast(0)) {

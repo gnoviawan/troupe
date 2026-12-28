@@ -162,9 +162,10 @@ internal fun AskWords(card: AskCardUi, modifier: Modifier, commandLines: Int, te
  * The buttons of [card], or what was just chosen in their place. They reach [ButtonsOut] past the words.
  *
  * @param primary the first one is the page's blue button
+ * @param equal see [ButtonRow]
  */
 @Composable
-internal fun CardEnd(card: AskCardUi, onOpen: () -> Unit, onAnswer: (String, Boolean) -> Unit, modifier: Modifier, primary: Boolean = true) {
+internal fun CardEnd(card: AskCardUi, onOpen: () -> Unit, onAnswer: (String, Boolean) -> Unit, modifier: Modifier, primary: Boolean = true, equal: Boolean = false) {
     val motion = TroupeTheme.motion
     AnimatedContent(
         targetState = card.said,
@@ -173,7 +174,7 @@ internal fun CardEnd(card: AskCardUi, onOpen: () -> Unit, onAnswer: (String, Boo
         modifier = modifier,
         label = "card-end",
     ) { said ->
-        if (said != null) SaidLine(said, Modifier.padding(start = ButtonsOut)) else CardButtons(card, onOpen, onAnswer, primary)
+        if (said != null) SaidLine(said, Modifier.padding(start = ButtonsOut)) else CardButtons(card, onOpen, onAnswer, primary, equal)
     }
 }
 
@@ -195,7 +196,7 @@ private fun SaidLine(said: Said, modifier: Modifier) {
 }
 
 @Composable
-private fun CardButtons(card: AskCardUi, onOpen: () -> Unit, onAnswer: (String, Boolean) -> Unit, primary: Boolean) {
+private fun CardButtons(card: AskCardUi, onOpen: () -> Unit, onAnswer: (String, Boolean) -> Unit, primary: Boolean, equal: Boolean) {
     val haptics = LocalHapticFeedback.current
     // The list moves under the thumb when the next chat becomes the card, so its buttons wait a moment.
     var ready by remember(card.requestId) { mutableStateOf(false) }
@@ -208,7 +209,7 @@ private fun CardButtons(card: AskCardUi, onOpen: () -> Unit, onAnswer: (String, 
         haptics.answer()
         onAnswer(card.requestId, allow)
     }
-    ButtonRow {
+    ButtonRow(equal = equal) {
         val button = card.button
         TroupeButton(
             text = button.label,

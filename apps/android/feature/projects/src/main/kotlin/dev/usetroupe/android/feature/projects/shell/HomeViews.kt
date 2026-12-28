@@ -199,7 +199,7 @@ private fun FocusCard(
             if (card != null) AskWords(card, words, commandLines = 3, textLines = 2) else Doing(row, words)
         }
         val end = Modifier.padding(start = TroupeLayout.RaisedInset - ButtonsOut, end = TroupeLayout.RaisedEnd, top = 12.dp)
-        if (card != null) CardEnd(card, onOpen, onAnswer, end, primary = first) else OpenButton(onOpen, first && row.status != RowStatus.Working, end)
+        if (card != null) CardEnd(card, onOpen, onAnswer, end, primary = first, equal = true) else OpenButton(onOpen, first && row.status != RowStatus.Working, end)
     }
 }
 
