@@ -192,7 +192,7 @@ impl State {
         if let Err(e) = self.crew.apply_watch(value) {
             log::warn!("[crew] invalid host view: {e}");
             self.crew
-                .watch_failed("The host sent a crew this app cannot read.");
+                .watch_failed(model::crew::UNAVAILABLE);
             self.toast_error("Could not read the crew", "Reconnect to try again.");
             return;
         }
@@ -236,12 +236,9 @@ impl State {
 
     pub(crate) fn crew_watch_failed(&mut self, error: &WsError) {
         log::warn!("[crew] crew watch refused: {}", error.code);
-        let reason = if error.message.is_empty() {
-            &error.code
-        } else {
-            &error.message
-        };
-        self.crew.watch_failed(reason);
+        // A Troupe from before Crew does not know this watch.
+        let outdated = error.code == "unsupported";
+        self.crew.watch_failed(if outdated { model::crew::OUTDATED } else { model::crew::UNAVAILABLE });
     }
 
     pub fn open_crew_member(&mut self, id: &str) {

@@ -286,15 +286,12 @@ fn a_failed_watch_makes_crew_unavailable_until_a_view_arrives() {
         state.hire_blocked().as_deref(),
         Some("The crew is still loading.")
     );
-    state.watch_failed("Unknown watch: crew");
-    assert_eq!(
-        state.hire_blocked().as_deref(),
-        Some("Crew isn't available on your computer: Unknown watch: crew")
-    );
+    state.watch_failed(OUTDATED);
+    assert_eq!(state.hire_blocked().as_deref(), Some(OUTDATED));
     state.apply_watch(json!({"members":[]})).expect("view");
     assert_eq!(state.unavailable, None);
     assert_eq!(state.hire_blocked(), None);
-    state.watch_failed("rate_limited");
+    state.watch_failed(UNAVAILABLE);
     assert_eq!(state.unavailable, None, "a view already shown stays");
 }
 

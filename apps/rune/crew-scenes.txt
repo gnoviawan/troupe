@@ -68,11 +68,13 @@ crew-faces-working
 crew-first-ai
 crew-first-ai-failed
 crew-first-ai-installing
+crew-first-ai-other
 crew-first-apps
 crew-first-apps-empty
 crew-first-chat
 crew-first-hiring
 crew-first-meet
+crew-first-refused
 crew-first-suggested
 crew-group
 crew-group-about
@@ -187,6 +189,7 @@ crew-today-quiet
 crew-today-routines
 crew-today-routines-all
 crew-today-waiting
+crew-unavailable
 crew-welcome
 crew-welcome-code
 crew-welcome-off
