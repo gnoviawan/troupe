@@ -523,7 +523,7 @@ fn about_splits_its_sections_only_where_both_columns_fit() {
         (x - strip[0], y - strip[1] - strip[3])
     };
     let (indent, below) = card((1440.0, 900.0));
-    assert!((indent - 272.0).abs() < 1.0, "beside its heading: {indent}");
+    assert!((indent - 264.0).abs() < 1.0, "beside its heading, as in Crew Settings: {indent}");
     assert!((below - 24.0).abs() < 1.0, "24 px under the tabs: {below}");
     let (indent, below) = card((1024.0, 768.0));
     assert!(indent.abs() < 1.0, "under its heading: {indent}");

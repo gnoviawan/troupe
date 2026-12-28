@@ -43,7 +43,7 @@ pub(super) fn page(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: 
     let locked = s.groups_locked();
     let off = locked.is_some() || s.group_deleting(&group.id);
     let width = if phone { 390.0 } else { column_width(s.crew_ui.pane_width.get()) };
-    let sections = settings::page(width, || {
+    let sections = settings::crew_page(width, || {
         vec![
             members(s, t, group, off, phone, layer),
             how_it_works(s, t, group, off, phone, layer),

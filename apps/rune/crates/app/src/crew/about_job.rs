@@ -327,7 +327,7 @@ fn let_go_row(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) ->
     let button = pressed(button, locked, move |s| s.crew_ui.let_go = Some(id.clone()));
     let mut r = row().key("crew-about-let-go").w_full().pt(8.0).items_center();
     if settings::split() {
-        r = r.child(el().key("indent").w(settings::HEADING + settings::SPLIT_GAP).h(1.0).a11y_hidden());
+        r = r.child(el().key("indent").w(settings::HEADING + settings::split_gap()).h(1.0).a11y_hidden());
     }
     r.child(button)
 }
