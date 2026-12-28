@@ -120,6 +120,23 @@ appId: ${APP_ID}
       - takeScreenshot: d-type-${THEME}
       - eraseText: 90
 - runFlow:
+    label: d-plan
+    optional: true
+    commands:
+      - runFlow:
+          file: tour-restart.yaml
+      - runFlow:
+          file: tour-chat.yaml
+          env:
+            TITLE: Plan the upload limit
+            SAYS: The route has no user
+      - extendedWaitUntil:
+          visible: "Start with this plan\\?"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: d-plan-${THEME}
+- runFlow:
     label: d-form
     optional: true
     commands:

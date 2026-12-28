@@ -1,4 +1,4 @@
-# The composer, the plus menu and a chat, in THEME (dark or light).
+# The composer on Home, its sheets and the plus menu, in THEME (dark or light).
 appId: ${APP_ID}
 ---
 - runScript:
@@ -6,17 +6,34 @@ appId: ${APP_ID}
     env:
       PATH_AND_QUERY: /phone?do=${THEME}
 - runFlow:
-    label: c1-open
+    label: c1-open c-branch c-mode
     optional: true
     commands:
       - runFlow:
           file: tour-restart.yaml
       - runFlow:
           file: tour-compose.yaml
-      - tapOn: "Start a task|Agent prompt"
       - waitForAnimationToEnd:
           timeout: 3000
       - takeScreenshot: c1-open-${THEME}
+      - tapOn: "Branch main, .*"
+      - extendedWaitUntil:
+          visible: "main, in the project folder"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: c-branch-${THEME}
+      - pressKey: back
+      - extendedWaitUntil:
+          notVisible: "main, in the project folder"
+          timeout: 10000
+      - tapOn: "Mode: .*"
+      - extendedWaitUntil:
+          visible: "How much can it do alone\\?"
+          timeout: 15000
+      - waitForAnimationToEnd:
+          timeout: 3000
+      - takeScreenshot: c-mode-${THEME}
 - runFlow:
     label: c1-text
     optional: true
@@ -27,7 +44,7 @@ appId: ${APP_ID}
           file: tour-compose.yaml
       - runFlow:
           file: attach-recent-photo.yaml
-      - tapOn: "Start a task|Agent prompt"
+      - tapOn: "Start a task"
       - inputText: "Make the header stick on small screens, like in @settings"
       - extendedWaitUntil:
           visible: "Mention src/pages/settings.tsx"
@@ -42,74 +59,7 @@ appId: ${APP_ID}
       - eraseText: 90
       - tapOn: "Remove .*photo.*"
 - runFlow:
-    label: c-chat
-    optional: true
-    commands:
-      - runFlow:
-          file: tour-restart.yaml
-      - runFlow:
-          file: tour-chat.yaml
-          env:
-            TITLE: Add dark mode to settings
-            SAYS: Settings has a theme switch
-      - waitForAnimationToEnd:
-          timeout: 3000
-      - takeScreenshot: c-chat-${THEME}
-- runFlow:
-    label: c-chat-open
-    optional: true
-    commands:
-      - runFlow:
-          file: tour-restart.yaml
-      - runFlow:
-          file: tour-chat.yaml
-          env:
-            TITLE: Add dark mode to settings
-            SAYS: Settings has a theme switch
-      - tapOn: "Message"
-      - waitForAnimationToEnd:
-          timeout: 3000
-      - takeScreenshot: c-chat-open-${THEME}
-- runFlow:
-    label: c-steer
-    optional: true
-    commands:
-      - runFlow:
-          file: tour-restart.yaml
-      - runFlow:
-          file: tour-chat.yaml
-          env:
-            TITLE: Rate limit the upload route
-            SAYS: The route has no user
-      - tapOn: "Message"
-      - inputText: "Use 429, not 503"
-      - waitForAnimationToEnd:
-          timeout: 3000
-      - takeScreenshot: c-steer-${THEME}
-      - eraseText: 90
-- runFlow:
-    label: t-work
-    optional: true
-    commands:
-      - runFlow:
-          file: tour-restart.yaml
-      - runFlow:
-          file: tour-chat.yaml
-          env:
-            TITLE: Rate limit the upload route
-            SAYS: The route has no user
-      - extendedWaitUntil:
-          visible: "Changes, .*"
-          timeout: 20000
-      - tapOn: "Changes, .*"
-      - extendedWaitUntil:
-          visible: "(?s)upload\\.ts.*"
-          timeout: 15000
-      - waitForAnimationToEnd:
-          timeout: 3000
-      - takeScreenshot: t-work-${THEME}
-- runFlow:
-    label: p-add
+    label: p-add p-tools
     optional: true
     commands:
       - runFlow:
@@ -123,22 +73,13 @@ appId: ${APP_ID}
       - waitForAnimationToEnd:
           timeout: 3000
       - takeScreenshot: p-add-${THEME}
-- runFlow:
-    label: p-conns
-    optional: true
-    commands:
-      - runFlow:
-          file: tour-restart.yaml
-      - runFlow:
-          file: tour-compose.yaml
-      - tapOn: "Add to chat"
-      - tapOn: "Connectors"
+      - tapOn: "Troupe tools"
       - extendedWaitUntil:
-          visible: "Linear"
+          visible: "For the next message only."
           timeout: 15000
       - waitForAnimationToEnd:
           timeout: 3000
-      - takeScreenshot: p-conns-${THEME}
+      - takeScreenshot: p-tools-${THEME}
 - runFlow:
     label: p-mention
     optional: true
@@ -156,7 +97,7 @@ appId: ${APP_ID}
           timeout: 3000
       - takeScreenshot: p-mention-${THEME}
 - runFlow:
-    label: p-tools
+    label: p-conns
     optional: true
     commands:
       - runFlow:
@@ -164,53 +105,10 @@ appId: ${APP_ID}
       - runFlow:
           file: tour-compose.yaml
       - tapOn: "Add to chat"
-      - tapOn: "Troupe tools"
-      - extendedWaitUntil:
-          visible: "For the next message only."
-          timeout: 15000
-      - waitForAnimationToEnd:
-          timeout: 3000
-      - takeScreenshot: p-tools-${THEME}
-- runFlow:
-    label: p-skills
-    optional: true
-    commands:
-      - runFlow:
-          file: tour-restart.yaml
-      - runFlow:
-          file: tour-chat.yaml
-          env:
-            TITLE: Add dark mode to settings
-            SAYS: Settings has a theme switch
-      - tapOn: "Add to chat"
-      - tapOn: "Skills and commands.*"
-      - extendedWaitUntil:
-          visible: "/review"
-          timeout: 15000
-      - waitForAnimationToEnd:
-          timeout: 3000
-      - takeScreenshot: p-skills-${THEME}
-- runFlow:
-    label: p-restart
-    optional: true
-    commands:
-      - runFlow:
-          file: tour-restart.yaml
-      - runFlow:
-          file: tour-chat.yaml
-          env:
-            TITLE: Add dark mode to settings
-            SAYS: Settings has a theme switch
-      - tapOn: "Add to chat"
       - tapOn: "Connectors"
       - extendedWaitUntil:
-          visible: "Notion"
+          visible: "Linear"
           timeout: 15000
-      - tapOn: "Notion"
-      - extendedWaitUntil:
-          visible: "This chat keeps the old list until it restarts."
-          timeout: 20000
       - waitForAnimationToEnd:
           timeout: 3000
-      - takeScreenshot: p-restart-${THEME}
-      - tapOn: "Notion"
+      - takeScreenshot: p-conns-${THEME}

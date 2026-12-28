@@ -141,7 +141,7 @@ print("all links are good")
 PY
 bun run build && bun run test:links`
 
-/** One thing the agent does in a turn. `command`, `question`, `form` and `install` wait for an answer. */
+/** One thing the agent does in a turn. `command`, `ready`, `question`, `form` and `install` wait for an answer. */
 export type Step =
   | { say: string }
   | { read: number }
@@ -150,6 +150,10 @@ export type Step =
   | { plan: string[]; at: number }
   | { usage: number }
   | { command: string }
+  /** Asks to start with that plan. */
+  | { ready: string[] }
+  /** Subagents that go on in the background. */
+  | { agents: string[] }
   | { question: string; options: [label: string, description: string][] }
   | { form: string; why: string; field: string; value: string; toggle: string }
   | { install: { name: string; url: string } }
@@ -248,6 +252,15 @@ export const QUIET = {
   }
 } satisfies Record<string, Chat>
 
+const RATE_PLAN = [
+  'Add a token bucket per user',
+  'Return 429 with a retry time',
+  'Read the limit from the config',
+  'Cover the burst case in tests',
+  'Write it down in the docs',
+  'Run the whole suite'
+]
+
 /** Chats that fail, end unread, work or ask. They start in this order, so the last one is the newest. */
 export const LIVE = {
   hooks: {
@@ -260,7 +273,7 @@ export const LIVE = {
         say: 'The timeout starts a retry, but the first call is still running. Both finish, so the invoice is paid twice. I am adding a key per attempt.'
       },
       { edits: [edit('src/webhook.ts', 9, 2), edit('src/retry.ts', 6, 1)] },
-      { crash: 'You have hit your limit. It resets at 18:40.' }
+      { crash: 'You have hit your 5-hour usage limit. It resets at 18:40.' }
     ]
   },
   dark: {
@@ -286,16 +299,10 @@ export const LIVE = {
         say: 'A token bucket per user fits here. The limit goes in the config, so you can change it without a deploy.'
       },
       {
-        plan: [
-          'Add a token bucket per user',
-          'Return 429 with a retry time',
-          'Read the limit from the config',
-          'Cover the burst case in tests',
-          'Write it down in the docs',
-          'Run the whole suite'
-        ],
+        plan: RATE_PLAN,
         at: 2
       },
+      { agents: ['Check the old clients', 'Look for other uploads'] },
       { read: 7 },
       { say: 'The route has no user when the token is old. I will count those by address.' },
       { edits: CHANGED.api },
@@ -386,6 +393,21 @@ export const EXTRA = {
         value: 'login_test',
         toggle: 'Empty it after each run'
       }
+    ]
+  },
+  plan: {
+    title: 'Plan the upload limit',
+    project: 'api',
+    agent: 'codex',
+    you: 'Add a rate limit to the upload route. Keep it simple.',
+    steps: [
+      { usage: 62_000 },
+      {
+        say: 'A token bucket per user fits here. The limit goes in the config, so you can change it without a deploy.'
+      },
+      { read: 7 },
+      { say: 'The route has no user when the token is old. I will count those by address.' },
+      { ready: RATE_PLAN }
     ]
   },
   issues: {

@@ -211,6 +211,11 @@ export class Tour {
     await git('commit', '-q', '-m', 'Use one place for colours')
     await git('remote', 'add', 'origin', `https://github.com/troupe-e2e/${name}.git`)
     await git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    if (project === 'web') {
+      const copy = join(this.host.workspace, 'tour-worktrees', 'rate-limit')
+      await rm(copy, { recursive: true, force: true })
+      await git('worktree', 'add', '-q', '-b', 'rate-limit', copy)
+    }
     await git('config', 'branch.main.remote', 'origin')
     await git('config', 'branch.main.merge', 'refs/heads/main')
     for (const edit of changed) {

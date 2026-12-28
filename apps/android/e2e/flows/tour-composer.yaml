@@ -1,4 +1,4 @@
-# Pictures of the composer, the plus menu and a chat at work. See tour-home.yaml.
+# Pictures of the composer on Home and the plus menu. See tour-home.yaml.
 appId: ${APP_ID}
 onFlowComplete:
   - runScript:

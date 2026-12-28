@@ -152,6 +152,41 @@ function showEdit(sessionId: string, edit: Edit): void {
   })
 }
 
+/** A subagent that never ends, in the form of the Claude adapter (`fake-longrun-agent.ts` `[SUBAGENTS]`). */
+function startSubagent(sessionId: string, name: string): void {
+  const id = `agent-${randomUUID().slice(0, 8)}`
+  update(sessionId, {
+    sessionUpdate: 'tool_call',
+    toolCallId: id,
+    title: 'Agent',
+    kind: 'think',
+    status: 'pending',
+    rawInput: {
+      description: name,
+      prompt: `${name}.`,
+      subagent_type: 'general-purpose',
+      run_in_background: true
+    },
+    _meta: { claudeCode: { toolName: 'Agent' } }
+  })
+  update(sessionId, {
+    sessionUpdate: 'tool_call_update',
+    toolCallId: id,
+    status: 'completed',
+    content: [{ type: 'content', content: { type: 'text', text: 'Async agent launched.' } }],
+    _meta: {
+      claudeCode: {
+        toolName: 'Agent',
+        toolResponse: { status: 'async_launched', isAsync: true, agentId: id }
+      }
+    }
+  })
+  call(sessionId, 'Read src/clients.ts', 'read', {
+    locations: [{ path: 'src/clients.ts' }],
+    _meta: { claudeCode: { toolName: 'Read', parentToolUseId: id } }
+  })
+}
+
 /** Runs one step, and returns when the next one may start: never, for the work that goes on. */
 async function run(sessionId: string, step: Step): Promise<void> {
   if ('say' in step) {
@@ -196,6 +231,25 @@ async function run(sessionId: string, step: Step): Promise<void> {
         { optionId: 'reject-once', name: 'Reject', kind: 'reject_once' }
       ]
     })
+  } else if ('ready' in step) {
+    // As the Claude adapter asks to leave plan mode: the plan is the tool's input.
+    await request('session/request_permission', {
+      sessionId,
+      toolCall: {
+        toolCallId: `call-${randomUUID().slice(0, 8)}`,
+        title: 'Ready to code?',
+        kind: 'switch_mode',
+        status: 'pending',
+        rawInput: { plan: step.ready.map((line, i) => `${i + 1}. ${line}`).join('\n') }
+      },
+      options: [
+        { optionId: 'exit-plan-auto', name: 'Yes, and use auto mode', kind: 'allow_always' },
+        { optionId: 'exit-plan-default', name: 'Yes, manually approve edits', kind: 'allow_once' },
+        { optionId: 'reject', name: 'No, keep planning', kind: 'reject_once' }
+      ]
+    })
+  } else if ('agents' in step) {
+    for (const name of step.agents) startSubagent(sessionId, name)
   } else if ('question' in step) {
     await callTroupe(sessionId, 'ask_user', {
       question: step.question,
