@@ -1,7 +1,7 @@
 //! The Activity feed (mockup 36): what the crew asked, sent, finished and failed at in the last
 //! seven days, from the approval ledger, the routine runs and the hand-offs.
 
-use model::crew::{CrewMemberView, CrewPage};
+use model::crew::CrewMemberView;
 use model::crew_activity::{self as activity, Filter, Row, What};
 use model::crew_handoffs::{self, placed};
 use model::crew_offers::plain_label;
@@ -189,7 +189,7 @@ impl Go {
             Go::Chat(id) => s.open_crew_chat(id),
             Go::Fix(fix) => fix.run(s),
             Go::Routine(id) => s.open_routine(id),
-            Go::Group(id) => s.open_crew_page(CrewPage::Group { id: id.clone() }),
+            Go::Group(id) => s.open_group_here(id),
         }
     }
 }

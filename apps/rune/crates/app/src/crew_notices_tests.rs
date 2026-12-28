@@ -193,15 +193,14 @@ fn an_about_page_does_not_count_as_the_chat_it_covers() {
 }
 
 #[test]
-fn a_click_opens_the_member_from_code() {
+fn a_click_in_code_opens_the_member_there() {
     let mut s = waiting();
     s.open_crew_member("raka");
     s.switch_workspace(WorkspaceMode::Code);
     s.crew.member_chat = MemberChat::Idle;
     let sent = s.session.sync.sent.len();
     s.notification_clicked(&Target::Chat("crew-leo".into()).encode());
-    assert!(s.in_crew());
-    assert_eq!(s.crew.crew_page, CrewPage::Member { id: "leo".into() });
+    assert!(!s.in_crew());
     let opened: Vec<&Value> = s.session.sync.sent[sent..]
         .iter()
         .filter_map(|c| match c {
