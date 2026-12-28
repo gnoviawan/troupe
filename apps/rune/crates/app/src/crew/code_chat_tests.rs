@@ -205,14 +205,9 @@ fn what_they_did_is_open_where_the_work_is_only_to_read() {
 #[test]
 fn a_routines_chat_has_the_teammates_box_with_words_of_its_own() {
     for size in [DESKTOP, PHONE] {
-        let mut s = State::default();
-        crew::routine_chat_scene(&mut s);
-        let rt = runtime_with(s, size);
+        let rt = drawn(crew::routine_chat_scene, size);
         assert!(says(&rt, "Goes to Mia, in this chat") && !says(&rt, "You can only read this."));
-        let mut s = rt.state;
-        let closed = json!({"id": RUN, "agentId": "assistant", "status": "closed", "title": null, "activeTurn": false});
-        s.session.chat.acp.sessions.insert(RUN.into(), serde_json::from_value(closed).expect("a session"));
-        let rt = runtime_with(s, size);
+        let rt = drawn(crew::routine_chat_closed_scene, size);
         assert!(says(&rt, "This chat was closed. Write to go on.") && !says(&rt, "Mia's chat"));
     }
 }
@@ -277,15 +272,9 @@ fn a_phone_has_the_ways_of_the_card_in_the_headers_menu() {
 
 #[test]
 fn a_phone_says_over_the_chat_only_what_is_unusual() {
-    let asks = |mode: &str| {
-        let mut s = State::default();
-        crew::code_working_scene(&mut s);
-        let mia = s.crew.members.iter_mut().find(|m| m.id == "mia").expect("Mia");
-        mia.rest.insert("approvals".into(), json!(mode));
-        runtime_with(s, PHONE)
-    };
-    assert!(!present(&asks("ask"), "code-crew-card-state"));
-    let rt = asks("allowAll");
+    assert!(!present(&drawn(crew::code_working_scene, PHONE), "code-crew-card-state"));
+    let rt = drawn(crew::code_unasked_scene, PHONE);
+    assert!(says(&rt, "Without asking"));
     let line = here(&rt).into_iter().find(|e| e.key.as_deref() == Some("code-crew-card-state")).expect("the line").rect;
     assert!(line[3] <= 36.5, "one line: {line:?}");
 }

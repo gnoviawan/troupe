@@ -29,6 +29,7 @@ code-crew-rail 1440x900
 code-crew-rail-folded 1440x900
 code-crew-routine
 code-crew-settings
+code-crew-unasked
 code-crew-work
 code-crew-working
 crew-about
@@ -111,6 +112,7 @@ crew-chat-pictures
 crew-chat-remembered
 crew-chat-remembered-undone
 crew-chat-routine
+crew-chat-routine-closed
 crew-chat-routine-offer
 crew-chat-routine-on
 crew-done-alone

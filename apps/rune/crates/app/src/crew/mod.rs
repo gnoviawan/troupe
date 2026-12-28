@@ -10,7 +10,7 @@ pub(crate) mod address;
 mod address_scenes;
 pub use address_scenes::{
     chat_failed_scene, chat_opening_scene, chat_paused_scene, from_code_scene, new_hire_opening_scene, people_empty_scene,
-    people_menu_scene, routine_chat_scene, settings_list_scene, steps_menu_scene,
+    people_menu_scene, routine_chat_closed_scene, routine_chat_scene, settings_list_scene, steps_menu_scene,
 };
 mod apart;
 pub(crate) use apart::dock as apart_dock;
@@ -103,7 +103,7 @@ pub use code_home::code_layer;
 mod code_tab_scenes;
 pub use code_tab_scenes::{
     apps_from_code_scene, code_about_scene, code_activity_scene, code_approval_scene, code_folded_scene, code_initiative_scene,
-    code_palette_scene, code_routine_scene, code_settings_scene, code_working_scene,
+    code_palette_scene, code_routine_scene, code_settings_scene, code_unasked_scene, code_working_scene,
 };
 pub(crate) mod code_tabs;
 mod code_home_parts;
