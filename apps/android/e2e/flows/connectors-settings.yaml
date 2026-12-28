@@ -22,7 +22,7 @@ onFlowComplete:
 - assertVisible:
     text: "None"
     rightOf: "Connectors"
-    above: "Skills"
+    above: "Agents"
 - tapOn: "Connectors"
 - extendedWaitUntil:
     visible: "No connectors yet"
@@ -59,16 +59,18 @@ onFlowComplete:
     visible: "(?s).*Every agent here can use these\\..*"
     timeout: 10000
 - takeScreenshot: conns-list
-# The switch is the parent of its name; the name itself is never checked.
+# "checked" is on the parent of the switch's name. "checked: false" finds only the deepest node that is
+# not checked, which is the name and never the switch, so a switch that is off is one that is not on.
 - assertVisible:
     checked: true
     containsChild: "Use abmeter"
 - tapOn: "Use abmeter"
 - extendedWaitUntil:
-    visible:
-      checked: false
+    notVisible:
+      checked: true
       containsChild: "Use abmeter"
     timeout: 10000
+- assertVisible: "Use abmeter"
 - tapOn: "abmeter"
 - extendedWaitUntil:
     visible: "Address and keys"
@@ -81,10 +83,11 @@ onFlowComplete:
 - takeScreenshot: conns-removed
 - tapOn: "Undo"
 - extendedWaitUntil:
-    visible:
-      checked: false
-      containsChild: "Use abmeter"
+    visible: "Use abmeter"
     timeout: 10000
+- assertNotVisible:
+    checked: true
+    containsChild: "Use abmeter"
 
 - tapOn: "Add a connector"
 - tapOn: "Add with a link"
