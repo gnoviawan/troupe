@@ -10,7 +10,6 @@ use model::crew_posts::{HandOff, Kind, Post};
 use model::crew_rooms::{Cause, Turn, TurnState};
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
-use theme::icons as i;
 
 use super::group_transcript::Page;
 use super::handoffs::own_room;

@@ -115,6 +115,23 @@ fn the_strip_starts_where_the_chat_runs() {
 }
 
 #[test]
+fn the_strip_names_the_computer_shown() {
+    let mut s = empty_chat("/w/alpha");
+    crate::settings_troupe_connect_tests::with_remote_fleet_target(&mut s);
+    let host = troupe_protocol::ws::AuthHost {
+        id: "host-remote-3".into(),
+        display_name: "Cloud Box".into(),
+        public_spki: "spki".into(),
+        generation: 1,
+    };
+    s.remote_hosts.upsert_host(&host, &[], 1).unwrap();
+    assert_eq!(strip(&s).current_computer_label, "This computer");
+
+    s.host_switcher.active_host_id = "host-remote-3".into();
+    assert_eq!(strip(&s).current_computer_label, "Cloud Box");
+}
+
+#[test]
 fn picking_where_the_chat_already_runs_sends_in_place() {
     let mut s = empty_chat("/w/alpha");
     s.launch_workspace_act(&host(), WorkspaceAct::Mode(Mode::Existing));

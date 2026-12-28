@@ -23,6 +23,8 @@ mod document_tests;
 #[cfg(test)]
 mod fold_tests;
 #[cfg(test)]
+mod press_tests;
+#[cfg(test)]
 mod frontmatter_tests;
 #[cfg(test)]
 mod keymap_tests;
@@ -587,6 +589,7 @@ impl Editors {
     /// A press at char offset `at`; with `extend`, the selection grows to it.
     pub fn press(&mut self, path: &str, at: usize, extend: bool) {
         self.focused = Some(path.to_owned());
+        let at = self.docs.docs.get(path).map_or(at, |doc| doc.editor.whole_character(at));
         let anchor = match self.docs.docs.get(path) {
             Some(doc) if extend => doc.editor.selection().anchor,
             _ => at,
