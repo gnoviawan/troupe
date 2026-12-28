@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.chat.composer
 
+import dev.usetroupe.android.core.data.composer.ChatMention
 import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.composer.PendingAttachment
 import dev.usetroupe.android.core.data.workspace.AgentSkill
@@ -27,8 +28,42 @@ object MenuFakes {
     /** `c-attach`: the sheet over an idle chat. */
     val attachSheet = chat.copy(sheet = ComposerSheet.Add)
 
-    /** The sheet's search narrowed to one row. */
-    val attachSheetSearch = attachSheet.copy(assist = assist.copy(local = AssistLocal(sheetQuery = "comp")))
+    private val otherChats = listOf(
+        ChatMention("s-rate", "Rate limit the upload route", "api-server"),
+        ChatMention("s-dark", "Add dark mode to settings", "troupe-web"),
+        ChatMention("s-regex", "Quick question about regex", "Quick chat"),
+        ChatMention("s-login", "Fix the flaky login test", "troupe-web"),
+    )
+
+    /** `p-add`: what Studio has for a chat in troupe-web. */
+    val add = assist.copy(
+        computerName = "Studio",
+        chats = otherChats,
+        changed = listOf("src/pages/settings.tsx", "src/styles/theme.css", "src/ui/toggle.tsx").map { FileMention(it, "$root/$it") },
+        skills = listOf(
+            "review" to "Check a change before it lands",
+            "fix-ci" to "Find why a check failed and fix it",
+            "release-notes" to "Write notes from merged work",
+            "polish-ui" to "Spacing, type and motion pass",
+            "test-plan" to "List the cases worth testing",
+        ).map { (name, description) -> AgentSkill(name, description, "project", "$root/.agents/skills/$name/SKILL.md") },
+        commands = listOf(AvailableCommand("compact", "Make room in a long chat"), AvailableCommand("clear", "Start again with the same files")),
+    )
+
+    fun page(page: AddPage, query: String = "", of: ComposerAssist = add) = of.copy(local = AssistLocal(page = page, sheetQuery = query))
+
+    /** `p-mention` after a word: the files of the project, then the chats with it in their name. */
+    val addMentionFound = page(AddPage.Mention, "login").copy(files = FileSearch.Done("login", hits))
+
+    /** The `@` menu lists chats after the files. */
+    val mentionChats = typed("Why does @login", add.copy(files = FileSearch.Done("login", hits)))
+
+    /** Files, chats, skills with names that need more than the row has. */
+    val addLong = add.copy(
+        computerName = "thio-macbook-pro-16-in-the-back-office",
+        chats = listOf(ChatMention("s-long", "Move the billing webhook retries to the queue and keep the order of the events per customer", "internal-tools-and-dashboards-monorepo")),
+        changed = listOf("packages/very-long-package-name/src/components/settings/notification-preferences-form.stories.tsx").map { FileMention(it, "$root/$it") },
+    )
 
     val mentionResults = typed("Why does @login", assist.copy(files = FileSearch.Done("login", hits)))
 
@@ -72,8 +107,6 @@ object MenuFakes {
     /** New chat before Send: no session, so the `/` menu lists skills only. */
     val launcherSlash = PickerFakes.newChat.copy(recent = emptyList(), draft = ComposerDraft("/"), assist = launcherAssist)
 
-    val launcherAttachSheet = PickerFakes.newChat.copy(draft = ComposerDraft(), sheet = LauncherSheet.Add, assist = launcherAssist)
-
     val launcherMention = PickerFakes.newChat.copy(draft = ComposerDraft("Add a test for @login"), assist = launcherAssist.copy(files = FileSearch.Done("login", hits)))
 
     /** Chat v2 flow A: New chat in troupe-web on thio-desktop, Claude Code before Send. */
@@ -115,9 +148,6 @@ object MenuFakes {
 
     /** A quick chat has no folder: `@` says so instead of staying silent. */
     val mentionNoProject = start.copy(projectName = null, projectId = null, branch = null, draft = ComposerDraft("Look at @"), assist = startAssist.copy(projectName = null, canMention = false))
-
-    /** A4: the Add sheet over New chat (its recent photos come from the screenshot test). */
-    val a4AddSheet = start.copy(sheet = LauncherSheet.Add)
 
     /** A5: two photos and a file inside the composer card, Send lit. */
     val a5Ready = start.copy(

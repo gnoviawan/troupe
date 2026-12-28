@@ -7,8 +7,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.usetroupe.android.core.design.SectionLabel
 import dev.usetroupe.android.feature.hosts.AddHostScreen
 import dev.usetroupe.android.feature.hosts.BootLoadingScreen
 import dev.usetroupe.android.feature.hosts.ComputersScreen
@@ -21,6 +23,9 @@ import dev.usetroupe.android.feature.hosts.WelcomeScreen
 import dev.usetroupe.android.feature.hosts.openAppSettings
 import dev.usetroupe.android.feature.hosts.rememberCameraPermissionPrompt
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
+import dev.usetroupe.android.feature.settings.AllowPlainLanRow
+import dev.usetroupe.android.feature.settings.SettingsCopy
+import dev.usetroupe.android.feature.settings.SettingsEvent
 import dev.usetroupe.android.ui.HostsNav
 import dev.usetroupe.android.ui.HostsViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -94,7 +99,15 @@ internal fun HostsPage(app: NavScope, route: HostsRoute) {
         HostsRoute.ScanQr -> ScanPane(hosts, app.scanPreview)
         HostsRoute.Computers -> {
             val state by hosts.picker.collectAsStateWithLifecycle()
-            ComputersScreen(state, onBack = app.nav::pop) { hosts.onPicker(it) }
+            val settings by app.vms.settings.state.collectAsStateWithLifecycle()
+            ComputersScreen(
+                state,
+                onBack = app.nav::pop,
+                thisPhone = {
+                    SectionLabel(SettingsCopy.THIS_PHONE, top = 20.dp)
+                    AllowPlainLanRow(settings.allowCleartextDirect, { app.vms.settings.onEvent(SettingsEvent.AllowCleartextDirect(it)) })
+                },
+            ) { hosts.onPicker(it) }
         }
     }
 }

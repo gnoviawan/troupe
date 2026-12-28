@@ -1,10 +1,19 @@
-# Lane 9: rotate on Settings with a project name being edited. Pass: the page and the open field
+# Lane 9: rotate on a project's page with its name being edited. Pass: the page and the open sheet
 # survive the rotation (rotate.png).
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
 - runFlow: common/open-settings.yaml
-- tapOn: "Rename project"
+- tapOn: "Projects.*"
+- extendedWaitUntil:
+    visible: "alpha-app.*"
+    timeout: 10000
+- tapOn: "alpha-app.*"
+- extendedWaitUntil:
+    visible: "Folder.*"
+    timeout: 10000
+- waitForAnimationToEnd
+- tapOn: "Name.*"
 - extendedWaitUntil:
     visible: "Save"
     timeout: 10000
@@ -19,13 +28,17 @@ appId: ${APP_ID}
 - takeScreenshot: rotate
 - setOrientation: PORTRAIT
 - waitForAnimationToEnd
-- scrollUntilVisible:
-    element: "Cancel"
-    direction: DOWN
-    timeout: 15000
-- tapOn: "Cancel"
 - extendedWaitUntil:
     visible: "Rename project"
     timeout: 10000
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "Rename project"
+    timeout: 5000
+- assertVisible: "Folder.*"
 - takeScreenshot: rotate-portrait
+- back
+- waitForAnimationToEnd
+- back
+- waitForAnimationToEnd
 - back

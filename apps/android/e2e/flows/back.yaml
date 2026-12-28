@@ -8,5 +8,5 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Search chats"
     timeout: 10000
-- assertNotVisible: "Sign out"
+- assertNotVisible: "This phone"
 - takeScreenshot: back
