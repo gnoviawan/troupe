@@ -8,6 +8,7 @@ import dev.usetroupe.android.core.data.domain.PermissionCard
 import dev.usetroupe.android.core.data.domain.PromptError
 import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QuestionCard
+import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.SteerStage
 import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.SwitchOutcome
@@ -31,10 +32,15 @@ import dev.usetroupe.android.drafts.FileDraftStore
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.feature.chat.composer.AgentQuestion
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
+import dev.usetroupe.android.feature.chat.composer.QuestionEvent
+import dev.usetroupe.android.feature.chat.composer.QuestionStep
+import dev.usetroupe.android.feature.chat.composer.QuestionOption as UiQuestionOption
+import dev.usetroupe.android.feature.chat.composer.ownWords
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.session.LinkState
 import java.io.IOException
@@ -85,6 +91,7 @@ class NothingLostTest {
         private val journal: MutableSet<String> = mutableSetOf(),
         /** There is no computer yet. */
         away: Boolean = false,
+        private val questionOf: (QuestionCard) -> AgentQuestion = ChatMapping::question,
         val disk: Disk = Disk(FileDraftStore(temp.root, clock = { Fixtures.NOW }, io = main.dispatcher)),
     ) {
         /** What the connection sent by itself. */
@@ -96,7 +103,7 @@ class NothingLostTest {
         var chat = window()
             private set
 
-        private fun window() = ChatViewModel(sessions, InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, starts = launcher.starts, drafts = keeper)
+        private fun window() = ChatViewModel(sessions, InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, starts = launcher.starts, drafts = keeper, questionOf = questionOf)
 
         init {
             keeper.follow(sessions.workspace)
@@ -121,6 +128,7 @@ class NothingLostTest {
         val field get() = chat.composer.value.draft
         val homeField get() = launcher.state.value.draft.text
         val notice get() = chat.composer.value.notice as? ComposerNotice.TurnError
+        val card get() = chat.composer.value.question!!
         val queue get() = chat.composer.value.queue.map { it.summary }
         val sent get() = ws.submitted.map { it.third }
 
@@ -987,6 +995,121 @@ class NothingLostTest {
         assertEquals("The app was closed while your answer was on its way. The computer may have it already.", after.notice?.message)
     }
 
+    /** Two steps, both of which take words. */
+    private val twoSteps: (QuestionCard) -> AgentQuestion = { card ->
+        val choices = card.options.map { UiQuestionOption(it.value, it.label) }
+        AgentQuestion(card.questionId, listOf(QuestionStep(card.question, choices, allowFreeText = true), QuestionStep("And when?", emptyList(), allowFreeText = true)))
+    }
+
+    /** What is in the field of [chat] when the app starts again. */
+    private fun TestScope.afterAKill(app: App, chat: String = "c2"): String {
+        app.kill()
+        val after = App(this, computer("c2"))
+        after.open(chat)
+        after.passes()
+        return after.field.text.also { after.kill() }
+    }
+
+    @Test
+    fun aPickAndTypedWordsAreThereOnceAfterTheChatWasLeft() = runTest(main.dispatcher) {
+        val app = App(this, computer("c1", "c2"))
+        app.open("c2")
+        app.then { app.ws.asksInWords("c2") }
+        app.on(ComposerEvent.Question(QuestionEvent.Pick("b")))
+        app.on(ComposerEvent.DraftChanged(ComposerDraft("or neither")))
+        app.open("c1")
+        app.passes()
+        assertEquals("", app.field.text)
+        app.open("c2")
+        app.passes()
+        assertEquals(setOf("b"), app.card.steps.single().selected)
+        assertTrue(app.card.ownWords().isBlank)
+        assertEquals("or neither", app.field.text)
+        assertEquals(emptyList<Any>(), app.ws.questionAnswers)
+        assertEquals("or neither", afterAKill(app))
+    }
+
+    @Test
+    fun theWordsOfAStepAreInTheFieldAfterTheChatWasLeft() = runTest(main.dispatcher) {
+        val app = App(this, computer("c1", "c2"), questionOf = twoSteps)
+        app.open("c2")
+        app.then { app.ws.asksInWords("c2") }
+        app.send("the blue one")
+        assertEquals("the next step", 1, app.card.index)
+        assertEquals("the blue one", app.card.ownWords().text)
+        assertEquals("", app.field.text)
+        app.open("c1")
+        app.passes()
+        app.open("c2")
+        app.passes()
+        assertTrue(app.card.ownWords().isBlank)
+        assertEquals("the step that has no answer any more", 0, app.card.index)
+        assertEquals("the blue one", app.field.text)
+        assertEquals("the blue one", afterAKill(app))
+    }
+
+    @Test
+    fun anAnswerThatFailsLeavesTheWordsOfTheOtherStepsInTheCard() = runTest(main.dispatcher) {
+        val app = App(this, computer("c2").apply { questionResult = QuestionResult.Failed(null, "timeout") }, questionOf = twoSteps)
+        app.open("c2")
+        app.then { app.ws.asksInWords("c2") }
+        app.send("the blue one")
+        app.send("tomorrow")
+        app.passes()
+        assertEquals("tomorrow", app.field.text)
+        assertEquals("the blue one", app.card.ownWords().text)
+        assertEquals("each is there once", "the blue one\ntomorrow", afterAKill(app))
+    }
+
+    @Test
+    fun anAnswerThatFailedGoesOutWholeTheNextTime() = runTest(main.dispatcher) {
+        val app = App(this, computer("c2").apply { questionResult = QuestionResult.Failed(null, "timeout") }, questionOf = twoSteps)
+        app.open("c2")
+        app.then { app.ws.asksInWords("c2") }
+        app.send("the blue one")
+        app.send("tomorrow")
+        app.passes()
+        app.ws.questionResult = QuestionResult.Answered
+        app.on(ComposerEvent.Send)
+        app.passes()
+        assertEquals("q-1" to listOf("the blue one", "tomorrow"), app.ws.questionAnswers.last())
+        assertEquals("", app.field.text)
+        assertEquals("the computer has it", "", afterAKill(app))
+    }
+
+    @Test
+    fun anAnswerThatFailsAfterTheChatWasLeftIsAllInTheField() = runTest(main.dispatcher) {
+        val answer = CompletableDeferred<Unit>()
+        val app = App(this, computer("c1", "c2").apply { questionResult = QuestionResult.Failed(null, "timeout"); replies = answer }, questionOf = twoSteps)
+        app.open("c2")
+        app.then { app.ws.asksInWords("c2") }
+        app.send("the blue one")
+        app.send("tomorrow")
+        app.open("c1")
+        app.then { answer.complete(Unit) }
+        app.passes()
+        assertEquals("", app.field.text)
+        app.open("c2")
+        app.passes()
+        assertEquals("the blue one\ntomorrow", app.field.text)
+        assertTrue(app.card.ownWords().isBlank)
+        assertFalse(app.card.submitting)
+        assertEquals("the blue one\ntomorrow", afterAKill(app))
+    }
+
+    @Test
+    fun aPickTakesThePlaceOfTheWordsOfItsStep() = runTest(main.dispatcher) {
+        val app = App(this, computer("c2"), questionOf = twoSteps)
+        app.open("c2")
+        app.then { app.ws.asksInWords("c2") }
+        app.send("the blue one")
+        app.on(ComposerEvent.Question(QuestionEvent.Page(0)))
+        app.on(ComposerEvent.Question(QuestionEvent.Pick("b")))
+        app.passes()
+        assertTrue(app.card.ownWords().isBlank)
+        assertEquals("", afterAKill(app))
+    }
+
     @Test
     fun anAnswerTheComputerTookIsForgotten() = runTest(main.dispatcher) {
         val before = App(this, computer("c2"))
@@ -1070,7 +1193,7 @@ class NothingLostTest {
     /** The agent of [chat] asks something that is answered in the person's own words. */
     private fun FakeWorkspace.asksInWords(chat: String) {
         val flow = transcriptOf(chat)
-        val card = QuestionCard("q-1", SessionId(chat), AgentId("agent-1"), "Which one?", listOf(QuestionOption("a", "A"))).copy(allowFreeText = true)
+        val card = QuestionCard("q-1", SessionId(chat), AgentId("agent-1"), "Which one?", listOf(QuestionOption("a", "A"), QuestionOption("b", "B"))).copy(allowFreeText = true)
         flow.value = flow.value.copy(pendingQuestions = listOf(card))
     }
 

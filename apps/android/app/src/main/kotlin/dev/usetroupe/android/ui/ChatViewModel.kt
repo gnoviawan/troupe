@@ -32,6 +32,7 @@ import dev.usetroupe.android.core.data.domain.PermissionResult
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.PromptError
 import dev.usetroupe.android.core.data.domain.PromptState
+import dev.usetroupe.android.core.data.domain.QuestionCard
 import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
@@ -85,6 +86,7 @@ import dev.usetroupe.android.feature.chat.composer.answerInOwnWords
 import dev.usetroupe.android.feature.chat.composer.answers
 import dev.usetroupe.android.feature.chat.composer.ownWords
 import dev.usetroupe.android.feature.chat.composer.reduce
+import dev.usetroupe.android.feature.chat.composer.withoutOwnWords
 import dev.usetroupe.android.feature.chat.connectors.ConnectorEvent
 import dev.usetroupe.android.feature.chat.transcript.ChatPhase
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
@@ -216,8 +218,8 @@ private data class ComposerLocal(
     val openError: String? = null,
     val localError: String? = null,
     val localErrorTitle: String = ChatViewModel.SEND_FAILED,
-    /** The open question's picks, paging and submit state; the wire card only says what was asked. */
-    val question: AgentQuestion? = null,
+    /** The picks, paging and submit state of each question by its request, also of a chat that was left; the wire card only says what was asked. */
+    val questions: Map<String, AgentQuestion> = emptyMap(),
     /** The open elicitation's answers so far and its submit state. */
     val elicitation: ElicitationForm? = null,
     /** The open install request with what was typed into it. */
@@ -271,6 +273,8 @@ private data class ComposerLocal(
     fun answersAgain(): ComposerLocal =
         if (ChatViewModel.QUESTION_FAILED == localErrorTitle || ChatViewModel.QUESTION_FAILED == localError) copy(localError = null) else this
 }
+
+private fun Map<String, AgentQuestion>.with(question: AgentQuestion?) = if (question == null) this else this + (question.requestId to question)
 
 /** The work surface state this device owns: which diffs the user opened, stops in flight. */
 private data class WorkLocal(
@@ -385,6 +389,8 @@ class ChatViewModel(
     /** The shown computer's name, for the row of its files and chats. */
     computerName: Flow<String?> = flowOf(null),
     private val connectors: ConnectorsViewModel? = null,
+    /** The card of a question. A computer's question has one step today; a test asks several. */
+    private val questionOf: (QuestionCard) -> AgentQuestion = ChatMapping::question,
     project: (TranscriptModel) -> WorkProjection = WorkMapping::project,
 ) : ViewModel() {
     private val outbox = drafts?.outbox
@@ -858,7 +864,7 @@ class ChatViewModel(
         chatId.value = id
         val back = id?.let { returned.remove(it) }
         val kept = if (continuing) local.value else with(local.value) {
-            ComposerLocal(dismissedError = id?.let(refused::get), permissionsSent = permissionsSent, answering = answering, installsSeen = installsSeen, notStopped = notStopped)
+            ComposerLocal(dismissedError = id?.let(refused::get), permissionsSent = permissionsSent, answering = answering, questions = questions, installsSeen = installsSeen, notStopped = notStopped)
         }
         local.value = if (back == null) kept else kept.with(back)
         workLocal.update { it.copy(stopping = emptySet()) }
@@ -900,11 +906,21 @@ class ChatViewModel(
         }
     }
 
-    /** The words typed for some of [chat]'s questions, but not sent, are its draft again: the card forgets them. */
+    /**
+     * [chat] is left. The words typed for its questions, but not sent, are its draft again, and the cards keep
+     * only the picks. So no card of another chat has such words: all there are belong to [chat].
+     */
     private fun leaveQuestion(chat: String) {
-        val question = local.value.question?.takeIf { !it.submitting } ?: return
-        outbox?.giveBack(chat, Outbox.answerTo(question.requestId), question.ownWords())
+        for (question in local.value.questions.values) {
+            val words = question.ownWords()
+            if (question.submitting || words.isBlank || outbox?.giveBack(chat, Outbox.answerTo(question.requestId), words) != true) continue
+            local.update { it.copy(questions = it.questions.with(question.withoutOwnWords())) }
+        }
     }
+
+    /** On the disk is what [question] holds of its person's own words, for the moment the app ends. */
+    private fun keepAnswer(ws: HostWorkspace, id: SessionId, question: AgentQuestion) =
+        outbox?.answer(ws, id, question.requestId, question.ownWords()) ?: Unit
 
     /**
      * Moves to [forward], the session this chat continues in. Skips a session already followed (a
@@ -1090,7 +1106,7 @@ class ChatViewModel(
                     else -> l.openError
                 },
                 localError = if (event == ComposerEvent.DismissError) null else l.localError,
-                question = next.question ?: l.question,
+                questions = l.questions.with(next.question),
                 elicitation = next.elicitation ?: l.elicitation,
                 install = next.install ?: l.install,
                 installGone = l.installGone?.takeIf { event != ComposerEvent.CloseOutcome(it.requestId) },
@@ -1108,12 +1124,12 @@ class ChatViewModel(
                 val ownWords = current.question?.takeIf { !local.value.draft.meant && current.permission == null && current.draft.attachments.isEmpty() }?.answerInOwnWords(current.draft.readableText())
                 when {
                     ownWords != null -> {
-                        outbox?.put(ws, id, Outbox.answerTo(ownWords.question.requestId), ownWords.question.ownWords())
+                        keepAnswer(ws, id, ownWords.question)
                         leaveComposer(ws, id, current.draft)
                         if (ownWords.submit) {
-                            onQuestion(ws, id, ownWords.question, QuestionEvent.Submit, typed = true)
+                            onQuestion(ws, id, ownWords.question, QuestionEvent.Submit, typed = current.draft)
                         } else {
-                            local.update { it.copy(question = ownWords.question) }
+                            local.update { it.copy(questions = it.questions.with(ownWords.question)) }
                         }
                     }
                     // A request that waits is answered with its buttons then.
@@ -1278,23 +1294,30 @@ class ChatViewModel(
 
     /**
      * Submit sends every step's answers in one `answer_question`; Cancel sends none (`questions.rs`). When that
-     * fails, what was [typed] is in the question again, or back in the field when the question does not hold it any more.
+     * fails, [typed] is back in the field and not in the question, where nobody would see it. The question keeps
+     * the words of its other steps while it is on the screen.
      */
-    private fun onQuestion(ws: HostWorkspace, id: SessionId, question: AgentQuestion, event: QuestionEvent, typed: Boolean = false) {
+    private fun onQuestion(ws: HostWorkspace, id: SessionId, question: AgentQuestion, event: QuestionEvent, typed: ComposerDraft? = null) {
         val values = when (event) {
             QuestionEvent.Submit -> question.steps.flatMap { it.answers() }
             QuestionEvent.Cancel -> null
-            else -> return
+            // A pick or a skip can take the place of words.
+            else -> return if (question.submitting) Unit else keepAnswer(ws, id, question)
         }
-        local.update { it.answersAgain().copy(question = question.copy(submitting = true)) }
+        local.update { it.answersAgain().copy(questions = it.questions.with(question.copy(submitting = true))) }
         viewModelScope.launch {
-            val card = transcriptModel()?.pendingQuestions?.firstOrNull { it.questionId == question.requestId }
-            val result = ws.answerQuestion(question.requestId, card?.agentId ?: ws.agentFor(id), values)
+            val asked = transcriptModel()?.pendingQuestions?.firstOrNull { it.questionId == question.requestId }
+            val result = ws.answerQuestion(question.requestId, asked?.agentId ?: ws.agentFor(id), values)
             if (result is QuestionResult.Failed) {
-                val held = local.value.question?.takeIf { it.requestId == question.requestId && it.submitting }
-                if (held != null) local.update { it.copy(question = held.copy(submitting = false)) }
-                val words = question.ownWords().takeIf { typed && held == null }
+                val card = (local.value.questions[question.requestId] ?: question).copy(submitting = false)
+                val others = if (typed == null) card else card.reduce(QuestionEvent.OtherTextChanged(""))
+                val shows = shows(id.value)
+                // A chat that was left has them all in its draft ([leaveQuestion]).
+                val words = if (shows) typed else others.ownWords().let { if (it.isBlank) typed else it.backBefore(typed ?: ComposerDraft()) }
+                val left = if (shows) others else others.withoutOwnWords()
+                local.update { it.copy(questions = it.questions.with(left)) }
                 giveBack(id.value, Returned(QUESTION_FAILED, result.message ?: TRY_AGAIN, words), TurnId(Outbox.answerTo(question.requestId)))
+                if (shows) keepAnswer(ws, id, left)
             } else {
                 outbox?.done(Outbox.answerTo(question.requestId))
             }
@@ -1461,8 +1484,7 @@ class ChatViewModel(
         val words = back.draft
         if (sent != null && words != null && outbox != null) {
             val returns = back.copy(draft = words.copy(meant = back.title == SEND_FAILED))
-            val shown = (local.value.draftOf as? DraftKey.Chat)?.chatId
-            if (id == chatId.value && id == shown) {
+            if (shows(id)) {
                 local.update { it.with(returns) }
                 keepOwn()
                 return outbox.returned(sent.value)
@@ -1473,6 +1495,10 @@ class ChatViewModel(
         val before = returned[id]?.draft
         returned[id] = if (before == null) back else back.copy(draft = back.draft?.let(before::backBefore) ?: before)
     }
+
+    /** The field on the screen is the one of the chat [id]. */
+    private fun shows(id: String): Boolean =
+        id == chatId.value && (outbox == null || (local.value.draftOf as? DraftKey.Chat)?.chatId == id)
 
     /** What the field holds is on its way to the disk, ahead of all that is asked for after it. */
     private fun keepOwn() = local.value.run { if (draftOf != null) drafts?.keep(draftOf, own) }
@@ -1789,7 +1815,7 @@ class ChatViewModel(
             queue = ChatMapping.queue(i.prompt, i.reading, i.held),
             permission = permission,
             question = i.model?.pendingQuestions?.firstOrNull()?.let { card ->
-                l.question?.takeIf { it.requestId == card.questionId } ?: ChatMapping.question(card)
+                l.questions[card.questionId] ?: questionOf(card)
             },
             elicitation = i.model?.pendingElicitations?.firstOrNull()?.let { card ->
                 l.elicitation?.takeIf { it.requestId == card.requestId } ?: ChatMapping.elicitation(card)

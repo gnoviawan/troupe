@@ -164,6 +164,14 @@ class Outbox internal constructor(
         onScreen += id
     }
 
+    /** [words] are all that the card of the question [requestId] holds of its person's own words now. */
+    fun answer(ws: HostWorkspace, chat: SessionId, requestId: String, words: ComposerDraft) {
+        val id = answerTo(requestId)
+        if (words.isBlank) return done(id)
+        put(ws, chat, id, words)
+        drafts.keep(DraftKey.Sent(ws.hostId, chat.value, id), words)
+    }
+
     /** The first message of a new chat, kept as [start] until now, is the chat's. Returns once that is on the disk. */
     suspend fun started(ws: HostWorkspace, start: DraftKey.Start, chat: SessionId, id: String, words: ComposerDraft) {
         put(ws, chat, id, words)

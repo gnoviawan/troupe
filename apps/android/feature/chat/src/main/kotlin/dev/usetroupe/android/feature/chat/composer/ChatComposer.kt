@@ -13,7 +13,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.feature.chat.transcript.EditMessageLabel
@@ -66,7 +65,6 @@ fun ChatComposer(
             ViewOnlyComposer(viewOnly, onEvent)
             return@Box
         }
-        val inputFocus = remember { FocusRequester() }
         val asking = state.asking
         // Send answers what waits, so it is no quicker with a new request than the buttons of that are.
         val clock = remember(asking?.requestId) { ButtonsClock() }
@@ -79,9 +77,8 @@ fun ChatComposer(
             },
             editor = editor,
             voice = voice,
-            focusRequester = inputFocus,
             opening = opening,
-            tray = composerTray(state, waiting(state, clock, onEvent, onOwnWords = { inputFocus.requestFocus() }), dock, onEvent),
+            tray = composerTray(state, waiting(state, clock, onEvent), dock, onEvent),
             band = {
                 (state.notice as? ComposerNotice.Stopped)?.let { StoppedDock(it, onEvent) }
                 if (state.editing) EditMessageLabel(onCancel = { onEvent(ComposerEvent.CancelEdit) }, modifier = Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp))
@@ -94,7 +91,7 @@ fun ChatComposer(
  * What the agent waits on, one at a time: the next one shows once this one is answered. Each is keyed by its
  * request, so nothing of it (how far it was scrolled, when it came) goes over to the next.
  */
-private fun waiting(state: ComposerUiState, clock: ButtonsClock, onEvent: (ComposerEvent) -> Unit, onOwnWords: () -> Unit): (@Composable () -> Unit)? {
+private fun waiting(state: ComposerUiState, clock: ButtonsClock, onEvent: (ComposerEvent) -> Unit): (@Composable () -> Unit)? {
     val typing = !state.draft.isBlank
     val permission = state.permission
     val question = state.question
@@ -104,7 +101,7 @@ private fun waiting(state: ComposerUiState, clock: ButtonsClock, onEvent: (Compo
     return when {
         permission != null -> tray(permission.requestId, clock) { PermissionPrompt(permission, onEvent, state.project, typing) }
         question != null -> tray(question.requestId, clock) {
-            QuestionPanel(question, onEvent = { onEvent(ComposerEvent.Question(it)) }, onOwnWords = onOwnWords, typing = typing)
+            QuestionPanel(if (typing) question.inOwnWords() else question, onEvent = { onEvent(ComposerEvent.Question(it)) }, typing = typing)
         }
         form != null -> tray(form.requestId, clock) { ElicitationPrompt(form, onEvent = { onEvent(ComposerEvent.Elicitation(it)) }, typing = typing) }
         install != null -> tray(install.requestId, clock) { InstallPrompt(install, onEvent, typing) }
@@ -150,7 +147,7 @@ private fun ComposerCardEvent.toChat(): ComposerEvent = when (this) {
     is ComposerCardEvent.Picker -> ComposerEvent.Picker(event)
 }
 
-/** The composer's sheets and dialogs. Place last in a full-screen Box so they cover the screen. */
+/** The composer's sheets and dialogs. */
 @Composable
 fun ComposerOverlays(state: ComposerUiState, onEvent: (ComposerEvent) -> Unit) {
     ComposerSheets(
