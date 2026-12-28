@@ -628,7 +628,9 @@ fn the_changes_of_notes_keep_every_field() {
 #[test]
 fn the_skills_of_members_keep_every_field() {
     let watch = fixtures("ws-watch.json");
-    round_trip::<CrewSkills>("the skills", &watch["crew.skills.state"]["state"]);
+    let skills = &watch["crew.skills.state"]["state"];
+    let skills = round_trip::<CrewSkills>("the skills", skills);
+    assert_eq!(skills.members[1].read_only, Some(true));
     round_trip::<CrewSkills>("later skills", &watch["crew.skills.delta"]["delta"]);
 
     let requests = fixtures("ws-request.json");
@@ -638,13 +640,15 @@ fn the_skills_of_members_keep_every_field() {
     round_trip::<CrewSkillSetPayload>("set", request("crew_skill_set"));
     round_trip::<CrewSkillAnswerPayload>("answer", request("crew_skill_answer"));
     round_trip::<CrewSkillUndoPayload>("undo", request("crew_skill_undo"));
-    round_trip::<CrewSkillFilePayload>("file", request("crew_skill_file"));
+    let file = round_trip::<CrewSkillFilePayload>("file", request("crew_skill_file"));
     round_trip::<CrewSkillPayload>("delete", request("crew_skill_delete"));
 
     let replies = fixtures("ws-reply.json");
     let reply = |name: &str| &replies[name]["payload"];
     round_trip::<CrewSkillDetail>("a skill", reply("crew_skill_get"));
-    round_trip::<CrewSkillDetail>("a file", reply("crew_skill_get.file_changed"));
+    let changed = reply("crew_skill_get.file_changed");
+    let changed = round_trip::<CrewSkillDetail>("a file", changed);
+    assert!(file.seen.is_some() && file.seen == changed.file_hash);
     round_trip::<CrewSkillDetail>("a written skill", reply("crew_skill_write"));
     round_trip::<CrewMemberSkills>("a member", reply("crew_skill_set"));
     round_trip::<CrewSkillOffer>("an answered offer", reply("crew_skill_answer"));
