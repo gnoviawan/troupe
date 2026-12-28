@@ -194,7 +194,7 @@ class DecisionRoomTest {
     private fun lines(count: Int) = List(count) { "echo \"line ${it + 1} of a script\" >> build/report.txt" }.joinToString("\n")
 
     private val answers = listOf("Allow once", "Always", "Reject")
-    private val oneLine = listOf("decision-command", "decision-brief")
+    private val oneLine = listOf("decision-command", "decision-brief", "decision-least")
     private val send = listOf("Send message")
     private val failed = listOf("Retry", "Details", "Dismiss error", "Cancel turn")
     private val typed = ComposerDraft("Only check the pages I changed")
@@ -297,7 +297,7 @@ class DecisionRoomTest {
     fun aShortRoomShowsTheFirstLineAndOpensTheRest() {
         room = Room(360, 300, 1f, keyboard = false)
         val brief = "$RUN Show all 37 lines: echo \"line 1 of a script\""
-        ask = Ask("37 lines", command("short", lines(37)), answers + brief, shows = listOf("decision-brief"), question = RUN)
+        ask = Ask("37 lines", command("short", lines(37)), answers + brief, shows = listOf("decision-least"), question = RUN)
         chat()
         assertEquals(emptyList<String>(), problems())
     }

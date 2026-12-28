@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -49,6 +50,7 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.fadeEnd
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
+import dev.usetroupe.android.feature.chat.transcript.cards.visible
 
 /** The reject button: an option's id, or null to cancel the request when the agent offered no reject. */
 @Immutable
@@ -93,6 +95,7 @@ fun askingLine(request: PermissionRequest, project: String?): String? {
 }
 
 private const val REJECT = "Reject"
+private const val SENDING = "Sending…"
 private const val BROWSER_ALLOW = "Allow"
 private const val BROWSER_DENY = "Not now"
 
@@ -126,21 +129,28 @@ internal fun PermissionPrompt(request: PermissionRequest, onEvent: (ComposerEven
         else -> askingLine(request, project)
     }
     val showAll = { onEvent(ComposerEvent.ShowCommand(request.requestId)) }
+    val words = remember(request.toolTitle) { commandToRead(request.toolTitle) }
     DecisionCard(
         tag = "decision-card",
         bodyMax = if (browser) CardBodyMax else with(LocalDensity.current) { (lineOf(command) * COMMAND_LINES).toDp() },
         folded = typing,
-        title = { DecisionTitle(request.tool.question) },
+        title = { if (!browser) DecisionTitle(request.tool.question) },
         note = { note?.let { DecisionNote(it) } },
-        more = { if (!browser) ShowAllRow(showAllLabel(request.toolTitle), showAll) },
-        brief = { if (!browser) FoldedCommand(request.toolTitle, showAll) },
+        more = { if (!browser) ShowAllRow(showAllLabel(words), showAll) },
+        brief = { if (!browser) FoldedCommand(words, showAll) },
+        least = { if (!browser) QuestionAndCommand(request.tool.question, words, showAll) },
         buttons = { PermissionButtons(request, onEvent, typing) },
     ) {
         if (browser) {
-            ScrollBox(maxHeight = Dp.Unspecified) { DecisionNote(BROWSER_WHY, Modifier.padding(DecisionSides)) }
+            ScrollBox(maxHeight = Dp.Unspecified) {
+                Column(Modifier.padding(DecisionSides)) {
+                    DecisionTitle(request.tool.question)
+                    DecisionNote(BROWSER_WHY, Modifier.padding(top = 9.dp))
+                }
+            }
         } else {
             ScrollBox(Modifier.fillMaxWidth().padding(DecisionSides).testTag("decision-command"), maxHeight = Dp.Unspecified) {
-                Text(request.toolTitle, style = command, color = TroupeTheme.colors.foreground)
+                Text(words, style = command, color = TroupeTheme.colors.foreground)
             }
         }
     }
@@ -162,11 +172,19 @@ private fun ShowAllRow(label: String, onClick: () -> Unit) {
     }
 }
 
+/**
+ * What runs, with each character that shows nothing or turns the text around as its code: what is read here is
+ * what is allowed. A tab stays one.
+ */
+internal fun commandToRead(command: String): String = command.split('\t').joinToString("\t") { visible(it) }
+
+private fun firstLine(command: String) = command.trim().lineSequence().first().take(120)
+
 /** The command in one row: its first line, how many there are, and all of them on a tap. */
 @Composable
 private fun FoldedCommand(command: String, onClick: () -> Unit) {
     val colors = TroupeTheme.colors
-    val first = command.trim().lineSequence().first().take(120)
+    val first = firstLine(command)
     val lines = command.lineCount()
     Row(
         Modifier
@@ -192,6 +210,37 @@ private fun FoldedCommand(command: String, onClick: () -> Unit) {
     }
 }
 
+/** [FoldedCommand] with the question over it, for a room that has one row for the two: no Allow without what it is for. */
+@Composable
+private fun QuestionAndCommand(question: String, command: String, onClick: () -> Unit) {
+    val colors = TroupeTheme.colors
+    val first = firstLine(command)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
+            .testTag("decision-least")
+            .clearAndSetSemantics { contentDescription = "$question ${showAllLabel(command)}: $first" },
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(question, style = TroupeTheme.typography.listSecond, color = colors.secondaryForeground, maxLines = 1)
+            Text(
+                first,
+                style = TroupeTheme.typography.command,
+                color = colors.foreground,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
+                modifier = Modifier.fillMaxWidth().fadeEnd(),
+            )
+        }
+        Icon(TroupeIcons.Maximize2, contentDescription = null, tint = colors.secondaryForeground, modifier = Modifier.size(16.dp))
+    }
+}
+
 private fun String.lineCount() = trimEnd('\n').count { it == '\n' } + 1
 
 /** "Show all 37 lines", or "Show it all" for one long line. */
@@ -202,7 +251,8 @@ internal fun showAllLabel(command: String): String {
 
 /**
  * The primary, Always and Reject, then any other option on a line of its own. The others scroll when the
- * screen has no room for all of them. With [typing] none of them is blue: Send is.
+ * screen has no room for all of them. With [typing] none of them is blue: Send is. Once one is chosen
+ * ([PermissionRequest.sent]) it says so, and none can be tapped until the computer has the answer.
  */
 @Composable
 internal fun PermissionButtons(request: PermissionRequest, onEvent: (ComposerEvent) -> Unit, typing: Boolean = false) {
@@ -214,13 +264,17 @@ internal fun PermissionButtons(request: PermissionRequest, onEvent: (ComposerEve
         if (!option.needsConfirm()) return answer(option.optionId)
         gate.open { onEvent(ComposerEvent.AskAlways(request.requestId, option.optionId, option.name, request.toolTitle)) }
     }
+    val sent = request.sent
+    fun label(optionId: String?, name: String) = if (sent != null && sent.optionId == optionId) SENDING else name
     // Consent to a browser is Allow or Not now; the standing grant is the quieter line.
     val quiet = if (browser) listOfNotNull(layout.always) + layout.quiet else layout.quiet
     Column {
         ButtonRow(Modifier.semantics { contentDescription = "Permission options" }) {
-            layout.primary?.let { DecisionButton(if (browser) BROWSER_ALLOW else it.name, primary = !typing) { pick(it) } }
-            layout.always?.takeIf { !browser }?.let { DecisionButton(ALWAYS_LABEL) { pick(it) } }
-            DecisionButton(if (browser) BROWSER_DENY else layout.reject.label) { answer(layout.reject.optionId) }
+            layout.primary?.let { DecisionButton(label(it.optionId, if (browser) BROWSER_ALLOW else it.name), primary = !typing, enabled = sent == null) { pick(it) } }
+            layout.always?.takeIf { !browser }?.let { DecisionButton(label(it.optionId, ALWAYS_LABEL), enabled = sent == null) { pick(it) } }
+            DecisionButton(label(layout.reject.optionId, if (browser) BROWSER_DENY else layout.reject.label), enabled = sent == null) {
+                answer(layout.reject.optionId)
+            }
         }
         if (quiet.isNotEmpty()) {
             Column(
@@ -228,7 +282,14 @@ internal fun PermissionButtons(request: PermissionRequest, onEvent: (ComposerEve
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 quiet.forEach { option ->
-                    TroupeButton(option.name, { pick(option) }, Modifier.fillMaxWidth(), TroupeButtonVariant.Ghost, TroupeButtonSize.Phone)
+                    TroupeButton(
+                        text = visible(label(option.optionId, option.name)),
+                        onClick = { pick(option) },
+                        modifier = Modifier.fillMaxWidth(),
+                        variant = TroupeButtonVariant.Ghost,
+                        size = TroupeButtonSize.Phone,
+                        enabled = sent == null,
+                    )
                 }
             }
         }
@@ -250,7 +311,7 @@ internal fun CommandSheet(request: PermissionRequest, onEvent: (ComposerEvent) -
     ) {
         val about = listOfNotNull(folder?.let { "in $it" }, if (lines > 1) "$lines lines" else null)
         if (about.isNotEmpty()) DecisionNote(about.joinToString(", "), Modifier.padding(start = 4.dp))
-        NumberedLines(request.toolTitle)
+        NumberedLines(remember(request.toolTitle) { commandToRead(request.toolTitle) })
     }
 }
 
@@ -278,7 +339,7 @@ internal fun AlwaysAllowSheet(confirm: ComposerSheet.ConfirmAlways, agentName: S
             Modifier.fillMaxWidth().padding(bottom = 12.dp).background(TroupeTheme.colors.muted, WellShape).padding(horizontal = 14.dp, vertical = 12.dp),
             maxHeight = 156.dp,
         ) {
-            Text(confirm.scope, style = TroupeTheme.typography.command, color = TroupeTheme.colors.foreground)
+            Text(remember(confirm.scope) { commandToRead(confirm.scope) }, style = TroupeTheme.typography.command, color = TroupeTheme.colors.foreground)
         }
     }
 }

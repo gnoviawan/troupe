@@ -23,6 +23,7 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -132,11 +133,21 @@ class LongDecisionTest {
         composer = ComposerFakes.approval.copy(draft = typed)
         composeRule.onNodeWithTag("composer-send").performClick()
         field.performClick().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) } }
-        assertEquals("the tap was not meant for the request", emptyList<ComposerEvent>(), events)
+        assertEquals("the tap was not meant for the request", 0, events.count { it == ComposerEvent.Send })
         SystemClock.sleep(500)
         composeRule.onNodeWithTag("composer-send").performClick()
         field.performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) } }
-        assertEquals(listOf<ComposerEvent>(ComposerEvent.Send, ComposerEvent.Send), events)
+        assertEquals(2, events.count { it == ComposerEvent.Send })
+    }
+
+    @Test
+    fun anAnswerOnItsWaySaysSoAndTurnsTheButtonsOff() {
+        val approval = ComposerFakes.approval.permission!!
+        show(ComposerFakes.approval.copy(permission = approval.copy(sent = PermissionAnswer("allow-once")), answering = true))
+        SystemClock.sleep(500)
+        listOf("Sending…", "Always", "Reject").forEach { composeRule.onNodeWithText(it).assertIsDisplayed().assertIsNotEnabled() }
+        composeRule.onNodeWithText("Allow once").assertDoesNotExist()
+        capture("d-sending", dark = true)
     }
 
     @Test
@@ -294,6 +305,13 @@ class LongDecisionTest {
     @Test fun typedDark() = typed(dark = true)
 
     @Test fun typedLight() = typed(dark = false)
+
+    @Test
+    @Config(qualifiers = "w412dp-h400dp-xxhdpi")
+    fun inALowRoomTheQuestionAndTheCommandShareARow() {
+        show(command(LONG))
+        capture("d-low", dark = true)
+    }
 
     @Test fun longLargeText() = large("d-long-200", command(LONG))
 

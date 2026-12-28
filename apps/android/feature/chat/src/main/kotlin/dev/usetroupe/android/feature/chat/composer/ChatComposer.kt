@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -63,9 +64,15 @@ fun ChatComposer(
             return@Box
         }
         val inputFocus = remember { FocusRequester() }
+        val asking = state.asking
+        // Send answers what waits, so it is no quicker with a new request than the buttons of that are.
+        val gate = asking?.let { rememberAnswerGate(it.requestId, it.guardMs) }
         Composer(
             state = state.card(),
-            onEvent = { onEvent(it.toChat()) },
+            onEvent = { event ->
+                val send = { onEvent(event.toChat()) }
+                if (gate != null && event == ComposerCardEvent.Submit) gate.open(send) else send()
+            },
             editor = editor,
             voice = voice,
             focusRequester = inputFocus,
@@ -96,18 +103,30 @@ private fun waiting(state: ComposerUiState, onEvent: (ComposerEvent) -> Unit, on
     val install = state.install
     val outcome = state.installOutcome
     return when {
-        permission != null -> tray { key(permission.requestId) { PermissionPrompt(permission, onEvent, state.project, typing) } }
-        question != null -> tray {
-            key(question.requestId) { QuestionPanel(question, onEvent = { onEvent(ComposerEvent.Question(it)) }, onOwnWords = onOwnWords, typing = typing) }
+        permission != null -> tray(permission.requestId) { PermissionPrompt(permission, onEvent, state.project, typing) }
+        question != null -> tray(question.requestId) {
+            QuestionPanel(question, onEvent = { onEvent(ComposerEvent.Question(it)) }, onOwnWords = onOwnWords, typing = typing)
         }
-        form != null -> tray { key(form.requestId) { ElicitationPrompt(form, onEvent = { onEvent(ComposerEvent.Elicitation(it)) }, typing = typing) } }
-        install != null -> tray { key(install.requestId) { InstallPrompt(install, onEvent, typing) } }
-        outcome != null -> tray { key(outcome.requestId) { InstallOutcomeCard(outcome) { onEvent(ComposerEvent.CloseOutcome(outcome.requestId)) } } }
+        form != null -> tray(form.requestId) { ElicitationPrompt(form, onEvent = { onEvent(ComposerEvent.Elicitation(it)) }, typing = typing) }
+        install != null -> tray(install.requestId) { InstallPrompt(install, onEvent, typing) }
+        outcome != null -> tray(outcome.requestId) { InstallOutcomeCard(outcome) { onEvent(ComposerEvent.CloseOutcome(outcome.requestId)) } }
         else -> null
     }
 }
 
-private fun tray(content: @Composable () -> Unit) = content
+private fun tray(request: String, content: @Composable () -> Unit): @Composable () -> Unit = {
+    key(request) { CompositionLocalProvider(LocalButtonsClock provides remember { ButtonsClock() }, content = content) }
+}
+
+private class Asking(val requestId: String, val guardMs: Long)
+
+/** The request that shows, in the order of [waiting], and how long its answers are held back. */
+private val ComposerUiState.asking: Asking? get() {
+    val permission = permission
+    val requestId = permission?.requestId ?: question?.requestId ?: elicitation?.requestId ?: install?.requestId ?: return null
+    val computerWaits = permission?.tool == DecisionTool.Browser || requestId == install?.requestId
+    return Asking(requestId, if (computerWaits) BROWSER_TICKET_GUARD_MS else PERMISSION_ACTIVATION_GUARD_MS)
+}
 
 private fun ComposerUiState.card() = ComposerCardState(
     draft = draft,

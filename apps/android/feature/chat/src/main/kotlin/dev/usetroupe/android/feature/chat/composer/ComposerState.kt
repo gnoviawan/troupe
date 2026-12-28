@@ -176,7 +176,13 @@ data class PermissionRequest(
     val tool: DecisionTool = DecisionTool.Other,
     /** Who is paused: the chat's agent name. */
     val agentName: String = "The agent",
+    /** The answer that is on its way. Without a connection it waits, for minutes if it must. */
+    val sent: PermissionAnswer? = null,
 )
+
+/** What a request was answered with: one of its options, or null, which cancels it. */
+@Immutable
+data class PermissionAnswer(val optionId: String?)
 
 /** The decision card's question per ACP `ToolKind` (`crates/troupe-protocol` `ToolKind`). */
 enum class DecisionTool(val question: String) {
@@ -212,6 +218,8 @@ sealed interface ComposerNotice {
         val data: String? = null,
         val retryLabel: String = "Retry",
         val detailsOpen: Boolean = false,
+        /** Off when the thing to do again is on the card of the request itself. */
+        val canRetry: Boolean = true,
         /** `agent_error.providerCode` (`acp/events.rs` `AgentErrorEvent`). */
         val providerCode: String? = null,
     ) : ComposerNotice {
@@ -314,6 +322,8 @@ data class ComposerUiState(
     val busy: Boolean = false,
     /** A message is on its way and no turn runs yet: Send spins, and the field stays open for the next one. */
     val sending: Boolean = false,
+    /** An answer to a request is on its way: words typed now wait for it, in the field. */
+    val answering: Boolean = false,
     val queue: List<QueuedPrompt> = emptyList(),
     val permission: PermissionRequest? = null,
     val notice: ComposerNotice? = null,
@@ -353,7 +363,7 @@ data class ComposerUiState(
     val sendMode: SendMode get() {
         val typed = !draft.isBlank
         // Words under a request go out now, as the answer to it. An empty field still offers Stop.
-        return sendMode(busy = busy && !(asks && typed), hasDraft = typed, enabled = enabled, sending = sending)
+        return sendMode(busy = busy && !((asks || answering) && typed), hasDraft = typed, enabled = enabled, sending = sending || answering)
     }
 
     /** The `@` or `/` menu open above the composer, if any. */

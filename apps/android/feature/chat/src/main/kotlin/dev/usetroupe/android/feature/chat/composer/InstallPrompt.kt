@@ -37,6 +37,7 @@ import dev.usetroupe.android.core.design.sheet.ReviewFact
 import dev.usetroupe.android.core.design.sheet.ReviewWarning
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.core.model.InstallField
+import dev.usetroupe.android.feature.chat.transcript.cards.visible
 
 /** The computer refuses an answer sooner than this after it sent the card, as with a browser ticket. */
 private const val INSTALL_GUARD_MS = BROWSER_TICKET_GUARD_MS
@@ -50,8 +51,6 @@ internal fun InstallPrompt(ask: InstallAsk, onEvent: (ComposerEvent) -> Unit, ty
     val gate = rememberAnswerGate(ask.requestId, INSTALL_GUARD_MS)
     DecisionCard(
         tag = "install-card",
-        title = { DecisionTitle("Add the ${ask.card.title} connector?") },
-        note = { DecisionNote("${ask.agentName} wants to use it.") },
         buttons = {
             ButtonRow {
                 DecisionButton("Review", primary = !typing, enabled = ask.step != InstallStep.Declining) {
@@ -63,9 +62,13 @@ internal fun InstallPrompt(ask: InstallAsk, onEvent: (ComposerEvent) -> Unit, ty
     ) {
         val type = TroupeTheme.typography
         ScrollBox(maxHeight = Dp.Unspecified) {
+            Column(Modifier.padding(DecisionSides).padding(bottom = 9.dp)) {
+                DecisionTitle("Add the ${ask.card.title} connector?")
+                DecisionNote("${ask.agentName} wants to use it.")
+            }
             Row(Modifier.fillMaxWidth().padding(DecisionSides), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    ask.card.review?.view?.target().orEmpty().removePrefix("https://"),
+                    visible(ask.card.review?.view?.target().orEmpty().removePrefix("https://")),
                     style = type.command,
                     color = TroupeTheme.colors.foreground,
                     maxLines = 1,
@@ -81,8 +84,8 @@ internal fun InstallPrompt(ask: InstallAsk, onEvent: (ComposerEvent) -> Unit, ty
 }
 
 /**
- * All of an install: the fields to fill in, then what runs or where it connects, who can use it and what to know
- * about it. Install is there once the computer made a review of the fields as they are; until then it is Review.
+ * All of an install: what to know about it, the fields to fill in, then what runs or where it connects and who can
+ * use it. Install is there once the computer made a review of the fields as they are; until then it is Review.
  */
 @Composable
 internal fun InstallSheet(ask: InstallAsk, onEvent: (ComposerEvent) -> Unit) {
@@ -93,7 +96,7 @@ internal fun InstallSheet(ask: InstallAsk, onEvent: (ComposerEvent) -> Unit) {
     TroupeMobileSheet(
         visible = true,
         onDismissRequest = { onEvent(ComposerEvent.CloseSheet) },
-        title = "Add ${ask.card.title}?",
+        title = visible("Add ${ask.card.title}?"),
         bodyPadding = PaddingValues(0.dp),
         bodySpacing = 0.dp,
         footer = {
@@ -109,14 +112,15 @@ internal fun InstallSheet(ask: InstallAsk, onEvent: (ComposerEvent) -> Unit) {
             }
         },
     ) {
-        ask.problem?.let { ReviewWarning(it, Modifier.testTag("install-problem").semantics { liveRegion = LiveRegionMode.Polite }) }
+        ask.problem?.let { ReviewWarning(visible(it), Modifier.testTag("install-problem").semantics { liveRegion = LiveRegionMode.Polite }) }
+        // Over everything that can push them out of sight, and there while a field is typed in, so nothing jumps.
+        ask.card.review?.view?.warningWords(ask.computer).orEmpty().forEach { ReviewWarning(visible(it.text), danger = it.danger) }
         ask.card.fields.forEach { InstallFieldBlock(ask, it) { text -> onEvent(ComposerEvent.Install(InstallEvent.Type(it.id, text))) } }
         if (review == null) {
             ReviewFact("Who can use it", "Every agent on ${ask.computer}, from the next chat on")
             DecisionNote("Fill this in, then review what ${ask.computer} will run.", Modifier.padding(start = 24.dp, top = 4.dp, end = 20.dp, bottom = 12.dp))
         } else {
-            review.facts(ask.computer).forEach { ReviewFact(it.label, it.value, code = it.code) }
-            review.warningWords(ask.computer).forEach { ReviewWarning(it.text, danger = it.danger) }
+            review.facts(ask.computer).forEach { ReviewFact(it.label, visible(it.value), code = it.code) }
         }
     }
 }
@@ -151,7 +155,7 @@ private fun InstallFieldBlock(ask: InstallAsk, field: InstallField, onText: (Str
                 error = if (field.id in ask.missing) "Fill this in to go on" else null,
                 keyboard = if (field.format == "number") KeyboardType.Decimal else KeyboardType.Text,
                 secret = field.isSecret,
-                hint = field.placeholder,
+                hint = field.placeholder?.let(::visible),
                 onText = onText,
             )
         }
@@ -170,8 +174,8 @@ private fun InstallFieldBlock(ask: InstallAsk, field: InstallField, onText: (Str
 private fun FieldWords(field: InstallField, modifier: Modifier) {
     val type = TroupeTheme.typography
     Column(modifier) {
-        Text(if (field.isRequired) field.label else "${field.label} (optional)", style = type.listSecond, color = TroupeTheme.colors.secondaryForeground)
-        field.description?.let { Text(it, style = type.listSecond, color = TroupeTheme.colors.mutedForeground) }
+        Text(visible(if (field.isRequired) field.label else "${field.label} (optional)"), style = type.listSecond, color = TroupeTheme.colors.secondaryForeground)
+        field.description?.let { Text(visible(it), style = type.listSecond, color = TroupeTheme.colors.mutedForeground) }
     }
 }
 
@@ -180,11 +184,13 @@ private fun FieldWords(field: InstallField, modifier: Modifier) {
 internal fun InstallOutcomeCard(outcome: InstallOutcome, onDone: () -> Unit) {
     DecisionCard(
         tag = "install-outcome",
-        title = { CardTitle(outcome.title) },
         buttons = { ButtonRow { DecisionButton("Done", onClick = onDone) } },
     ) {
         ScrollBox(maxHeight = Dp.Unspecified) {
-            Column(Modifier.padding(DecisionSides), verticalArrangement = Arrangement.spacedBy(4.dp)) { outcome.lines.forEach { DecisionNote(it) } }
+            Column(Modifier.padding(DecisionSides)) {
+                CardTitle(visible(outcome.title))
+                outcome.lines.forEachIndexed { i, line -> DecisionNote(line, Modifier.padding(top = if (i == 0) 9.dp else 4.dp)) }
+            }
         }
     }
 }

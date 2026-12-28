@@ -120,7 +120,7 @@ class NeedsYouStatesScreenshotTest {
     fun theFormSavesAndSkips() {
         screen(true, ComposerFakes.elicitationForm)
         composeRule.onNodeWithTag("elicitation-card").assertIsDisplayed()
-        composeRule.onNodeWithText("Personal access token").assertIsDisplayed()
+        composeRule.onNodeWithText("Database name").assertIsDisplayed()
         SystemClock.sleep(500)
         composeRule.onNodeWithText("Save").performClick()
         composeRule.onNodeWithText("Skip").performClick()

@@ -71,7 +71,9 @@ onFlowComplete:
 - extendedWaitUntil:
     visible: "Add E2E notes\\?"
     timeout: 10000
-- assertVisible: "(?s).*/srv/e2e-notes/server.js.*"
+# Each argument on its own line, and the command once.
+- assertVisible: "(?s).*node\\s+/srv/e2e-notes/server.js\\s+--read-only.*"
+- assertNotVisible: "(?s).*node\\s+node.*"
 - assertVisible: "(?s).*This runs a program on .* with your permissions.*"
 - waitForAnimationToEnd:
     timeout: 2000

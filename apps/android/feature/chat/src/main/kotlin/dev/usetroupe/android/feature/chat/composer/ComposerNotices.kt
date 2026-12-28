@@ -158,7 +158,7 @@ private fun TurnErrorCard(notice: ComposerNotice.TurnError, agentName: String, o
                 .cardScroll(),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CardButton(copy.primary, ComposerButtonStyle.Primary) { onEvent(ComposerEvent.RetryTurn) }
+            if (notice.canRetry) CardButton(copy.primary, ComposerButtonStyle.Primary) { onEvent(ComposerEvent.RetryTurn) }
             copy.secondary?.let { label ->
                 CardButton(if (!copy.limit && notice.detailsOpen) "Hide details" else label, ComposerButtonStyle.Secondary) {
                     onEvent(if (copy.limit) ComposerEvent.NewChat else ComposerEvent.ToggleErrorDetails)

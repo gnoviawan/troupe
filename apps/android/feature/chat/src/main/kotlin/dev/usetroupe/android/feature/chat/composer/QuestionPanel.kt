@@ -43,6 +43,7 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.ownWidth
+import dev.usetroupe.android.feature.chat.transcript.cards.visible
 
 /** A label ending in `(Recommended)` loses the suffix and gains the quiet word (`question-panel.tsx:43-49`). */
 fun splitRecommended(label: String): Pair<String, Boolean> {
@@ -187,10 +188,10 @@ internal fun OptionRow(option: QuestionOption, selected: Boolean, multi: Boolean
     ) {
         Column(Modifier.weight(1f)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(label, style = type.sheetRowTitle, color = colors.foreground, modifier = Modifier.weight(1f, fill = false))
+                Text(visible(label), style = type.sheetRowTitle, color = colors.foreground, modifier = Modifier.weight(1f, fill = false))
                 if (recommended) Text("Recommended", style = type.meta, color = colors.mutedForeground)
             }
-            option.description?.let { Text(it, style = type.listSecond, color = colors.mutedForeground) }
+            option.description?.let { Text(visible(it), style = type.listSecond, color = colors.mutedForeground) }
         }
         if (multi) TickMark(selected)
     }

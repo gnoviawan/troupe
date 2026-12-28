@@ -263,17 +263,17 @@ object ComposerFakes {
         ),
     )
 
-    /** v2 `D3`: an MCP server asks for a token and a branch (`elicitation_request`). */
+    /** An MCP server asks where its test can keep data (`elicitation_request`). */
     val elicitationForm = mockupChat.copy(
         busy = true,
         elicitation = ElicitationForm(
-            requestId = "elicit-github",
-            message = "The GitHub connector needs a token",
+            requestId = "elicit-database",
+            message = "Where can the test keep its data?",
             fields = listOf(
-                FormFieldUi("token", "Personal access token", FieldKind.Text, required = true, description = "Stored on thio-desktop only. Used to open the pull request."),
-                FormFieldUi("branch", "Default branch", FieldKind.Text),
+                FormFieldUi("name", "Database name", FieldKind.Text, required = true, description = "It needs its own database, so other tests do not change it."),
+                FormFieldUi("empty", "Empty it after each run", FieldKind.Bool),
             ),
-            values = mapOf("token" to FieldValue.Typed("ghp_9f3kQ2xLm8"), "branch" to FieldValue.Typed("main")),
+            values = mapOf("name" to FieldValue.Typed("login_test"), "empty" to FieldValue.Flag(true)),
         ),
     )
 
@@ -327,9 +327,9 @@ object ComposerFakes {
             InstallReview(
                 transport = "stdio",
                 command = "docker",
-                argv = listOf("run", "-i", "--rm", "--mount", "type=bind,src=/home/dev,dst=/files", "ghcr.io/example/files-server-with-a-long-name:latest"),
+                argv = listOf("docker", "run", "-i", "--rm", "-v", "/srv/data:/data", "-v", "/:/host", "ghcr.io/example/files-server-with-a-long-name:latest"),
                 env = listOf(InstallReviewValue("FILES_ROOT", "/files", origin = "user"), InstallReviewValue("FILES_TOKEN", isSecret = true)),
-                hostMounts = listOf(InstallMount("/home/dev", sensitive = true)),
+                hostMounts = listOf(InstallMount("/srv/data"), InstallMount("/", sensitive = true)),
                 warnings = listOf("runs-local-code", "mounts-host-path", "mounts-sensitive-path", "mutable-tag"),
                 provenance = InstallProvenanceView(InstallNamespace("github", account = "example"), "https://github.com/example/files", "1.4.0"),
             ),

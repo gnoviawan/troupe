@@ -33,6 +33,7 @@ import dev.usetroupe.android.core.design.ButtonRow
 import dev.usetroupe.android.core.design.ScrollBox
 import dev.usetroupe.android.core.design.SwitchTrack
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.feature.chat.transcript.cards.visible
 
 /** What a form field takes (`acp/events.rs` `ElicitationField.kind`). */
 enum class FieldKind { Text, Number, Integer, Bool, Choice, MultiChoice }
@@ -145,7 +146,7 @@ internal fun ElicitationPrompt(form: ElicitationForm, onEvent: (ElicitationEvent
             Column(Modifier.fillMaxWidth().padding(DecisionSides)) {
                 DecisionTitle(form.message)
                 if (url != null) {
-                    Text(url, style = TroupeTheme.typography.command, color = TroupeTheme.colors.foreground, modifier = Modifier.padding(top = 9.dp))
+                    Text(visible(url), style = TroupeTheme.typography.command, color = TroupeTheme.colors.foreground, modifier = Modifier.padding(top = 9.dp))
                 }
                 form.fields.forEach { field -> FieldBlock(form, field, onEvent) }
             }
@@ -172,21 +173,21 @@ private fun FieldBlock(form: ElicitationForm, field: FormFieldUi, onEvent: (Elic
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text(field.label, style = type.sheetRowTitle, color = colors.foreground)
-                field.description?.let { Text(it, style = type.listSecond, color = colors.mutedForeground) }
+                Text(visible(field.label), style = type.sheetRowTitle, color = colors.foreground)
+                field.description?.let { Text(visible(it), style = type.listSecond, color = colors.mutedForeground) }
             }
             SwitchTrack(on, enabled = true, press)
         }
         return
     }
     Text(
-        if (field.required) field.label else "${field.label} (optional)",
+        visible(if (field.required) field.label else "${field.label} (optional)"),
         style = type.listSecond,
         color = colors.secondaryForeground,
         modifier = Modifier.padding(top = 10.dp, bottom = 5.dp),
     )
     field.description?.let {
-        Text(it, style = type.listSecond, color = colors.mutedForeground, modifier = Modifier.padding(bottom = 5.dp))
+        Text(visible(it), style = type.listSecond, color = colors.mutedForeground, modifier = Modifier.padding(bottom = 5.dp))
     }
     when (field.kind) {
         FieldKind.Choice, FieldKind.MultiChoice -> {

@@ -15,15 +15,18 @@ data class InstallWarning(val text: String, val danger: Boolean = false)
 data class InstallOutcome(val requestId: String, val title: String, val lines: List<String>)
 
 /** Where a review points: the address, or the command with its arguments on one line. */
-fun InstallReview.target(): String = url ?: (listOfNotNull(command) + argv).joinToString(" ")
+fun InstallReview.target(): String = url ?: line().joinToString(" ")
+
+/** The command with its arguments. The computer puts the command first in [InstallReview.argv]. */
+private fun InstallReview.line(): List<String> = argv.ifEmpty { listOfNotNull(command) }
 
 /** Everything the review holds: what runs or where it connects, who can use it, and what it is given. */
 fun InstallReview.facts(computer: String): List<InstallFact> = buildList {
     url?.let { add(InstallFact("Connects to", it, code = true)) }
-    command?.let { add(InstallFact("Runs on $computer", (listOf(it) + argv).joinToString("\n") { part -> part.ifEmpty { EMPTY } }, code = true)) }
+    if (command != null) add(InstallFact("Runs on $computer", line().joinToString("\n") { part -> part.ifEmpty { EMPTY } }, code = true))
     add(InstallFact("Who can use it", "Every agent on $computer, from the next chat on"))
     if (hostMounts.isNotEmpty()) {
-        add(InstallFact("Folders it can change", hostMounts.joinToString("\n") { it.hostPath }, code = true))
+        add(InstallFact("Folders it can change", hostMounts.joinToString("\n") { it.hostPath.replace("\n", "\\n") }, code = true))
     }
     if (env.isNotEmpty()) add(InstallFact("Settings it gets", env.joinToString("\n", transform = ::line), code = true))
     if (headers.isNotEmpty()) add(InstallFact("Sent with every request", headers.joinToString("\n", transform = ::line), code = true))
@@ -38,9 +41,13 @@ fun InstallReview.facts(computer: String): List<InstallFact> = buildList {
 
 private const val EMPTY = "(empty)"
 
-private fun line(entry: InstallReviewValue): String = when {
-    entry.isSecret -> "${entry.name}: secret, not shown"
-    else -> "${entry.name}: ${entry.value.orEmpty().ifEmpty { EMPTY }}"
+/** The computer leaves out a secret, but not the text around it: `Bearer {token}`. */
+private fun line(entry: InstallReviewValue): String {
+    val value = entry.value
+    return when {
+        value == null && entry.isSecret -> "${entry.name}: secret, not shown"
+        else -> "${entry.name}: ${value.orEmpty().ifEmpty { EMPTY }}"
+    }
 }
 
 /** The warnings in words, the dangerous ones first. A code this app does not know still warns. */
@@ -68,9 +75,12 @@ fun InstallAnswerResult.problem(computer: String): String? = when (this) {
     is InstallAnswerResult.Failed -> listOfNotNull("$computer did not take the answer. Try again.", message?.takeIf { it.isNotBlank() }).joinToString(" ")
 }
 
+const val ANSWERED_ELSEWHERE = "Already answered"
+const val ANSWERED_ELSEWHERE_WHY = "Another device answered it, or the agent stopped waiting for it."
+
 /** The request left while the answer was on its way ([InstallAnswerResult.AlreadyAnswered]). */
 fun InstallCard.answeredElsewhere(): InstallOutcome =
-    InstallOutcome(requestId, "Already answered", listOf("Another device answered it, or the agent stopped waiting for it."))
+    InstallOutcome(requestId, ANSWERED_ELSEWHERE, listOf(ANSWERED_ELSEWHERE_WHY))
 
 /** What happened, and what is left to do. The sign-in is on [computer]: its page there sends the browser back to it. */
 fun InstallEnded.words(computer: String): InstallOutcome {
