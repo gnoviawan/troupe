@@ -159,7 +159,7 @@ private fun ChangesButtons(changes: ChangesUiState, canOpenGit: Boolean, onEvent
                 if (changes.discarding) "Discarding…" else "Discard all",
                 color = if (enabled) TroupeTheme.colors.destructive else Color.Unspecified,
                 textAlign = TextAlign.Center,
-                maxLines = TroupeButtonSize.Phone.labelLines,
+                maxLines = 2,
                 modifier = Modifier.padding(vertical = 8.dp),
             )
         }
