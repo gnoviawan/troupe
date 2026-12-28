@@ -27,6 +27,7 @@ use super::place::OpenLocks;
 use super::remembered::Remembered;
 use super::rooms::who_first;
 use super::seats::ChatIndex;
+use super::skills::Skills;
 use super::told::Told;
 use crate::acp::atomic_file;
 use crate::acp::orchestrator::SubagentApprovals;
@@ -85,6 +86,8 @@ pub struct CrewStore {
     pub(super) told: Told,
     /// What the members wrote into their notes, and the way back.
     pub remembered: Remembered,
+    /// What the members know how to do.
+    pub skills: Skills,
     /// The newest `createdAt` handed out, so a member re-hired in the same
     /// millisecond it was let go still gets a new one: an open bound to the
     /// old hire can never commit to the new one.
@@ -163,6 +166,9 @@ impl CrewStore {
         let asking = Asking::open(data_dir, &state);
         let asks = asking.view(&state);
         let committed_view = Mutex::new(build_view(&state, &homes, &read_only, asks));
+        let is_read_only = read_only.is_some();
+        let is_whole = !is_read_only && !may_miss_some;
+        let skills = Skills::open(data_dir, &state, &homes, is_whole, is_read_only);
         Self {
             asking,
             given: super::given::GivenChats::open(data_dir, &state),
@@ -181,6 +187,7 @@ impl CrewStore {
             failed_opens: FailedOpens::default(),
             told: Told::default(),
             remembered: Remembered::open(data_dir),
+            skills,
             last_hire: Mutex::new(
                 state
                     .members
@@ -309,6 +316,7 @@ impl CrewStore {
         let view = self.view();
         if self.read_only.is_none() {
             self.remembered.follow(&view.state);
+            self.follow_skills(&view.state);
         }
         for listener in self.listeners.lock().iter() {
             listener(&view);
