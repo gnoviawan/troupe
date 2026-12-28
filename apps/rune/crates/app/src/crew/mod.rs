@@ -234,7 +234,8 @@ pub use schedule_scenes::{
 };
 mod scenes;
 pub use scenes::{
-    about_scene, approval_rule_scene, approval_settings_empty_scene, approval_settings_free_scene, approval_settings_scene, code_collapsed_scene,
+    about_scene, approval_rule_scene, approval_settings_empty_scene, approval_settings_free_scene, approval_settings_scene,
+    approval_settings_sometimes_scene, approval_settings_waiting_scene, code_collapsed_scene,
     code_expanded_scene, detailed_scene, faces_done_scene,
     edit_brain_scene, edit_name_scene, faces_idle_scene, faces_working_scene, first_scene, hire_form_scene, hire_jobs_scene,
     hire_reconnected_scene, hire_refused_scene, hire_scene, hire_signed_out_scene, let_go_scene, member_window_buttons_scene, members_scene,

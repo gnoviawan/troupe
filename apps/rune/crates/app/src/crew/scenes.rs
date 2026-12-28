@@ -340,6 +340,22 @@ pub fn approval_settings_free_scene(s: &mut State) {
     s.crew.groups = vec![group];
 }
 
+/// Nobody is on "Without asking", and Leo's AI does some things unasked by the host's own word.
+pub fn approval_settings_sometimes_scene(s: &mut State) {
+    approval_settings_scene(s);
+    s.crew_ui.approval_settings.rules.clear();
+    let asks = json!({"members": {"leo": {"level": "some", "mode": "acceptEdits"}}, "agents": {}});
+    s.crew.asks = model::crew_asks::AsksView::read(Some(&asks));
+}
+
+/// The rules are here before the crew is.
+pub fn approval_settings_waiting_scene(s: &mut State) {
+    approval_settings_scene(s);
+    s.crew_ui.approval_settings.rules.clear();
+    s.crew.members.clear();
+    s.crew.loaded = false;
+}
+
 /// The sheet of one rule.
 pub fn approval_rule_scene(s: &mut State) {
     approval_settings_scene(s);

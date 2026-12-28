@@ -279,7 +279,7 @@ fn a_phone_wraps_the_empty_line_inside_its_card() {
     let mut s = scene();
     s.crew_ui.approval_settings.rules.clear();
     let rt = runtime_with(s, PHONE);
-    let (line, card) = (words(&rt, "Nobody acts without asking yet."), keyed(&rt, "crew-rules-card"));
+    let (line, card) = (words(&rt, "Nobody is set to act without asking."), keyed(&rt, "crew-rules-card"));
     assert!(inside(line, card), "{line:?} runs out of {card:?}");
     assert!(line[3] >= 40.0, "more than one 20 px line: {line:?}");
 }
@@ -446,6 +446,62 @@ fn everyone_on_without_asking_is_named_without_a_rule() {
         rt.frame(0.016);
         assert!(!present(&rt, "crew-free-group-shop"), "nobody works in an archived group");
         assert!(present(&rt, "crew-free-leo") && present(&rt, "crew-rules-older"), "known without the rules");
+    }
+}
+
+/// The host's word on how much some of the teammates who are set to ask do ask.
+fn asks(members: Value) -> Option<model::crew_asks::AsksView> {
+    model::crew_asks::AsksView::read(Some(&json!({"members": members, "agents": {}})))
+}
+
+#[test]
+fn a_teammate_who_asks_sometimes_is_named_under_nobody() {
+    let some = json!({"level": "some", "mode": "acceptEdits"});
+    for size in [DESKTOP, PHONE] {
+        let mut s = State::default();
+        crew::approval_settings_sometimes_scene(&mut s);
+        let mut rt = runtime_with(s, size);
+        let shown = texts(&rt);
+        let says = |want: &str| shown.iter().any(|w| w == want);
+        assert!(says("Leo's AI may still do some things unasked."), "{size:?}: {shown:?}");
+        assert!(present(&rt, "crew-rules-empty") && !shown.iter().any(|w| w.contains("Nobody acts")), "{size:?}");
+        let (line, card) = (words(&rt, "Leo's AI may"), keyed(&rt, "crew-rules-card"));
+        assert!(inside(line, card) && inside(keyed(&rt, "crew-rules-sometimes-retry"), card), "{size:?}: {line:?}");
+        tap(&mut rt, "crew-rules-sometimes-retry");
+        assert_eq!(rt.state.about_member_id().as_deref(), Some("leo"));
+        assert_eq!(rt.state.crew_ui.about_tab, crate::crew::about_state::AboutTab::Brain);
+    }
+    // Several have no single place to go to.
+    let mut s = scene();
+    s.crew.asks = asks(json!({"leo": some, "mia": some, "raka": {"level": "first", "mode": "default"}}));
+    let rt = runtime_with(s, DESKTOP);
+    assert!(texts(&rt).iter().any(|w| w == "The AIs of Leo and Mia may still do some things unasked."));
+    assert!(!present(&rt, "crew-rules-sometimes-retry"));
+    // On "Without asking" the row over it says more, and what the host did not say is not said here.
+    let mut s = State::default();
+    crew::approval_settings_free_scene(&mut s);
+    s.crew.asks = asks(json!({"leo": some}));
+    assert!(!present(&runtime_with(s, DESKTOP), "crew-rules-sometimes"));
+    let mut s = scene();
+    s.crew.asks = None;
+    assert!(!present(&runtime_with(s, DESKTOP), "crew-rules-sometimes"));
+}
+
+#[test]
+fn nobody_is_not_said_before_the_crew_is_read() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = State::default();
+        crew::approval_settings_waiting_scene(&mut s);
+        let mut rt = runtime_with(s, size);
+        assert!(present(&rt, "crew-rules-loading") && !present(&rt, "crew-rules-empty"), "{size:?}");
+        assert!(!present(&rt, "crew-approvals-count"), "{size:?}: no number either");
+        rt.update_if(|s, _| {
+            s.crew.watch_failed(model::crew::UNAVAILABLE);
+            true
+        });
+        rt.frame(0.016);
+        assert!(texts(&rt).iter().any(|w| w == model::crew::UNAVAILABLE), "{size:?}: the page does not wait for ever");
+        assert!(!present(&rt, "crew-rules-empty"), "{size:?}");
     }
 }
 

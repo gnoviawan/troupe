@@ -1634,6 +1634,8 @@ fn window_spec() -> AppSpec<State> {
             ("crew-settings-approvals", crew::approval_settings_scene),
             ("crew-settings-approvals-empty", crew::approval_settings_empty_scene),
             ("crew-settings-approvals-free", crew::approval_settings_free_scene),
+            ("crew-settings-approvals-sometimes", crew::approval_settings_sometimes_scene),
+            ("crew-settings-approvals-waiting", crew::approval_settings_waiting_scene),
             ("crew-settings-approvals-rule", crew::approval_rule_scene),
             ("crew-pause-all", crew::pause_scene),
             ("crew-paused", crew::paused_scene),

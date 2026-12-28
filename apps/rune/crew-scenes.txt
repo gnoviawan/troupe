@@ -233,6 +233,8 @@ crew-settings-approvals
 crew-settings-approvals-empty
 crew-settings-approvals-free
 crew-settings-approvals-rule
+crew-settings-approvals-sometimes
+crew-settings-approvals-waiting
 crew-settings-initiative
 crew-settings-list 390x844 320x640
 crew-shell
