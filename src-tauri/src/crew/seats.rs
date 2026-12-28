@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::model::{CrewMember, CrewState, MemberId};
 use super::place::Place;
+use super::rooms::AsksFor;
 use super::store::CrewStore;
 use crate::acp::orchestrator::SubagentApprovals;
 
@@ -215,15 +216,20 @@ impl CrewStore {
     /// act. One that is being deleted, or whose group is not there, asks too.
     #[must_use]
     pub fn asks_for_its_place(&self, chat: &str) -> bool {
-        let Some(seat) = self.seat(chat) else {
-            return false;
-        };
-        let Some(group) = seat.place.group() else {
-            return false;
-        };
+        self.place_asks_for(chat).is_some()
+    }
+
+    /// Who has the member ask in `chat` because of what the chat is for,
+    /// whatever turn runs there.
+    pub(super) fn place_asks_for(&self, chat: &str) -> Option<AsksFor> {
+        let seat = self.seat(chat)?;
+        let group = seat.place.group()?;
         let state = self.state.lock();
-        let group = state.group(group).filter(|_| seat.stand != Stand::Gone);
-        group.is_none_or(|group| group.approvals != SubagentApprovals::AllowAll)
+        let Some(group) = state.group(group).filter(|_| seat.stand != Stand::Gone) else {
+            return Some(AsksFor::Unknown);
+        };
+        let asks = group.approvals != SubagentApprovals::AllowAll;
+        asks.then(|| AsksFor::Group(group.name.clone()))
     }
 
     /// Who works in `chat` and where, as in "Raka in Shop team"; `None` for a
@@ -275,9 +281,13 @@ pub(crate) fn is_over(chat: &str) -> bool {
         .is_some_and(|seat| seat.stand != Stand::Open)
 }
 
-/// The code of a refused try to delete a chat only the host may delete.
+/// The code of a refused try to do in a member's chat that is not its personal
+/// one what only the host may do.
 pub const NOT_THE_PERSONAL_CHAT: &str = "not_the_personal_chat";
-/// What it says.
+/// What it says to a try to write there.
+pub const ONLY_THE_HOST_WRITES: &str =
+    "A crew member works for others here. Write in the group or in the member's own chat.";
+/// What it says to a try to delete it.
 pub const ONLY_THE_HOST_DELETES: &str =
     "Troupe keeps this chat for a crew member, so it cannot be deleted here.";
 

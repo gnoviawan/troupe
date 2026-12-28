@@ -35,6 +35,9 @@ pub struct SteerRequest {
 /// Why a steer was not delivered.
 #[derive(Debug)]
 pub enum SteerError {
+    /// A crew member works for a group in this chat, and only the host writes
+    /// there.
+    NotThePersonalChat,
     /// The session does not belong to the supplied live agent.
     NotOwned,
     /// The agent does not advertise steering.
@@ -57,6 +60,13 @@ pub async fn steer_turn(
         steer_id,
     } = request;
     let steer_id = steer_id.filter(|id| !id.is_empty());
+    if crate::crew::is_place_chat(&session_id.0) {
+        info!(
+            "[steer] refused: the host keeps crew chat {}",
+            crate::logging::redact_session_id(&session_id.0)
+        );
+        return Err(SteerError::NotThePersonalChat);
+    }
     match acp.owns_session(&agent_id, session_id.clone()).await {
         Ok(true) => {}
         Ok(false) => return Err(SteerError::NotOwned),

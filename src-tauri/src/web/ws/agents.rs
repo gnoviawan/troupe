@@ -510,6 +510,15 @@ pub(super) async fn handle_delete_agent_session(
             );
         }
     };
+    // Clients ask for this before they ask the host to delete the chat.
+    if crate::crew::is_place_chat(&parsed.session_id.0) {
+        info!("[acp] session/delete refused: the host keeps this crew chat");
+        return WsReply::err_with_code(
+            id,
+            crate::crew::NOT_THE_PERSONAL_CHAT,
+            crate::crew::ONLY_THE_HOST_DELETES,
+        );
+    }
     match acp
         .delete_agent_session(&parsed.agent_id, parsed.session_id)
         .await

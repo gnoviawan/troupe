@@ -96,4 +96,8 @@ async fn a_members_chat_for_a_group_opens_and_is_not_deleted_from_here() {
         assert_eq!(refused.err.unwrap().code, "not_the_personal_chat");
         assert!(sessions.metadata(chat).is_ok());
     }
+    // Clients ask for the agent's own copy first.
+    let delete = json!({ "agentId": "any", "sessionId": chat });
+    let refused = ask("delete_agent_session", delete).await;
+    assert_eq!(refused.err.unwrap().code, "not_the_personal_chat");
 }

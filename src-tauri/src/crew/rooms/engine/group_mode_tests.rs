@@ -316,3 +316,20 @@ async fn a_turn_that_must_ask_and_cannot_is_refused_with_the_name_of_who_asks() 
     let own = room.mode_of("own-1", TurnOrigin::User).await;
     assert_eq!(own.as_deref(), OWN);
 }
+
+/// A turn that got there under an ordinary id would count as the member's own.
+#[tokio::test]
+async fn in_the_chat_for_a_group_the_place_decides_whatever_the_turn_is_called() {
+    let mut room = Room::open("mode-place", 2).await;
+    let crew = Arc::clone(&room.host.crew);
+    let hire = crew.state().member(room.member).unwrap().created_at;
+    let id = MemberId::parse(room.member).unwrap();
+    crew.set_member_chat(&id, hire, None).unwrap();
+    crew.chat_in_group(room.member, &room.group(), &chat_of(room.member));
+
+    let mode = room.mode_of("own-1", TurnOrigin::User).await;
+    assert_eq!(mode.as_deref(), ASKING);
+    room.set_group(SubagentApprovals::AllowAll);
+    let mode = room.mode_of("own-2", TurnOrigin::User).await;
+    assert_eq!(mode.as_deref(), OWN);
+}
