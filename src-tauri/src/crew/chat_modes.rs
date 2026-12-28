@@ -401,7 +401,7 @@ pub(super) struct ChatModes {
 }
 
 impl ChatModes {
-    /// The entries of `chats`, the home chats of the members.
+    /// The entries of `chats`, every chat of the crew record.
     pub(super) fn open(data_dir: &Path, chats: &HashSet<&str>) -> Self {
         let path = data_dir.join(FILE_NAME);
         let read = std::fs::read(&path).and_then(|bytes| Ok(serde_json::from_slice(&bytes)?));

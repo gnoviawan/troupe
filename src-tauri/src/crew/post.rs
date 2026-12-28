@@ -117,7 +117,7 @@ pub(super) async fn start(
     let deadline = tokio::time::Instant::now() + turn.max_wait;
     loop {
         // Let go while this waited: the chat is no longer the member's.
-        if store.member_of_chat(&chat.0).as_ref() != Some(member) {
+        if !store.takes_turns_of(&chat.0, member) {
             return Err(StartError::MemberGone);
         }
         // Each try asks again: the chat's agent may have stopped meanwhile.
@@ -172,6 +172,9 @@ pub(super) async fn start(
                 })
             }
             Err(PromptTurnError::Paused(_)) => return Err(StartError::Paused),
+            Err(PromptTurnError::Ended(_)) => {
+                return Err(StartError::Unavailable("chat_unavailable"))
+            }
             Err(PromptTurnError::CannotAsk(refusal)) => return Err(StartError::CannotAsk(refusal)),
             Err(PromptTurnError::Stopped) if is_taken_back() => return Err(NOT_WANTED),
             Err(PromptTurnError::Stopped) => return Err(StartError::Cancelled),

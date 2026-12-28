@@ -12,7 +12,8 @@
 //!   or MCP install card of the session (the list a subscribing client installs).
 //! - `unread`: the newest turn end this host saw is past the shared last-read
 //!   marker ([`crate::web::chat_reads`]). `turnEnd` is that turn end, so the
-//!   surface showing the chat can mark it read.
+//!   surface showing the chat can mark it read. The chats a crew member has
+//!   besides its personal one are never unread: no chat list shows them.
 //! - `projectId`: the project the session was created in (its persisted
 //!   record), so a surface can count a chat it never opened under its
 //!   project. Absent for a session with no persisted record.
@@ -154,6 +155,9 @@ pub struct ActivityInputs {
     pub log_epoch: Option<String>,
     /// The project in the session's persisted record.
     pub project_id: Option<String>,
+    /// A turn end here is nothing to read: what the chat works on is told
+    /// where it was asked for.
+    pub never_unread: bool,
 }
 
 /// The facts the relay saw for one chat, and the record last published.
@@ -232,9 +236,10 @@ impl Entry {
         ChatActivity {
             busy: self.turn_open || self.agent_working,
             needs_you: inputs.needs_you,
-            unread: turn_end
-                .as_ref()
-                .is_some_and(|end| !end.read_by(inputs.read.as_ref())),
+            unread: !inputs.never_unread
+                && turn_end
+                    .as_ref()
+                    .is_some_and(|end| !end.read_by(inputs.read.as_ref())),
             turn_end,
             project_id: inputs.project_id,
         }

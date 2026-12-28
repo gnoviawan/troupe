@@ -144,7 +144,11 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
                 }
                 // Final: another try would only say the same in the chat again,
                 // and nobody expects a stopped message to go out later.
-                Err(error @ (PromptTurnError::CannotAsk(_) | PromptTurnError::Stopped)) => {
+                Err(
+                    error @ (PromptTurnError::CannotAsk(_)
+                    | PromptTurnError::Stopped
+                    | PromptTurnError::Ended(_)),
+                ) => {
                     tell_refused(acp, &agent_id, &session_id, &error);
                     log::warn!("[crew-approvals] edited follow-up is not sent ({})", error.kind());
                     return Some(FollowUp::NotDelivered);

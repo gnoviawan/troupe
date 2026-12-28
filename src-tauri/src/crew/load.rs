@@ -9,14 +9,16 @@
 //!   decoding, so a changed shape still counts as newer): read-only;
 //! - not JSON or not this schema: copied to `crew.json.corrupt-<ms>` first,
 //!   then an empty crew loads;
-//! - entries that break the upsert rules: dropped from memory, the whole
-//!   file copied to `crew.json.invalid-<ms>` first.
+//! - entries that break the upsert rules, and chat rows this build cannot
+//!   read: dropped from memory, the whole file copied to
+//!   `crew.json.invalid-<ms>` first.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt::Display;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::home::{is_parked_name, let_go_stamp, CrewHomes, LET_GO_DIR};
@@ -25,6 +27,7 @@ use super::model::{
     MemberId, PendingMove, RetainedChat, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS,
     MAX_PENDING_MOVES, MAX_RETAINED_CHATS,
 };
+use super::place::{cut_retained, PlaceChat};
 
 /// The record as boot found it.
 #[derive(Debug)]
@@ -84,7 +87,7 @@ pub(super) fn load_with(path: &Path, backup: Backup<'_>) -> Loaded {
             );
         }
     };
-    let value: Value = match serde_json::from_slice(&bytes) {
+    let mut value: Value = match serde_json::from_slice(&bytes) {
         Ok(value) => value,
         Err(error) => return corrupt(path, &bytes, &not_json(&error), &error, backup),
     };
@@ -95,6 +98,7 @@ pub(super) fn load_with(path: &Path, backup: Backup<'_>) -> Loaded {
     else {
         return corrupt(path, &bytes, NO_VERSION, &NO_VERSION, backup);
     };
+    let unreadable = drop_unreadable_chats(&mut value);
     if version > u64::from(CREW_SCHEMA_VERSION) {
         // Shown as far as it decodes; nothing from it is ever written.
         let state = serde_json::from_value::<CrewState>(value)
@@ -106,7 +110,8 @@ pub(super) fn load_with(path: &Path, backup: Backup<'_>) -> Loaded {
         Ok(state) => state,
         Err(error) => return corrupt(path, &bytes, OTHER_SHAPE, &error, backup),
     };
-    let (state, dropped) = sanitize(state);
+    let (state, invalid) = sanitize(state);
+    let dropped = [unreadable, invalid].concat();
     if dropped.is_empty() {
         return Loaded::writable(state);
     }
@@ -206,8 +211,36 @@ pub(super) fn copy_aside(path: &Path, bytes: &[u8], tag: &str) -> io::Result<Pat
     ))
 }
 
+/// Take out the chat rows this build cannot read, so that one of them costs
+/// its own chat and not the crew. Answers one line per row.
+fn drop_unreadable_chats(value: &mut Value) -> Vec<String> {
+    let mut dropped = Vec::new();
+    take_unreadable::<PlaceChat>(value, "placeChats", &mut dropped);
+    take_unreadable::<RetainedChat>(value, "retainedChats", &mut dropped);
+    dropped
+}
+
+fn take_unreadable<Row: DeserializeOwned>(
+    value: &mut Value,
+    list: &str,
+    dropped: &mut Vec<String>,
+) {
+    let Some(rows) = value.get_mut(list).and_then(Value::as_array_mut) else {
+        return;
+    };
+    let mut at = 0;
+    rows.retain(|row| {
+        at += 1;
+        let is_read = serde_json::from_value::<Row>(row.clone()).is_ok();
+        if !is_read {
+            dropped.push(format!("{list} entry {at}: {OTHER_SHAPE}"));
+        }
+        is_read
+    });
+}
+
 /// Check every member and group with the upsert rules, and every pending
-/// move and let-go chat for its member id. An entry is never dropped for a
+/// move and chat for its member id. An entry is never dropped for a
 /// let-go folder name this build would not make: it keeps its id from being
 /// hired again. Answers the kept record and one line per dropped entry.
 pub(super) fn sanitize(state: CrewState) -> (CrewState, Vec<String>) {
@@ -257,6 +290,7 @@ pub(super) fn sanitize(state: CrewState) -> (CrewState, Vec<String>) {
         paused_until: state.paused_until,
         pending_moves: Vec::new(),
         retained_chats: Vec::new(),
+        place_chats: Vec::new(),
     };
     let mut group_ids = BTreeSet::new();
     for mut group in state.groups {
@@ -282,43 +316,78 @@ pub(super) fn sanitize(state: CrewState) -> (CrewState, Vec<String>) {
             Err(why) => dropped.push(format!("pending move {pending:?}: {why}")),
         }
     }
-    let skip = state
-        .retained_chats
-        .len()
-        .saturating_sub(MAX_RETAINED_CHATS);
-    if skip > 0 {
+    let mut taken: HashSet<String> = next
+        .members
+        .iter()
+        .filter_map(|member| member.chat_id.clone())
+        .collect();
+    let mut retained = state.retained_chats;
+    if cut_retained(&mut retained) > 0 {
         dropped.push(format!("retained chats: over {MAX_RETAINED_CHATS} entries"));
     }
-    let mut retained_ids = BTreeSet::new();
-    for retained in state.retained_chats.into_iter().skip(skip) {
-        match check_retained(&retained, &next) {
-            Ok(()) if !retained_ids.insert(retained.chat_id.clone()) => {
-                dropped.push(format!("retained chat {retained:?}: a duplicate chat"));
-            }
-            Ok(()) => next.retained_chats.push(retained),
-            Err(why) => dropped.push(format!("retained chat {retained:?}: {why}")),
+    for kept in retained {
+        match check_chat(&kept.member_id, &kept.chat_id, &mut taken) {
+            Ok(()) => next.retained_chats.push(kept),
+            Err(why) => dropped.push(format!("retained chat of {:?}: {why}", kept.member_id)),
         }
     }
+    for chat in state.place_chats {
+        let checked = check_place(&chat)
+            .and_then(|()| check_chat(&chat.member_id, &chat.chat_id, &mut taken));
+        match checked {
+            Ok(()) => next.place_chats.push(chat),
+            Err(why) => dropped.push(format!("place chat of {:?}: {why}", chat.member_id)),
+        }
+    }
+    end_what_is_over(&mut next);
     (next, dropped)
 }
 
-fn check_retained(retained: &RetainedChat, state: &CrewState) -> Result<(), String> {
-    MemberId::parse(&retained.member_id).map_err(|error| error.to_string())?;
-    if retained.chat_id.is_empty() || retained.chat_id.len() > MAX_CHAT_ID_BYTES {
+/// A chat has one row, whoever it is of.
+fn check_chat(member: &str, chat: &str, taken: &mut HashSet<String>) -> Result<(), String> {
+    MemberId::parse(member).map_err(|error| error.to_string())?;
+    if chat.is_empty() || chat.len() > MAX_CHAT_ID_BYTES {
         return Err("chatId is empty or too long".into());
     }
-    if state
-        .members
-        .iter()
-        .any(|member| member.chat_id.as_deref() == Some(retained.chat_id.as_str()))
-    {
-        return Err("the chat is a current member's home chat".into());
+    if !taken.insert(chat.to_string()) {
+        return Err("another entry has the chat".into());
     }
     Ok(())
 }
 
-/// The longest chat id a retained entry may hold.
+/// The longest chat id a row may hold.
 const MAX_CHAT_ID_BYTES: usize = 200;
+
+fn check_place(chat: &PlaceChat) -> Result<(), String> {
+    if chat.place.is_personal() {
+        return Err("its personal chat is on the member".into());
+    }
+    Ok(())
+}
+
+/// A group says who is in it, and a member has one open chat per place. A file
+/// that says otherwise was changed by hand or by an older host: the chat ends
+/// here, and the newest of two goes on.
+fn end_what_is_over(state: &mut CrewState) {
+    let now = super::store::now_ms();
+    let groups = &state.groups;
+    let is_in = |chat: &PlaceChat| {
+        let Some(id) = chat.place.group() else {
+            return true;
+        };
+        let group = groups.iter().find(|group| group.id == id);
+        group.is_some_and(|group| group.members.contains(&chat.member_id))
+    };
+    let mut newest = HashSet::new();
+    let mut rows: Vec<&mut PlaceChat> = state.place_chats.iter_mut().collect();
+    rows.sort_by_key(|chat| std::cmp::Reverse(chat.opened_at));
+    for chat in rows.into_iter().filter(|chat| chat.is_open()) {
+        let is_newest = newest.insert((chat.member_id.clone(), chat.hire, chat.place.clone()));
+        if !is_newest || !is_in(chat) {
+            chat.end(now);
+        }
+    }
+}
 
 fn check_move(pending: &PendingMove, state: &CrewState) -> Result<(), String> {
     MemberId::parse(&pending.id).map_err(|error| error.to_string())?;

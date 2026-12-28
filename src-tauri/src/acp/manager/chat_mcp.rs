@@ -280,10 +280,7 @@ impl AcpManager {
         agent_id: Option<&AgentId>,
     ) -> Option<Vec<McpServer>> {
         let persistence = self.persistence.as_deref()?;
-        let member = crate::crew::installed().and_then(|store| {
-            let id = store.member_of_chat(session_id)?;
-            store.state().member(id.as_str()).cloned()
-        });
+        let member = crate::crew::installed().and_then(|store| store.member_working_in(session_id));
         let ids = if let Some(member) = member {
             let ids = member.mcp_servers;
             if persistence.set_chat_mcp_server_ids(session_id, Some(ids.clone())).await.is_err() {

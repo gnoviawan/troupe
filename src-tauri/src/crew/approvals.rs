@@ -440,10 +440,22 @@ pub(super) fn asks_less(stored: Option<&CrewMember>, member: &CrewMember, rules:
 }
 
 impl CrewStore {
-    /// The member the first of `chats` that is a member's chat belongs to.
+    /// The member on the crew the first of `chats` that is a member's chat
+    /// belongs to. When that member left, nobody's policy counts: see
+    /// [`Self::member_left`].
     #[must_use]
     pub fn member_for_chats(&self, chats: &[String]) -> Option<super::MemberId> {
-        chats.iter().find_map(|chat| self.member_of_chat(chat))
+        let chat = chats.iter().find(|chat| self.member_of_chat(chat).is_some())?;
+        super::MemberId::parse(&self.member_working_in(chat)?.id).ok()
+    }
+
+    /// Whether the first of `chats` that is a member's chat belongs to one who
+    /// was let go. Then every call asks: another member may have the id by
+    /// now, and what an agent's own profile allows was for the member's work.
+    #[must_use]
+    pub fn member_left(&self, chats: &[String]) -> bool {
+        let chat = chats.iter().find(|chat| self.member_of_chat(chat).is_some());
+        chat.is_some_and(|chat| self.member_working_in(chat).is_none())
     }
 
     pub fn change_rule(&self, id: &str, enabled: Option<bool>) -> Result<(), CrewError> {
