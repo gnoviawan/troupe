@@ -58,7 +58,8 @@ pub struct CardUi {
     pub kept: BTreeSet<String>,
     /// Since when each card stands where it is (`approval_guard`).
     pub stood: super::approval_guard::Stood,
-    /// An edit's command id, reused while the same text is retried after a dropped link.
+    /// The last version that left: its request, its text and its command id, reused while the same
+    /// text is retried after a dropped link. It stays after a yes, so that the list knows the words.
     pub edit_command: Option<(String, String, String)>,
     pub rule_command: Option<(String, String)>,
     /// Requests that resolved while this client watched, newest last.
@@ -609,7 +610,6 @@ impl State {
                 match result {
                     // The watch carries the new ledger; this reply's copy can be older.
                     Ok(_) => {
-                        self.crew_ui.approval.edit_command = None;
                         // The field a chat still shows leaves with the card, when the ledger says so.
                         if !self.crew_answer_out(&id) {
                             self.crew_ui.approval.drop_edit(&id);

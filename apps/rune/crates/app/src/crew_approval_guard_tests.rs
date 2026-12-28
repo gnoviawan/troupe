@@ -1,10 +1,10 @@
 //! An answer goes to the request that was read, and says yes to no more than its card did. The words
 //! of an own version outlive the request they were for.
 
-use client::ws::Command;
+use client::ws::{Command, Output};
 use rune::Runtime;
 use serde_json::{json, Value};
-use troupe_protocol::ws::WsRequestType;
+use troupe_protocol::ws::{WsError, WsRequestType};
 
 use crate::composer::Host;
 use crate::crew;
@@ -275,6 +275,50 @@ fn words_that_were_the_answer_or_the_draft_itself_are_not_kept() {
     let list = now(&s, "perm-mia", "expired", Value::Null);
     s.apply(requests_frame(list));
     assert_eq!(in_the_box(&s), "", "nobody changed a word");
+}
+
+/// The link drops with the version on it, before or after the host's yes. The list that comes over
+/// the new one says that Mia has it, so it does not go to the message box, where Send would give it
+/// to Mia twice.
+#[test]
+fn an_edited_answer_whose_link_dropped_is_not_put_in_the_message_box() {
+    let edited = json!({"optionId": "reject", "at": 1, "edited": true, "followUp": "queued"});
+    for heard in [false, true] {
+        let mut s = writing("");
+        s.crew.host = Some(s.host_switcher.active_host_id.clone());
+        if heard {
+            // The chat is open, so the card stands with its field until the list comes.
+            let mut open = scene(crew::approval_edit_scene);
+            let prompt = open.session.chat.acp.pending_permissions.remove("perm-mia");
+            let prompts = &mut s.session.chat.acp.pending_permissions;
+            prompts.insert("perm-mia".into(), prompt.expect("the prompt"));
+        }
+        let list = now(&s, "perm-mia", "answered", edited.clone());
+        s.crew_approval_edit_submit("perm-mia");
+        let call = s.session.sync.last_call();
+        let closed = WsError {
+            code: crate::sync::CLOSED.into(),
+            message: String::new(),
+            details: None,
+        };
+        let result = if heard { Ok(None) } else { Err(closed) };
+        if heard {
+            s.apply(Output::Reply { call, result });
+            s.begin();
+        } else {
+            s.begin();
+            s.apply(Output::Reply { call, result });
+        }
+        s.apply(requests_frame(list));
+        assert_eq!(in_the_box(&s), "", "heard: {heard}");
+        assert!(!s.crew_ui.approval.kept.contains("perm-mia"));
+    }
+
+    // Another device's version is not this one, so these words are still the user's.
+    let mut s = writing("");
+    let list = now(&s, "perm-mia", "answered", edited);
+    s.apply(requests_frame(list));
+    assert_eq!(in_the_box(&s), "Halo Pak Budi, ongkir gratis ya.");
 }
 
 #[test]
