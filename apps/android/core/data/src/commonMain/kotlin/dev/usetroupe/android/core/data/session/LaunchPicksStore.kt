@@ -11,13 +11,16 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 
-/** What the user picked for the last chat in one project; a null follows the agent. What a model was set to goes with the model ([ModelUse]). */
+/** What the user picked for the last chat in one project; a null follows the agent. */
 @Serializable
 data class LaunchPicks(
     val agentId: String,
     val modelId: String? = null,
     val modeId: String? = null,
+    /** What each model was set to in this project, by option id. For a model that is not here [ModelUse] knows what it ran with elsewhere. */
+    val settings: Map<String, Map<String, JsonPrimitive>> = emptyMap(),
 )
 
 /** The last picks of each project, kept on this phone. A null project is the quick chats. */

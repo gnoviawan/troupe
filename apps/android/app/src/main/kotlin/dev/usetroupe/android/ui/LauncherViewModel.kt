@@ -755,13 +755,17 @@ class LauncherViewModel(
                     _starts.update { all -> all.filterValues { it.startedAs == null } + (start.id to placed.copy(startedAs = result.chatId)) }
                     connectors?.started(ws, entry.name, result.connectors)
                     val use = controls.use(ws.hostId, entry.configId, ws.agentCatalogs.value[entry.configId]?.effortNames.orEmpty())
+                    val had = if (use == null) picks.settings else picks.settings + (use.modelId to use.settings)
                     if (use != null) {
                         modelUses.used(use)
                         // It is remembered now, and a later chat can change what it is.
                         val key = entry.configId to use.modelId
-                        local.update { if (it.set[key] == l.set[key]) it.copy(set = it.set - key) else it }
+                        local.update {
+                            val here = it.projectId == l.projectId && it.picks?.agentId == entry.configId
+                            it.copy(set = if (it.set[key] == l.set[key]) it.set - key else it.set, picks = if (here) it.picks?.copy(settings = had) else it.picks)
+                        }
                     }
-                    lastPicks.save(ws.hostId, l.projectId, picks.withoutRisk(listOf(entry)))
+                    lastPicks.save(ws.hostId, l.projectId, picks.copy(settings = had).withoutRisk(listOf(entry)))
                 }
                 is NewChatResult.Failed -> {
                     // The worktree is there now, so Retry runs in it and does not make a second one.
@@ -839,9 +843,9 @@ class LauncherViewModel(
         }
     }
 
-    /** What [model] is to be set to: what was set on it here, and for the rest what it last ran with. */
+    /** What [model] is to be set to: what was set on it here, then what it had in this project, and for the rest what it last ran with. */
     private fun remembered(uses: List<ModelUse>, hostId: String, agent: String, model: String, l: LauncherLocal): Map<String, JsonPrimitive> =
-        uses.last(hostId, agent, model)?.settings.orEmpty() + l.set[agent to model].orEmpty()
+        uses.last(hostId, agent, model)?.settings.orEmpty() + l.picksOn(agent).settings[model].orEmpty() + l.set[agent to model].orEmpty()
 
     /** Until the newest chat's own controls arrive, this can be an older chat's: null then. */
     private fun LastUsed.of(chats: List<ChatSummary>, entry: ComposerAgentEntry?): SessionControls? = controls.takeIf { chatId == newestChat(chats, entry) }
