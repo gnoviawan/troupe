@@ -51,6 +51,7 @@ import dev.usetroupe.android.feature.chat.composer.PermissionKind
 import dev.usetroupe.android.feature.chat.composer.PermissionRequest
 import dev.usetroupe.android.feature.chat.composer.QuestionOption as UiQuestionOption
 import dev.usetroupe.android.feature.chat.composer.QuestionStep
+import dev.usetroupe.android.feature.chat.composer.preselect
 import dev.usetroupe.android.feature.chat.composer.QueuedPrompt as UiQueuedPrompt
 import dev.usetroupe.android.feature.chat.transcript.ChatPhase
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
@@ -278,7 +279,7 @@ object ChatMapping {
     /**
      * An agent question as the composer's question panel draws it: one step, since a
      * `question_request` carries one question (`AskUserQuestion.tsx` renders it as a one-step
-     * stepper). The panel reads a "(Recommended)" label suffix itself.
+     * stepper). The panel reads a "(Recommended)" label suffix itself. A single choice comes with a pick.
      */
     fun question(card: QuestionCard): AgentQuestion = AgentQuestion(
         requestId = card.questionId,
@@ -288,7 +289,7 @@ object ChatMapping {
                 options = card.options.map { UiQuestionOption(it.value, it.label, it.description) },
                 multiSelect = card.multiSelect,
                 allowFreeText = card.allowFreeText,
-            ),
+            ).preselect(),
         ),
     )
 

@@ -2,6 +2,7 @@ package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,16 +24,26 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.ButtonRow
@@ -44,6 +55,9 @@ import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.ownWidth
 import dev.usetroupe.android.core.design.visible
+import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /** A label ending in `(Recommended)` loses the suffix and gains the quiet word (`question-panel.tsx:43-49`). */
 fun splitRecommended(label: String): Pair<String, Boolean> {
@@ -85,15 +99,20 @@ fun questionStatus(question: AgentQuestion): String? {
 }
 
 /**
- * A question of the agent: its words, the choices and "Answer in my own words", which hands over to the
- * composer ([onOwnWords]); its Send answers. Several questions have a stepper. [typing] leaves the blue to Send.
+ * A question of the agent: its words and the choices. An answer in your own words is typed in the composer
+ * under it, whose Send answers. Several questions have a stepper. [typing] leaves the blue to Send.
  */
 @Composable
-internal fun QuestionPanel(question: AgentQuestion, onEvent: (QuestionEvent) -> Unit, onOwnWords: () -> Unit = {}, typing: Boolean = false) {
+internal fun QuestionPanel(question: AgentQuestion, onEvent: (QuestionEvent) -> Unit, typing: Boolean = false) {
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
     val step = question.steps.getOrNull(question.index) ?: return
     val gate = rememberAnswerGate(question.requestId to question.index)
+    val scope = rememberCoroutineScope()
+    // Each step opens at its own top; the buttons stay the same ones.
+    val scroll = key(question.index) { rememberScrollState() }
+    val pick = remember(question.index) { PickInView(scroll) }
+    if (step.preselected) LaunchedEffect(pick) { snapshotFlow { pick.inView() }.first { it }.also { pick.seen = true } }
     DecisionCard(
         tag = "question-card",
         title = {
@@ -114,13 +133,19 @@ internal fun QuestionPanel(question: AgentQuestion, onEvent: (QuestionEvent) -> 
                     questionPrimaryLabel(question),
                     primary = !typing,
                     enabled = if (last) question.canAnswer() else step.answered && !question.submitting,
-                ) { gate.answer { onEvent(if (last) QuestionEvent.Submit else QuestionEvent.Next) } }
+                ) {
+                    // The card made this pick. Out of sight it is shown first, not sent.
+                    if (step.preselected && !pick.seen) {
+                        scope.launch { pick.show() }
+                    } else {
+                        gate.answer { onEvent(if (last) QuestionEvent.Submit else QuestionEvent.Next) }
+                    }
+                }
                 DecisionButton("Skip", Modifier.ownWidth(), enabled = !question.submitting) { gate.answer { onEvent(question.skipEvent()) } }
             }
         },
     ) {
-        // Each step opens at its own top; the buttons stay the same ones.
-        ScrollBox(maxHeight = Dp.Unspecified, state = key(question.index) { rememberScrollState() }) {
+        ScrollBox(maxHeight = Dp.Unspecified, state = scroll) {
             Column(Modifier.padding(DecisionSides)) {
                 step.eyebrow?.takeIf { it != step.heading }?.let { DecisionNote(it) }
                 DecisionTitle(step.heading)
@@ -128,13 +153,42 @@ internal fun QuestionPanel(question: AgentQuestion, onEvent: (QuestionEvent) -> 
                 if (step.multiSelect) DecisionNote("Select all that apply.")
                 if (step.options.isEmpty() && !step.allowFreeText) DecisionNote("The agent gave no options.")
             }
-            Column(Modifier.padding(start = TroupeLayout.RaisedInset - OptionInset, top = 9.dp, end = 12.dp)) {
+            Column(Modifier.padding(start = TroupeLayout.RaisedInset - OptionInset, top = 9.dp, end = 12.dp).onPlaced { pick.options = it.positionInParent().y }) {
                 step.options.forEach { option ->
-                    OptionRow(option, selected = option.value in step.selected, multi = step.multiSelect) { onEvent(QuestionEvent.Pick(option.value)) }
+                    val selected = option.value in step.selected
+                    OptionRow(
+                        option,
+                        selected = selected,
+                        multi = step.multiSelect,
+                        modifier = if (selected && step.preselected) Modifier.onPlaced(pick::rowPlaced) else Modifier,
+                    ) { onEvent(QuestionEvent.Pick(option.value)) }
                 }
-                if (step.allowFreeText) OwnWordsRow(typed = step.otherText, onClick = onOwnWords)
             }
         }
+    }
+}
+
+/** Where the picked row of a card stands in what [scroll] scrolls, and whether it has been on the screen. */
+@Stable
+private class PickInView(private val scroll: ScrollState) {
+    var options by mutableFloatStateOf(0f)
+    var seen by mutableStateOf(false)
+    private var top by mutableFloatStateOf(Float.NaN)
+    private var height by mutableIntStateOf(0)
+
+    fun rowPlaced(row: LayoutCoordinates) {
+        top = row.positionInParent().y
+        height = row.size.height
+    }
+
+    fun inView(): Boolean {
+        if (top.isNaN() || scroll.viewportSize == 0) return false
+        val middle = options + top + height / 2f
+        return middle >= scroll.value && middle <= scroll.value + scroll.viewportSize
+    }
+
+    suspend fun show() {
+        if (!top.isNaN()) scroll.animateScrollTo((options + top + height - scroll.viewportSize).roundToInt().coerceAtLeast(0))
     }
 }
 
@@ -164,7 +218,7 @@ private val OptionInset = 12.dp
  * A row of several picks ends in a tick box.
  */
 @Composable
-internal fun OptionRow(option: QuestionOption, selected: Boolean, multi: Boolean, onClick: () -> Unit) {
+internal fun OptionRow(option: QuestionOption, selected: Boolean, multi: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
     val interaction = remember { MutableInteractionSource() }
@@ -176,7 +230,7 @@ internal fun OptionRow(option: QuestionOption, selected: Boolean, multi: Boolean
     )
     val (label, recommended) = splitRecommended(option.label)
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .heightIn(min = 50.dp)
             .background(fill, OptionShape)
@@ -207,32 +261,5 @@ private fun TickMark(selected: Boolean) {
         contentAlignment = Alignment.Center,
     ) {
         if (selected) Icon(TroupeIcons.Check, contentDescription = null, tint = colors.background, modifier = Modifier.size(14.dp))
-    }
-}
-
-/** Focuses the composer, whose Send answers. Once it did, the row shows the answer, picked. */
-@Composable
-private fun OwnWordsRow(typed: String, onClick: () -> Unit) {
-    val colors = TroupeTheme.colors
-    val answered = typed.isNotBlank()
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 50.dp)
-            .background(colors.foreground.copy(alpha = if (answered) 0.10f else 0f), OptionShape)
-            .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
-            .padding(horizontal = OptionInset, vertical = 7.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            if (answered) typed else "Answer in my own words",
-            style = TroupeTheme.typography.sheetRowTitle,
-            color = if (answered) colors.foreground else colors.secondaryForeground,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Icon(TroupeIcons.Edit, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(16.dp))
     }
 }

@@ -304,6 +304,8 @@ data class QuestionStep(
     val selected: Set<String> = emptySet(),
     val otherText: String = "",
     val skipped: Boolean = false,
+    /** What is [selected] came with the question; the reader has not picked yet. */
+    val preselected: Boolean = false,
 ) {
     val answered: Boolean get() = selected.isNotEmpty() || otherText.isNotBlank()
 }
@@ -439,7 +441,7 @@ data class ComposerUiState(
         const val QUEUE_PLACEHOLDER = "Queue a message"
         const val DECIDING_PLACEHOLDER = "Or tell it what to do instead"
         const val PLAN_PLACEHOLDER = "Or say what to change"
-        const val OWN_ANSWER_PLACEHOLDER = "Or type your own answer"
+        const val OWN_ANSWER_PLACEHOLDER = "Or write your own answer"
     }
 }
 

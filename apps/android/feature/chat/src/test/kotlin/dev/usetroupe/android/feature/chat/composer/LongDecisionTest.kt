@@ -481,6 +481,20 @@ class LongDecisionTest {
     }
 
     @Test
+    fun aPickTheReaderHasNotSeenIsShownBeforeItIsSent() {
+        val options = List(12) { QuestionOption("o$it", if (it == 10) "Choice 11 (Recommended)" else "Choice ${it + 1}") }
+        show(ComposerFakes.working.copy(question = AgentQuestion("q1", listOf(QuestionStep("Which footer?", options).preselect()))))
+        composeRule.onNodeWithText("Choice 11").assertIsNotDisplayed()
+        SystemClock.sleep(500)
+        composeRule.onNodeWithText("Answer").performClick()
+        composeRule.waitForIdle()
+        assertEquals(emptyList<ComposerEvent>(), events)
+        composeRule.onNodeWithText("Choice 11").assertIsDisplayed()
+        composeRule.onNodeWithText("Answer").performClick()
+        assertEquals(listOf<ComposerEvent>(ComposerEvent.Question(QuestionEvent.Submit)), events)
+    }
+
+    @Test
     fun theNextFormOpensAtItsMessage() {
         fun form(id: String, message: String) = ElicitationForm(id, message, List(9) { FormFieldUi("f$it", "Field ${it + 1}", FieldKind.Text) })
         show(ComposerFakes.working.copy(elicitation = form("f1", "Connect the first service")))

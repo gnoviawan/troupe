@@ -209,14 +209,17 @@ class DecisionsComposerViewModelTest {
         assertEquals("q-1", vm.composer.value.question?.requestId)
         assertEquals(ChatHeaderStatus.NeedsYou, vm.status.value)
 
-        vm.onComposer(ComposerEvent.Question(QuestionEvent.Pick("unit")))
+        assertEquals("one tap answers", setOf("unit"), vm.composer.value.question?.steps?.single()?.selected)
+        assertTrue("and nothing went out on its own", ws.questionAnswers.isEmpty())
+
+        vm.onComposer(ComposerEvent.Question(QuestionEvent.Pick("e2e")))
         runCurrent()
         // The pick survives the next rebuild from the wire.
-        assertEquals(setOf("unit"), vm.composer.value.question?.steps?.single()?.selected)
+        assertEquals(setOf("e2e"), vm.composer.value.question?.steps?.single()?.selected)
 
         vm.onComposer(ComposerEvent.Question(QuestionEvent.Submit))
         runCurrent()
-        assertEquals(listOf("q-1" to listOf("unit")), ws.questionAnswers)
+        assertEquals(listOf("q-1" to listOf("e2e")), ws.questionAnswers)
         assertTrue(vm.composer.value.question?.submitting == true)
     }
 
