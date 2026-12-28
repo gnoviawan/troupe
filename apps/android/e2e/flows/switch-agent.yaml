@@ -26,7 +26,7 @@ appId: ${APP_ID}
     notVisible: "Fake Second takes over with your next message.*"
     timeout: 5000
 - extendedWaitUntil:
-    visible: "→ Fake Second"
+    visible: "(?s)→ Fake Second.*"
     timeout: 10000
 - waitForAnimationToEnd
 - takeScreenshot: switch-agent-armed
@@ -44,7 +44,7 @@ appId: ${APP_ID}
     timeout: 60000
 - assertVisible: "You are taking over a conversation previously handled by Fake Longrun\\. .*"
 - assertVisible: "\\[REPLY:40\\] S2 after switch"
-- assertNotVisible: "→ Fake Second"
+- assertNotVisible: "(?s)→ Fake Second.*"
 - takeScreenshot: switch-agent-chat
 # The divider names both agents, above the new turn.
 - scrollUntilVisible:
