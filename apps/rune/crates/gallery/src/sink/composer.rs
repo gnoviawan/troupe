@@ -234,6 +234,7 @@ pub(super) fn draw(t: &'static Tokens, icons: &AgentIcons, key: &str, name: &str
             cost: context.then(|| "$1.84".to_owned()),
         }),
         cta: None,
+        talk: None,
     };
     change(&mut spec);
     composer(t, spec, hooks)

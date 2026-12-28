@@ -1385,6 +1385,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.auto_save_tick(now);
     state.drop_unshown_launcher_reads();
     let next_saved_draft = state.composer_drafts_tick();
+    let next_group_draft = state.group_drafts_tick();
     let next_explorer = state.sync_explorer();
     let next_fs = state.sync_fs_watch();
     let next_git = state.git_tick();
@@ -1473,6 +1474,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_apps_tick();
     let waits = [
         next_saved_draft,
+        next_group_draft,
         next_card,
         next_terminal_layout,
         next_live,
@@ -1590,6 +1592,8 @@ fn window_spec() -> AppSpec<State> {
             ("rail-empty", rail_archive::empty_scene),
             ("crew-today-first", crew::first_scene),
             ("crew-stopped", crew::stopped_scene),
+            ("crew-stopped-failed", crew::stopped_failed_scene),
+            ("crew-member-queued", crew::member_queued_scene),
             ("crew-settings-approvals", crew::approval_settings_scene),
             ("crew-pause-all", crew::pause_scene),
             ("crew-paused", crew::paused_scene),
@@ -1728,6 +1732,11 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-window-buttons", crew::group_window_buttons_scene),
             ("crew-group-detailed", crew::group_detailed_scene),
             ("crew-group-mention", crew::group_mention_scene),
+            ("crew-group-draft", crew::group_draft_scene),
+            ("crew-group-nobody", crew::group_nobody_scene),
+            ("crew-group-only-words", crew::group_only_words_scene),
+            ("crew-group-send-failed", crew::group_send_failed_scene),
+            ("crew-group-take-back", crew::group_take_back_scene),
             ("crew-group-limit", crew::group_limit_scene),
             ("crew-group-limit-phone", crew::group_limit_phone_scene),
             ("crew-group-approval", crew::group_approval_scene),
