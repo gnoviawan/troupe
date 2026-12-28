@@ -166,7 +166,7 @@ fn proposed() -> Vec<Value> {
 }
 
 /// The next Friday at 17:00 that is not today.
-fn next_friday() -> i64 {
+pub(super) fn next_friday() -> i64 {
     let day = (1..8).find(|day| super::local_time::weekday_date(today(day * DAY + 12 * HOUR)).starts_with("Fri"));
     today(day.unwrap_or(1) * DAY + 17 * HOUR)
 }

@@ -11,6 +11,7 @@ code-crew-approval-own-answers
 code-crew-chat-group
 code-crew-chat-knows
 code-crew-chat-remembered
+code-crew-chat-routine
 code-crew-collapsed
 code-crew-expanded
 code-crew-first-chat
@@ -108,6 +109,8 @@ crew-chat-paused
 crew-chat-remembered
 crew-chat-remembered-undone
 crew-chat-routine
+crew-chat-routine-offer
+crew-chat-routine-on
 crew-done-alone
 crew-done-alone-menu
 crew-done-alone-page
@@ -166,6 +169,7 @@ crew-group-panel-closed
 crew-group-paused
 crew-group-read-already
 crew-group-remembered
+crew-group-routine
 crew-group-send-failed
 crew-group-stray
 crew-group-take-back
@@ -293,6 +297,7 @@ crew-today-link-back
 crew-today-menu 390x844
 crew-today-paused
 crew-today-quiet
+crew-today-routine-offer
 crew-today-routines
 crew-today-routines-all
 crew-today-routines-failed

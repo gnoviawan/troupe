@@ -120,7 +120,7 @@ fn routines_are_watched_once_and_only_when_a_page_shows_them() {
     crew::simple_scene(&mut s);
     s.session.status = client::link::Status::Live;
     s.crew_routines_tick();
-    assert_eq!(watches(&s), 0, "a chat needs no routines");
+    assert_eq!(watches(&s), 0, "nothing is on screen yet");
     s.open_crew_about("mia");
     s.crew_routines_tick();
     s.crew_routines_tick();
