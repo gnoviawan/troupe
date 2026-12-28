@@ -29,7 +29,7 @@ const html = (body: string) =>
     { headers: { 'content-type': 'text/html; charset=utf-8' } }
   )
 
-const escape = (text: string) =>
+const escapeHtml = (text: string) =>
   text.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;')
 
 export class FakeProvider {
@@ -80,7 +80,7 @@ export class FakeProvider {
     const back = new URL(redirectUri)
     back.searchParams.set('code', code)
     back.searchParams.set('state', state)
-    const to = escape(back.href)
+    const to = escapeHtml(back.href)
     return html(`<p>Locked asks for your pages.</p><a href="${to}">Allow</a>
 <button data-to="${to}" onclick="navigator.clipboard.writeText(this.dataset.to).then(() => { this.textContent = 'Address copied' })">Copy the address</button>`)
   }
