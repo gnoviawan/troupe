@@ -5319,9 +5319,12 @@ dependencies = [
 name = "troupe-editor"
 version = "0.0.1"
 dependencies = [
+ "proptest",
  "regex-lite",
  "ropey",
  "rune-highlights",
+ "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]

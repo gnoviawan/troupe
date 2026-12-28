@@ -1,9 +1,11 @@
 //! Where a move takes the caret, as CodeMirror's default keymap moves it: by character, by
-//! group (`cursorGroupLeft`: a run of word characters, of other non-space characters, or of
-//! spaces then the run after them), by row (wrapped rows when the editor wraps), to the
+//! group (`cursorGroupLeft`: a run of word characters or of other non-space characters, with the
+//! spaces and line breaks before it), by row (wrapped rows when the editor wraps), to the
 //! line's indent then its start (Home), and by page.
 
-use crate::{Editor, line_len, wrap};
+use ropey::Rope;
+
+use crate::{Editor, INDENT, clusters, line_len, wrap};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Motion {
@@ -23,24 +25,103 @@ pub enum Motion {
     PageDown(usize),
 }
 
+/// `CharCategory`; a line break is a space.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Group {
-    Word,
     Space,
+    Word,
     Other,
-    Break,
 }
 
-fn group(c: char) -> Group {
-    if c == '\n' {
-        Group::Break
-    } else if c.is_whitespace() {
+/// What the character in `from..to` is, of which one part decides.
+fn group(text: &Rope, from: usize, to: usize) -> Group {
+    let mut chars = text.slice(from..to).chars();
+    if chars.clone().all(char::is_whitespace) {
         Group::Space
-    } else if c.is_alphanumeric() || c == '_' {
+    } else if chars.any(|c| c.is_alphanumeric() || c == '_') {
         Group::Word
     } else {
         Group::Other
     }
+}
+
+/// The caret one character on from `at`, over a line break too (`moveByChar`).
+fn step(text: &Rope, at: usize, forward: bool) -> usize {
+    let to = if forward { clusters::next(text, at) } else { clusters::previous(text, at) };
+    match (to == at, forward) {
+        (false, _) => to,
+        (true, true) => (at + 1).min(text.len_chars()),
+        (true, false) => at.saturating_sub(1),
+    }
+}
+
+/// `moveByGroup`: over spaces and line breaks, then over the run of one group after them.
+fn by_group(text: &Rope, head: usize, forward: bool) -> usize {
+    let (mut at, mut run) = (head, None);
+    loop {
+        let to = step(text, at, forward);
+        if to == at {
+            return at;
+        }
+        let next = group(text, at.min(to), at.max(to));
+        match run {
+            Some(run) if run != Group::Space && run != next => return at,
+            _ => run = Some(next),
+        }
+        at = to;
+    }
+}
+
+/// `deleteByGroup`: over a run of one group on the line, with one space before it; a line break
+/// only on its own.
+pub(crate) fn delete_group(text: &Rope, head: usize, forward: bool) -> usize {
+    let (start, end) = clusters::line_of(text, head);
+    let edge = if forward { end } else { start };
+    if head == edge {
+        return step(text, head, forward);
+    }
+    let (mut at, mut run) = (head, None);
+    while at != edge {
+        let to = step(text, at, forward);
+        let next = group(text, at.min(to), at.max(to));
+        if run.is_some_and(|run| run != next) {
+            break;
+        }
+        if at != head || text.char(at.min(to)) != ' ' {
+            run = Some(next);
+        }
+        at = to;
+    }
+    at
+}
+
+/// How far Delete reaches from `head` (`deleteCharForward`).
+pub(crate) fn delete(text: &Rope, head: usize) -> usize {
+    step(text, head, true)
+}
+
+/// How far Backspace reaches from `head` (`deleteCharBackward`): in a line's indent to the step
+/// before, else over one character.
+pub(crate) fn backspace(text: &Rope, head: usize) -> usize {
+    const TAB: usize = 4;
+    let (start, _) = clusters::line_of(text, head);
+    if head == start {
+        return head.saturating_sub(1);
+    }
+    let before = text.slice(start..head);
+    if head - start >= 200 || !before.chars().all(|c| c == ' ' || c == '\t') {
+        return clusters::backspace(text, head);
+    }
+    if text.char(head - 1) == '\t' {
+        return head - 1;
+    }
+    let column = before.chars().fold(0, |column, c| if c == '\t' { column + TAB - column % TAB } else { column + 1 });
+    let step = match column % INDENT.len() {
+        0 => INDENT.len(),
+        rest => rest,
+    };
+    let spaces = (start..head).rev().take(step).take_while(|&at| text.char(at) == ' ').count();
+    head - spaces
 }
 
 /// The caret offset `motion` reaches from the editor's caret. Updates the vertical goal.
@@ -49,40 +130,10 @@ pub fn target(ed: &mut Editor, motion: Motion) -> usize {
     let head = ed.sel.head;
     let len = text.len_chars();
     match motion {
-        Motion::Left => head.saturating_sub(1),
-        Motion::Right => (head + 1).min(len),
-        Motion::WordLeft => {
-            let mut at = head;
-            if at > 0 && text.char(at - 1) == '\n' {
-                return at - 1;
-            }
-            while at > 0 && group(text.char(at - 1)) == Group::Space {
-                at -= 1;
-            }
-            if at > 0 {
-                let g = group(text.char(at - 1));
-                while at > 0 && group(text.char(at - 1)) == g && g != Group::Break {
-                    at -= 1;
-                }
-            }
-            at
-        }
-        Motion::WordRight => {
-            let mut at = head;
-            if at < len && text.char(at) == '\n' {
-                return at + 1;
-            }
-            while at < len && group(text.char(at)) == Group::Space {
-                at += 1;
-            }
-            if at < len {
-                let g = group(text.char(at));
-                while at < len && group(text.char(at)) == g && g != Group::Break {
-                    at += 1;
-                }
-            }
-            at
-        }
+        Motion::Left => step(text, head, false),
+        Motion::Right => step(text, head, true),
+        Motion::WordLeft => by_group(text, head, false),
+        Motion::WordRight => by_group(text, head, true),
         Motion::Up => vertical(ed, -1),
         Motion::Down => vertical(ed, 1),
         Motion::PageUp(rows) => vertical(ed, -(rows.max(1) as isize)),
@@ -136,7 +187,10 @@ fn vertical(ed: &mut Editor, rows: isize) -> usize {
     let starts = row_starts(ed, line);
     let row = row as usize;
     let row_end = starts.get(row + 1).map_or(line_len(&ed.text, line), |next| next.saturating_sub(1).max(starts[row]));
-    ed.text.line_to_char(line) + (starts[row] + goal).min(row_end)
+    let at = ed.text.line_to_char(line) + (starts[row] + goal).min(row_end);
+    // Never inside a character.
+    let from = clusters::previous(&ed.text, at);
+    if from < at && clusters::next(&ed.text, from) > at { from } else { at }
 }
 
 fn row_starts(ed: &Editor, line: usize) -> Vec<usize> {

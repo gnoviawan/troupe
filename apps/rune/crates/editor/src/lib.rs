@@ -15,6 +15,7 @@
 
 #![forbid(unsafe_code)]
 
+mod clusters;
 pub mod comment;
 pub mod find;
 pub mod fold;
@@ -29,6 +30,8 @@ pub mod wrap;
 
 #[cfg(test)]
 mod buffer_tests;
+#[cfg(test)]
+mod clusters_props_tests;
 #[cfg(test)]
 mod comment_tests;
 #[cfg(test)]
@@ -214,10 +217,10 @@ impl Editor {
                 self.replace_selection(&text, kind, now);
             }
             Command::Newline => self.newline(now),
-            Command::Backspace => self.delete_by(Motion::Left, Kind::DeleteBackward, now),
-            Command::Delete => self.delete_by(Motion::Right, Kind::DeleteForward, now),
-            Command::DeleteWordBackward => self.delete_by(Motion::WordLeft, Kind::DeleteBackward, now),
-            Command::DeleteWordForward => self.delete_by(Motion::WordRight, Kind::DeleteForward, now),
+            Command::Backspace => self.delete_to(motion::backspace, Kind::DeleteBackward, now),
+            Command::Delete => self.delete_to(motion::delete, Kind::DeleteForward, now),
+            Command::DeleteWordBackward => self.delete_to(|text, head| motion::delete_group(text, head, false), Kind::DeleteBackward, now),
+            Command::DeleteWordForward => self.delete_to(|text, head| motion::delete_group(text, head, true), Kind::DeleteForward, now),
             Command::Indent => self.indent(true, now),
             Command::Outdent => self.indent(false, now),
             Command::Move { motion, extend } => self.move_caret(motion, extend),
@@ -324,11 +327,12 @@ impl Editor {
         self.history.record(snapshot, kind, self.sel.head, now);
     }
 
-    fn delete_by(&mut self, motion: Motion, kind: Kind, now: f64) {
+    /// Deletes the selection, or from the caret to where `reach` says.
+    fn delete_to(&mut self, reach: impl Fn(&Rope, usize) -> usize, kind: Kind, now: f64) {
         let snapshot = (self.text.clone(), self.sel);
         let mut range = self.sel.range();
         if range.is_empty() {
-            let to = motion::target(self, motion);
+            let to = reach(&self.text, self.sel.head);
             if to == self.sel.head {
                 return;
             }
@@ -413,10 +417,19 @@ impl Editor {
     }
 
     fn move_caret(&mut self, motion: Motion, extend: bool) {
-        if !extend && !self.sel.is_empty() && matches!(motion, Motion::Left | Motion::Right) {
+        if !extend && !self.sel.is_empty() {
+            // The selection gives way to a caret at its side (`rangeEnd`).
             let range = self.sel.range();
-            self.sel = Selection::caret(if motion == Motion::Left { range.start } else { range.end });
-            return;
+            let side = match motion {
+                Motion::Left | Motion::WordLeft | Motion::Up | Motion::PageUp(_) => Some(range.start),
+                Motion::Right | Motion::WordRight | Motion::Down | Motion::PageDown(_) => Some(range.end),
+                Motion::LineStart | Motion::LineEnd | Motion::DocStart | Motion::DocEnd => None,
+            };
+            if let Some(at) = side {
+                self.sel = Selection::caret(at);
+                self.goal = None;
+                return;
+            }
         }
         let head = motion::target(self, motion);
         self.sel = if extend { Selection { anchor: self.sel.anchor, head } } else { Selection::caret(head) };

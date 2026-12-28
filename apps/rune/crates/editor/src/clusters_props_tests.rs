@@ -1,0 +1,101 @@
+//! Property test for characters of several code points under the caret (#3012).
+
+use proptest::prelude::*;
+use proptest::sample::select;
+
+use crate::{Command, Editor, Motion, Selection};
+
+/// Characters as a reader sees them, and what Backspace leaves of each.
+const CHARACTERS: [(&str, &str); 14] = [
+    ("a", ""), (" ", ""), ("(", ""), ("中", ""), ("\n", ""), ("é", ""),
+    ("e\u{301}", "e"), ("a\u{302}\u{323}", "a\u{302}"), ("👍", ""), ("👍🏽", "👍"), ("👨\u{200d}👩\u{200d}👧", ""), ("❤\u{fe0f}", ""), ("🇮🇩", ""), ("x", ""),
+];
+
+fn editor(text: &str, caret: usize) -> Editor {
+    let mut editor = Editor::new(text);
+    editor.apply(Command::Select(Selection::caret(caret)), 0.0);
+    editor
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(512))]
+
+    /// Left and Right go past each character as a whole, also with Shift. Delete takes all of it,
+    /// and Backspace too, but for an accent or a skin tone, which go first. Nothing else changes.
+    #[test]
+    fn the_caret_never_cuts_a_character(characters in prop::collection::vec(select(&CHARACTERS[..]), 1..12)) {
+        // An indent has rules of its own.
+        let text = format!("-{}", characters.iter().map(|(c, _)| *c).collect::<String>());
+        let mut stops = vec![1];
+        for (character, _) in &characters {
+            stops.push(stops[stops.len() - 1] + character.chars().count());
+        }
+        for extend in [false, true] {
+            let mut ed = editor(&text, 1);
+            for &stop in &stops[1..] {
+                ed.apply(Command::Move { motion: Motion::Right, extend }, 0.0);
+                prop_assert_eq!(ed.selection().head, stop, "Right in {:?}", text);
+            }
+            for &stop in stops.iter().rev().skip(1) {
+                ed.apply(Command::Move { motion: Motion::Left, extend }, 0.0);
+                prop_assert_eq!(ed.selection().head, stop, "Left in {:?}", text);
+            }
+        }
+        let chars: Vec<char> = text.chars().collect();
+        for (at, (_, left)) in characters.iter().enumerate() {
+            let around = |middle: &str| [chars[..stops[at]].iter().collect::<String>(), middle.to_owned(), chars[stops[at + 1]..].iter().collect()].concat();
+            let mut ed = editor(&text, stops[at]);
+            ed.apply(Command::Delete, 0.0);
+            prop_assert_eq!(ed.text(), around(""), "Delete at {} in {:?}", stops[at], text);
+            let line = text.chars().take(stops[at]).collect::<String>();
+            if line.rsplit('\n').next().is_some_and(|line| !line.trim().is_empty()) {
+                let mut ed = editor(&text, stops[at + 1]);
+                ed.apply(Command::Backspace, 0.0);
+                prop_assert_eq!(ed.text(), around(left), "Backspace at {} in {:?}", stops[at + 1], text);
+            }
+        }
+    }
+
+    /// Up and Down never land inside a character either.
+    #[test]
+    fn a_move_by_row_lands_between_characters(rows in prop::collection::vec(prop::collection::vec(select(&CHARACTERS[..]).prop_filter("a row", |(c, _)| *c != "\n"), 0..8), 2..5), at in any::<prop::sample::Index>(), down in any::<bool>()) {
+        let rows: Vec<Vec<&str>> = rows.iter().map(|row| row.iter().map(|(c, _)| *c).collect()).collect();
+        let text = rows.iter().map(|row| row.concat()).collect::<Vec<_>>().join("\n");
+        let mut stops = vec![0];
+        for character in rows.join(&"\n") {
+            stops.push(stops[stops.len() - 1] + character.chars().count());
+        }
+        let mut ed = editor(&text, *at.get(&stops));
+        for _ in 0..rows.len() {
+            ed.apply(Command::Move { motion: if down { Motion::Down } else { Motion::Up }, extend: false }, 0.0);
+            prop_assert!(stops.contains(&ed.selection().head), "{:?} at {}", text, ed.selection().head);
+        }
+    }
+}
+
+#[test]
+fn backspace_in_an_indent_goes_to_the_step_before() {
+    for (indent, left) in [("  ", ""), ("   ", "  "), ("\t   ", "\t  "), ("\t", ""), (" \t", " "), ("\t \t  ", "\t \t")] {
+        let mut ed = editor(&format!("{indent}x"), indent.chars().count());
+        ed.apply(Command::Backspace, 0.0);
+        assert_eq!(ed.text(), format!("{left}x"), "{indent:?}");
+    }
+}
+
+#[test]
+fn a_move_gives_up_the_selection_at_its_side() {
+    // "two" on the second of three lines.
+    let side = |motion| {
+        let mut ed = Editor::new("one\ntwo\nsix");
+        ed.apply(Command::Select(Selection { anchor: 4, head: 7 }), 0.0);
+        ed.apply(Command::Move { motion, extend: false }, 0.0);
+        assert!(ed.selection().is_empty());
+        ed.selection().head
+    };
+    for motion in [Motion::Left, Motion::WordLeft, Motion::Up, Motion::PageUp(1)] {
+        assert_eq!(side(motion), 4, "{motion:?}");
+    }
+    for motion in [Motion::Right, Motion::WordRight, Motion::Down, Motion::PageDown(1)] {
+        assert_eq!(side(motion), 7, "{motion:?}");
+    }
+}
