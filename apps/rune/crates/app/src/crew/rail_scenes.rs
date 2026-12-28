@@ -80,10 +80,10 @@ pub fn rail_folded_scene(s: &mut State) {
     s.layout.record.rail_expanded = false;
 }
 
-/// `--scene crew-rail-phone`: the same rail as a phone's list.
+/// `--scene crew-rail-phone`: the same people and groups as a phone's Crew page.
 pub fn rail_phone_scene(s: &mut State) {
     crew(s);
-    s.overlays.open(crate::DRAWER);
+    s.open_phone_people();
 }
 
 /// `--scene code-crew-rail`: the same people and groups in Code's rail.

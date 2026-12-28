@@ -18,8 +18,8 @@ use model::workspace::Tab;
 use serde_json::Value;
 
 use crate::State;
-use crate::new_chat::QuickView;
 use crate::crew::first_run::{Path, Step};
+use crate::new_chat::QuickView;
 
 /// Posts one notice for the shell. A click comes back through [`State::notification_clicked`]
 /// with the notice's [`Target::encode`].

@@ -415,7 +415,8 @@ fn fix_opens_abilities_for_an_app_this_device_does_not_know() {
     let mut s = broken(6, true, "app_sign_in_needed: Mail");
     registry(&mut s, json!([]));
     let mut rt = runtime_with(s, DESKTOP);
-    tap(&mut rt, "crew-routine-run-open-r");
+    assert!(!present(&rt, "crew-routine-run-r"), "the row says it, and has the button");
+    tap(&mut rt, "crew-routine-failing-a-fix");
     assert_eq!(rt.state.crew.crew_page, CrewPage::Member { id: "mia".into() });
     assert_eq!(rt.state.crew_ui.about_tab, AboutTab::Abilities);
 }

@@ -12,6 +12,11 @@ fn now() -> i64 {
     crate::ids::now_ms() as i64
 }
 
+/// Ten minutes ago, but never yesterday.
+fn lately() -> i64 {
+    (now() - 10 * MIN).max(crate::ids::day_start(crate::ids::now_ms()) as i64)
+}
+
 fn idea(id: &str, member: &str, title: &str, text: &str, why: &str, app: &str) -> Value {
     json!({
         "id": id, "memberId": member, "title": title, "text": text, "why": why, "topic": "scene",
@@ -26,7 +31,7 @@ fn looks(member: &str, app: &str, extra: &Value) -> Value {
         "maxLooksPerDay": 12, "maxActsPerDay": 10, "looksToday": 3, "lastLooks": [], "mutedTopics": [],
         "hours": {"days": ["mon"], "from": "08:00", "to": "20:00", "timezone": "UTC"},
         "looks": [{"id": format!("look-{member}"), "memberId": member, "revision": 1, "enabled": true,
-            "label": format!("{app} · list_items"), "source": {}, "failing": false, "lastCheckedAt": now() - 10 * MIN}],
+            "label": format!("{app} · list_items"), "source": {}, "failing": false, "lastCheckedAt": lately()}],
     });
     let fields = out.as_object_mut().expect("scene member");
     fields.extend(extra.as_object().expect("scene fields").clone());
@@ -122,8 +127,8 @@ pub fn ideas_hard_scene(s: &mut State) {
 pub fn looking_around_scene(s: &mut State) {
     let held = |reason: &str| json!({"holding": {"reason": reason}, "looksToday": 12});
     let people = [
-        ("leo", "Leo", "Mail", json!({"lastLooks": [{"runId": "r", "lookId": "look-leo", "at": now() - 10 * MIN, "outcome": "ideas", "ideas": 1}]})),
-        ("mia", "Mia", "Chat", json!({"lastLooks": [{"runId": "r", "lookId": "look-mia", "at": now() - 10 * MIN, "outcome": "no_ideas"}]})),
+        ("leo", "Leo", "Mail", json!({"lastLooks": [{"runId": "r", "lookId": "look-leo", "at": lately(), "outcome": "ideas", "ideas": 1}]})),
+        ("mia", "Mia", "Chat", json!({"lastLooks": [{"runId": "r", "lookId": "look-mia", "at": lately(), "outcome": "no_ideas"}]})),
         ("raka", "Raka", "Shop", held("paused")),
         ("bima", "Bima", "Sheets", json!({"holding": {"reason": "outside_hours", "until": now() + 600 * MIN}})),
         ("nina", "Nina", "Mail", held("plan_limit")),

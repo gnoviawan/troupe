@@ -149,6 +149,8 @@ pub(crate) struct SettingsUi {
     topics: BTreeMap<(String, String), Request>,
     errors: BTreeMap<(String, Spot), String>,
     pub hours: Option<HoursEdit>,
+    /// Limits are unfolded.
+    pub limits: bool,
     pub dialog: Option<LookDialog>,
     /// The look whose menu is open.
     pub menu: Option<String>,

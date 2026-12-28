@@ -102,6 +102,8 @@ pub enum Fetch {
     Worktree(crate::worktrees::WorktreeFetch),
     /// `/fs/browse` of the folder picker's listing, tagged with its session.
     Browse { session: u64, path: String },
+    /// `/fs/ls` of a crew member's own folder, for their About page.
+    CrewFolder(String),
     /// `/fs/ls` of the new project's folder: is it empty?
     FolderEmpty(String),
     /// A step of a new project's creation run.
