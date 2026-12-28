@@ -35,7 +35,8 @@ const RETRY: Duration = Duration::from_millis(250);
 const MAX_RETRY: Duration = Duration::from_secs(5);
 /// The same while the agent does not take the mode the turn needs.
 const MAX_MODE_RETRY: Duration = Duration::from_secs(60);
-/// When a chat that did not open is opened again. An agent starts each time.
+/// When a chat that did not open, or refused the edit, is opened again. An
+/// agent starts each time.
 const OPEN_RETRY: Duration = Duration::from_secs(5 * 60);
 /// The same when there was no free place for its agent.
 const PLACE_RETRY: Duration = Duration::from_secs(30);
@@ -163,6 +164,7 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
                 Err(PromptTurnError::NotOwned) => {}
                 Err(PromptTurnError::CannotAsk(refusal)) if refusal.may_pass() => {
                     max_delay = MAX_MODE_RETRY;
+                    open_at = Instant::now() + OPEN_RETRY;
                     if !told {
                         told = true;
                         tell(acp, &agent_id, &session_id, refusal.tried_again());
@@ -183,10 +185,13 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
                     log::warn!("[crew-approvals] edited follow-up is not sent ({})", error.kind());
                     return Some(FollowUp::NotDelivered);
                 }
-                Err(error) if refused || crate::acp::chat_turn::is_busy(&error) => {}
+                Err(error) if crate::acp::chat_turn::is_busy(&error) => {}
                 Err(error) => {
-                    refused = true;
-                    let_others_go(acp, store, &entry.session_id, error.kind());
+                    open_at = Instant::now() + OPEN_RETRY;
+                    if !refused {
+                        refused = true;
+                        let_others_go(acp, store, &entry.session_id, error.kind());
+                    }
                 }
             }
         }

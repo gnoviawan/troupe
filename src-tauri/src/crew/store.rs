@@ -199,7 +199,8 @@ impl CrewStore {
         *self.committed_view.lock() = build_view(&state, &self.homes, &self.read_only, asks);
     }
 
-    /// Call `listener` with the new view after every change.
+    /// Call `listener` with the new view after every change. The writer stays
+    /// locked meanwhile, so a listener must not change this store.
     pub fn on_change(&self, listener: impl Fn(&CrewView) + Send + Sync + 'static) {
         self.listeners.lock().push(Box::new(listener));
     }
