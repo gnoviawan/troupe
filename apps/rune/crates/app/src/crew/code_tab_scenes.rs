@@ -71,6 +71,14 @@ pub fn code_working_scene(s: &mut State) {
     s.show_home_chat_in_code("crew-mia");
 }
 
+/// `--scene code-crew-unasked`: the same for a teammate who acts without asking first.
+pub fn code_unasked_scene(s: &mut State) {
+    code_working_scene(s);
+    if let Some(mia) = s.crew.members.iter_mut().find(|m| m.id == "mia") {
+        mia.rest.insert("approvals".into(), "allowAll".into());
+    }
+}
+
 /// `--scene code-crew-palette`: the palette finds a teammate and a group over the commands.
 pub fn code_palette_scene(s: &mut State) {
     super::code_scenes::code_home_scene(s);

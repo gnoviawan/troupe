@@ -16,6 +16,11 @@ fn active_error(s: &State, session_id: &str) -> Option<String> {
     (!docked && s.session.chat.reader.dismissed_error.get(session_id) != Some(&raw)).then_some(raw)
 }
 
+/// Whether the chat shows an error that nobody dismissed.
+pub(crate) fn has_failed(s: &State, session_id: &str) -> bool {
+    active_error(s, session_id).is_some()
+}
+
 /// `StoppedChatDock`: a stopped chat that is not reopening says why and offers Resume chat
 /// (Sign in for a signed-out Codex chat) and New chat; a clean stop keeps its composer instead.
 pub(crate) fn stopped_dock(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
@@ -82,6 +87,7 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
     };
     let retry = (!busy && can).then_some(retry);
     let title = match member {
+        Some(_) if closed && s.crew_home_member(session_id).is_none() => "This chat didn't open.".to_owned(),
         Some(m) if closed => format!("{}'s chat didn't open.", m.name),
         Some(m) => format!("{} didn't finish.", m.name),
         None if closed => "This chat stopped.".to_owned(),

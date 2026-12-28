@@ -94,6 +94,10 @@ fn somebody_who_left_keeps_their_name_and_their_place() {
     );
     let shop: Vec<&str> = crew.chats_in("shop").map(|seat| seat.chat).collect();
     assert_eq!(shop, ["raka-shop", "cleo-shop"]);
+    let name = |chat: &str| crew.past_member(chat).map(|who| who.name.as_str());
+    assert_eq!(name("cleo-shop"), Some("Cleo"));
+    assert_eq!(name("cleo-own"), None, "a quick chat is nobody's work");
+    assert_eq!(name("raka-shop"), None, "Raka is on the crew");
 }
 
 #[test]

@@ -23,6 +23,7 @@ fn scan_message<S>(ctx: &Ctx<S>, message: &model::acp::types::ChatMessage) {
 pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
     let messages = ctx.messages(s);
     let last = n + 1 == ctx.rows.len();
+    let mut left = noted(ctx, s, n);
     let body = match &r.kind {
         RowKind::User(i) => messages.get(*i).map(|m| {
             // A host wake is a timeline event, not the user's bubble (`ChatMessage`).
@@ -50,12 +51,18 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
             // The tail's Copy takes the whole turn's text, so its version holds the turn's stamps.
             let turn_stamps: Vec<u64> = if tail { turn.iter().filter(|&&i| i < messages.len()).map(|&i| stamp(ctx, s, i)).collect() } else { Vec::new() };
             let inputs = ("reply", stamp(ctx, s, *index), streaming, tail, last, retry, turn_stamps, Shown::of(ctx, s, &m.id));
-            cached_row(ctx, &r.key, inputs, || {
+            let draw = |left: Option<El>| {
                 let words = message_text(m);
                 // The tail's Copy takes the whole turn's text (`agentCopyText = turnText ?? text`).
                 let copy = turn_text(messages, turn).unwrap_or_else(|| words.clone());
-                reply(ctx, s, m, &words, &copy, streaming, tail, last, retry)
-            })
+                reply(ctx, s, m, &words, &copy, left, streaming, tail, last, retry)
+            };
+            // What the answer left behind stands close under its words, over its actions. It has
+            // presses and states of its own, which the kept row knows nothing of.
+            match left.take_if(|_| tail) {
+                Some(left) => draw(Some(left)),
+                None => cached_row(ctx, &r.key, inputs, || draw(None)),
+            }
         }),
         RowKind::Activity(a) => Some(activity(ctx, s, &r.key, a)),
         RowKind::Fold { index, active } => messages
@@ -72,7 +79,7 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
         .w_full()
         .children(speaker.map(|speaker| row().key(format!("speaker-{}", r.key)).w_full().pt(8.0).child(speaker)))
         .child(body.unwrap_or_else(el))
-        .children(noted(ctx, s, n));
+        .children(left.map(|left| left.pt(4.0).pb(16.0)));
     // A row holding the source of a live excerpt note wears a quiet tint of its hue
     // (`useThreadNoteHighlights`): the saved excerpt reads as noted while it is on screen.
     if let Some(&color) = ctx.marks.get(&r.key) {
@@ -362,15 +369,16 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_
 
 
 /// A visible reply: its prose in a ghost bubble, then the turn's actions on its tail, shown
-/// at rest only on the last row.
+/// at rest only on the last row. `left` is what the answer left behind.
 #[allow(clippy::too_many_arguments)]
-fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
+fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, left: Option<El>, streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
     let id = m.id.as_str();
     let prose = markdown::reply_prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks.for_message(id));
     let mut content = col().key(message_key(id)).w_full().min_w(0.0).gap(4.0).child(prose);
     if let Some(media) = media(ctx, id, &m.blocks, Stands::Reply) {
         content = content.child(media);
     }
+    content = content.children(left.map(|left| left.pt(4.0)));
     // Only a settled turn tail has actions, on the phone too (`hasActions`).
     let sheet = tail
         .then(|| MessageSheet {

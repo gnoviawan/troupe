@@ -55,6 +55,20 @@ fn a_phone_shows_copy_only_under_the_last_answer() {
     }
 }
 
+/// A long press has it too, so it gives way to what stands under the answer.
+#[test]
+fn a_phone_shows_copy_only_under_an_answer_with_nothing_after_it() {
+    let asks = runtime_with(scene(crew::approval_chat_scene), PHONE);
+    assert!(present(&asks, "crew-approval-perm-mia") && present(&asks, "crew-message-a2") && !present(&asks, "crew-copy-a2"));
+
+    let mut rt = runtime_with(scene(crew::simple_scene), PHONE);
+    assert!(present(&rt, "crew-copy-a2"));
+    let step = json!({"toolCallId": "later", "title": "Label the draft", "status": "completed", "timestamp": 9.0});
+    let step = serde_json::from_value(step).expect("a step");
+    update(&mut rt, |s| s.session.chat.acp.tool_calls.get_mut("crew-mia").expect("Mia's steps").push(step));
+    assert!(present(&rt, "crew-said-later") && !present(&rt, "crew-copy-a2"));
+}
+
 #[test]
 fn what_they_did_stands_under_their_name_and_over_their_words() {
     let rt = runtime_with(scene(crew::simple_scene), DESKTOP);
@@ -104,7 +118,11 @@ fn a_routine_shows_its_instructions_on_a_press_and_never_the_apps_own_data() {
     let mut s = scene(crew::member_arrived_scene);
     s.crew.detailed = false;
     let mut rt = runtime_with(s, DESKTOP);
-    assert!(says(&rt, "Started by the routine “Answer new orders”"));
+    let marker = "crew-routine-marker-turn:routine-r2";
+    assert!(rt.elements().iter().any(|e| {
+        !e.exiting && e.path.contains(marker) && e.label.as_deref().is_some_and(|l| l.starts_with("Started by the routine “Answer new orders” · "))
+    }));
+    assert!(says(&rt, "Answer new orders") && !says(&rt, "Started by the routine"));
     assert!(!says(&rt, "Thank the customer") && !says(&rt, "With 1 new item"));
     update(&mut rt, |s| s.crew.detailed = true);
     assert!(says(&rt, "Thank the customer and say when we roast next."));
@@ -112,6 +130,26 @@ fn a_routine_shows_its_instructions_on_a_press_and_never_the_apps_own_data() {
     assert!(!says(&rt, "What arrived") && !says(&rt, "```") && !says(&rt, "\"id\""));
     tap_settled(&mut rt, "crew-routine-marker-body-turn:routine-r2-open");
     assert!(!says(&rt, "Thank the customer"));
+}
+
+/// A long name gives way to the time on a phone, and the sign says that it is a routine.
+#[test]
+fn the_time_of_a_routine_stays_whole_beside_a_long_name() {
+    const MARKER: &str = "crew-routine-marker-turn:routine-r1";
+    let widths = ["Sweep", "Morning inbox sweep of every order that came in overnight"].map(|name| {
+        let mut s = scene(crew::marker_simple_scene);
+        let first = &mut s.session.chat.acp.messages.get_mut("crew-mia").expect("Mia's chat")[0];
+        first.blocks = vec![json!({"type": "text", "text": format!("Routine · {name}\nSort the new emails.")})];
+        let rt = runtime_with(s, PHONE);
+        let row = rect(&rt, MARKER);
+        let drawn = rt.elements();
+        let part = |words: &str| drawn.iter().find(|e| !e.exiting && e.path.contains(MARKER) && e.text.as_deref().is_some_and(|t| t.starts_with(words))).expect("a part").rect;
+        let (name, time) = (part(name), part("· "));
+        assert!(right(name) <= time[0] + 0.5 && right(time) <= right(row) + 0.5, "{name:?} {time:?} in {row:?}");
+        assert!((name[1] + name[3] / 2.0 - time[1] - time[3] / 2.0).abs() < 1.0, "on one line: {name:?} {time:?}");
+        time[2]
+    });
+    assert!((widths[0] - widths[1]).abs() < 0.5, "{widths:?}");
 }
 
 #[test]

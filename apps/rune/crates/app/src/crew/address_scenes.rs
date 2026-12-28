@@ -66,6 +66,13 @@ pub fn routine_chat_scene(s: &mut State) {
     s.crew.enter(CrewPage::Chat { session_id: RUN_CHAT.into() });
 }
 
+/// `--scene crew-chat-routine-closed`: the same chat, which nobody has open any more.
+pub fn routine_chat_closed_scene(s: &mut State) {
+    routine_chat_scene(s);
+    let session = json!({"id": RUN_CHAT, "agentId": "assistant", "status": "closed", "title": null, "activeTurn": false});
+    s.session.chat.acp.sessions.insert(RUN_CHAT.into(), serde_json::from_value(session).expect("scene session"));
+}
+
 fn opening(s: &mut State, id: &str) {
     s.crew.enter(CrewPage::Member { id: id.into() });
     s.crew.member_chat = MemberChat::Opening { member_id: id.into(), attempt: s.crew.open_attempt };

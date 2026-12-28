@@ -4,10 +4,13 @@
 //!
 //! Notices, counts and links ask here whose a chat is and where it is read.
 
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 use troupe_protocol::ws::{CrewMemberChat, CrewPlace, CrewRetainedChat};
 
 use crate::crew::{CrewMemberView, State};
+use crate::crew_activity::PAST;
 
 /// What one chat is for. It never changes for a chat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,7 +87,21 @@ fn listed(member: &CrewMemberView) -> impl Iterator<Item = CrewMemberChat> + '_ 
 pub struct Seats {
     /// By member id.
     placed: Vec<(String, CrewMemberChat)>,
-    left: Vec<CrewRetainedChat>,
+    /// With who they were, as far as the host kept it.
+    left: Vec<(CrewRetainedChat, CrewMemberView)>,
+}
+
+/// Somebody who left the crew, for what the app still shows of them: a name and nothing else.
+fn past(chat: &CrewRetainedChat) -> CrewMemberView {
+    let name = chat.name.clone().filter(|name| !name.trim().is_empty());
+    CrewMemberView {
+        id: chat.member_id.clone(),
+        name: name.unwrap_or_else(|| PAST.to_owned()),
+        job: String::new(),
+        paused: false,
+        chat_id: None,
+        rest: BTreeMap::new(),
+    }
 }
 
 impl Seats {
@@ -98,6 +115,10 @@ impl Seats {
             placed,
             left: left
                 .filter_map(|row| serde_json::from_value(row.clone()).ok())
+                .map(|chat| {
+                    let who = past(&chat);
+                    (chat, who)
+                })
                 .collect(),
         }
     }
@@ -128,7 +149,7 @@ impl State {
             })
         });
         // The same id can be hired again; that is somebody else.
-        let left = self.seats.left.iter().map(|chat| Seat {
+        let left = self.seats.left.iter().map(|(chat, _)| Seat {
             chat: &chat.chat_id,
             member: None,
             name: chat.name.as_deref().filter(|name| !name.trim().is_empty()),
@@ -142,6 +163,15 @@ impl State {
     #[must_use]
     pub fn seat(&self, chat: &str) -> Option<Seat<'_>> {
         self.seats().find(|seat| seat.chat == chat)
+    }
+
+    /// Who worked in this chat and left the crew since. None for the own chat of somebody who left,
+    /// which is a quick chat now.
+    #[must_use]
+    pub fn past_member(&self, chat: &str) -> Option<&CrewMemberView> {
+        self.seat(chat).filter(|seat| seat.member.is_none() && !seat.is_personal())?;
+        let mut left = self.seats.left.iter();
+        left.find(|(kept, _)| kept.chat_id == chat).map(|(_, who)| who)
     }
 
     /// Every chat of one member on the crew, their own first.

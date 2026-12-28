@@ -317,9 +317,9 @@ fn detailed_says_who_was_asked_before_the_words_that_came_after() {
 #[test]
 fn a_row_about_a_group_opens_it_while_it_exists() {
     let rows = [
-        ("crew-marker-open-turn:crew-t-price", "From Mia · Shop team · "),
-        ("crew-marker-open-turn:crew-t-nina", "Shop team · "),
-        ("crew-marker-open-turn:crew-t-nina-2", "Nina got 3 replies · Shop team · "),
+        ("crew-marker-open-turn:crew-t-price", "From Mia · Shop team"),
+        ("crew-marker-open-turn:crew-t-nina", "Shop team"),
+        ("crew-marker-open-turn:crew-t-nina-2", "Nina got 3 replies · Shop team"),
     ];
     for (key, words) in rows {
         let mut rt = runtime_with(scene(crew::chat_hand_offs_detailed_scene), TALL);

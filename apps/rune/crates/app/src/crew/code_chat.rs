@@ -33,9 +33,15 @@ impl State {
         self.crew.members.iter().find(|m| m.chat_id.as_deref() == Some(session) || open == Some(&m.id))
     }
 
-    /// The member whose chat `session` is, their own or one for a group.
+    /// The member whose chat `session` is: their own, one for a group or apart, or one a routine
+    /// began. Also somebody who left, for their work that is still here to read.
     pub(crate) fn crew_chat_member(&self, session: &str) -> Option<&CrewMemberView> {
-        self.crew_home_member(session).or_else(|| self.crew.crew_chat(session).map(|chat| chat.member))
+        let runs = || {
+            let run = self.crew_ui.routines.run_in(session)?;
+            self.crew.members.iter().find(|m| m.id == run.member_id)
+        };
+        let placed = || self.crew.crew_chat(session).map(|chat| chat.member);
+        self.crew_home_member(session).or_else(placed).or_else(|| self.crew.past_member(session)).or_else(runs)
     }
 
     /// Leave Code for this member's page in the Crew workspace. Code's tab waits as it was.
@@ -139,12 +145,12 @@ pub(super) fn asks_tag(t: &Tokens, allow: bool, asks: Asks, phone: bool) -> El {
 }
 
 /// What a member runs on, as [`runs_tag`] draws it.
-pub(super) fn member_runs(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool) -> El {
+pub(super) fn member_runs(s: &State, t: &'static Tokens, m: &CrewMemberView) -> El {
     let brain = m.rest.get("brain").unwrap_or(&Value::Null);
     let agent = brain.get("agentId").and_then(Value::as_str).unwrap_or_default();
     let model = brain.get("model").and_then(Value::as_str).filter(|model| !model.is_empty());
     let model = model.map(|_| super::about::model_label(s, m)).unwrap_or_default();
-    runs_tag(s, t, agent, &model, phone)
+    runs_tag(s, t, agent, &model, false)
 }
 
 /// The face of the member whose home chat `session` is, for its tab.
@@ -152,24 +158,35 @@ pub(crate) fn member_face(s: &State, session: &str, side: f32) -> Option<El> {
     s.crew_home_member(session).map(|m| super::member_view::avatar(s, m, side, Motion::Still))
 }
 
-/// Over each answer in a member's home chat in Code: face, name and time (mockup 55), and under
-/// them what the member was told of their work elsewhere.
+/// The face and the name over what `m` said in `session`. Somebody who left keeps both, as in a
+/// group: the face at half its ink, and the name says it.
+pub(super) fn teller(s: &State, t: &'static Tokens, m: &CrewMemberView, session: &str, side: f32) -> (El, String) {
+    if s.crew.past_member(session).is_none() {
+        return (super::member_view::avatar(s, m, side, Motion::Still), m.name.clone());
+    }
+    let known = m.name != model::crew_activity::PAST;
+    let name = if known { format!("{}, left the crew", m.name) } else { m.name.clone() };
+    (super::today::initials(t, &m.name, side).opacity(0.5), name)
+}
+
+/// Over each answer in a member's chat in Code: face, name and time (mockup 55), and under them
+/// what the member was told of their work elsewhere.
 pub(crate) fn member_speaker(s: &State, session: Option<&str>) -> Option<Speaker<State>> {
     let session = session?.to_owned();
-    let id = s.crew_home_member(&session)?.id.clone();
+    s.crew_chat_member(&session)?;
     Some(Rc::new(move |s: &State, t: &'static Tokens, asked: Option<&str>, at: Option<f64>, phone: bool| {
         let c = &t.colors;
         let size = if phone { 15.0 } else { 12.0 };
-        let m = s.crew.members.iter().find(|m| m.id == id);
-        let name = m.map_or(id.as_str(), |m| m.name.as_str());
+        let m = s.crew_chat_member(&session);
+        let (face, name) = m.map(|m| teller(s, t, m, &session, 20.0)).unzip();
         let messages = s.session.chat.acp.messages.get(&session);
         let asked = messages.zip(asked).and_then(|(messages, asked)| messages.iter().rfind(|message| message.id == asked));
         let knows = m.zip(asked).and_then(|(m, asked)| super::knows::line(s, Look { t, phone }, m, asked));
         let line = row()
             .gap(8.0)
             .items_center()
-            .children(m.map(|m| super::member_view::avatar(s, m, 20.0, Motion::Still)))
-            .child(text(name.to_owned()).font(sans(size, 500.0, 20.0)).color(c.foreground).single_line().truncate().min_w(0.0))
+            .children(face)
+            .child(text(name.unwrap_or_default()).font(sans(size, 500.0, 20.0)).color(c.foreground).single_line().truncate().min_w(0.0))
             .children(at.map(|at| {
                 text(super::local_time::clock(at as i64)).font(sans(size, 400.0, 20.0)).color(c.muted_foreground).single_line()
             }));
@@ -177,8 +194,17 @@ pub(crate) fn member_speaker(s: &State, session: Option<&str>) -> Option<Speaker
     }))
 }
 
+/// What a person should know before they write, when a teammate does not ask first as teammates do.
+fn unusual(t: &Tokens, allow: bool, asks: Asks, held: Option<El>) -> Option<El> {
+    let first = !allow && matches!(asks, Asks::First | Asks::Refuses | Asks::Unsaid);
+    let parts: Vec<El> = (!first).then(|| asks_tag(t, allow, asks, true)).into_iter().chain(held).collect();
+    let line = || row().key("code-crew-card-state").w_full().pt(8.0).gap(6.0).items_center();
+    (!parts.is_empty()).then(|| line().children(parts.into_iter().map(|part| part.min_w(0.0).shrink())))
+}
+
 /// Over a member's home chat in Code. None for any other chat, and in the Crew workspace, which
-/// has its own header.
+/// has its own header. A phone's header names them already and has the rest in its ⋯, so there it is
+/// one line, and only when something is unusual.
 pub(crate) fn member_card(s: &State, t: &'static Tokens, session: &str, phone: bool) -> Option<El> {
     if s.crew.mode != WorkspaceMode::Code || s.route != Route::Workspace {
         return None;
@@ -186,7 +212,6 @@ pub(crate) fn member_card(s: &State, t: &'static Tokens, session: &str, phone: b
     let m = s.crew_home_member(session)?;
     let c = &t.colors;
     let now = crate::ids::now_ms() as u64;
-    let size = if phone { 15.0 } else { 12.0 };
     let hired = m.rest.get("createdAt").and_then(Value::as_u64).is_some_and(|at| now.saturating_sub(at) < JUST_NOW_MS);
     let about: Vec<&str> =
         [m.job.as_str(), if hired { "Just joined" } else { "" }].into_iter().filter(|words| !words.is_empty()).collect();
@@ -201,15 +226,17 @@ pub(crate) fn member_card(s: &State, t: &'static Tokens, session: &str, phone: b
             tag(t, mark, words.clone(), phone).key("crew-held-tag").label(words.clone())
         })
     };
-    let tags = (!phone).then(|| {
-        row()
-            .gap(8.0)
-            .items_center()
-            .child(member_runs(s, t, m, false))
-            .children((apps > 0).then(|| apps_tag(t, apps, false)))
-            .child(asks_tag(t, allow, asks, false))
-            .children(held(false))
-    });
+    if phone {
+        let (state, apart) = (unusual(t, allow, asks, held(true)), super::apart_row::under_card(s, t, m, true));
+        return (state.is_some() || apart.is_some()).then(|| col().w_full().px(16.0).children(state).children(apart));
+    }
+    let tags = row()
+        .gap(8.0)
+        .items_center()
+        .child(member_runs(s, t, m))
+        .children((apps > 0).then(|| apps_tag(t, apps, false)))
+        .child(asks_tag(t, allow, asks, false))
+        .children(held(false));
     let (id, more) = (m.id.clone(), m.id.clone());
     let menu_open = s.crew_ui.code_tabs.card_menu.as_ref() == Some(&m.id);
     let card = row()
@@ -232,20 +259,17 @@ pub(crate) fn member_card(s: &State, t: &'static Tokens, session: &str, phone: b
                 .grow(1.0)
                 .flex_basis(0.0)
                 .min_w(120.0)
-                .child(text(m.name.clone()).font(sans(size, 500.0, 18.0)).color(c.foreground).single_line().truncate())
+                .child(text(m.name.clone()).font(sans(12.0, 500.0, 18.0)).color(c.foreground).single_line().truncate())
                 .children((!about.is_empty()).then(|| {
                     text(about.join(" · "))
                         .key("code-crew-card-about")
-                        .font(sans(size, 400.0, 18.0))
+                        .font(sans(12.0, 400.0, 18.0))
                         .color(c.muted_foreground)
                         .single_line()
                         .truncate()
-                }))
-                .children(phone.then(|| {
-                    row().pt(4.0).gap(6.0).flex_wrap().child(member_runs(s, t, m, true)).child(asks_tag(t, allow, asks, true)).children(held(true))
                 })),
         )
-        .children(tags)
+        .child(tags)
         .child(
             row()
                 .gap(4.0)
@@ -253,28 +277,24 @@ pub(crate) fn member_card(s: &State, t: &'static Tokens, session: &str, phone: b
                 .child(
                     Button::new(format!("About {}", m.name))
                         .variant(ButtonVariant::Ghost)
-                        .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+                        .size(ButtonSize::Xs)
                         .build(t)
                         .key("code-crew-card-about-button")
                         .on_press(move |s: &mut State| s.open_about_here(&id)),
                 )
                 .child(
-                    Button::icon_only(
-                        &i::MORE_HORIZONTAL,
-                        format!("More for {}", m.name),
-                        if phone { ButtonSize::IconLg } else { ButtonSize::IconXs },
-                    )
-                    .variant(ButtonVariant::Ghost)
-                    .build(t)
-                    .key(format!("code-crew-card-more-{}", m.id))
-                    .expanded(menu_open)
-                    .on_press(move |s: &mut State| s.crew_ui.code_tabs.card_menu = Some(more.clone())),
+                    Button::icon_only(&i::MORE_HORIZONTAL, format!("More for {}", m.name), ButtonSize::IconXs)
+                        .variant(ButtonVariant::Ghost)
+                        .build(t)
+                        .key(format!("code-crew-card-more-{}", m.id))
+                        .expanded(menu_open)
+                        .on_press(move |s: &mut State| s.crew_ui.code_tabs.card_menu = Some(more.clone())),
                 ),
         );
     // As wide as the composer under it.
     let host = crate::composer::Host::Chat(session.to_owned());
-    let gutter = if phone { 16.0 } else { crate::composer::chat_gutter(s.composer_narrow(&host)) };
-    Some(col().w_full().items_center().px(gutter).pt(12.0).child(card.max_w(ui::chat::COLUMN_MAX_W)).children(super::apart_row::under_card(s, t, m, phone)))
+    let gutter = crate::composer::chat_gutter(s.composer_narrow(&host));
+    Some(col().w_full().items_center().px(gutter).pt(12.0).child(card.max_w(ui::chat::COLUMN_MAX_W)).children(super::apart_row::under_card(s, t, m, false)))
 }
 
 /// The ⋯ of a card: the way to the Crew workspace, by name.
@@ -293,3 +313,7 @@ pub(super) fn card_menu(s: &State, t: &'static Tokens, phone: bool, layer: &mut 
         }))
         .overlay(t, layer, &anchor);
 }
+
+#[cfg(test)]
+#[path = "code_chat_tests.rs"]
+mod tests;

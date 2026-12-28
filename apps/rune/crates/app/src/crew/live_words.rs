@@ -142,7 +142,7 @@ impl State {
         sides.all(|side| side.is_some()).then_some(first)
     }
 
-    /// Whether the teammate's own chat has a card that waits for an answer.
+    /// Whether a teammate's chat on screen has a card that waits for an answer.
     pub(super) fn chat_card_waits(&self, chat: &str) -> bool {
         self.crew_chat_request(chat).is_some() || self.crew_question(chat).is_some()
     }

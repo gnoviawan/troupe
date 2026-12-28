@@ -319,7 +319,8 @@ const VERBS: [&str; 32] = [
 
 /// What a title asks to do, to follow "wants to". The member writes the title, so one that is
 /// not a plain "Send the reply" or "wants to post" is None, and is quoted as it stands.
-pub(crate) fn act(title: &str) -> Option<String> {
+#[must_use]
+pub fn act(title: &str) -> Option<String> {
     let title = title.trim();
     if let Some(rest) = title.strip_prefix("wants to ") {
         return Some(rest.to_owned());

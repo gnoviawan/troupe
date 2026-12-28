@@ -32,6 +32,8 @@ enum Place {
 pub(crate) struct TalkUi {
     open: BTreeMap<String, Place>,
     pub(super) seen: BTreeMap<String, f64>,
+    /// The chat whose oldest messages here are in view.
+    pub(super) near_top: Option<String>,
     beat: f64,
 }
 
@@ -55,10 +57,13 @@ fn last_of(messages: &[ChatMessage], of: impl Fn(&ChatMessage) -> bool) -> Optio
 impl State {
     fn talks_on_screen(&self) -> Vec<Shown> {
         let mut out: Vec<Shown> = Vec::new();
-        if let (true, CrewPage::Member { id }, MemberChat::Open { member_id, chat_id }) =
-            (self.in_crew(), &self.crew.crew_page, &self.crew.member_chat)
-            && id == member_id
-        {
+        let own = match (&self.crew.crew_page, &self.crew.member_chat) {
+            (CrewPage::Member { id }, MemberChat::Open { member_id, chat_id }) if id == member_id => Some(chat_id.clone()),
+            (CrewPage::Chat { session_id }, _) => Some(session_id.clone()),
+            (CrewPage::Group { .. }, _) => self.work_on_screen().map(str::to_owned),
+            _ => None,
+        };
+        if let Some(chat_id) = &own.filter(|chat| self.crew_member_for_chat(chat).is_some()) {
             let chat = &self.session.chat;
             let messages = chat.acp.messages.get(chat_id).map_or(&[][..], Vec::as_slice);
             out.push(Shown {
@@ -89,8 +94,9 @@ impl State {
     /// Follows the talks on screen. The time is when to look again while somebody works.
     pub(crate) fn crew_talk_tick(&mut self, now: f64) -> (bool, Option<f64>) {
         let shown = self.talks_on_screen();
+        let near = self.crew_ui.talk.near_top.clone().filter(|chat| self.crew_member_for_chat(chat).is_some());
+        let mut changed = near.is_some_and(|chat| self.read_older_in(&chat));
         let ui = &mut self.crew_ui.talk;
-        let mut changed = false;
         ui.open.retain(|key, _| shown.iter().any(|talk| talk.key == *key));
         for talk in &shown {
             let place = ui.open.entry(talk.key.clone()).or_insert(Place::Coming { unread: talk.unread });

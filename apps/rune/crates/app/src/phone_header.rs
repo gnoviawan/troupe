@@ -271,11 +271,12 @@ fn header_title(s: &State) -> String {
     }
 }
 
-/// The crew member whose own chat the header is over. The launcher lies over the chat.
-fn header_member(s: &State) -> Option<&model::crew::CrewMemberView> {
+/// The crew member whose chat the header is over, their own or their work elsewhere. The launcher
+/// lies over the chat, and nothing opens somebody who left.
+pub(crate) fn header_member(s: &State) -> Option<&model::crew::CrewMemberView> {
     let launcher = s.new_chat.quick.is_none()
         && s.session.workspace.launcher_pane() == Some(s.session.workspace.tree().active_pane_id.as_str());
-    header_chat(s).filter(|_| !launcher).and_then(|id| s.crew_home_member(&id))
+    header_chat(s).filter(|_| !launcher).and_then(|id| s.crew_chat_member(&id).filter(|_| s.crew.past_member(&id).is_none()))
 }
 
 /// The agent chat the phone header shows, if it shows one.

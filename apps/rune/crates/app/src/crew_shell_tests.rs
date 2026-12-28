@@ -369,8 +369,32 @@ fn a_chat_that_takes_a_moment_shows_its_shape_only_then() {
         present(rt, "crew-chat-shape")
     };
     assert!(!at(&mut rt, 10.0) && !at(&mut rt, 10.2), "a quick one shows nothing before the chat");
+    assert!(!present(&rt, "crew-chat-waiting-box"));
     assert!(at(&mut rt, 10.31));
     assert_eq!(label(&rt, "crew-member-opening").as_deref(), Some("Opening Mia's chat"));
+}
+
+/// The shape stands where the conversation will, so nothing jumps to it from the corner.
+#[test]
+fn the_shape_of_a_chat_stands_in_its_column_over_a_box_that_is_off() {
+    for (size, edge) in [(DESKTOP, 24.0), (PHONE, 16.0)] {
+        let mut s = State::default();
+        crew::chat_opening_scene(&mut s);
+        let rt = runtime_with(s, size);
+        let rect = |rt: &Runtime<State>, key: &str| {
+            let found = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting);
+            found.unwrap_or_else(|| panic!("no element keyed {key}")).rect
+        };
+        let (page, shape, waits) = (rect(&rt, "crew-member-opening"), rect(&rt, "crew-chat-shape"), rect(&rt, "crew-chat-waiting-box"));
+        let column = (page[2] - 2.0 * edge).min(680.0);
+        assert!((shape[2] - column).abs() < 1.0, "{shape:?} in {page:?}");
+        let middle = |r: [f32; 4]| r[0] + r[2] / 2.0;
+        assert!((middle(shape) - middle(page)).abs() < 1.0 && (middle(waits) - middle(page)).abs() < 1.0, "{shape:?} {waits:?}");
+        assert!(shape[1] + shape[3] < waits[1] && waits[1] + waits[3] <= size.1, "{shape:?} over {waits:?}");
+        assert!(shows(&rt, "Message Mia") && shows(&rt, "Goes to Mia"));
+        let buttons: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.role == "button" && e.path.contains("crew-chat-waiting-box")).collect();
+        assert!(buttons.len() == 2 && buttons.iter().all(|e| e.disabled), "{}", buttons.len());
+    }
 }
 
 #[test]

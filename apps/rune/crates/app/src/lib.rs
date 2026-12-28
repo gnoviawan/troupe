@@ -1686,6 +1686,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-from-code", crew::from_code_scene),
             ("crew-chat-paused", crew::chat_paused_scene),
             ("crew-chat-routine", crew::routine_chat_scene),
+            ("crew-chat-routine-closed", crew::routine_chat_closed_scene),
             ("crew-chat-opening", crew::chat_opening_scene),
             ("crew-chat-hired", crew::new_hire_opening_scene),
             ("crew-chat-failed", crew::chat_failed_scene),
@@ -1992,6 +1993,7 @@ fn window_spec() -> AppSpec<State> {
             ("code-crew-palette", crew::code_palette_scene),
             ("code-crew-settings", crew::code_settings_scene),
             ("code-crew-working", crew::code_working_scene),
+            ("code-crew-unasked", crew::code_unasked_scene),
         ] },
         min_size: Some((360.0, 400.0)),
         ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, view)
