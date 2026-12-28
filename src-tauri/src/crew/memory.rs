@@ -30,7 +30,7 @@ pub struct MemoryView {
     pub truncated: bool,
 }
 
-fn note(line: &str) -> MemoryNote {
+pub(super) fn note(line: &str) -> MemoryNote {
     fn marked(line: &str) -> Option<MemoryNote> {
         let (text, marker) = line.strip_prefix("- ")?.rsplit_once(" <!-- crew-note:")?;
         let (id, added) = marker.strip_suffix(" -->")?.split_once(" added:")?;
