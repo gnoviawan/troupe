@@ -22,9 +22,12 @@ const ELSEWHERE: &str = "member_id = ?1 AND hire = ?2
      AND (chat_id <> ?3 OR (chat_id IS NULL AND group_id IS NOT NULL))
      AND NOT (group_id IS NULL AND cause = 'message' AND chat_turn_id NOT LIKE 'idea-%-self')";
 
-/// What [`did`] reads. The text is not in it: it can be long.
+/// What [`did`] reads. The text is not in it: it can be long. Somebody has read
+/// what a turn was asked once a chat took it, and perhaps when it failed on the
+/// way there.
 const COLUMNS: &str = "id, seq, group_id, request_id, cause, state, reason, posted_rev,
-     started_at IS NOT NULL AS began, question_json IS NOT NULL AS asks_user,
+     CASE state WHEN 'running' THEN chat_id IS NOT NULL ELSE started_at IS NOT NULL END AS was_read,
+     question_json IS NOT NULL AS asks_user,
      COALESCE(finished_at, created_at) AS at";
 
 /// What a member did, and does, in its other chats.
@@ -138,9 +141,8 @@ impl RoomStore {
         while let Some(row) = rows.next()? {
             let group: Option<String> = row.get("group_id")?;
             if is_told(group.as_deref()) {
-                // What a turn that never began was asked nobody has read, and
-                // the user can still take it back.
-                let is_quoted = row.get("began")?;
+                // The user can still take back what nobody has read.
+                let is_quoted = row.get("was_read")?;
                 news.now.push(did(&db, row, is_quoted)?);
             }
             if news.now.len() == MAX_NOW {

@@ -17,19 +17,22 @@ const MAX_SCANNED: usize = 1000;
 /// in a chat, which the chat has itself, and not the turn that looks. That of
 /// an idea the member began by itself is one of its turns, as in `elsewhere`.
 /// A message only once a turn told this chat of it, as in [`RoomStore::recent`]:
-/// until then the user can take it back as read by nobody.
+/// until then the user can take it back as read by nobody. A running turn only
+/// once a chat took it, for the same reason: one that is busy after all gives it
+/// back to the queue.
 const FOUND: &str = "(
      (kind = 'turn' AND member_id = :member AND hire = :hire
          AND NOT (group_id IS NULL AND cause = 'message' AND chat_turn_id NOT LIKE 'idea-%-self')
          AND (state = 'done' OR (state = 'failed' AND started_at IS NOT NULL)
-             OR (state = 'running' AND started_at IS NOT NULL AND chat_id IS NOT :chat)))
+             OR (state = 'running' AND chat_id IS NOT NULL AND chat_id IS NOT :chat)))
      OR (group_id = :group
          AND ((kind = 'turn' AND state = 'done' AND text IS NOT NULL)
              OR (kind = 'message'
                  AND posted_rev <= (SELECT COALESCE(MAX(start_rev), 0) FROM entry
                      WHERE chat_id = :chat AND group_id = :group)
                  AND id NOT IN (SELECT request_id FROM entry
-                     WHERE member_id = :member AND state = 'queued')))))";
+                     WHERE member_id = :member AND state = 'queued'
+                     AND cause = 'message' AND retry_of IS NULL)))))";
 
 /// Who looks, and from where.
 #[derive(Debug, Clone, Copy)]
