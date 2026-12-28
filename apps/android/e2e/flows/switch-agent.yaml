@@ -15,17 +15,19 @@ appId: ${APP_ID}
       TILE: Fake Second
 - takeScreenshot: switch-agent-sheet
 - tapOn: "Fake Second"
-- extendedWaitUntil:
-    visible: "→ Fake Second"
-    timeout: 10000
 # The sheet stays and says what happens next.
-- assertVisible: "Fake Second takes over with your next message.*"
+- extendedWaitUntil:
+    visible: "Fake Second takes over with your next message.*"
+    timeout: 10000
 - waitForAnimationToEnd
 - takeScreenshot: switch-agent-next
 - pressKey: back
 - extendedWaitUntil:
     notVisible: "Fake Second takes over with your next message.*"
     timeout: 5000
+- extendedWaitUntil:
+    visible: "→ Fake Second"
+    timeout: 10000
 - waitForAnimationToEnd
 - takeScreenshot: switch-agent-armed
 - runFlow:

@@ -33,12 +33,15 @@ appId: ${APP_ID}
       TILE: Fake Second
 - tapOn: "Fake Second"
 - extendedWaitUntil:
-    visible: "→ Fake Second"
+    visible: "Fake Second takes over with your next message.*"
     timeout: 10000
 - pressKey: back
 - extendedWaitUntil:
     notVisible: "Fake Second takes over with your next message.*"
     timeout: 5000
+- extendedWaitUntil:
+    visible: "→ Fake Second"
+    timeout: 10000
 - takeScreenshot: switch-busy-armed
 - tapOn: "Message"
 - inputText: "[REPLY:40] S2 after busy"

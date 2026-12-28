@@ -109,7 +109,7 @@ private fun LimitWay.label(name: (String) -> String): String = when (this) {
     LimitWay.Reopen -> "Open again"
 }
 
-/** An account can be named by a long email: its start and its domain tell it apart, in two lines at most. */
+/** An account can be named by a long email: its start and its domain tell it apart. */
 internal fun String.shortened(): String = if (length <= 28) this else "${take(13)}…${takeLast(14)}"
 
 private val LimitWay.event: ComposerEvent

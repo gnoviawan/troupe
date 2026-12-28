@@ -55,6 +55,9 @@ appId: ${APP_ID}
     direction: DOWN
 - takeScreenshot: states-markdown-2
 
+# The chips show once the composer is open.
+- tapOn: "Message"
+- waitForAnimationToEnd
 - tapOn: "Opus 5\\.5\\. .*"
 - extendedWaitUntil:
     visible: "Sonnet 5.5"
