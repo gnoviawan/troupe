@@ -99,12 +99,18 @@ class DraftKeeper(
     /**
      * Puts [message], which did not go out, back before what is typed there now. [host] as in [changed].
      * The same words are there once: the app can end after they were sent and before they left the field.
+     * [behind]: after what is typed there.
      */
-    suspend fun giveBack(key: DraftKey, message: ComposerDraft, host: String? = null) {
+    suspend fun giveBack(key: DraftKey, message: ComposerDraft, host: String? = null, behind: Boolean = false) {
         val stored = load(key)
         // Typed while the disk was read: that counts.
         val typed = waiting[key]?.draft ?: stored ?: ComposerDraft()
-        keep(key, if (typed.sameAs(message)) typed else message.backBefore(typed), host)
+        val both = when {
+            typed.sameAs(message) -> typed
+            behind -> typed.backBefore(message)
+            else -> message.backBefore(typed)
+        }
+        keep(key, both, host)
         _rewritten.emit(key)
     }
 

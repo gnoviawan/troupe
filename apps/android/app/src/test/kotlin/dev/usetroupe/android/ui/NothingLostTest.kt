@@ -51,6 +51,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -1078,6 +1079,66 @@ class NothingLostTest {
         assertEquals("q-1" to listOf("the blue one", "tomorrow"), app.ws.questionAnswers.last())
         assertEquals("", app.field.text)
         assertEquals("the computer has it", "", afterAKill(app))
+    }
+
+    @Test
+    fun anAnswerThatCameTooLateIsAllInTheField() = runTest(main.dispatcher) {
+        val app = App(this, computer("c2").apply { questionResult = QuestionResult.AlreadyResolved }, questionOf = twoSteps)
+        app.open("c2")
+        app.then { app.ws.asksInWords("c2") }
+        app.send("the blue one")
+        app.send("tomorrow")
+        app.passes()
+        assertEquals("the blue one\ntomorrow", app.field.text)
+        val notice = app.chat.composer.value.notice as ComposerNotice.TurnError
+        assertEquals("Already answered", notice.title)
+        assertEquals("Another device answered it, or the agent stopped waiting for it. Your words were not sent.", notice.message)
+        assertEquals("the blue one\ntomorrow", afterAKill(app))
+    }
+
+    @Test
+    fun anAnswerThatCameTooLateForAChatThatWasLeftWaitsInItsDraft() = runTest(main.dispatcher) {
+        val answer = CompletableDeferred<Unit>()
+        val app = App(this, computer("c1", "c2").apply { questionResult = QuestionResult.AlreadyResolved; replies = answer }, questionOf = twoSteps)
+        app.open("c2")
+        app.then { app.ws.asksInWords("c2") }
+        app.send("the blue one")
+        app.send("tomorrow")
+        app.on(ComposerEvent.DraftChanged(ComposerDraft("by Friday")))
+        app.open("c1")
+        app.then { answer.complete(Unit) }
+        app.passes()
+        assertEquals("", app.field.text)
+        assertEquals("by Friday\nthe blue one\ntomorrow", afterAKill(app))
+    }
+
+    @Test
+    fun aQuestionThatLeavesWhileItIsAnsweredGivesTheWordsBack() = runTest(main.dispatcher) {
+        val app = App(this, computer("c2"), questionOf = twoSteps)
+        app.open("c2")
+        app.then { app.ws.asksInWords("c2") }
+        app.send("the blue one")
+        app.on(ComposerEvent.DraftChanged(ComposerDraft("by Friday")))
+        app.then { app.ws.transcriptOf("c2").update { it.copy(pendingQuestions = emptyList(), catchingUp = true) } }
+        assertEquals("the computer has not said yet what waits", "by Friday", app.field.text)
+        app.then { app.ws.transcriptOf("c2").update { it.copy(catchingUp = false) } }
+        app.passes()
+        assertEquals("by Friday\nthe blue one", app.field.text)
+        assertEquals("Already answered", (app.chat.composer.value.notice as ComposerNotice.TurnError).title)
+        assertEquals("by Friday\nthe blue one", afterAKill(app))
+    }
+
+    @Test
+    fun aQuestionThatLeavesWithItsAnswerSaysNothing() = runTest(main.dispatcher) {
+        val app = App(this, computer("c2"), questionOf = twoSteps)
+        app.open("c2")
+        app.then { app.ws.asksInWords("c2") }
+        app.send("the blue one")
+        app.send("tomorrow")
+        app.then { app.ws.transcriptOf("c2").update { it.copy(pendingQuestions = emptyList()) } }
+        app.passes()
+        assertEquals("", app.field.text)
+        assertNull(app.chat.composer.value.notice)
     }
 
     @Test

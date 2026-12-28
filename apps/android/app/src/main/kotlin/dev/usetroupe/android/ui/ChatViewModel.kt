@@ -272,9 +272,9 @@ private data class ComposerLocal(
     /** The chat's own draft is back, ahead of what the edit left in the field. */
     fun editEnded(): ComposerLocal = setAside?.let { showing(it.backBefore(draft)).copy(setAside = null) } ?: this
 
-    /** A message that did not go out is back, ahead of what was typed since. A sent one being edited stays in the field. */
+    /** A message that did not go out is back, ahead of what was typed since unless it goes [Returned.behind]. A sent one being edited stays in the field. */
     fun with(back: Returned): ComposerLocal =
-        (back.draft?.let { withOwn(it.backBefore(own)) } ?: this).copy(localError = back.message, localErrorTitle = back.title)
+        (back.draft?.let { withOwn(if (back.behind) own.backBefore(it) else it.backBefore(own)) } ?: this).copy(localError = back.message, localErrorTitle = back.title)
 
     /** An answer goes out: that one before it did not is no news any more. */
     fun answersAgain(): ComposerLocal =
@@ -361,7 +361,7 @@ private fun runningTurn(prompt: PromptState, model: TranscriptModel?): TurnId? =
         ?: (model?.items?.lastOrNull { it is TranscriptItem.UserMessage && !it.steered } as? TranscriptItem.UserMessage)?.turnId
 
 /** What comes back into a chat's composer when a message does not go out. */
-private data class Returned(val title: String, val message: String, val draft: ComposerDraft? = null)
+private data class Returned(val title: String, val message: String, val draft: ComposerDraft? = null, val behind: Boolean = false)
 
 /** One update's inputs with the work projection of its model, computed once for the transcript and the work chrome. */
 private class Projected(val inputs: ChatInputs, val projection: WorkProjection?)
@@ -716,6 +716,7 @@ class ChatViewModel(
     }.flowOn(compute)
 
     init {
+        viewModelScope.launch { modelSource.collectLatest { it?.let { models -> followQuestions(models) } } }
         if (drafts != null) {
             viewModelScope.launch {
                 local.map { it.draftOf to it.own }.distinctUntilChanged().collect { (key, own) -> if (key != null) drafts.changed(key, own) }
@@ -1363,19 +1364,46 @@ class ChatViewModel(
         viewModelScope.launch {
             val asked = transcriptModel()?.pendingQuestions?.firstOrNull { it.questionId == question.requestId }
             val result = ws.answerQuestion(question.requestId, asked?.agentId ?: ws.agentFor(id), values)
-            if (result is QuestionResult.Failed) {
-                val card = (local.value.questions[question.requestId] ?: question).copy(submitting = false)
-                val others = if (typed == null) card else card.reduce(QuestionEvent.OtherTextChanged(""))
-                val shows = shows(id.value)
-                // A chat that was left has them all in its draft ([leaveQuestion]).
-                val words = if (shows) typed else others.ownWords().let { if (it.isBlank) typed else it.backBefore(typed ?: ComposerDraft()) }
-                val left = if (shows) others else others.withoutOwnWords()
-                local.update { it.copy(questions = it.questions.with(left)) }
-                giveBack(id.value, Returned(QUESTION_FAILED, result.message ?: TRY_AGAIN, words), TurnId(Outbox.answerTo(question.requestId)))
-                if (shows) keepAnswer(ws, id, left)
-            } else {
-                outbox?.done(Outbox.answerTo(question.requestId))
+            val card = (local.value.questions[question.requestId] ?: question).copy(submitting = false)
+            val others = if (typed == null) card else card.reduce(QuestionEvent.OtherTextChanged(""))
+            val all = others.ownWords().let { if (it.isBlank) typed else it.backBefore(typed ?: ComposerDraft()) }
+            when (result) {
+                is QuestionResult.Failed -> {
+                    val shows = shows(id.value)
+                    // A chat that was left has them all in its draft ([leaveQuestion]).
+                    val left = if (shows) others else others.withoutOwnWords()
+                    local.update { it.copy(questions = it.questions.with(left)) }
+                    giveBack(id.value, Returned(QUESTION_FAILED, result.message ?: TRY_AGAIN, if (shows) typed else all), TurnId(Outbox.answerTo(question.requestId)))
+                    if (shows) keepAnswer(ws, id, left)
+                }
+                QuestionResult.AlreadyResolved -> if (values == null) outbox?.done(Outbox.answerTo(question.requestId)) else tooLate(id.value, others, all)
+                QuestionResult.Answered -> outbox?.done(Outbox.answerTo(question.requestId))
             }
+        }
+    }
+
+    /** [question] of [chat] waits for no answer any more: its person's own [words] are the chat's draft, and one line says why. */
+    private fun tooLate(chat: String, question: AgentQuestion, words: ComposerDraft?) {
+        local.update { it.copy(questions = it.questions.with(question.withoutOwnWords())) }
+        val why = if (words == null) ANSWERED_ELSEWHERE_WHY else "$ANSWERED_ELSEWHERE_WHY $WORDS_NOT_SENT"
+        giveBack(chat, Returned(ANSWERED_ELSEWHERE, why, words, behind = true), TurnId(Outbox.answerTo(question.requestId)))
+    }
+
+    /** Watches the questions of the chat on screen: one can leave while its person still writes the answer. */
+    private suspend fun followQuestions(models: Flow<TranscriptModel>) {
+        val asked = HashSet<String>()
+        models.collect { model ->
+            val waiting = model.pendingQuestions.mapTo(HashSet()) { it.questionId }
+            // Until the computer has said what waits, a question that is missing can still be there.
+            if (!model.catchingUp && !model.fromCache) {
+                for (gone in asked - waiting) {
+                    asked -= gone
+                    val question = local.value.questions[gone] ?: continue
+                    val words = question.ownWords()
+                    if (!question.submitting && !words.isBlank) tooLate(chatId.value ?: continue, question, words)
+                }
+            }
+            asked += waiting
         }
     }
 
@@ -1545,7 +1573,7 @@ class ChatViewModel(
                 keepOwn()
                 return outbox.returned(sent.value)
             }
-            if (outbox.giveBack(id, sent.value, words.copy(meant = back.title == SEND_FAILED))) return giveBack(id, returns.copy(draft = null))
+            if (outbox.giveBack(id, sent.value, words.copy(meant = back.title == SEND_FAILED), back.behind)) return giveBack(id, returns.copy(draft = null))
         }
         if (id == chatId.value) return local.update { it.with(back) }
         val before = returned[id]?.draft
