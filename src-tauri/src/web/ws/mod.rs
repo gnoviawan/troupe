@@ -83,6 +83,7 @@ mod crew_initiative;
 mod crew_offers;
 mod crew_rooms;
 mod crew_routines;
+mod crew_skills;
 mod crew_steps;
 mod devices;
 mod http_invoke;

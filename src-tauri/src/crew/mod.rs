@@ -21,7 +21,8 @@
 //! resolved on launch and saved on its chats for host reopens. What is
 //! changed for the member reaches each open chat before its next turn
 //! ([`picks`]). What a member wrote into its notes while it worked is told and
-//! can be undone ([`remembered`]).
+//! can be undone ([`remembered`]). How a member does a kind of work is in its
+//! [`skills`].
 //!
 //! A member's routines are automations in its scope
 //! (`crate::automation::routines`); [`routine_chat`] starts their turns
@@ -68,6 +69,7 @@ pub mod routine_chat;
 pub mod routine_watch;
 pub mod rule_uses;
 mod seats;
+pub mod skills;
 pub mod store;
 pub(crate) mod told;
 pub mod turns;
@@ -170,6 +172,11 @@ pub fn attach_watch(store: &CrewStore, relay: Arc<WsRelaySink>) {
         watches.publish(WatchKind::Crew, remembered::REMEMBERED_SCOPE, || {
             delta.clone()
         });
+    });
+    let skills_relay = Arc::clone(&relay);
+    store.skills.on_change(move |all| {
+        let watches = skills_relay.watches();
+        watches.publish(WatchKind::Crew, skills::SKILLS_SCOPE, || all.clone());
     });
     let listed = parking_lot::Mutex::new(listing::listed_otherwise(&store.view()));
     store.on_change(move |view| {

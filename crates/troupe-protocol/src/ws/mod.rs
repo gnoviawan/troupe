@@ -9,6 +9,7 @@ mod knows;
 mod names;
 mod payloads;
 mod remembered;
+mod skills;
 mod ssh;
 mod watch;
 
@@ -19,6 +20,7 @@ pub use knows::*;
 pub use names::*;
 pub use payloads::*;
 pub use remembered::*;
+pub use skills::*;
 pub use ssh::*;
 pub use watch::*;
 

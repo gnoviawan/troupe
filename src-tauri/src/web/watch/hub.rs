@@ -126,6 +126,7 @@ impl WatchKind {
                     scope,
                     "" | "requests"
                         | crate::crew::remembered::REMEMBERED_SCOPE
+                        | crate::crew::skills::SKILLS_SCOPE
                         | crate::crew::routine_watch::ROUTINES_SCOPE
                         | crate::crew::initiative::INITIATIVE_SCOPE
                         | crate::crew::rooms::watch::GROUPS_SCOPE

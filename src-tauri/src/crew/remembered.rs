@@ -141,7 +141,7 @@ impl Watch {
     }
 }
 
-fn plain(by: CrewNoteBy, at: u64) -> CrewNoteFrom {
+pub(super) fn plain(by: CrewNoteBy, at: u64) -> CrewNoteFrom {
     CrewNoteFrom {
         by,
         at,

@@ -615,6 +615,63 @@ fn the_changes_of_notes_keep_every_field() {
     round_trip::<CrewRememberedSetPayload>("take a change back", set);
 }
 
+#[test]
+fn the_skills_of_members_keep_every_field() {
+    let watch = fixtures("ws-watch.json");
+    round_trip::<CrewSkills>("the skills", &watch["crew.skills.state"]["state"]);
+    round_trip::<CrewSkills>("later skills", &watch["crew.skills.delta"]["delta"]);
+
+    let requests = fixtures("ws-request.json");
+    let request = |name: &str| &requests[name]["payload"];
+    round_trip::<CrewSkillPayload>("get", request("crew_skill_get"));
+    round_trip::<CrewSkillWritePayload>("write", request("crew_skill_write"));
+    round_trip::<CrewSkillSetPayload>("set", request("crew_skill_set"));
+    round_trip::<CrewSkillAnswerPayload>("answer", request("crew_skill_answer"));
+    round_trip::<CrewSkillUndoPayload>("undo", request("crew_skill_undo"));
+    round_trip::<CrewSkillFilePayload>("file", request("crew_skill_file"));
+    round_trip::<CrewSkillPayload>("delete", request("crew_skill_delete"));
+
+    let replies = fixtures("ws-reply.json");
+    let reply = |name: &str| &replies[name]["payload"];
+    round_trip::<CrewSkillDetail>("a skill", reply("crew_skill_get"));
+    round_trip::<CrewSkillDetail>("a file", reply("crew_skill_get.file_changed"));
+    round_trip::<CrewSkillDetail>("a written skill", reply("crew_skill_write"));
+    round_trip::<CrewMemberSkills>("a member", reply("crew_skill_set"));
+    round_trip::<CrewSkillOffer>("an answered offer", reply("crew_skill_answer"));
+    round_trip::<CrewSkillChange>("an undo", reply("crew_skill_undo"));
+    round_trip::<CrewSkillDetail>("a taken file", reply("crew_skill_file"));
+    round_trip::<CrewSkillChange>("a deleted skill", reply("crew_skill_delete"));
+    let details = |name: &str| &replies[name]["err"]["details"];
+    let refused = "crew_skill_write.changed_since";
+    let refused: CrewSkillRefused = round_trip(refused, details(refused));
+    assert!(refused.current.is_some());
+    let taken = "crew_skill_write.name_taken";
+    round_trip::<CrewSkillRefused>(taken, details(taken));
+}
+
+/// A host that is newer than the client may say a word the client never heard,
+/// and send a field it does not know. The rest of the list still shows.
+#[test]
+fn a_new_word_about_a_skill_does_not_cost_the_list() {
+    let watch = fixtures("ws-watch.json");
+    let mut newer = watch["crew.skills.state"]["state"].clone();
+    newer["changes"][0]["kind"] = "merged".into();
+    newer["changes"][1]["shared"] = true.into();
+    let offer = &mut newer["members"][0]["offers"][1];
+    offer["why"] = "tooFar".into();
+    offer["state"] = "asleep".into();
+    offer["text"]["steps"][0]["by"] = "teacher".into();
+
+    let skills: CrewSkills = serde_json::from_value(newer).expect("the list still parses");
+    assert_eq!(skills.changes[0].kind, CrewSkillChangeKind::Unknown);
+    assert_eq!(skills.changes[1].kind, CrewSkillChangeKind::Changed);
+    let offer = &skills.members[0].offers[1];
+    assert_eq!(offer.why, CrewSkillWhy::Unknown);
+    // Neither can be pressed, nor changed without asking.
+    assert_eq!(offer.state, CrewSkillOfferState::Gone);
+    assert_eq!(offer.text.steps[0].by, CrewSkillLineBy::User);
+}
+
 /// What a host from before the places wrote still reads.
 #[test]
 fn a_retained_chat_without_a_place_still_parses() {
