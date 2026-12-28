@@ -202,7 +202,9 @@ impl TermulPlanServer {
             .await
     }
 
-    // Closed for the reason `message_parent` is.
+    // Closed although it reaches another agent: it answers a question of a
+    // sub-agent this agent started, inside the work the user allowed then. The
+    // user has the same question on a card, and whoever answers first counts.
     #[tool(
         name = "subagent_answer",
         description = ANSWER_DESCRIPTION,

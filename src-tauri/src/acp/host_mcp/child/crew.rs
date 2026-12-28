@@ -14,10 +14,15 @@ const ROUND_TRIP: std::time::Duration = std::time::Duration::from_secs(20);
 
 #[tool_router(router = crew_tool_router, vis = "pub(super)")]
 impl TermulPlanServer {
+    // Closed although it reaches another agent: the host decides about each
+    // hand-off itself, by the limits and by whom the member may ask, and what
+    // the teammate then does is asked about by its own setting and its group's
+    // (`crew::asking::before_turn`). A question here too would come at every
+    // hand-off, for ever, and hold up the group while it waits.
     #[tool(
         name = "crew_hand_off",
         description = HAND_OFF_DESCRIPTION,
-        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = true)
+        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false)
     )]
     async fn crew_hand_off(&self, Parameters(input): Parameters<HandOffInput>) -> CallToolResult {
         let request = FrameRequest {

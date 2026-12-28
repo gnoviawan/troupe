@@ -235,6 +235,37 @@ fn export_with_a_project_path_writes_the_inline_bytes_there() {
     );
 }
 
+/// An agent may ask before `export`, because its marks say that it can replace
+/// a file. The marks of `run_command` do not.
+#[test]
+fn only_the_export_tool_writes_an_export_to_a_file() {
+    let (harness, configs) = Harness::new(&[("sess-1", Some("proj-1"))]);
+    let seen = mount_renderer(&harness.router(), "conn-a", "proj-1", 1, |_| {
+        Some(Ok(json!({"format": "svg", "data": "PHN2Zy8+"}).to_string()))
+    });
+    let file = harness.cwd.join("main.svg");
+    std::fs::write(&file, "the user's").unwrap();
+    for command in ["file.export", "file.exportSvg", "file.exportFramesPdf"] {
+        let export = json!({"command": command, "params": {"path": "main.svg"}});
+        for (tool, args, says) in [
+            ("run_command", export.clone(), "with the `export` tool"),
+            ("batch", json!({"commands": [export]}), "export"),
+        ] {
+            let mut bridge = Bridge::new(configs[0].clone()).with_tool(tool);
+            let result = figcraft_mcp::call_tool(&mut bridge, tool, &args);
+            let error = tool_error(&result);
+            assert_eq!(error["code"], "UNSUPPORTED_IN_KIOSK", "{tool} {command}");
+            let message = error["message"].as_str().unwrap();
+            assert!(message.contains(says), "{tool} {command}: {message}");
+        }
+    }
+    assert!(
+        seen.recv_timeout(Duration::from_millis(200)).is_err(),
+        "no call reached the editor"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "the user's");
+}
+
 #[test]
 fn a_link_planted_while_the_editor_exports_does_not_redirect_the_write() {
     let (harness, configs) = Harness::new(&[("sess-1", Some("proj-1"))]);

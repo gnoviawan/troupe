@@ -20,6 +20,9 @@ use crate::acp::host_mcp::presence::CallOrigin;
 use crate::acp::host_mcp::FrameReply;
 use crate::canvas::persistence::{CallFailed, LateAnswer};
 
+/// The agent tool that may write an export to a file.
+const EXPORT_TOOL: &str = "export";
+
 /// How long an export with a `path` that timed out may still finish and be
 /// written.
 pub(super) const LATE_EXPORT_LIMIT: Duration = Duration::from_secs(600);
@@ -65,6 +68,12 @@ impl HostPlanServer {
         let route = parsed.as_ref().map_or(CanvasRoute::Forward, |parsed| {
             canvas_policy::route(&method, parsed)
         });
+        let route = match route {
+            CanvasRoute::ExportTo { .. } if tool != EXPORT_TOOL => {
+                CanvasRoute::Refuse(canvas_policy::export_through_another_tool())
+            }
+            route => route,
+        };
         let outcome = match route {
             CanvasRoute::Forward => {
                 log::debug!("[canvas-gateway] {tool} {method} for project {project_id}");
