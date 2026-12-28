@@ -10,7 +10,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, ThinBar as _, mobile};
 
 use super::page::Page;
-use super::places::PhoneList;
+use super::address::PhoneList;
 use crate::State;
 
 /// The ⋯ of the Crew page.

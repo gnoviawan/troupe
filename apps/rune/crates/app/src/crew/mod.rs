@@ -6,6 +6,12 @@ mod about;
 mod activity;
 mod activity_rows;
 mod activity_state;
+pub(crate) mod address;
+mod address_scenes;
+pub use address_scenes::{
+    chat_failed_scene, chat_opening_scene, chat_paused_scene, from_code_scene, new_hire_opening_scene, people_empty_scene,
+    people_menu_scene, routine_chat_scene, settings_list_scene, steps_menu_scene,
+};
 pub(crate) mod apps;
 mod app_sheet;
 pub(crate) use app_sheet::layer as apps_layer;
@@ -134,12 +140,6 @@ mod own_rules;
 mod page;
 pub(crate) mod page_swap;
 mod phone_lists;
-pub(crate) mod places;
-mod places_scenes;
-pub use places_scenes::{
-    chat_failed_scene, chat_opening_scene, chat_paused_scene, from_code_scene, new_hire_opening_scene, people_empty_scene,
-    people_menu_scene, routine_chat_scene, settings_list_scene, steps_menu_scene,
-};
 pub(crate) mod pause;
 mod paused_strip;
 mod question;
