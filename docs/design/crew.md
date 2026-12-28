@@ -127,13 +127,15 @@ Today answers four questions in one look: who needs me, what is done, who works,
 
 The headline is what needs you ("2 things need you"), "Your crew is settling in" on the first day, else a greeting by the hour. The line under it has the date and what is going on ("2 working · 6 done today"), or "nobody needs you". While the crew is read, the page has only the headline, because an empty crew must not be said of ten people who are on their way.
 
+"Nobody needs you" and "Or try" come only once the requests and the chats' activity were read, or the computer is too old to have them. Until then the line under the headline is the date, "Checking what needs you…" stands where the requests go, and what is under them comes with them, so that nothing moves. When the computer refuses the check, the line says "Could not check what needs you. Troupe keeps trying." and the rest of the page comes without waiting. Crew's page in Code has the same line in place of "Nothing needs you right now."
+
 Under the field stands who gets the words, "Goes to Leo", as a button. Its menu has "Whoever fits" first when there is a chief of staff, then everyone. A pick stays until the words are sent, even while the field is empty. A name with "@" in the words counts too, and an "@" alone opens the menu.
 
 **Needs you** has the requests, the first one open, and then who asks something else: "Sari has a question" with the question when this device has it, or "Raka needs your answer in Shop team". A chat with a request on the page is not listed twice. **Working now** says what a member works on when a routine's run tells it, else "Leo is working". No row shows a chat's title, because the chat of a teammate has none worth reading. A press opens the member's page, or the group's when the chat belongs to one.
 
-**Coming up** has each routine once, with its next slot, and "All routines" or, with none, "Add a routine". **Done today** has one line for the same thing done by the same member ("4 times") and four lines at most; "Show all" opens Activity. A paused crew has its banner in the page's own column, and "Pause crew" goes. On a phone that button is in the menu beside the headline.
+**Coming up** has each routine once, with its next slot, and "All routines" or, with none, "Add a routine". "Nothing scheduled yet" and "Nothing yet" are said only of routines and runs that were read. Before that the two say that they are loading, or that they could not be read, with "Try again". Crew's page in Code has the same rows. **Done today** has one line for the same thing done by the same member ("4 times") and four lines at most; "Show all" opens Activity. A paused crew has its banner in the page's own column, and "Pause crew" goes. On a phone that button is in the menu beside the headline.
 
-Snapshot scenes: `crew-today-ask`, `crew-today-busy`, `crew-today-hello`, `crew-today-menu`, `crew-today-quiet`, `crew-today-paused`, `crew-today-waiting`, `crew-today-first-day`, `crew-today-ideas`, `crew-today-routines` and `crew-today-routines-all`.
+Snapshot scenes: `crew-today-ask`, `crew-today-busy`, `crew-today-checking`, `crew-today-hello`, `crew-today-menu`, `crew-today-quiet`, `crew-today-paused`, `crew-today-waiting`, `crew-today-first-day`, `crew-today-ideas`, `crew-today-routines`, `crew-today-routines-all`, `crew-today-routines-failed` and `crew-today-routines-loading`.
 
 ## Schedule and Activity
 

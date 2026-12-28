@@ -1,6 +1,9 @@
-//! Snapshot scenes of Today as a whole: a busy day, a quiet one, and a paused crew.
+//! Snapshot scenes of Today as a whole: a busy day, a quiet one, a paused crew, and what it says
+//! before the computer has answered.
 
 use model::crew::CrewPage;
+use model::crew_requests::Heard;
+use model::crew_routines::Status;
 use serde_json::{Value, json};
 
 use super::routine_scenes::{routine, run, show, today};
@@ -107,4 +110,25 @@ pub fn today_paused_scene(s: &mut State) {
     show(s, routines());
     s.crew_ui.routines.fill(RunsOf::Today, &done(Vec::new()));
     s.crew.paused_until = Some(now_ms() as u64 + 86_400_000);
+}
+
+/// `--scene crew-today-checking`: the crew and its routines are read, who needs the user is not.
+pub fn today_checking_scene(s: &mut State) {
+    crew(s);
+    show(s, routines());
+    s.crew_ui.routines.fill(RunsOf::Today, &done(Vec::new()));
+    s.crew_ui.approvals.heard = Heard::Nothing;
+}
+
+/// `--scene crew-today-routines-loading`: the routines are on their way.
+pub fn today_routines_loading_scene(s: &mut State) {
+    crew(s);
+    s.crew_ui.routines.list.status = Status::Loading;
+}
+
+/// `--scene crew-today-routines-failed`: they could not be read, so nothing is known of today's
+/// runs either.
+pub fn today_routines_failed_scene(s: &mut State) {
+    crew(s);
+    s.crew_ui.routines.list.status = Status::Error("The computer did not answer.".to_owned());
 }

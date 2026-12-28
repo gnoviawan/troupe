@@ -1262,6 +1262,9 @@ impl State {
                 if watch == WsWatchName::Fs {
                     self.fs_ended(&scope);
                 }
+                if watch == WsWatchName::ChatActivity {
+                    self.chat_activity_refused(&error);
+                }
                 if watch == WsWatchName::Crew {
                     match scope.as_str() {
                         model::crew_routines::SCOPE => self.crew_routines_refused(&error),

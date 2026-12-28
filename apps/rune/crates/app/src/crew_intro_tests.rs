@@ -400,6 +400,20 @@ fn today_keeps_the_words_when_the_chat_cannot_open() {
 }
 
 #[test]
+fn a_hello_to_another_says_that_the_waiting_words_were_not_sent() {
+    let mut s = today();
+    s.crew_ui.intro.ask = TextEdit::new("Sort my email");
+    s.send_today_ask();
+    assert_eq!(opens(&s), [json!({"memberId": "leo"})]);
+    s.say_hello("sari");
+    assert!(s.crew_ui.intro.ask_failed);
+    s.open_crew_page(CrewPage::Today);
+    let rt = runtime_with(s, DESKTOP);
+    assert_eq!(rt.state.crew_ui.intro.ask.text, "Sort my email");
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Not sent. Your words are still here.")));
+}
+
+#[test]
 fn an_idea_fills_the_field_and_sends_nothing() {
     let mut s = State::default();
     crew::today_first_day_scene(&mut s);

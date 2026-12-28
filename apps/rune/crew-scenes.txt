@@ -205,6 +205,7 @@ crew-stopped-failed
 crew-switch
 crew-today-ask 1440x900
 crew-today-busy 1440x900 390x844 1024x768
+crew-today-checking
 crew-today-first
 crew-today-first-day
 crew-today-hello
@@ -214,6 +215,8 @@ crew-today-paused
 crew-today-quiet
 crew-today-routines
 crew-today-routines-all
+crew-today-routines-failed
+crew-today-routines-loading
 crew-today-waiting
 crew-unavailable
 crew-welcome

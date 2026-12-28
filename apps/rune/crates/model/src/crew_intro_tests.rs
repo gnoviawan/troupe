@@ -138,8 +138,10 @@ fn todays_headline_names_what_waits_then_the_first_day_then_the_time_of_day() {
 #[test]
 fn the_line_under_the_headline_counts_only_what_there_is() {
     let counts = Counts { working: 2, done: 12, ideas: 1 };
-    assert_eq!(counts.words(0, false), ["2 working", "12 done today", "1 idea"]);
-    assert_eq!(Counts::default().words(0, false), ["nobody needs you"]);
-    assert_eq!(Counts::default().words(0, true), ["first day"]);
-    assert!(Counts::default().words(1, false).is_empty(), "the headline says who does");
+    assert_eq!(counts.words(Some(0), false), ["2 working", "12 done today", "1 idea"]);
+    assert_eq!(Counts::default().words(Some(0), false), ["nobody needs you"]);
+    assert_eq!(Counts::default().words(Some(0), true), ["first day"]);
+    assert!(Counts::default().words(Some(1), false).is_empty(), "the headline says who does");
+    assert!(Counts::default().words(None, false).is_empty(), "nobody has said yet");
+    assert_eq!(counts.words(None, false).len(), 3, "what is known is said");
 }
