@@ -1,7 +1,7 @@
 //! Today's routine columns (mockup 11): what runs next, and what finished today, hand-offs too. A
 //! host without routines keeps the quiet lines.
 
-use model::crew::{CrewMemberView, CrewPage};
+use model::crew::CrewMemberView;
 use model::crew_handoffs::finished;
 use model::crew_routines::done_since;
 use rune::{El, col, row, text};
@@ -182,7 +182,7 @@ fn done_today(s: &State, t: &'static Tokens, phone: bool) -> El {
         let key = format!("crew-today-done-{}", row.id);
         let line = line(s, t, key, row.member, row.words.clone(), local_time::clock(row.at), phone);
         out = out.child(match row.group.map(str::to_owned) {
-            Some(id) => line.on_press(move |s: &mut State| s.open_crew_page(CrewPage::Group { id: id.clone() })),
+            Some(id) => line.on_press(move |s: &mut State| s.open_group_here(&id)),
             None => {
                 let id = row.member.id.clone();
                 line.on_press(move |s: &mut State| s.open_crew_member(&id))

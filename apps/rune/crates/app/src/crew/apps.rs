@@ -84,6 +84,12 @@ impl State {
         self.in_crew() && self.crew.crew_page == CrewPage::Settings && self.crew_apps.page == SettingsPage::Apps
     }
 
+    /// The words of a control that sets up an app. Apps are set up in the Crew workspace, so over
+    /// Code they say that the control goes there.
+    pub(super) fn app_words(&self, words: &str) -> String {
+        if self.crew.mode == WorkspaceMode::Code { format!("{words} in Crew") } else { words.to_owned() }
+    }
+
     /// Opens the page, from the Settings rail or for the `member` whose Abilities asked for it.
     /// "Add an app" can be pressed over Code, and the page is in the Crew workspace.
     pub(crate) fn open_crew_apps(&mut self, member: Option<&str>) {

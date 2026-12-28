@@ -308,6 +308,14 @@ pub fn add_commit_diff_tab(
     focus_or_add(state, tab, target);
 }
 
+pub fn add_crew_group_tab(state: &mut State, group_id: &str, target: Option<&str>) {
+    let tab = Tab::CrewGroup {
+        id: ids::crew_group(group_id),
+        group_id: group_id.to_owned(),
+    };
+    focus_or_add(state, tab, target);
+}
+
 /// The project's one canvas tab; a different doc re-binds it in place.
 pub fn add_canvas_tab(state: &mut State, project_id: &str, doc_path: &str, target: Option<&str>) {
     let id = ids::canvas(project_id);

@@ -161,7 +161,7 @@ impl Files {
 #[must_use]
 pub fn record(workspace: &ProjectWorkspace, files: &Files) -> Record {
     let active_tab_id = tree::find_leaf(&workspace.root, &workspace.active_pane_id)
-        .and_then(|leaf| leaf.active_tab_id.clone());
+        .and_then(pane_tree::stored_active);
     Record {
         open_files: files.open.clone(),
         active_file_path: files.active.clone(),
