@@ -114,8 +114,8 @@ pub(super) fn before_acting(
 /// What "Without asking" lets happen, as a teammate's Brain tab warns of it. It speaks of those who
 /// are set to it as well, because the others still ask.
 pub(super) fn at_once(t: &Tokens, key: &str, phone: bool) -> El {
-    let warn = t.colors.warning;
     const FIRST: &str = "Teammates set to Without asking start at once, also on things that can't be undone.";
+    let warn = t.colors.warning;
     let words = format!("{FIRST} {}", super::approval_settings::ALWAYS_ASKS);
     row()
         .key(key.to_owned())
