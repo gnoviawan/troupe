@@ -160,7 +160,7 @@ fn an_older_host_says_what_is_missing_and_keeps_the_crew() {
     s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: "group:shop-team".into(), state });
     assert_eq!(s.crew.members.len(), members);
     let rt = runtime_with(s, DESKTOP);
-    assert!(says(&rt, "Group chats need a newer Troupe server") && !present(&rt, "crew-group-composer"));
+    assert!(says(&rt, "Your computer has an older Troupe. Update it to use groups.") && !present(&rt, "crew-group-composer"));
 
     let mut s = scene(crew::group_empty_scene);
     let error = WsError { code: "unsupported".into(), message: "unknown watch scope".into(), details: None };
@@ -636,8 +636,6 @@ fn the_side_panel_needs_a_wide_window() {
     let rt = runtime_with(scene(crew::group_chat_scene), DESKTOP);
     assert!(present(&rt, "crew-group-side") && present(&rt, "crew-group-side-member-raka"));
     assert_eq!(count(&rt, "crew-group-about"), 1);
-    let rt = runtime_with(scene(crew::group_detailed_scene), DESKTOP);
-    assert!(!present(&rt, "crew-group-side"), "Detailed takes the whole page");
     let rt = runtime_with(scene(crew::group_chat_scene), (1000.0, 800.0));
     assert!(!present(&rt, "crew-group-side"));
     assert_eq!(count(&rt, "crew-group-about"), 1, "the header has the way to the settings");

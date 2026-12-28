@@ -33,15 +33,7 @@ pub(super) fn banner_card(s: &State, t: &Tokens, phone: bool) -> Option<El> {
     if !s.crew.paused_at(now) {
         return None;
     }
-    let title = s
-        .crew
-        .paused_until
-        .filter(|until| *until < super::pause::OPEN_END)
-        .and_then(|until| until_label(until, now))
-        .map_or_else(
-            || "Your crew is paused".to_owned(),
-            |until| format!("Your crew is paused until {until}"),
-        );
+    let title = paused_words(s, now);
     Some(
         row()
             .key("crew-record-banner")
@@ -82,6 +74,19 @@ pub(super) fn banner_card(s: &State, t: &Tokens, phone: bool) -> Option<El> {
                     .on_press(|s: &mut State| s.set_crew_paused(false)),
             ),
     )
+}
+
+/// "Your crew is paused until 08:00".
+pub(super) fn paused_words(s: &State, now: u64) -> String {
+    s
+        .crew
+        .paused_until
+        .filter(|until| *until < super::pause::OPEN_END)
+        .and_then(|until| until_label(until, now))
+        .map_or_else(
+            || "Your crew is paused".to_owned(),
+            |until| format!("Your crew is paused until {until}"),
+        )
 }
 
 /// "08:00", or "Monday 08:00" when the deadline is not today. None for a time the
