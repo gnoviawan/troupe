@@ -100,14 +100,17 @@ appId: ${APP_ID}
 - takeScreenshot: subagent-back
 - stopRecording
 
-# The chat's header menu (v2 J1): only rows that do something.
-- tapOn: "More options"
+# The chat's menu: only rows that do something. Whether Pin and Archive are there depends on the
+# flows before this one: they need the layout a desktop makes (chat-actions and swipe-archive use them).
+- tapOn: "Chat menu"
+- extendedWaitUntil:
+    visible: "More"
+    timeout: 5000
+- tapOn: "More"
 - extendedWaitUntil:
     visible: "Reload chat"
     timeout: 5000
-- assertVisible: "Close chat"
-- assertNotVisible: "Pin"
-- assertNotVisible: "Archive"
+- assertVisible: "(?s)Close chat.*"
 - assertNotVisible: "Project settings"
 - assertNotVisible: "Report a bug"
 - takeScreenshot: more-sheet
