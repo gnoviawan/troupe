@@ -87,23 +87,30 @@ impl State {
                 || self.crew_ui.approvals.pending().any(|r| r.request_id == request))
     }
 
-    /// A click on a notice about `session`: its member's chat, or Today when it waits in a chat
-    /// that is no member's own. False when it is not Crew's.
+    /// A click on a notice about `session`, in the workspace on screen: the group its request was
+    /// made in, else its member's chat, else the list of what waits when it is in a chat that is
+    /// no member's own. False when it is not Crew's.
     pub(crate) fn open_crew_notice(&mut self, session: &str) -> bool {
         let member = self.crew.members.iter().find(|m| m.chat_id.as_deref() == Some(session)).map(|m| m.id.clone());
-        let asked = self.crew_ui.approvals.pending().any(|r| r.member_id.is_some() && r.session_id == session);
-        if member.is_none() && !asked {
+        let approvals = &self.crew_ui.approvals;
+        let asked: Vec<_> = approvals.pending().filter(|r| r.member_id.is_some() && r.session_id == session).collect();
+        if member.is_none() && asked.is_empty() {
             return false;
         }
-        log::info!("[crew] a notification click opens {}", if member.is_some() { "its member" } else { "Today" });
+        let group = asked.into_iter().find_map(|r| self.request_group(r)).filter(|id| self.group_named(id).is_some());
         self.route = crate::Route::Workspace;
-        // Coming from Code, the switch opens Crew's last page: another member's would open their
-        // chat on the way.
-        self.crew.last_crew_page = member.as_ref().map_or(CrewPage::Today, |id| CrewPage::Member { id: id.clone() });
-        self.switch_workspace(WorkspaceMode::Crew);
-        match member {
-            Some(id) => self.open_crew_member(&id),
-            None => self.open_crew_page(CrewPage::Today),
+        if let Some(id) = group {
+            log::info!("[crew] a notification click opens its group");
+            self.open_group_here(&id);
+        } else if let Some(id) = member {
+            log::info!("[crew] a notification click opens its member");
+            self.open_member_here(&id);
+        } else if self.crew.mode == WorkspaceMode::Code {
+            log::info!("[crew] a notification click opens Crew's page in Code");
+            self.open_crew_home();
+        } else {
+            log::info!("[crew] a notification click opens Today");
+            self.open_crew_page(CrewPage::Today);
         }
         true
     }

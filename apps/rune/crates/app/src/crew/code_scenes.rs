@@ -96,6 +96,40 @@ pub fn code_groups_scene(s: &mut State) {
     s.crew_rooms_activity(&json!({"groups": [{"groupId": "shop-team", "running": 1, "lastAt": 1}], "handoffsRev": 1}));
 }
 
+/// `--scene code-crew-group`: a group's conversation as a tab in Code, with one at work and one
+/// request that waits.
+pub fn code_group_scene(s: &mut State) {
+    group_tab(s, super::room_scenes::group_approval_scene);
+}
+
+/// `--scene code-crew-group-settings`: the settings of a group in its tab in Code.
+pub fn code_group_settings_scene(s: &mut State) {
+    group_tab(s, super::room_scenes::group_chat_scene);
+    s.open_group_about("shop-team");
+}
+
+/// `--scene code-crew-new-group`: the new group form over a group's tab in Code.
+pub fn code_new_group_scene(s: &mut State) {
+    group_tab(s, super::room_scenes::group_chat_scene);
+    s.new_group();
+    let draft = s.crew_ui.groups.draft.as_mut().expect("the form opened");
+    draft.name = rune::TextEdit::new("Front shop");
+    for id in ["raka", "mia"] {
+        draft.toggle(id);
+    }
+}
+
+/// Two groups open in Code's panes, Shop team in front.
+fn group_tab(s: &mut State, conversation: fn(&mut State)) {
+    with_project(s);
+    conversation(s);
+    s.crew.mode = WorkspaceMode::Code;
+    s.crew.code_rail_collapsed = false;
+    s.crew_ui.place_loaded = true;
+    s.open_group_here("month-end");
+    s.open_group_here("shop-team");
+}
+
 /// `--scene code-crew-hire-profile`: a hire that copies a profile, but not its lax mode.
 pub fn code_hire_profile_scene(s: &mut State) {
     with_project(s);

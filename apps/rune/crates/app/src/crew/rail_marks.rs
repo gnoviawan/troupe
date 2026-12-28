@@ -5,7 +5,6 @@
 use model::chat_activity::{chat_needs_you, needs_you_label, LiveState};
 use model::crew::CrewMemberView;
 use model::crew_groups::CrewGroupView;
-use model::crew_requests::ApprovalRequest;
 use rune::{el, icon, row, text, Color, El};
 use theme::icons as i;
 use theme::Tokens;
@@ -229,57 +228,4 @@ pub(super) fn member_waiting(s: &State, member: &CrewMemberView) -> usize {
                 .is_some_and(|record| chat_needs_you(Some(record), None))
     });
     asked + usize::from(chat)
-}
-
-impl State {
-    /// How many things in a group wait for the user.
-    pub(super) fn group_waiting(&self, id: &str) -> usize {
-        let Some(group) = self.crew.groups.iter().find(|group| group.id == id) else {
-            return 0;
-        };
-        let rooms = &self.crew_ui.rooms;
-        match rooms.group(id).filter(|_| rooms.follows(id)) {
-            Some(shown) => {
-                shown
-                    .room
-                    .turns()
-                    .filter(|turn| self.turn_needs(turn))
-                    .count()
-                    + self.stray_requests(group).count()
-            }
-            // What is read of the others can be old. The requests are not.
-            None => {
-                let pending = self.crew_ui.approvals.pending();
-                pending
-                    .filter(|r| self.request_group(r).as_deref() == Some(id))
-                    .count()
-            }
-        }
-    }
-
-    /// The group whose turn made a request, as far as this window knows. The host says the turn
-    /// and not the group.
-    pub(super) fn request_group(&self, request: &ApprovalRequest) -> Option<String> {
-        let turn = request.turn_id.as_deref()?.strip_prefix("crew-")?;
-        if let Some(id) = self.crew_ui.rooms.group_of(turn) {
-            return Some(id.to_owned());
-        }
-        let hand_offs = &self.crew_ui.hand_offs;
-        if let Some(listed) = hand_offs.group_of(turn) {
-            return listed.map(str::to_owned);
-        }
-        // Every hand-off is known and this turn is none, so somebody wrote it in a group.
-        let member = self
-            .crew_approval_member(request)
-            .filter(|_| hand_offs.complete())?;
-        let mut theirs = self
-            .crew
-            .groups
-            .iter()
-            .filter(|group| group.members.contains(&member.id));
-        theirs
-            .next()
-            .filter(|_| theirs.next().is_none())
-            .map(|group| group.id.clone())
-    }
 }

@@ -56,13 +56,9 @@ impl State {
         self.crew_ui.code_open = Some((id.into(), self.crew.open_attempt));
     }
 
-    /// A group's conversation is a Crew page, not a chat, so it opens in the Crew workspace.
-    pub(super) fn open_group_from_code(&mut self, id: &str) {
-        self.leave_code_for(CrewPage::Group { id: id.to_owned() });
-    }
-
     /// Goes from Code to `page` of the Crew workspace, not to the one that was last open there:
-    /// a member's page would start their agent.
+    /// a member's page would start their agent. Every control that comes here says that it goes to
+    /// the Crew workspace.
     pub(crate) fn leave_code_for(&mut self, page: CrewPage) {
         let home = self.code_page_on().is_some_and(|page| page.kind == Kind::Home);
         // Today is under Settings: its Back goes there.
@@ -80,6 +76,14 @@ impl State {
         self.crew_ui.from_code.as_ref().filter(|from| from.page == self.crew.crew_page)
     }
 
+    /// A phone's way out of a group's page: in Code it closes, in Crew as a member's.
+    pub(crate) fn leave_group_page(&mut self, id: &str) {
+        match self.crew.mode {
+            WorkspaceMode::Code => self.leave_code_group(id),
+            WorkspaceMode::Crew => self.leave_crew_page(),
+        }
+    }
+
     /// A phone's way out of a member's or a group's page: to Code when it was opened there.
     pub(crate) fn leave_crew_page(&mut self) {
         let Some(home) = self.page_from_code().map(|from| from.home) else {
@@ -93,15 +97,7 @@ impl State {
     }
 
     pub(super) fn leave_crew_page_words(&self) -> &'static str {
-        if self.page_from_code().is_some() { "Back to Code" } else { "Back to Today" }
-    }
-
-    /// The new group's page is in the Crew workspace, so its form opens there too.
-    pub(crate) fn new_group_from_code(&mut self) {
-        if self.new_group_blocked().is_none() {
-            self.leave_code_for(CrewPage::Today);
-            self.new_group();
-        }
+        if self.crew.mode == WorkspaceMode::Code || self.page_from_code().is_some() { "Back to Code" } else { "Back to Today" }
     }
 }
 
@@ -173,8 +169,8 @@ pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Opti
     for group in super::group_rail::listed(s) {
         let id = group.id.clone();
         rows = rows.child(
-            super::group_rail::group_row(s, t, &group, false, narrow, phone, code)
-                .on_press(move |s: &mut State| s.open_group_from_code(&id)),
+            super::group_rail::group_row(s, t, &group, s.code_shows_group(&group.id), narrow, phone, code)
+                .on_press(move |s: &mut State| s.open_group_here(&id)),
         );
     }
     // The folded rail's narrow column scrolls with no bar, as its own list does.

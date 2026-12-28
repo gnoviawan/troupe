@@ -1,8 +1,8 @@
 //! Crew rail: Today, members, groups, Settings. Empty sections show their zero state.
 //! The Troupe mark opens the Code / Crew menu on both workspaces.
 
-use model::crew::{CrewPage, WorkspaceMode};
 use model::chat_activity::needs_you_label;
+use model::crew::{CrewPage, WorkspaceMode};
 use model::shortcuts::format_key_for_display;
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
@@ -265,6 +265,7 @@ pub(super) fn switch_name(t: &Tokens, workspace: &str, phone: bool) -> El {
         .role("button")
         .label("Switch workspace")
         .focusable(true)
+        .focus_ring(2.0, 0.0, t.colors.focus_ring)
         .h(if phone { 44.0 } else { 28.0 })
         .px(4.0)
         .gap(if phone { 8.0 } else { 6.0 })
@@ -292,6 +293,7 @@ pub(super) fn mark_button(s: &State, t: &'static Tokens, layer: &mut Vec<El>, ph
         .radius(6.0)
         .hover(t.colors.row_hover)
         .focusable(true)
+        .focus_ring(2.0, 0.0, t.colors.focus_ring)
         .child(
             icon(&ui::shell::TROUPE_MARK, 18.0)
                 .color(t.colors.foreground)
@@ -327,7 +329,8 @@ fn switch_menu(
     };
     let menu = Menu::new(SWITCH_MENU)
         .name("Switch workspace")
-        .width(320.0)
+        // The narrowest phone is 320 wide.
+        .width(if phone { 296.0 } else { 320.0 })
         .touch(phone)
         .open(open)
         .item(item("Code", "Projects and terminals", &i::TERMINAL_SQUARE, "ctrl+shift+1", WorkspaceMode::Code))
@@ -370,6 +373,7 @@ fn phone_nav_row(t: &Tokens, glyph: &'static rune::Icon, label: &str) -> El {
         .radius(8.0)
         .hover(t.colors.row_hover)
         .focusable(true)
+        .focus_ring(2.0, 0.0, t.colors.focus_ring)
         .child(
             icon(glyph, 18.0)
                 .color(t.colors.muted_foreground)
@@ -540,6 +544,7 @@ fn hire_row(s: &State, t: &Tokens, collapsed: bool, phone: bool) -> El {
     }
     row.hover(t.colors.row_hover)
         .focusable(true)
+        .focus_ring(2.0, 0.0, t.colors.focus_ring)
         .on_press(|s: &mut State| s.edit_crew_member(None))
 }
 

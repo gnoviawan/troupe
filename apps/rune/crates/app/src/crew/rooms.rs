@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use model::acp::Event;
 use model::acp::answer::Answer;
 use model::acp::approvals::PendingQuestion;
-use model::crew::{CrewMemberView, CrewPage};
+use model::crew::CrewMemberView;
 use model::crew_groups::CrewGroupView;
 use model::crew_mentions;
 use model::crew_requests::{ApprovalRequest, unknown_command};
@@ -148,8 +148,8 @@ impl GroupRoom {
 #[derive(Default)]
 pub(crate) struct RoomsUi {
     groups: BTreeMap<String, GroupRoom>,
-    /// The group this link watches.
-    watching: Option<String>,
+    /// The groups this link watches.
+    watching: BTreeSet<String>,
     /// This link watches how busy the groups are.
     watching_all: bool,
     running: BTreeMap<String, u32>,
@@ -195,7 +195,7 @@ impl RoomsUi {
 
     /// Watch again, and forget what the host could not do.
     fn ask_afresh(&mut self) {
-        self.watching = None;
+        self.watching.clear();
         self.watching_all = false;
         self.unsupported = false;
         self.no_steps = false;
@@ -211,7 +211,7 @@ impl RoomsUi {
 
     /// Whether what is here of a group's conversation is kept up to date.
     pub fn follows(&self, id: &str) -> bool {
-        self.watching.as_deref() == Some(id)
+        self.watching.contains(id)
     }
 
     /// The group whose conversation has a turn, among those that were read.
@@ -272,14 +272,8 @@ impl Act {
 }
 
 impl State {
-    /// The group whose page is on screen, once the host has listed it.
-    fn room_on_screen(&self) -> Option<String> {
-        let CrewPage::Group { id } = &self.crew.crew_page else { return None };
-        (self.in_crew() && self.crew.groups.iter().any(|group| group.id == *id)).then(|| id.clone())
-    }
-
-    /// Watch what is on screen, once per link, and read the steps of the turns shown in detail.
-    /// Boot never watches a group.
+    /// Watch what is on screen and every group tab in Code, once per link, and read the steps of the
+    /// turns shown in detail. Boot never watches a group.
     pub(crate) fn crew_rooms_tick(&mut self) -> bool {
         if self.session.status != client::link::Status::Live {
             // The host may come back newer. The client does not repeat a watch the host does not know.
@@ -293,21 +287,23 @@ impl State {
         if !self.crew.loaded {
             return false;
         }
-        // Crew's page in Code lists the groups too.
-        let listed = self.in_crew() || self.code_page_on().is_some_and(|page| page.kind == super::code_home::Kind::Home);
+        // Code's rail has the groups on every page, and Crew's page there has the hand-offs too.
+        let home = || self.code_page_on().is_some_and(|page| page.kind == super::code_home::Kind::Home);
+        let listed = self.in_crew() || !self.crew.groups.is_empty() || home();
         // Members hand work to each other without a group too, and this scope tells of that.
         let any = !self.crew.groups.is_empty() || self.crew.members.len() > 1;
         if !self.crew_ui.rooms.watching_all && listed && any {
             self.crew_ui.rooms.watching_all = true;
             self.send(client::ws::Command::Watch { watch: WsWatchName::Crew, scope: GROUPS_SCOPE.to_owned() });
         }
-        let shown = self.room_on_screen();
+        let followed = self.groups_followed();
         let mut changed = false;
-        if self.crew_ui.rooms.watching != shown {
-            if let Some(closed) = self.crew_ui.rooms.watching.take() {
-                self.send(client::ws::Command::Unwatch { watch: WsWatchName::Crew, scope: crew_rooms::scope(&closed) });
+        if self.crew_ui.rooms.watching != followed {
+            let before = std::mem::replace(&mut self.crew_ui.rooms.watching, followed.clone());
+            for closed in before.difference(&followed) {
+                self.send(client::ws::Command::Unwatch { watch: WsWatchName::Crew, scope: crew_rooms::scope(closed) });
             }
-            if let Some(id) = &shown {
+            for id in followed.difference(&before) {
                 log::info!("[crew.rooms] watching group {id}");
                 let group = self.crew_ui.rooms.group_mut(id);
                 if !matches!(group.status, Status::Ready | Status::Loading) {
@@ -315,13 +311,14 @@ impl State {
                 }
                 self.send(client::ws::Command::Watch { watch: WsWatchName::Crew, scope: crew_rooms::scope(id) });
             }
-            self.crew_ui.rooms.watching.clone_from(&shown);
             changed = true;
         }
         changed |= self.hand_offs_tick();
-        if let Some(id) = shown {
-            self.read_shown_steps(&id, self.crew.detailed);
-        } else if let Some(own) = self.own_chat_on_screen().map(super::handoffs::own_room) {
+        let shown = self.groups_on_screen();
+        for id in &shown {
+            self.read_shown_steps(id, self.crew.detailed);
+        }
+        if let Some(own) = self.own_chat_on_screen().map(super::handoffs::own_room) {
             self.read_shown_steps(&own, false);
         }
         changed
@@ -329,8 +326,7 @@ impl State {
 
     /// Ask again for a conversation that could not be read.
     pub(crate) fn reload_room(&mut self, id: &str) {
-        if self.crew_ui.rooms.watching.as_deref() == Some(id) {
-            self.crew_ui.rooms.watching = None;
+        if self.crew_ui.rooms.watching.remove(id) {
             self.send(client::ws::Command::Unwatch { watch: WsWatchName::Crew, scope: crew_rooms::scope(id) });
         }
         self.crew_ui.rooms.group_mut(id).status = Status::Loading;
@@ -651,9 +647,6 @@ impl State {
     /// between two members is known.
     pub(super) fn stray_requests<'a>(&'a self, group: &'a CrewGroupView) -> impl Iterator<Item = &'a ApprovalRequest> {
         let rooms = &self.crew_ui.rooms;
-        let known = move |id: &str| {
-            rooms.groups.iter().any(|(room, held)| !super::handoffs::is_own_room(room) && held.room.turn(id).is_some())
-        };
         let shown = rooms.group(&group.id);
         let older = shown.is_some_and(|shown| shown.room.has_more);
         let missing = shown.is_some_and(|shown| {
@@ -666,7 +659,7 @@ impl State {
         };
         self.crew_ui.approvals.pending().filter(move |r| {
             let Some(turn) = r.turn_id.as_deref().and_then(|id| id.strip_prefix("crew-")) else { return false };
-            if !older || known(turn) {
+            if !older || rooms.group_of(turn).is_some() {
                 return false;
             }
             match hand_offs.group_of(turn) {
@@ -766,14 +759,11 @@ impl State {
     }
 
     /// The message field's text, or a spare one when the group closed under a key press.
-    pub(crate) fn group_draft(&mut self) -> &mut TextEdit {
+    pub(crate) fn group_draft(&mut self, id: &str) -> &mut TextEdit {
         let rooms = &mut self.crew_ui.rooms;
-        match &self.crew.crew_page {
-            CrewPage::Group { id } => match rooms.groups.get_mut(id) {
-                Some(group) => &mut group.draft,
-                None => &mut rooms.scratch,
-            },
-            _ => &mut rooms.scratch,
+        match rooms.groups.get_mut(id) {
+            Some(group) => &mut group.draft,
+            None => &mut rooms.scratch,
         }
     }
 }
