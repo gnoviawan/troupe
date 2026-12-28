@@ -1,6 +1,6 @@
 # M5 lane 6: stop the server. Pass: Home keeps its chats and its composer, and the header says
 # the computer is offline (offline.png). A cold start with the server still down lists them too
-# (offline-cold.png).
+# (offline-cold.png), and a message sent from Home before it waits in the composer, once.
 appId: ${APP_ID}
 onFlowComplete:
   # The server comes back even when a step fails, so later lanes find it up.
@@ -13,6 +13,16 @@ onFlowComplete:
 - assertVisible: "(?s).*Seeded chat from the fixture, .*"
 - assertVisible: "Sends when .* is back"
 - takeScreenshot: offline
+- tapOn: "Sends when .* is back"
+- inputText: "[REPLY:40] V20 sent while away"
+- tapOn: "Start chat"
+- extendedWaitUntil:
+    visible: "Starting .*…"
+    timeout: 10000
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /wait?ms=1000
 - launchApp:
     appId: ${APP_ID}
     stopApp: true
@@ -21,4 +31,10 @@ onFlowComplete:
     visible: "(?s).*Seeded chat from the fixture, .*"
     timeout: 15000
 - runFlow: common/home-offline.yaml
+- assertVisible: "\\[REPLY:40\\] V20 sent while away"
+- assertNotVisible:
+    text: "\\[REPLY:40\\] V20 sent while away"
+    index: 1
 - takeScreenshot: offline-cold
+- tapOn: "\\[REPLY:40\\] V20 sent while away"
+- eraseText: 40
