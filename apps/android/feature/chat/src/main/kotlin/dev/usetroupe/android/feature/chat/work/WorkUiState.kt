@@ -9,7 +9,7 @@ import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.model.BackgroundCommand
 
 /**
- * Everything the chat's work surface draws: the live strip above the composer and the Work sheet
+ * Everything the chat's work surface draws: the line on top of the input ([workLine]) and the Work sheet
  * it opens. Plain immutable data; the wiring unit maps the session store onto it (the plan,
  * `useCurrentTurnSubagents`, `sessionBackgroundCommands`, `useChatChangedFiles`, `useChangesSeen`).
  *
@@ -19,7 +19,7 @@ import dev.usetroupe.android.core.model.BackgroundCommand
 data class ChatWorkUiState(
     /** The chat's plan (`plan_update`, newest wins). */
     val plan: List<PlanItem> = emptyList(),
-    /** What the strip says about the turn. */
+    /** What the turn does. */
     val status: StripStatus = StripStatus.Idle,
     /** The running turn in one line; null while nothing runs. */
     val working: WorkingLine? = null,
@@ -31,11 +31,9 @@ data class ChatWorkUiState(
     val waitingBackground: Int = 0,
     val background: List<BackgroundRow> = emptyList(),
     val changes: ChangesUiState = ChangesUiState(),
-    /** On a subagent's screen: the parent chat's title, for the strip's Parent segment. */
-    val parent: String? = null,
     /** The chat agent's name: "Ask Claude Code to fix", "Claude Code gets each result". */
     val agentName: String? = null,
-    /** The keyboard is open or the reconnect pill shows: the strip steps aside. */
+    /** The link is gone, so nobody knows what runs: the line steps aside, and the header says why. */
     val stripHidden: Boolean = false,
     /** Clock for live elapsed times; the wiring unit ticks it every second while something runs. */
     val nowMs: Long = 0,
@@ -45,13 +43,9 @@ data class ChatWorkUiState(
     val canOpenFiles: Boolean = true,
     /** This screen can send to the agent: a failed step offers Retry and "Ask <agent> to fix". */
     val canReply: Boolean = true,
-    /** The app can go on in the chat's project: Changes offers "Open in Git". */
+    /** The app can go on in the chat's project: Changes offers "Open files". */
     val canOpenGit: Boolean = true,
-) {
-    /** The strip, without the clock: equal while nothing it shows changed, so it skips ticks. */
-    val strip: LiveStrip
-        get() = liveStrip(status, changes, subagents, background.map { it.command }, parent)
-}
+)
 
 /**
  * One background command with what its tool call shows: its terminal output and, once it ended,
@@ -139,9 +133,6 @@ sealed interface WorkEvent {
     /** "Ask <agent> to fix" on a failed step: send [text] as a follow-up. */
     data class AskToFix(val text: String) : WorkEvent
 
-    /** The strip's Parent segment on a subagent's screen. */
-    data object OpenParent : WorkEvent
-
     /** A subagent row: open its panel (the full-screen subagent sheet). */
     data class OpenSubagent(val toolCallId: String, val siblings: List<String>) : WorkEvent
 
@@ -151,7 +142,7 @@ sealed interface WorkEvent {
     /** The "Worked" line or a step: open the Work sheet on [tab]. The screen handles it. */
     data class OpenWork(val tab: WorkTab) : WorkEvent
 
-    /** "Open in Git" on the Changes tab: the Files tab's git changes. */
+    /** "Open files" on the Changes tab: this chat's project in Files, on Changes. */
     data object OpenGit : WorkEvent
 
     /** Confirmed "Discard all": revert every listed file (`discardFiles`, `POST /git/discard`). */
