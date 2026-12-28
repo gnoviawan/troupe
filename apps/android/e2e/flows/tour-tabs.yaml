@@ -92,10 +92,14 @@ onFlowComplete:
             visible: "6 of 6 in the commit"
           commands:
             - tapOn: "old-theme.css in the commit"
-      - tapOn: "Commit message"
-      - inputText: "Add dark mode to settings"
       - runFlow:
-          file: common/hide-keyboard.yaml
+          when:
+            notVisible: "Add dark mode to settings"
+          commands:
+            - tapOn: "Commit message"
+            - inputText: "Add dark mode to settings"
+            - runFlow:
+                file: common/hide-keyboard.yaml
       - tapOn: "Commit"
       - extendedWaitUntil:
           visible: "Committed to main"

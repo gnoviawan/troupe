@@ -22,17 +22,18 @@ appId: ${APP_ID}
       - extendedWaitUntil:
           visible: "5 of 6 in the commit"
           timeout: 15000
-      - tapOn: "Commit message"
-      - inputText: "Add dark mode to settings"
+      # The app keeps the words, so the second theme finds them. Erasing them would leave what stands behind the tap.
       - runFlow:
-          file: hide-keyboard.yaml
+          when:
+            notVisible: "Add dark mode to settings"
+          commands:
+            - tapOn: "Commit message"
+            - inputText: "Add dark mode to settings"
+            - runFlow:
+                file: hide-keyboard.yaml
       - waitForAnimationToEnd:
           timeout: 3000
       - takeScreenshot: t-files-${THEME}
-      - tapOn: "Commit message"
-      - eraseText: 90
-      - runFlow:
-          file: hide-keyboard.yaml
 - runFlow:
     label: t-files2
     commands:
