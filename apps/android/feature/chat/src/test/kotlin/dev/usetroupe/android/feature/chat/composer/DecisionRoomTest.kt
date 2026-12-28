@@ -132,9 +132,9 @@ class DecisionRoomTest {
         }
     }
 
-    private fun check(vararg asks: Ask) = check(rooms, asks.toList()) { problems() }
+    private fun check(vararg asks: Ask) = checkIn(rooms, asks.toList()) { problems() }
 
-    private fun check(rooms: List<Room>, asks: List<Ask>, look: () -> List<String>) {
+    private fun checkIn(rooms: List<Room>, asks: List<Ask>, look: () -> List<String>) {
         chat()
         val problems = rooms.flatMap { next ->
             room = next
@@ -355,7 +355,7 @@ class DecisionRoomTest {
 
     /** A small window beside another one, and a keyboard with a row of its own. */
     @Test
-    fun everyRoomBetweenTheLowestAndTheFirst() = check(
+    fun everyRoomBetweenTheLowestAndTheFirst() = checkIn(
         (300 downTo 140 step 10).flatMap { height ->
             listOf(360, 412).flatMap { width -> listOf(false, true).map { Room(width, height, 1f, keyboard = it) } }
         },
@@ -365,7 +365,7 @@ class DecisionRoomTest {
     /** Turned, a phone has 330 dp, and about 140 over its keyboard. */
     @Test
     @Config(qualifiers = "w920dp-h1200dp-mdpi")
-    fun aTurnedPhone() = check(
+    fun aTurnedPhone() = checkIn(
         listOf(640, 915).flatMap { width ->
             listOf(300, 330).map { Room(width, it, 1f, keyboard = false) } + listOf(140, 160, 200).map { Room(width, it, 1f, keyboard = true) }
         },
