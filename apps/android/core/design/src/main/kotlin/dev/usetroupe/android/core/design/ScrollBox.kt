@@ -77,7 +77,8 @@ fun CommandBox(
     }
 }
 
-private val SoftEdge = 34.dp
+/** How much of a [softEnd] is not clear to read. */
+val SoftEdge = 34.dp
 
 /** Fades the last 34dp, less and less as the end comes near, so the edge follows the finger. */
 fun Modifier.softEnd(state: ScrollState): Modifier =

@@ -208,7 +208,7 @@ class DecisionsComposerTest {
 
     @Test
     fun thePlaceholderFollowsWhatWaits() {
-        assertEquals("Or type your own answer", ComposerFakes.question.placeholder)
+        assertEquals("Or write your own answer", ComposerFakes.question.placeholder)
         val files = MenuFakes.attachments.draft.attachments
         assertEquals("files are sent, not answered", "Queue a message", ComposerFakes.question.copy(busy = true, draft = ComposerDraft(attachments = files)).placeholder)
     }

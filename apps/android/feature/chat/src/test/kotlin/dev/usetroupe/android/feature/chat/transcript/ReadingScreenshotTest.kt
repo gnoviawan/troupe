@@ -26,6 +26,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.sheet.SheetLayer
 import dev.usetroupe.android.feature.chat.composer.ChatComposer
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerFakes
@@ -69,7 +70,7 @@ class ReadingScreenshotTest {
         composeRule.setContent {
             TroupeTheme(dark = dark, reducedMotion = true) {
                 CompositionLocalProvider(LocalLinkPreviews provides MdnPreview) {
-                    TranscriptOverlayBox(Modifier.background(TroupeTheme.colors.terminalBg)) {
+                    SheetLayer(Modifier.background(TroupeTheme.colors.terminalBg)) {
                         Column(Modifier.fillMaxSize()) {
                             StandInHeader("Login footer on small phones")
                             Box(Modifier.weight(1f)) {

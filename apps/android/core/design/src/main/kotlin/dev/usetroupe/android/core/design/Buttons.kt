@@ -286,7 +286,7 @@ private object OwnWidth : ParentDataModifier {
  * their sides get smaller first. Then one that does not fit beside the others goes to the next line, and a
  * label longer than a whole line wraps in its button, so no option loses its words. Use [TroupeButtonSize.Phone] in it. In a [RaisedCard] it starts at the right place by itself.
  *
- * @param equal the buttons of a line are equally wide, as long as every label fits; else the longer label has the wider one
+ * @param equal the buttons of a line are equally wide, as long as every label fits, with smaller sides if need be; else the longer label has the wider one
  */
 @Composable
 fun ButtonRow(modifier: Modifier = Modifier, equal: Boolean = false, content: @Composable () -> Unit) {
@@ -312,7 +312,7 @@ fun ButtonRow(modifier: Modifier = Modifier, equal: Boolean = false, content: @C
         val placed = lines.map { line ->
             val shared = width - gap * (line.size - 1)
             val each = shared / line.size
-            if (equal && line.all { it.second <= each }) return@map line.map { it.first.measure(Constraints.fixedWidth(each)) }
+            if (equal && line.all { it.second - tighter <= each }) return@map line.map { it.first.measure(Constraints.fixedWidth(each)) }
             val over = shared - line.sumOf { it.second }
             val growing = line.filter { over < 0 || it.first.parentData !== OwnWidth }.ifEmpty { line }
             val spare = Math.floorDiv(over, growing.size)

@@ -73,11 +73,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.DarkenBars
 import dev.usetroupe.android.core.design.MenuMotion
 import dev.usetroupe.android.core.design.TroupeEasing
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.rememberMenuMotion
+import dev.usetroupe.android.core.design.sheet.coversPage
 import dev.usetroupe.android.feature.chat.transcript.markdown.MediaAltChip
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -156,8 +158,9 @@ fun MediaLightbox(
     }
 
     BackHandler(onBack = onDismiss)
+    DarkenBars(up = true, navigation = true)
 
-    Box(Modifier.fillMaxSize().then(with(motion) { Modifier.menuFade() }).drawBehind { drawRect(overlay.copy(alpha = 1f - (drag / fadePx).coerceIn(0f, 1f) * 0.8f)) }) {
+    Box(Modifier.fillMaxSize().then(with(motion) { Modifier.menuFade() }).coversPage(items[current].alt).drawBehind { drawRect(overlay.copy(alpha = 1f - (drag / fadePx).coerceIn(0f, 1f) * 0.8f)) }) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp).graphicsLayer { alpha = chromeAlpha() }) {
                 BarButton(TroupeIcons.X, "Close", onDismiss, Modifier.align(Alignment.CenterStart))

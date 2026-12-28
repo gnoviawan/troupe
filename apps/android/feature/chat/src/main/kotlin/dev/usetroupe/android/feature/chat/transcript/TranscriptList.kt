@@ -180,10 +180,10 @@ internal fun TranscriptList(
     // `anchorAfterRekey`): otherwise the list stays at index 0, jumps to the top of the new page
     // and asks for the next page at once. The request applies before the next measure.
     val shown = remember { ShownRows() }
-    // Sending brings the reader to the end, in the frame that shows the message.
+    // Sending brings the reader to the end, in the frame that shows the message. One that a card sends late may not.
     if (shown.pendingKey != state.pendingKey) {
         shown.pendingKey = state.pendingKey
-        if (state.pendingKey != null) {
+        if (state.pendingKey != null && !reading.staysForMessage) {
             follow.pinned = true
             Snapshot.withoutReadObservation { listState.requestScrollToItem(state.lastIndex) }
         }

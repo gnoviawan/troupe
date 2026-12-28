@@ -29,6 +29,7 @@ import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.sheet.SheetLayer
 import dev.usetroupe.android.feature.chat.composer.ChatComposer
 import dev.usetroupe.android.feature.chat.composer.ComposerFakes
 import dev.usetroupe.android.feature.chat.composer.ComposerNotice
@@ -65,7 +66,7 @@ class TranscriptStatesScreenshotTest {
         composeRule.setContent {
             TroupeTheme(dark = dark, reducedMotion = true) {
                 CompositionLocalProvider(LocalWorkEnvironment provides WorkEnvironment(nowMs = TranscriptFakes.THINKING_STARTED_AT + 3_000)) {
-                    TranscriptOverlayBox(Modifier.background(TroupeTheme.colors.terminalBg)) {
+                    SheetLayer(Modifier.background(TroupeTheme.colors.terminalBg)) {
                         Column(Modifier.fillMaxSize()) {
                             StandInChatHeader(title, state.agent, status)
                             Box(Modifier.weight(1f)) {

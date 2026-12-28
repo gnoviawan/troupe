@@ -109,7 +109,8 @@ internal fun CoroutineScope.collectFiles(app: NavScope) {
                 is FilesNav.OpenCommitDiff -> app.nav.openOn(Tab.Files, FilesRoute.CommitDiff(nav.hash, nav.path))
                 FilesNav.BranchChanged -> app.vms.shell.tick()
                 FilesNav.OpenProjects -> app.vms.shell.onEvent(ShellEvent.OpenScope(Tab.Files))
-                FilesNav.Back -> app.nav.editTab(Tab.Files, BackStack::pop)
+                // A file can lie over a chat too, so not always on the Files tab.
+                FilesNav.Back -> app.nav.pop()
                 is FilesNav.Mention -> app.startChat(nav.projectId) { mention(it, nav.file) }
                 is FilesNav.Copy -> app.copy(nav.text)
                 is FilesNav.OpenUrl -> app.openUrl(nav.url)

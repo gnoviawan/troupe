@@ -40,6 +40,7 @@ import dev.usetroupe.android.core.design.AgentLogo
 import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
+import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 
 /** The status tone (`STATUS_TONE`, `SubagentRow.tsx:28-33`); waiting reads in the warning ink. */
@@ -59,7 +60,7 @@ internal fun subagentTone(status: SubagentStatus, waiting: Boolean = false): Col
 internal fun SubagentStatusIcon(status: SubagentStatus, waiting: Boolean = false, size: Dp = 14.dp) {
     val tone = subagentTone(status, waiting)
     when (status) {
-        SubagentStatus.Running -> CometSpinner(size = size, color = tone)
+        SubagentStatus.Running -> TroupeSpinner(size = size, tint = tone)
         SubagentStatus.Done -> Icon(TroupeIcons.Check, contentDescription = null, tint = tone, modifier = Modifier.size(size))
         else -> Icon(TroupeIcons.X, contentDescription = null, tint = tone, modifier = Modifier.size(size))
     }
@@ -108,7 +109,7 @@ internal fun SubagentAvatar(
                 .background(dot ?: colors.card, TroupeRadii.Full),
             contentAlignment = Alignment.Center,
         ) {
-            if (dot == null) CometSpinner(size = 10.dp)
+            if (dot == null) TroupeSpinner(size = 10.dp)
         }
     }
 }

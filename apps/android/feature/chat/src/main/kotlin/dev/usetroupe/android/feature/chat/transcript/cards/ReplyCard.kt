@@ -10,8 +10,10 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.isTraversalGroup
@@ -103,6 +105,8 @@ private fun CardBody(card: CardState, drawn: DrawnCard, root: CardElement, strea
     val currentActions by rememberUpdatedState(actions)
     val currentHooks by rememberUpdatedState(hooks)
     val reading = LocalCardReading.current
+    // What `reading.acts` was after the last press in this card.
+    var pressed by remember(card) { mutableIntStateOf(-1) }
     // The question under the card has the one filled button while it waits.
     val asks = card.view.held.any { it is CardHeld.Asks }
     val face = remember(card, drawn, streaming, reading, asks) {
@@ -116,9 +120,12 @@ private fun CardBody(card: CardState, drawn: DrawnCard, root: CardElement, strea
                 card.edit(it)
             },
             press = { run, form ->
-                reading.touched()
                 val store = currentHooks.store
-                card.press(run, form, store.world, store.clock()).forEach { answer(it, currentHooks, currentActions, reading) }
+                val done = card.press(run, form, store.world, store.clock())
+                if (!done.again) reading.touched()
+                val since = reading.acts
+                pressed = since
+                done.asks.forEach { answer(it, currentHooks, currentActions, reading, since) }
             },
         )
     }
@@ -135,9 +142,16 @@ private fun CardBody(card: CardState, drawn: DrawnCard, root: CardElement, strea
                     held = card.view.held,
                     needed = drawn.page.needed,
                     running = card.view.running,
-                    onAgain = { card.edit(CardEdit.Retry(it.statement)) },
+                    waits = { pressed == reading.acts },
+                    onAgain = {
+                        reading.touched()
+                        card.edit(CardEdit.Retry(it.statement))
+                    },
                     onDecide = { call, allow ->
-                        card.decide(call, allow).forEach { answer(it, currentHooks, currentActions, reading) }
+                        reading.touched()
+                        val since = reading.acts
+                        pressed = since
+                        card.decide(call, allow).forEach { answer(it, currentHooks, currentActions, reading, since) }
                     },
                 )
             }
@@ -152,12 +166,13 @@ private fun Note(words: String) = CardWords(words, TroupeTheme.typography.captio
 /** The place of a card's outermost component. */
 private const val ROOT = "0"
 
-private fun answer(ask: CardAsk, hooks: CardHooks, actions: MarkdownActions, reading: CardReading): Unit = when (ask) {
+/** [since] is what [CardReading.acts] was when the reader asked for this. */
+private fun answer(ask: CardAsk, hooks: CardHooks, actions: MarkdownActions, reading: CardReading, since: Int): Unit = when (ask) {
     is CardAsk.Send -> {
-        reading.sent()
+        reading.sent(since)
         hooks.onSend(ask.text)
     }
     is CardAsk.OpenUrl -> actions.onExternalLink(ask.url)
     is CardAsk.Copy -> actions.onCopy(ask.text)
-    is CardAsk.Call -> hooks.onCall(ask) { answer(it, hooks, actions, reading) }
+    is CardAsk.Call -> hooks.onCall(ask) { answer(it, hooks, actions, reading, since) }
 }
