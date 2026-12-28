@@ -6,9 +6,12 @@ fun visible(text: String): String = spelled(text) { hidden(it) }
 /**
  * What runs, with each character that shows nothing, turns the text around or only looks like a space as its
  * code: what is read here is what is allowed. A tab stays one. Prose goes through [visible]: some languages
- * write with these spaces.
+ * write with these spaces. The U+202F that a Mac puts before the AM or PM in a screenshot's name stays too.
  */
-fun commandToRead(command: String): String = spelled(command) { it != '\t'.code && (hidden(it) || isOddSpace(it)) }
+fun commandToRead(command: String): String =
+    command.split(MAC_TIME).joinToString("\u202F") { part -> spelled(part) { it != '\t'.code && (hidden(it) || isOddSpace(it)) } }
+
+private val MAC_TIME = Regex("(?<=[0-9])\u202F(?=[AP]M\\b)")
 
 /** Whether [point] looks like a space and is none to a shell: U+00A0, U+3000, the empty Braille pattern, the Hangul fillers. */
 fun isOddSpace(point: Int): Boolean =
