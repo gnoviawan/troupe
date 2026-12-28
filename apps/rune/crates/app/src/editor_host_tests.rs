@@ -638,6 +638,7 @@ fn a_tab_that_waits_for_its_save_stays_open_when_its_project_is_left() {
     let mut s = State::default();
     closing_in_the_first_pane(&mut s);
     let before = tabs(&s);
+    s.flush_drafts();
     activate_project(&mut s, "project-b", "/q", Vec::new(), Vec::new(), "");
     s.sync_editors();
     assert!(s.session.editor_host.closing.is_empty(), "nobody is told how the save ends");
@@ -645,8 +646,8 @@ fn a_tab_that_waits_for_its_save_stays_open_when_its_project_is_left() {
     s.activate_workspace("project-a", None);
     s.sync_editors();
     assert_eq!(tabs(&s), before);
-    let text = s.session.workspace.files.get("/p/a.md").map(|file| file.is_dirty);
-    assert_eq!(text, Some(true), "with its unsaved text");
+    let file = s.session.workspace.files.get("/p/a.md").expect("its file");
+    assert_eq!((file.is_dirty, file.draft_content.as_deref()), (true, Some("ab")), "with its unsaved text");
     s.session.workspace.saved("/p/a.md");
     assert_eq!(tabs(&s), before, "a later save closes nothing");
 }

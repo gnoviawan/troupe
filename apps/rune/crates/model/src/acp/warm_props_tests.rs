@@ -34,6 +34,10 @@ enum Step {
     Cancel(usize, usize),
     /// The user closes one of the chats.
     Close(Index),
+    /// The app closes a session of the pool, or stops an agent, by itself (#792). The host does
+    /// so at once: until it has, the app still counts on the agent (#3721).
+    ClosePooled(Index),
+    Kill(Index),
     /// The project gets another account for the config.
     Renew(usize, usize),
     /// An agent dies, or the host stops it.
@@ -50,6 +54,8 @@ fn a_step() -> impl Strategy<Value = Step> {
         4 => at().prop_map(|(config, place)| Step::Claim(config, place)),
         1 => at().prop_map(|(config, place)| Step::Cancel(config, place)),
         1 => any::<Index>().prop_map(Step::Close),
+        1 => any::<Index>().prop_map(Step::ClosePooled),
+        1 => any::<Index>().prop_map(Step::Kill),
         1 => at().prop_map(|(config, place)| Step::Renew(config, place)),
         1 => (any::<Index>(), any::<bool>()).prop_map(|(at, crash)| Step::Gone(at, crash)),
         12 => (any::<Index>(), prop::bool::weighted(0.9)).prop_map(|(at, ok)| Step::Answer(at, ok)),
@@ -187,6 +193,7 @@ impl World {
             }
             Effect::CloseAgentSession { session_id, .. } | Effect::DeleteAgentSession { session_id, .. } => {
                 if let Some(session) = self.sessions.get_mut(session_id) {
+                    prop_assert!(!session.chat, "the app closes {}, which a chat has", session_id);
                     session.open = false;
                 }
                 Ok(Value::Null)
@@ -212,6 +219,12 @@ impl World {
         prop_assert_eq!(agent.account, self.account(CONFIGS[config], project), "{} is on an old account", id);
         self.sessions.get_mut(id).expect("a session").chat = true;
         Ok(())
+    }
+
+    /// One of the agents that run and that the app knows.
+    fn known_agent(&self, at: Index) -> Option<String> {
+        let running: Vec<String> = self.agents.keys().filter(|id| self.agent_runs(id) && self.state.agent_status.contains_key(*id)).cloned().collect();
+        (!running.is_empty()).then(|| at.get(&running).clone())
     }
 
     fn step(&mut self, step: &Step) -> Result<(), TestCaseError> {
@@ -242,18 +255,28 @@ impl World {
                 self.sessions.get_mut(&id).expect("a session").chat = false;
                 self.apply(event("closeSession", json!(id)))
             }
+            Step::ClosePooled(at) => {
+                let pooled: Vec<String> = self.state.prepared_sessions.values().cloned().collect();
+                if pooled.is_empty() {
+                    return Ok(());
+                }
+                self.apply(event("closeSession", json!(at.get(&pooled))))?;
+                self.answer_last()
+            }
+            Step::Kill(at) => {
+                let Some(id) = self.known_agent(*at) else { return Ok(()) };
+                // Its chats are given up with it.
+                self.sessions.values_mut().filter(|session| session.agent == id).for_each(|session| session.chat = false);
+                self.apply(event("killAgent", json!(id)))?;
+                self.answer_last()
+            }
             Step::Renew(config, place) => {
                 let project = PLACES[*place].1;
                 *self.accounts.entry((CONFIGS[*config].to_owned(), project.to_owned())).or_default() += 1;
                 self.apply(event("renewAgentCredentials", json!([CONFIGS[*config], project])))
             }
             Step::Gone(at, crash) => {
-                // Of those the app knows.
-                let running: Vec<String> = self.agents.keys().filter(|id| self.agent_runs(id) && self.state.agent_status.contains_key(*id)).cloned().collect();
-                if running.is_empty() {
-                    return Ok(());
-                }
-                let id = at.get(&running).clone();
+                let Some(id) = self.known_agent(*at) else { return Ok(()) };
                 self.agents.get_mut(&id).expect("an agent").runs = false;
                 if *crash {
                     self.apply(event("_onAgentCrashed", json!({ "agentId": id, "message": "it died" })))?;
@@ -269,6 +292,10 @@ impl World {
                 self.answer(at, *ok)
             }
         }
+    }
+
+    fn answer_last(&mut self) -> Result<(), TestCaseError> {
+        self.answer(self.replies.len() - 1, true)
     }
 
     fn answer(&mut self, at: usize, ok: bool) -> Result<(), TestCaseError> {
