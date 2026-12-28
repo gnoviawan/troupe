@@ -31,7 +31,7 @@ import dev.usetroupe.android.core.design.HeaderAction
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,23 +54,34 @@ class ScopeHeaderTest {
         branch = "chat/fix-footer-overlap-on-login-and-signup-pages-small-phones",
     )
 
-    private fun pictures(name: String, dark: Boolean = true, fontScale: Float = 1f) {
+    private val states = listOf(
+        ScopeUi("All chats", "Studio"),
+        ScopeUi("troupe-web", "Studio", branch = "main"),
+        ScopeUi("troupe-web", "Studio", ScopeLink.Connecting, branch = "main"),
+        ScopeUi("troupe-web", "Studio", ScopeLink.Reconnecting, branch = "main"),
+        ScopeUi("troupe-web", "Studio", ScopeLink.Offline, since = "14:02", branch = "main"),
+        ScopeUi("All chats", "Studio", ScopeLink.Offline),
+        ScopeUi("Quick chats", "Studio", ScopeLink.NeedsYou),
+        ScopeUi("All chats", "Studio", ScopeLink.NotAllowed),
+        ScopeUi("No project"),
+        long,
+    )
+
+    /** What large text has the least room for, the longest first. */
+    private val crowded = listOf(
+        long,
+        long.copy(link = ScopeLink.Offline, since = "yesterday"),
+        long.copy(link = ScopeLink.NotAllowed),
+        long.copy(link = ScopeLink.Online),
+        ScopeUi("troupe-web", "Studio", ScopeLink.Offline, since = "14:02", branch = "main"),
+    )
+
+    private fun pictures(name: String, dark: Boolean = true, fontScale: Float = 1f, scopes: List<ScopeUi> = states) {
         composeRule.setContent {
             TroupeTheme(dark = dark, reducedMotion = true) {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
                     Column(Modifier.fillMaxWidth().background(TroupeTheme.colors.background)) {
-                        listOf(
-                            ScopeUi("All chats", "Studio"),
-                            ScopeUi("troupe-web", "Studio", branch = "main"),
-                            ScopeUi("troupe-web", "Studio", ScopeLink.Connecting, branch = "main"),
-                            ScopeUi("troupe-web", "Studio", ScopeLink.Reconnecting, branch = "main"),
-                            ScopeUi("troupe-web", "Studio", ScopeLink.Offline, since = "14:02", branch = "main"),
-                            ScopeUi("All chats", "Studio", ScopeLink.Offline),
-                            ScopeUi("Quick chats", "Studio", ScopeLink.NeedsYou),
-                            ScopeUi("All chats", "Studio", ScopeLink.NotAllowed),
-                            ScopeUi("No project"),
-                            long,
-                        ).forEach { scope ->
+                        scopes.forEach { scope ->
                             ScopeHeader(scope, onOpen = {}) {
                                 HeaderAction(TroupeIcons.Search, "Search", onClick = {})
                                 HeaderAction(TroupeIcons.MoreHorizontal, "More", onClick = {})
@@ -90,7 +101,16 @@ class ScopeHeaderTest {
     fun light() = pictures("scope_header_light", dark = false)
 
     @Test
+    @Config(qualifiers = "w412dp-h1700dp-xxhdpi")
     fun largeText() = pictures("scope_header_200", fontScale = 2f)
+
+    @Test
+    @Config(qualifiers = "w320dp-h800dp-xxhdpi")
+    fun smallPhone150() = pictures("scope_header_320_150", fontScale = 1.5f, scopes = crowded)
+
+    @Test
+    @Config(qualifiers = "w320dp-h800dp-xxhdpi")
+    fun smallPhone200() = pictures("scope_header_320_200", fontScale = 2f, scopes = crowded)
 
     @Test
     @Config(qualifiers = "w360dp-h915dp-xxhdpi")
@@ -120,6 +140,44 @@ class ScopeHeaderTest {
         header.assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }
 
+    /** Whether [words] are on the screen to their last letter, not behind an ellipsis. */
+    private fun saysWhole(words: String): Boolean {
+        val layouts = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithText(words, substring = true, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        return layout.getLineEnd(layout.lineCount - 1, visibleEnd = true) >= layout.layoutInput.text.text.indexOf(words) + words.length
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h800dp-xxhdpi")
+    fun largeTextNeverCutsWhatTheLinkSays() {
+        var shown by mutableStateOf(long to 2f)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, shown.second)) {
+                TroupeTheme {
+                    ScopeHeader(shown.first, onOpen = {}) {
+                        HeaderAction(TroupeIcons.Search, "Search", onClick = {})
+                        HeaderAction(TroupeIcons.MoreHorizontal, "More", onClick = {})
+                    }
+                }
+            }
+        }
+        for (scale in listOf(1.5f, 2f)) {
+            for ((link, words) in listOf(
+                ScopeLink.Connecting to "connecting",
+                ScopeLink.Reconnecting to "reconnecting",
+                ScopeLink.Offline to "offline since yesterday",
+                ScopeLink.NeedsYou to "needs you",
+                ScopeLink.NotAllowed to "remote access is off",
+            )) {
+                shown = long.copy(link = link, since = "yesterday") to scale
+                composeRule.waitForIdle()
+                assertTrue("\"$words\" is cut at $scale", saysWhole(words))
+            }
+        }
+    }
+
     @Test
     fun largeTextStillSaysWhichComputer() {
         composeRule.setContent {
@@ -127,10 +185,8 @@ class ScopeHeaderTest {
                 TroupeTheme { ScopeHeader(ScopeUi("troupe-web", "Studio", ScopeLink.Offline, "14:02", "main"), onOpen = {}) }
             }
         }
-        val layouts = mutableListOf<TextLayoutResult>()
-        composeRule.onNodeWithText("Studio, offline since 14:02 \u00B7 main", useUnmergedTree = true)
-            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-        assertFalse("cut", layouts.single().hasVisualOverflow)
+        assertTrue("the name is cut", saysWhole("Studio"))
+        assertTrue("the branch is cut", saysWhole("main"))
     }
 
     @Test
