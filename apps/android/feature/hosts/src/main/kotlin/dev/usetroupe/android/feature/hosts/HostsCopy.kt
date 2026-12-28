@@ -146,7 +146,7 @@ object HostsCopy {
     const val YOU = "You"
     const val AGENT = "Agent"
     const val LOADING_SAVED_CHATS = "Loading saved chats…"
-    const val NO_SAVED_CHATS = "No saved chats cached on this device."
+    const val NO_SAVED_CHATS = "No saved chats on this phone."
     const val ARCHIVE_LOCAL_NOTE = "Archive is local to this device only."
     const val ERROR_ARCHIVE_STATE = "Could not archive or bring back this computer."
 
