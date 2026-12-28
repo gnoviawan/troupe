@@ -101,6 +101,19 @@ class DevicesRepositoryTest : PlatformTest() {
     }
 
     @Test
+    fun `a wrong code does not drop the newer one the device shows by then`() = runTest(UnconfinedTestDispatcher()) {
+        link.respond(DeviceMethods.List.type, listOf(waiting))
+        link.refuse(DeviceMethods.Approve.type, "DEVICE_APPROVAL_CODE_INVALID")
+        val repo = repository()
+        paired(waiting, "482913")
+        paired(waiting, "111222")
+        runCurrent()
+        assertEquals(DeviceResult.WrongCode, repo.approve(DeviceId("new"), "482913", DeviceAccess.ViewOnly))
+        runCurrent()
+        assertEquals("111222", repo.ready().single().code)
+    }
+
+    @Test
     fun `reject and remove name the device`() = runTest(UnconfinedTestDispatcher()) {
         link.respond(DeviceMethods.List.type, emptyList<DevicePublic>())
         link.respond(DeviceMethods.Reject.type, DeviceIdPayload(DeviceId("new")))
@@ -135,7 +148,7 @@ class DevicesRepositoryTest : PlatformTest() {
         link.refuse(DeviceMethods.List.type, "DEVICE_MANAGEMENT_FORBIDDEN")
         repo.refresh()
         assertEquals(DevicesState.NotAllowed, repo.state.value)
-        link.refuse(DeviceMethods.List.type, "unsupported")
+        link.refuse(DeviceMethods.List.type, "not_implemented")
         repo.refresh()
         assertEquals(DevicesState.Unsupported, repo.state.value)
     }

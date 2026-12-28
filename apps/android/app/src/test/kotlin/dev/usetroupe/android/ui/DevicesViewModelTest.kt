@@ -200,6 +200,46 @@ class DevicesViewModelTest {
     }
 
     @Test
+    fun aLateAnswerStaysWithTheComputerItWasAskedOf() = runTest(main.dispatcher) {
+        val other = FakeDevices(phone, tablet)
+        val away = FakeWorkspace(Fixtures.HOST_B).also { it.devices = other }
+        val asks = listOf(
+            listOf(DevicesEvent.Open("laptop"), DevicesEvent.SetMay(DeviceMay.ViewOnly)) to DeviceResult.Failed(null),
+            listOf(DevicesEvent.Reject("new")) to DeviceResult.Failed(null),
+            listOf(DevicesEvent.Open("phone"), DevicesEvent.Remove, DevicesEvent.Confirm) to DeviceResult.Done,
+        )
+        val vm = model()
+        for ((events, result) in asks) {
+            val gate = CompletableDeferred<Unit>()
+            devices.gate = gate
+            devices.result = result
+            send(vm, *events.toTypedArray())
+            sessions.workspace.value = away
+            runCurrent()
+            send(vm, DevicesEvent.Open("tablet"))
+            gate.complete(Unit)
+            runCurrent()
+            assertNull("${events.last()}: no error on the other computer", vm.state.value.error)
+            assertEquals("${events.last()}: its sheet stays open", "tablet", vm.state.value.opened?.id)
+            assertFalse(vm.state.value.busy)
+            sessions.workspace.value = workspace
+            runCurrent()
+        }
+        assertEquals("nobody is sent away from the other computer", emptyList<DevicesNav>(), nav)
+    }
+
+    @Test
+    fun anOldErrorIsGoneWhenThePageOpensAgain() = runTest(main.dispatcher) {
+        val vm = model()
+        devices.result = DeviceResult.Gone
+        send(vm, DevicesEvent.Reject("new"))
+        assertEquals(DevicesCopy.GONE, vm.state.value.error)
+        vm.refresh()
+        runCurrent()
+        assertNull(vm.state.value.error)
+    }
+
+    @Test
     fun aPhoneThatMayOnlyLookGetsWordsAndNoList() = runTest(main.dispatcher) {
         devices.state.value = DevicesState.NotAllowed
         val vm = model()
