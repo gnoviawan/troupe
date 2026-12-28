@@ -264,6 +264,8 @@ pub fn view(
         .items_center()
         .px(if phone { 16.0 } else { 24.0 })
         .scroll(rune::ScrollSpec { stick_bottom: true })
+        // What is read stays put when something above it grows or arrives.
+        .scroll_anchor()
         .on_at_bottom_if(move |s: &mut State, at_end| s.session.chat.reader.set_at_end(&id, at_end))
         .child(super::question::after(s, t, member, session, phone, content))
         .thin_bar(t);

@@ -709,14 +709,19 @@ impl State {
 
     /// Attachments that went out return to a draft, with their pictures.
     pub(crate) fn restage(&mut self, host: &Host, attachments: Vec<Attachment>) {
-        for attachment in &attachments {
+        self.keep_thumbs(&attachments);
+        self.push_attachments(host, attachments);
+    }
+
+    /// The pictures of these files, decoded again.
+    pub(crate) fn keep_thumbs(&mut self, attachments: &[Attachment]) {
+        for attachment in attachments {
             if let Attachment::Image { id, base64, .. } = attachment
                 && let Some(bytes) = ui::composer::base64_decode(base64)
             {
                 self.keep_thumb(id, &bytes);
             }
         }
-        self.push_attachments(host, attachments);
     }
 
     /// Drops the pictures of attachments no draft holds any more.
@@ -869,7 +874,7 @@ pub fn layer(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec<
         position: n + 1,
         count: draft.attachments.len(),
     };
-    let locked = s.composer_locked(&host);
+    let locked = s.composer_locked(&host) || s.group_file_goes_out(&host, n);
     ui::composer::viewer::viewer(
         t,
         &item,

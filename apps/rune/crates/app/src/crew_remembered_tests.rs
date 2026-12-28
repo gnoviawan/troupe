@@ -225,6 +225,24 @@ fn memory_says_where_a_note_comes_from_and_opens_that_answer() {
 }
 
 #[test]
+fn neighbouring_notes_from_the_same_place_say_it_once() {
+    let mut s = memory();
+    let yesterday = crate::ids::now_ms() as i64 - 24 * 60 * 60 * 1000;
+    let note = |id: &str, by: Value| json!({"id": id, "text": format!("Note {id}"), "from": by});
+    let shop = || json!({"by": "member", "at": yesterday, "chatId": "c", "place": {"kind": "group", "id": "gone"}});
+    let user = || json!({"by": "user", "at": yesterday});
+    let notes = json!([note("a", shop()), note("b", shop()), note("c", shop()), note("d", user()), note("e", shop())]);
+    s.crew_ui.memory.stale = true;
+    s.crew_about_tick(None);
+    answer(&mut s, "crew_member_memory", Ok(json!({"notes": notes, "file": "MEMORY.md", "truncated": false})));
+    let rt = runtime_with(s, PHONE);
+    let shown = |id: &str| present(&rt, &format!("crew-memory-from-{id}"));
+    assert_eq!(["a", "b", "c", "d", "e"].map(shown), [false, false, true, true, true]);
+    assert!(says(&rt, "3 notes from a group that is gone, yesterday"));
+    assert!(says(&rt, "Added by you, yesterday") && says(&rt, "From a group that is gone, yesterday"));
+}
+
+#[test]
 fn an_origin_that_is_gone_is_named_and_opens_nothing() {
     let mut s = live(crew::memory_from_scene);
     s.crew.groups.retain(|group| group.id != "shop-team");

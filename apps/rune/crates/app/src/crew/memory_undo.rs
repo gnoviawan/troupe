@@ -122,7 +122,7 @@ impl State {
         let (_, gone) = self.crew_ui.memory_undo.offered.remove(at);
         self.toasts.dismiss(toast);
         if !self.crew.members.iter().any(|m| m.id == gone.member) {
-            self.toast_error(REFUSED, "They aren't on your crew any more.");
+            self.toast_error(REFUSED, "This teammate isn't on your crew any more.");
             return;
         }
         log::info!("[crew.about] putting a memory note back");
@@ -148,7 +148,8 @@ impl State {
         if let Err(e) = result {
             if e.code == super::remembered::NOTE_CHANGED {
                 // Another device was first, so there is nothing to offer again.
-                self.toast_error(REFUSED, "What they remember was changed since. Look at the list again.");
+                let why = format!("What {} remembers was changed since. Look at the list again.", self.crew_name(&gone.member));
+                self.toast_error(REFUSED, &why);
                 return true;
             }
             let why = if e.code == CLOSED { NOT_ANSWERED.to_owned() } else { e.message.clone() };

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use model::crew::CrewMemberView;
 use model::crew_box_words as words;
+use model::crew_group_files::MAX_FILES;
 use model::crew_groups::CrewGroupView;
 use model::crew_places::Seat;
 use model::crew_rooms::{self, MAX_MENTIONS, TurnState};
@@ -13,9 +14,11 @@ use theme::Tokens;
 use theme::icons as i;
 use ui::ThinBar as _;
 use ui::base::bubble::BUBBLE_TEXT;
+use ui::composer::attach::is_image_mime;
 use ui::composer::field::{Trigger, TriggerKind, trigger};
 use ui::composer::talk::{MessageBox, Strip, message_box};
 use ui::composer::view::{history_hint, phone_newline};
+use ui::composer::guess_mime_type;
 use ui::overlay::FieldMenu;
 use ui::overlay::menu::{MENU_HIGHLIGHT, PANEL_PAD, PANEL_ROW_PX, PANEL_ROW_RADIUS, panel_label};
 use ui::pointer::TOUCH_TARGET;
@@ -115,6 +118,13 @@ impl State {
     }
 }
 
+/// Whether these words are the name or the path of one picture and nothing else.
+fn is_picture_name(words: &str) -> bool {
+    let words = words.trim();
+    let name = words.rsplit(['/', '\\']).next().unwrap_or(words);
+    !words.contains('\n') && is_image_mime(guess_mime_type(name))
+}
+
 /// Send, and show the end of the conversation, where the message lands.
 fn send(s: &mut State, id: &str, tx: &mut rune::Tx) {
     if !s.group_send_was_stop(id) && s.send_group_message(id) {
@@ -135,7 +145,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
             key: "crew-group-composer".to_owned(),
             field_key: s.group_field(&group.id),
             phone,
-            one_row: phone && room.draft.text.is_empty() && room.back.is_none() && files.is_none(),
+            one_row: phone && room.draft.text.is_empty() && !room.has_offer() && files.is_none(),
             busy: room.last_message() == Some(LastMessage::Stop),
             files,
             above: above(t, group, room, phone),
@@ -157,7 +167,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
 /// Which earlier message shows, or else the words that are offered.
 fn above(t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, phone: bool) -> Option<El> {
     let earlier = room.history_position().map(|at| history_hint(t, "crew-group", at));
-    earlier.or_else(|| room.back.as_deref().map(|words| take_back::offered(t, &group.id, words, phone)))
+    earlier.or_else(|| room.has_offer().then(|| take_back::offered(t, &group.id, room, phone)))
 }
 
 /// Who gets the draft as it is now, or what keeps it from going.
@@ -170,7 +180,8 @@ fn strip(s: &State, group: &CrewGroupView, room: &GroupRoom, message: &str, ment
         return line(files, false);
     }
     let is_refused = blocked.as_deref() == Some(words::ONLY_WORDS);
-    let over = is_refused || mentions.len() > MAX_MENTIONS || message.len() > crew_rooms::MAX_TEXT_BYTES;
+    let too_many = s.group_files_for_next(&group.id) > MAX_FILES;
+    let over = is_refused || too_many || mentions.len() > MAX_MENTIONS || message.len() > crew_rooms::MAX_TEXT_BYTES;
     if let Some(why) = blocked.filter(|_| over) {
         return line(why, true);
     }
@@ -245,8 +256,11 @@ fn field(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom,
         .on_edit_menu(move |s: &mut State| s.group_draft(&edited))
         .on_input_change(move |s: &mut State, _: &mut rune::Tx| s.group_draft_changed(&changed))
         .on_input_paste(move |s: &mut State, content: &rune::ClipboardContent, _: &mut rune::Tx| {
-            // A copied table brings a picture of itself along: its words are what is wanted.
-            let only_file = !content.files().is_empty() || (content.image().is_some() && content.text().is_empty());
+            // A copied table brings a picture of itself along: its words are what is wanted. A copied
+            // picture can bring its file name along, which is not.
+            let words = content.text();
+            let is_picture = content.image().is_some() && (words.trim().is_empty() || is_picture_name(words));
+            let only_file = !content.files().is_empty() || is_picture;
             if only_file {
                 s.composer_paste(&Host::Group(pasted.clone()), content);
             }

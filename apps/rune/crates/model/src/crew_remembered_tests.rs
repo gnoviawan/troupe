@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use troupe_protocol::ws::{CrewNoteFrom, CrewRemembered};
 
-use super::{Remembered, has_more, line_words, origin_words, several_words, whole_words};
+use super::{Remembered, has_more, line_words, origin_of_several, origin_words, several_words, whole_words};
 
 fn change(id: &str, rev: u64, fields: Value) -> Value {
     let mut out = json!({
@@ -113,13 +113,21 @@ fn several_changes_are_counted() {
 
 #[test]
 fn an_origin_is_said_only_when_it_is_known() {
-    let of = |from: Value, group| origin_words(&serde_json::from_value::<CrewNoteFrom>(from).expect("an origin"), group, "Tuesday");
+    let of = |from: Value, group| origin_words(&serde_json::from_value::<CrewNoteFrom>(from).expect("an origin"), "Raka", group, "Tuesday");
     let place = |place: Value| json!({"by": "member", "at": 1, "chatId": "c", "place": place});
     let shop = place(json!({"kind": "group", "id": "shop-team"}));
     assert_eq!(of(shop.clone(), Some("Shop team")).as_deref(), Some("From Shop team, Tuesday"));
     assert_eq!(of(shop, None).as_deref(), Some("From a group that is gone, Tuesday"));
     assert_eq!(of(place(json!({"kind": "personal"})), None).as_deref(), Some("From your chat, Tuesday"));
+    assert_eq!(of(place(json!({"kind": "initiative"})), None).as_deref(), Some("From Raka's own ideas, Tuesday"));
     assert_eq!(of(json!({"by": "user", "at": 1}), None).as_deref(), Some("Added by you, Tuesday"));
     assert_eq!(of(json!({"by": "unclear", "at": 1}), None), None);
     assert_eq!(of(json!({"by": "member", "at": 1, "chatId": "c"}), None), None);
+}
+
+#[test]
+fn notes_that_share_an_origin_say_it_once() {
+    assert_eq!(origin_of_several("From Shop team, Tuesday", 3), "3 notes from Shop team, Tuesday");
+    assert_eq!(origin_of_several("Added by you, Tuesday", 2), "2 notes added by you, Tuesday");
+    assert_eq!(origin_of_several("From Shop team, Tuesday", 1), "From Shop team, Tuesday");
 }

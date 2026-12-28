@@ -185,8 +185,8 @@ impl GroupRoom {
 
     /// The files of the last message are kept only while it can come back.
     pub(super) fn let_files_go(&mut self) {
-        let request = self.room.running_request();
-        let is_over = |last: &(String, Vec<Attachment>)| request != Some(last.0.as_str());
+        // Another request can be the newest while the message still waits for its turn.
+        let is_over = |last: &(String, Vec<Attachment>)| !self.room.turns().any(|turn| turn.open() && turn.request_id == last.0);
         if self.taking.is_none() && self.outbox.last.as_ref().is_some_and(is_over) {
             self.outbox.last = None;
         }
@@ -398,10 +398,11 @@ impl State {
         }
     }
 
-    /// Files wait in the box of a group. They are on this device only, for as long as the app runs.
+    /// Files wait in the box of a group, or over it to be put back. They are on this device only, for as long as the app runs.
     pub(super) fn group_files_wait(&self) -> bool {
         let here = |host: &Host| matches!(host, Host::Group(id) if self.shown_group(id).is_some());
-        self.session.composer.drafts.iter().any(|(host, draft)| !draft.attachments.is_empty() && here(host))
+        let is_back = self.crew_ui.rooms.groups.iter().any(|(id, room)| !room.back_files.is_empty() && self.shown_group(id).is_some());
+        is_back || self.session.composer.drafts.iter().any(|(host, draft)| !draft.attachments.is_empty() && here(host))
     }
 
     /// Go on with what the last link dropped, each send once, and say of a send that takes a while

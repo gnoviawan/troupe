@@ -12,7 +12,7 @@ pub const NAME_SOMEBODY: &str = "Write @ and a name.";
 pub const TAKE_BACK: &str = "Take it back";
 pub const STOP_AND_EDIT: &str = "Stop and edit";
 pub const ADD_BACK: &str = "Add to your message";
-pub const LEAVE_OUT: &str = "Leave these words out";
+pub const LEAVE_OUT: &str = "Leave this out";
 
 /// A message went out twice, and between the two somebody took it back.
 pub const TAKEN_ELSEWHERE: &str =

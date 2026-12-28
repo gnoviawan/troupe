@@ -2,6 +2,7 @@
 //! folder: the job, the memory and the files made there.
 
 use model::crew::{self, CrewMemberView};
+use model::crew_remembered::origin_of_several;
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -78,8 +79,24 @@ fn ready_card(s: &State, t: &'static Tokens, m: &CrewMemberView, view: &crew::Me
         let none = format!("Nothing yet. {} learns from the work you do together.", m.name);
         rows.push(says(t, "crew-memory-empty", &none, phone));
     }
-    for note in shown {
-        rows.push(note_row(s, t, m, note, pending, now_ms, phone));
+    let origins: Vec<Option<String>> = shown
+        .iter()
+        .map(|note| crate::crew::remembered::origin_words(s, m, note.from.as_ref()?, now_ms as i64))
+        .collect();
+    let mut alike = 0;
+    for (n, note) in shown.iter().enumerate() {
+        alike += 1;
+        // Notes that share where they come from say it once, under the last of them.
+        let goes_on = origins[n].is_some() && origins.get(n + 1) == Some(&origins[n]);
+        let origin = match &origins[n] {
+            None => Origin::Unknown,
+            Some(_) if goes_on => Origin::Below,
+            Some(words) => Origin::Here(origin_of_several(words, alike)),
+        };
+        if !goes_on {
+            alike = 0;
+        }
+        rows.push(note_row(s, t, m, note, origin, pending, now_ms, phone));
     }
     if view.truncated {
         let path = member_home_path(s, m).map(|home| member_file_path(&home, &view.file));
@@ -107,13 +124,35 @@ fn ready_card(s: &State, t: &'static Tokens, m: &CrewMemberView, view: &crew::Me
     card(t, "crew-memory-card", rows)
 }
 
-fn note_row(s: &State, t: &'static Tokens, m: &CrewMemberView, note: &crew::MemoryNote, pending: bool, now_ms: f64, phone: bool) -> El {
+/// What the row of a note says of where it was learned.
+enum Origin {
+    /// Nobody knows, so it has its date.
+    Unknown,
+    /// A later note says it for this one too.
+    Below,
+    Here(String),
+}
+
+#[allow(clippy::too_many_arguments)]
+fn note_row(
+    s: &State,
+    t: &'static Tokens,
+    m: &CrewMemberView,
+    note: &crew::MemoryNote,
+    origin: Origin,
+    pending: bool,
+    now_ms: f64,
+    phone: bool,
+) -> El {
     let c = &t.colors;
     let look = crate::crew::talk::Look { t, phone };
-    let from = note.from.as_ref().and_then(|from| crate::crew::remembered::origin(s, look, &note.id, from, now_ms as i64));
+    // The words under the note say when, too.
+    let date = if matches!(origin, Origin::Unknown) { note_date(note.added_at, now_ms) } else { String::new() };
+    let from = match (origin, &note.from) {
+        (Origin::Here(words), Some(from)) => Some(crate::crew::remembered::origin(s, look, &note.id, from, words)),
+        _ => None,
+    };
     let (member, id) = (m.id.clone(), note.id.clone());
-    // The line under the note says when, too.
-    let date = if from.is_some() { String::new() } else { note_date(note.added_at, now_ms) };
     let side = if phone { 44.0 } else { 28.0 };
     let remove = Button::icon_only(&i::X, format!("Remove \u{201c}{}\u{201d}", note.text), ButtonSize::IconXs)
         .variant(ButtonVariant::Ghost)

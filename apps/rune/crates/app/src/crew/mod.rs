@@ -82,7 +82,7 @@ mod approval_talk;
 pub(crate) use approval_talk::Ask;
 mod box_scenes;
 pub use box_scenes::{
-    group_draft_scene, group_nobody_scene, group_only_words_scene, group_read_already_scene, group_send_failed_scene,
+    group_draft_scene, group_files_back_scene, group_nobody_scene, group_only_words_scene, group_read_already_scene, group_send_failed_scene,
     group_take_back_scene, group_words_back_scene, member_queued_scene, stopped_details_scene, stopped_failed_scene,
     stopped_model_gone_scene, stopped_scene, stopped_signed_out_scene,
 };
@@ -238,7 +238,7 @@ mod refusals;
 mod remembered;
 mod remembered_scenes;
 pub use remembered_scenes::{
-    chat_remembered_scene, chat_remembered_undone_scene, code_chat_remembered_scene, group_remembered_scene, memory_from_scene,
+    chat_remembered_scene, chat_remembered_undone_scene, code_chat_remembered_scene, group_remembered_scene, memory_alike_scene, memory_from_scene,
     work_remembered_scene,
 };
 #[cfg(test)]

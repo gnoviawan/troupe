@@ -17,10 +17,11 @@ fn a_key_names_its_group_and_file_and_nothing_else_does() {
 
 #[test]
 fn only_short_text_shows_in_the_talk() {
-    assert_eq!(words(b"a,b\n1,2"), Some("a,b\n1,2"));
-    assert_eq!(words(&[0xff, 0xfe, 0x00]), None);
-    assert_eq!(words(b"PK\0\0"), None);
-    assert_eq!(words(&vec![b'a'; 64 * 1024]), None);
+    assert_eq!(words(b"a,b\n1,2"), Ok("a,b\n1,2"));
+    assert_eq!(words(&[0xff, 0xfe, 0x00]), Err(NOT_SHOWN));
+    assert_eq!(words(b"PK\0\0"), Err(NOT_SHOWN));
+    assert_eq!(words(&vec![b'a'; 64 * 1024]), Err(TOO_LONG));
+    assert_eq!(words(&vec![0; 64 * 1024]), Err(NOT_SHOWN), "no words at all, however long");
 }
 
 #[test]

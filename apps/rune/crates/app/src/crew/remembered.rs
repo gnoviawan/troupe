@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::acp::types::ChatMessage;
+use model::crew::CrewMemberView;
 use model::crew_places::Place;
 use model::crew_posts::turn_id;
 use model::crew_remembered::{self as notes, Remembered};
@@ -119,8 +120,11 @@ impl State {
             }
             Err(e) => {
                 log::warn!("[crew.remembered] change {id} refused: {}", e.code);
-                let why = match e.code.as_str() {
-                    "VALIDATION_ERROR" => "What they remember is too long to change here. Make it shorter first.".to_owned(),
+                let member = ui.list.get(id).map(|change| change.member_id.clone());
+                let why = match (e.code.as_str(), member) {
+                    ("VALIDATION_ERROR", Some(member)) => {
+                        format!("What {} remembers is too long to change here. Make it shorter first.", self.crew_name(&member))
+                    }
                     _ => super::rooms::words(&e),
                 };
                 self.toast_error("Could not undo it", &why);
@@ -317,18 +321,22 @@ fn way(s: &State, from: &CrewNoteFrom) -> Option<Way> {
     })
 }
 
-/// Where and when a note was learned, under it in About → Memory: a link to that answer while there
-/// is one. None when nobody knows more than the date.
-pub(super) fn origin(s: &State, look: Look, note: &str, from: &CrewNoteFrom, now: i64) -> Option<El> {
-    let c = &look.t.colors;
+/// Where and when a note of `member` was learned. None when nobody knows more than the date.
+pub(super) fn origin_words(s: &State, member: &CrewMemberView, from: &CrewNoteFrom, now: i64) -> Option<String> {
     let group = from.place.as_ref().and_then(|place| s.group_named(place.group()?));
     let when = local_time::since(i64::try_from(from.at).unwrap_or(i64::MAX), now);
-    let words = notes::origin_words(from, group.map(|group| group.name.as_str()), &when)?;
+    notes::origin_words(from, &member.name, group.map(|group| group.name.as_str()), &when)
+}
+
+/// These words under a note in About → Memory, a link to the answer it was learned in while there is
+/// one.
+pub(super) fn origin(s: &State, look: Look, note: &str, from: &CrewNoteFrom, words: String) -> El {
+    let c = &look.t.colors;
     let label = text(words.clone()).font(look.small(400.0)).color(c.muted_foreground).wrap_anywhere().min_w(0.0).shrink();
     let whole = Span::new(0, words.len()).underline(c.muted_foreground);
     let line = row().key(format!("crew-memory-from-{note}")).min_w(0.0).shrink().items_center();
     let way = way(s, from).filter(|_| from.by == CrewNoteBy::Member);
-    let Some(way) = way else { return Some(row().w_full().child(line.child(label))) };
+    let Some(way) = way else { return row().w_full().child(line.child(label)) };
     let line = line
         .role("button")
         .label(format!("{words}. Open it"))
@@ -353,5 +361,5 @@ pub(super) fn origin(s: &State, look: Look, note: &str, from: &CrewNoteFrom, now
                 s.open_chat_in_place(chat);
             }
         });
-    Some(row().w_full().child(line))
+    row().w_full().child(line)
 }

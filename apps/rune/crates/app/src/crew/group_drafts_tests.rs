@@ -423,3 +423,19 @@ fn the_words_of_a_message_that_stayed_are_not_offered() {
     assert_eq!((draft(&s), offered(&s)), ("Ask Raka", None));
     assert!(s.toasts.visible().is_empty(), "nothing happened to it");
 }
+
+#[test]
+fn a_message_that_was_taken_back_when_the_app_ended_asks_for_its_files() {
+    for (taking, asks) in [
+        (json!(["m1", "Look at these", true]), true),
+        (json!(["m1", "Look at this", false]), false),
+        // From an app that did not save whether it had any.
+        (json!(["m1", "Look at this"]), false),
+    ] {
+        let was = json!({"text": "", "names": [], "taking": taking});
+        let s = restarted(&model::persistence::stored(json!(was.to_string())));
+        let room = s.crew_ui.rooms.group(GROUP).expect("the room");
+        assert_eq!(room.back.as_deref(), taking[1].as_str());
+        assert_eq!(room.note.is_some(), asks);
+    }
+}

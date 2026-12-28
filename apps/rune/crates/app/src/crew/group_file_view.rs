@@ -142,8 +142,8 @@ fn chip(p: &Page, file: &GroupFile, opened: Option<&Opened>) -> El {
 /// What an opened file says, and the way to keep a copy.
 fn content(p: &Page, file: &GroupFile, bytes: &[u8]) -> El {
     let shown = match files::words(bytes) {
-        Some(words) => resource_text(p.t, &format!("crew-file-{}-text", file.id), &file.name, words),
-        None => quiet(p, files::NOT_SHOWN),
+        Ok(words) => resource_text(p.t, &format!("crew-file-{}-text", file.id), &file.name, words),
+        Err(why) => quiet(p, why),
     };
     let (group, saved) = (p.group.id.clone(), file.clone());
     let save = p

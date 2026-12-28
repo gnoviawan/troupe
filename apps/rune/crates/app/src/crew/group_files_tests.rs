@@ -1,4 +1,5 @@
 use client::ws::Output;
+use model::crew_group_files::ADD_AGAIN;
 use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsWatchName;
@@ -184,6 +185,105 @@ fn a_message_that_is_taken_back_brings_its_files_back() {
     assert!(s.send_group_message(GROUP));
     let ids = given(&s);
     assert_ne!(ids[0], ids[1], "the first one was deleted with its message");
+}
+
+/// `sent_a_picture`, taken back while the box has something else in it.
+fn taken_back_over(others: Vec<ReadFile>, words: &str) -> State {
+    let mut s = sent_a_picture();
+    s.attach_files(&host(), others);
+    s.crew_ui.rooms.group_mut(GROUP).draft.insert(words);
+    s.press_last_message(GROUP, &LastMessage::TakeBack);
+    answer(&mut s, TAKE_BACK, Ok(json!({"takenBack": true, "readBy": []})));
+    s
+}
+
+#[test]
+fn a_message_that_is_back_over_another_one_does_not_give_it_its_files() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = runtime_with(taken_back_over(Vec::new(), "Something else"), size);
+        assert!(staged(&rt.state).is_empty(), "they are not of what is being written");
+        assert!(says(&rt, "1 file"));
+        assert!(rt.state.group_files_wait(), "leaving the computer would lose them");
+        tap(&mut rt, "crew-group-back-add");
+        assert_eq!((staged(&rt.state), room(&rt.state).draft.text.as_str()), (vec!["a.png"], "Something else"));
+        assert!(!room(&rt.state).has_offer());
+
+        let mut rt = runtime_with(taken_back_over(vec![sheet("b.csv")], ""), size);
+        assert_eq!(staged(&rt.state), ["b.csv"], "a file that waits is another message too");
+        tap(&mut rt, "crew-group-back-leave");
+        assert_eq!((staged(&rt.state), room(&rt.state).has_offer()), (vec!["b.csv"], false));
+    }
+}
+
+#[test]
+fn files_that_are_back_beside_eight_others_are_not_lost() {
+    let eight = (0..MAX_FILES).map(|n| sheet(&format!("{n}.csv"))).collect();
+    let mut s = taken_back_over(eight, "Look");
+    s.add_words_back(GROUP);
+    assert_eq!(staged(&s).len(), MAX_FILES + 1);
+    assert!(!s.send_group_message(GROUP));
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "Up to 8 files can go with one message. Take 1 out to send it."));
+    rt.state.composer_attachment(&host(), AttachAct::Remove(0));
+    assert!(rt.state.send_group_message(GROUP));
+}
+
+#[test]
+fn files_for_the_next_message_fit_while_eight_are_on_their_way() {
+    let mut s = open();
+    s.attach_files(&host(), (0..MAX_FILES).map(|n| sheet(&format!("{n}.csv"))).collect());
+    assert!(s.send_group_message(GROUP));
+    s.attach_files(&host(), vec![sheet("next.csv")]);
+    assert_eq!((staged(&s).len(), room(&s).note), (MAX_FILES + 1, None));
+    for _ in 0..MAX_FILES {
+        took(&mut s);
+    }
+    answer(&mut s, SEND, Ok(json!({"entries": []})));
+    assert_eq!(staged(&s), ["next.csv"]);
+}
+
+#[test]
+fn the_viewer_takes_nothing_out_of_a_message_on_its_way() {
+    let mut s = open();
+    s.attach_files(&host(), vec![picture("a.png")]);
+    assert!(s.send_group_message(GROUP));
+    s.composer_attachment(&host(), AttachAct::View(0));
+    let mut rt = runtime_with(s, PHONE);
+    rt.settle_all();
+    tap(&mut rt, "viewer-remove");
+    assert!(present(&rt, "viewer-remove"), "it does not close as if it had");
+    assert_eq!(staged(&rt.state), ["a.png"]);
+}
+
+#[test]
+fn a_message_that_still_waits_keeps_its_files_while_a_newer_one_is_worked_on() {
+    let mut s = sent_a_picture();
+    let newer = json!([
+        {"kind": "message", "id": "m10", "seq": 50, "rev": 50, "at": 3, "text": "And this", "mentions": []},
+        {"kind": "turn", "id": "t10", "seq": 51, "rev": 51, "requestId": "m10", "memberId": "raka", "memberName": "Raka",
+         "cause": "message", "state": "running", "createdAt": 3, "startedAt": 3},
+    ]);
+    s.crew_room_watched("group:shop-team", &json!({"groupId": GROUP, "entries": newer}), true);
+    assert!(room(&s).outbox.last.is_some());
+}
+
+/// Some file managers put a picture on the clipboard with its name beside it.
+#[test]
+fn a_copied_picture_is_a_file_unless_it_comes_with_words() {
+    let png = || rune::ClipboardImage::from_png(include_bytes!("scene-label.png").to_vec()).expect("a PNG");
+    let paste = |words: &str| {
+        let mut rt = runtime_with(open(), DESKTOP);
+        tap(&mut rt, "crew-group-words");
+        rt.paste_content(rune::ClipboardContent::new(words).with_image(png()));
+        rt.frame(0.1);
+        (staged(&rt.state).len(), room(&rt.state).draft.text.clone())
+    };
+    for name in ["", "label front.png", "/home/mia/Pictures/label.jpg"] {
+        assert_eq!(paste(name), (1, String::new()), "{name}");
+    }
+    for words in ["Bags\t12", "See label.png\nand the price"] {
+        assert_eq!(paste(words), (0, words.to_owned()));
+    }
 }
 
 #[test]

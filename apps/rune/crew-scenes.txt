@@ -41,6 +41,7 @@ crew-about-job-full
 crew-about-memory
 crew-about-memory-detailed
 crew-about-memory-empty
+crew-about-memory-alike
 crew-about-memory-from
 crew-about-older
 crew-about-routines 390x844
@@ -146,6 +147,7 @@ crew-group-empty
 crew-group-empty-rail
 crew-group-failed
 crew-group-files
+crew-group-files-back
 crew-group-files-box
 crew-group-files-box-many
 crew-group-files-missing

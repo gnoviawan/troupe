@@ -35,7 +35,7 @@ fn stored(room: &GroupRoom) -> String {
         draft["back"] = json!(back);
     }
     if let Some(taking) = &room.taking {
-        draft["taking"] = json!([taking.id, taking.words]);
+        draft["taking"] = json!([taking.id, taking.words, taking.files]);
     }
     draft.to_string()
 }
@@ -53,11 +53,13 @@ fn read_stored(value: &Value) -> Option<(String, Vec<(Range<usize>, String)>)> {
     Some((text, names))
 }
 
-/// The message that was being taken back: its id and its words.
-fn read_taking(value: &Value) -> Option<(String, String)> {
+/// The message that was being taken back: its id, its words, and whether it had files. An older app
+/// did not save the last.
+fn read_taking(value: &Value) -> Option<(String, String, bool)> {
     let taking = value.get("taking")?;
     let part = |n: usize| taking.get(n)?.as_str().map(str::to_owned);
-    Some((part(0)?, part(1)?))
+    let has_files = taking.get(2).and_then(Value::as_bool).unwrap_or(false);
+    Some((part(0)?, part(1)?, has_files))
 }
 
 /// Put `text` in the field with each of `names` as a pill, and the caret at its end. A focused
@@ -303,8 +305,8 @@ impl State {
                 room.offer(&since);
             }
         }
-        if let Some((message, words)) = read_taking(&value) {
-            self.take_back_missed(id, message, words);
+        if let Some((message, words, has_files)) = read_taking(&value) {
+            self.take_back_missed(id, message, words, has_files);
         }
         let Some(room) = self.crew_ui.rooms.groups.get_mut(id) else {
             return;

@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use model::crew::CrewMemberView;
 use model::crew_box_words::{NAME_SOMEBODY, ONLY_WORDS, TAKEN_ELSEWHERE};
+use model::crew_group_files::{self as files, MAX_FILES};
 use model::crew_groups::CrewGroupView;
 use model::crew_mentions;
 use model::crew_requests::unknown_command;
@@ -14,6 +15,7 @@ use model::crew_routines::Status;
 use rune::TextEdit;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsWatchName};
+use ui::composer::Attachment;
 
 use super::group_files::Opened;
 use super::group_outbox::{NotSent, Outbox};
@@ -116,6 +118,8 @@ pub(crate) struct GroupRoom {
     pub(super) kept: Option<Kept>,
     /// Words of a message that is back, while the field has others in it.
     pub(super) back: Option<String>,
+    /// Its files. They are on this device only, and not saved.
+    pub(super) back_files: Vec<Attachment>,
     /// Why the last message was not taken.
     pub error: Option<String>,
     /// What became of a file that was offered. Said until the draft changes.
@@ -151,6 +155,7 @@ impl Default for GroupRoom {
             taking: None,
             kept: None,
             back: None,
+            back_files: Vec::new(),
             error: None,
             note: None,
             opened: BTreeMap::new(),
@@ -554,6 +559,10 @@ impl State {
         let is_older = |room: &GroupRoom| room.room.loaded && !room.room.takes_files;
         if has_files && self.crew_ui.rooms.group(&group.id).is_some_and(is_older) {
             return Some(ONLY_WORDS.to_owned());
+        }
+        let over = self.group_files_for_next(&group.id).saturating_sub(MAX_FILES);
+        if over > 0 {
+            return Some(files::too_many(over));
         }
         if mentions.len() > MAX_MENTIONS {
             return Some(format!("Mention up to {MAX_MENTIONS} people in one message."));

@@ -5,7 +5,7 @@
 //! `group_outbox` sends them.
 
 use model::crew_box_words::ONLY_WORDS;
-use model::crew_group_files::{self as files, ADD_AGAIN, MAX_FILES, TOO_MANY};
+use model::crew_group_files::{self as files, MAX_FILES, TOO_MANY};
 use rune::Tx;
 use ui::composer::Attachment;
 
@@ -56,9 +56,15 @@ impl State {
         true
     }
 
-    /// Those of `staged` that still go with this message.
+    /// How many files wait for the next message. Those on their way now are not among them.
+    pub(super) fn group_files_for_next(&self, id: &str) -> usize {
+        let host = Host::Group(id.to_owned());
+        (0..self.group_attachments(id).len()).filter(|n| !self.group_file_goes_out(&host, *n)).count()
+    }
+
+    /// Those of `staged` that still go with the next message.
     pub(crate) fn group_files_that_fit(&mut self, id: &str, mut staged: Vec<Attachment>) -> Vec<Attachment> {
-        let free = MAX_FILES.saturating_sub(self.group_attachments(id).len());
+        let free = MAX_FILES.saturating_sub(self.group_files_for_next(id));
         let over = staged.split_off(free.min(staged.len()));
         let room = self.crew_ui.rooms.group_mut(id);
         room.error = None;
@@ -81,13 +87,16 @@ impl State {
         outbox.last = message.map(|message| (message.to_owned(), out));
     }
 
-    /// A message is back in the box, and its files with it when they are still on this device.
-    pub(super) fn put_group_files_back(&mut self, id: &str, message: &str) {
-        let room = self.crew_ui.rooms.group_mut(id);
-        match room.outbox.last.take_if(|last| last.0 == message) {
-            Some((_, files)) => self.restage(&Host::Group(id.to_owned()), files),
-            None => room.note = Some(ADD_AGAIN),
+    /// Files of a message that is back go into the box, also more than one message takes: none is
+    /// lost, and Send waits until enough of them are out.
+    pub(super) fn put_group_files_back(&mut self, id: &str, files: Vec<Attachment>) {
+        if files.is_empty() {
+            return;
         }
+        self.keep_thumbs(&files);
+        let host = Host::Group(id.to_owned());
+        self.draft_mut(&host).attachments.extend(files);
+        self.session.composer.attach.added = Some(host);
     }
 
     /// The group is deleted, and what waited in its box with it.
