@@ -7,6 +7,8 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
@@ -20,6 +22,8 @@ import dev.usetroupe.android.feature.projects.shell.ScopeLink
 import dev.usetroupe.android.feature.projects.shell.ScopeUi
 import dev.usetroupe.android.feature.projects.shell.Tab
 import dev.usetroupe.android.feature.projects.shell.TroupeTabBar
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -168,6 +172,9 @@ class FilesScreenshotTest {
         "files-all" to @Composable { FilesScreen(FilesSamples.files(), studio, onEvent = {}, tabBar = { TroupeTabBar(current = Tab.Files, attentionCount = 3, onSelect = {}) }) },
     )
 
+    /** How far down the list is, and how far it goes. */
+    private fun list() = composeRule.onNode(hasScrollToIndexAction()).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].let { it.value() to it.maxValue() }
+
     /** The top of each page, and its end. */
     private fun everyPage(size: String, textScale: Float) {
         var name by mutableStateOf(pages.keys.first())
@@ -180,9 +187,14 @@ class FilesScreenshotTest {
             name = page
             composeRule.waitForIdle()
             composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/small/$size-$page.png")
+            val (_, more) = list()
+            if (size == "150" && page == "files") assertTrue("longer than the screen", more > 0f)
             // From the middle of the list: the bar at the bottom does not scroll it.
             repeat(6) { composeRule.onRoot().performTouchInput { swipeUp(startY = height * 0.55f, endY = height * 0.15f) } }
             composeRule.waitForIdle()
+            val (at, end) = list()
+            assertEquals("$page is at its end", end, at, 1f)
+            assertTrue("$page went on", more == 0f || at > 0f)
             composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/small/$size-$page-end.png")
         }
     }
