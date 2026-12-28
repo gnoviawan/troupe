@@ -106,6 +106,9 @@ struct Work {
     stopping: bool,
     waiter: Option<oneshot::Sender<Over>>,
     late: Option<Late>,
+    /// The newest turn whose words were read after an unprompted end, and all
+    /// of them so far. The agent goes on behind these.
+    told: Option<(String, String)>,
 }
 
 impl Work {
@@ -119,6 +122,7 @@ impl Work {
             stopping: false,
             waiter: None,
             late: None,
+            told: None,
         }
     }
 
@@ -336,6 +340,21 @@ impl RoomsSink {
             work.waiter = None;
             work.late.get_or_insert_default();
         });
+    }
+
+    /// What the group has of the words that the agent of `chat` wrote by itself
+    /// behind those of `turn`, with these. `None` when it has none yet.
+    pub(super) fn told(&self, chat: &str, turn: &str) -> Option<String> {
+        let chats = self.chats.lock();
+        let told = chats.works.get(chat)?.told.as_ref();
+        told.filter(|(of, _)| of == turn)
+            .map(|(_, text)| text.clone())
+    }
+
+    pub(super) fn set_told(&self, chat: &str, turn: &str, text: &str) {
+        if let Some(work) = self.chats.lock().works.get_mut(chat) {
+            work.told = Some((turn.to_string(), text.to_string()));
+        }
     }
 
     pub(super) fn take_ended_late(&self) -> Vec<EndedLate> {

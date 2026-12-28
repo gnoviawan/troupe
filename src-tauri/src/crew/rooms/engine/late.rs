@@ -119,11 +119,19 @@ impl RoomsEngine {
         if !work.unprompted {
             return Some(said);
         }
-        let member = self.crew.member_of_chat(&work.chat)?;
-        let posted = self.store.last_said(member.as_str(), &work.chat);
-        let posted = posted
-            .inspect_err(|error| log::warn!("[crew-rooms] late words are left out: {error}"))
-            .ok()?;
+        let posted = match self.sink.told(&work.chat, &work.turn) {
+            Some(told) => Some(told),
+            None => {
+                let member = self.crew.member_of_chat(&work.chat)?;
+                let posted = self.store.last_said(member.as_str(), &work.chat);
+                posted
+                    .inspect_err(|error| {
+                        log::warn!("[crew-rooms] late words are left out: {error}");
+                    })
+                    .ok()?
+            }
+        };
+        self.sink.set_told(&work.chat, &work.turn, &said);
         let new = posted
             .as_deref()
             .and_then(|posted| said.strip_prefix(posted))
@@ -144,11 +152,7 @@ impl RoomsEngine {
     }
 
     /// Whether `scope` has the entry of what `chat` does late now.
-    pub(super) fn is_late_in_scope(
-        &self,
-        chat: &str,
-        scope: Scope<'_>,
-    ) -> rusqlite::Result<bool> {
+    pub(super) fn is_late_in_scope(&self, chat: &str, scope: Scope<'_>) -> rusqlite::Result<bool> {
         let Some(entry) = self.sink.late(chat).and_then(|late| late.entry) else {
             return Ok(false);
         };
@@ -156,7 +160,3 @@ impl RoomsEngine {
         turn.map_or(Ok(false), |turn| self.store.is_in(scope, &turn))
     }
 }
-
-#[cfg(test)]
-#[path = "late_tests.rs"]
-mod late_tests;

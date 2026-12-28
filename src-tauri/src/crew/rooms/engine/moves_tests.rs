@@ -9,6 +9,8 @@ use crate::web::sink::EventSink;
 mod group_mode_tests;
 #[path = "group_work_tests.rs"]
 mod group_work_tests;
+#[path = "late_tests.rs"]
+mod late_tests;
 #[path = "moved_work_tests.rs"]
 mod moved_work_tests;
 
