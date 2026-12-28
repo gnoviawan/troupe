@@ -50,14 +50,17 @@ fn conversation(s: &mut State) {
     s.crew_room_watched("group:shop-team", &page, false);
 }
 
-/// What the computer sent for a picture; None when it could not be read.
+/// What the computer sent for a picture; None when it could not be read. It is decoded here:
+/// nothing draws a scene again once a decoder is done.
 pub(super) fn picture(s: &mut State, file: &str, bytes: Option<&[u8]>) {
-    let wake = s.waker.clone().unwrap_or_else(|| Arc::new(|| {}));
-    let images = s.session.chat.images.get_or_insert_with(|| ChatImages::new(wake)).clone();
+    let images = s.session.chat.images.get_or_insert_with(|| ChatImages::new(Arc::new(|| {}))).clone();
     let key = files::key(GROUP, file);
     let _ = images.get(&key);
     let _ = images.take_wanted();
     images.loaded(&key, bytes.map(<[u8]>::to_vec));
+    if let Some(image) = images.kept(&key) {
+        let _ = image.wait();
+    }
 }
 
 fn opened(s: &mut State, state: Opened) {
@@ -103,7 +106,11 @@ pub fn group_files_box_scene(s: &mut State) {
             size: ORDERS.len(),
         },
     ];
+    s.session.viewers.images = Some(rune::ImageCache::new(Arc::new(|| {})));
     s.restage(&Host::Group(GROUP.into()), staged);
+    for thumb in s.session.composer.attach.thumbs.values() {
+        let _ = thumb.wait();
+    }
     s.crew_ui.rooms.group_mut(GROUP).draft = TextEdit::new("These go to the printer today.").rich();
 }
 

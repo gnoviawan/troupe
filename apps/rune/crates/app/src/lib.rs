@@ -1291,7 +1291,8 @@ pub(crate) fn setup_host(state: &mut State, wake: Waker, config: Config, host_id
 
 fn setup_host_caches(state: &mut State, wake: &Waker) {
     state.waker = Some(wake.clone());
-    state.session.chat.images = Some(chat_images::ChatImages::new(wake.clone()));
+    // Only a scene brings pictures of its own, drawn from a state that was filled before this.
+    state.session.chat.images.get_or_insert_with(|| chat_images::ChatImages::new(wake.clone()));
     state.session.chat.clips = std::rc::Rc::new(chat_clips::ChatClips::new(wake.clone()));
     state.agent_icons = ui::agent_icon::AgentIcons::new(wake.clone());
     state.crew_faces = ui::crew_face::Faces::new(wake.clone());
