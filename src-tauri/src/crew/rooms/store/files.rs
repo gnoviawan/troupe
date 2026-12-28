@@ -22,6 +22,14 @@ pub struct GroupFile {
     pub file: RoomFile,
 }
 
+/// A file that waits for its message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waits {
+    pub id: String,
+    pub size: u64,
+    pub since: i64,
+}
+
 /// A copy the host put in the home of a member.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileCopy {
@@ -272,6 +280,33 @@ impl RoomStore {
             params![waited_since, id],
         )?;
         Ok(gone > 0)
+    }
+
+    /// What waits for a message of `group`.
+    pub fn waiting_in(&self, group: &str) -> Result<Vec<Waits>> {
+        let db = self.db.lock();
+        let mut query =
+            db.prepare_cached("SELECT * FROM file WHERE group_id = ?1 AND message_id IS NULL")?;
+        let files = query
+            .query_map(params![group], |row| {
+                let GroupFile { file, .. } = read_file(row)?;
+                Ok(Waits {
+                    id: file.id,
+                    size: file.size,
+                    since: row.get("created_at")?,
+                })
+            })?
+            .collect();
+        files
+    }
+
+    /// The file `id` waits no more: it is dead, unless a message has it.
+    pub fn stop_waiting(&self, id: &str) -> Result<()> {
+        self.db.lock().execute(
+            "UPDATE file SET message_id = '' WHERE id = ?1 AND message_id IS NULL",
+            params![id],
+        )?;
+        Ok(())
     }
 
     /// The file `id` came again, so it waits for its message from now on.

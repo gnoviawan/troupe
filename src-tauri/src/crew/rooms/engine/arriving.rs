@@ -23,7 +23,7 @@ use super::files::{invalid, waited_since, MAX_WAIT_MS};
 use super::{now, RoomsEngine, ROUND};
 use crate::crew::rooms::files::{clean_name, is_file_id, type_of, RoomFile, MAX_FILE_BYTES};
 use crate::crew::rooms::model::RoomError;
-use crate::crew::rooms::store::GroupFile;
+use crate::crew::rooms::store::{GroupFile, Waits};
 use crate::crew::{CrewError, CrewState};
 
 /// The most one part may hold, in bytes. It divides by 3, so a client can cut the
@@ -31,6 +31,12 @@ use crate::crew::{CrewError, CrewState};
 pub const MAX_PART_BYTES: usize = 524_286;
 /// How long the host waits for the next part of a file.
 const MAX_PAUSE_MS: i64 = 60 * 60 * 1000;
+/// The most that waits for messages in one group, in files and in bytes. A client
+/// brings the files of a message one after the other, at most 8 of 10 MB, so those
+/// of a send that runs are its newest and fit well: the oldest go first, and it
+/// would take 120 MB that other clients bring meanwhile to reach one of them.
+const MAX_WAITING: usize = 64;
+const MAX_WAITING_BYTES: u64 = 200 * 1024 * 1024;
 
 /// A part of a file as a client sends it.
 pub struct Upload<'a> {
@@ -178,6 +184,7 @@ impl RoomsEngine {
             self.store.waits_again(&file.id, now())?;
             return Ok(Known::Whole(file));
         }
+        self.make_room(&mut arriving, upload)?;
         let coming = Arc::new(Coming {
             group: upload.group.to_string(),
             size: upload.size,
@@ -192,6 +199,51 @@ impl RoomsEngine {
         // The next look then comes when it has waited for too long.
         self.wake();
         Ok(Known::Coming(coming))
+    }
+
+    /// Gives up the oldest files that wait for a message in the group, until
+    /// `upload` fits too.
+    fn make_room(
+        &self,
+        arriving: &mut HashMap<String, Arc<Coming>>,
+        upload: &Upload<'_>,
+    ) -> Result<(), RoomError> {
+        let mut waiting = self.store.waiting_in(upload.group)?;
+        waiting.extend(
+            arriving
+                .iter()
+                .filter(|(_, coming)| coming.group == upload.group)
+                .map(|(id, coming)| Waits {
+                    since: coming.last_part_at(),
+                    size: coming.size,
+                    id: id.clone(),
+                }),
+        );
+        waiting.sort_by_key(|file| file.since);
+        let mut count = waiting.len() + 1;
+        let mut bytes = upload.size + waiting.iter().map(|file| file.size).sum::<u64>();
+        for file in waiting {
+            if count <= MAX_WAITING && bytes <= MAX_WAITING_BYTES {
+                break;
+            }
+            match arriving.get(&file.id) {
+                Some(coming) if coming.end() => {
+                    arriving.remove(&file.id);
+                    self.forget_bytes(&file.id);
+                }
+                Some(_) => continue,
+                // The next look removes it.
+                None => self.store.stop_waiting(&file.id)?,
+            }
+            count -= 1;
+            bytes -= file.size;
+            log::warn!(
+                "[crew-rooms] gave up file {}: too much waits in {}",
+                file.id,
+                upload.group
+            );
+        }
+        Ok(())
     }
 
     /// Makes a file of the parts of `upload`, which are all here.

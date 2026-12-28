@@ -4,7 +4,8 @@
 use super::files_tests::{base64, file, upload, PNG};
 use super::*;
 use crate::crew::rooms::engine::arriving::MAX_PART_BYTES;
-use crate::crew::rooms::files::MAX_FILE_BYTES;
+use crate::crew::rooms::files::{RoomFile, MAX_FILE_BYTES};
+use crate::crew::rooms::store::GroupFile;
 
 const ID: &str = "0b9f3f0a-6a55-4c6a-8a0e-2f6c1f1c9a11";
 const HOUR_MS: i64 = 60 * 60 * 1000;
@@ -182,6 +183,59 @@ async fn a_file_nobody_goes_on_with_goes_after_an_hour_and_can_begin_anew() {
     assert_eq!(host.engine.next_file_goes_in(), None);
     assert_eq!(part(&host, whole, 4, 9).unwrap(), received(0));
     assert_eq!(part(&host, whole, 0, 13).unwrap().bytes, 13);
+}
+
+/// Stores a row that waits since `at`, as if it had `size` bytes.
+fn waits(host: &Host, size: u64, at: i64) -> String {
+    let id = uuid::Uuid::new_v4().to_string();
+    let file = RoomFile {
+        id: id.clone(),
+        name: "a".to_string(),
+        mime_type: "text/plain".to_string(),
+        size,
+    };
+    let group = GROUP.to_string();
+    let store = &host.engine.store;
+    store.add_file(&GroupFile { group, file }, at).unwrap();
+    id
+}
+
+fn waiting(host: &Host) -> Vec<String> {
+    let waiting = host.engine.store.waiting_in(GROUP).unwrap();
+    waiting.into_iter().map(|file| file.id).collect()
+}
+
+#[tokio::test]
+async fn the_oldest_file_goes_when_too_many_or_too_much_waits() {
+    let many = host(&["ana"], Some("ana"));
+    let before = now() - 1_000;
+    let ids: Vec<String> = (0..64).map(|n| waits(&many, 1, before + n)).collect();
+    // One that began and is older than all of them.
+    part(&many, b"one two three", 0, 4).unwrap();
+    many.engine.arriving.lock()[ID].last_part_came(before - 1);
+    let new = file(&many, "photo.png", PNG);
+    let left = waiting(&many);
+    assert_eq!(left.len(), 64);
+    assert!(!left.contains(&ids[0]) && left.contains(&ids[1]));
+    assert!(left.contains(&new.id));
+    assert!(many.engine.arriving.lock().is_empty());
+
+    let much = host(&["ana"], Some("ana"));
+    let mib = 1024 * 1024;
+    let ids: Vec<String> = (0..20)
+        .map(|n| waits(&much, 10 * mib, before + n))
+        .collect();
+    // A send of 8 files brings the largest ones. None of them pushes out another.
+    let sent: Vec<String> = (0..8)
+        .map(|n| {
+            let whole = vec![n; MAX_FILE_BYTES];
+            file(&much, "large.bin", &whole).id
+        })
+        .collect();
+    let left = waiting(&much);
+    assert_eq!(left.len(), 20);
+    assert!(sent.iter().all(|id| left.contains(id)));
+    assert!(ids[..8].iter().all(|id| !left.contains(id)));
 }
 
 #[tokio::test]

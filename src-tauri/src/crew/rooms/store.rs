@@ -24,7 +24,7 @@ pub use context::{Asked, Missed, Read};
 mod elsewhere;
 pub use elsewhere::{AskedBy, Did, Elsewhere, MAX_QUOTED};
 mod files;
-pub use files::{FileCopy, GroupFile};
+pub use files::{FileCopy, GroupFile, Waits};
 mod groups;
 mod hand_offs;
 pub use hand_offs::Ask;
