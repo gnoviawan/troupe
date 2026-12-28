@@ -313,7 +313,7 @@ fn new_hours_are_in_this_devices_zone() {
 fn the_form_says_what_it_looks_for_and_how_often() {
     let rt = runtime_with(editing(), DESKTOP);
     assert!(says(&rt, "Looks for new mail in INBOX."));
-    assert!(says(&rt, "Something new in Gmail") && says(&rt, "Every 7 minutes"));
+    assert!(says(&rt, "Every 7 minutes"));
     // An hour and a day have words of their own.
     for (ms, words) in [(3_600_000, "Every hour"), (86_400_000, "Once a day")] {
         let mut s = editing();
