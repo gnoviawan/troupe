@@ -69,12 +69,14 @@ fun queuedSummary(prompt: QueuedPrompt): String = prompt.summary.ifBlank { "Mess
 
 private const val READING = "Reading the chats you named…"
 
-/** Why the first messages of the queue are not on their way, or null when none waits since before the app was closed. */
+/** Why the first messages of the queue are not on their way, or null when all of them are. */
 internal fun heldNote(queue: List<QueuedPrompt>, linked: Boolean): String? {
     val held = queue.filter { it.held }
     val one = held.size == 1
     return when {
         held.isEmpty() -> null
+        held.none { it.asking } && held.any { it.doubt } ->
+            if (one) "The computer cannot say whether it has this message." else "The computer cannot say whether it has these messages."
         held.none { it.asking } -> if (one) "The app was closed before this was sent." else "The app was closed before these were sent."
         linked -> if (one) "Checking whether it was sent…" else "Checking whether they were sent…"
         else -> if (one) "This waits until your computer is back." else "These wait until your computer is back."
@@ -138,7 +140,7 @@ internal fun QueueTray(queue: List<QueuedPrompt>, steer: Boolean, enabled: Boole
 /** The rows that can change places. */
 private fun List<QueuedPrompt>.places(): IntRange = indexOfFirst { it.waits }.let { first -> if (first < 0) IntRange.EMPTY else first..indexOfLast { it.waits } }
 
-/** One sentence and one button for what waits since the app was closed. */
+/** One sentence and one button for what waits for the person. */
 @Composable
 private fun HeldRow(queue: List<QueuedPrompt>, enabled: Boolean, onEvent: (ComposerEvent) -> Unit, modifier: Modifier = Modifier) {
     val note = heldNote(queue, linked = enabled) ?: return
@@ -154,7 +156,7 @@ private fun HeldRow(queue: List<QueuedPrompt>, enabled: Boolean, onEvent: (Compo
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("Send", style = TroupeTheme.typography.control, color = TroupeTheme.colors.foreground, maxLines = 1)
+                Text(if (queue.any { it.doubt }) "Send again" else "Send", style = TroupeTheme.typography.control, color = TroupeTheme.colors.foreground, maxLines = 1)
             }
         }
     }

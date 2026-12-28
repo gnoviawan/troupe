@@ -106,7 +106,8 @@ class HostDomain(
             if (transcript.shows(chatId, key)) {
                 true
             } else {
-                link.recorded(chatId, setOf(key), sinceMs = clock() - LOOK_BACK_MS)?.keys?.contains(key)
+                val there = link.recorded(chatId, setOf(key), sinceMs = clock() - LOOK_BACK_MS)
+                (key in there?.keys.orEmpty()).takeIf { it || there?.known == true }
             }
         },
         chats = chats,

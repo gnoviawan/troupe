@@ -687,7 +687,7 @@ class LauncherViewModel(
         val back = start.send.restore.backBefore(drafts?.take(start.draftKey) ?: ComposerDraft())
         val here = sessions.workspace.value?.hostId == start.hostId
         val projects = sessions.workspace.value?.takeIf { here }?.projects?.value
-        val gone = chosen.projectId != null && projects?.loaded == true && projects.projects.none { it.id.value == chosen.projectId }
+        val gone = chosen.projectId != null && projects?.live == true && projects.projects.none { it.id.value == chosen.projectId }
         // Nobody can open the composer of a project that is gone.
         val projectId = chosen.projectId.takeUnless { gone }
         val savedIn = projectName?.takeUnless { gone } ?: ShellTitles.QUICK_CHAT

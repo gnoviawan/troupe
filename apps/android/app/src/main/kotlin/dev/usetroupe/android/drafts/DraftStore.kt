@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -202,6 +203,7 @@ class FileDraftStore(
         put("text", draft.displayText())
         put("selectionStart", draft.selectionStart)
         put("selectionEnd", draft.selectionEnd)
+        put("meant", draft.meant)
         put("skills", JsonObject(draft.skillPaths.mapValues { JsonPrimitive(it.value) }))
         put(
             "files",
@@ -227,6 +229,7 @@ class FileDraftStore(
         return draft.copy(
             selectionStart = json["selectionStart"]?.jsonPrimitive?.intOrNull?.coerceIn(0, end) ?: end,
             selectionEnd = json["selectionEnd"]?.jsonPrimitive?.intOrNull?.coerceIn(0, end) ?: end,
+            meant = json["meant"]?.jsonPrimitive?.booleanOrNull == true,
             skillPaths = (json["skills"] as? JsonObject).orEmpty().mapValues { it.value.jsonPrimitive.content },
             attachments = (json["files"] as? JsonArray).orEmpty().mapNotNull { attachment(it as? JsonObject ?: return@mapNotNull null, folder) },
         )

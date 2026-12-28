@@ -362,18 +362,20 @@ object ChatMapping {
                 data = turnError.providerCode,
             )
         }
-        val sendError = prompt.lastError ?: return null
+        // What nobody refused is asked about ([Outbox]), and its row says so.
+        val sendError = prompt.lastError?.takeUnless { it.unsure } ?: return null
         return ComposerNotice.TurnError(message = sendError.message, code = sendError.code)
     }
 
-    /** The queue of [prompt] between what is [held] from an earlier run of the app and the messages whose named chats are still being read. */
-    fun queue(prompt: PromptState, reading: List<QueuedPrompt>, held: Outbox.Held? = null): List<UiQueuedPrompt> =
-        held?.messages.orEmpty().map { it.row(held?.asking == true) } + prompt.queued.map { it.row() } + reading.map { it.row(reading = true) }
+    /** The queue of [prompt] between what is [held] because it is not on its way and the messages whose named chats are still being read. */
+    fun queue(prompt: PromptState, reading: List<QueuedPrompt>, held: List<Outbox.Message> = emptyList()): List<UiQueuedPrompt> =
+        held.map { it.row() } + prompt.queued.map { it.row() } + reading.map { it.row(reading = true) }
 
-    private fun Outbox.Message.row(asking: Boolean): UiQueuedPrompt {
+    private fun Outbox.Message.row(): UiQueuedPrompt {
+        val asking = wait == Outbox.Wait.Computer
         val textOnly = draft.attachments.isEmpty()
         val row = prompt?.let { QueuedPrompt(id, it.text, createdAt = 0, blocks = it.blocks).row() } ?: UiQueuedPrompt(id, summary = draft.readableText())
-        return row.copy(textOnly = textOnly && !asking, editText = draft.displayText(), held = true, asking = asking)
+        return row.copy(textOnly = textOnly && !asking, editText = draft.displayText(), held = true, asking = asking, doubt = wait == Outbox.Wait.Doubt)
     }
 
     private fun QueuedPrompt.row(reading: Boolean = false) =

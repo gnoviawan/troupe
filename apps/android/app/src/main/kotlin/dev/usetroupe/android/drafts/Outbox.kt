@@ -8,13 +8,16 @@ import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.Recorded
 import dev.usetroupe.android.core.data.domain.SteerStage
 import dev.usetroupe.android.core.data.domain.SubmitResult
+import dev.usetroupe.android.core.data.domain.SwitchOutcome
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.session.HostWorkspace
+import dev.usetroupe.android.ui.ChatViewModel
 import dev.usetroupe.android.ui.backBefore
 import dev.usetroupe.android.ui.withMentionedChats
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -25,6 +28,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -51,21 +56,36 @@ internal data class QueueNote(val behind: String? = null, val mode: String? = nu
  * What an earlier run of the app left is looked up by its id at the computer ([follow]). What is there
  * is done. What is not there comes back: a message that waited goes on when the turn it waited for still
  * runs and else waits for the person ([held]), any other is its chat's draft again and [notes] says why.
- * While nobody can say whether the computer has it, nothing is sent and nothing comes back.
+ * While nobody can say whether the computer has it, nothing is sent and nothing comes back. The same is
+ * asked about a message of this run that the connection gave up on.
  *
  * Called on the thread [scope] runs on.
  */
 class Outbox internal constructor(
     private val drafts: DraftKeeper,
     private val scope: CoroutineScope,
-    /** Whether the connection still sends this message by itself. */
+    /** Whether the connection still sends this message by itself, now or after the next start of the app. */
     private val holds: suspend (hostId: String, id: String) -> Boolean,
+    /** Keeps the connection from sending this message by itself. False when it is on its way at this moment. */
+    private val drop: suspend (hostId: String, id: String) -> Boolean,
 ) {
-    /** A message of an earlier run. [prompt] is null when it names a skill that cannot be read any more. */
-    data class Message(val id: String, val draft: ComposerDraft, val prompt: OutgoingPrompt?)
+    /** What a message that is not on its way waits for. */
+    enum class Wait {
+        /** The computer's word on whether it has the message. */
+        Computer,
 
-    /** What a chat's messages of an earlier run wait for: the computer's word on them ([asking]), else the person's. */
-    data class Held(val messages: List<Message>, val asking: Boolean)
+        /** The person: the computer does not have it. */
+        Person,
+
+        /** The person: the computer cannot say whether it has it. */
+        Doubt,
+    }
+
+    /** A message that is not on its way. */
+    data class Message(val id: String, val draft: ComposerDraft, val wait: Wait = Wait.Computer) {
+        /** Null when it names a skill that cannot be read any more. */
+        val prompt: OutgoingPrompt? by lazy { (draft.prompt() as? ComposeResult.Ready)?.prompt }
+    }
 
     /** What this run of the app has sent or queued in one chat. */
     private class Line(val key: DraftKey.Queue, val workspace: HostWorkspace) {
@@ -76,7 +96,7 @@ class Outbox internal constructor(
         var behind: String? = null
         var mode: String? = null
         var now = PromptState()
-        var job: Job? = null
+        val jobs = ArrayList<Job>()
     }
 
     /** The record of each message this run knows of. */
@@ -88,6 +108,12 @@ class Outbox internal constructor(
     /** Those of [mine] that a screen shows on their way, and puts back when the computer refuses them. */
     private val onScreen = HashSet<String>()
 
+    /** The messages that start another agent for their chat. That goes on when the window closes, and its end says what became of them. */
+    private val switching = HashSet<String>()
+
+    /** Why the messages that this run could not bring to the computer failed. */
+    private val failed = HashMap<String, String>()
+
     /** The messages that are done, while their records may still be on the disk. */
     private val gone = HashSet<String>()
 
@@ -97,28 +123,38 @@ class Outbox internal constructor(
     /** What an earlier run wrote of the queues that are being looked up. */
     private val before = HashMap<DraftKey.Queue, QueueNote>()
 
-    private val windows = MutableStateFlow(0)
+    /** Counts up when there is something new to look up. */
+    private val rounds = MutableStateFlow(0)
+    private var window: Any? = null
 
-    private val _held = MutableStateFlow<Map<DraftKey.Chat, Held>>(emptyMap())
+    /** The computer whose chats the window shows. */
+    private var shown: HostWorkspace? = null
 
-    /** The messages of an earlier run that wait, by chat. */
-    val held: StateFlow<Map<DraftKey.Chat, Held>> = _held.asStateFlow()
+    private val _held = MutableStateFlow<Map<DraftKey.Chat, List<Message>>>(emptyMap())
 
-    private val _notes = MutableStateFlow<Map<DraftKey.Chat, String>>(emptyMap())
+    /** The messages that are not on their way, by the chat they were typed in. That one can go on under another name: [heldIn]. */
+    val held: StateFlow<Map<DraftKey.Chat, List<Message>>> = _held.asStateFlow()
 
-    /** Why words came back into a chat's draft, until its screen said it ([noteShown]). */
-    val notes: StateFlow<Map<DraftKey.Chat, String>> = _notes.asStateFlow()
+    /** Why words came back into a chat's draft, until its screen said it. */
+    private val notes = MutableStateFlow<Map<DraftKey.Chat, String>>(emptyMap())
 
-    fun noteShown(chat: DraftKey.Chat) = _notes.update { it - chat }
+    /** The messages that wait in [chat], whatever its name was when they were typed. */
+    fun heldIn(ws: HostWorkspace, chat: SessionId): Flow<List<Message>> = combine(_held, ws.chats) { _, _ -> heldBy(ws, chat) }.distinctUntilChanged()
+
+    /** [heldIn], now. */
+    fun heldBy(ws: HostWorkspace, chat: SessionId): List<Message> = namesOf(ws, chat).flatMap { _held.value[it].orEmpty() }
+
+    /** Why words came back into the draft of [chat], until [noteShown]. */
+    fun noteIn(ws: HostWorkspace, chat: SessionId): Flow<String?> = combine(notes, ws.chats) { all, _ -> namesOf(ws, chat).firstNotNullOfOrNull(all::get) }
+
+    fun noteShown(ws: HostWorkspace, chat: SessionId) = notes.update { it - namesOf(ws, chat).toSet() }
 
     /**
      * [words] leave the composer of [chat] as the message [id]; when [queued] it waits for the turn
      * [behind]. To be called before the words leave the draft they were in.
      */
     fun put(ws: HostWorkspace, chat: SessionId, id: String, words: ComposerDraft, queued: Boolean = false, behind: TurnId? = null) {
-        val key = DraftKey.Sent(ws.hostId, chat.value, id)
-        drafts.keep(key, words)
-        take(ws, chat, key, queued, behind?.value)
+        take(ws, chat, id, words, queued, behind?.value)
         onScreen += id
     }
 
@@ -130,16 +166,25 @@ class Outbox internal constructor(
     }
 
     /** The message [id] with [words] goes on in [chat], the session its chat continues in. */
-    fun moved(ws: HostWorkspace, id: String, chat: SessionId, words: ComposerDraft) {
-        val from = keys[id]
-        put(ws, chat, id, words)
-        if (from != null && from != keys[id]) drafts.changed(from, ComposerDraft())
+    fun moved(ws: HostWorkspace, id: String, chat: SessionId, words: ComposerDraft) = put(ws, chat, id, words)
+
+    /** The message [id] is about to start another agent for its chat. */
+    fun switches(id: String) {
+        switching += id
     }
 
-    /** The computer has the message [id], or the person took it away, or its words are a draft again. */
+    /** The words of the message [id] are a draft again. */
+    fun returned(id: String) {
+        val key = keys[id] ?: return
+        done(id)
+        scope.launch { drop(key.hostId, id.removePrefix(ANSWER)) }
+    }
+
+    /** The computer has the message [id], or the person took it away. */
     fun done(id: String) {
         val key = keys.remove(id) ?: return
         gone += id
+        failed -= id
         leave(id)
         hide(id)
         drafts.changed(key, ComposerDraft())
@@ -159,15 +204,14 @@ class Outbox internal constructor(
     private suspend fun back(chat: DraftKey.Chat, ids: List<String>, words: ComposerDraft, why: String?) {
         drafts.giveBack(chat, words)
         // Asked for after the draft that has the words now, so it is written after it.
-        ids.forEach(::done)
-        if (why != null) _notes.update { it + (chat to why) }
+        ids.forEach(::returned)
+        if (why != null) notes.update { it + (chat to why) }
     }
 
     /** The person sends [chat]'s held message [id]: false when it is not there any more. */
     fun release(ws: HostWorkspace, chat: SessionId, id: String): Boolean {
-        val key = keys[id] ?: return false
-        if (_held.value[DraftKey.Chat(ws.hostId, chat.value)]?.messages.orEmpty().none { it.id == id }) return false
-        take(ws, chat, key, queued = true, behind = null)
+        val message = heldBy(ws, chat).firstOrNull { it.id == id && it.wait != Wait.Computer } ?: return false
+        take(ws, chat, id, message.draft, queued = true, behind = null)
         onScreen += id
         hide(id)
         return true
@@ -185,28 +229,44 @@ class Outbox internal constructor(
 
     /**
      * A window opened. What the one before it was still doing ended with it, so its messages that are
-     * neither at the computer nor in the queue are looked up like those of an earlier run.
+     * neither at the computer nor in the queue are looked up like those of an earlier run. Only an agent that
+     * is starting for a chat goes on. Answers what [closed] wants.
      */
-    fun newWindow() {
+    fun newWindow(): Any {
         onScreen.clear()
-        for (id in mine.toList()) if (lines.values.none { it.now.has(id) }) leave(id)
-        windows.value++
+        for (id in mine.toList()) if (id !in switching && lines.values.none { it.now.has(id) }) leave(id)
+        rounds.value++
+        return Any().also { window = it }
     }
 
-    private fun take(ws: HostWorkspace, chat: SessionId, key: DraftKey.Sent, queued: Boolean, behind: String?) {
-        val id = key.messageId
-        keys[id] = key
+    /** The [window] that [newWindow] answered is gone, and no other one has opened: no screen shows a message any more. */
+    fun closed(window: Any) {
+        if (this.window === window) onScreen.clear()
+    }
+
+    /** The message [id] with [words] is on its way in [chat] from now on, whatever that was called before. */
+    private fun take(ws: HostWorkspace, chat: SessionId, id: String, words: ComposerDraft, queued: Boolean, behind: String?) {
+        val key = DraftKey.Sent(ws.hostId, chat.value, id)
+        val from = keys.put(id, key)
+        if (from != key) {
+            drafts.keep(key, words)
+            leave(id)
+        }
+        if (from != null && from != key) drafts.changed(from, ComposerDraft())
         mine += id
         gone -= id
+        failed -= id
         val line = lineOf(ws, chat)
         line.ids += id
+        // The mode its person saw. What another device picks later is not that.
+        line.mode = ws.controls(chat).value.currentModeId
         if (behind != null) line.behind = behind
         if (queued) line.coming += id
         write(line)
     }
 
     private fun Line.end() {
-        job?.cancel()
+        jobs.forEach { it.cancel() }
         now = PromptState()
         ids.toList().forEach(::leave)
         lines -= key
@@ -217,23 +277,37 @@ class Outbox internal constructor(
         lines[key]?.let { if (it.workspace === ws) return it else it.end() }
         val line = Line(key, ws)
         lines[key] = line
-        line.mode = ws.controls(chat).value.currentModeId
-        line.job = scope.launch {
-            launch {
-                ws.controls(chat).collect {
-                    line.mode = it.currentModeId
-                    write(line)
-                }
-            }
-            ws.prompt(chat).collect { follow(line, it) }
-        }
+        // Listening before the switch starts: a refusal comes at once, and only once.
+        line.jobs += scope.launch(start = CoroutineStart.UNDISPATCHED) { ws.switchOutcomes.collect { if (it.chatId == chat) switched(line, it) } }
+        line.jobs += scope.launch { ws.prompt(chat).collect { follow(line, it) } }
         return line
+    }
+
+    /** The switch that a message of [line] waited for ended as [outcome]. A screen that shows the message sees to it itself. */
+    private suspend fun switched(line: Line, outcome: SwitchOutcome) {
+        if (outcome is SwitchOutcome.Cancelled) return
+        val id = line.ids.firstOrNull { it in switching && !(it in onScreen && line.workspace === shown) } ?: return
+        val key = keys[id] ?: return
+        val words = drafts.load(key) ?: return
+        if (keys[id] != key) return
+        val next = (outcome as? SwitchOutcome.Switched)?.to ?: outcome.chatId
+        val why = ChatViewModel.switchFailure(outcome)
+        if (why != null) return back(DraftKey.Chat(key.hostId, next.value), listOf(id), words.copy(meant = true), why)
+        take(line.workspace, next, id, words, queued = false, behind = null)
+        lookAgain(id)
+    }
+
+    /** Nobody here knows what became of the message [id]: the computer is asked. */
+    private fun lookAgain(id: String) {
+        leave(id)
+        rounds.value++
     }
 
     /** Nobody here follows the message [id] any more. Its record says the rest. */
     private fun leave(id: String) {
         mine -= id
         onScreen -= id
+        switching -= id
         for (line in lines.values) {
             line.coming -= id
             if (line.ids.remove(id)) write(line)
@@ -244,8 +318,14 @@ class Outbox internal constructor(
         val was = line.now
         line.now = now
         line.coming.removeAll { now.has(it) }
-        // An empty state is a chat that was closed or goes on elsewhere, which says nothing about its messages.
-        if (now != PromptState()) line.ids.toList().forEach { settle(line.workspace, it, was, now) }
+        if (now != PromptState()) {
+            line.ids.toList().forEach { settle(it, was, now) }
+        } else {
+            // The chat was closed, which says nothing about its messages: the queue waits for its person, the others are looked up.
+            val left = line.ids.filter { was.has(it) }
+            if (left.isNotEmpty()) before[line.key] = QueueNote(mode = line.mode, ids = was.queued.map { it.id })
+            left.forEach(::lookAgain)
+        }
         // In the queue a message is on its way on no screen.
         now.queued.forEach { onScreen -= it.id }
         now.turnId?.let { line.behind = it.value }
@@ -253,60 +333,56 @@ class Outbox internal constructor(
     }
 
     /** What the way from [was] to [now] says about the message [id]. */
-    private fun settle(workspace: HostWorkspace, id: String, was: PromptState, now: PromptState) {
-        val key = keys[id] ?: return
+    private fun settle(id: String, was: PromptState, now: PromptState) {
         val steered = was.steering.any { it.prompt.id == id }
+        val error = now.lastError
         when {
             now.steering.any { it.prompt.id == id && it.stage == SteerStage.Taken } -> done(id)
             now.has(id) -> Unit
             // A steer that leaves without coming back to the queue is in the turn.
             steered -> done(id)
             was.turnId?.value != id -> Unit
-            now.lastError == null -> done(id)
-            id !in onScreen -> {
-                leave(id)
-                scope.launch { refused(workspace, key, now.lastError?.message ?: CLOSED) }
+            error == null -> done(id)
+            // A turn that failed can have failed with its message or without: only the second one comes back.
+            // A screen that shows the message puts it back itself when the computer refused it.
+            error.unsure || id !in onScreen -> {
+                failed[id] = error.message
+                lookAgain(id)
             }
-        }
-    }
-
-    /** A turn that failed can have failed with its message or without: only the second one comes back. */
-    private suspend fun refused(ws: HostWorkspace, key: DraftKey.Sent, why: String) {
-        val words = drafts.load(key) ?: return
-        val message = Message(key.messageId, words, prompt = null)
-        val there = recorded(ws, sessionsFrom(rowOf(ws, key.chatId), key.chatId), listOf(message), (drafts.savedAt(key) ?: 0) - LOOK_BACK_MS)
-        when {
-            // Asked again until the computer says it.
-            there == null -> windows.value++
-            message.isIn(there) -> done(key.messageId)
-            else -> back(DraftKey.Chat(key.hostId, key.chatId), listOf(key.messageId), words, why)
         }
     }
 
     /** Writes the order of what waits, when it changed. What is held for the person must not go on by itself after another end of the app. */
     private fun write(line: Line) {
-        val waits = _held.value[DraftKey.Chat(line.key.hostId, line.key.chatId)]?.messages.orEmpty().map { it.id }
+        val waits = _held.value[DraftKey.Chat(line.key.hostId, line.key.chatId)].orEmpty()
+            .filter { it.wait != Wait.Computer || it.id in before[line.key]?.ids.orEmpty() }.map { it.id }
         val ids = (waits + line.now.queued.map { it.id } + line.coming).distinct()
-        val note = if (ids.isEmpty()) QueueNote() else QueueNote(line.behind.takeIf { waits.isEmpty() }, line.mode, ids)
+        val note = if (ids.isEmpty()) QueueNote() else QueueNote(line.behind.takeIf { heldBy(line.workspace, SessionId(line.key.chatId)).isEmpty() }, line.mode, ids)
         if ((written[line.key] ?: QueueNote()) == note) return
         written[line.key] = note
         drafts.keep(line.key, note.record())
     }
 
     private fun hide(id: String) = _held.update { all ->
-        all.mapValues { (_, held) -> held.copy(messages = held.messages.filterNot { it.id == id }) }.filterValues { it.messages.isNotEmpty() }
+        all.mapValues { (_, held) -> held.filterNot { it.id == id } }.filterValues { it.isNotEmpty() }
     }
 
-    private fun hold(chat: DraftKey.Chat, messages: List<Message>, asking: Boolean) = _held.update { all ->
-        val left = messages.filter { it.id !in gone && it.id !in mine }
-        if (left.isEmpty()) all - chat else all + (chat to Held(left, asking))
+    /** [messages] wait for [wait] in [chat], next to those there that nobody asks about any more. */
+    private fun hold(chat: DraftKey.Chat, messages: List<Message>, wait: Wait) {
+        _held.update { all ->
+            val rest = all[chat].orEmpty().filter { it.wait != Wait.Computer && messages.none { new -> new.id == it.id } }
+            val left = rest + messages.filter { it.id !in gone && it.id !in mine }.map { if (it.wait == wait) it else it.copy(wait = wait) }
+            if (left.isEmpty()) all - chat else all + (chat to left)
+        }
+        lines[DraftKey.Queue(chat.hostId, chat.chatId)]?.let(::write)
     }
 
     /** Looks up what an earlier run or window left at each computer that is shown. */
     @OptIn(ExperimentalCoroutinesApi::class)
     internal fun follow(workspaces: Flow<HostWorkspace?>) {
         scope.launch {
-            combine(workspaces, windows) { ws, _ -> ws }.collectLatest { ws ->
+            combine(workspaces, rounds) { ws, _ -> ws }.collectLatest { ws ->
+                shown = ws
                 if (ws == null) return@collectLatest
                 // A computer that was left for good took its queues along.
                 for (line in lines.values.filter { it.key.hostId == ws.hostId && it.workspace !== ws }) line.end()
@@ -321,59 +397,94 @@ class Outbox internal constructor(
 
     /** False while the computer has not said of every message whether it has it. */
     private suspend fun lookUp(ws: HostWorkspace): Boolean {
-        val answered = _held.value.values.filterNot { it.asking }.flatMapTo(HashSet()) { held -> held.messages.map { it.id } }
-        val left = drafts.sentTo(ws.hostId).filter { it.messageId !in mine && it.messageId !in answered && it.messageId !in gone }
+        val answered = _held.value.values.flatten().filter { it.wait != Wait.Computer }.mapTo(HashSet()) { it.id }
+        val left = drafts.sentTo(ws.hostId).filter { it.messageId !in mine && it.messageId !in answered && it.messageId !in gone }.groupBy { it.chatId }
+        val asked = left.mapValues { (chat, sent) -> asked(ws, chat, sent) }
+        // Which chats go on under which name, and which are gone, only the computer knows.
+        if (asked.isNotEmpty() && !ws.chatsLive.value) {
+            ws.chatsLive.first { it }
+            delay(LIST_SETTLED_MS)
+        }
         var all = true
-        for ((chat, sent) in left.groupBy { it.chatId }) if (!lookUp(ws, chat, sent)) all = false
+        for ((chat, messages) in asked) if (!lookUp(ws, chat, messages)) all = false
         return all
     }
 
-    private suspend fun lookUp(ws: HostWorkspace, chatId: String, sent: List<DraftKey.Sent>): Boolean {
-        val row = rowOf(ws, chatId)
-        val chat = DraftKey.Chat(ws.hostId, row?.id?.value ?: chatId)
-        val queue = DraftKey.Queue(ws.hostId, chatId)
-        val note = before[queue] ?: QueueNote.of(drafts.load(queue)).also { before[queue] = it }
-        val since = sent.mapNotNull { drafts.savedAt(it) }.minOrNull() ?: 0
+    /** The messages [sent] of [chatId], which show as asked about from here on. Each is read from the disk once. */
+    private suspend fun asked(ws: HostWorkspace, chatId: String, sent: List<DraftKey.Sent>): List<Message> {
+        val chat = DraftKey.Chat(ws.hostId, chatId)
+        val note = noteOf(DraftKey.Queue(ws.hostId, chatId))
+        val shown = _held.value[chat].orEmpty().associateBy { it.id }
         val messages = sent.mapNotNull { key ->
             keys[key.messageId] = key
-            drafts.load(key)?.let { Message(key.messageId, it, (it.prompt() as? ComposeResult.Ready)?.prompt) }
+            shown[key.messageId] ?: drafts.load(key)?.let { Message(key.messageId, it) }
         }.sortedBy { note.ids.indexOf(it.id) }
-        hold(chat, messages, asking = true)
-        if (sent.any { holds(ws.hostId, it.messageId.removePrefix(ANSWER)) }) return false
+        hold(chat, messages, Wait.Computer)
+        return messages
+    }
+
+    private suspend fun noteOf(queue: DraftKey.Queue): QueueNote = before[queue] ?: QueueNote.of(drafts.load(queue)).also { before[queue] = it }
+
+    private suspend fun lookUp(ws: HostWorkspace, chatId: String, messages: List<Message>): Boolean {
+        val row = rowOf(ws, chatId)
+        val typedIn = DraftKey.Chat(ws.hostId, chatId)
+        val chat = DraftKey.Chat(ws.hostId, row?.id?.value ?: chatId)
+        val queue = DraftKey.Queue(ws.hostId, chatId)
+        val note = noteOf(queue)
+        val since = messages.mapNotNull { message -> keys[message.id]?.let { drafts.savedAt(it) } }.minOrNull() ?: 0
+        // Before the computer is asked: what the connection lets go of in between can have arrived.
+        val onTheWay = messages.any { stillSent(ws.hostId, it.id) }
         val there = recorded(ws, sessionsFrom(row, chatId), messages, since - LOOK_BACK_MS) ?: return false
-        before -= queue
+        if (rowOf(ws, chatId)?.id != row?.id) return false
         // The rest belongs together, whatever changes on the screen meanwhile.
-        withContext(NonCancellable) {
-            val (got, missing) = messages.filter { it.id !in gone }.partition { it.isIn(there) }
+        return withContext(NonCancellable) {
+            val (got, missing) = messages.filter { it.id !in gone && it.id !in mine }.partition { it.isIn(there) }
             got.forEach { landed(chat, it) }
-            val (waited, others) = missing.partition { it.id in note.ids }
-            if (others.isNotEmpty()) back(chat, others.map { it.id }, others.map { it.draft }.reduce(ComposerDraft::backBefore), if (others.any { it.id.startsWith(ANSWER) }) UNSURE else CLOSED)
+            if (onTheWay) return@withContext missing.isEmpty()
+            before -= queue
+            val (answers, others) = missing.partition { it.isAnswer }
+            val (waited, lost) = others.partition { it.id in note.ids && it.id !in failed }
+            val returns = if (there.known) lost + answers else answers
+            if (returns.isNotEmpty()) {
+                val why = if (answers.isEmpty()) returns.firstNotNullOfOrNull { failed[it.id] } ?: CLOSED else UNSURE
+                back(chat, returns.map { it.id }, returns.map { it.draft.copy(meant = !it.isAnswer) }.reduce(ComposerDraft::backBefore), why)
+            }
             val turn = there.lastTurn?.value
             val runs = turn != null && (there.turnActive == true || row?.busy == true)
-            if (runs && (turn == note.behind || got.any { it.id == turn }) && seenIn(ws, chat, note.mode)) goOn(ws, chat, waited, turn) else hold(chat, waited, asking = false)
+            when {
+                !there.known -> hold(typedIn, others, Wait.Doubt)
+                runs && (turn == note.behind || got.any { it.id == turn }) && seenIn(ws, chat, note.mode) -> goOn(ws, typedIn, chat, waited, turn)
+                else -> hold(typedIn, waited, Wait.Person)
+            }
+            true
         }
-        return true
+    }
+
+    /** Whether the message [id] can still reach [hostId] by itself. What failed in this run is not sent again after the next start. */
+    private suspend fun stillSent(hostId: String, id: String): Boolean {
+        val name = id.removePrefix(ANSWER)
+        return if (id in failed) !drop(hostId, name) else holds(hostId, name)
     }
 
     /** Whether [chat] still is in the [mode] its person saw when the messages were queued: they go out by themselves in no other one. */
     private suspend fun seenIn(ws: HostWorkspace, chat: DraftKey.Chat, mode: String?): Boolean {
         val id = SessionId(chat.chatId)
-        return mode == null || mode == (ws.controls(id).value.currentModeId ?: ws.storedControls(id)?.currentModeId)
+        return mode == (ws.controls(id).value.currentModeId ?: ws.storedControls(id)?.currentModeId)
     }
 
-    /** The turn they waited for still runs, so they wait on in the queue as if nothing had happened. */
-    private suspend fun goOn(ws: HostWorkspace, chat: DraftKey.Chat, messages: List<Message>, behind: String?) {
+    /** The turn they waited for still runs, so [messages], typed in [typedIn], wait on in the queue of [chat] as if nothing had happened. */
+    private suspend fun goOn(ws: HostWorkspace, typedIn: DraftKey.Chat, chat: DraftKey.Chat, messages: List<Message>, behind: String?) {
         val id = SessionId(chat.chatId)
         for (message in messages) {
             val whole = message.prompt?.let { ws.withMentionedChats(it) }
             val agent = ws.readyAgent(id)
             // Without an agent, or with a skill that is gone, the person decides. What comes after it waits too.
-            if (agent == null || whole == null) return hold(chat, messages, asking = false)
-            val key = keys[message.id] ?: continue
-            take(ws, id, key, queued = true, behind)
+            if (agent == null || whole == null) return hold(typedIn, messages, Wait.Person)
+            if (message.id !in keys) continue
+            take(ws, id, message.id, message.draft, queued = true, behind)
             hide(message.id)
             val result = ws.submit(id, agent, whole.text, whole.blocks, TurnId(message.id))
-            if (result is SubmitResult.Rejected) back(chat, listOf(message.id), message.draft, result.message ?: CLOSED)
+            if (result is SubmitResult.Rejected) back(chat, listOf(message.id), message.draft.copy(meant = true), result.message ?: CLOSED)
         }
     }
 
@@ -385,13 +496,13 @@ class Outbox internal constructor(
         done(message.id)
     }
 
-    /** What [sessions], one chat, have of [messages]; the last one says what runs. */
+    /** What [sessions], one chat, have of [messages]; the last one says what runs. Null when one of them could not be asked. */
     private suspend fun recorded(ws: HostWorkspace, sessions: List<SessionId>, messages: List<Message>, since: Long): Recorded? {
         val wanted = messages.flatMapTo(HashSet()) { listOf("turn:${it.id}", "steer:${it.id}") }
         var all = Recorded(emptySet())
         for (session in sessions) {
             val here = ws.recorded(session, wanted, since) ?: return null
-            all = here.copy(keys = all.keys + here.keys)
+            all = here.copy(keys = all.keys + here.keys, known = all.known && here.known)
         }
         return all
     }
@@ -403,6 +514,10 @@ class Outbox internal constructor(
     private fun sessionsFrom(row: ChatSummary?, chatId: String): List<SessionId> =
         (row?.chainIds.orEmpty() + listOfNotNull(row?.id)).distinct().dropWhile { it.value != chatId }.ifEmpty { listOf(SessionId(chatId)) }
 
+    /** The names of [chat] on this computer, the oldest first. */
+    private fun namesOf(ws: HostWorkspace, chat: SessionId): List<DraftKey.Chat> =
+        (rowOf(ws, chat.value)?.chainIds.orEmpty() + chat).distinct().map { DraftKey.Chat(ws.hostId, it.value) }
+
     companion object {
         private const val ANSWER = "answer:"
 
@@ -413,6 +528,11 @@ class Outbox internal constructor(
         private const val UNSURE = "The app was closed while your answer was on its way. The computer may have it already."
         private const val ASK_AGAIN_MS = 3_000L
         private const val ASK_SELDOM_MS = 30_000L
+
+        /** The list says that it is there a moment before it has the chats. */
+        private const val LIST_SETTLED_MS = 1_000L
+
+        private val Message.isAnswer: Boolean get() = id.startsWith(ANSWER)
 
         private fun Message.isIn(there: Recorded): Boolean = "turn:$id" in there.keys || "steer:$id" in there.keys
 

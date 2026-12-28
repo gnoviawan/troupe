@@ -116,7 +116,7 @@ fun OutgoingPrompt.pending(turnId: TurnId, restore: ComposerDraft, stage: Pendin
 
 /** This draft back in the composer, ahead of what was [typed] there since it was sent. */
 fun ComposerDraft.backBefore(typed: ComposerDraft): ComposerDraft =
-    if (typed.isBlank) this else appendBlock(typed).copy(attachments = attachments + typed.attachments)
+    if (typed.isBlank) this else appendBlock(typed).copy(attachments = attachments + typed.attachments, meant = meant || typed.meant)
 
 /** This draft with what [prompt] carried besides its words, so an edit or a refused retry loses nothing. */
 fun ComposerDraft.with(prompt: TranscriptItem.UserMessage): ComposerDraft =

@@ -99,6 +99,9 @@ interface HostWorkspace {
 
     /** The chat index arrived once; until then an empty [chats] is not a first day. */
     val chatsLoaded: StateFlow<Boolean>
+
+    /** The computer itself said which chats there are. Until then [chats] can be what this phone kept, which misses the newest. */
+    val chatsLive: StateFlow<Boolean>
     val agentEntries: StateFlow<List<ComposerAgentEntry>>
 
     /** The computer listed its agents; until then one that is missing from [agentEntries] may still come. */
@@ -281,7 +284,7 @@ interface HostWorkspace {
     /** The last [messages] messages of [chatId] without opening it; null when the computer has none to give. */
     suspend fun chatTail(chatId: SessionId, messages: Int): TranscriptModel? = null
 
-    /** Which of [keys] are messages of [chatId] since [sinceMs]; null when the computer did not say. */
+    /** Which of [keys] are messages of [chatId] since [sinceMs]; null when the computer could not be asked. */
     suspend fun recorded(chatId: SessionId, keys: Set<String>, sinceMs: Long): Recorded? = null
 
     suspend fun reopen(chat: ChatSummary): ReopenResult
@@ -378,6 +381,7 @@ class DomainWorkspace(
     override val projects: StateFlow<ProjectsState> get() = domain.projects.state
     override val chats: StateFlow<List<ChatSummary>> get() = domain.chats.chats
     override val chatsLoaded: StateFlow<Boolean> get() = domain.chats.loaded
+    override val chatsLive: StateFlow<Boolean> get() = domain.chats.live
     override val agentEntries: StateFlow<List<ComposerAgentEntry>> get() = domain.picker.entries
     override val agentsLoaded: StateFlow<Boolean> get() = domain.picker.loaded
     private val http = WorkspaceHttp { link.request(WsMethods.HttpInvoke, it) }

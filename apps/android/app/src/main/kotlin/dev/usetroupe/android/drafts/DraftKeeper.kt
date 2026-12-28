@@ -40,6 +40,8 @@ class DraftKeeper(
     private val saveAfterMs: Long = SAVE_AFTER_MS,
     /** Whether the message [id] is still being sent to [hostId] by itself ([Outbox]). */
     holds: suspend (hostId: String, id: String) -> Boolean = { _, _ -> false },
+    /** Ends that; false when the message is on its way at this moment. */
+    drop: suspend (hostId: String, id: String) -> Boolean = { _, _ -> true },
 ) {
     /** A draft and the computer it was typed for. */
     private data class Kept(val draft: ComposerDraft, val host: String?)
@@ -47,6 +49,12 @@ class DraftKeeper(
     /** What the store does not have yet. */
     private val waiting = LinkedHashMap<DraftKey, Kept>()
     private val saves = HashMap<DraftKey, Job>()
+
+    /**
+     * The drafts that could not be written, as on a full disk. While there is one, no other draft is deleted:
+     * the words of the first can have come from the second, and then the disk still has them there.
+     */
+    private val unwritten = HashSet<DraftKey>()
     private val lock = Mutex()
     private val moves = Mutex()
 
@@ -67,7 +75,7 @@ class DraftKeeper(
     fun toldHome(hostId: String) = _toHome.update { it - hostId }
 
     /** The messages between Send and their computer. */
-    val outbox = Outbox(this, scope, holds)
+    val outbox = Outbox(this, scope, holds, drop)
 
     /** [host] is the computer [key] does not name itself. */
     fun changed(key: DraftKey, draft: ComposerDraft, host: String? = null) {
@@ -150,9 +158,21 @@ class DraftKeeper(
             if (afterMs > 0) delay(afterMs)
             lock.withLock {
                 val kept = waiting[key] ?: return@withLock
-                // A draft that cannot be written stays here for the next try.
-                orNull { if (kept.draft.isBlank) store.delete(key) else store.write(key, kept.draft, kept.host) } ?: return@withLock
+                val deletes = kept.draft.isBlank
+                if (deletes && unwritten.any { it != key }) return@withLock
+                // What does not succeed stays here for the next try.
+                if (orNull { if (deletes) store.delete(key) else store.write(key, kept.draft, kept.host) } == null) {
+                    if (!deletes) unwritten += key
+                    return@withLock
+                }
                 if (waiting[key] === kept) waiting.remove(key)
+                val again = when {
+                    unwritten.remove(key) && unwritten.isEmpty() -> waiting.filterValues { it.draft.isBlank }.keys
+                    deletes -> emptySet()
+                    // There is room again.
+                    else -> unwritten
+                }
+                again.toList().forEach { save(it, 0) }
             }
         }
     }
@@ -207,7 +227,8 @@ class DraftKeeper(
         outbox.follow(workspaces)
         scope.launch {
             workspaces.filterNotNull().collectLatest { ws ->
-                ws.projects.filter { it.loaded }.map { all -> all.projects.mapTo(HashSet()) { it.id.value } }.distinctUntilChanged()
+                // The list this phone kept misses the newest ones. Only the computer's own says what is gone.
+                ws.projects.filter { it.live }.map { all -> all.projects.mapTo(HashSet()) { it.id.value } }.distinctUntilChanged()
                     // A list that is still coming has not lost anything.
                     .debounce(LIST_SETTLED_MS)
                     .collect { returnFromGone(ws.hostId, it) }
@@ -215,12 +236,12 @@ class DraftKeeper(
         }
         scope.launch {
             workspaces.filterNotNull().collectLatest { ws ->
-                combine(ws.chats, ws.chatsLoaded) { chats, loaded ->
-                    if (loaded) chats.flatMapTo(HashSet()) { chat -> chat.chainIds.map { it.value } + chat.id.value } else null
+                combine(ws.chats, ws.chatsLive) { chats, live ->
+                    if (live) chats.flatMapTo(HashSet()) { chat -> chat.chainIds.map { it.value } + chat.id.value } else null
                 }
                     .filterNotNull()
                     .distinctUntilChanged()
-                    // The list says it loaded a moment before it has the chats.
+                    // The list says that it is there a moment before it has the chats.
                     .debounce(LIST_SETTLED_MS)
                     .collect { keepOnly(ws.hostId, it) }
             }

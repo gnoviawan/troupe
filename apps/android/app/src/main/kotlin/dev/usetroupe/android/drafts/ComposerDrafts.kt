@@ -88,10 +88,13 @@ class TargetDrafts(
             else -> waiting.backBefore(field.draft)
         }
         if (how is Turn.Along && waiting == null) drafts.changed(how.from, ComposerDraft())
+        // The computer is known now, and it is the one the words are for.
+        val nameless = key == DraftKey.Home && now.key is DraftKey.HomeOn
         key = now.key
         last = waiting ?: ComposerDraft()
         restored = waiting
         save(field.copy(draft = shown))
+        if (nameless) drafts.changed(DraftKey.Home, ComposerDraft())
         if (shown != field.draft) set(shown)
     }
 

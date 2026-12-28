@@ -122,8 +122,11 @@ data class PromptState(
     fun busy(hostBusy: Boolean): Boolean = running || hostBusy
 }
 
-/** A refused prompt: the wire code (`rate_limited`, `agent_auth_required`, ...) and its message. */
-data class PromptError(val code: String?, val message: String)
+/**
+ * A refused prompt: the wire code (`rate_limited`, `agent_auth_required`, ...) and its message. [unsure]: nobody
+ * refused it. The connection gave up on it, and the computer can have it all the same.
+ */
+data class PromptError(val code: String?, val message: String, val unsure: Boolean = false)
 
 /** The result of [ChatActions.submit]. */
 sealed interface SubmitResult {
@@ -333,13 +336,14 @@ internal class PromptQueue(
         }
 
         /**
-         * A turn ended. Our own turn clears the running flag; any turn end also releases a queue that
-         * was waiting on the chat's busy flag (another device's turn, or a `rate_limited` requeue).
+         * A turn ended. Our own turn clears the running flag; an end that does not say whose it was is not
+         * ours, which has a name. Any turn end also releases a queue that was waiting on the chat's busy
+         * flag (another device's turn, or a `rate_limited` requeue).
          * A premature release only sends early, and the host answers `rate_limited` again.
          */
         fun onTurnEnded(turnId: TurnId?) {
             val current = state.value
-            if (current.running && (turnId == null || current.turnId == null || turnId == current.turnId)) {
+            if (current.running && (current.turnId == null || turnId == current.turnId)) {
                 finish(current.turnId)
             }
             flush()
@@ -365,14 +369,14 @@ internal class PromptQueue(
             }
             val error = reply.errOrNull()
             if (error != null) {
-                fail(turn, error.code.value, error.message)
+                fail(turn, error.code.value, error.message, unsure = error.code.value in UNCERTAIN)
                 return
             }
             when (reply.requestFailureOrNull()) {
                 // The socket journals the command and resends it with the same turn id; a
                 // `prompt_complete` in the replay, or `Expired`, settles it.
                 RequestFailure.Timeout, RequestFailure.Closed -> Unit
-                else -> fail(turn, null, reply.failureText())
+                else -> fail(turn, null, reply.failureText(), unsure = true)
             }
         }
 
@@ -389,13 +393,13 @@ internal class PromptQueue(
             )
         }
 
-        private fun fail(turn: TurnId, code: String?, message: String?) {
+        private fun fail(turn: TurnId, code: String?, message: String?, unsure: Boolean) {
             val current = state.value
             if (current.turnId != turn) return
             state.value = current.copy(
                 running = false,
                 turnId = null,
-                lastError = PromptError(code, message ?: "The prompt was not sent."),
+                lastError = PromptError(code, message ?: "The prompt was not sent.", unsure),
             )
         }
 
@@ -563,7 +567,7 @@ internal class PromptQueue(
 
         const val ASK_AGAIN_MS = 3_000L
 
-        /** Answers after which the steer may still be in the turn (`isOutcomeUncertainError`, `lib/acp-transport/types.ts`). */
+        /** Answers after which the message may still be in the chat (`isOutcomeUncertainError`, `lib/acp-transport/types.ts`). */
         val UNCERTAIN = setOf("timeout", "closed", "agent_crashed", "unauthorized", "outcome_unknown", "command_in_progress")
     }
 }

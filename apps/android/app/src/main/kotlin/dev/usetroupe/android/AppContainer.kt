@@ -160,7 +160,7 @@ class AppContainer(context: Context) : AppGraph {
         scope = appScope,
     )
 
-    override val drafts = DraftKeeper(FileDraftStore(File(app.noBackupFilesDir, "drafts")), appScope, holds = manager::holds).also { it.follow(sessions.workspace) }
+    override val drafts = DraftKeeper(FileDraftStore(File(app.noBackupFilesDir, "drafts")), appScope, holds = manager::holds, drop = manager::drop).also { it.follow(sessions.workspace) }
 
     override val hosts = HostsController(
         repository = hostRepository,

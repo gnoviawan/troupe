@@ -30,6 +30,7 @@ import dev.usetroupe.android.core.data.domain.ElicitationResult
 import dev.usetroupe.android.core.data.domain.OlderResult
 import dev.usetroupe.android.core.data.domain.PermissionResult
 import dev.usetroupe.android.core.data.domain.ProjectsState
+import dev.usetroupe.android.core.data.domain.PromptError
 import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.QuestionResult
@@ -238,8 +239,6 @@ private data class ComposerLocal(
     val restartAsks: Boolean = false,
     /** The chat's own draft while a sent message is back in [draft] for Edit and resend (v2 G2). */
     val setAside: ComposerDraft? = null,
-    /** The words in the field were a message already, so Send makes them one again and never an answer. */
-    val meant: Boolean = false,
     /** Whose draft [own] is on disk; null until that one has been read. */
     val draftOf: DraftKey? = null,
     /** Another one each time a chat is opened. */
@@ -266,7 +265,7 @@ private data class ComposerLocal(
 
     /** A message that did not go out is back, ahead of what was typed since. A sent one being edited stays in the field. */
     fun with(back: Returned): ComposerLocal =
-        (back.draft?.let { withOwn(it.backBefore(own)) } ?: this).copy(localError = back.message, localErrorTitle = back.title, meant = meant || back.meant)
+        (back.draft?.let { withOwn(it.backBefore(own)) } ?: this).copy(localError = back.message, localErrorTitle = back.title)
 
     /** An answer goes out: that one before it did not is no news any more. */
     fun answersAgain(): ComposerLocal =
@@ -298,8 +297,8 @@ private data class ChatInputs(
     val pending: PendingSend? = null,
     /** Its messages that wait for the chats they name to be read, behind the queue of [prompt]. */
     val reading: List<QueuedPrompt> = emptyList(),
-    /** Its messages of an earlier run of the app that wait. They were typed before all the others. */
-    val held: Outbox.Held? = null,
+    /** Its messages that are not on their way and wait. They were typed before all the others. */
+    val held: List<Outbox.Message> = emptyList(),
     /** Set while the chat is a new one from this phone: until the host lists it, this is all there is of it. */
     val start: ChatStart? = null,
     val canSteer: Boolean = false,
@@ -340,8 +339,8 @@ private fun runningTurn(prompt: PromptState, model: TranscriptModel?): TurnId? =
     prompt.turnId.takeIf { prompt.running }
         ?: (model?.items?.lastOrNull { it is TranscriptItem.UserMessage && !it.steered } as? TranscriptItem.UserMessage)?.turnId
 
-/** What comes back into a chat's composer when a message does not go out. [meant]: it was one, no answer. */
-private data class Returned(val title: String, val message: String, val draft: ComposerDraft? = null, val meant: Boolean = false)
+/** What comes back into a chat's composer when a message does not go out. */
+private data class Returned(val title: String, val message: String, val draft: ComposerDraft? = null)
 
 /** One update's inputs with the work projection of its model, computed once for the transcript and the work chrome. */
 private class Projected(val inputs: ChatInputs, val projection: WorkProjection?)
@@ -389,6 +388,7 @@ class ChatViewModel(
     project: (TranscriptModel) -> WorkProjection = WorkMapping::project,
 ) : ViewModel() {
     private val outbox = drafts?.outbox
+    private val window = outbox?.newWindow()
     private val projections = ProjectionMemo(project)
     private val chatId = MutableStateFlow<String?>(null)
     private val opening = MutableStateFlow<ChatMapping.Opening>(ChatMapping.Opening.Loading)
@@ -434,12 +434,10 @@ class ChatViewModel(
                     .combine(starts.map { it.startOf(id) }.distinctUntilChanged()) { i, start -> if (start == null) i else i.startedFrom(start, sid) }
                     .combine(pendings.map { it[id] }.distinctUntilChanged()) { i, pending -> i.copy(pending = pending ?: i.start?.send?.takeIf { i.start.id == id }) }
                     .combine(reads.rows.map { it[id].orEmpty() }.distinctUntilChanged()) { i, reading -> i.copy(reading = reading) }
-                    .combine(heldIn(DraftKey.Chat(ws.hostId, id))) { i, held -> i.copy(held = held) }
+                    .combine(outbox?.heldIn(ws, sid) ?: flowOf(emptyList())) { i, held -> i.copy(held = held) }
             }
         }
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
-
-    private fun heldIn(chat: DraftKey.Chat): Flow<Outbox.Held?> = outbox?.held?.map { it[chat] }?.distinctUntilChanged() ?: flowOf(null)
 
     private fun usageOf(ws: HostWorkspace, id: SessionId, chat: Flow<ChatSummary?>): Flow<UsageFacts> {
         val accounts = chat.map { AccountProvider.forConfig(it?.agentConfigId) }.distinctUntilChanged()
@@ -705,14 +703,22 @@ class ChatViewModel(
             }
         }
         if (outbox != null) {
-            outbox.newWindow()
             viewModelScope.launch {
-                combine(outbox.notes, local.map { it.draftOf }.distinctUntilChanged()) { notes, key -> (key as? DraftKey.Chat)?.let { chat -> notes[chat]?.let { chat to it } } }
-                    .filterNotNull()
-                    .collect { (chat, why) ->
-                        local.update { if (it.draftOf == chat) it.with(Returned(SEND_FAILED, why, meant = true)) else it }
-                        outbox.noteShown(chat)
+                combine(sessions.workspace, local.map { it.draftOf as? DraftKey.Chat }.distinctUntilChanged()) { ws, chat -> if (ws != null && chat != null && chat.hostId == ws.hostId) ws to chat else null }
+                    .collectLatest { shown ->
+                        val (ws, chat) = shown ?: return@collectLatest
+                        outbox.noteIn(ws, SessionId(chat.chatId)).filterNotNull().collect { why ->
+                            local.update { if (it.draftOf == chat) it.with(Returned(SEND_FAILED, why)) else it }
+                            outbox.noteShown(ws, SessionId(chat.chatId))
+                        }
                     }
+            }
+            // A message that is asked about waits above the composer. It is on its way no more.
+            viewModelScope.launch {
+                outbox.held.collect { all ->
+                    val ids = all.values.flatMapTo(HashSet()) { held -> held.map { it.id } }
+                    pendings.update { sent -> if (sent.values.none { it.turnId.value in ids }) sent else sent.filterValues { it.turnId.value !in ids } }
+                }
             }
         }
         // A chat that turns unread while it is on screen is read.
@@ -751,8 +757,10 @@ class ChatViewModel(
                 pendings.update { if (it[end.chatId] == end.send) it - end.chatId else it }
                 if (end.how == Settled.How.Echoed) outbox?.done(end.send.turnId.value)
                 val error = (end.how as? Settled.How.Ended)?.error ?: return@collectLatest
-                refused[end.chatId] = error
-                giveBack(end.chatId, Returned(SEND_FAILED, error, end.send.restore), end.send.turnId)
+                refused[end.chatId] = error.message
+                // Nobody refused it, so the computer can have it: the outbox asks.
+                if (error.unsure && outbox != null && !end.send.restore.isBlank) return@collectLatest
+                giveBack(end.chatId, Returned(SEND_FAILED, error.message, end.send.restore), end.send.turnId)
             }
         }
     }
@@ -765,7 +773,7 @@ class ChatViewModel(
             /** A busy host turned it down and it waits in the queue, which shows it. */
             data object Queued : How
 
-            data class Ended(val error: String?) : How
+            data class Ended(val error: PromptError?) : How
         }
     }
 
@@ -781,9 +789,13 @@ class ChatViewModel(
             model.items.any { it.key == send.key } -> Settled.How.Echoed
             prompt.turnId == send.turnId -> return null
             prompt.turnId == null && prompt.lastError == null && prompt.queued.isNotEmpty() -> Settled.How.Queued
-            else -> Settled.How.Ended(prompt.lastError?.message)
+            else -> Settled.How.Ended(prompt.lastError)
         }
         return Settled(id, send, how)
+    }
+
+    override fun onCleared() {
+        window?.let { outbox?.closed(it) }
     }
 
     /** The chat behind [start] exists now: its message moves there, and so does the screen that shows it. */
@@ -1063,7 +1075,7 @@ class ChatViewModel(
         val next = current.reduce(event)
         local.update { l ->
             l.copy(
-                draft = next.draft,
+                draft = next.draft.copy(meant = event is ComposerEvent.EditQueued || l.draft.meant && !next.draft.isBlank),
                 sheet = next.sheet,
                 pickerOpen = next.picker.sheetOpen,
                 pickerPath = next.picker.path,
@@ -1082,7 +1094,6 @@ class ChatViewModel(
                 // How it ended can still come after "Already answered" was put away.
                 installsSeen = if (event is ComposerEvent.CloseOutcome && current.installOutcome != l.installGone) l.installsSeen + event.requestId else l.installsSeen,
                 assist = next.assist.local,
-                meant = event is ComposerEvent.EditQueued || l.meant && !next.draft.isBlank,
             ).let { if (event == ComposerEvent.CancelEdit || event is ComposerEvent.EditQueued) it.editEnded() else it }
         }
         val ws = sessions.workspace.value ?: return
@@ -1091,7 +1102,7 @@ class ChatViewModel(
             ComposerEvent.Send, ComposerEvent.Steer -> {
                 val steer = event == ComposerEvent.Steer
                 // A question that shows and takes free text: the draft is the answer in your own words (v2 `D2`).
-                val ownWords = current.question?.takeIf { !local.value.meant && current.permission == null && current.draft.attachments.isEmpty() }?.answerInOwnWords(current.draft.readableText())
+                val ownWords = current.question?.takeIf { !local.value.draft.meant && current.permission == null && current.draft.attachments.isEmpty() }?.answerInOwnWords(current.draft.readableText())
                 when {
                     ownWords != null -> {
                         outbox?.put(ws, id, Outbox.answerTo(ownWords.question.requestId), ownWords.question.ownWords())
@@ -1103,7 +1114,7 @@ class ChatViewModel(
                         }
                     }
                     // A request that waits is answered with its buttons then.
-                    local.value.meant -> sendComposed(ws, id, current.draft.prompt(current.assist.skills), restore = current.draft, steer)
+                    local.value.draft.meant -> sendComposed(ws, id, current.draft.prompt(current.assist.skills), restore = current.draft, steer)
                     else -> sendInstead(ws, id, current, steer)
                 }
             }
@@ -1127,9 +1138,10 @@ class ChatViewModel(
             is ComposerEvent.EditQueued -> {
                 // The field owns the words before the queue lets go of them.
                 keepOwn()
+                outbox?.returned(event.id)
                 unqueue(ws, id, event.id)
             }
-            ComposerEvent.SendHeld -> viewModelScope.launch { sendHeld(ws, id) }
+            ComposerEvent.SendHeld -> viewModelScope.launch { sendHeld(ws, id, answered(ws, id)) }
             is ComposerEvent.RemoveQueued -> unqueue(ws, id, event.id)
             ComposerEvent.ClearQueue -> current.queue.filterNot { it.asking }.forEach { unqueue(ws, id, it.id) }
             is ComposerEvent.RespondPermission -> if (event.requestId !in local.value.permissionsSent) onPermission(ws, id, event)
@@ -1376,7 +1388,7 @@ class ChatViewModel(
         return SwitchGateInputs(
             turnRunning = prompt.running || chat?.busy == true || model?.busy == true || model?.openTurn != null,
             restoring = model == null || model.fromCache || opening.value != ChatMapping.Opening.Open,
-            queued = prompt.queued.isNotEmpty() || id.value in reads.rows.value || heldBy(ws, id) != null,
+            queued = prompt.queued.isNotEmpty() || id.value in reads.rows.value || heldBy(ws, id).isNotEmpty(),
             permission = model?.pendingPermissions?.isNotEmpty() == true,
             question = model?.pendingQuestions?.isNotEmpty() == true,
             backgroundSubagents = subagents?.any { it.status == SubagentStatus.Running } == true,
@@ -1404,30 +1416,26 @@ class ChatViewModel(
         val send = pendings.value[id]
         // Cancelled sent nothing to the other agent, so a message on its way here is the chat's own.
         if (outcome !is SwitchOutcome.Cancelled) pendings.update { it - id }
-        val refusal = when (outcome) {
+        val refusal = switchFailure(outcome)
+        when (outcome) {
             is SwitchOutcome.Switched -> {
                 val next = outcome.to.value
                 sessions.workspace.value?.let { ws -> startedWith(ws, ws.chats.value.firstOrNull { it.id == outcome.to }?.agentConfigId, outcome.connectors) }
                 when {
-                    outcome.handoffError != null -> giveBack(next, Returned(SEND_FAILED, "$HANDOFF_FAILED ${outcome.handoffError}", send?.restore), send?.turnId)
+                    refusal != null -> giveBack(next, Returned(SEND_FAILED, refusal, send?.restore), send?.turnId)
                     send != null -> {
                         sessions.workspace.value?.let { outbox?.moved(it, send.turnId.value, outcome.to, send.restore) }
                         pendings.update { it + (next to send.sentAt(clock())) }
                     }
                 }
-                if (!outcome.markerSaved && outcome.handoffError == null) giveBack(next, Returned(SWITCH_SAVED_TITLE, MARKER_NOT_SAVED))
+                if (!outcome.markerSaved && refusal == null) giveBack(next, Returned(SWITCH_SAVED_TITLE, MARKER_NOT_SAVED))
                 if (id == chatId.value) {
                     follow(outcome.to)
                     _nav.tryEmit(ChatNav.Continue(next))
                 }
-                return
             }
-            is SwitchOutcome.Refused -> switchRefusal(outcome.block)
-            is SwitchOutcome.RolledBack -> "$SWITCH_PREFIX ${outcome.message}"
-            is SwitchOutcome.Interrupted -> "$SWITCH_PREFIX ${outcome.message}"
-            is SwitchOutcome.Cancelled -> return
+            else -> if (refusal != null) giveBack(id, Returned(SEND_FAILED, refusal, send?.restore), send?.turnId)
         }
-        giveBack(id, Returned(SEND_FAILED, refusal, send?.restore), send?.turnId)
     }
 
     /** Ends the turn that runs in [id], or says why it goes on. */
@@ -1449,14 +1457,14 @@ class ChatViewModel(
     private fun giveBack(id: String, back: Returned, sent: TurnId? = null) {
         val words = back.draft
         if (sent != null && words != null && outbox != null) {
-            val returns = back.copy(meant = back.title == SEND_FAILED)
+            val returns = back.copy(draft = words.copy(meant = back.title == SEND_FAILED))
             val shown = (local.value.draftOf as? DraftKey.Chat)?.chatId
             if (id == chatId.value && id == shown) {
                 local.update { it.with(returns) }
                 keepOwn()
-                return outbox.done(sent.value)
+                return outbox.returned(sent.value)
             }
-            if (outbox.giveBack(id, sent.value, words)) return giveBack(id, returns.copy(draft = null))
+            if (outbox.giveBack(id, sent.value, words.copy(meant = back.title == SEND_FAILED))) return giveBack(id, returns.copy(draft = null))
         }
         if (id == chatId.value) return local.update { it.with(back) }
         val before = returned[id]?.draft
@@ -1495,7 +1503,6 @@ class ChatViewModel(
                 localError = null,
                 dismissedError = null,
                 localErrorTitle = SEND_FAILED,
-                meant = it.meant && !it.draft.sameAs(sent),
             ).editEnded()
         }
     }
@@ -1543,25 +1550,33 @@ class ChatViewModel(
             // The new agent starts, not the chat's own: reopening that one would be for nothing
             // (`slices/prompt.ts` `sendPrompt` intercepting a send while `switching`).
             showPending(id, message, PendingSend.Stage.Starting(transcriptAgent(ws, target.configId)))
+            outbox?.switches(message.turnId.value)
             return ws.runSwitch(id, message.prompt, gateAtHandOver(ws, id, gate), message.turnId)
         }
-        if (heldBy(ws, id) == null) ws.readyAgent(id)?.let { return submit(ws, id, it, message) }
+        if (sendable(ws, id).isEmpty()) ws.readyAgent(id)?.let { return submit(ws, id, it, message) }
         showPending(id, message, PendingSend.Stage.Starting(transcriptAgent(ws, chatOf(ws, id)?.agentConfigId)))
         viewModelScope.launch {
             val agent = ensureAgent(ws, id, message.turnId, message.restore) ?: return@launch
-            if (heldBy(ws, id) == null) return@launch submit(ws, id, agent, message)
+            val first = sendable(ws, id)
+            if (first.isEmpty()) return@launch submit(ws, id, agent, message)
             // What was typed first goes first.
-            sendHeld(ws, id)
+            sendHeld(ws, id, first)
             submit(ws, id, ensureAgent(ws, id, message.turnId, message.restore) ?: return@launch, message)
         }
     }
 
-    private fun heldBy(ws: HostWorkspace, id: SessionId): Outbox.Held? = outbox?.held?.value?.get(DraftKey.Chat(ws.hostId, id.value))
+    private fun heldBy(ws: HostWorkspace, id: SessionId): List<Outbox.Message> = outbox?.heldBy(ws, id).orEmpty()
 
-    /** Sends what waits in [id] from an earlier run of the app, in its order, once it is known that the computer does not have it. */
-    private suspend fun sendHeld(ws: HostWorkspace, id: SessionId) {
-        val held = heldBy(ws, id)?.takeIf { !it.asking } ?: return
-        for (message in held.messages) {
+    /** What goes out ahead of the next message of [id]: what waits there and is not at the computer. One it can have goes only when its person says so. */
+    private fun sendable(ws: HostWorkspace, id: SessionId): List<Outbox.Message> = answered(ws, id).filter { it.wait == Outbox.Wait.Person }
+
+    /** What waits in [id], once the computer has been asked about all of it. */
+    private fun answered(ws: HostWorkspace, id: SessionId): List<Outbox.Message> =
+        heldBy(ws, id).takeIf { held -> held.none { it.wait == Outbox.Wait.Computer } }.orEmpty()
+
+    /** Sends [messages], which wait in [id], in their order. */
+    private suspend fun sendHeld(ws: HostWorkspace, id: SessionId, messages: List<Outbox.Message>) {
+        for (message in messages) {
             val prompt = message.prompt
             if (prompt == null) {
                 giveBack(id.value, Returned(SEND_FAILED, "It names a skill that is gone.", message.draft), TurnId(message.id))
@@ -1581,7 +1596,7 @@ class ChatViewModel(
         } else {
             sent.copy(
                 turnRunning = isBusy(ws, id),
-                queued = ws.prompt(id).value.queued.isNotEmpty() || id.value in reads.rows.value || heldBy(ws, id) != null,
+                queued = ws.prompt(id).value.queued.isNotEmpty() || id.value in reads.rows.value || heldBy(ws, id).isNotEmpty(),
                 moving = id in ws.movingChats.value,
                 restarting = id in ws.restartingChats.value,
             )
@@ -1895,6 +1910,16 @@ class ChatViewModel(
         }
 
         fun switchRefusal(block: SwitchBlock): String = "$SWITCH_PREFIX ${block.reason}"
+
+        /** Why the message that started a switch did not go out; null when it did, or nothing was started. */
+        fun switchFailure(outcome: SwitchOutcome): String? = when (outcome) {
+            is SwitchOutcome.Switched -> outcome.handoffError?.let { "$HANDOFF_FAILED $it" }
+            is SwitchOutcome.Refused -> switchRefusal(outcome.block)
+            is SwitchOutcome.RolledBack -> "$SWITCH_PREFIX ${outcome.message}"
+            is SwitchOutcome.Interrupted -> "$SWITCH_PREFIX ${outcome.message}"
+            is SwitchOutcome.Cancelled -> null
+        }
+
         const val TICK_MS = 1_000L
         const val ECHO_GRACE_MS = 300L
         const val ECHO_DRAWN_MS = 2_000L

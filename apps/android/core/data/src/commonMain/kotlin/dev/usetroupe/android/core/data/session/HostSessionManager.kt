@@ -29,6 +29,7 @@ import dev.usetroupe.android.core.net.ws.RefusalReason
 import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.SessionCursor
 import dev.usetroupe.android.core.net.ws.WsResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -121,6 +122,9 @@ class HostSessionManager(
     private val scope = CoroutineScope(SupervisorJob() + confined)
 
     private val hosts = LinkedHashMap<String, Host>()
+
+    /** The commands a connection has now, by host. A journal row that is not here waits for the next start. */
+    private val sending = HashSet<Pair<String, String>>()
 
     /**
      * Starts, stops and forgets run one after the other, in the order they were asked for. Each
@@ -273,9 +277,14 @@ class HostSessionManager(
         // from the connection's own journal, only not after the app's process ended.
         if ((payload as? MayHoldSecrets)?.holdsSecrets != true) {
             val json = TroupeJson.encodeToString(method.payloadSerializer, payload)
-            store.addCommand(
-                JournaledCommand(hostId, commandId.value, method.type.value, json, sessionIdOf(json), wallClock()),
-            )
+            try {
+                store.addCommand(JournaledCommand(hostId, commandId.value, method.type.value, json, sessionIdOf(json), wallClock()))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // On a full disk it still goes out, only not again after the app's process ended.
+                DataLog.warn("could not journal ${method.type.value} on $hostId", e)
+            }
         }
         return scope.async { runCommand(host, method, payload, commandId) }.await()
     }
@@ -288,10 +297,25 @@ class HostSessionManager(
 
     /**
      * Whether the message [id] (a turn id or a steer id) is still on its way to [hostId]: it is sent
-     * again on the next connection, so nobody else may take it for lost.
+     * again on the next connection, so nobody else may take it for lost. True as well when the journal
+     * cannot be read.
      */
-    suspend fun holds(hostId: String, id: String): Boolean =
-        runCatching { store.journal(hostId) }.getOrDefault(emptyList()).any { it.type in MESSAGES && id in it.payloadJson }
+    suspend fun holds(hostId: String, id: String): Boolean = rowsOf(hostId, id)?.isNotEmpty() ?: true
+
+    /**
+     * Makes sure that the message [id] is not sent to [hostId] by itself any more, for whoever gives its words
+     * back. False when it is being sent right now, or nobody can say.
+     */
+    suspend fun drop(hostId: String, id: String): Boolean = withContext(confined) {
+        val rows = rowsOf(hostId, id) ?: return@withContext false
+        if ((rows.map { it.commandId } + id).any { hostId to it in sending }) return@withContext false
+        runCatching { rows.forEach { store.removeCommand(hostId, it.commandId) } }
+            .onFailure { DataLog.warn("could not drop a journaled message on $hostId", it) }.isSuccess
+    }
+
+    /** The journaled commands that carry the message [id]; null when the journal cannot be read. */
+    private suspend fun rowsOf(hostId: String, id: String): List<JournaledCommand>? =
+        runCatching { store.journal(hostId) }.getOrNull()?.filter { it.type in MESSAGES && id in it.payloadJson }
 
     /**
      * Releases everything. Unanswered commands stay journaled for the next process; the last
@@ -739,9 +763,15 @@ class HostSessionManager(
     // ---- journal and cursors ----------------------------------------------------------------
 
     private suspend fun <P, R> runCommand(host: Host, method: WsMethod<P, R>, payload: P, commandId: CommandId): WsResult<R> {
-        val result = host.connection.command(method, payload, commandId)
-        settle(host.hostId, commandId, method.type.value, result)
-        return result
+        val key = host.hostId to commandId.value
+        sending += key
+        try {
+            val result = host.connection.command(method, payload, commandId)
+            settle(host.hostId, commandId, method.type.value, result)
+            return result
+        } finally {
+            sending -= key
+        }
     }
 
     /**
@@ -780,6 +810,7 @@ class HostSessionManager(
             }
             @Suppress("UNCHECKED_CAST")
             val typed = method as WsMethod<Any?, Any?>
+            sending += host.hostId to entry.commandId
             scope.launch { runCommand(host, typed, payload, CommandId(entry.commandId)) }
         }
     }
