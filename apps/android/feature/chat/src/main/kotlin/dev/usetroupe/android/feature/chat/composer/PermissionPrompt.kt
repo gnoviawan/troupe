@@ -335,8 +335,8 @@ internal fun AlwaysAllowSheet(confirm: ComposerSheet.ConfirmAlways, agentName: S
         visible = true,
         onDismissRequest = { onEvent(ComposerEvent.CloseSheet) },
         title = "Always allow this?",
-        bodyPadding = PaddingValues(horizontal = 24.dp),
-        bodySpacing = 12.dp,
+        bodyPadding = PaddingValues(horizontal = 20.dp),
+        bodySpacing = 10.dp,
         footer = {
             ButtonRow {
                 DecisionButton(confirm.label, primary = true) {
@@ -346,9 +346,9 @@ internal fun AlwaysAllowSheet(confirm: ComposerSheet.ConfirmAlways, agentName: S
             }
         },
     ) {
-        DecisionNote("$agentName will remember it and stop asking before it does this again.")
+        DecisionNote("$agentName will remember it and stop asking before it does this again.", Modifier.padding(horizontal = 4.dp))
         ScrollBox(
-            Modifier.fillMaxWidth().padding(bottom = 12.dp).background(TroupeTheme.colors.muted, WellShape).padding(horizontal = 14.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().padding(bottom = 4.dp).background(TroupeTheme.colors.muted, WellShape).padding(horizontal = 14.dp, vertical = 12.dp),
             maxHeight = 156.dp,
         ) {
             Text(remember(confirm.scope) { commandToRead(confirm.scope) }, style = TroupeTheme.typography.command, color = TroupeTheme.colors.foreground)
