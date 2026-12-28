@@ -13,6 +13,8 @@ import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.DisconnectReason
 import dev.usetroupe.android.core.net.ws.RefusalReason
+import dev.usetroupe.android.core.net.ws.RequestFailure
+import dev.usetroupe.android.core.net.ws.WsResult
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -350,6 +352,60 @@ class HostSessionManagerTest {
         second.start(hostId)
         world.settle(1_000)
         assertFalse(second.holds(hostId, "s1"), "the computer said what became of it")
+        second.close()
+        world.settle()
+    }
+
+    @Test
+    fun aMessageGoesOutOnAFullDisk() = runTest {
+        val world = SessionWorld(this).apply { standardHost() }
+        world.host.handlers["send_prompt"] = { c, r -> c.ok(r.id, "\"end_turn\"") }
+        val manager = world.manager()
+        manager.start(hostId)
+        world.settle(500)
+        world.store.full = true
+        val answer = backgroundScope.async { runCatching { manager.sendPrompt(hostId, prompt("turn-1")) } }
+        world.settle(500)
+        assertEquals(listOf("turn-1"), world.host.requests("send_prompt").map { it.commandId?.value })
+        assertTrue(answer.await().getOrNull() is WsResult.Ok)
+        manager.close()
+        world.settle()
+    }
+
+    @Test
+    fun aMessageIsHeldWhileNobodyCanReadTheJournal() = runTest {
+        val world = SessionWorld(this).apply { standardHost() }
+        val manager = world.manager()
+        world.store.damaged = true
+        assertTrue(manager.holds(hostId, "turn-1"))
+        assertFalse(manager.drop(hostId, "turn-1"))
+        manager.close()
+        world.settle()
+    }
+
+    @Test
+    fun aMessageWhoseWordsWentBackIsNotSentAtTheNextStart() = runTest {
+        val world = SessionWorld(this).apply { standardHost() }
+        world.host.handlers["send_prompt"] = { _, _ -> }
+        val first = world.manager()
+        first.start(hostId)
+        world.settle(500)
+        val answer = backgroundScope.async { first.sendPrompt(hostId, prompt("turn-1")) }
+        world.settle(100)
+        assertFalse(first.drop(hostId, "turn-1"), "it is on its way")
+        first.stop(hostId)
+        world.settle(100)
+        assertEquals(WsResult.Failed(RequestFailure.NotConnected), answer.await())
+        assertTrue(first.holds(hostId, "turn-1"), "the next start would send it")
+
+        assertTrue(first.drop(hostId, "turn-1"))
+        assertFalse(first.holds(hostId, "turn-1"))
+        first.close()
+        world.settle(100)
+        val second = world.manager()
+        second.start(hostId)
+        world.settle(1_000)
+        assertEquals(1, world.host.requests("send_prompt").size)
         second.close()
         world.settle()
     }

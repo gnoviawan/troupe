@@ -216,6 +216,12 @@ class ComposerTrayTest {
         composeRule.onAllNodes(hasContentDescription("Remove from queue", substring = true)).assertCountEquals(0)
         state = state.copy(enabled = false)
         composeRule.onNodeWithText("These wait until your computer is back.").assertIsDisplayed()
+
+        state = ComposerFakes.paused(1, doubt = true)
+        composeRule.onNodeWithText("The computer cannot say whether it has this message.").assertIsDisplayed()
+        composeRule.onNodeWithText("Send again").assertIsDisplayed()
+        composeRule.onAllNodes(hasContentDescription("Edit", substring = true)).assertCountEquals(1)
+        composeRule.onAllNodes(hasContentDescription("Remove from queue", substring = true)).assertCountEquals(1)
     }
 
     @Test

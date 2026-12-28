@@ -11,6 +11,7 @@ import dev.usetroupe.android.core.model.PersistedSessionStatus
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.RenameSessionPayload
 import dev.usetroupe.android.core.model.RenameSessionReply
+import dev.usetroupe.android.core.model.SendPromptReply
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.SessionReopenOutcome
 import dev.usetroupe.android.core.model.SetDefaultProjectPayload
@@ -287,6 +288,53 @@ class ChatActionsTest : PlatformTest() {
         assertEquals(listOf("first", "first"), link.sentPrompts.map { it.text })
         assertFalse(actions.prompt(chat).value.running)
         assertTrue(actions.prompt(chat).value.queued.isEmpty())
+    }
+
+    @Test
+    fun `a turn end that does not say whose it was is not ours`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val answer = CompletableDeferred<WsResult<SendPromptReply>>()
+        link.promptReply = { answer.await() }
+        val ends = MutableSharedFlow<TurnEnded>(extraBufferCapacity = 8)
+        val actions = actions(link, ends)
+        runCurrent()
+        actions.submit(chat, agent, "first", turnId = TurnId("t1"))
+        runCurrent()
+
+        ends.emit(TurnEnded(chat, null))
+        runCurrent()
+        assertEquals(TurnId("t1"), actions.prompt(chat).value.turnId)
+        answer.complete(WsResult.Err(WsError(WsErrorCode("rate_limited"), "a prompt turn is already in progress")))
+        runCurrent()
+        assertEquals(listOf("first"), actions.prompt(chat).value.queued.map { it.text })
+    }
+
+    @Test
+    fun `a message the connection gave up on was refused by nobody`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val actions = actions(link)
+        runCurrent()
+        for (failure in listOf(RequestFailure.Expired, RequestFailure.NotConnected)) {
+            link.promptReply = { WsResult.Failed(failure) }
+            actions.submit(chat, agent, "first")
+            runCurrent()
+            assertEquals(true, actions.prompt(chat).value.lastError?.unsure)
+        }
+        link.promptReply = { WsResult.Err(WsError(WsErrorCode("agent_auth_required"), "Sign in first.")) }
+        actions.submit(chat, agent, "second")
+        runCurrent()
+        assertEquals(false, actions.prompt(chat).value.lastError?.unsure)
+    }
+
+    @Test
+    fun `a chat the host cannot read leaves its messages unknown and one that was not asked is asked again`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.refuse(WsRequestType.GetSessionPayloadTail, "unsupported")
+        assertEquals(false, link.recorded(chat, setOf("turn:t1"), sinceMs = 0)?.known)
+        link.failWith(WsRequestType.GetSessionPayloadTail, RequestFailure.Closed)
+        assertNull(link.recorded(chat, setOf("turn:t1"), sinceMs = 0))
+        link.refuse(WsRequestType.GetSessionPayloadTail, "not_found")
+        assertEquals(Recorded(emptySet()), link.recorded(chat, setOf("turn:t1"), sinceMs = 0))
     }
 
     @Test

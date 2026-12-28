@@ -107,6 +107,8 @@ abstract class WhileItWorksScreenshots(private val look: String, private val dar
 
     @Test fun threeThatAreLookedUp() = show("c-queue_closed-checking", rest, ComposerFakes.paused(3, asking = true))
 
+    @Test fun oneTheComputerCannotSay() = show("c-queue_closed-doubt", rest, ComposerFakes.paused(1, doubt = true))
+
     @Test fun threeThatWaitForTheComputer() = show("c-queue_closed-away", rest, ComposerFakes.paused(3, asking = true).copy(enabled = false))
 
     @Test fun threeInTheSheetSinceTheAppWasClosed() = show("c-queue_closed-sheet", rest, ComposerFakes.paused(3).copy(sheet = ComposerSheet.Queue))

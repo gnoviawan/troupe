@@ -1,12 +1,18 @@
 package dev.usetroupe.android.ui
 
+import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.core.data.composer.PendingAttachment
 import dev.usetroupe.android.core.data.composer.PromptToken
 import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.domain.PermissionCard
+import dev.usetroupe.android.core.data.domain.PromptError
 import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QuestionCard
 import dev.usetroupe.android.core.data.domain.SubmitResult
+import dev.usetroupe.android.core.data.domain.SwitchOutcome
+import dev.usetroupe.android.core.data.domain.SwitchState
+import dev.usetroupe.android.core.data.domain.SwitchStep
+import dev.usetroupe.android.core.data.domain.SwitchTarget
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ContentBlock
@@ -18,6 +24,8 @@ import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.drafts.DraftKeeper
+import dev.usetroupe.android.drafts.DraftKey
+import dev.usetroupe.android.drafts.DraftStore
 import dev.usetroupe.android.drafts.FileDraftStore
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
@@ -28,6 +36,7 @@ import dev.usetroupe.android.feature.chat.composer.ComposerNotice
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.session.LinkState
+import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -71,20 +80,41 @@ class NothingLostTest {
         link: LinkState = LinkState.Connected(write = true),
         /** The connection still sends what the app before this one had handed to it. */
         var holds: Boolean = false,
+        /** The messages the connection has on the disk, which it sends when the app starts. */
+        private val journal: MutableSet<String> = mutableSetOf(),
+        /** There is no computer yet. */
+        away: Boolean = false,
+        val disk: Disk = Disk(FileDraftStore(temp.root, clock = { Fixtures.NOW }, io = main.dispatcher)),
     ) {
+        /** What the connection sent by itself. */
+        val resent = journal.toList()
         private val process = CoroutineScope(test.backgroundScope.coroutineContext + Job(test.backgroundScope.coroutineContext[Job]))
-        val sessions = FakeSessions(ws, link)
-        val keeper = DraftKeeper(FileDraftStore(temp.root, clock = { Fixtures.NOW }, io = main.dispatcher), process) { _, _ -> holds }
+        val sessions = FakeSessions(ws.takeUnless { away }, link)
+        val keeper = DraftKeeper(disk, process, holds = { _, id -> holds || id in journal }, drop = { _, id -> journal.remove(id); !holds })
         val launcher = LauncherViewModel(sessions, clock = { Fixtures.NOW }, drafts = keeper)
-        val chat = ChatViewModel(sessions, InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, starts = launcher.starts, drafts = keeper)
+        var chat = window()
+            private set
+
+        private fun window() = ChatViewModel(sessions, InMemoryLastPlaceStore(), clock = { Fixtures.NOW }, compute = main.dispatcher, starts = launcher.starts, drafts = keeper)
 
         init {
             keeper.follow(sessions.workspace)
             keeper.followComputers(MutableStateFlow(setOf(Fixtures.HOST_A, Fixtures.HOST_B)))
             process.launch { launcher.state.collect {} }
+            draw()
+            passes()
+        }
+
+        private fun draw() {
             process.launch { chat.composer.collect {} }
             process.launch { chat.transcript.collect {} }
-            passes()
+        }
+
+        /** The window closes and another one opens. The app stays. */
+        fun reopen() = then {
+            chat.viewModelScope.cancel()
+            chat = window()
+            draw()
         }
 
         val field get() = chat.composer.value.draft
@@ -123,6 +153,29 @@ class NothingLostTest {
         }
 
         fun kill() = process.cancel()
+
+        /** The connection gives up on the message that is on its way in [chat], which nobody refused. Its row can stay on the disk. */
+        fun givesUp(chat: String, keepsRow: Boolean = false) = then {
+            val flow = ws.promptFlow(chat)
+            if (keepsRow) journal += flow.value.turnId!!.value
+            flow.value = flow.value.copy(running = false, turnId = null, lastError = PromptError(null, "The computer never confirmed the request.", unsure = true))
+        }
+    }
+
+    /** The phone's disk, which can be [full]. [reads] are the drafts read from it. */
+    private class Disk(private val files: DraftStore) : DraftStore by files {
+        var full = false
+        val reads = mutableListOf<DraftKey>()
+
+        override suspend fun read(key: DraftKey): ComposerDraft? {
+            reads += key
+            return files.read(key)
+        }
+
+        override suspend fun write(key: DraftKey, draft: ComposerDraft, host: String?) {
+            if (full) throw IOException("No space left on device")
+            files.write(key, draft, host)
+        }
     }
 
     /** The computer, where nothing works and the chats read as they always did. */
@@ -143,6 +196,346 @@ class NothingLostTest {
     private fun FakeWorkspace.has(chat: String, turn: String, text: String) {
         echo(chat, text, TurnId(turn))
         tails[chat] = transcriptOf(chat).value
+    }
+
+    /** The computer has the message [turn] of [chat], and this phone does not see it yet. */
+    private fun FakeWorkspace.gotUnseen(chat: String, turn: String, text: String) {
+        tails[chat] = FakeWorkspace().also { it.echo(chat, text, TurnId(turn)) }.transcriptOf(chat).value
+    }
+
+    /** The computer says that the chat [from] went on as [to] with another agent. */
+    private fun FakeWorkspace.continues(from: String, to: String) {
+        tails.getOrPut(to) { Fixtures.transcript(to).copy(items = emptyList()) }
+        chats.value = chats.value.map { if (it.id.value == from) it.copy(id = SessionId(to), chainIds = listOf(SessionId(from), SessionId(to))) else it }
+    }
+
+    private fun FakeWorkspace.runsIn(mode: String) = apply {
+        liveControls.getOrPut("c2") { MutableStateFlow(Fixtures.controls) }.value = Fixtures.controls.let { it.copy(modes = it.modes?.copy(currentModeId = mode)) }
+    }
+
+    @Test
+    fun aMessageTheConnectionGaveUpOnIsLookedForBeforeItsWordsComeBack() = runTest(main.dispatcher) {
+        val journal = mutableSetOf<String>()
+        val app = App(this, computer("c2"), journal = journal)
+        app.open("c2")
+        app.send("did it get there")
+        app.ws.gotUnseen("c2", app.ws.promptFlow("c2").value.turnId!!.value, "did it get there")
+        app.givesUp("c2", keepsRow = true)
+        app.passes()
+        assertEquals("the computer has it", "", app.field.text)
+        assertEquals(emptyList<String>(), app.queue)
+        assertNull(app.notice)
+        app.kill()
+
+        val after = App(this, computer("c2"), journal = journal)
+        after.open("c2")
+        after.passes()
+        assertEquals("", after.field.text)
+        assertEquals(emptyList<String>(), after.resent + after.sent + after.queue)
+    }
+
+    @Test
+    fun aMessageTheConnectionGaveUpOnComesBackOnceItIsKnownToBeMissing() = runTest(main.dispatcher) {
+        val journal = mutableSetOf<String>()
+        val app = App(this, computer("c2"), journal = journal)
+        app.open("c2")
+        app.send("did it get there")
+        val tail = app.ws.tails.remove("c2")!!
+        app.givesUp("c2", keepsRow = true)
+        app.passes()
+        assertEquals("nobody can be asked", "", app.field.text)
+        assertTrue(app.chat.composer.value.queue.single().asking)
+        app.ws.tails["c2"] = tail
+        app.passes(60_000)
+        assertEquals("did it get there", app.field.text)
+        assertEquals("The computer never confirmed the request.", app.notice?.message)
+        assertEquals(emptyList<String>(), app.queue)
+        app.kill()
+
+        val after = App(this, computer("c2"), journal = journal)
+        after.open("c2")
+        after.passes()
+        assertEquals("the person has the words, so nobody sends them by itself", emptyList<String>(), after.resent + after.sent)
+        assertEquals("did it get there", after.field.text)
+    }
+
+    /** An app that sent "carry on" to another agent, which starts while the window closes and opens. */
+    private fun TestScope.switching(): App {
+        val app = App(this, computer("c2").apply {
+            switchTakesLong = true
+            agentEntries.value = listOf(Fixtures.claude, Fixtures.gemini)
+        })
+        app.open("c2")
+        app.then { app.ws.switchFlow("c2").value = SwitchState.Armed(SwitchTarget(Fixtures.gemini.configId, Fixtures.gemini.name)) }
+        app.send("carry on")
+        assertTrue(app.ws.switchState(SessionId("c2")).value is SwitchState.Running)
+        app.reopen()
+        app.open("c2")
+        app.passes()
+        assertEquals("it is still on its way", "", app.field.text)
+        return app
+    }
+
+    @Test
+    fun aMessageForAnotherAgentIsNotGivenBackWhileThatOneStarts() = runTest(main.dispatcher) {
+        val app = switching()
+        app.then {
+            app.ws.gotUnseen("c-switched", (app.ws.switchState(SessionId("c2")).value as SwitchState.Running).attempt.handoffTurn.value, "carry on")
+            app.ws.switchEnds()
+            app.ws.continues("c2", "c-switched")
+        }
+        app.open("c-switched")
+        app.passes()
+        assertEquals("", app.field.text)
+        assertEquals(emptyList<String>(), app.queue)
+        assertEquals(1, app.ws.switchSends.size)
+    }
+
+    @Test
+    fun aMessageForAnotherAgentThatDoesNotStartIsADraftAgain() = runTest(main.dispatcher) {
+        val app = switching()
+        app.ws.switchResult = { SwitchOutcome.RolledBack(it, SwitchStep.Session, "npx not found") }
+        app.then { app.ws.switchEnds() }
+        app.passes()
+        assertEquals("carry on", app.field.text)
+        assertEquals("Could not switch agent: npx not found", app.notice?.message)
+    }
+
+    @Test
+    fun aQueueIsInTheSessionItsChatWentOnIn() = runTest(main.dispatcher) {
+        val before = App(this, computer().apply { works("c2", "t-now") })
+        before.open("c2")
+        before.send("first")
+        before.kill()
+
+        // The kept list knows nothing of the new session, and the connection takes a while.
+        val after = App(this, computer("c9").apply { chatsLive.value = false })
+        after.then {
+            after.ws.continues("c2", "c9")
+            after.ws.chatsLive.value = true
+        }
+        after.open("c9")
+        after.passes()
+        assertEquals(listOf("first"), after.queue)
+        assertTrue(after.chat.composer.value.queue.single().held)
+        after.on(ComposerEvent.SendHeld)
+        assertEquals(listOf("c9" to "first"), after.ws.submitted.map { it.first to it.third })
+    }
+
+    @Test
+    fun aQueueThatWaitsMovesWithItsChat() = runTest(main.dispatcher) {
+        val before = App(this, computer().apply { works("c2", "t-now") })
+        before.open("c2")
+        before.send("first")
+        before.kill()
+
+        val after = App(this, computer("c2", "c9"))
+        after.open("c2")
+        after.passes()
+        assertEquals(listOf("first"), after.queue)
+        after.then { after.ws.continues("c2", "c9") }
+        after.open("c9")
+        after.passes()
+        assertEquals(listOf("first"), after.queue)
+    }
+
+    @Test
+    fun aMessageThatWentOutInTheNextSessionIsNotGivenBack() = runTest(main.dispatcher) {
+        val before = App(this, computer("c2"))
+        before.open("c2")
+        before.send("carry on")
+        val turn = before.ws.promptFlow("c2").value.turnId!!.value
+        before.kill()
+
+        val after = App(this, computer("c2").apply { chatsLive.value = false })
+        after.then {
+            after.ws.gotUnseen("c9", turn, "carry on")
+            after.ws.continues("c2", "c9")
+            after.ws.chatsLive.value = true
+        }
+        after.open("c9")
+        after.passes()
+        assertEquals("", after.field.text)
+    }
+
+    @Test
+    fun theListThePhoneKeptDeletesNothing() = runTest(main.dispatcher) {
+        val before = App(this, computer().apply { works("c2", "t-now") })
+        before.open("c2")
+        before.send("first")
+        before.on(ComposerEvent.DraftChanged(ComposerDraft("half a thought")))
+        before.home("p-web")
+        before.then { before.launcher.onEvent(LauncherEvent.DraftChanged(ComposerDraft("write the release notes"))) }
+        before.passes()
+        before.kill()
+
+        // It was written before there were this chat and this project.
+        val ws = computer("c2")
+        val chats = ws.chats.value
+        val projects = ws.projects.value
+        ws.chatsLive.value = false
+        ws.chats.value = chats.filterNot { it.id.value == "c2" }
+        ws.projects.value = projects.copy(projects = projects.projects.filterNot { it.id.value == "p-web" }, live = false)
+        val after = App(this, ws)
+        after.passes(10_000)
+        after.then {
+            ws.chats.value = chats
+            ws.chatsLive.value = true
+            ws.projects.value = projects
+        }
+        after.passes()
+        after.open("c2")
+        assertEquals("half a thought", after.field.text)
+        assertEquals(listOf("first"), after.queue)
+        after.home("p-web")
+        assertEquals("write the release notes", after.homeField)
+        assertNull(after.launcher.state.value.banner)
+    }
+
+    @Test
+    fun aFullDiskLosesNoWords() = runTest(main.dispatcher) {
+        val before = App(this, computer().apply { agentStart = { awaitCancellation() } })
+        before.open("c2")
+        before.on(ComposerEvent.DraftChanged(ComposerDraft("are you there")))
+        before.passes()
+        before.disk.full = true
+        before.on(ComposerEvent.Send)
+        before.passes()
+        before.kill()
+
+        val after = App(this, computer("c2"))
+        after.open("c2")
+        after.passes()
+        assertEquals("are you there", after.field.text)
+    }
+
+    @Test
+    fun aDiskThatHasRoomAgainForgetsWhatWasSent() = runTest(main.dispatcher) {
+        val before = App(this, computer("c2"))
+        before.open("c2")
+        before.on(ComposerEvent.DraftChanged(ComposerDraft("are you there")))
+        before.passes()
+        before.disk.full = true
+        before.on(ComposerEvent.Send)
+        before.passes()
+        val turn = before.ws.promptFlow("c2").value.turnId!!.value
+        before.disk.full = false
+        before.then { before.keeper.flush() }
+        before.kill()
+
+        val after = App(this, computer("c2").apply { has("c2", turn, "are you there") })
+        after.open("c2")
+        after.passes()
+        assertEquals("", after.field.text)
+        assertEquals(emptyList<String>(), after.queue)
+    }
+
+    @Test
+    fun aMessageNobodyCanLookUpWaitsForItsPerson() = runTest(main.dispatcher) {
+        val before = App(this, computer().apply { works("c2", "t-now") })
+        before.open("c2")
+        before.send("first")
+        before.kill()
+
+        val after = App(this, computer("c2").apply { unreadable += "c2" })
+        after.open("c2")
+        after.passes()
+        val row = after.chat.composer.value.queue.single()
+        assertTrue(row.doubt)
+        assertFalse("it can be edited, sent and taken away", row.asking)
+        after.send("second")
+        after.passes()
+        assertEquals("nothing goes out again without its person", listOf("second"), after.sent)
+        after.on(ComposerEvent.SendHeld)
+        assertEquals(listOf("second", "first"), after.sent)
+    }
+
+    @Test
+    fun aQueueWaitsWhenAnotherDeviceChangedTheMode() = runTest(main.dispatcher) {
+        val before = App(this, computer().runsIn("default").apply { works("c2", "t-now") })
+        before.open("c2")
+        before.send("first")
+        before.then { before.ws.runsIn("bypassPermissions") }
+        before.kill()
+
+        val after = App(this, computer().runsIn("bypassPermissions").apply { works("c2", "t-now") })
+        after.open("c2")
+        after.passes()
+        assertEquals(emptyList<String>(), after.sent)
+        assertTrue(after.chat.composer.value.queue.single().held)
+    }
+
+    @Test
+    fun aMessageThatFailedIsNoAnswerLaterEither() = runTest(main.dispatcher) {
+        val before = App(this, computer("c2").apply { submitResult = SubmitResult.Rejected("agent_gone", "The agent is gone.") })
+        before.open("c2")
+        before.send("run the tests")
+        before.open("c1")
+        before.passes()
+        before.kill()
+
+        val after = App(this, computer("c2"))
+        after.open("c2")
+        assertEquals("run the tests", after.field.text)
+        after.then { after.ws.asksPermission("c2") }
+        after.on(ComposerEvent.Send)
+        assertEquals("the request still waits", emptyList<Any>(), after.ws.answers)
+        assertTrue(after.field.isBlank)
+    }
+
+    @Test
+    fun aClosedChatKeepsItsQueue() = runTest(main.dispatcher) {
+        val app = App(this, computer().apply { works("c2", "t-now") })
+        app.open("c2")
+        app.send("first")
+        app.then { backgroundScope.launch { app.ws.closeChat(SessionId("c2")) } }
+        app.passes()
+        assertEquals(listOf("first"), app.queue)
+        assertTrue(app.chat.composer.value.queue.single().held)
+        app.kill()
+
+        val after = App(this, computer("c2"))
+        after.open("c2")
+        after.passes()
+        assertEquals(listOf("first"), after.queue)
+        assertEquals("", after.field.text)
+    }
+
+    @Test
+    fun wordsTypedBeforeThereIsAComputerAreThereOnce() = runTest(main.dispatcher) {
+        // An app that has no computer yet: its Home is nobody's.
+        val before = App(this, computer(), away = true)
+        before.home(null)
+        before.then { before.launcher.onEvent(LauncherEvent.DraftChanged(ComposerDraft("fix the build"))) }
+        before.passes()
+        before.then {
+            before.sessions.activeHostId.value = Fixtures.HOST_A
+            before.sessions.workspace.value = before.ws
+        }
+        before.passes()
+        assertEquals("fix the build", before.homeField)
+        before.then { before.launcher.onEvent(LauncherEvent.DraftChanged(ComposerDraft(""))) }
+        before.passes()
+        before.kill()
+
+        val after = App(this, computer(), away = true)
+        after.home(null)
+        after.passes()
+        assertEquals("", after.homeField)
+    }
+
+    @Test
+    fun aMessageThatIsAskedAboutForLongIsReadOnce() = runTest(main.dispatcher) {
+        val before = App(this, computer("c2"))
+        before.open("c2")
+        before.send(ComposerDraft("are you there", attachments = listOf(picture)))
+        before.kill()
+
+        val after = App(this, computer("c2").apply { tails.clear() })
+        after.open("c2")
+        after.passes(300_000)
+        assertTrue(after.chat.composer.value.queue.single().asking)
+        assertEquals(1, after.disk.reads.count { it is DraftKey.Sent })
     }
 
     @Test
@@ -245,7 +638,6 @@ class NothingLostTest {
 
     @Test
     fun aQueueDoesNotGoOnInAModeItsPersonHasNotSeen() = runTest(main.dispatcher) {
-        fun FakeWorkspace.runsIn(mode: String) = apply { liveControls["c2"] = MutableStateFlow(Fixtures.controls.let { it.copy(modes = it.modes?.copy(currentModeId = mode)) }) }
         val before = App(this, computer().runsIn("default").apply { works("c2", "t-now") })
         before.open("c2")
         before.send("first")

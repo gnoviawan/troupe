@@ -100,7 +100,8 @@ class HostDomain(
         clock = clock,
         idFactory = idFactory,
         turnEnds = transcript.turnEnds,
-        hostBusy = { chatId -> chats.chats.value.any { it.id == chatId && it.busy } },
+        // Not the rows of [chats]: those are a moment behind, and what is queued in that moment would miss the end below.
+        hostBusy = { chatId -> chatId.value in chats.busyChats.value.orEmpty() },
         steerLanded = { chatId, steerId ->
             val key = TranscriptFold.steerKey(steerId)
             if (transcript.shows(chatId, key)) {

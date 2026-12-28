@@ -10,6 +10,8 @@ import dev.usetroupe.android.core.data.domain.AccountsState
 import dev.usetroupe.android.core.data.domain.ChatLimit
 import dev.usetroupe.android.core.data.domain.MoveResult
 import dev.usetroupe.android.core.data.domain.Recorded
+import dev.usetroupe.android.core.data.domain.SwitchAttempt
+import dev.usetroupe.android.core.data.domain.SwitchStep
 import dev.usetroupe.android.core.data.workspace.WorktreeApi
 import dev.usetroupe.android.core.data.domain.AgentStatus
 import dev.usetroupe.android.core.data.domain.AskResult
@@ -29,6 +31,7 @@ import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.core.model.ChatAsk
 import dev.usetroupe.android.core.model.ChatDetail
+import dev.usetroupe.android.core.model.CommandId
 import dev.usetroupe.android.core.model.PermissionOption
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.CloseResult
@@ -150,6 +153,7 @@ object Fixtures {
         ),
         activeProjectId = ProjectId("p-web"),
         loaded = true,
+        live = true,
     )
 
     fun chat(id: String, title: String, project: String? = "p-web", busy: Boolean = false, unread: Boolean = false, ageMs: Long = 60_000) =
@@ -526,6 +530,9 @@ class FakeWorkspace(
     override val projects = MutableStateFlow(projects)
     override val chats = MutableStateFlow(chats)
     override val chatsLoaded = MutableStateFlow(true)
+
+    /** False: [chats] is what the phone kept, and the computer has not answered yet. */
+    override val chatsLive = MutableStateFlow(true)
     override val agentEntries = MutableStateFlow(entries)
     override val agentsLoaded = MutableStateFlow(true)
     override val cards = MutableStateFlow(false)
@@ -673,12 +680,16 @@ class FakeWorkspace(
     /** Holds the answer to a [storedControls] read back. */
     var beforeStoredControls: suspend () -> Unit = {}
 
-    /** What the computer has of a chat that is not open, by session; one that is not here cannot be read. */
+    /** What the computer has of a chat that is not open, by session; of one that is not here it does not answer. */
     val tails = mutableMapOf<String, TranscriptModel>()
 
-    override suspend fun recorded(chatId: SessionId, keys: Set<String>, sinceMs: Long): Recorded? = tails[chatId.value]?.let { chat ->
-        val messages = chat.items.filterIsInstance<TranscriptItem.UserMessage>()
-        Recorded(messages.map { it.key }.filterTo(HashSet()) { it in keys }, messages.lastOrNull { !it.steered }?.turnId)
+    /** The sessions whose log the computer cannot read, as it says when it is asked. */
+    val unreadable = mutableSetOf<String>()
+
+    override suspend fun recorded(chatId: SessionId, keys: Set<String>, sinceMs: Long): Recorded? {
+        if (chatId.value in unreadable) return Recorded(emptySet(), known = false)
+        val messages = tails[chatId.value]?.items?.filterIsInstance<TranscriptItem.UserMessage>() ?: return null
+        return Recorded(messages.map { it.key }.filterTo(HashSet()) { it in keys }, messages.lastOrNull { !it.steered }?.turnId)
     }
 
     /** Runs before a [chatTail] is answered. */
@@ -836,11 +847,21 @@ class FakeWorkspace(
             switchOutcomes.tryEmit(SwitchOutcome.Refused(chatId, block))
             return
         }
-        flow.value = SwitchState.Idle
-        val outcome = switchResult(chatId)
-        if (outcome is SwitchOutcome.Switched && outcome.handoffError == null) run(outcome.to.value, AgentId("agent-switched"), turnId)
-        switchOutcomes.tryEmit(outcome)
+        val end = {
+            flow.value = SwitchState.Idle
+            val outcome = switchResult(chatId)
+            if (outcome is SwitchOutcome.Switched && outcome.handoffError == null) run(outcome.to.value, AgentId("agent-switched"), turnId)
+            switchOutcomes.tryEmit(outcome)
+            Unit
+        }
+        if (!switchTakesLong) return end()
+        flow.value = SwitchState.Running(target, SwitchAttempt(CommandId("spawn"), CommandId("create"), CommandId("record"), CommandId("kill"), turnId), SwitchStep.Spawning)
+        switchEnds = end
     }
+
+    /** Set: the other agent starts until [switchEnds] is called, whatever becomes of the window. */
+    var switchTakesLong = false
+    var switchEnds: () -> Unit = {}
 
     private fun gateOf(chatId: SessionId, target: SwitchTarget, gate: SwitchGateInputs): SwitchBlock? = switchGate(
         gate,
@@ -992,6 +1013,8 @@ class FakeWorkspace(
 
     override suspend fun closeChat(chatId: SessionId): CloseResult {
         closes += chatId.value
+        // Its queue goes with it.
+        promptFlow(chatId.value).value = PromptState()
         return closeResult
     }
 
