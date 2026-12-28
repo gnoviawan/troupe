@@ -243,7 +243,11 @@ class AccountMoves(
                 if (result.value || (!firstAsk && now?.id == to)) null else movedElsewhere(choice.sessionId, now)
             }
             AccountResult.ViewOnly -> nothingChanged(MoveResult.ViewOnly)
-            is AccountResult.SignedOut -> nothingChanged(MoveResult.SignedOut(result.message))
+            is AccountResult.SignedOut -> {
+                // The list called it signed in a moment ago.
+                accounts.list(provider, fresh = true)
+                nothingChanged(MoveResult.SignedOut(result.message))
+            }
             is AccountResult.Failed -> {
                 val failed = MoveResult.Failed(result.message)
                 val neverSent = firstAsk && reply.requestFailureOrNull() == RequestFailure.NotConnected

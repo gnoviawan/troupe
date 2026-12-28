@@ -732,7 +732,9 @@ class AccountMovesTest : PlatformTest() {
         s.h.link.refuse(setChat, "forbidden", "`set_chat_claude_account` requires write capability; this connection is view-only")
         assertEquals(MoveResult.ViewOnly, s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
         s.h.link.refuse(setChat, "claude_account_signed_out", "Work is not signed in.")
+        val reads = s.h.link.callsOf(claude.methods.listAccounts.type).size
         assertEquals(MoveResult.SignedOut("Work is not signed in."), s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        assertEquals(2, s.h.link.callsOf(claude.methods.listAccounts.type).size - reads, "the list was wrong, so it is read again")
 
         assertEquals(listOf("set_chat_claude_account", "set_chat_claude_account"), s.moveFrames)
     }

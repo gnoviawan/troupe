@@ -38,6 +38,7 @@ import dev.usetroupe.android.core.data.domain.QueuedPrompt
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SessionControls
+import dev.usetroupe.android.core.data.domain.SignInState
 import dev.usetroupe.android.core.data.domain.SteeringPrompt
 import dev.usetroupe.android.core.data.domain.StopResult
 import dev.usetroupe.android.core.data.domain.SubmitResult
@@ -76,6 +77,7 @@ import dev.usetroupe.android.feature.chat.composer.ComposerUiState
 import dev.usetroupe.android.feature.chat.composer.ElicitationEvent
 import dev.usetroupe.android.feature.chat.composer.ElicitationForm
 import dev.usetroupe.android.feature.chat.composer.InstallAsk
+import dev.usetroupe.android.feature.chat.composer.LimitWay
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.feature.chat.composer.ModelPickerState
 import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
@@ -127,6 +129,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -728,6 +731,18 @@ class ChatViewModel(
             }
             viewModelScope.launch {
                 outbox.back.collect { id -> pendings.update { sent -> sent.filterValues { it.turnId.value != id } } }
+            }
+        }
+        // A list can be behind the refusal, so only what comes back after it was gone counts.
+        viewModelScope.launch {
+            local.map { it.limitAnswer }.distinctUntilChanged().collectLatest { answer ->
+                val back = when (val need = answer?.needs) {
+                    null -> return@collectLatest
+                    LimitAnswer.Need.Rights -> link.map { (it as? LinkState.Connected)?.write == true }
+                    is LimitAnswer.Need.SignIn -> inputs.map { i -> (i.usage.accounts as? AccountsState.Loaded)?.value?.find(need.account)?.signIn == SignInState.SignedIn }
+                }
+                back.dropWhile { it }.first { it }
+                local.update { if (it.limitAnswer == answer) it.copy(limitAnswer = null) else it }
             }
         }
         // A chat that turns unread while it is on screen is read.
@@ -1688,10 +1703,16 @@ class ChatViewModel(
         return null
     }
 
-    /** Brings the chat's agent back with nothing to send. */
+    /** Brings the chat's agent back with nothing to send. On the card of a limit the message that ran into it can then go again. */
     private fun resume(ws: HostWorkspace, id: SessionId) {
-        local.update { it.copy(localError = null, dismissedError = refused[id.value], limitAnswer = null) }
-        viewModelScope.launch { ensureAgent(ws, id, turnId = null, restore = null) }
+        val asked = local.value.limitAnswer?.takeIf { it.way == LimitWay.Reopen }
+        val opening = asked?.copy(text = "Opening the chat…")
+        local.update { it.copy(localError = null, dismissedError = refused[id.value], limitAnswer = opening) }
+        viewModelScope.launch {
+            val opened = ensureAgent(ws, id, turnId = null, restore = null) != null
+            val answer = if (opened) asked?.copy(text = "The chat is open. Try again to go on.", way = LimitWay.Retry) else asked
+            local.update { if (it.limitAnswer == opening) it.copy(limitAnswer = answer) else it }
+        }
     }
 
     private fun chatOf(ws: HostWorkspace, id: SessionId): ChatSummary? = ws.chats.value.firstOrNull { it.id == id }
