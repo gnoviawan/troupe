@@ -389,19 +389,26 @@ impl State {
         self.crew_ui.approvals.errors.remove(id);
     }
 
-    /// The request of a teammate's own chat where Crew's reading view does not draw it: in Code, and
-    /// where Crew shows the chat by its own address. Its card stands over the message box there, in place of the
-    /// chat's own prompt.
+    /// The request of a teammate's chat where Crew's reading view does not draw it: in Code, where
+    /// Crew shows the chat by its own address, and in the chat of their work for a group. Its card
+    /// stands over the message box there, or where the box would be, in place of the chat's own prompt.
     pub(crate) fn crew_dock_request(&self, session: &str) -> Option<&ApprovalRequest> {
-        self.crew_home_member(session).filter(|_| self.crew_member_for_chat(session).is_none())?;
+        if !self.crew_asks_in(session) || self.crew_member_for_chat(session).is_some() {
+            return None;
+        }
         self.card_request(session)
     }
 
-    /// Whether a teammate's own chat has nothing left to ask with `request_id`: the ledger says it
-    /// was answered, and the chat hears of it a moment later.
+    /// Whether a teammate's chat has nothing left to ask with `request_id`: the ledger says it was
+    /// answered, and the chat hears of it a moment later.
     pub(crate) fn crew_answered(&self, session: &str, request_id: &str) -> bool {
-        self.crew_home_member(session).is_some()
-            && self.crew_ui.approvals.get(request_id).is_some_and(|r| !r.is_pending())
+        self.crew_asks_in(session) && self.crew_ui.approvals.get(request_id).is_some_and(|r| !r.is_pending())
+    }
+
+    /// Whether what this chat asks is the crew's to answer: a teammate's own chat, or one the user
+    /// only reads.
+    fn crew_asks_in(&self, session: &str) -> bool {
+        self.crew_home_member(session).is_some() || self.crew.only_to_read(session)
     }
 
     /// The request a chat has waited the longest for, of those a card can answer. The ledger alone

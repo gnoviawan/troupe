@@ -58,7 +58,7 @@ pub(crate) fn bottom(s: &State, t: &'static Tokens, session_id: &str, place: Pla
 
 /// Who asks, in a teammate's chat; the sheets say "the agent" of any other.
 pub(crate) fn asker<'s>(s: &'s State, session_id: &str) -> Option<&'s str> {
-    s.crew_home_member(session_id).map(|member| member.name.as_str())
+    s.crew_chat_member(session_id).map(|member| member.name.as_str())
 }
 
 /// The cards that wait on the user over the composer, each with its gap under it: the browser and
@@ -112,7 +112,7 @@ fn permission_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool)
         glyph: (lenses().agent_glyph)(s, t, &child.agent_id, child.config_id.as_deref(), Some(&child.name), 14.0),
     });
     let card = ui::chat::approvals::permission_prompt(t, request, asking, phone, lenses());
-    let note = s.crew_home_member(session_id).and_then(|member| always_note(t, request, &member.name, phone));
+    let note = asker(s, session_id).and_then(|name| always_note(t, request, name, phone));
     // The one card that gives way in a window too short for it: its details scroll.
     Some(col().key(format!("permission-dock-{session_id}")).w_full().shrink().min_h(0.0).child(card).children(note))
 }

@@ -188,10 +188,12 @@ fn name<'a>(seat: &Seat<'a>) -> &'a str {
     seat.name.unwrap_or(model::crew_activity::PAST)
 }
 
-/// The requests of a chat that is only read, when the chat did not bring them itself. The ledger
-/// can have one first, and keeps it when the chat cannot be opened.
+/// The requests of a chat that is only read, when neither the card over it
+/// ([`State::crew_dock_request`]) nor the chat itself shows them: one the card has no button for, and
+/// one beside a question that stands in the card's place.
 pub(crate) fn work_requests(s: &State, t: &'static Tokens, chat: &str, phone: bool) -> Vec<El> {
-    if !s.crew.only_to_read(chat) {
+    let docked = s.crew_dock_request(chat).is_some() && !crate::chat_docks::standing_in(s, chat);
+    if docked || !s.crew.only_to_read(chat) {
         return Vec::new();
     }
     let here = &s.session.chat.acp.pending_permissions;

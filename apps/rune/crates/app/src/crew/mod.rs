@@ -262,7 +262,7 @@ mod transcript;
 mod transcript_hand_offs;
 mod turn_asks;
 mod work_scenes;
-pub use work_scenes::{code_work_scene, group_stray_scene, work_scene, work_waiting_scene};
+pub use work_scenes::{code_work_scene, group_stray_scene, work_asked_scene, work_scene, work_waiting_scene};
 mod work_view;
 pub(crate) use work_view::work_requests;
 pub(crate) use transcript::{hired_words, view as member_transcript};

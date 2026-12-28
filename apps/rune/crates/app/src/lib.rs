@@ -1866,6 +1866,7 @@ fn window_spec() -> AppSpec<State> {
             ("crew-group-stray", crew::group_stray_scene),
             ("crew-work", crew::work_scene),
             ("crew-work-waiting", crew::work_waiting_scene),
+            ("crew-work-asked", crew::work_asked_scene),
             ("code-crew-work", crew::code_work_scene),
             ("crew-member-doing", crew::member_doing_scene),
             ("crew-member-days", crew::member_days_scene),
